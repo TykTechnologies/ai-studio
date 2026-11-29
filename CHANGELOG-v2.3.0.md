@@ -1,6 +1,8 @@
 # Tyk AI Studio 2.3.0
 
-**Status:** Unreleased. This file collects what has merged to `main` since 2.2.1 and is updated as more merges land.
+**Status:** Released — `v2.3.0`
+**Release date:** 2026-11-30
+**Diff:** [`v2.2.1...v2.3.0`](https://github.com/TykTechnologies/ai-studio/compare/v2.2.1...v2.3.0)
 
 AI Studio 2.3 is built for teams running AI agents. You can now **see what your agents do**, step by step, without changing them. You can **protect agents from prompt injection** hidden in the pages, files and API responses they read. And you can **cut what agents spend on tokens**. Alongside that, 2.3 brings **FIPS 140-3 builds**, a new class of **decision models**, the **native SDK features** of OpenAI and Anthropic (batches, the Responses API and more) under full governance, **MCP governance on open-source Tyk Gateways**, **active-active control planes** in two sites with edges that ride out a control-plane outage, and around seventy fixes from a sweep of the issue backlog.
 
@@ -720,7 +722,6 @@ These plugins are released to the marketplace for 2.3.0. Versions marked † nee
 - **Keys that differ only in case** can still be read differently by a script filter and the upstream. Guardrails refuse such bodies.
 - **Dashboard-created MCP proxies don't set `stripAuthorizationData`**, so AI Studio-minted Tyk keys are forwarded to third-party upstreams. Gateway connections set it.
 - **Rate limiter concurrency slots can be held for up to ten minutes** by a request that ends without a response.
-- **Gemini 3 multi-turn tool calls fail on `/ai/` and `/v1`.** The second turn is refused with `Function call is missing a thought_signature`, because the Gemini SDK in use drops the `thought_signature` Gemini returns with a function call. Use the native `/llm/` route for these conversations.
 - **Don't use `claude-haiku-4-5` as the LLM judge.** Its answers are cut off at the judge's 64-token limit for models that do not reason, so it gives no opinion on about a third of flags (6 to 8 of 20 in our tests). No opinion means the filter's own action stands, so nothing gets through, but the second opinion is then missing where you count on it, which matters most in **Soften blocks** mode. Use another judge model.
 - **A Workspace-scoped Editor sees "missing permission" notices** in the plugin, analytics, MCP connection and tag sections of some detail pages (Enterprise). The forms the role can use open and save.
 - **Scope approval isn't enforced on edges.** An edge gives a plugin the service scopes its record declares, whether or not an administrator has approved them in AI Studio: after a plugin's command is changed, the new binary on an edge has its declared scopes from the next configuration push, also while AI Studio shows the approval as pending. Approval is enforced for the plugin's instance in AI Studio. Review a plugin's declared scopes before you change its command or upgrade it.
