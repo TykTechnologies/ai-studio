@@ -436,3 +436,84 @@ func TestExternalKindTables(t *testing.T) {
 	}
 	assert.ElementsMatch(t, tables, got)
 }
+
+// With a capped pool (DatabaseMaxOpenConns), holding or waiting for apply
+// locks must not take the connections the applies write with: on a pool
+// of 4, eight concurrent applies of one external_id and eight of eight
+// different ones all complete, none timing out (midsommar-clean-p8a.62).
+func TestApplySmallPool_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 4)
+	ctx := context.Background()
+	opts := services.ApplyOptions[models.ModelPrice]{LockTimeout: 10 * time.Second}
+
+	t.Run("one external_id", func(t *testing.T) {
+		a, _ := newPriceAdapter(t)
+		extID := uniqueExtID("prices/small-pool-one")
+		var errs []error
+		require.NoError(t, pgtest.Within(t, 30*time.Second, "8 applies of one external_id", func() error {
+			errs = pgtest.Concurrently(8, func(int) error {
+				_, err := services.Apply(ctx, db, a, extID, price("gpt-small-one", 0.001), opts)
+				return err
+			})
+			return nil
+		}))
+		for i, err := range errs {
+			assert.NoError(t, err, "apply %d", i)
+		}
+		assert.Equal(t, int64(1), pgtest.LiveRows(t, db, "model_prices", extID, true))
+	})
+
+	t.Run("distinct external IDs", func(t *testing.T) {
+		a, _ := newPriceAdapter(t)
+		// Every apply holds its lock before any writes, so all eight locks
+		// are held at once while they need connections to write.
+		const n = 8
+		var arrived atomic.Int32
+		allIn := make(chan struct{})
+		create := a.Create
+		a.Create = func(db *gorm.DB, desired *models.ModelPrice) (*models.ModelPrice, error) {
+			if arrived.Add(1) == n {
+				close(allIn)
+			}
+			select {
+			case <-allIn:
+			case <-time.After(3 * time.Second):
+			}
+			return create(db, desired)
+		}
+		var errs []error
+		require.NoError(t, pgtest.Within(t, 30*time.Second, "8 applies of distinct external IDs", func() error {
+			errs = pgtest.Concurrently(n, func(i int) error {
+				_, err := services.Apply(ctx, db, a, uniqueExtID("prices/small-pool-many"), price(fmt.Sprintf("gpt-small-%d", i), 0.001), opts)
+				return err
+			})
+			return nil
+		}))
+		for i, err := range errs {
+			assert.NoError(t, err, "apply %d", i)
+		}
+		assert.Equal(t, int32(n), arrived.Load(), "all eight held their locks at once")
+	})
+}
+
+// An adapter that panics (gin recovers it) does not leave the external_id
+// locked: the next apply of it goes through.
+func TestApplyPanicReleasesLock_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		a, _ := newPriceAdapter(t)
+		extID := uniqueExtID("prices/panic")
+		panicking := a
+		panicking.Create = func(*gorm.DB, *models.ModelPrice) (*models.ModelPrice, error) {
+			panic("adapter bug")
+		}
+		func() {
+			defer func() { assert.NotNil(t, recover()) }()
+			_, _ = services.Apply(ctx, db, panicking, extID, price("gpt-panic", 0.001), services.ApplyOptions[models.ModelPrice]{})
+		}()
+		res, err := services.Apply(ctx, db, a, extID, price("gpt-panic", 0.001),
+			services.ApplyOptions[models.ModelPrice]{LockTimeout: 2 * time.Second})
+		require.NoError(t, err)
+		assert.True(t, res.Created)
+	})
+}

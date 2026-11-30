@@ -2,9 +2,11 @@ package services
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/models/extref"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -258,11 +261,11 @@ type ApplyResult[T any] struct {
 // nothing otherwise. desired's ExternalRef is set from extID and
 // opts.ManagedBy.
 //
-// Applies of one (kind, external_id) are serialized, across replicas, by a
-// lock held for the whole apply: on Postgres pg_advisory_xact_lock in a
-// short transaction of its own (released when it ends, also on any error
-// or a dropped connection, and correct behind transaction-mode poolers);
-// on SQLite, which is single-process, an in-process keyed mutex. The wait
+// Applies of one (kind, external_id) are serialized by a lock held for the
+// whole apply: an in-process keyed mutex, and on Postgres also, across
+// replicas, pg_advisory_xact_lock in a short transaction of its own on a
+// separate small lock pool (released when it ends, also on any error or a
+// dropped connection, and correct behind transaction-mode poolers). The wait
 // is bounded (ErrApplyLockTimeout). The writes themselves run through the
 // adapter's paths on db, outside that transaction.
 func Apply[T any, P externalRefPtr[T]](ctx context.Context, db *gorm.DB, a ApplyAdapter[T], extID string, desired P, opts ApplyOptions[T]) (ApplyResult[T], error) {
@@ -299,8 +302,12 @@ func Apply[T any, P externalRefPtr[T]](ctx context.Context, db *gorm.DB, a Apply
 	if err != nil {
 		return none, err
 	}
-	res, err := applyLocked(db, a, table, extID, desired, &pristine, opts)
-	unlock()
+	res, err := func() (ApplyResult[T], error) {
+		// Deferred: an adapter that panics (gin recovers it) must not
+		// leave the external_id locked.
+		defer unlock()
+		return applyLocked(db, a, table, extID, desired, &pristine, opts)
+	}()
 	if err != nil {
 		return none, err
 	}
@@ -377,6 +384,13 @@ func findExternalID(db *gorm.DB, table, extID string) (uint, bool, error) {
 }
 
 // lockApply takes the lock of (kind, extID) and returns its release.
+//
+// The in-process keyed mutex comes first on every engine, so a replica
+// waits for one external_id with a single goroutine. On Postgres the
+// advisory lock then serializes the replicas: pg_advisory_xact_lock in a
+// transaction on a connection of the lock pool (applyLockPool), never of
+// db's pool, so holding or waiting for a lock never takes a connection the
+// applies need to write (a capped pool would otherwise starve them).
 func lockApply(ctx context.Context, db *gorm.DB, kind ExternalKind, extID string, timeout time.Duration) (func(), error) {
 	if timeout <= 0 {
 		timeout = DefaultApplyLockTimeout
@@ -384,24 +398,99 @@ func lockApply(ctx context.Context, db *gorm.DB, kind ExternalKind, extID string
 	key := string(kind) + ":" + extID
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if db.Dialector.Name() != "postgres" {
-		release, err := applyLocks.lock(waitCtx, key)
-		if err != nil {
-			return nil, lockWaitError(ctx, err)
-		}
-		return release, nil
-	}
-	// The transaction holds the lock until it ends; it is begun on ctx,
-	// not waitCtx, which ends once the lock is taken.
-	lockTx := db.Session(&gorm.Session{NewDB: true}).WithContext(ctx).Begin()
-	if lockTx.Error != nil {
-		return nil, lockTx.Error
-	}
-	if err := lockTx.WithContext(waitCtx).Exec("SELECT pg_advisory_xact_lock(hashtext(?))", key).Error; err != nil {
-		lockTx.Rollback()
+	releaseLocal, err := applyLocks.lock(waitCtx, key)
+	if err != nil {
 		return nil, lockWaitError(ctx, err)
 	}
-	return func() { lockTx.Rollback() }, nil
+	if db.Dialector.Name() != "postgres" {
+		return releaseLocal, nil
+	}
+	pool, err := applyLockPool(db)
+	if err != nil {
+		releaseLocal()
+		return nil, err
+	}
+	// The connection is waited for at most until waitCtx ends; the
+	// transaction lives on ctx (it holds the lock until the release) and
+	// only the lock statement waits on waitCtx.
+	conn, err := pool.Conn(waitCtx)
+	if err != nil {
+		releaseLocal()
+		return nil, lockWaitError(ctx, err)
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		conn.Close()
+		releaseLocal()
+		return nil, err
+	}
+	if _, err := tx.ExecContext(waitCtx, "SELECT pg_advisory_xact_lock(hashtext($1))", key); err != nil {
+		tx.Rollback()
+		conn.Close()
+		releaseLocal()
+		return nil, lockWaitError(ctx, err)
+	}
+	return func() {
+		tx.Rollback()
+		conn.Close()
+		releaseLocal()
+	}, nil
+}
+
+// applyLockPoolSize caps each lock pool: the applies of different external
+// IDs one replica runs at once (more wait for a lock connection, within
+// their lock timeout).
+const applyLockPoolSize = 16
+
+var (
+	applyLockPoolsMu sync.Mutex
+	applyLockPools   = map[string]*sql.DB{}
+)
+
+// lockPoolDSN is the DSN of a lock pool: a URL DSN without its search_path,
+// since advisory locks belong to the database, not a schema (databases
+// opened on several schemas of one database share a lock pool).
+func lockPoolDSN(dsn string) string {
+	u, err := url.Parse(dsn)
+	if err != nil || u.Scheme == "" {
+		return dsn
+	}
+	q := u.Query()
+	if !q.Has("search_path") {
+		return dsn
+	}
+	q.Del("search_path")
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// applyLockPool returns the connection pool Apply takes its Postgres
+// advisory locks on: one per database (lockPoolDSN), opened on first use, separate from the
+// database's own pool. A database opened without a DSN (on an existing
+// connection) has no second pool to open; its locks use its own pool.
+func applyLockPool(db *gorm.DB) (*sql.DB, error) {
+	dsn := ""
+	if d, ok := db.Dialector.(*postgres.Dialector); ok && d.Config != nil {
+		dsn = d.Config.DSN
+	}
+	if dsn == "" {
+		return db.DB()
+	}
+	dsn = lockPoolDSN(dsn)
+	applyLockPoolsMu.Lock()
+	defer applyLockPoolsMu.Unlock()
+	if pool, ok := applyLockPools[dsn]; ok {
+		return pool, nil
+	}
+	pool, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return nil, err
+	}
+	pool.SetMaxOpenConns(applyLockPoolSize)
+	pool.SetMaxIdleConns(1)
+	pool.SetConnMaxIdleTime(time.Minute)
+	applyLockPools[dsn] = pool
+	return pool, nil
 }
 
 // lockWaitError is the error of a lock wait that failed: the caller's own
@@ -417,7 +506,7 @@ func lockWaitError(ctx context.Context, err error) error {
 }
 
 // applyLocks is the in-process lock of each (kind, external_id) being
-// applied on SQLite.
+// applied (every engine; see lockApply).
 var applyLocks = &keyedLocks{m: map[string]*keyedLock{}}
 
 type keyedLocks struct {
