@@ -49,10 +49,13 @@ func (a *API) llmExternalIDRoutes() externalIDRoutes[models.LLM] {
 			if err != nil {
 				return res, llmApplyError(err)
 			}
-			// Answer with the LLM as GET does (its filters, not just
-			// their ids).
-			if l, err := a.service.GetLLMByID(res.Object.ID); err == nil {
-				res.Object = l
+			// After a write, answer with the LLM as GET does: the create
+			// and update paths return the filters as the ids they were
+			// given. A no-op's object is the stored one, already loaded.
+			if res.Changed {
+				if l, err := a.service.GetLLMByID(res.Object.ID); err == nil {
+					res.Object = l
+				}
 			}
 			if in := llmApplyInput(c); in != nil {
 				// Governed metadata (Enterprise) is stored apart from the
