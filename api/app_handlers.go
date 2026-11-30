@@ -1014,6 +1014,7 @@ func (a *API) resetAppBudget(c *gin.Context) {
 // @Param page query int false "Page number"
 // @Param page_size query int false "Page size"
 // @Param search query string false "Search term (searches name, description, and user)"
+// @Param external_id query string false "Only the object with this caller-defined external_id (declarative management)"
 // @Success 200 {array} AppResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /apps [get]
