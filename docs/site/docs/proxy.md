@@ -315,6 +315,7 @@ The operations are counted in the `aistudio_native_*` metrics (see [Observabilit
     *   **Tool results** keep their text, image and document parts, so a tool that returns a screenshot passes the image on.
     *   **Refused with 400 `invalid_request_error`:** a `url` source (the gateway never fetches URLs; send the file as base64), a `file` or `content` source, any other media type, data that is not valid base64, and `tool_result` content that is neither a string nor an array of blocks.
     *   **Other block types** (`thinking`, `redacted_thinking`, server tool blocks) have no Bedrock mapping here yet. They are dropped, and the gateway logs a warning naming the block type.
+    *   A user message that carries a document must also carry a text block (Bedrock's rule; Anthropic does not require it). The gateway passes the message on as sent, and Bedrock answers 400 "A text block must be included when using documents". A document inside a tool result needs no text.
     *   Bedrock's own limits apply, for example on image dimensions and on how many images and documents one request may carry; a request over them gets Bedrock's error. A `cache_control` marker on an image or document works as on any other block.
 
 *   **Prompt caching:** each `cache_control` marker becomes a Bedrock cache point after the same block (system, message or tool). The cache lifetime comes from the marker's `ttl`, which the client chooses per request (Claude Code sends `"1h"` when `promptCacheTtl` is `"1h"`). There is no admin setting.
