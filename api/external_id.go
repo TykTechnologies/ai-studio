@@ -265,12 +265,40 @@ type externalIDRoutes[T any] struct {
 // registerExternalIDRoutes registers the by-external-id routes of h on r
 // (v1, or v1.InWorkspace() for a Workspace-checked type whose authorize
 // hook applies the object checks).
+// It panics when a required hook is nil, so a missing one fails at boot
+// (and in every test that builds the router) instead of as a 500 on the
+// one route that calls it.
 func registerExternalIDRoutes[T any](r *permRouter, h externalIDRoutes[T]) {
+	h.mustBeComplete()
 	h.api = r.api
 	path := "/" + h.resource + "/by-external-id/*" + externalIDParam
 	r.PUT(path, authz.Write(h.resource), h.put)
 	r.GET(path, authz.Read(h.resource), h.get)
 	r.DELETE(path, authz.Delete(h.resource), h.delete)
+}
+
+// mustBeComplete panics naming the resource and the first nil required
+// hook (every hook but authorize).
+func (h externalIDRoutes[T]) mustBeComplete() {
+	if h.resource == "" {
+		panic("external_id: by-external-id routes registered without a resource")
+	}
+	for _, f := range []struct {
+		name string
+		set  bool
+	}{
+		{"decode", h.decode != nil},
+		{"apply", h.apply != nil},
+		{"load", h.load != nil},
+		{"remove", h.remove != nil},
+		{"serialize", h.serialize != nil},
+		{"idOf", h.idOf != nil},
+		{"updatedAt", h.updatedAt != nil},
+	} {
+		if !f.set {
+			panic(fmt.Sprintf("external_id: by-external-id routes of %q have no %s hook", h.resource, f.name))
+		}
+	}
 }
 
 // lookup resolves extID to the live object, nil when there is none.

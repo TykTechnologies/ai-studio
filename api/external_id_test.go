@@ -392,3 +392,50 @@ func TestModelPriceByExternalID_Postgres(t *testing.T) {
 		assert.Equal(t, int64(1), pgtest.LiveRows(t, db, "model_prices", concurrent, true))
 	})
 }
+
+// A by-external-id adapter with a nil required hook is refused at
+// registration (boot), naming the resource and the hook, not on the first
+// request that reaches the hook.
+func TestRegisterExternalIDRoutes_PanicsOnMissingHook(t *testing.T) {
+	complete := func() externalIDRoutes[models.ModelPrice] {
+		return externalIDRoutes[models.ModelPrice]{
+			resource: "model-prices",
+			kind:     services.ExternalKindModelPrice,
+			decode:   func(*gin.Context) (*models.ModelPrice, bool) { return nil, false },
+			apply: func(*gin.Context, string, *models.ModelPrice, string) (services.ApplyResult[models.ModelPrice], error) {
+				return services.ApplyResult[models.ModelPrice]{}, nil
+			},
+			load:      func(*gin.Context, uint) (*models.ModelPrice, error) { return nil, nil },
+			remove:    func(*gin.Context, *models.ModelPrice) error { return nil },
+			serialize: func(*models.ModelPrice) interface{} { return nil },
+			idOf:      func(p *models.ModelPrice) uint { return p.ID },
+			updatedAt: func(p *models.ModelPrice) time.Time { return p.UpdatedAt },
+		}
+	}
+	assert.NotPanics(t, func() { complete().mustBeComplete() })
+
+	for name, clear := range map[string]func(*externalIDRoutes[models.ModelPrice]){
+		"decode":    func(h *externalIDRoutes[models.ModelPrice]) { h.decode = nil },
+		"apply":     func(h *externalIDRoutes[models.ModelPrice]) { h.apply = nil },
+		"load":      func(h *externalIDRoutes[models.ModelPrice]) { h.load = nil },
+		"remove":    func(h *externalIDRoutes[models.ModelPrice]) { h.remove = nil },
+		"serialize": func(h *externalIDRoutes[models.ModelPrice]) { h.serialize = nil },
+		"idOf":      func(h *externalIDRoutes[models.ModelPrice]) { h.idOf = nil },
+		"updatedAt": func(h *externalIDRoutes[models.ModelPrice]) { h.updatedAt = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := complete()
+			clear(&h)
+			// The check runs before the router is touched: a nil router
+			// would panic differently.
+			assert.PanicsWithValue(t,
+				`external_id: by-external-id routes of "model-prices" have no `+name+` hook`,
+				func() { registerExternalIDRoutes[models.ModelPrice](nil, h) })
+		})
+	}
+
+	h := complete()
+	h.resource = ""
+	assert.PanicsWithValue(t, "external_id: by-external-id routes registered without a resource",
+		func() { registerExternalIDRoutes[models.ModelPrice](nil, h) })
+}
