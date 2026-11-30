@@ -610,7 +610,7 @@ func serializeDataCatalogue(dataCatalogue *models.DataCatalogue) DataCatalogueRe
 			Tags:             serializeTags(dataCatalogue.Tags),
 			WorkspaceID:      dataCatalogue.WorkspaceID,
 
-			ExternalRefAttributes: externalRefAttributes(dataCatalogue),
+			ExternalRefAttributes: externalRefAttributes(dataCatalogue.ExternalRef, dataCatalogue.UpdatedAt),
 		},
 	}
 }

@@ -1180,7 +1180,7 @@ func serializeToolCatalogue(tc *models.ToolCatalogue, db *gorm.DB) ToolCatalogue
 			Tools:            serializeToolsSlim(tc.Tools, db),
 			Tags:             serializeTags(tc.Tags),
 
-			ExternalRefAttributes: externalRefAttributes(tc),
+			ExternalRefAttributes: externalRefAttributes(tc.ExternalRef, tc.UpdatedAt),
 		},
 	}
 }
