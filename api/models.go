@@ -1416,6 +1416,10 @@ type FrontendConfig struct {
 	// hide key issuance for SSO-provisioned users instead of offering a
 	// button that returns 403.
 	AllowSSOUserAPIKeys bool `json:"allowSSOUserAPIKeys"`
+	// ExternallyManagedReadOnly mirrors EXTERNALLY_MANAGED_READ_ONLY: the
+	// console then offers no edit or delete for objects with a managed_by.
+	// The API does not change.
+	ExternallyManagedReadOnly bool `json:"externallyManagedReadOnly"`
 	// BasePath is the path prefix the console is served under ("" for the
 	// root), so it can build URLs and route under it.
 	BasePath string `json:"basePath"`

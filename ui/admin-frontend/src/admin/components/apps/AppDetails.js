@@ -78,6 +78,7 @@ import { P } from "../../rbac/permissions";
 import { usePermissions } from "../../context/PermissionsContext";
 import NotFound from "../../pages/NotFound";
 import { useWorkspaceAccess } from "../workspaces/workspaceFields";
+import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
 
 ChartJS.register(
   CategoryScale,
@@ -492,6 +493,8 @@ const AppDetails = () => {
 
   const canOnApp = (perm) => canOn(app?.attributes?.workspace_id, perm);
 
+  const { managedBy, externalId, locked: managedLocked } = useManagedDetail(app);
+
   if (notFound) return <NotFound />;
   if (loading) return <CircularProgress />;
   if (!app) return <Typography>App not found</Typography>;
@@ -673,7 +676,10 @@ const AppDetails = () => {
       {/* Edit sits in the header, as on the other detail pages: below the
           log browser it was a long scroll away (#236). */}
       <TitleBox top="var(--studio-header-height)">
-        <Typography variant="headingXLarge">App details</Typography>
+        <Typography variant="headingXLarge">
+          App details
+          <ManagedBadge managedBy={managedBy} />
+        </Typography>
         <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
           <SecondaryLinkButton
             startIcon={<ArrowBackIcon />}
@@ -683,13 +689,15 @@ const AppDetails = () => {
             Back to apps
           </SecondaryLinkButton>
           <Can permission={P.APPS_WRITE} workspaceId={app.attributes.workspace_id}>
-            <PrimaryButton
-              variant="contained"
-              startIcon={<EditIcon />}
-              onClick={() => navigate(`/admin/apps/edit/${id}`)}
-            >
-              Edit app
-            </PrimaryButton>
+            <ManagedLock locked={managedLocked} managedBy={managedBy}>
+              <PrimaryButton
+                variant="contained"
+                startIcon={<EditIcon />}
+                onClick={() => navigate(`/admin/apps/edit/${id}`)}
+              >
+                Edit app
+              </PrimaryButton>
+            </ManagedLock>
           </Can>
         </Box>
       </TitleBox>
@@ -736,6 +744,7 @@ const AppDetails = () => {
         )}
 
         <Section title="App Information">
+          <ExternalIdField externalId={externalId} />
           <Grid container spacing={2}>
             <Grid item xs={3}>
               <FieldLabel>Name:</FieldLabel>

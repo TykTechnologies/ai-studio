@@ -79,6 +79,12 @@ import BudgetField from "../common/BudgetField";
 import { ResourceTracingSection } from "../common/TracingSettingsSection";
 import AllowInternalHostSwitch from "../common/AllowInternalHostSwitch";
 import ModelChipInput from "./ModelChipInput";
+import {
+  ManagedEditBanner,
+  ManagedReadOnlyNotice,
+  useManagedForm,
+  withoutExternalRef,
+} from "../common/ExternallyManaged";
 import LLMPriceMultipliersField, {
   rowsFromPriceMultipliers,
   validatePriceMultipliers,
@@ -141,6 +147,8 @@ const LLMForm = () => {
   const [filters, setFilters] = useState(null);
   const [availablePlugins, setAvailablePlugins] = useState([]);
   const [originalName, setOriginalName] = useState("");
+  const [managedBy, setManagedBy] = useState("");
+  const { locked: managedLocked } = useManagedForm(managedBy);
   const [nameChanged, setNameChanged] = useState(false);
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
   
@@ -295,7 +303,12 @@ const LLMForm = () => {
   const fetchLLM = async () => {
     try {
       const llmResponse = await apiClient.get(`/llms/${id}`);
-      const llmData = llmResponse.data.data.attributes;
+      // external_id and managed_by belong to the tool that applies the
+      // model provider by external_id: kept out of the form state, so a
+      // save never sends them.
+      const loaded = llmResponse.data.data.attributes;
+      const llmData = withoutExternalRef(loaded);
+      setManagedBy(loaded.managed_by || "");
       
       // Get plugins from the LLM response (now included in the API response)
       const pluginsData = llmData.plugins || [];
@@ -613,6 +626,10 @@ const LLMForm = () => {
     setSnackbar({ ...snackbar, open: false });
   };
 
+  if (managedLocked) {
+    return <ManagedReadOnlyNotice managedBy={managedBy} backTo={`/admin/llms/${id}`} />;
+  }
+
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
@@ -631,6 +648,7 @@ const LLMForm = () => {
       </Box>
       <ContentBox sx={{ pt: 0 }}>
         <Box component="form" onSubmit={handleSubmit} noValidate>
+          <ManagedEditBanner managedBy={managedBy} />
           <SectionTitle>Model provider description</SectionTitle>
           <Grid container spacing={3}>
             <Grid item xs={12}>

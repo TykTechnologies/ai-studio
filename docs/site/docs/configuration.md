@@ -71,6 +71,7 @@ Remember that fundamental system parameters are typically set via environment va
 *   Base URL (`SITE_URL`)
 *   Email Server Settings (`SMTP_*`, `FROM_EMAIL`)
 *   Registration Settings (`ALLOW_REGISTRATIONS`, `FILTER_SIGNUP_DOMAINS`)
+*   Read-only console for externally managed objects (`EXTERNALLY_MANAGED_READ_ONLY`, default `false`). When `true`, the admin console offers no edit or delete for objects that carry a `managed_by` (applied by `external_id`, for example by an operator); when `false` it shows a warning in their edit forms instead. The API is unchanged either way.
 *   Log Level (`LOG_LEVEL`: `trace`, `debug`, `info`, `warn`, `error`; default `info`)
 *   SQL values in logs (`DB_LOG_SQL_PARAMS`, default off). AI Studio logs SQL statements at `debug`, and slow or failed ones at any level, with their placeholders only, never the values: those are rows' contents, credentials included. `DB_LOG_SQL_PARAMS=true` logs the values too (AI Studio logs a warning at startup when it is set). Use it only for local debugging. The Microgateway reads the same variable.
 

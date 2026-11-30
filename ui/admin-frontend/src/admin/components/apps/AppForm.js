@@ -56,6 +56,12 @@ import {
   useTracingSettingsVisible,
   validateAppTracing,
 } from "../common/TracingSettingsSection";
+import {
+  ManagedEditBanner,
+  ManagedReadOnlyNotice,
+  useManagedForm,
+  withoutExternalRef,
+} from "../common/ExternallyManaged";
 
 // The app stores relationships as id arrays (llm_ids, datasource_ids,
 // tool_ids, plugin resource instance ids) and the API payload keeps that
@@ -114,6 +120,8 @@ const AppForm = () => {
   const [tracing, setTracing] = useState(() => appTracingFromResponse(null));
   const tracingVisible = useTracingSettingsVisible();
   const [metadataError, setMetadataError] = useState("");
+  const [managedBy, setManagedBy] = useState("");
+  const { locked: managedLocked } = useManagedForm(managedBy);
   const [credential, setCredential] = useState(null);
   const [users, setUsers] = useState([]);
   const [llms, setLLMs] = useState([]);
@@ -171,7 +179,11 @@ const AppForm = () => {
   const fetchApp = useCallback(async () => {
     try {
       const response = await apiClient.get(`/apps/${id}`);
-      const appData = response.data.data.attributes;
+      const loaded = response.data.data.attributes;
+      // external_id and managed_by stay out of the form state (and so out
+      // of the PATCH body).
+      const appData = withoutExternalRef(loaded);
+      setManagedBy(loaded.managed_by || "");
       // Governance flags are raised by governance plugins and shown on the
       // App details page; the server keeps them whatever the form sends.
       const { governance_flags: _flags, ...metadata } = appData.metadata || {};
@@ -584,6 +596,9 @@ const AppForm = () => {
   };
 
   if (notFound) return <NotFound />;
+  if (managedLocked) {
+    return <ManagedReadOnlyNotice managedBy={managedBy} backTo={`/admin/apps/${id}`} />;
+  }
 
   return (
     <>
@@ -603,6 +618,7 @@ const AppForm = () => {
       </Box>
       <ContentBox>
         <Box component="form" onSubmit={handleSubmit}>
+          <ManagedEditBanner managedBy={managedBy} />
           <Grid container spacing={3}>
             <Grid item xs={12}>
               <TextField

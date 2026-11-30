@@ -21,6 +21,13 @@ import {
 import useListQuery from "../hooks/useListQuery";
 import useBulkActions, { standardBulkActions } from "../hooks/useBulkActions";
 import Can from "../components/rbac/Can";
+import {
+  ManagedBadge,
+  managedByOf,
+  useManagedListLock,
+  lockRowActions,
+  lockBulkActions,
+} from "../components/common/ExternallyManaged";
 import { P } from "../rbac/permissions";
 import {
   useWorkspaceColumn,
@@ -35,6 +42,7 @@ const AppList = () => {
   const workspaceColumn = useWorkspaceColumn();
   const { workspaceId, setWorkspaceId, params: workspaceParams } = useWorkspaceFilter();
   const [apps, setApps] = useState([]);
+  const { isLocked } = useManagedListLock(apps);
   const [users, setUsers] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -221,7 +229,17 @@ const AppList = () => {
 
   const columns = [
     { field: "id", headerName: "ID", sortable: true },
-    { field: "name", headerName: "Name", sortable: true, renderCell: (app) => app.attributes.name },
+    {
+      field: "name",
+      headerName: "Name",
+      sortable: true,
+      renderCell: (app) => (
+        <>
+          {app.attributes.name}
+          <ManagedBadge managedBy={managedByOf(app)} />
+        </>
+      ),
+    },
     { field: "description", headerName: "Description", sortable: true, renderCell: (app) => app.attributes.description },
     { field: "user_id", headerName: "User", sortable: true, renderCell: (app) => getUserDisplay(app) },
     { field: "approval_status", headerName: "Status", sortable: true, renderCell: (app) => getApprovalStatus(app) },
@@ -248,7 +266,9 @@ const AppList = () => {
   const canManage = canWrite || canDelete || canPublish || canAnywhere(P.CREDENTIALS_WRITE);
   const on = (app, perm) => canOn(app?.attributes?.workspace_id, perm);
 
-  const rowActions = [
+  // Credential approval stays available on a managed App: credentials are
+  // server-owned, and an apply never changes them.
+  const rowActions = lockRowActions([
     { key: "edit", label: "Edit app", onClick: (app) => navigate(`/admin/apps/edit/${app.id}`), hidden: (app) => !on(app, P.APPS_WRITE) },
     {
       key: "approve",
@@ -267,17 +287,20 @@ const AppList = () => {
       onClick: handleDisableCredentials,
     },
     { key: "delete", label: "Delete app", onClick: (app) => handleDelete(app.id), hidden: (app) => !on(app, P.APPS_DELETE) },
-  ];
+  ], isLocked);
 
   // Bulk delete needs apps:delete and bulk activate/deactivate apps:publish
   // (the server checks each App in its Workspace and reports refusals).
   const canBulk = canDelete || canPublish;
   const bulkActions = useMemo(
     () =>
-      standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete, canToggle: canPublish }).filter(
-        (action) => canDelete || action.key !== "delete",
+      lockBulkActions(
+        standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete, canToggle: canPublish }).filter(
+          (action) => canDelete || action.key !== "delete",
+        ),
+        isLocked,
       ),
-    [bulk.run, bulk.requestDelete, canDelete, canPublish],
+    [bulk.run, bulk.requestDelete, canDelete, canPublish, isLocked],
   );
 
   if (error && apps.length === 0) {

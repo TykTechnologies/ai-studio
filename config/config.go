@@ -58,6 +58,11 @@ type AppConf struct {
 	// account provisioned through SSO. Off by default: an IdP-managed user
 	// should hold no credential the IdP cannot revoke.
 	AllowSSOUserAPIKeys bool
+	// ExternallyManagedReadOnly makes the admin console show objects with a
+	// managed_by (applied by external_id, e.g. by an operator) read-only: no
+	// edit or delete actions. The API is unchanged, so the managing tool
+	// keeps writing through it (EXTERNALLY_MANAGED_READ_ONLY).
+	ExternallyManagedReadOnly bool
 	// SSOAPIKeyLiveness bounds how long an SSO-provisioned user's API key
 	// keeps working without a fresh SSO login (0 disables the check).
 	SSOAPIKeyLiveness time.Duration
@@ -985,6 +990,15 @@ func loadFrom(fromEnv bool, getenv func(string) string) *AppConf {
 		}
 	}
 	conf.SSOAPIKeyLiveness = parseDurationWithDefault(getenv, "SSO_API_KEY_LIVENESS", 30*24*time.Hour)
+
+	if v := getenv("EXTERNALLY_MANAGED_READ_ONLY"); v != "" {
+		readOnly, err := strconv.ParseBool(v)
+		if err != nil {
+			cfgLog.Warn().Msgf("Warning: Invalid EXTERNALLY_MANAGED_READ_ONLY value: %s", v)
+		} else {
+			conf.ExternallyManagedReadOnly = readOnly
+		}
+	}
 
 	// Max resource payload size for submissions (default: 5MB)
 	conf.MaxResourcePayloadSize = 5 * 1024 * 1024

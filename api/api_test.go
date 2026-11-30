@@ -206,3 +206,39 @@ func TestHandleGetConfigUnifiedRouterPath(t *testing.T) {
 		})
 	}
 }
+
+// The console makes managed objects read-only from this flag
+// (EXTERNALLY_MANAGED_READ_ONLY); it is off unless set.
+func TestHandleGetConfigExternallyManagedReadOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name, env string
+		expected  bool
+	}{
+		{name: "Unset", expected: false},
+		{name: "On", env: "true", expected: true},
+		{name: "Off", env: "false", expected: false},
+		{name: "Invalid", env: "maybe", expected: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest("GET", "/auth/config", nil)
+			if tc.env != "" {
+				t.Setenv("EXTERNALLY_MANAGED_READ_ONLY", tc.env)
+			} else {
+				t.Setenv("EXTERNALLY_MANAGED_READ_ONLY", "")
+			}
+			config.ResetGlobalConfig()
+			t.Cleanup(config.ResetGlobalConfig)
+
+			api := &API{config: &auth.Config{}}
+			api.handleGetConfig(c)
+
+			assert.Equal(t, http.StatusOK, w.Code)
+			var raw map[string]interface{}
+			assert.NoError(t, json.Unmarshal(w.Body.Bytes(), &raw))
+			assert.Equal(t, tc.expected, raw["externallyManagedReadOnly"])
+		})
+	}
+}
