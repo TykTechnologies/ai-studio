@@ -968,6 +968,8 @@ func (a *API) setupRoutes() error {
 	v1.InWorkspace().GET("/filters/:id/dependents", authz.Read("filters"), a.getFilterDependents)
 	v1.InWorkspace().GET("/filters/:id/exceptions", authz.Read("filters"), a.listFilterGuardrailExceptions)
 	v1.InWorkspace().HandleFn("POST", "/filters/bulk", bulkActionPermission("filters"), a.bulkFilters)
+	// PUT, GET and DELETE /filters/by-external-id/{external_id} (TAS-49).
+	registerExternalIDRoutes(v1.InWorkspace(), a.filterExternalIDRoutes())
 
 	// Plugin routes
 	v1.POST("/plugins", authz.Write("plugins"), a.createPlugin)

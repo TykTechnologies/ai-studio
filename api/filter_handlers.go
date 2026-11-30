@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/scripting"
@@ -35,11 +34,7 @@ import (
 // @Router /filters [post]
 func (a *API) createFilter(c *gin.Context) {
 	// Check if enterprise features are enabled
-	if !config.IsEnterprise() {
-		c.JSON(http.StatusForbidden, ErrorResponse{Errors: []struct {
-			Title  string `json:"title"`
-			Detail string `json:"detail"`
-		}{{"Enterprise Feature", "Filter scripting is an Enterprise feature. Visit https://tyk.io/enterprise for more information."}}})
+	if !requireFilterEdition(c) {
 		return
 	}
 
@@ -58,36 +53,28 @@ func (a *API) createFilter(c *gin.Context) {
 		return
 	}
 
-	if msg := validateFilterInput(input); msg != "" {
-		c.JSON(http.StatusBadRequest, ErrorResponse{Errors: []struct {
-			Title  string `json:"title"`
-			Detail string `json:"detail"`
-		}{{"Bad Request", msg}}})
+	// The write checks, shared with PATCH and PUT by external_id. A new
+	// filter has no stored secret for a redaction to stand for.
+	if _, ok := a.checkFilterWrite(c, filterWrite{Workspace: workspaceID, Input: &input.Data.Attributes}); !ok {
 		return
 	}
-
-	// A new filter has no stored secret for a redaction to stand for.
-	if _, err := restoreRedactedConnection(nil, input.Data.Attributes.Config); err != nil {
-		c.JSON(http.StatusBadRequest, ErrorResponse{Errors: []struct {
-			Title  string `json:"title"`
-			Detail string `json:"detail"`
-		}{{"Bad Request", err.Error()}}})
-		return
-	}
-
-	if _, ok := a.requireGuardrailSecretRefsIn(c, workspaceID, nil, input.Data.Attributes.Config); !ok {
-		return
-	}
-	allow := guardrailAllowInternalHost(input.Data.Attributes.Config)
-	if _, ok := allowInternalHostUpdate(c, false, &allow); !ok {
+	// Optional data.attributes.external_id and managed_by (TAS-49).
+	ref, err := bindExternalRef(c)
+	if err != nil {
+		a.writeExternalIDError(c, services.ExternalKindFilter, "", err)
 		return
 	}
 
 	spec := filterSpecFromInput(input)
 	spec.WorkspaceID = workspaceID
+	spec.ExternalRef = ref
 	filter, err := a.service.CreateFilterFromSpec(spec)
 	if isWorkspaceNotFound(err) {
 		invalidWorkspace(c)
+		return
+	}
+	if err != nil && externalRefWriteError(err) {
+		a.writeExternalIDError(c, services.ExternalKindFilter, ref.ExternalID, err)
 		return
 	}
 	if err != nil {
@@ -258,11 +245,7 @@ func (a *API) getFilter(c *gin.Context) {
 // @Router /filters/{id} [patch]
 func (a *API) updateFilter(c *gin.Context) {
 	// Check if enterprise features are enabled
-	if !config.IsEnterprise() {
-		c.JSON(http.StatusForbidden, ErrorResponse{Errors: []struct {
-			Title  string `json:"title"`
-			Detail string `json:"detail"`
-		}{{"Enterprise Feature", "Filter scripting is an Enterprise feature. Visit https://tyk.io/enterprise for more information."}}})
+	if !requireFilterEdition(c) {
 		return
 	}
 
@@ -316,34 +299,22 @@ func (a *API) updateFilter(c *gin.Context) {
 		return
 	}
 
-	if msg := validateFilterInput(input); msg != "" {
-		c.JSON(http.StatusBadRequest, ErrorResponse{Errors: []struct {
-			Title  string `json:"title"`
-			Detail string `json:"detail"`
-		}{{"Bad Request", msg}}})
-		return
-	}
-
-	// The form sends the redacted secret back unchanged; keep the stored one.
-	restored, err := restoreRedactedConnection(existing.Config, input.Data.Attributes.Config)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, ErrorResponse{Errors: []struct {
-			Title  string `json:"title"`
-			Detail string `json:"detail"`
-		}{{"Bad Request", err.Error()}}})
-		return
-	}
-	input.Data.Attributes.Config = restored
-
-	allow := guardrailAllowInternalHost(input.Data.Attributes.Config)
-	newConn, ok := a.requireGuardrailSecretRefsIn(c, refsIn, existing.Config, input.Data.Attributes.Config)
+	// The write checks, shared with POST and PUT by external_id. The form
+	// sends the redacted secret back unchanged; it keeps the stored one.
+	newConn, ok := a.checkFilterWrite(c, filterWrite{
+		Stored: existing, Workspace: refsIn, Input: &input.Data.Attributes, RestoreFrom: existing.Config,
+	})
 	if !ok {
 		return
 	}
 	if moveTo != nil && !a.requireSecretRefsStayIn(c, *moveTo, newConn) {
 		return
 	}
-	if _, ok := allowInternalHostUpdate(c, guardrailAllowInternalHost(existing.Config), &allow); !ok {
+	// data.attributes.external_id can be set once, while the filter has
+	// none (adoption, TAS-49); omitted, the stored one is kept.
+	ref, err := bindExternalRef(c)
+	if err != nil {
+		a.writeExternalIDError(c, services.ExternalKindFilter, "", err)
 		return
 	}
 
@@ -355,7 +326,13 @@ func (a *API) updateFilter(c *gin.Context) {
 	}
 	updated := false
 	defer func() { finishMove(updated) }()
-	filter, err := a.service.UpdateFilterFromSpec(uint(id), filterSpecFromInput(input))
+	spec := filterSpecFromInput(input)
+	spec.ExternalRef = ref
+	filter, err := a.service.UpdateFilterFromSpec(uint(id), spec)
+	if err != nil && externalRefWriteError(err) {
+		a.writeExternalIDError(c, services.ExternalKindFilter, ref.ExternalID, err)
+		return
+	}
 	if err != nil {
 		c.JSON(filterErrorStatus(err), ErrorResponse{Errors: []struct {
 			Title  string `json:"title"`
@@ -421,6 +398,14 @@ func (a *API) listFilters(c *gin.Context) {
 	if opts.Filters, ok = a.listWorkspaceScopes(c, "filters", ""); !ok {
 		return
 	}
+	// ?external_id= (TAS-49).
+	extFilter, ok := externalIDListFilter(c)
+	if !ok {
+		return
+	}
+	if extFilter != nil {
+		opts.Filters = append(opts.Filters, extFilter)
+	}
 	filters, totalCount, totalPages, err := a.service.ListFilters(pageSize, pageNumber, all, opts)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{Errors: []struct {
@@ -453,8 +438,9 @@ func toFilterResponse(filter *models.Filter) FilterResponse {
 			// Literal guardrail connection secrets (API keys, secret access
 			// keys) read CredentialRedacted, as an LLM's api_key does; an
 			// update that sends the redaction back keeps the stored value.
-			Config:      models.RedactFilterCredentials(filter).Config,
-			WorkspaceID: filter.WorkspaceID,
+			Config:                models.RedactFilterCredentials(filter).Config,
+			WorkspaceID:           filter.WorkspaceID,
+			ExternalRefAttributes: externalRefAttributes(filter),
 		},
 	}
 }
@@ -556,11 +542,7 @@ func toFilterResponses(filters []models.Filter) []FilterResponse {
 // @Router /filters/test [post]
 func (a *API) testFilter(c *gin.Context) {
 	// Check if enterprise features are enabled
-	if !config.IsEnterprise() {
-		c.JSON(http.StatusForbidden, ErrorResponse{Errors: []struct {
-			Title  string `json:"title"`
-			Detail string `json:"detail"`
-		}{{"Enterprise Feature", "Filter scripting is an Enterprise feature. Visit https://tyk.io/enterprise for more information."}}})
+	if !requireFilterEdition(c) {
 		return
 	}
 

@@ -942,6 +942,7 @@ type FilterAttributes struct {
 	Config         map[string]interface{} `json:"config,omitempty"`
 	// WorkspaceID is the Workspace that owns the filter.
 	WorkspaceID uint `json:"workspace_id,omitempty"`
+	ExternalRefAttributes
 }
 
 // FilterResponse represents the response for filter-related operations
