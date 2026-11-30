@@ -192,6 +192,7 @@ type CreateModelPriceRequest struct {
 	CPIT         float64 `json:"cpit" yaml:"cpit"`                  // Cost per input token (prompt)  
 	CacheWritePT float64 `json:"cache_write_pt" yaml:"cache_write_pt"` // Cost per cache write token
 	CacheReadPT  float64 `json:"cache_read_pt" yaml:"cache_read_pt"`   // Cost per cache read token
+	CacheWrite1hPT float64 `json:"cache_write_1h_pt" yaml:"cache_write_1h_pt"` // Cost per 1 hour cache write token
 	Currency     string  `json:"currency,omitempty" yaml:"currency,omitempty"`
 }
 
@@ -201,6 +202,7 @@ type UpdateModelPriceRequest struct {
 	CPIT         *float64 `json:"cpit,omitempty" yaml:"cpit,omitempty"`                  // Cost per input token (prompt)
 	CacheWritePT *float64 `json:"cache_write_pt,omitempty" yaml:"cache_write_pt,omitempty"` // Cost per cache write token
 	CacheReadPT  *float64 `json:"cache_read_pt,omitempty" yaml:"cache_read_pt,omitempty"`   // Cost per cache read token
+	CacheWrite1hPT *float64 `json:"cache_write_1h_pt,omitempty" yaml:"cache_write_1h_pt,omitempty"` // Cost per 1 hour cache write token
 	Currency     *string  `json:"currency,omitempty" yaml:"currency,omitempty"`
 }
 
@@ -213,6 +215,7 @@ type ModelPrice struct {
 	CPIT         float64   `json:"cpit" yaml:"cpit"`                  // Cost per input token (prompt)  
 	CacheWritePT float64   `json:"cache_write_pt" yaml:"cache_write_pt"` // Cost per cache write token
 	CacheReadPT  float64   `json:"cache_read_pt" yaml:"cache_read_pt"`   // Cost per cache read token
+	CacheWrite1hPT float64 `json:"cache_write_1h_pt" yaml:"cache_write_1h_pt"` // Cost per 1 hour cache write token
 	Currency     string    `json:"currency" yaml:"currency"`
 	CreatedAt    time.Time `json:"created_at" yaml:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at" yaml:"updated_at"`

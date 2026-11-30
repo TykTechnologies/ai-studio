@@ -150,6 +150,7 @@ message ModelPriceConfig {
   string namespace = 9; // NEW: Namespace for filtering
   google.protobuf.Timestamp created_at = 10;
   google.protobuf.Timestamp updated_at = 11;
+  double cache_write_1h_pt = 12; // Cost per 1 hour cache write token; 0 bills them at cache_write_pt
 }
 
 // FilterConfig represents a filter configuration

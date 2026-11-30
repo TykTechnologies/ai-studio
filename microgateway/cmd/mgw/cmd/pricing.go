@@ -53,6 +53,7 @@ var pricingCreateCmd = &cobra.Command{
 		cpt, _ := cmd.Flags().GetFloat64("output-price") 
 		cacheWritePT, _ := cmd.Flags().GetFloat64("cache-write-price")
 		cacheReadPT, _ := cmd.Flags().GetFloat64("cache-read-price")
+		cacheWrite1hPT, _ := cmd.Flags().GetFloat64("cache-write-1h-price")
 		currency, _ := cmd.Flags().GetString("currency")
 
 		if vendor == "" {
@@ -76,6 +77,7 @@ var pricingCreateCmd = &cobra.Command{
 			CPT:          cpt / 1000000,          // Convert MTok to per-token  
 			CacheWritePT: cacheWritePT / 1000000, // Convert MTok to per-token
 			CacheReadPT:  cacheReadPT / 1000000,  // Convert MTok to per-token
+			CacheWrite1hPT: cacheWrite1hPT / 1000000, // Convert MTok to per-token
 			Currency:     currency,
 		}
 
@@ -138,6 +140,11 @@ var pricingUpdateCmd = &cobra.Command{
 			perToken := val / 1000000  // Convert MTok to per-token
 			req.CacheReadPT = &perToken
 		}
+		if cmd.Flags().Changed("cache-write-1h-price") {
+			val, _ := cmd.Flags().GetFloat64("cache-write-1h-price")
+			perToken := val / 1000000 // Convert MTok to per-token
+			req.CacheWrite1hPT = &perToken
+		}
 		if cmd.Flags().Changed("currency") {
 			val, _ := cmd.Flags().GetString("currency")
 			req.Currency = &val
@@ -190,6 +197,7 @@ func init() {
 	pricingCreateCmd.Flags().Float64("output-price", 0, "cost per million output tokens (e.g., 15.0 for $15.00/MTok)")
 	pricingCreateCmd.Flags().Float64("cache-write-price", 0, "cost per million cache write tokens")
 	pricingCreateCmd.Flags().Float64("cache-read-price", 0, "cost per million cache read tokens")
+	pricingCreateCmd.Flags().Float64("cache-write-1h-price", 0, "cost per million 1 hour cache write tokens (0 bills them at the cache write price)")
 	pricingCreateCmd.Flags().String("currency", "USD", "currency code")
 	pricingCreateCmd.MarkFlagRequired("vendor")
 	pricingCreateCmd.MarkFlagRequired("model")
@@ -201,5 +209,6 @@ func init() {
 	pricingUpdateCmd.Flags().Float64("output-price", 0, "cost per million output tokens")
 	pricingUpdateCmd.Flags().Float64("cache-write-price", 0, "cost per million cache write tokens")
 	pricingUpdateCmd.Flags().Float64("cache-read-price", 0, "cost per million cache read tokens")
+	pricingUpdateCmd.Flags().Float64("cache-write-1h-price", 0, "cost per million 1 hour cache write tokens (0 bills them at the cache write price)")
 	pricingUpdateCmd.Flags().String("currency", "", "currency code")
 }

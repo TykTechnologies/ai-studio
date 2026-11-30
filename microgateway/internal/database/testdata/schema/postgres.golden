@@ -49,6 +49,7 @@ TABLE analytics_events
   column total_tokens bigint(int8) nullable=YES precision=64 scale=0
   column cache_write_prompt_tokens bigint(int8) nullable=YES precision=64 scale=0
   column cache_read_prompt_tokens bigint(int8) nullable=YES precision=64 scale=0
+  column cache_write_1h_prompt_tokens bigint(int8) nullable=YES precision=64 scale=0
   column cost numeric(numeric) nullable=YES
   column total_time_ms bigint(int8) nullable=YES precision=64 scale=0
   column error_message text(text) nullable=YES
@@ -406,6 +407,7 @@ TABLE model_prices
   column cpit numeric(numeric) nullable=NO
   column cache_write_pt numeric(numeric) nullable=YES default=0
   column cache_read_pt numeric(numeric) nullable=YES default=0
+  column cache_write_1h_pt numeric(numeric) nullable=YES default=0
   column currency text(text) nullable=YES default='USD'::text
   column namespace text(text) nullable=YES default=''::text
 TABLE model_routers

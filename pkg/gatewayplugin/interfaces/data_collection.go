@@ -116,6 +116,11 @@ type AnalyticsData struct {
 	// unknown. Both let a hub price recalculation reach and reprice the row.
 	RequestedModel  string   `json:"requested_model,omitempty"`
 	PriceMultiplier *float64 `json:"price_multiplier,omitempty"`
+
+	// CacheWrite1hPromptTokens is how many of CacheWritePromptTokens were
+	// written with the 1 hour cache TTL (Anthropic and Bedrock), billed at the
+	// model's 1 hour cache write price.
+	CacheWrite1hPromptTokens int `json:"cache_write_1h_prompt_tokens,omitempty"`
 }
 
 // BudgetUsageData contains budget tracking information

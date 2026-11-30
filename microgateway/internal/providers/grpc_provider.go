@@ -606,6 +606,7 @@ func (p *GRPCProvider) convertPBModelPriceToDatabase(pbPrice *pb.ModelPriceConfi
 		CacheReadPT:  pbPrice.CacheReadPt,
 		Currency:     pbPrice.Currency,
 		Namespace:    pbPrice.Namespace,
+		CacheWrite1hPT: pbPrice.CacheWrite_1HPt,
 	}
 }
 

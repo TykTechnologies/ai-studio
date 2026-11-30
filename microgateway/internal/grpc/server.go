@@ -823,6 +823,7 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 			TotalTokens:            int(event.TotalTokens),
 			CacheWritePromptTokens: int(event.CacheWritePromptTokens),
 			CacheReadPromptTokens:  int(event.CacheReadPromptTokens),
+			CacheWrite1hPromptTokens: int(min(event.CacheWrite_1HPromptTokens, event.CacheWritePromptTokens)),
 
 			// Cost and timing
 			Cost:                   event.Cost,
@@ -1342,6 +1343,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			CacheReadPt:  price.CacheReadPT,
 			Currency:     price.Currency,
 			Namespace:    price.Namespace,
+			CacheWrite_1HPt: price.CacheWrite1hPT,
 			CreatedAt:    timestamppb.New(price.CreatedAt),
 			UpdatedAt:    timestamppb.New(price.UpdatedAt),
 		}

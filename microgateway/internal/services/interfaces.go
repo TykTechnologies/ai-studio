@@ -246,6 +246,9 @@ type AnalyticsEvent struct {
 	TotalTokens            int
 	CacheWritePromptTokens int
 	CacheReadPromptTokens  int
+	// CacheWrite1hPromptTokens is the part of CacheWritePromptTokens written
+	// with the 1 hour cache TTL.
+	CacheWrite1hPromptTokens int
 
 	// Cost and timing
 	Cost                   float64
@@ -377,6 +380,8 @@ type CreateModelPriceRequest struct {
 	CPIT         float64 `json:"cpit" binding:"required,min=0"`         // Cost per input token (prompt)  
 	CacheWritePT float64 `json:"cache_write_pt"`                       // Cost per cache write token
 	CacheReadPT  float64 `json:"cache_read_pt"`                        // Cost per cache read token
+	// Cost per 1 hour cache write token; 0 bills those writes at CacheWritePT.
+	CacheWrite1hPT float64 `json:"cache_write_1h_pt"`
 	Currency     string  `json:"currency"`
 }
 
@@ -386,6 +391,7 @@ type UpdateModelPriceRequest struct {
 	CPIT         *float64 `json:"cpit,omitempty"`         // Cost per input token (prompt)
 	CacheWritePT *float64 `json:"cache_write_pt,omitempty"` // Cost per cache write token
 	CacheReadPT  *float64 `json:"cache_read_pt,omitempty"`  // Cost per cache read token
+	CacheWrite1hPT *float64 `json:"cache_write_1h_pt,omitempty"` // Cost per 1 hour cache write token
 	Currency     *string  `json:"currency,omitempty"`
 }
 

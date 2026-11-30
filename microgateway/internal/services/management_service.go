@@ -621,6 +621,7 @@ func (s *ManagementService) CreateModelPrice(req *CreateModelPriceRequest) (*dat
 		CPIT:         req.CPIT,         // Cost per input token (prompt)  
 		CacheWritePT: req.CacheWritePT, // Cost per cache write token
 		CacheReadPT:  req.CacheReadPT,  // Cost per cache read token
+		CacheWrite1hPT: req.CacheWrite1hPT, // Cost per 1 hour cache write token
 		Currency:     currency,
 	}
 
@@ -666,6 +667,9 @@ func (s *ManagementService) UpdateModelPrice(id uint, req *UpdateModelPriceReque
 	}
 	if req.CacheReadPT != nil {
 		price.CacheReadPT = *req.CacheReadPT
+	}
+	if req.CacheWrite1hPT != nil {
+		price.CacheWrite1hPT = *req.CacheWrite1hPT
 	}
 	if req.Currency != nil {
 		price.Currency = *req.Currency

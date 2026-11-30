@@ -1118,6 +1118,9 @@ func (s *EdgeSyncService) syncModelPrices(tx *gorm.DB, modelPrices []*pb.ModelPr
 			CacheReadPT:  pbPrice.CacheReadPt,
 			Currency:     pbPrice.Currency,
 			Namespace:    pbPrice.Namespace,
+			// 0 from a hub without the field: 1 hour writes bill at
+			// CacheWritePT.
+			CacheWrite1hPT: pbPrice.CacheWrite_1HPt,
 		}
 
 		if err := tx.Create(price).Error; err != nil {
