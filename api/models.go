@@ -1536,6 +1536,7 @@ type SecretResponse struct {
 		ReferencedBy []SecretReferenceResponse `json:"referenced_by"`
 		// WorkspaceID is the Workspace that owns the secret.
 		WorkspaceID uint `json:"workspace_id"`
+		ExternalRefAttributes
 	} `json:"attributes"`
 }
 

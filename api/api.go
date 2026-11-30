@@ -1371,6 +1371,8 @@ func (a *API) setupRoutes() error {
 	v1.InWorkspace().GET("/secrets", authz.Read("secrets"), a.listSecrets)
 	v1.InWorkspace().GET("/secrets/:id/dependents", authz.Read("secrets"), a.getSecretDependents)
 	v1.InWorkspace().HandleFn("POST", "/secrets/bulk", bulkActionPermission("secrets"), a.bulkSecrets)
+	// PUT, GET and DELETE /secrets/by-external-id/{external_id} (TAS-49).
+	registerExternalIDRoutes(v1.InWorkspace(), a.secretExternalIDRoutes())
 
 	// Branding routes
 	// Public endpoints (for frontend config loading and asset serving)

@@ -63,19 +63,30 @@ func (a *API) createSecret(c *gin.Context) {
 	if !ok {
 		return
 	}
+	// Optional data.attributes.external_id and managed_by (TAS-49).
+	ref, err := bindExternalRef(c)
+	if err != nil {
+		a.writeExternalIDError(c, services.ExternalKindSecret, "", err)
+		return
+	}
 	secret := &secrets.Secret{
 		VarName:     input.Data.Attributes.VarName,
 		Value:       input.Data.Attributes.Value,
 		WorkspaceID: workspaceID,
+		ExternalRef: ref,
 	}
 
 	log.Printf("[DEBUG] Creating secret with name: %s", secret.VarName)
-	err := a.service.CreateSecret(secret)
+	err = a.service.CreateSecret(secret)
 	if isWorkspaceNotFound(err) {
 		invalidWorkspace(c)
 		return
 	}
 	if secretNameConflict(c, err) {
+		return
+	}
+	if err != nil && externalRefWriteError(err) {
+		a.writeExternalIDError(c, services.ExternalKindSecret, ref.ExternalID, err)
 		return
 	}
 	if err != nil {
@@ -241,6 +252,20 @@ func (a *API) updateSecret(c *gin.Context) {
 		secret.VarName = input.Data.Attributes.VarName
 	}
 
+	// data.attributes.external_id can be set once, while the secret has
+	// none (adoption, TAS-49); omitted, the stored one is kept.
+	ref, err := bindExternalRef(c)
+	if err != nil {
+		a.writeExternalIDError(c, services.ExternalKindSecret, "", err)
+		return
+	}
+	if ref.ExternalID != "" {
+		secret.ExternalID = ref.ExternalID
+	}
+	if ref.ManagedBy != "" {
+		secret.ManagedBy = ref.ManagedBy
+	}
+
 	// Only update the value if the user actually provided a new secret value.
 	// When editing, the frontend loads the placeholder reference (e.g. $SECRET/NAME)
 	// and may send it back unchanged — we must not overwrite the real encrypted value.
@@ -263,6 +288,10 @@ func (a *API) updateSecret(c *gin.Context) {
 	}
 	if err := a.service.UpdateSecret(secret, oldName, dest, valueChanged); err != nil {
 		if secretNameConflict(c, err) {
+			return
+		}
+		if externalRefWriteError(err) {
+			a.writeExternalIDError(c, services.ExternalKindSecret, ref.ExternalID, err)
 			return
 		}
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
@@ -383,6 +412,14 @@ func (a *API) listSecrets(c *gin.Context) {
 	if opts.Filters, ok = a.listWorkspaceScopes(c, "secrets", ""); !ok {
 		return
 	}
+	// ?external_id= (TAS-49).
+	extFilter, ok := externalIDListFilter(c)
+	if !ok {
+		return
+	}
+	if extFilter != nil {
+		opts.Filters = append(opts.Filters, extFilter)
+	}
 	secrets, totalCount, totalPages, err := secrets.ListSecrets(a.config.DB, pageSize, pageNumber, all, opts.Scopes("var_name")...)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
@@ -450,6 +487,7 @@ func serializeSecret(secret *secrets.Secret, refs map[string][]services.SecretRe
 	response.Attributes.VarName = secret.VarName
 	response.Attributes.HasValue = secret.HasValue()
 	response.Attributes.WorkspaceID = secret.WorkspaceID
+	response.Attributes.ExternalRefAttributes = externalRefAttributes(secret)
 	response.Attributes.ReferencedBy = make([]SecretReferenceResponse, 0, len(refs[secret.VarName]))
 	for _, ref := range refs[secret.VarName] {
 		response.Attributes.ReferencedBy = append(response.Attributes.ReferencedBy, SecretReferenceResponse{
