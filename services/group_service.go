@@ -37,6 +37,12 @@ func (s *Service) refuseServiceAccountMembers(userIDs []uint) error {
 }
 
 func (s *Service) CreateGroup(name string, userIDs, catalogueIDs, dataCatalogueIDs, toolCatalogueIDs []uint) (*models.Group, error) {
+	return s.CreateGroupWithRef(models.ExternalRef{}, name, userIDs, catalogueIDs, dataCatalogueIDs, toolCatalogueIDs)
+}
+
+// CreateGroupWithRef is CreateGroup with the group's external_id and
+// managed_by (POST and PUT by external_id).
+func (s *Service) CreateGroupWithRef(ref models.ExternalRef, name string, userIDs, catalogueIDs, dataCatalogueIDs, toolCatalogueIDs []uint) (*models.Group, error) {
 	if err := s.validateGroupName(name, 0); err != nil {
 		return nil, err
 	}
@@ -45,7 +51,8 @@ func (s *Service) CreateGroup(name string, userIDs, catalogueIDs, dataCatalogueI
 	}
 
 	group := &models.Group{
-		Name: name,
+		Name:        name,
+		ExternalRef: ref,
 	}
 
 	group.ParseAssociations(userIDs, catalogueIDs, dataCatalogueIDs, toolCatalogueIDs)
@@ -71,6 +78,13 @@ func (s *Service) GetGroupByID(id uint, preloads ...string) (*models.Group, erro
 }
 
 func (s *Service) UpdateGroup(id uint, name string, userIDs, catalogueIDs, dataCatalogueIDs, toolCatalogueIDs []uint) (*models.Group, error) {
+	return s.UpdateGroupWithRef(id, models.ExternalRef{}, name, userIDs, catalogueIDs, dataCatalogueIDs, toolCatalogueIDs)
+}
+
+// UpdateGroupWithRef is UpdateGroup that also sets the external_id (once,
+// while the group has none) and managed_by; empty ref fields keep the
+// stored ones.
+func (s *Service) UpdateGroupWithRef(id uint, ref models.ExternalRef, name string, userIDs, catalogueIDs, dataCatalogueIDs, toolCatalogueIDs []uint) (*models.Group, error) {
 	if err := s.validateGroupName(name, id); err != nil {
 		return nil, err
 	}
@@ -85,8 +99,13 @@ func (s *Service) UpdateGroup(id uint, name string, userIDs, catalogueIDs, dataC
 
 	// New members of a team with roles bound to it take admin seats.
 	err = s.inUserChange(func(tx *gorm.DB) error {
-		if name != "" && name != group.Name {
-			group.Name = name
+		refChanged := ref.ExternalID != "" && ref.ExternalID != group.ExternalID ||
+			ref.ManagedBy != "" && ref.ManagedBy != group.ManagedBy
+		if name != "" && name != group.Name || refChanged {
+			if name != "" {
+				group.Name = name
+			}
+			setRef(&group.ExternalRef, ref)
 			if err := group.Update(tx); err != nil {
 				return err
 			}
@@ -116,6 +135,19 @@ func (s *Service) UpdateGroup(id uint, name string, userIDs, catalogueIDs, dataC
 }
 
 func (s *Service) DeleteGroup(id uint) error {
+	if err := s.DeleteGroupNoEvent(id); err != nil {
+		return err
+	}
+	// Emit system event
+	if s.SystemEvents != nil {
+		s.SystemEvents.EmitGroupDeleted(id, 0)
+	}
+	return nil
+}
+
+// DeleteGroupNoEvent is DeleteGroup without the deleted event: DELETE by
+// external_id emits it, with the external_id.
+func (s *Service) DeleteGroupNoEvent(id uint) error {
 	group, err := s.GetGroupByID(id)
 	if err != nil {
 		return err
@@ -167,16 +199,7 @@ func (s *Service) DeleteGroup(id uint) error {
 		return err
 	}
 
-	if err := s.syncAdminFlags(members...); err != nil {
-		return err
-	}
-
-	// Emit system event
-	if s.SystemEvents != nil {
-		s.SystemEvents.EmitGroupDeleted(id, 0)
-	}
-
-	return nil
+	return s.syncAdminFlags(members...)
 }
 
 func (s *Service) AddUserToGroup(userID, groupID uint) error {
@@ -226,34 +249,36 @@ func (s *Service) GetGroupUsers(groupID uint, pageSize int, pageNumber int, all 
 	return users, totalCount, totalPages, nil
 }
 
-func (s *Service) GetAllGroups(pageSize int, pageNumber int, all bool, sort string) (models.Groups, int64, int, error) {
+func (s *Service) GetAllGroups(pageSize int, pageNumber int, all bool, sort string, scopes ...func(*gorm.DB) *gorm.DB) (models.Groups, int64, int, error) {
 	var groups models.Groups
-	totalCount, totalPages, err := groups.GetAll(s.DB, pageSize, pageNumber, all, sort, "Catalogues", "DataCatalogues", "ToolCatalogues")
+	totalCount, totalPages, err := groups.GetAll(s.DB.Scopes(scopes...), pageSize, pageNumber, all, sort, "Catalogues", "DataCatalogues", "ToolCatalogues")
 	if err != nil {
 		return nil, 0, 0, err
 	}
 	return groups, totalCount, totalPages, nil
 }
 
-func (s *Service) SearchGroups(term string, pageSize int, pageNumber int, all bool, sort string) (models.Groups, int64, int, error) {
+func (s *Service) SearchGroups(term string, pageSize int, pageNumber int, all bool, sort string, scopes ...func(*gorm.DB) *gorm.DB) (models.Groups, int64, int, error) {
 	var groups models.Groups
-	totalCount, totalPages, err := groups.SearchByTerm(s.DB, term, pageSize, pageNumber, all, sort, "Catalogues", "DataCatalogues", "ToolCatalogues")
+	totalCount, totalPages, err := groups.SearchByTerm(s.DB.Scopes(scopes...), term, pageSize, pageNumber, all, sort, "Catalogues", "DataCatalogues", "ToolCatalogues")
 	if err != nil {
 		return nil, 0, 0, err
 	}
 	return groups, totalCount, totalPages, nil
 }
 
-func (s *Service) GetGroupsWithMemberCounts(term string, pageSize int, pageNumber int, all bool, sort string) (models.Groups, []models.GroupMemberCount, int64, int, error) {
+// GetGroupsWithMemberCounts lists the groups (scopes filter them, e.g. by
+// external_id) with their member counts.
+func (s *Service) GetGroupsWithMemberCounts(term string, pageSize int, pageNumber int, all bool, sort string, scopes ...func(*gorm.DB) *gorm.DB) (models.Groups, []models.GroupMemberCount, int64, int, error) {
 	var groups models.Groups
 	var totalCount int64
 	var totalPages int
 	var err error
 
 	if term != "" {
-		groups, totalCount, totalPages, err = s.SearchGroups(term, pageSize, pageNumber, all, sort)
+		groups, totalCount, totalPages, err = s.SearchGroups(term, pageSize, pageNumber, all, sort, scopes...)
 	} else {
-		groups, totalCount, totalPages, err = s.GetAllGroups(pageSize, pageNumber, all, sort)
+		groups, totalCount, totalPages, err = s.GetAllGroups(pageSize, pageNumber, all, sort, scopes...)
 	}
 
 	if err != nil {

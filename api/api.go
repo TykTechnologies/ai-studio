@@ -669,6 +669,7 @@ func (a *API) setupRoutes() error {
 	v1.GET("/groups/:id", authz.Read("groups"), a.getGroup)
 	v1.PATCH("/groups/:id", authz.Write("groups"), a.updateGroup)
 	v1.DELETE("/groups/:id", authz.Delete("groups"), a.deleteGroup)
+	a.registerGroupExternalIDRoutes(v1)
 	// Also the team lookup of the App form (workspace_lookups.go).
 	v1.InWorkspace().HandleAnyFn("GET", "/groups", lookupPerms(authz.Read("groups"), groupsLookupWrites...), a.groupsLookup(a.listGroups))
 	v1.POST("/groups/:id/users", authz.Write("groups"), a.addUserToGroup)

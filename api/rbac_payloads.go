@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"sort"
 	"errors"
@@ -224,12 +225,17 @@ func (a *API) finishGroup(c *gin.Context, group GroupResponse) GroupResponse {
 }
 
 func (a *API) finishGroupRoles(c *gin.Context, group *GroupResponse) {
+	a.attachGroupRoles(c.Request.Context(), group)
+}
+
+// attachGroupRoles sets the roles bound to the group (when RBAC is on).
+func (a *API) attachGroupRoles(ctx context.Context, group *GroupResponse) {
 	svc := a.service.Authz()
 	if !svc.Enabled() {
 		return
 	}
 	id, _ := strconv.ParseUint(group.ID, 10, 64)
-	if byGroup, err := svc.RolesForSubjects(c.Request.Context(), models.RoleBindingSubjectGroup, []uint{uint(id)}); err == nil {
+	if byGroup, err := svc.RolesForSubjects(ctx, models.RoleBindingSubjectGroup, []uint{uint(id)}); err == nil {
 		group.Attributes.Roles = roleSummaries(byGroup[uint(id)])
 	}
 }

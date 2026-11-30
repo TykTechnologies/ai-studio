@@ -129,6 +129,8 @@ func serializeGroups(groups models.Groups) []GroupResponse {
 			ID:   strconv.FormatUint(uint64(group.ID), 10),
 			Attributes: GroupAttributes{
 				Name: group.Name,
+
+				ExternalRefAttributes: externalRefAttributes(group.ExternalRef, group.UpdatedAt),
 			},
 		}
 	}
