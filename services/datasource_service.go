@@ -50,10 +50,19 @@ func (s *Service) CreateDatasource(name, shortDesc, longDesc, icon, url string, 
 
 // CreateDatasourceWithDB creates a new datasource using the provided DB connection (supports transactions).
 func (s *Service) CreateDatasourceWithDB(db *gorm.DB, name, shortDesc, longDesc, icon, url string, privacyScore int, userID uint, tagNames []string, dbConnString, dbSourceType, dbConnAPIKey, dbName string, embed EmbedderInput, active bool, namespace ...string) (*models.Datasource, error) {
+	return s.CreateDatasourceWithRef(db, models.ExternalRef{}, name, shortDesc, longDesc, icon, url, privacyScore, userID, tagNames,
+		dbConnString, dbSourceType, dbConnAPIKey, dbName, embed, active, namespace...)
+}
+
+// CreateDatasourceWithRef is CreateDatasourceWithDB for a datasource with a
+// caller-defined external_id and managed_by (TAS-49), stored with the row so
+// the created event carries them.
+func (s *Service) CreateDatasourceWithRef(db *gorm.DB, ref models.ExternalRef, name, shortDesc, longDesc, icon, url string, privacyScore int, userID uint, tagNames []string, dbConnString, dbSourceType, dbConnAPIKey, dbName string, embed EmbedderInput, active bool, namespace ...string) (*models.Datasource, error) {
 	if err := vectorStoreAvailable(dbSourceType); err != nil {
 		return nil, err
 	}
 	datasource := &models.Datasource{
+		ExternalRef:      ref,
 		Name:             name,
 		ShortDescription: shortDesc,
 		LongDescription:  longDesc,
@@ -318,6 +327,35 @@ func (s *Service) GetDatasourceByIDResolved(id uint) (*models.Datasource, error)
 }
 
 func (s *Service) DeleteDatasource(id uint) error {
+	return s.deleteDatasource(id, true)
+}
+
+// DeleteDatasourceWithoutEvent is DeleteDatasource without the
+// system.datasource.deleted event, for a caller that emits it itself
+// (DELETE /datasources/by-external-id/..., whose event carries the
+// external_id).
+func (s *Service) DeleteDatasourceWithoutEvent(id uint) error {
+	return s.deleteDatasource(id, false)
+}
+
+// SetDatasourceExternalRef sets a datasource's external_id (adoption: only
+// while it has none, see models.ErrExternalIDImmutable) and managed_by;
+// empty values leave the stored ones.
+func (s *Service) SetDatasourceExternalRef(id uint, ref models.ExternalRef) error {
+	updates := map[string]interface{}{}
+	if ref.ExternalID != "" {
+		updates["external_id"] = ref.ExternalID
+	}
+	if ref.ManagedBy != "" {
+		updates["managed_by"] = ref.ManagedBy
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+	return s.DB.Model(&models.Datasource{ID: id}).Updates(updates).Error
+}
+
+func (s *Service) deleteDatasource(id uint, emit bool) error {
 	datasource, err := s.GetDatasourceByID(id)
 	if err != nil {
 		return err
@@ -362,7 +400,7 @@ func (s *Service) DeleteDatasource(id uint) error {
 	}
 
 	// Emit system event
-	if s.SystemEvents != nil {
+	if emit && s.SystemEvents != nil {
 		s.SystemEvents.EmitDatasourceDeleted(id, datasource.UserID)
 	}
 
