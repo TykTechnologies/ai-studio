@@ -34,6 +34,10 @@ func (a *API) createGroup(c *gin.Context) {
 		helpers.SendErrorResponse(c, helpers.NewBadRequestError("malformed request body: "+err.Error()))
 		return
 	}
+	// Catalogue references by external_id are PUT by-external-id's (p8a.80).
+	if !refuseApplyOnlyRefs(c, "groups", "catalogue_external_ids", "data_catalogue_external_ids", "tool_catalogue_external_ids") {
+		return
+	}
 	// Optional data.attributes.external_id and managed_by.
 	ref, err := bindExternalRef(c)
 	if err != nil {
@@ -136,6 +140,10 @@ func (a *API) updateGroup(c *gin.Context) {
 	var input GroupInput
 	if err := c.ShouldBindBodyWith(&input, binding.JSON); err != nil {
 		helpers.SendErrorResponse(c, helpers.NewBadRequestError("malformed request body: "+err.Error()))
+		return
+	}
+	// Catalogue references by external_id are PUT by-external-id's (p8a.80).
+	if !refuseApplyOnlyRefs(c, "groups", "catalogue_external_ids", "data_catalogue_external_ids", "tool_catalogue_external_ids") {
 		return
 	}
 	// An omitted member or catalogue list keeps the stored one: a rename
