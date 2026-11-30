@@ -450,6 +450,10 @@ All endpoints must be replicas of one AI Studio deployment (one database), with 
 
 The endpoint an edge is on is shown in its log (`Connected to control plane`, with `control_endpoint`), in the body of its `/ready` endpoint (`control_endpoint`, `control_connected`; the probe stays 200 while the edge has no control plane) and in the metric `microgateway_control_connected{endpoint="..."}`, which is 1 for the endpoint in use and 0 for the others.
 
+### Behind an HTTP(S) proxy
+
+The edge's gRPC connection to AI Studio honors `HTTPS_PROXY`. When the control plane is inside your network, list its host in `NO_PROXY` on every edge (for example `NO_PROXY=ai-studio.internal`), or the edge sends the connection to the proxy. LLM, tool, data source and guardrail calls from the edge go through the proxy as on AI Studio. See [Outbound proxy](./deployment-outbound-proxy.md).
+
 ### Starting without a control plane
 
 By default an edge exits if no control plane accepts it at start-up. With `EDGE_START_FROM_LAST_KNOWN_GOOD=true` it can start from the configuration it last applied instead:

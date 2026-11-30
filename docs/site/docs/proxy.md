@@ -425,6 +425,8 @@ OCI plugin registries, their signatures and token servers, marketplace index URL
 
 A refused upstream answers `502`, and the error message says why, naming the setting (for example `upstream endpoint not permitted: upstream host "10.0.0.5" is an internal address — blocked by LLM_UPSTREAM_BLOCK_INTERNAL`). This is the same on every route: `/llm/`, the `/ai/` and unified `/v1` bridges, and native routes.
 
-**What it does not cover:** SSO and identity providers, SMTP, the hub-to-edge gRPC connection and marketplace index fetches, which are operator configuration. Restrict those with network policy (a Kubernetes `NetworkPolicy`, firewall rules or an egress proxy).
+**What it does not cover:** SSO and identity providers, SMTP and the hub-to-edge gRPC connection, which are operator configuration. Restrict those with network policy (a Kubernetes `NetworkPolicy`, firewall rules or an egress proxy). Marketplace index fetches are covered, by the plugin host rule above.
+
+**Behind an HTTP(S) proxy** (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`), the proxy may be on an internal address, and the policy is applied to each request's target by name before the request is handed to the proxy. See [Outbound proxy](./deployment-outbound-proxy.md) for what is proxied, what to put in `NO_PROXY`, and proxy-only DNS.
 
 For the metrics and traces the Proxy emits — request latency, time to first token, token usage, cost and policy blocks — see [Observability](./observability.md).

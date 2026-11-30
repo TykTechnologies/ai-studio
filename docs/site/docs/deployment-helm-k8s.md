@@ -621,6 +621,8 @@ microgateway:
 a cluster host does not restrict the external providers you are already using.
 See [Running Alongside the Kubernetes Inference Gateway](./deployment-kubernetes-inference-gateway.md).
 
+If the cluster reaches the internet through an HTTP(S) proxy, set `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` in the AI Studio and Microgateway containers' environment, with `.svc.cluster.local` and the AI Studio Service in `NO_PROXY`. See [Outbound proxy](./deployment-outbound-proxy.md).
+
 ### Monitoring and Tracing
 
 ```yaml
