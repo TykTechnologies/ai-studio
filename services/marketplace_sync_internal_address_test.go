@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync/atomic"
 	"testing"
 
@@ -43,7 +44,11 @@ func TestMarketplaceSyncRefusesAnInternalIndex(t *testing.T) {
 		var stored models.MarketplaceIndex
 		require.NoError(t, db.First(&stored, idx.ID).Error)
 		assert.Equal(t, "error", stored.SyncStatus)
-		assert.Equal(t, marketplace.ErrFetchFailed.Error(), stored.SyncError, "the stored error does not say what answered")
+		// The stored error names the refused host and the setting that
+		// allows it, never what answered there.
+		assert.Contains(t, stored.SyncError, `"`+hostOf(t, source)+`"`)
+		assert.Contains(t, stored.SyncError, "LLM_UPSTREAM_ALLOWED_INTERNAL_HOSTS")
+		assert.NotContains(t, stored.SyncError, "apiVersion")
 	}
 	assert.Zero(t, hits.Load(), "no request may reach the internal server")
 
@@ -54,4 +59,11 @@ func TestMarketplaceSyncRefusesAnInternalIndex(t *testing.T) {
 	err := ms.SyncIndex(context.Background(), idx, false)
 	require.NotErrorIs(t, err, marketplace.ErrFetchFailed)
 	assert.Positive(t, hits.Load())
+}
+
+func hostOf(t *testing.T, rawURL string) string {
+	t.Helper()
+	u, err := url.Parse(rawURL)
+	require.NoError(t, err)
+	return u.Hostname()
 }

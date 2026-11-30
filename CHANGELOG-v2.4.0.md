@@ -7,6 +7,9 @@
 ### Networking
 - **LLM, tool, data source and guardrail calls failed behind an HTTP(S) proxy on an internal address** (2.3.0 regression, TAS-36). With `HTTPS_PROXY` / `HTTP_PROXY` pointing at a proxy on a private address, as corporate egress proxies usually are, and internal-address blocking on (the default since 2.3.0), every such call was refused with `connection to internal address … blocked by LLM_UPSTREAM_BLOCK_INTERNAL`: the check was applied to the connection to the proxy. This hit LLM upstreams on AI Studio and on edges (streaming included), Studio Chat, embedders, tools, vector stores, and Enterprise guardrail providers and filter HTTP calls. The proxy is now connected to without the check, and the request's target is checked by name before it is handed to the proxy: an internal target, or one that does not resolve on the host, is refused with an error naming the host and the setting. A host in `LLM_UPSTREAM_ALLOWED_INTERNAL_HOSTS`, or covered by an asset's **Allow internal host** switch, is allowed through the proxy (in 2.3.0 those exemptions were matched against the proxy, so they did nothing behind one). A target in `NO_PROXY` is connected to directly and checked as before.
 
+### Plugins and marketplace
+- **A refused marketplace host now says which host and how to allow it.** Adding a marketplace, and its sync status, showed only "the marketplace URL could not be fetched" when the host was an internal address, resolved to one or did not resolve on the host (a proxy-only network). The error now names the host and `LLM_UPSTREAM_ALLOWED_INTERNAL_HOSTS`. Marketplace fetches have honored `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` since 2.3.0 (TAS-36); this is now covered by tests.
+
 ## Upgrade notes
 
 ### Network access
