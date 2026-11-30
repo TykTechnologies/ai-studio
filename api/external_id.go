@@ -399,11 +399,25 @@ func (h externalIDRoutes[T]) delete(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// primaryKey reads a model's ID field.
+// primaryKey reads a model's uint ID field; 0 when it has none (every
+// model embedding ExternalRef has gorm.Model's).
 func primaryKey(obj interface{}) uint {
 	v := reflect.ValueOf(obj)
 	for v.Kind() == reflect.Ptr {
+		if v.IsNil() {
+			return 0
+		}
 		v = v.Elem()
 	}
-	return uint(v.FieldByName("ID").Uint())
+	if v.Kind() != reflect.Struct {
+		return 0
+	}
+	f := v.FieldByName("ID")
+	switch {
+	case !f.IsValid():
+		return 0
+	case f.CanUint():
+		return uint(f.Uint())
+	}
+	return 0
 }

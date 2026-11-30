@@ -393,3 +393,11 @@ func TestModelPriceByExternalID_Postgres(t *testing.T) {
 		assert.Equal(t, int64(1), pgtest.LiveRows(t, db, "model_prices", concurrent, true))
 	})
 }
+
+func TestPrimaryKeyNeverPanics(t *testing.T) {
+	assert.Equal(t, uint(7), primaryKey(&models.ModelPrice{ID: 7}))
+	assert.Zero(t, primaryKey((*models.ModelPrice)(nil)))
+	assert.Zero(t, primaryKey(struct{ Name string }{}))
+	assert.Zero(t, primaryKey(struct{ ID string }{"x"}))
+	assert.Zero(t, primaryKey(42))
+}
