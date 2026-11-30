@@ -151,6 +151,11 @@ func TestGroupByExternalID_Postgres(t *testing.T) {
 		// Refused before anything is written: members sent (400), both
 		// forms of a list (400), an unknown reference by external_id or
 		// by id (422).
+		// A catalogue id that is certainly not live: a deleted catalogue's.
+		deleted := &models.Catalogue{Name: fmt.Sprintf("Deleted catalogue %d", appExtSeq.Add(1))}
+		require.NoError(t, db.Create(deleted).Error)
+		require.NoError(t, db.Delete(deleted).Error)
+		gone := deleted.ID
 		other := fmt.Sprintf("groups/refused/%d", appExtSeq.Add(1))
 		otherPath := "/api/v1/groups/by-external-id/" + other
 		for _, tc := range []struct {
@@ -160,7 +165,7 @@ func TestGroupByExternalID_Postgres(t *testing.T) {
 			{map[string]any{"members": []uint{f.userID}}, http.StatusBadRequest},
 			{map[string]any{"catalogues": []uint{ids[0]}, "catalogue_external_ids": []string{ext[0]}}, http.StatusBadRequest},
 			{map[string]any{"tool_catalogue_external_ids": []string{"tool-catalogues/missing"}}, http.StatusUnprocessableEntity},
-			{map[string]any{"catalogues": []uint{ids[0] + 100000}}, http.StatusUnprocessableEntity},
+			{map[string]any{"catalogues": []uint{gone}}, http.StatusUnprocessableEntity},
 		} {
 			w = f.do(http.MethodPut, otherPath, groupBody("Refused "+other, tc.attrs))
 			assert.Equal(t, tc.code, w.Code, "%v: %s", tc.attrs, w.Body.String())
@@ -169,9 +174,9 @@ func TestGroupByExternalID_Postgres(t *testing.T) {
 		require.NoError(t, db.Model(&models.Group{}).Where("external_id = ? OR name = ?", other, "Refused "+other).Count(&n).Error)
 		assert.Zero(t, n, "nothing written")
 		// The same unknown id on POST and PATCH: 422, nothing written.
-		w = f.do(http.MethodPost, "/api/v1/groups", groupBody("Refused POST "+other, map[string]any{"catalogues": []uint{ids[0] + 100000}}))
+		w = f.do(http.MethodPost, "/api/v1/groups", groupBody("Refused POST "+other, map[string]any{"catalogues": []uint{gone}}))
 		assert.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
-		w = f.do(http.MethodPatch, fmt.Sprintf("/api/v1/groups/%d", id), groupBody(name, map[string]any{"catalogues": []uint{ids[0] + 100000}}))
+		w = f.do(http.MethodPatch, fmt.Sprintf("/api/v1/groups/%d", id), groupBody(name, map[string]any{"catalogues": []uint{gone}}))
 		assert.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
 		assert.Equal(t, [3][]uint{{}, {ids[1]}, {}}, normalizeLinks(groupLinksOf(t, db, id)), "PATCH wrote nothing")
 
