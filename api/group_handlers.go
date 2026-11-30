@@ -10,6 +10,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/entitlements"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
@@ -29,8 +30,14 @@ import (
 // @Security BearerAuth
 func (a *API) createGroup(c *gin.Context) {
 	var input GroupInput
-	if err := c.ShouldBindJSON(&input); err != nil {
+	if err := c.ShouldBindBodyWith(&input, binding.JSON); err != nil {
 		helpers.SendErrorResponse(c, helpers.NewBadRequestError("malformed request body: "+err.Error()))
+		return
+	}
+	// Optional data.attributes.external_id and managed_by.
+	ref, err := bindExternalRef(c)
+	if err != nil {
+		a.writeExternalIDError(c, services.ExternalKindGroup, "", err)
 		return
 	}
 
@@ -49,8 +56,13 @@ func (a *API) createGroup(c *gin.Context) {
 		}
 		*link.ids = ids
 	}
+	// Every linked catalogue exists before anything is written (422).
+	if !a.requireGroupLinksLive(c, input.Data.Attributes.Catalogues, input.Data.Attributes.DataCatalogues, input.Data.Attributes.ToolCatalogues) {
+		return
+	}
 
-	group, err := a.service.CreateGroup(
+	group, err := a.service.CreateGroupWithRef(
+		ref,
 		input.Data.Attributes.Name,
 		input.Data.Attributes.Members,
 		input.Data.Attributes.Catalogues,
@@ -58,7 +70,7 @@ func (a *API) createGroup(c *gin.Context) {
 		input.Data.Attributes.ToolCatalogues,
 	)
 	if err != nil {
-		helpers.SendErrorResponse(c, err)
+		a.writeGroupError(c, ref, err)
 		return
 	}
 
@@ -138,12 +150,31 @@ func (a *API) updateGroup(c *gin.Context) {
 		helpers.SendErrorResponse(c, err)
 		return
 	}
+	// data.attributes.external_id can be set once, while the group has
+	// none (adoption, the Default group included); omitted, the stored one
+	// is kept.
+	ref, err := bindExternalRef(c)
+	if err != nil {
+		a.writeExternalIDError(c, services.ExternalKindGroup, "", err)
+		return
+	}
 	base := input.Data.Attributes
 	base.Name = stored.Name
 	base.Members, base.Catalogues, base.DataCatalogues, base.ToolCatalogues = stored.ExtractAssociationsIDs()
 	if err := patchOnto(&input.Data.Attributes, base, present); err != nil {
 		helpers.SendErrorResponse(c, helpers.NewBadRequestError(err.Error()))
 		return
+	}
+	// The lists the body sends (checked live below).
+	var submitted groupLinks
+	if _, ok := present["catalogues"]; ok {
+		submitted.Catalogues = append([]uint{}, input.Data.Attributes.Catalogues...)
+	}
+	if _, ok := present["data_catalogues"]; ok {
+		submitted.DataCatalogues = append([]uint{}, input.Data.Attributes.DataCatalogues...)
+	}
+	if _, ok := present["tool_catalogues"]; ok {
+		submitted.ToolCatalogues = append([]uint{}, input.Data.Attributes.ToolCatalogues...)
 	}
 	// A submitted catalogue list replaces the visible links only: links to
 	// catalogues the caller cannot see are kept.
@@ -166,9 +197,15 @@ func (a *API) updateGroup(c *gin.Context) {
 		}
 		*link.ids = ids
 	}
+	// Every catalogue the body links exists before anything is written
+	// (422); the kept stored links are not checked again.
+	if !a.requireGroupLinksLive(c, submitted.Catalogues, submitted.DataCatalogues, submitted.ToolCatalogues) {
+		return
+	}
 
-	group, err := a.service.UpdateGroup(
+	group, err := a.service.UpdateGroupWithRef(
 		uint(id),
+		ref,
 		input.Data.Attributes.Name,
 		input.Data.Attributes.Members,
 		input.Data.Attributes.Catalogues,
@@ -176,7 +213,7 @@ func (a *API) updateGroup(c *gin.Context) {
 		input.Data.Attributes.ToolCatalogues,
 	)
 	if err != nil {
-		helpers.SendErrorResponse(c, err)
+		a.writeGroupError(c, ref, err)
 		return
 	}
 
@@ -253,7 +290,16 @@ func (a *API) listGroups(c *gin.Context) {
 		sort = "id"
 	}
 
-	groups, memberCounts, totalCount, totalPages, err := a.service.GetGroupsWithMemberCounts(searchTerm, pageSize, pageNumber, all, sort)
+	var scopes []func(*gorm.DB) *gorm.DB
+	extFilter, ok := externalIDListFilterOn(c, "groups.external_id")
+	if !ok {
+		return
+	}
+	if extFilter != nil {
+		scopes = append(scopes, extFilter)
+	}
+
+	groups, memberCounts, totalCount, totalPages, err := a.service.GetGroupsWithMemberCounts(searchTerm, pageSize, pageNumber, all, sort, scopes...)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {
@@ -482,6 +528,7 @@ func serializeGroupForList(group *models.Group, memberCounts []models.GroupMembe
 	}
 
 	response.Attributes.Name = group.Name
+	response.Attributes.ExternalRefAttributes = externalRefAttributes(group.ExternalRef, group.UpdatedAt)
 	response.Attributes.UserCount = group.GetMembersCount(memberCounts)
 	response.Attributes.CatalogueCount = group.GetCataloguesCount()
 	response.Attributes.DataCatalogueCount = group.GetDataCataloguesCount()
@@ -526,6 +573,8 @@ func serializeGroup(group *models.Group) GroupResponse {
 		ID:   strconv.FormatUint(uint64(group.ID), 10),
 		Attributes: GroupAttributes{
 			Name: group.Name,
+
+			ExternalRefAttributes: externalRefAttributes(group.ExternalRef, group.UpdatedAt),
 		},
 	}
 
@@ -1125,6 +1174,11 @@ func (a *API) updateGroupCatalogues(c *gin.Context) {
 		return
 	}
 	_, storedCats, storedData, storedTools := stored.ExtractAssociationsIDs()
+	submitted := groupLinks{
+		append([]uint{}, req.Data.Attributes.Catalogues...),
+		append([]uint{}, req.Data.Attributes.DataCatalogues...),
+		append([]uint{}, req.Data.Attributes.ToolCatalogues...),
+	}
 	for _, link := range []struct {
 		kind   catalogueKind
 		ids    *[]uint
@@ -1139,6 +1193,11 @@ func (a *API) updateGroupCatalogues(c *gin.Context) {
 			return
 		}
 		*link.ids = ids
+	}
+	// Every catalogue the body links exists before anything is written
+	// (422); the kept stored links are not checked again.
+	if !a.requireGroupLinksLive(c, submitted.Catalogues, submitted.DataCatalogues, submitted.ToolCatalogues) {
+		return
 	}
 
 	err = a.service.UpdateGroupCatalogues(

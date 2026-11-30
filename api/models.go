@@ -128,6 +128,8 @@ type GroupAttributes struct {
 	DataCatalogues []DataCatalogueResponse `json:"data_catalogues,omitempty"`
 	ToolCatalogues []ToolCatalogueResponse `json:"tool_catalogues,omitempty"`
 	Roles          []rbac.RoleSummary      `json:"roles,omitempty"`
+
+	ExternalRefAttributes
 }
 
 // ErrorResponse represents an error response
@@ -1742,6 +1744,8 @@ type GroupListResponse struct {
 		DataCatalogueNames []string           `json:"data_catalogue_names"`
 		ToolCatalogueNames []string           `json:"tool_catalogue_names"`
 		Roles              []rbac.RoleSummary `json:"roles,omitempty"`
+
+		ExternalRefAttributes
 	} `json:"attributes"`
 }
 
