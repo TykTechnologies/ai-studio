@@ -179,7 +179,7 @@ One policy, defined on the server (`auth.DefaultPasswordPolicy`, `auth/password_
 
 - at least 8 characters (counted as Unicode code points, not bytes);
 - at least one uppercase letter `A-Z`, one lowercase letter `a-z` and one digit `0-9`;
-- at least one special character: **any character that is not an ASCII letter or digit**, so space, `_`, `-`, `~`, punctuation and non-ASCII characters all count. Before 2.4 only `!@#$%^&*(),.?":{}|<>` counted; the wider rule accepts every password the old one did.
+- at least one special character: **any character that is not an ASCII letter or digit**, so space, `_`, `-`, `~`, punctuation and non-ASCII characters all count. Before 2.4 only `!@#$%^&*(),.?":{}|<>` counted; the wider rule accepts every password the old character rules did. Before 2.4 the length was counted in bytes, so a password under 8 characters made partly of multibyte characters (such as `Aa1!ééé`, 7 characters, 10 bytes) passed and is now refused. The policy runs only when a password is set, so existing passwords keep working.
 
 It is enforced on self-registration (`/auth/register`), password reset (`/auth/reset-password`) and admin user creation (`POST /users`, for person accounts; service accounts have no password). A refusal is a 400 with the policy message: "password must be at least 8 characters long" when too short, otherwise "password must contain at least one uppercase letter, one lowercase letter, one number, and one special character". `auth.ValidatePassword` returns an `*auth.PasswordPolicyError` whose `Failed` lists every rule broken (`length`, `upper`, `lower`, `digit`, `special`); `AuthService.ValidatePasswordComplexity` is a wrapper over it.
 

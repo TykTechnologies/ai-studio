@@ -38,8 +38,12 @@ const passwordClassesMessage = "password must contain at least one uppercase let
 // against: at least 8 characters with an uppercase letter, a lowercase
 // letter, a digit and a special character. Special is any character that is
 // not an ASCII letter or digit (space, _, -, ~ and non-ASCII characters
-// included), a superset of the fixed punctuation set used before 2.4, so
-// every password that passed before still passes.
+// included), a superset of the fixed punctuation set used before 2.4, so the
+// character rules accept every password they accepted before. The length is
+// now counted in characters, not bytes: a password under 8 characters made
+// partly of multibyte characters, which the old byte count let through, is
+// refused. The rules run only when a password is set; existing passwords
+// keep working.
 func DefaultPasswordPolicy() PasswordPolicy {
 	return PasswordPolicy{
 		MinLength:      8,
