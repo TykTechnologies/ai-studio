@@ -111,6 +111,17 @@ This form provides a streamlined way for administrators to add and configure new
 
 ---
 
+### Set or reset a user's password
+
+The password of an existing user is not edited in the form. Open the user's details page (**Users**, then the user) and use the **Password** row:
+
+- **Set password** opens a dialog with the new password, its confirmation and the same criteria list as sign-up. **Set password** stays disabled until every rule is met and the two entries match. The user is signed out, and any reset link they were sent stops working; their API key keeps working. Setting your own password keeps you signed in.
+- **Send password reset email** asks for confirmation, then emails the user the same reset link as **Forgot password**. You never learn the new password, and the current one keeps working until the user follows the link. A disabled user cannot be sent one.
+
+The row needs permission to manage users, and does not appear for service accounts or for users of a host application AI Studio is embedded in, which have no AI Studio password. Only an Owner (in Community Edition, the first administrator) can change an Owner's password.
+
+---
+
 ### Service accounts
 
 A **service account** is a user for automation, such as the [Tyk Operator](./workspaces#operator-recipe) or a CI pipeline. Use one instead of a person's account whenever a program calls the AI Studio API.

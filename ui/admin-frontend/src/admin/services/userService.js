@@ -62,6 +62,17 @@ export const setUserPassword = async (userId, password) => {
   }
 };
 
+// sendPasswordResetEmail emails the user the reset link (administrators),
+// so the administrator never knows the new password.
+export const sendPasswordResetEmail = async (userId) => {
+  try {
+    const response = await apiClient.post(`/users/${userId}/password-reset`);
+    return response.data;
+  } catch (error) {
+    throw handleApiError(error);
+  }
+};
+
 export const skipQuickStartForUser = async (userId) => {
   try {
     const response = await apiClient.post(`/users/${userId}/skip-quick-start`);

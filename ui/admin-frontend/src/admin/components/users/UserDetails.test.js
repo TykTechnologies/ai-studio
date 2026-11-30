@@ -5,6 +5,7 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material/styles';
 import { createTheme } from '@mui/material';
 import UserDetails from './UserDetails';
+import { COMPLIANT } from '../../../test-utils/passwordSamples';
 import { EditionProvider } from '../../context/EditionContext';
 
 // Permission gates: the caller manages users, so every action renders.
@@ -35,6 +36,9 @@ jest.mock('../../utils/apiClient', () => {
     default: mockClient
   };
 });
+
+// The password policy reads the app config (defaults when absent).
+jest.mock('../../../config', () => ({ getConfig: jest.fn().mockReturnValue({}) }));
 
 // Mock axios for EditionContext
 jest.mock('axios', () => ({
@@ -393,5 +397,39 @@ describe('UserDetails Component', () => {
     fireEvent.click(screen.getByTestId('user-toggle-disabled'));
     await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/users/123/enable'));
     await waitFor(() => expect(screen.getByTestId('user-status-chip')).toHaveTextContent('Active'));
+  });
+
+  // TAS-22: the password actions, gated like the disable switch.
+  test.each([
+    ['a local user', { auth_source: 'local' }, true],
+    ['an SSO user', { auth_source: 'sso' }, true],
+    ['a service account', { account_type: 'service' }, false],
+    ['a host user', { auth_source: 'host' }, false],
+  ])('password actions for %s', async (_, attrs, shown) => {
+    mockUserFetch({ ...baseAttributes, ...attrs });
+    render(<UserDetails />, { wrapper: Wrapper });
+    await waitFor(() => {
+      expect(screen.getAllByText('User details')[0]).toBeInTheDocument();
+    });
+    await screen.findByTestId('user-status-chip');
+    if (shown) {
+      expect(screen.getByTestId('user-set-password')).toBeInTheDocument();
+      expect(screen.getByTestId('user-send-password-reset')).toBeInTheDocument();
+    } else {
+      expect(screen.queryByTestId('user-password-actions')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('user-set-password')).not.toBeInTheDocument();
+    }
+  });
+
+  test('setting a password shows a toast', async () => {
+    mockUserFetch({ ...baseAttributes, auth_source: 'local' });
+    apiClient.post.mockResolvedValue({ data: { data: {} } });
+    render(<UserDetails />, { wrapper: Wrapper });
+    fireEvent.click(await screen.findByTestId('user-set-password'));
+    fireEvent.change(screen.getByTestId('set-password-input'), { target: { value: COMPLIANT } });
+    fireEvent.change(screen.getByTestId('set-password-confirm'), { target: { value: COMPLIANT } });
+    fireEvent.click(screen.getByTestId('set-password-save'));
+    expect(await screen.findByText('Password set for Plain User')).toBeInTheDocument();
+    expect(apiClient.post).toHaveBeenCalledWith('/users/123/password', expect.anything());
   });
 });

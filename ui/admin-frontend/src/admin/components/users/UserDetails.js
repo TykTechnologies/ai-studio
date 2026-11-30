@@ -56,14 +56,15 @@ import {
   setUserDisabled,
 } from "../../services/userService";
 import useConfig from "../../hooks/useConfig";
+import UserPasswordActions, { userHasPassword } from "./UserPasswordActions";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import BlockIcon from "@mui/icons-material/Block";
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
-import { Chip, Dialog, DialogTitle, DialogContent, DialogContentText, DialogActions, Button } from "@mui/material";
+import { Chip, Dialog, DialogTitle, DialogContent, DialogContentText, DialogActions, Button, Snackbar } from "@mui/material";
 
 const UserDetails = () => {
   const { isEnterprise } = useEdition();
-  const { rbacEnabled } = usePermissions();
+  const { rbacEnabled, identity } = usePermissions();
   const [effectiveAccess, setEffectiveAccess] = useState(null);
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -294,6 +295,24 @@ const UserDetails = () => {
               </Can>
             </Box>
           </Grid>
+
+          {userHasPassword(user.attributes) && (
+            <Can permission={P.USERS_WRITE}>
+              <Grid item xs={3}>
+                <FieldLabel>Password:</FieldLabel>
+              </Grid>
+              <Grid item xs={9} data-testid="user-password-actions">
+                <UserPasswordActions
+                  user={user}
+                  isSelf={String(identity?.id) === String(id)}
+                  onMessage={(message) => {
+                    setSnackbarMessage(message);
+                    setShowSnackbar(true);
+                  }}
+                />
+              </Grid>
+            </Can>
+          )}
 
           <Grid item xs={3}>
             <FieldLabel>Origin:</FieldLabel>
@@ -586,6 +605,14 @@ const UserDetails = () => {
           sourceType="user"
           sourceId={parseInt(id)}
           initialSearch={debouncedChatSearch}
+        />
+        <Snackbar
+          open={showSnackbar}
+          autoHideDuration={4000}
+          onClose={() => setShowSnackbar(false)}
+          message={snackbarMessage}
+          anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+          data-testid="user-details-snackbar"
         />
       </ContentBox>
     </>
