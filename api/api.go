@@ -1539,6 +1539,7 @@ func (a *API) handleGetConfig(c *gin.Context) {
 		AllowSSOUserAPIKeys:  config.Get("").AllowSSOUserAPIKeys,
 		PasswordPolicy:       auth.DefaultPasswordPolicy(),
 	}
+	cfg.ExternallyManagedReadOnly = config.Get("").ExternallyManagedReadOnly
 	boot := a.frontendBootstrap()
 	cfg.BasePath = boot.BasePath
 	cfg.AuthMode = boot.AuthMode

@@ -35,7 +35,7 @@ import BulkActionsToolbar from "./BulkActionsToolbar";
  * - columns: [{ field, headerName, sortable, align, sx, renderCell(item), cellProps(item) }]
  * - data: rows; `rowKey` (default "id") names the identity field.
  * - actions: [{ key, label | label(item), onClick(item), disabled | disabled(item),
- *     disabledReason, hidden(item), icon, "data-testid" }] or a function
+ *     disabledReason | disabledReason(item), hidden(item), icon, "data-testid" }] or a function
  *     (item) => actions. Rendered as the per-row overflow menu.
  * - pagination: { page, pageSize, totalPages, onPageChange, onPageSizeChange }
  * - onRowClick(item)
@@ -396,9 +396,11 @@ const DataTable = memo(({
               {label}
             </MenuItem>
           );
-          if (disabled && action.disabledReason) {
+          const disabledReason =
+            typeof action.disabledReason === "function" ? action.disabledReason(selectedItem) : action.disabledReason;
+          if (disabled && disabledReason) {
             return (
-              <Tooltip key={action.key || label} title={action.disabledReason} placement="left">
+              <Tooltip key={action.key || label} title={disabledReason} placement="left">
                 <span>{menuItem}</span>
               </Tooltip>
             );

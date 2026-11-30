@@ -23,6 +23,13 @@ import {
   useWorkspaceAccess,
   WorkspaceFilter,
 } from "../components/workspaces/workspaceFields";
+import {
+  ManagedBadge,
+  managedByOf,
+  useManagedListLock,
+  lockRowActions,
+  lockBulkActions,
+} from "../components/common/ExternallyManaged";
 
 const chips = (items, labelOf) => (
   <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
@@ -43,6 +50,7 @@ const DataCatalogList = () => {
   const workspaceColumn = useWorkspaceColumn();
   const { workspaceId, setWorkspaceId, params: workspaceParams } = useWorkspaceFilter();
   const [dataCatalogs, setDataCatalogs] = useState([]);
+  const { isLocked } = useManagedListLock(dataCatalogs);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const { notify, snackbarProps } = useFeedbackSnackbar();
@@ -104,7 +112,12 @@ const DataCatalogList = () => {
   };
 
   const columns = useMemo(() => [
-    { field: "name", headerName: "Name", sortable: true, renderCell: (catalog) => catalog.attributes.name },
+    { field: "name", headerName: "Name", sortable: true, renderCell: (catalog) => (
+      <>
+        {catalog.attributes.name}
+        <ManagedBadge managedBy={managedByOf(catalog)} />
+      </>
+    ) },
     { field: "short_description", headerName: "Description", renderCell: (catalog) => catalog.attributes.short_description },
     {
       field: "datasources",
@@ -128,14 +141,14 @@ const DataCatalogList = () => {
   // Deleting needs data-catalogues:delete in its Workspace, as on the server.
   const deleteOn = (catalog) => canOn(catalog?.attributes?.workspace_id, P.DATA_CATALOGUES_DELETE);
 
-  const rowActions = [
+  const rowActions = lockRowActions([
     { key: "edit", label: "Edit data catalog", onClick: (catalog) => handleEdit(catalog.id), hidden: (catalog) => !writeOn(catalog) },
     { key: "delete", label: "Delete data catalog", onClick: (catalog) => handleDelete(catalog.id), hidden: (catalog) => !deleteOn(catalog) },
-  ];
+  ], isLocked);
 
   const bulkActions = useMemo(
-    () => standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete }),
-    [bulk.run, bulk.requestDelete],
+    () => lockBulkActions(standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete }), isLocked),
+    [bulk.run, bulk.requestDelete, isLocked],
   );
 
   if (error && dataCatalogs.length === 0) {

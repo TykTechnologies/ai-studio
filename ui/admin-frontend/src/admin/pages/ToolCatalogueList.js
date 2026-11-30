@@ -23,6 +23,13 @@ import {
   useWorkspaceAccess,
   WorkspaceFilter,
 } from "../components/workspaces/workspaceFields";
+import {
+  ManagedBadge,
+  managedByOf,
+  useManagedListLock,
+  lockRowActions,
+  lockBulkActions,
+} from "../components/common/ExternallyManaged";
 
 const chips = (items, labelOf) => (
   <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
@@ -42,6 +49,7 @@ const ToolCatalogueList = memo(() => {
   const workspaceColumn = useWorkspaceColumn();
   const { workspaceId, setWorkspaceId, params: workspaceParams } = useWorkspaceFilter();
   const [toolCatalogues, setToolCatalogues] = useState([]);
+  const { isLocked } = useManagedListLock(toolCatalogues);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const { notify, snackbarProps } = useFeedbackSnackbar();
@@ -104,7 +112,12 @@ const ToolCatalogueList = memo(() => {
   }, [navigate]);
 
   const columns = useMemo(() => [
-    { field: "name", headerName: "Name", sortable: true, renderCell: (catalogue) => catalogue.attributes.name },
+    { field: "name", headerName: "Name", sortable: true, renderCell: (catalogue) => (
+      <>
+        {catalogue.attributes.name}
+        <ManagedBadge managedBy={managedByOf(catalogue)} />
+      </>
+    ) },
     { field: "short_description", headerName: "Description", renderCell: (catalogue) => catalogue.attributes.short_description },
     {
       field: "tools",
@@ -128,14 +141,14 @@ const ToolCatalogueList = memo(() => {
   // Deleting needs tool-catalogues:delete in its Workspace, as on the server.
   const deleteOn = (catalogue) => canOn(catalogue?.attributes?.workspace_id, P.TOOL_CATALOGUES_DELETE);
 
-  const rowActions = [
+  const rowActions = lockRowActions([
     { key: "edit", label: "Edit", onClick: (catalogue) => handleEdit(catalogue.id), hidden: (catalogue) => !writeOn(catalogue) },
     { key: "delete", label: "Delete", onClick: (catalogue) => handleDelete(catalogue.id), hidden: (catalogue) => !deleteOn(catalogue) },
-  ];
+  ], isLocked);
 
   const bulkActions = useMemo(
-    () => standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete }),
-    [bulk.run, bulk.requestDelete],
+    () => lockBulkActions(standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete }), isLocked),
+    [bulk.run, bulk.requestDelete, isLocked],
   );
 
   if (error && toolCatalogues.length === 0)

@@ -33,6 +33,7 @@ import {
 } from "./GuardrailConfigForm";
 import Can from "../rbac/Can";
 import { P } from "../../rbac/permissions";
+import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
 
 const BACKSTOP_DISPLAY = { off: "Off", log: "Log", enforce: "Enforce" };
 
@@ -77,6 +78,8 @@ const FilterDetails = () => {
     }
   };
 
+  const { managedBy, externalId, locked: managedLocked } = useManagedDetail(filter);
+
   if (loading) return <CircularProgress />;
   if (!filter) return <Typography>Filter not found</Typography>;
 
@@ -98,7 +101,10 @@ const FilterDetails = () => {
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
-        <Typography variant="headingXLarge">Filter details</Typography>
+        <Typography variant="headingXLarge">
+          Filter details
+          <ManagedBadge managedBy={managedBy} />
+        </Typography>
         <SecondaryLinkButton
           startIcon={<ArrowBackIcon />}
           onClick={() => navigate("/admin/filters")}
@@ -109,6 +115,7 @@ const FilterDetails = () => {
       </TitleBox>
       <ContentBox>
         <Section title="Filter Information">
+          <ExternalIdField externalId={externalId} />
           <Grid container spacing={2}>
             {row("Name", attrs.name)}
             {row("Description", attrs.description)}
@@ -237,13 +244,15 @@ const FilterDetails = () => {
 
         <Box mt={4} display="flex" justifyContent="flex-end">
           <Can permission={P.FILTERS_WRITE} workspaceId={attrs.workspace_id}>
-            <PrimaryButton
-              variant="contained"
-              startIcon={<EditIcon />}
-              onClick={() => navigate(`/admin/filters/edit/${id}`)}
-            >
-              Edit filter
-            </PrimaryButton>
+            <ManagedLock locked={managedLocked} managedBy={managedBy}>
+              <PrimaryButton
+                variant="contained"
+                startIcon={<EditIcon />}
+                onClick={() => navigate(`/admin/filters/edit/${id}`)}
+              >
+                Edit filter
+              </PrimaryButton>
+            </ManagedLock>
           </Can>
         </Box>
       </ContentBox>

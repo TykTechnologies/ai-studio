@@ -16,6 +16,13 @@ import { getVendorName, getVendorLogo } from "../utils/vendorLogos";
 import useListQuery from "../hooks/useListQuery";
 import useBulkActions, { standardBulkActions } from "../hooks/useBulkActions";
 import Can from "../components/rbac/Can";
+import {
+  ManagedBadge,
+  managedByOf,
+  useManagedListLock,
+  lockRowActions,
+  lockBulkActions,
+} from "../components/common/ExternallyManaged";
 import { P } from "../rbac/permissions";
 import {
   useWorkspaceColumn,
@@ -36,6 +43,7 @@ const LLMList = () => {
   const { notify, snackbarProps } = useFeedbackSnackbar();
 
   const { queryParams, updatePaginationData, searchTerm, tableProps } = useListQuery();
+  const { isLocked } = useManagedListLock(llms);
 
   const fetchLLMs = useCallback(async () => {
     try {
@@ -101,7 +109,17 @@ const LLMList = () => {
   };
 
   const columns = useMemo(() => [
-    { field: "name", headerName: "Name", sortable: true, renderCell: (llm) => llm.attributes.name },
+    {
+      field: "name",
+      headerName: "Name",
+      sortable: true,
+      renderCell: (llm) => (
+        <>
+          {llm.attributes.name}
+          <ManagedBadge managedBy={managedByOf(llm)} />
+        </>
+      ),
+    },
     { field: "short_description", headerName: "Short Description", renderCell: (llm) => llm.attributes.short_description },
     {
       field: "vendor",
@@ -168,7 +186,7 @@ const LLMList = () => {
   const deleteOn = useCallback((llm) => canOn(llm?.attributes?.workspace_id, P.LLMS_DELETE), [canOn]);
   const publishOn = useCallback((llm) => canOn(llm?.attributes?.workspace_id, P.LLMS_PUBLISH), [canOn]);
 
-  const rowActions = useMemo(() => [
+  const rowActions = useMemo(() => lockRowActions([
     { key: "edit", label: "Edit model provider", onClick: (llm) => navigate(`/admin/llms/edit/${llm.id}`), hidden: (llm) => !writeOn(llm) },
     { key: "delete", label: "Delete model provider", onClick: (llm) => setDeleteTarget(llm), hidden: (llm) => !deleteOn(llm) },
     {
@@ -177,14 +195,17 @@ const LLMList = () => {
       onClick: handleToggleActive,
       hidden: (llm) => !publishOn(llm),
     },
-  ], [navigate, handleToggleActive, writeOn, publishOn, deleteOn]);
+  ], isLocked), [navigate, handleToggleActive, writeOn, publishOn, deleteOn, isLocked]);
 
   const bulkActions = useMemo(
     () =>
-      standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete, canToggle: canPublish }).filter(
-        (action) => canDelete || action.key !== "delete",
+      lockBulkActions(
+        standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete, canToggle: canPublish }).filter(
+          (action) => canDelete || action.key !== "delete",
+        ),
+        isLocked,
       ),
-    [bulk.run, bulk.requestDelete, canDelete, canPublish],
+    [bulk.run, bulk.requestDelete, canDelete, canPublish, isLocked],
   );
 
   if (error && llms.length === 0) {

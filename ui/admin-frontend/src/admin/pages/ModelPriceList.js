@@ -28,6 +28,13 @@ import useListQuery from "../hooks/useListQuery";
 import useBulkActions, { standardBulkActions } from "../hooks/useBulkActions";
 import Can from "../components/rbac/Can";
 import { P } from "../rbac/permissions";
+import {
+  ManagedBadge,
+  managedByOf,
+  useManagedListLock,
+  lockRowActions,
+  lockBulkActions,
+} from "../components/common/ExternallyManaged";
 
 const perMillion = (price, field) =>
   `${((price.attributes[field] || 0) * 1000000).toFixed(2)} ${price.attributes.currency}`;
@@ -37,6 +44,7 @@ const priceName = (price) => price?.attributes?.model_name || String(price?.id ?
 const ModelPriceList = () => {
   const navigate = useNavigate();
   const [modelPrices, setModelPrices] = useState([]);
+  const { isLocked } = useManagedListLock(modelPrices);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selectedPrice, setSelectedPrice] = useState(null);
@@ -170,7 +178,12 @@ const ModelPriceList = () => {
   };
 
   const columns = useMemo(() => [
-    { field: "name", headerName: "Model Name", sortable: true, renderCell: (price) => price.attributes.model_name },
+    { field: "name", headerName: "Model Name", sortable: true, renderCell: (price) => (
+      <>
+        {price.attributes.model_name}
+        <ManagedBadge managedBy={managedByOf(price)} />
+      </>
+    ) },
     {
       field: "vendor",
       headerName: "Vendor",
@@ -198,16 +211,16 @@ const ModelPriceList = () => {
     },
   ], []);
 
-  const rowActions = useMemo(() => [
+  const rowActions = useMemo(() => lockRowActions([
     { key: "update", label: "Update model price", onClick: handleOpenUpdatePriceModal },
     { key: "edit", label: "Edit model price", onClick: (price) => navigate(`/admin/model-prices/edit/${price.id}`) },
     { key: "backfill", label: "Backfill unpriced history", onClick: handleOpenBackfill },
     { key: "delete", label: "Delete model price", onClick: (price) => handleDelete(price.id) },
-  ], [handleOpenUpdatePriceModal, navigate, handleOpenBackfill, handleDelete]);
+  ], isLocked), [handleOpenUpdatePriceModal, navigate, handleOpenBackfill, handleDelete, isLocked]);
 
   const bulkActions = useMemo(
-    () => standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete }),
-    [bulk.run, bulk.requestDelete],
+    () => lockBulkActions(standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete }), isLocked),
+    [bulk.run, bulk.requestDelete, isLocked],
   );
 
   if (error && modelPrices.length === 0) {

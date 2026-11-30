@@ -29,6 +29,7 @@ import {
 import Can from "../rbac/Can";
 import { P } from "../../rbac/permissions";
 import NotFound from "../../pages/NotFound";
+import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
 
 const ToolCatalogueDetails = () => {
   const [catalogue, setCatalogue] = useState(null);
@@ -61,6 +62,8 @@ const ToolCatalogueDetails = () => {
     }
   };
 
+  const { managedBy, externalId, locked: managedLocked } = useManagedDetail(catalogue);
+
   if (notFound) return <NotFound />;
   if (loading) return <CircularProgress />;
   if (error) return <Typography color="error">{error}</Typography>;
@@ -69,7 +72,10 @@ const ToolCatalogueDetails = () => {
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
-        <Typography variant="headingXLarge">Tool catalog details</Typography>
+        <Typography variant="headingXLarge">
+          Tool catalog details
+          <ManagedBadge managedBy={managedBy} />
+        </Typography>
         <SecondaryLinkButton
           startIcon={<ArrowBackIcon />}
           onClick={() => navigate("/admin/catalogs/tools")}
@@ -80,6 +86,7 @@ const ToolCatalogueDetails = () => {
       </TitleBox>
       <ContentBox>
         <Section title="Catalog Description">
+          <ExternalIdField externalId={externalId} />
           <Grid container spacing={2}>
             <Grid item xs={3}>
               <FieldLabel>Name:</FieldLabel>
@@ -196,13 +203,15 @@ const ToolCatalogueDetails = () => {
           alignItems="center"
         >
           <Can permission={P.TOOL_CATALOGUES_WRITE} workspaceId={catalogue.attributes?.workspace_id}>
-            <PrimaryButton
-              variant="contained"
-              startIcon={<EditIcon />}
-              onClick={() => navigate(`/admin/catalogs/tools/edit/${id}`)}
-            >
-              Edit catalog
-            </PrimaryButton>
+            <ManagedLock locked={managedLocked} managedBy={managedBy}>
+              <PrimaryButton
+                variant="contained"
+                startIcon={<EditIcon />}
+                onClick={() => navigate(`/admin/catalogs/tools/edit/${id}`)}
+              >
+                Edit catalog
+              </PrimaryButton>
+            </ManagedLock>
           </Can>
         </Box>
       </ContentBox>

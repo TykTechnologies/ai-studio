@@ -84,6 +84,7 @@ import {
   formatCost,
   modelDetailPath,
 } from "../../utils/modelUsage";
+import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
 
 // Column types drive sort behaviour for the "Models in use" table.
 const MODEL_COLUMN_TYPES = {
@@ -415,13 +416,18 @@ const LLMDetails = () => {
     </StyledTableHeaderCell>
   );
 
+  const { managedBy, externalId, locked: managedLocked } = useManagedDetail(llm);
+
   if (loading) return <CircularProgress />;
   if (!llm) return <Typography>Model provider not found</Typography>;
 
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
-        <Typography variant="headingXLarge">Model provider details</Typography>
+        <Typography variant="headingXLarge">
+          Model provider details
+          <ManagedBadge managedBy={managedBy} />
+        </Typography>
         <SecondaryLinkButton
           startIcon={<ArrowBackIcon />}
           onClick={() => navigate("/admin/llms")}
@@ -565,6 +571,7 @@ const LLMDetails = () => {
         </Section>
 
         <Section title="Model provider description">
+          <ExternalIdField externalId={externalId} />
           <Grid container spacing={2}>
             <Grid item xs={3}>
               <FieldLabel>Active:</FieldLabel>
@@ -1011,22 +1018,26 @@ const LLMDetails = () => {
           </Box>
           <Box sx={{ display: "flex", gap: 2 }}>
             <Can permission={P.LLMS_PUBLISH} workspaceId={llm.attributes.workspace_id}>
-              <PrimaryButton
-                variant="outlined"
-                onClick={handleToggleActive}
-                disabled={toggling}
-              >
-                {llm.attributes.active ? "Deactivate model provider" : "Activate model provider"}
-              </PrimaryButton>
+              <ManagedLock locked={managedLocked} managedBy={managedBy}>
+                <PrimaryButton
+                  variant="outlined"
+                  onClick={handleToggleActive}
+                  disabled={toggling}
+                >
+                  {llm.attributes.active ? "Deactivate model provider" : "Activate model provider"}
+                </PrimaryButton>
+              </ManagedLock>
             </Can>
             <Can permission={P.LLMS_WRITE} workspaceId={llm.attributes.workspace_id}>
-              <PrimaryButton
-                variant="contained"
-                startIcon={<EditIcon />}
-                onClick={() => navigate(`/admin/llms/edit/${id}`)}
-              >
-                Edit model provider
-              </PrimaryButton>
+              <ManagedLock locked={managedLocked} managedBy={managedBy}>
+                <PrimaryButton
+                  variant="contained"
+                  startIcon={<EditIcon />}
+                  onClick={() => navigate(`/admin/llms/edit/${id}`)}
+                >
+                  Edit model provider
+                </PrimaryButton>
+              </ManagedLock>
             </Can>
           </Box>
         </Box>

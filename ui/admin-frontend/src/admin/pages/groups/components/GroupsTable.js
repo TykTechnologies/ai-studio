@@ -3,6 +3,12 @@ import DataTable from "../../../components/common/DataTable";
 import { Typography } from "@mui/material";
 import CatalogueBadges from "./CatalogueBadges";
 import { getFeatureFlags } from "../../../utils/featureUtils";
+import {
+  ManagedBadge,
+  managedByOf,
+  useManagedListLock,
+  lockRowActions,
+} from "../../../components/common/ExternallyManaged";
 
 const GroupsTable = ({
   groups,
@@ -23,6 +29,7 @@ const GroupsTable = ({
   features = {},
 }) => {
   const { isPortalEnabled, isChatEnabled, isGatewayOnly } = getFeatureFlags(features);
+  const { isLocked } = useManagedListLock(groups);
 
   const baseColumns = [
     { field: "id", headerName: "ID", sortable: true },
@@ -30,7 +37,12 @@ const GroupsTable = ({
       field: "attributes.name",
       headerName: "Name",
       sortable: true,
-      renderCell: (item) => item.attributes.name
+      renderCell: (item) => (
+        <>
+          {item.attributes.name}
+          <ManagedBadge managedBy={managedByOf(item)} />
+        </>
+      )
     },
     {
       field: "attributes.user_count",
@@ -72,6 +84,7 @@ const GroupsTable = ({
 
   const baseActions = [
     {
+      key: "edit",
       label: "Edit team",
       onClick: handleEdit
     },
@@ -82,18 +95,24 @@ const GroupsTable = ({
   ];
 
   const catalogsAction = {
+    key: "catalogs",
     label: "Manage catalogs",
     onClick: handleManageCatalogs
   };
 
   const deleteAction = {
+    key: "delete",
     label: "Delete team",
     onClick: handleDelete
   };
 
-  const actions = isGatewayOnly 
-    ? [...baseActions, deleteAction]
-    : [...baseActions, catalogsAction, deleteAction];
+  // An apply sets a team's name and catalogs but never its members, so
+  // Manage team members stays available on a managed team.
+  const actions = lockRowActions(
+    isGatewayOnly ? [...baseActions, deleteAction] : [...baseActions, catalogsAction, deleteAction],
+    isLocked,
+    ["edit", "catalogs", "delete"],
+  );
 
   return (
     <DataTable

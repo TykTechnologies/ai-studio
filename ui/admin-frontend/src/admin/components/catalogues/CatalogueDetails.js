@@ -28,6 +28,7 @@ import Can from "../rbac/Can";
 import { P } from "../../rbac/permissions";
 import NotFound from "../../pages/NotFound";
 import OtherWorkspacesNote from "./OtherWorkspacesNote";
+import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
 
 // One kind of router published in the catalogue, linking to its page.
 // Routers in Workspaces the caller cannot see are left out by the server.
@@ -111,6 +112,8 @@ const CatalogueDetails = () => {
     }
   };
 
+  const { managedBy, externalId, locked: managedLocked } = useManagedDetail(catalogue);
+
   if (notFound) return <NotFound />;
   if (loading) return <CircularProgress />;
   if (error) return <Typography color="error">{error}</Typography>;
@@ -119,7 +122,10 @@ const CatalogueDetails = () => {
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
-        <Typography variant="headingXLarge">Model provider catalog details</Typography>
+        <Typography variant="headingXLarge">
+          Model provider catalog details
+          <ManagedBadge managedBy={managedBy} />
+        </Typography>
         <SecondaryLinkButton
           startIcon={<ArrowBackIcon />}
           component={Link}
@@ -131,6 +137,7 @@ const CatalogueDetails = () => {
       </TitleBox>
       <ContentBox>
         <Section title="Catalog Information">
+          <ExternalIdField externalId={externalId} />
           <Grid container spacing={2}>
             <Grid item xs={3}>
               <FieldLabel>Name:</FieldLabel>
@@ -199,13 +206,15 @@ const CatalogueDetails = () => {
 
         <Box mt={4}>
           <Can permission={P.CATALOGUES_WRITE} workspaceId={catalogue.attributes.workspace_id}>
-            <PrimaryButton
-              variant="contained"
-              startIcon={<EditIcon />}
-              onClick={() => navigate(`/admin/catalogs/llms/edit/${id}`)}
-            >
-              Edit catalog
-            </PrimaryButton>
+            <ManagedLock locked={managedLocked} managedBy={managedBy}>
+              <PrimaryButton
+                variant="contained"
+                startIcon={<EditIcon />}
+                onClick={() => navigate(`/admin/catalogs/llms/edit/${id}`)}
+              >
+                Edit catalog
+              </PrimaryButton>
+            </ManagedLock>
           </Can>
         </Box>
       </ContentBox>

@@ -27,6 +27,12 @@ import { P } from "../../rbac/permissions";
 import WorkspaceSelect from "../workspaces/WorkspaceSelect";
 import { useCanMove, workspaceFieldError } from "../workspaces/workspaceFields";
 import NotFound from "../../pages/NotFound";
+import {
+  ManagedEditBanner,
+  ManagedReadOnlyNotice,
+  useManagedForm,
+  withoutExternalRef,
+} from "../common/ExternallyManaged";
 
 const ToolCatalogueForm = () => {
   const [catalogue, setCatalogue] = useState({
@@ -63,6 +69,8 @@ const ToolCatalogueForm = () => {
 
   const navigate = useNavigate();
   const { id } = useParams();
+  const [managedBy, setManagedBy] = useState("");
+  const { locked: managedLocked } = useManagedForm(managedBy);
 
   // Unsaved-changes tracking: the editable fields plus both pickers.
   const { markSaved } = useUnsavedForm(
@@ -91,7 +99,10 @@ const ToolCatalogueForm = () => {
       const response = await apiClient.get(`/tool-catalogues/${id}`);
       console.log("Catalogue details response:", response.data);
       if (response.data?.data?.attributes) {
-        setCatalogue(response.data.data.attributes);
+        // external_id and managed_by stay out of the form state, so a save
+        // never sends them.
+        setCatalogue(withoutExternalRef(response.data.data.attributes));
+        setManagedBy(response.data.data.attributes.managed_by || "");
         setWorkspaceId(response.data.data.attributes.workspace_id ?? null);
         setOriginalWorkspaceId(response.data.data.attributes.workspace_id ?? null);
         setTools(response.data.data.attributes.tools || []);
@@ -264,6 +275,10 @@ const ToolCatalogueForm = () => {
     return <NotFound />;
   }
 
+  if (managedLocked) {
+    return <ManagedReadOnlyNotice managedBy={managedBy} backTo={`/admin/catalogs/tools/${id}`} />;
+  }
+
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
@@ -283,6 +298,7 @@ const ToolCatalogueForm = () => {
       </Box>
       <ContentBox>
         <Box component="form" onSubmit={handleSubmit}>
+          <ManagedEditBanner managedBy={managedBy} />
           <TextField
             fullWidth
             margin="normal"

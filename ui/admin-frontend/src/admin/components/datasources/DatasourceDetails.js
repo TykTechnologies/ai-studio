@@ -43,6 +43,7 @@ import {
   getEmbedderName,
   getEmbedderLogo,
 } from "../../utils/vendorUtils";
+import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
 
 const DatasourceDetails = () => {
   const [datasource, setDatasource] = useState(null);
@@ -108,13 +109,18 @@ const DatasourceDetails = () => {
     );
   };
 
+  const { managedBy, externalId, locked: managedLocked } = useManagedDetail(datasource);
+
   if (loading) return <CircularProgress />;
   if (!datasource) return <Typography>Data source not found</Typography>;
 
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
-        <Typography variant="headingXLarge">Data source details</Typography>
+        <Typography variant="headingXLarge">
+          Data source details
+          <ManagedBadge managedBy={managedBy} />
+        </Typography>
         <SecondaryLinkButton
           startIcon={<ArrowBackIcon />}
           onClick={() => navigate("/admin/datasources")}
@@ -125,6 +131,7 @@ const DatasourceDetails = () => {
       </TitleBox>
       <ContentBox>
         <Section title="Basic Information">
+          <ExternalIdField externalId={externalId} />
           <Grid container spacing={2}>
             <Grid item xs={3}>
               <FieldLabel>Name:</FieldLabel>
@@ -386,13 +393,15 @@ const DatasourceDetails = () => {
               >
                 Clone this data source
               </PrimaryOutlineButton>
-              <PrimaryButton
-                variant="contained"
-                startIcon={<EditIcon />}
-                onClick={() => navigate(`/admin/datasources/edit/${id}`)}
-              >
-                Edit data source
-              </PrimaryButton>
+              <ManagedLock locked={managedLocked} managedBy={managedBy}>
+                <PrimaryButton
+                  variant="contained"
+                  startIcon={<EditIcon />}
+                  onClick={() => navigate(`/admin/datasources/edit/${id}`)}
+                >
+                  Edit data source
+                </PrimaryButton>
+              </ManagedLock>
             </Can>
           </Box>
         </Box>

@@ -18,6 +18,7 @@ import {
   PrimaryButton,
 } from "../../styles/sharedStyles";
 import { getVendorName, getVendorLogo } from "../../utils/vendorLogos";
+import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
 
 const SectionTitle = ({ children }) => (
   <Typography variant="h6" gutterBottom sx={{ mt: 3, mb: 2 }}>
@@ -46,13 +47,18 @@ const ModelPriceDetail = () => {
     }
   };
 
+  const { managedBy, externalId, locked: managedLocked } = useManagedDetail(price);
+
   if (loading) return <CircularProgress />;
   if (!price) return <Typography>Model Price not found</Typography>;
 
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
-        <Typography variant="headingXLarge">Model price details</Typography>
+        <Typography variant="headingXLarge">
+          Model price details
+          <ManagedBadge managedBy={managedBy} />
+        </Typography>
         <SecondaryLinkButton
           startIcon={<ArrowBackIcon />}
           onClick={() => navigate("/admin/model-prices")}
@@ -62,6 +68,7 @@ const ModelPriceDetail = () => {
         </SecondaryLinkButton>
       </TitleBox>
       <ContentBox>
+        <ExternalIdField externalId={externalId} />
         <SectionTitle>Basic Information</SectionTitle>
         <Grid container spacing={2}>
           <Grid item xs={4}>
@@ -134,13 +141,15 @@ const ModelPriceDetail = () => {
         </Grid>
 
         <Box mt={4} display="flex" justifyContent="flex-end">
-          <PrimaryButton
-            variant="contained"
-            startIcon={<EditIcon />}
-            onClick={() => navigate(`/admin/model-prices/edit/${id}`)}
-          >
-            Edit model price
-          </PrimaryButton>
+          <ManagedLock locked={managedLocked} managedBy={managedBy}>
+            <PrimaryButton
+              variant="contained"
+              startIcon={<EditIcon />}
+              onClick={() => navigate(`/admin/model-prices/edit/${id}`)}
+            >
+              Edit model price
+            </PrimaryButton>
+          </ManagedLock>
         </Box>
       </ContentBox>
     </>

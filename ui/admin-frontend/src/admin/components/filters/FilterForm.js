@@ -38,6 +38,12 @@ import { judgeErrors } from "./GuardrailJudgeSection";
 import { P } from "../../rbac/permissions";
 import WorkspaceSelect from "../workspaces/WorkspaceSelect";
 import { useCanMove, workspaceFieldError } from "../workspaces/workspaceFields";
+import {
+  ManagedEditBanner,
+  ManagedReadOnlyNotice,
+  useManagedForm,
+  withoutExternalRef,
+} from "../common/ExternallyManaged";
 
 export const FILTER_KIND_SCRIPT = "script";
 export const FILTER_KIND_GUARDRAIL = "guardrail";
@@ -88,6 +94,8 @@ const FilterForm = () => {
   const [loaded, setLoaded] = useState(false);
   const navigate = useNavigate();
   const { id } = useParams();
+  const [managedBy, setManagedBy] = useState("");
+  const { locked: managedLocked } = useManagedForm(managedBy);
 
   // Unsaved-changes tracking over the editable fields only (the fetched
   // filter also carries ids and timestamps, which never change here).
@@ -116,7 +124,10 @@ const FilterForm = () => {
   const fetchFilter = async () => {
     try {
       const response = await apiClient.get(`/filters/${id}`);
-      const filterData = response.data.attributes; // Remove .data here
+      // external_id and managed_by stay out of the form state, so a save
+      // never sends them.
+      const filterData = withoutExternalRef(response.data.attributes); // Remove .data here
+      setManagedBy(response.data.attributes.managed_by || "");
       setFilter({
         ...filterData,
         script: filterData.script ? atob(filterData.script) : "", // Decode base64
@@ -285,6 +296,10 @@ const FilterForm = () => {
     setSnackbar({ ...snackbar, open: false });
   };
 
+  if (managedLocked) {
+    return <ManagedReadOnlyNotice managedBy={managedBy} backTo={`/admin/filters/${id}`} />;
+  }
+
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
@@ -305,6 +320,7 @@ const FilterForm = () => {
       </Box>
       <ContentBox>
         <Box component="form" onSubmit={handleSubmit}>
+          <ManagedEditBanner managedBy={managedBy} />
           <Grid container spacing={3}>
             <Grid item xs={12}>
               <TextField

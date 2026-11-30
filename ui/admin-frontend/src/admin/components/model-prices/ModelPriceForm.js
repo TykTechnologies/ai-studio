@@ -40,6 +40,12 @@ import {
   getVendorLogo,
   getVendorCodes,
 } from "../../utils/vendorLogos";
+import {
+  ManagedEditBanner,
+  ManagedReadOnlyNotice,
+  useManagedForm,
+  withoutExternalRef,
+} from "../common/ExternallyManaged";
 
 const TooltipTextField = ({ tooltip, ...props }) => (
   <Tooltip title={tooltip} placement="top-start" arrow>
@@ -88,6 +94,8 @@ const ModelPriceForm = () => {
   const [loaded, setLoaded] = useState(false);
   const navigate = useNavigate();
   const { id } = useParams();
+  const [managedBy, setManagedBy] = useState("");
+  const { locked: managedLocked } = useManagedForm(managedBy);
 
   // Unsaved-changes tracking over the editable price fields.
   const { markSaved } = useUnsavedForm(
@@ -115,7 +123,10 @@ const ModelPriceForm = () => {
   const fetchPrice = async () => {
     try {
       const response = await apiClient.get(`/model-prices/${id}`);
-      setPrice(response.data.data.attributes);
+      // external_id and managed_by stay out of the form state, so a save
+      // never sends them.
+      setPrice(withoutExternalRef(response.data.data.attributes));
+      setManagedBy(response.data.data.attributes.managed_by || "");
       // Convert per-token to per-million for display
       setDisplayPrice({
         cpit_million: response.data.data.attributes.cpit * 1000000,
@@ -248,6 +259,10 @@ const ModelPriceForm = () => {
     );
   };
 
+  if (managedLocked) {
+    return <ManagedReadOnlyNotice managedBy={managedBy} backTo={`/admin/model-prices/${id}`} />;
+  }
+
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
@@ -268,6 +283,7 @@ const ModelPriceForm = () => {
       </Box>
       <ContentBox>
         <Box component="form" onSubmit={handleSubmit}>
+          <ManagedEditBanner managedBy={managedBy} />
           <Grid container spacing={3}>
             <Grid item xs={12}>
               <TooltipTextField

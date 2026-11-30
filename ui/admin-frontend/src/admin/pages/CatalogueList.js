@@ -38,6 +38,13 @@ import {
   useWorkspaceAccess,
   WorkspaceFilter,
 } from "../components/workspaces/workspaceFields";
+import {
+  ManagedBadge,
+  managedByOf,
+  useManagedListLock,
+  lockRowActions,
+  lockBulkActions,
+} from "../components/common/ExternallyManaged";
 
 const CatalogueList = memo(() => {
   const navigate = useNavigate();
@@ -45,6 +52,7 @@ const CatalogueList = memo(() => {
   const workspaceColumn = useWorkspaceColumn();
   const { workspaceId, setWorkspaceId, params: workspaceParams } = useWorkspaceFilter();
   const [catalogues, setCatalogues] = useState([]);
+  const { isLocked } = useManagedListLock(catalogues);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selectedCatalogue, setSelectedCatalogue] = useState(null);
@@ -182,7 +190,12 @@ const CatalogueList = memo(() => {
   }, []);
 
   const columns = useMemo(() => [
-    { field: "name", headerName: "Name", sortable: true, renderCell: (catalogue) => catalogue.attributes.name },
+    { field: "name", headerName: "Name", sortable: true, renderCell: (catalogue) => (
+      <>
+        {catalogue.attributes.name}
+        <ManagedBadge managedBy={managedByOf(catalogue)} />
+      </>
+    ) },
     {
       field: "llms",
       headerName: "Model providers",
@@ -209,16 +222,16 @@ const CatalogueList = memo(() => {
   // Deleting needs catalogues:delete in its Workspace, as on the server.
   const deleteOn = (catalogue) => canOn(catalogue?.attributes?.workspace_id, P.CATALOGUES_DELETE);
 
-  const rowActions = [
+  const rowActions = lockRowActions([
     { key: "edit", label: "Edit catalog", onClick: (catalogue) => handleEdit(catalogue.id), hidden: (catalogue) => !writeOn(catalogue) },
     { key: "delete", label: "Delete catalog", onClick: (catalogue) => handleDelete(catalogue.id), hidden: (catalogue) => !deleteOn(catalogue) },
     { key: "add-llm", label: "Add model provider to catalog", onClick: (catalogue) => handleOpenModal("add", catalogue), hidden: (catalogue) => !writeOn(catalogue) },
     { key: "remove-llm", label: "Remove model provider from catalog", onClick: (catalogue) => handleOpenModal("remove", catalogue), hidden: (catalogue) => !deleteOn(catalogue) },
-  ];
+  ], isLocked);
 
   const bulkActions = useMemo(
-    () => standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete }),
-    [bulk.run, bulk.requestDelete],
+    () => lockBulkActions(standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete }), isLocked),
+    [bulk.run, bulk.requestDelete, isLocked],
   );
 
   if (error && catalogues.length === 0) {

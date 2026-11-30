@@ -26,6 +26,13 @@ import {
   useWorkspaceAccess,
   WorkspaceFilter,
 } from "../components/workspaces/workspaceFields";
+import {
+  ManagedBadge,
+  managedByOf,
+  useManagedListLock,
+  lockRowActions,
+  lockBulkActions,
+} from "../components/common/ExternallyManaged";
 
 const FilterList = memo(() => {
   const navigate = useNavigate();
@@ -34,6 +41,7 @@ const FilterList = memo(() => {
   const workspaceColumn = useWorkspaceColumn();
   const { workspaceId, setWorkspaceId, params: workspaceParams } = useWorkspaceFilter();
   const [filters, setFilters] = useState([]);
+  const { isLocked } = useManagedListLock(filters);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -92,7 +100,12 @@ const FilterList = memo(() => {
   }, [navigate]);
 
   const columns = useMemo(() => [
-    { field: "name", headerName: "Name", sortable: true, renderCell: (filter) => filter.attributes.name },
+    { field: "name", headerName: "Name", sortable: true, renderCell: (filter) => (
+      <>
+        {filter.attributes.name}
+        <ManagedBadge managedBy={managedByOf(filter)} />
+      </>
+    ) },
     { field: "description", headerName: "Description", renderCell: (filter) => filter.attributes.description },
     {
       field: "kind",
@@ -119,14 +132,14 @@ const FilterList = memo(() => {
   const canDelete = canAnywhere(P.FILTERS_DELETE);
   const deleteOn = useCallback((filter) => canOn(filter?.attributes?.workspace_id, P.FILTERS_DELETE), [canOn]);
 
-  const rowActions = useMemo(() => [
+  const rowActions = useMemo(() => lockRowActions([
     { key: "edit", label: "Edit filter", onClick: (filter) => navigate(`/admin/filters/edit/${filter.id}`), hidden: (filter) => !writeOn(filter) },
     { key: "delete", label: "Delete filter", onClick: (filter) => setDeleteTarget(filter), hidden: (filter) => !deleteOn(filter) },
-  ], [navigate, writeOn, deleteOn]);
+  ], isLocked), [navigate, writeOn, deleteOn, isLocked]);
 
   const bulkActions = useMemo(
-    () => standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete }),
-    [bulk.run, bulk.requestDelete],
+    () => lockBulkActions(standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete }), isLocked),
+    [bulk.run, bulk.requestDelete, isLocked],
   );
 
   // Wait for config to load before checking enterprise status

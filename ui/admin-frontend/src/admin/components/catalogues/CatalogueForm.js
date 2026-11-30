@@ -29,6 +29,12 @@ import WorkspaceSelect from "../workspaces/WorkspaceSelect";
 import { useCanMove, workspaceFieldError } from "../workspaces/workspaceFields";
 import NotFound from "../../pages/NotFound";
 import OtherWorkspacesNote from "./OtherWorkspacesNote";
+import {
+  ManagedEditBanner,
+  ManagedReadOnlyNotice,
+  useManagedForm,
+  withoutExternalRef,
+} from "../common/ExternallyManaged";
 
 // Routers are published in LLM catalogues too; the picker works on
 // {id, attributes: {name}} items like the LLM one.
@@ -61,6 +67,8 @@ const CatalogueForm = () => {
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
   const { id } = useParams();
+  const [managedBy, setManagedBy] = useState("");
+  const { locked: managedLocked } = useManagedForm(managedBy);
 
   // Unsaved-changes tracking: the name plus the picker's membership.
   const { markSaved } = useUnsavedForm(
@@ -84,7 +92,10 @@ const CatalogueForm = () => {
         ]);
 
         if (catalogueResponse) {
-          setCatalogue(catalogueResponse.data.data.attributes);
+          // external_id and managed_by stay out of the form state, so a
+          // save never sends them.
+          setCatalogue(withoutExternalRef(catalogueResponse.data.data.attributes));
+          setManagedBy(catalogueResponse.data.data.attributes.managed_by || "");
           setWorkspaceId(catalogueResponse.data.data.attributes.workspace_id ?? null);
           setOriginalWorkspaceId(catalogueResponse.data.data.attributes.workspace_id ?? null);
           const catalogueLLMsResponse = await apiClient.get(
@@ -263,6 +274,10 @@ const CatalogueForm = () => {
     return <CircularProgress />;
   }
 
+  if (managedLocked) {
+    return <ManagedReadOnlyNotice managedBy={managedBy} backTo={`/admin/catalogs/llms/${id}`} />;
+  }
+
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
@@ -283,6 +298,7 @@ const CatalogueForm = () => {
       </Box>
       <ContentBox>
         <Box component="form" onSubmit={handleSubmit}>
+          <ManagedEditBanner managedBy={managedBy} />
           <TextField
             fullWidth
             margin="normal"

@@ -33,6 +33,13 @@ import {
   useWorkspaceAccess,
   WorkspaceFilter,
 } from "../components/workspaces/workspaceFields";
+import {
+  ManagedBadge,
+  managedByOf,
+  useManagedListLock,
+  lockRowActions,
+  lockBulkActions,
+} from "../components/common/ExternallyManaged";
 
 const ToolList = () => {
   const navigate = useNavigate();
@@ -42,6 +49,7 @@ const ToolList = () => {
   const workspaceColumn = useWorkspaceColumn();
   const { workspaceId, setWorkspaceId, params: workspaceParams } = useWorkspaceFilter();
   const [tools, setTools] = useState([]);
+  const { isLocked } = useManagedListLock(tools);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -113,7 +121,12 @@ const ToolList = () => {
   };
 
   const columns = useMemo(() => [
-    { field: "name", headerName: "Name", sortable: true, renderCell: (tool) => tool.attributes.name },
+    { field: "name", headerName: "Name", sortable: true, renderCell: (tool) => (
+      <>
+        {tool.attributes.name}
+        <ManagedBadge managedBy={managedByOf(tool)} />
+      </>
+    ) },
     { field: "description", headerName: "Description", renderCell: (tool) => tool.attributes.description },
     {
       field: "privacy_score",
@@ -154,7 +167,7 @@ const ToolList = () => {
   const publishOn = useCallback((tool) => canOn(tool?.attributes?.workspace_id, P.TOOLS_PUBLISH), [canOn]);
 
   const runBulk = bulk.run;
-  const rowActions = useMemo(() => [
+  const rowActions = useMemo(() => lockRowActions([
     { key: "edit", label: "Edit tool", onClick: (tool) => navigate(`/admin/tools/edit/${tool.id}`), hidden: (tool) => !writeOn(tool) },
     { key: "delete", label: "Delete tool", onClick: (tool) => setDeleteTarget(tool), hidden: (tool) => !deleteOn(tool) },
     {
@@ -163,14 +176,17 @@ const ToolList = () => {
       onClick: (tool) => runBulk(tool.attributes.active !== false ? "deactivate" : "activate", [tool]),
       hidden: (tool) => !publishOn(tool),
     },
-  ], [navigate, runBulk, writeOn, publishOn, deleteOn]);
+  ], isLocked), [navigate, runBulk, writeOn, publishOn, deleteOn, isLocked]);
 
   const bulkActions = useMemo(
     () =>
-      standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete, canToggle: canPublish }).filter(
-        (action) => canDelete || action.key !== "delete",
+      lockBulkActions(
+        standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete, canToggle: canPublish }).filter(
+          (action) => canDelete || action.key !== "delete",
+        ),
+        isLocked,
       ),
-    [bulk.run, bulk.requestDelete, canDelete, canPublish],
+    [bulk.run, bulk.requestDelete, canDelete, canPublish, isLocked],
   );
 
   if (error && tools.length === 0) {
