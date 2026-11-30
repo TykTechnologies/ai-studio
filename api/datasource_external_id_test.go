@@ -73,6 +73,12 @@ func TestDatasourceExternalID_ApplyGetDelete(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		assert.Equal(t, created.Attributes.ResourceVersion, decodeDS(t, w).Attributes.ResourceVersion)
 	}
+	// A repeated tag is stored once, so it is a no-op too (p8a.86).
+	for i := 0; i < 2; i++ {
+		w = performRequest(api.router, http.MethodPut, dsByExt+extID, dsApplyBody("Ext Docs", map[string]interface{}{"tags": []string{"a", "b", "a"}}))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Equal(t, created.Attributes.ResourceVersion, decodeDS(t, w).Attributes.ResourceVersion, "repeated tag, apply %d", i+1)
+	}
 	assert.Equal(t, embedders, countEmbedders(t, db), "a no-op creates no embedder")
 	assert.Len(t, events(services.TopicDatasourceCreated), 1)
 	assert.Empty(t, events(services.TopicDatasourceUpdated))

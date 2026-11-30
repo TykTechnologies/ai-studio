@@ -49,8 +49,14 @@ func datasourceSpecOf(d *models.Datasource) datasourceSpec {
 		Active: d.Active, Namespace: d.Namespace,
 		TracingContentModeMax: d.TracingContentModeMax, AllowInternalHost: d.AllowInternalHost,
 	}
+	// A set: AddTags links a repeated name once, so ["x","x","y"] is
+	// stored, and compares, as {x, y} (p8a.86).
+	seen := map[string]bool{}
 	for _, t := range d.Tags {
-		sp.Tags = append(sp.Tags, t.Name)
+		if !seen[t.Name] {
+			seen[t.Name] = true
+			sp.Tags = append(sp.Tags, t.Name)
+		}
 	}
 	sort.Strings(sp.Tags)
 	return sp
