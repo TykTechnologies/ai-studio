@@ -77,3 +77,32 @@ func TestSnapshotChecksum_UnchangedByNoOpToolApply(t *testing.T) {
 	assert.True(t, apply("b").Changed)
 	assert.NotEqual(t, before, checksum())
 }
+
+// The same for a guardrail filter (its config compared as stored).
+func TestSnapshotChecksum_UnchangedByNoOpFilterApply(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	svc := services.NewService(db)
+	apply := func(action string) services.ApplyResult[models.Filter] {
+		t.Helper()
+		f := &models.Filter{Name: "Snapshot Guard", Description: "d", Kind: models.FilterKindGuardrail,
+			Config: models.JSONMap{"provider": "builtin", "detectors": []any{map[string]any{"name": "secrets"}}, "on_detect": action}}
+		res, err := services.Apply(context.Background(), db, svc.FilterApplyAdapter(), "guardrails/snapshot", f,
+			services.ApplyOptions[models.Filter]{ManagedBy: "tyk-operator"})
+		require.NoError(t, err)
+		return res
+	}
+	checksum := func() string {
+		t.Helper()
+		snapshot, err := server.getConfigurationSnapshot("")
+		require.NoError(t, err)
+		return snapshot.Checksum
+	}
+	require.True(t, apply("block").Created)
+	before := checksum()
+	for i := 0; i < 2; i++ {
+		assert.False(t, apply("block").Changed)
+		assert.Equal(t, before, checksum(), "no-op apply %d", i+1)
+	}
+	assert.True(t, apply("log").Changed)
+	assert.NotEqual(t, before, checksum())
+}

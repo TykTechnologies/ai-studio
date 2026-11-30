@@ -23,6 +23,9 @@ type FilterSpec struct {
 	// WorkspaceID is the Workspace a new filter lands in (create only; the
 	// API's landing rule decides it). 0 is the Default.
 	WorkspaceID uint
+	// ExternalRef is the caller-defined external_id and managed_by
+	// (TAS-49). An empty value leaves the stored one alone on update.
+	ExternalRef models.ExternalRef
 }
 
 // ErrInvalidFilterSpec wraps a spec the service refuses to store: the
@@ -98,6 +101,7 @@ func (s *Service) CreateFilterFromSpec(spec FilterSpec) (*models.Filter, error) 
 		Kind:           kind,
 		Config:         config,
 		WorkspaceID:    spec.WorkspaceID,
+		ExternalRef:    spec.ExternalRef,
 	}
 
 	if err := filter.Create(s.DB); err != nil {
@@ -164,6 +168,12 @@ func (s *Service) UpdateFilterFromSpec(id uint, spec FilterSpec) (*models.Filter
 	filter.Namespace = spec.Namespace
 	filter.Kind = kind
 	filter.Config = config
+	if spec.ExternalRef.ExternalID != "" {
+		filter.ExternalID = spec.ExternalRef.ExternalID
+	}
+	if spec.ExternalRef.ManagedBy != "" {
+		filter.ManagedBy = spec.ExternalRef.ManagedBy
+	}
 
 	if err := filter.Update(s.DB); err != nil {
 		return nil, err
@@ -178,6 +188,17 @@ func (s *Service) UpdateFilterFromSpec(id uint, spec FilterSpec) (*models.Filter
 }
 
 func (s *Service) DeleteFilter(id uint) error {
+	return s.deleteFilter(id, true)
+}
+
+// DeleteFilterWithoutEvent is DeleteFilter without the
+// system.filter.deleted event, for a caller that emits it itself (DELETE
+// /filters/by-external-id/..., whose event carries the external_id).
+func (s *Service) DeleteFilterWithoutEvent(id uint) error {
+	return s.deleteFilter(id, false)
+}
+
+func (s *Service) deleteFilter(id uint, emit bool) error {
 	filter, err := s.GetFilterByID(id)
 	if err != nil {
 		return err
@@ -188,7 +209,7 @@ func (s *Service) DeleteFilter(id uint) error {
 	}
 
 	// Emit event for sync status tracking
-	if s.SystemEvents != nil {
+	if emit && s.SystemEvents != nil {
 		s.SystemEvents.EmitFilterDeleted(id, 0)
 	}
 
