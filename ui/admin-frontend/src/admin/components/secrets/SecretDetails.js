@@ -26,6 +26,7 @@ import {
   FieldValue,
   PrimaryButton,
 } from "../../styles/sharedStyles";
+import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
 
 const SecretDetails = () => {
   const [secret, setSecret] = useState(null);
@@ -76,12 +77,17 @@ const SecretDetails = () => {
     return showSecret ? value : "•".repeat(12);
   };
 
+  const { managedBy, externalId, locked: managedLocked } = useManagedDetail(secret);
+
   if (loading || !secret) return <CircularProgress />;
 
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
-        <Typography variant="headingXLarge">Secret details</Typography>
+        <Typography variant="headingXLarge">
+          Secret details
+          <ManagedBadge managedBy={managedBy} />
+        </Typography>
         <Box>
           <SecondaryLinkButton
             startIcon={<ArrowBackIcon />}
@@ -92,18 +98,21 @@ const SecretDetails = () => {
             Back to secrets
           </SecondaryLinkButton>
           <Can permission={P.SECRETS_WRITE} workspaceId={secret.attributes.workspace_id}>
-            <PrimaryButton
-              variant="contained"
-              startIcon={<EditIcon />}
-              onClick={() => navigate(`/admin/secrets/edit/${id}`)}
-            >
-              Edit secret
-            </PrimaryButton>
+            <ManagedLock locked={managedLocked} managedBy={managedBy}>
+              <PrimaryButton
+                variant="contained"
+                startIcon={<EditIcon />}
+                onClick={() => navigate(`/admin/secrets/edit/${id}`)}
+              >
+                Edit secret
+              </PrimaryButton>
+            </ManagedLock>
           </Can>
         </Box>
       </TitleBox>
       <ContentBox>
         <Section title="Secret">
+          <ExternalIdField externalId={externalId} />
           <Grid container spacing={3}>
             <Grid item xs={12} md={6}>
               <Grid container spacing={2}>

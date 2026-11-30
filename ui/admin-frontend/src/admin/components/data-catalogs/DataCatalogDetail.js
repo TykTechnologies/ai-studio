@@ -27,6 +27,7 @@ import {
 import Can from "../rbac/Can";
 import { P } from "../../rbac/permissions";
 import NotFound from "../../pages/NotFound";
+import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
 
 const DataCatalogDetail = () => {
   const [catalog, setCatalog] = useState(null);
@@ -54,6 +55,8 @@ const DataCatalogDetail = () => {
     }
   };
 
+  const { managedBy, externalId, locked: managedLocked } = useManagedDetail(catalog);
+
   if (notFound) return <NotFound />;
   if (loading) return <CircularProgress />;
   if (error) return <Typography color="error">{error}</Typography>;
@@ -62,7 +65,10 @@ const DataCatalogDetail = () => {
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
-        <Typography variant="headingXLarge">Data catalog details</Typography>
+        <Typography variant="headingXLarge">
+          Data catalog details
+          <ManagedBadge managedBy={managedBy} />
+        </Typography>
         <SecondaryLinkButton
           startIcon={<ArrowBackIcon />}
           component={Link}
@@ -74,6 +80,7 @@ const DataCatalogDetail = () => {
       </TitleBox>
       <ContentBox>
         <Section title="Catalog Information">
+          <ExternalIdField externalId={externalId} />
           <Grid container spacing={2}>
             <Grid item xs={3}>
               <FieldLabel>Name:</FieldLabel>
@@ -145,13 +152,15 @@ const DataCatalogDetail = () => {
 
         <Box mt={4}>
           <Can permission={P.DATA_CATALOGUES_WRITE} workspaceId={catalog.attributes.workspace_id}>
-            <PrimaryButton
-              variant="contained"
-              startIcon={<EditIcon />}
-              onClick={() => navigate(`/admin/catalogs/datasources/edit/${id}`)}
-            >
-              Edit catalog
-            </PrimaryButton>
+            <ManagedLock locked={managedLocked} managedBy={managedBy}>
+              <PrimaryButton
+                variant="contained"
+                startIcon={<EditIcon />}
+                onClick={() => navigate(`/admin/catalogs/datasources/edit/${id}`)}
+              >
+                Edit catalog
+              </PrimaryButton>
+            </ManagedLock>
           </Can>
         </Box>
       </ContentBox>

@@ -28,6 +28,11 @@ import {
 import { P } from "../../rbac/permissions";
 import WorkspaceSelect from "../workspaces/WorkspaceSelect";
 import { useCanMove, workspaceFieldError } from "../workspaces/workspaceFields";
+import {
+  ManagedEditBanner,
+  ManagedReadOnlyNotice,
+  useManagedForm,
+} from "../common/ExternallyManaged";
 
 const SecretForm = () => {
   const [formData, setFormData] = useState({
@@ -51,6 +56,8 @@ const SecretForm = () => {
   });
   const navigate = useNavigate();
   const { id } = useParams();
+  const [managedBy, setManagedBy] = useState("");
+  const { locked: managedLocked } = useManagedForm(managedBy);
 
   // Unsaved-changes tracking: the baseline is taken once the secret is on
   // screen (or at once for a new secret); markSaved() runs before the
@@ -69,6 +76,7 @@ const SecretForm = () => {
     try {
       const response = await apiClient.get(`/secrets/${id}`);
       const secretData = response.data.data.attributes;
+      setManagedBy(secretData.managed_by || "");
       setFormData({
         var_name: secretData.var_name,
         value: secretData.value,
@@ -189,6 +197,10 @@ const SecretForm = () => {
     setShowSecret(!showSecret);
   };
 
+  if (managedLocked) {
+    return <ManagedReadOnlyNotice managedBy={managedBy} backTo={`/admin/secrets/${id}`} />;
+  }
+
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
@@ -206,6 +218,7 @@ const SecretForm = () => {
       </TitleBox>
       <ContentBox>
         <Box component="form" onSubmit={handleSubmit}>
+          <ManagedEditBanner managedBy={managedBy} />
           <Grid container spacing={3}>
             <Grid item xs={12}>
               <TextField

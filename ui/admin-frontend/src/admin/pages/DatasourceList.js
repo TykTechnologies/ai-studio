@@ -35,6 +35,13 @@ import {
   useWorkspaceAccess,
   WorkspaceFilter,
 } from "../components/workspaces/workspaceFields";
+import {
+  ManagedBadge,
+  managedByOf,
+  useManagedListLock,
+  lockRowActions,
+  lockBulkActions,
+} from "../components/common/ExternallyManaged";
 
 const DatasourceList = () => {
   const navigate = useNavigate();
@@ -42,6 +49,7 @@ const DatasourceList = () => {
   const workspaceColumn = useWorkspaceColumn();
   const { workspaceId, setWorkspaceId, params: workspaceParams } = useWorkspaceFilter();
   const [datasources, setDatasources] = useState([]);
+  const { isLocked } = useManagedListLock(datasources);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -140,7 +148,12 @@ const DatasourceList = () => {
   };
 
   const columns = useMemo(() => [
-    { field: "name", headerName: "Name", sortable: true, renderCell: (d) => d.attributes.name },
+    { field: "name", headerName: "Name", sortable: true, renderCell: (d) => (
+      <>
+        {d.attributes.name}
+        <ManagedBadge managedBy={managedByOf(d)} />
+      </>
+    ) },
     { field: "short_description", headerName: "Short Description", renderCell: (d) => d.attributes.short_description },
     {
       field: "db_source_type",
@@ -226,7 +239,7 @@ const DatasourceList = () => {
   const deleteOn = useCallback((d) => canOn(d?.attributes?.workspace_id, P.DATASOURCES_DELETE), [canOn]);
   const publishOn = useCallback((d) => canOn(d?.attributes?.workspace_id, P.DATASOURCES_PUBLISH), [canOn]);
 
-  const rowActions = useMemo(() => [
+  const rowActions = useMemo(() => lockRowActions([
     { key: "edit", label: "Edit data source", onClick: (d) => navigate(`/admin/datasources/edit/${d.id}`), hidden: (d) => !writeOn(d) },
     { key: "clone", label: "Clone data source", onClick: handleCloneDatasource, hidden: (d) => !writeOn(d) },
     { key: "delete", label: "Delete data source", onClick: (d) => setDeleteTarget(d), hidden: (d) => !deleteOn(d) },
@@ -236,14 +249,17 @@ const DatasourceList = () => {
       onClick: handleToggleActive,
       hidden: (d) => !publishOn(d),
     },
-  ], [navigate, handleCloneDatasource, handleToggleActive, writeOn, publishOn, deleteOn]);
+  ], isLocked), [navigate, handleCloneDatasource, handleToggleActive, writeOn, publishOn, deleteOn, isLocked]);
 
   const bulkActions = useMemo(
     () =>
-      standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete, canToggle: canPublish }).filter(
-        (action) => canDelete || action.key !== "delete",
+      lockBulkActions(
+        standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete, canToggle: canPublish }).filter(
+          (action) => canDelete || action.key !== "delete",
+        ),
+        isLocked,
       ),
-    [bulk.run, bulk.requestDelete, canDelete, canPublish],
+    [bulk.run, bulk.requestDelete, canDelete, canPublish, isLocked],
   );
 
   if (error && datasources.length === 0) {

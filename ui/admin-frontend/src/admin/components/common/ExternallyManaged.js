@@ -93,12 +93,14 @@ export const useManagedListLock = (items) => {
   return { readOnly, isLocked };
 };
 
-const LOCKED_ROW_ACTIONS = ["edit", "delete", "toggle", "activate", "deactivate"];
+// Row actions that change what an apply owns: edit, delete, activate or
+// deactivate, a model price's quick update and a catalogue's members.
+const LOCKED_ROW_ACTIONS = ["edit", "delete", "toggle", "activate", "deactivate", "update", "add-llm", "remove-llm"];
 
 /**
- * Disables a list's edit, delete and activate/deactivate row actions on
- * locked rows, with the reason as the tooltip. Other actions (view, clone)
- * stay as they are.
+ * Disables those row actions on locked rows, with the reason as the
+ * tooltip. Others (clone, credential approval, price backfill) stay as they
+ * are: they create a new object or touch server-owned state.
  */
 export const lockRowActions = (actions, isLocked, keys = LOCKED_ROW_ACTIONS) =>
   (actions || []).map((action) => {

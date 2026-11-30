@@ -16,6 +16,8 @@ const sortedIds = (items, key = "id") =>
 
 export const useGroupForm = (id, initialCatalogs = [], initialDataCatalogs = [], initialToolCatalogs = []) => {
   const [name, setName] = useState("");
+  // The team's managed_by (applied by external_id); never sent on save.
+  const [managedBy, setManagedBy] = useState("");
   const [loading, setLoading] = useState(false);
   // True once an existing team is on screen; the unsaved-changes baseline is
   // taken then (at once for a new team).
@@ -91,6 +93,7 @@ export const useGroupForm = (id, initialCatalogs = [], initialDataCatalogs = [],
       setLoading(true);
       const response = await teamsService.getTeam(id);
       setName(response.data.attributes.name);
+      setManagedBy(response.data.attributes.managed_by || "");
       
       const { catalogues, data_catalogues, tool_catalogues } = response.data.attributes;
       
@@ -260,6 +263,7 @@ export const useGroupForm = (id, initialCatalogs = [], initialDataCatalogs = [],
   }, [id, navigate, markSaved]);
 
   return useMemo(() => ({
+    managedBy,
     name,
     setName,
     loading,
@@ -284,6 +288,7 @@ export const useGroupForm = (id, initialCatalogs = [], initialDataCatalogs = [],
     handleCancelDelete,
     handleConfirmDelete
   }), [
+    managedBy,
     name,
     loading,
     handleCancel,

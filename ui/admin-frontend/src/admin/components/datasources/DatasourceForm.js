@@ -69,6 +69,12 @@ import { useCanMove, workspaceFieldError } from "../workspaces/workspaceFields";
 import { listAll } from "../../utils/listAll";
 import { ResourceTracingSection } from "../common/TracingSettingsSection";
 import AllowInternalHostSwitch from "../common/AllowInternalHostSwitch";
+import {
+  ManagedEditBanner,
+  ManagedReadOnlyNotice,
+  useManagedForm,
+  withoutExternalRef,
+} from "../common/ExternallyManaged";
 
 const SectionTitle = ({ children }) => (
   <Typography variant="h6" gutterBottom sx={{ mt: 3, mb: 2 }}>
@@ -117,6 +123,8 @@ const DatasourceForm = () => {
   const [files, setFiles] = useState([]);
   const navigate = useNavigate();
   const { id } = useParams();
+  const [managedBy, setManagedBy] = useState("");
+  const { locked: managedLocked } = useManagedForm(managedBy);
   const [vectorStoreHelpText, setVectorStoreHelpText] = useState("");
   const [loaded, setLoaded] = useState(false);
   const fileInputRef = useRef(null);
@@ -133,7 +141,10 @@ const DatasourceForm = () => {
       const fetchDatasource = async () => {
         try {
           const response = await apiClient.get(`/datasources/${id}`);
-          const datasourceData = response.data.data.attributes;
+          // external_id and managed_by stay out of the form state, so a
+          // save never sends them.
+          const datasourceData = withoutExternalRef(response.data.data.attributes);
+          setManagedBy(response.data.data.attributes.managed_by || "");
           setDatasource({
             ...datasourceData,
             embedder_id: datasourceData.embedder_id ? String(datasourceData.embedder_id) : "",
@@ -438,6 +449,10 @@ const DatasourceForm = () => {
     setSnackbar({ ...snackbar, open: false });
   };
 
+  if (managedLocked) {
+    return <ManagedReadOnlyNotice managedBy={managedBy} backTo={`/admin/datasources/${id}`} />;
+  }
+
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
@@ -458,6 +473,7 @@ const DatasourceForm = () => {
       </Box> 
       <ContentBox sx={{ pt: 0 }} >
         <Box component="form" onSubmit={handleSubmit}>
+          <ManagedEditBanner managedBy={managedBy} />
           <SectionTitle>Basic Information</SectionTitle>
           <Grid container spacing={3}>
             {!id && (

@@ -125,7 +125,8 @@ const renderAt = (path) =>
   );
 
 const openRowMenu = async (name) => {
-  const row = (await screen.findByText(name)).closest("tr");
+  await screen.findByText(name);
+  const row = screen.getByRole("row", { name: new RegExp(name) });
   fireEvent.click(within(row).getByRole("button", { name: `Actions for ${name}` }));
   return screen.findByRole("menu");
 };
@@ -147,9 +148,10 @@ describe("LLM list", () => {
   it("badges managed rows only; warn mode keeps their actions", async () => {
     setReadOnly(false);
     renderAt("/admin/llms");
-    const managedRow = (await screen.findByText("Managed OpenAI")).closest("tr");
+    await screen.findByText("Managed OpenAI");
+    const managedRow = screen.getByRole("row", { name: /Managed OpenAI/ });
     expect(within(managedRow).getByTestId("managed-badge")).toHaveTextContent("Externally managed (tyk-operator)");
-    const plainRow = screen.getByText("Console OpenAI").closest("tr");
+    const plainRow = screen.getByRole("row", { name: /Console OpenAI/ });
     expect(within(plainRow).queryByTestId("managed-badge")).not.toBeInTheDocument();
 
     await waitFor(() => expect(pubClient.get).toHaveBeenCalledWith("/auth/config"));

@@ -25,6 +25,7 @@ import GroupCatalogsSection from "./components/GroupCatalogsSection";
 import GroupPluginResourcesSection from "./components/GroupPluginResourcesSection";
 import GroupRolesSection from "./components/GroupRolesSection";
 import { usePermissions } from "../../context/PermissionsContext";
+import { ManagedEditBanner, ManagedReadOnlyNotice, useManagedForm } from "../common/ExternallyManaged";
 
 const GroupForm = () => {
   const { id } = useParams();
@@ -33,6 +34,7 @@ const GroupForm = () => {
   const { rbacEnabled } = usePermissions();
 
   const {
+    managedBy,
     name,
     setName,
     loading: formLoading,
@@ -74,7 +76,12 @@ const GroupForm = () => {
   // user, so roles bound to it apply to everyone; the roles section warns.
   const isDefaultTeam = Boolean(id) && (String(id) === "1" || name === "Default");
 
+  const { locked: managedLocked } = useManagedForm(managedBy);
+
   if (formLoading || catalogsLoading) return <CircularProgress />;
+  if (managedLocked) {
+    return <ManagedReadOnlyNotice managedBy={managedBy} backTo={`/admin/groups/${id}`} />;
+  }
 
   return (
     <>
@@ -104,6 +111,7 @@ const GroupForm = () => {
         }
       }}>
         <form onSubmit={handleSubmit}>
+          <ManagedEditBanner managedBy={managedBy} />
           <GroupFormBasicInfo
             name={name}
             setName={setName}

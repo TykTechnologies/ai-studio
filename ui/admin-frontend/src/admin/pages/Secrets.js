@@ -31,6 +31,13 @@ import {
   useWorkspaceAccess,
   WorkspaceFilter,
 } from "../components/workspaces/workspaceFields";
+import {
+  ManagedBadge,
+  managedByOf,
+  useManagedListLock,
+  lockRowActions,
+  lockBulkActions,
+} from "../components/common/ExternallyManaged";
 
 // Links each LLM that references the secret as $SECRET/<name>.
 const renderReferencedBy = (referencedBy) => {
@@ -68,6 +75,7 @@ const Secrets = () => {
   const workspaceColumn = useWorkspaceColumn();
   const { workspaceId, setWorkspaceId, params: workspaceParams } = useWorkspaceFilter();
   const [secrets, setSecrets] = useState([]);
+  const { isLocked } = useManagedListLock(secrets);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -131,7 +139,12 @@ const Secrets = () => {
 
   const columns = useMemo(() => [
     { field: "id", headerName: "ID", sortable: true },
-    { field: "var_name", headerName: "Variable Name", sortable: true, renderCell: (secret) => secret.attributes.var_name },
+    { field: "var_name", headerName: "Variable Name", sortable: true, renderCell: (secret) => (
+      <>
+        {secret.attributes.var_name}
+        <ManagedBadge managedBy={managedByOf(secret)} />
+      </>
+    ) },
     {
       field: "has_value",
       headerName: "Value",
@@ -161,14 +174,14 @@ const Secrets = () => {
   const canDelete = canAnywhere(P.SECRETS_DELETE);
   const deleteOn = useCallback((secret) => canOn(secret?.attributes?.workspace_id, P.SECRETS_DELETE), [canOn]);
 
-  const rowActions = useMemo(() => [
+  const rowActions = useMemo(() => lockRowActions([
     { key: "edit", label: "Edit secret", onClick: (secret) => navigate(`/admin/secrets/edit/${secret.id}`), hidden: (secret) => !writeOn(secret) },
     { key: "delete", label: "Delete secret", onClick: (secret) => setDeleteTarget(secret), hidden: (secret) => !deleteOn(secret) },
-  ], [navigate, writeOn, deleteOn]);
+  ], isLocked), [navigate, writeOn, deleteOn, isLocked]);
 
   const bulkActions = useMemo(
-    () => standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete }),
-    [bulk.run, bulk.requestDelete],
+    () => lockBulkActions(standardBulkActions({ run: bulk.run, requestDelete: bulk.requestDelete }), isLocked),
+    [bulk.run, bulk.requestDelete, isLocked],
   );
 
   if (error && secrets.length === 0) {

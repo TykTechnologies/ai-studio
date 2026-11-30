@@ -48,6 +48,7 @@ import {
 } from "../../styles/sharedStyles";
 import DateRangePicker from "../common/DateRangePicker";
 import { styled } from "@mui/material/styles";
+import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
 
 ChartJS.register(
   CategoryScale,
@@ -203,13 +204,18 @@ const ToolDetails = () => {
     setEndDate(newDate);
   };
 
+  const { managedBy, externalId, locked: managedLocked } = useManagedDetail(tool);
+
   if (loading) return <CircularProgress />;
   if (!tool) return <Typography>Tool not found</Typography>;
 
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
-        <Typography variant="headingXLarge">Tool details</Typography>
+        <Typography variant="headingXLarge">
+          Tool details
+          <ManagedBadge managedBy={managedBy} />
+        </Typography>
         <SecondaryLinkButton
           startIcon={<ArrowBackIcon />}
           onClick={() => navigate("/admin/tools")}
@@ -245,6 +251,7 @@ const ToolDetails = () => {
         </Section>
 
         <Section title="Tool Information">
+          <ExternalIdField externalId={externalId} />
           <Grid container spacing={2}>
             <Grid item xs={3}>
               <FieldLabel>Name:</FieldLabel>
@@ -376,13 +383,15 @@ const ToolDetails = () => {
 
         <Box mt={4} display="flex" justifyContent="flex-end">
           <Can permission={P.TOOLS_WRITE} workspaceId={tool.attributes.workspace_id}>
-            <PrimaryButton
-              variant="contained"
-              startIcon={<EditIcon />}
-              onClick={() => navigate(`/admin/tools/edit/${id}`)}
-            >
-              Edit tool
-            </PrimaryButton>
+            <ManagedLock locked={managedLocked} managedBy={managedBy}>
+              <PrimaryButton
+                variant="contained"
+                startIcon={<EditIcon />}
+                onClick={() => navigate(`/admin/tools/edit/${id}`)}
+              >
+                Edit tool
+              </PrimaryButton>
+            </ManagedLock>
           </Can>
         </Box>
       </ContentBox>

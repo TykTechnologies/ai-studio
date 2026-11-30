@@ -17,6 +17,7 @@ import { usePermissions } from "../../context/PermissionsContext";
 import { useEdition } from "../../context/EditionContext";
 import TeamBudgetPanel from "./components/TeamBudgetPanel";
 import TeamAppQuotaPanel from "./components/TeamAppQuotaPanel";
+import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
 
 const GroupDetail = () => {
   const navigate = useNavigate();
@@ -45,6 +46,8 @@ const GroupDetail = () => {
 
   const loading = groupLoading;
   const error = groupError || usersError;
+
+  const { managedBy, externalId, locked: managedLocked } = useManagedDetail(group);
 
   if (loading) return <CircularProgress />;
   if (error) return <Typography color="error">{error}</Typography>;
@@ -75,16 +78,19 @@ const GroupDetail = () => {
             </SecondaryLinkButton>
             <Typography variant="headingXLarge">
               Team details
+              <ManagedBadge managedBy={managedBy} />
             </Typography>
           </TitleContentBox>
           <ActionButtonsBox>
-            <PrimaryButton
-              variant="contained"
-              startIcon={<EditIcon />}
-              onClick={() => navigate(`/admin/groups/edit/${group.id}`)}
-            >
-              Edit team
-            </PrimaryButton>
+            <ManagedLock locked={managedLocked} managedBy={managedBy}>
+              <PrimaryButton
+                variant="contained"
+                startIcon={<EditIcon />}
+                onClick={() => navigate(`/admin/groups/edit/${group.id}`)}
+              >
+                Edit team
+              </PrimaryButton>
+            </ManagedLock>
           </ActionButtonsBox>
         </ResponsiveTitleBox>
       </TitleBox>
@@ -96,6 +102,7 @@ const GroupDetail = () => {
           lg: '75%'
         }
       }}>
+        <ExternalIdField externalId={externalId} />
         {/* Section 1: Name */}
         <Section>
           <div style={{ display: "flex", alignItems: "center", gap: 16 }}>

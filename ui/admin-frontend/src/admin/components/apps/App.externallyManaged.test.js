@@ -95,7 +95,8 @@ const renderAt = (path) =>
   );
 
 const openRowMenu = async (name) => {
-  const row = (await screen.findByText(name)).closest("tr");
+  await screen.findByText(name);
+  const row = screen.getByRole("row", { name: new RegExp(name) });
   fireEvent.click(within(row).getByRole("button", { name: `Actions for ${name}` }));
   return screen.findByRole("menu");
 };
@@ -132,9 +133,10 @@ describe("App list", () => {
   it("badges the managed App only; warn mode keeps Edit and Delete", async () => {
     setReadOnly(false);
     renderAt("/admin/apps");
-    const managedRow = (await screen.findByText("Managed Bot")).closest("tr");
+    await screen.findByText("Managed Bot");
+    const managedRow = screen.getByRole("row", { name: /Managed Bot/ });
     expect(within(managedRow).getByTestId("managed-badge")).toHaveTextContent("Externally managed (tyk-operator)");
-    expect(within(screen.getByText("Console Bot").closest("tr")).queryByTestId("managed-badge")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("row", { name: /Console Bot/ })).queryByTestId("managed-badge")).not.toBeInTheDocument();
     await waitFor(() => expect(pubClient.get).toHaveBeenCalledWith("/auth/config"));
     const menu = await openRowMenu("Managed Bot");
     expect(within(menu).getByRole("menuitem", { name: "Edit app" })).not.toHaveAttribute("aria-disabled");

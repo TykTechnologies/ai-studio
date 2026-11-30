@@ -66,6 +66,12 @@ import ToolAccessMethods from "./ToolAccessMethods";
 import { ResourceTracingSection } from "../common/TracingSettingsSection";
 import AllowInternalHostSwitch from "../common/AllowInternalHostSwitch";
 import { listAll } from "../../utils/listAll";
+import {
+  ManagedEditBanner,
+  ManagedReadOnlyNotice,
+  useManagedForm,
+  withoutExternalRef,
+} from "../common/ExternallyManaged";
 
 const SectionTitle = ({ children, tooltip }) => (
   <Box sx={{ display: "flex", alignItems: "center", mt: 3, mb: 2 }}>
@@ -339,6 +345,8 @@ const ToolForm = () => {
   const [loadedFilterIds, setLoadedFilterIds] = useState([]);
   const navigate = useNavigate();
   const { id } = useParams();
+  const [managedBy, setManagedBy] = useState("");
+  const { locked: managedLocked } = useManagedForm(managedBy);
   const fileInputRef = useRef(null);
   const [availableTools, setAvailableTools] = useState([]);
   const [toolDependencies, setToolDependencies] = useState([]);
@@ -445,7 +453,10 @@ const ToolForm = () => {
   const fetchTool = async () => {
     try {
       const response = await apiClient.get(`/tools/${id}`);
-      const fetchedTool = response.data.data.attributes;
+      // external_id and managed_by stay out of the form state, so a save
+      // never sends them.
+      const fetchedTool = withoutExternalRef(response.data.data.attributes);
+      setManagedBy(response.data.data.attributes.managed_by || "");
 
       fetchedTool.oas_spec = fetchedTool.oas_spec
         ? atob(fetchedTool.oas_spec)
@@ -846,6 +857,10 @@ const ToolForm = () => {
     setSnackbar({ ...snackbar, open: false });
   };
 
+  if (managedLocked) {
+    return <ManagedReadOnlyNotice managedBy={managedBy} backTo={`/admin/tools/${id}`} />;
+  }
+
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
@@ -864,6 +879,7 @@ const ToolForm = () => {
       </Box>
       <ContentBox sx={{ pt: 0 }}>
         <Box component="form" onSubmit={handleSubmit}>
+          <ManagedEditBanner managedBy={managedBy} />
           <SectionTitle>Tool Information</SectionTitle>
           <Grid container spacing={3}>
             <Grid item xs={12}>
