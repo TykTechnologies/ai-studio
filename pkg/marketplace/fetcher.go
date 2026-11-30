@@ -54,7 +54,16 @@ func refusedHost(cause error, rawURL string) error {
 		return ErrFetchFailed
 	}
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Hostname() == "" {
+	if err != nil {
+		return ErrFetchFailed
+	}
+	return refusedHostOf(u)
+}
+
+// refusedHostOf is the HostRefusedError for u's host, or ErrFetchFailed
+// when u has none.
+func refusedHostOf(u *url.URL) error {
+	if u.Hostname() == "" {
 		return ErrFetchFailed
 	}
 	return &HostRefusedError{Host: u.Hostname()}
@@ -86,14 +95,15 @@ func CheckIndexURL(indexURL string) error {
 	// The host rule first, so an internal address is the host refusal (as
 	// on the fetch itself), not the upstream policy's internal-literal check.
 	if err == nil {
-		err = netguard.CheckPluginHost(u.Hostname())
-	}
-	if err == nil {
+		if hostErr := netguard.CheckPluginHost(u.Hostname()); hostErr != nil {
+			log.Warn().Err(hostErr).Str("url", redactURL(indexURL)).Msg("Marketplace URL refused")
+			return refusedHostOf(u)
+		}
 		err = netguard.ValidateUpstreamURL(u)
 	}
 	if err != nil {
 		log.Warn().Err(err).Str("url", redactURL(indexURL)).Msg("Marketplace URL refused")
-		return refusedHost(err, indexURL)
+		return ErrFetchFailed
 	}
 	return nil
 }
