@@ -2,6 +2,12 @@
 
 **Status:** Unreleased. This file collects what has merged to `main` since 2.3.0 and is updated as more merges land.
 
+## What's new
+
+### Choose among several Bedrock models from Claude Code
+
+An administrator can now offer several Bedrock models on one Bedrock LLM for the Anthropic endpoint (`/anthropic/{llmSlug}`) (TAS-35). Set **selectable models** on the LLM, through `selectable_models` in the API. Claude Code's `/model` picker lists each of them, and the model a user picks is the one Bedrock runs. Before, every request went to the default model whatever the user picked. A model that is not on the list is refused with 403, and every selectable model must be permitted by the LLM's allowed models. A request that names no model still goes to the default model, and an LLM without selectable models works as before. Set `ANTHROPIC_MODEL` and the `ANTHROPIC_DEFAULT_*_MODEL` variables in Claude Code to listed ids, because its built-in model names are refused on such an LLM. See [Anthropic Messages Endpoint](docs/site/docs/proxy.md#4-anthropic-messages-endpoint-anthropicllmslug).
+
 ## Fixes
 
 ### Networking

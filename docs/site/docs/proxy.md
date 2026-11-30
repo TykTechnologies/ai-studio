@@ -291,20 +291,37 @@ The operations are counted in the `aistudio_native_*` metrics (see [Observabilit
     export ANTHROPIC_AUTH_TOKEN="YOUR_APP_API_KEY"
     ```
 
-*   **Model discovery (Claude Code `/model` picker):** every request on this endpoint goes to the LLM's configured default model, whatever model name the client sends. So that Claude Code's picker shows that model, not Anthropic's built-in list, the endpoint also answers `GET /anthropic/{llmSlug}/v1/models`. Developers turn discovery on in Claude Code:
+*   **Which model is called:** by default every request on this endpoint goes to the LLM's configured default model, whatever model name the client sends. To let users switch models, set **selectable models** on the LLM (Bedrock only): the Bedrock model ids clients may pick, such as `global.anthropic.claude-sonnet-4-5-20250929-v1:0` and `us.anthropic.claude-haiku-4-5-20251001-v1:0`. Each must be permitted by the LLM's allowed models, or saving fails with 400. Set them in the admin UI or with `selectable_models` on `POST`/`PATCH /api/v1/llms` (`null` or `[]` removes them). With selectable models set:
+    *   a request whose `model` is exactly one of them is sent to that Bedrock model (the full id, inference-profile prefix included);
+    *   a request with no `model` goes to the default model;
+    *   any other model, including Claude Code's built-in names such as `claude-sonnet-4-5`, is refused with **403** `permission_error`, and the message lists the selectable models.
+
+    Point Claude Code at the listed ids, with discovery on so `/model` shows them:
+
+    ```bash
+    export CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1
+    export ANTHROPIC_MODEL="global.anthropic.claude-sonnet-4-5-20250929-v1:0"
+    # Claude Code also calls a small model for background tasks, and its
+    # haiku/sonnet/opus aliases: map them to listed ids too, or those calls get 403.
+    export ANTHROPIC_DEFAULT_HAIKU_MODEL="us.anthropic.claude-haiku-4-5-20251001-v1:0"
+    export ANTHROPIC_DEFAULT_SONNET_MODEL="global.anthropic.claude-sonnet-4-5-20250929-v1:0"
+    export ANTHROPIC_DEFAULT_OPUS_MODEL="global.anthropic.claude-sonnet-4-5-20250929-v1:0"
+    ```
+
+*   **Model discovery (Claude Code `/model` picker):** so that Claude Code's picker shows the models this endpoint serves, not Anthropic's built-in list, the endpoint also answers `GET /anthropic/{llmSlug}/v1/models`. Developers turn discovery on in Claude Code:
 
     ```bash
     export CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1
     ```
 
-    The picker then shows one extra entry, marked "From gateway", labelled `<LLM name> — <model id>`, for example `Bedrock Claude — eu.anthropic.claude-3-5-sonnet-20241022-v2:0`. The id is the configured Bedrock model id, unchanged.
+    The picker then shows one entry per selectable model that the allowed models permit, or, when the LLM has no selectable models, one entry for the default model. Each is marked "From gateway" and labelled `<LLM name> — <model id>`, for example `Bedrock Claude — eu.anthropic.claude-3-5-sonnet-20241022-v2:0`. The id is the Bedrock model id, unchanged, and picking it sends that id as the request's model.
 
     ```json
     {"data":[{"type":"model","id":"eu.anthropic.claude-3-5-sonnet-20241022-v2:0","display_name":"Bedrock Claude — eu.anthropic.claude-3-5-sonnet-20241022-v2:0"}],"has_more":false}
     ```
 
     *   It uses the same authentication and App access check as `/v1/messages`. It calls no model, so it spends no budget, runs no filters and records no usage.
-    *   The list is empty (`"data":[]`) when the LLM has no default model or its allowed models refuse the default model. Claude Code then falls back to its built-in list.
+    *   The list is empty (`"data":[]`) when the allowed models refuse every selectable model, or, with none set, when the LLM has no default model or its allowed models refuse it. Claude Code then falls back to its built-in list.
     *   **Use Claude Code v2.1.223 or later.** Claude Code keeps an id only if it contains "claude" or "anthropic". Versions from v2.1.129 (when discovery arrived) up to v2.1.222 needed the id to *start* with one of those words, so they hide region-prefixed ids such as `us.anthropic...` or `eu.anthropic...`.
     *   **Application inference profiles are not shown.** If the default model is an application inference profile ARN (`arn:aws:bedrock:...:application-inference-profile/...`), the id contains neither word and Claude Code drops it. Requests still work; only the picker entry is missing. System inference profile ARNs contain "anthropic" and are shown.
     *   **Don't redirect this path.** Claude Code treats any redirect as a failed discovery, including an ingress redirect from `http://` to `https://`. Point `ANTHROPIC_BASE_URL` at the final URL.

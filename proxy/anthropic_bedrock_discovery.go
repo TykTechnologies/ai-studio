@@ -12,7 +12,8 @@ import (
 
 // handleAnthropicListModels serves GET /anthropic/{routeId}/v1/models, which Claude Code
 // calls at startup when CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY is set, so its /model
-// picker can show the Bedrock model this connection really serves.
+// picker can show the Bedrock models this connection really serves: each selectable
+// model allowed_models permits, or, with none configured, the default model.
 //
 // Auth runs in the credential-validator middleware, as for /v1/messages. The connection
 // checks mirror handleAnthropicMessagesEntry and the model choice mirrors
@@ -36,23 +37,25 @@ func (p *Proxy) handleAnthropicListModels(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	modelID := bedrockVendor.GetModelID(conf, "")
-	if modelID == "" || !NewModelValidator(conf.AllowedModels).IsModelAllowed(modelID) {
-		writeAnthropicModelList(w, nil)
-		return
+	var ids []string
+	if len(conf.SelectableModels) > 0 {
+		ids = anthropicSelectableModels(conf)
+	} else if modelID := bedrockVendor.GetModelID(conf, ""); modelID != "" && NewModelValidator(conf.AllowedModels).IsModelAllowed(modelID) {
+		ids = []string{modelID}
 	}
 
-	// The id goes out unchanged: Claude Code (v2.1.223+) keeps any id containing
-	// "claude" or "anthropic", which region-prefixed inference profile ids satisfy.
-	displayName := modelID
-	if conf.Name != "" {
-		displayName = conf.Name + " — " + modelID
+	// The ids go out unchanged: Claude Code (v2.1.223+) keeps any id containing
+	// "claude" or "anthropic", which region-prefixed inference profile ids satisfy,
+	// and sends the picked one back as the request's model.
+	entries := make([]AnthropicModelListEntry, 0, len(ids))
+	for _, id := range ids {
+		displayName := id
+		if conf.Name != "" {
+			displayName = conf.Name + " — " + id
+		}
+		entries = append(entries, AnthropicModelListEntry{Type: "model", ID: id, DisplayName: displayName})
 	}
-	writeAnthropicModelList(w, []AnthropicModelListEntry{{
-		Type:        "model",
-		ID:          modelID,
-		DisplayName: displayName,
-	}})
+	writeAnthropicModelList(w, entries)
 }
 
 // writeAnthropicModelList writes a 200 model list, encoding an empty list as [] not null.

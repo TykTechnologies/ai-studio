@@ -1070,6 +1070,7 @@ TABLE llms
   column `namespace` text DEFAULT ""
   column `dont_log_bodies` numeric DEFAULT false
   column `allowed_models` text
+  column `selectable_models` text
   column `metadata` json
   column `failover` json
   column `vendor_workspace_id` text

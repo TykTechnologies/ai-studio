@@ -45,6 +45,10 @@ type LLM struct {
 	Filters       []*Filter `json:"filters" gorm:"many2many:llm_filters;"`
 	Plugins       []*Plugin `json:"plugins" gorm:"many2many:llm_plugins;"`
 	AllowedModels []string  `json:"allowed_models" gorm:"serializer:json"`
+	// SelectableModels are the Bedrock model ids a client may pick per
+	// request on the Anthropic Messages bridge (Claude Code's /model
+	// picker lists them). Empty: every request uses DefaultModel.
+	SelectableModels []string `json:"selectable_models" gorm:"serializer:json"`
 
 	// Plugin-stored metadata
 	Metadata JSONMap `json:"metadata" gorm:"type:json"`

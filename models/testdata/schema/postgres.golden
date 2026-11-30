@@ -1145,6 +1145,7 @@ TABLE llms
   column namespace text(text) nullable=YES default=''::text
   column dont_log_bodies boolean(bool) nullable=YES default=false
   column allowed_models text(text) nullable=YES
+  column selectable_models text(text) nullable=YES
   column metadata json(json) nullable=YES
   column failover json(json) nullable=YES
   column vendor_workspace_id character varying(varchar) nullable=YES len=128

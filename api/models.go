@@ -175,6 +175,11 @@ type LLMInput struct {
 			Filters          []uint                 `json:"filters"`
 			DefaultModel     string                 `json:"default_model"`
 			AllowedModels    []string               `json:"allowed_models"`
+			// SelectableModels (Bedrock only) are the model ids a client may
+			// pick on the Anthropic Messages bridge; each must pass
+			// allowed_models. On PATCH an absent key keeps the stored value
+			// and null or [] clears it.
+			SelectableModels []string               `json:"selectable_models"`
 			MonthlyBudget    *float64               `json:"monthly_budget"`
 			BudgetStartDate  *string                `json:"budget_start_date"`
 			Namespace        string                 `json:"namespace,omitempty"`
@@ -256,6 +261,7 @@ type LLMResponse struct {
 		Filters          []FilterResponse       `json:"filters"`
 		DefaultModel     string                 `json:"default_model"`
 		AllowedModels    []string               `json:"allowed_models"`
+		SelectableModels []string               `json:"selectable_models"`
 		MonthlyBudget    *float64               `json:"monthly_budget"`
 		BudgetStartDate  *time.Time             `json:"budget_start_date"`
 		Namespace        string                 `json:"namespace"`

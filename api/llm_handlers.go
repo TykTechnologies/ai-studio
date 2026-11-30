@@ -70,6 +70,7 @@ func (a *API) createLLM(c *gin.Context) {
 		services.WithVendorWorkspaceID(input.Data.Attributes.VendorWorkspaceID),
 		services.WithPriceMultipliers(input.Data.Attributes.PriceMultipliers),
 		services.WithLLMTracing(input.Data.Attributes.TracingContentModeMax, input.Data.Attributes.TracingPropagationOptOut),
+		services.WithSelectableModels(input.Data.Attributes.SelectableModels),
 		services.WithWorkspace(workspaceID),
 	}
 	if allow, ok := internalHostRequested(input.Data.Attributes.AllowInternalHost); ok {
@@ -294,6 +295,7 @@ func (a *API) updateLLM(c *gin.Context) {
 		services.WithVendorWorkspaceID(input.Data.Attributes.VendorWorkspaceID),
 		services.WithPriceMultipliers(input.Data.Attributes.PriceMultipliers),
 		services.WithLLMTracing(input.Data.Attributes.TracingContentModeMax, input.Data.Attributes.TracingPropagationOptOut),
+		services.WithSelectableModels(input.Data.Attributes.SelectableModels),
 	}
 	allowInternalHost, allowInternalHostSet := internalHostRequested(input.Data.Attributes.AllowInternalHost)
 	if allowInternalHostSet {
@@ -371,6 +373,7 @@ func (a *API) updateLLM(c *gin.Context) {
 			thisLLM.APIEndpoint != input.Data.Attributes.APIEndpoint ||
 			thisLLM.DefaultModel != input.Data.Attributes.DefaultModel ||
 			!sliceEqual(thisLLM.AllowedModels, input.Data.Attributes.AllowedModels) ||
+			!sliceEqual(thisLLM.SelectableModels, llm.SelectableModels) ||
 			len(thisLLM.Filters) != len(filters) ||
 			failoverChanged(thisLLM.Failover, input.Data.Attributes.Failover) ||
 			thisLLM.VendorWorkspaceID != input.Data.Attributes.VendorWorkspaceID ||
@@ -804,6 +807,7 @@ func (a *API) serializeLLM(llm *models.LLM) LLMResponse {
 			Filters                  []FilterResponse           `json:"filters"`
 			DefaultModel             string                     `json:"default_model"`
 			AllowedModels            []string                   `json:"allowed_models"`
+			SelectableModels         []string                   `json:"selectable_models"`
 			MonthlyBudget            *float64                   `json:"monthly_budget"`
 			BudgetStartDate          *time.Time                 `json:"budget_start_date"`
 			Namespace                string                     `json:"namespace"`
@@ -834,6 +838,7 @@ func (a *API) serializeLLM(llm *models.LLM) LLMResponse {
 			Filters:                  serializeFilters(llm.Filters),
 			DefaultModel:             llm.DefaultModel,
 			AllowedModels:            llm.AllowedModels,
+			SelectableModels:         llm.SelectableModels,
 			MonthlyBudget:            llm.MonthlyBudget,
 			BudgetStartDate:          llm.BudgetStartDate,
 			Namespace:                llm.Namespace,
@@ -945,6 +950,7 @@ func (a *API) serializeLLMs(llms models.LLMs) []LLMResponse {
 				Filters                  []FilterResponse           `json:"filters"`
 				DefaultModel             string                     `json:"default_model"`
 				AllowedModels            []string                   `json:"allowed_models"`
+				SelectableModels         []string                   `json:"selectable_models"`
 				MonthlyBudget            *float64                   `json:"monthly_budget"`
 				BudgetStartDate          *time.Time                 `json:"budget_start_date"`
 				Namespace                string                     `json:"namespace"`
@@ -975,6 +981,7 @@ func (a *API) serializeLLMs(llms models.LLMs) []LLMResponse {
 				Filters:                  serializeFilters(llm.Filters),
 				DefaultModel:             llm.DefaultModel,
 				AllowedModels:            llm.AllowedModels,
+				SelectableModels:         llm.SelectableModels,
 				MonthlyBudget:            llm.MonthlyBudget,
 				BudgetStartDate:          llm.BudgetStartDate,
 				Namespace:                llm.Namespace,

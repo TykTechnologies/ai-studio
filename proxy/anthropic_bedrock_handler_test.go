@@ -74,7 +74,7 @@ func TestResolveAnthropicModelID(t *testing.T) {
 
 	t.Run("missing default_model -> 400", func(t *testing.T) {
 		w := httptest.NewRecorder()
-		model, ok := p.resolveAnthropicModelID(w, &models.LLM{})
+		model, ok := p.resolveAnthropicModelID(w, &models.LLM{}, "")
 		assert.False(t, ok)
 		assert.Empty(t, model)
 		assert.Equal(t, 400, w.Code)
@@ -87,7 +87,7 @@ func TestResolveAnthropicModelID(t *testing.T) {
 			DefaultModel:  "anthropic.claude-3-haiku-20240307-v1:0",
 			AllowedModels: []string{`^cohere\.`},
 		}
-		model, ok := p.resolveAnthropicModelID(w, conf)
+		model, ok := p.resolveAnthropicModelID(w, conf, "")
 		assert.False(t, ok)
 		assert.Empty(t, model)
 		assert.Equal(t, 403, w.Code)
@@ -97,7 +97,7 @@ func TestResolveAnthropicModelID(t *testing.T) {
 	t.Run("allowed (empty list) -> ok, nothing written", func(t *testing.T) {
 		w := httptest.NewRecorder()
 		conf := &models.LLM{DefaultModel: "anthropic.claude-3-haiku-20240307-v1:0"}
-		model, ok := p.resolveAnthropicModelID(w, conf)
+		model, ok := p.resolveAnthropicModelID(w, conf, "")
 		assert.True(t, ok)
 		assert.Equal(t, "anthropic.claude-3-haiku-20240307-v1:0", model)
 		assert.Equal(t, 200, w.Code) // default: handler wrote nothing
@@ -110,7 +110,7 @@ func TestResolveAnthropicModelID(t *testing.T) {
 			DefaultModel:  "anthropic.claude-3-haiku-20240307-v1:0",
 			AllowedModels: []string{`^anthropic\.`},
 		}
-		model, ok := p.resolveAnthropicModelID(w, conf)
+		model, ok := p.resolveAnthropicModelID(w, conf, "")
 		assert.True(t, ok)
 		assert.Equal(t, "anthropic.claude-3-haiku-20240307-v1:0", model)
 	})
@@ -218,7 +218,7 @@ func TestHandleAnthropicListModels(t *testing.T) {
 
 		// The real endpoint refuses the same model, so the list and /v1/messages agree.
 		mw := httptest.NewRecorder()
-		_, ok := p.resolveAnthropicModelID(mw, conf)
+		_, ok := p.resolveAnthropicModelID(mw, conf, "")
 		assert.False(t, ok)
 		assert.Equal(t, 403, mw.Code)
 	})

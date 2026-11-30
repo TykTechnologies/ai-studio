@@ -67,7 +67,7 @@ func (p *Proxy) handleAnthropicMessagesEntry(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	modelID, ok := p.resolveAnthropicModelID(w, conf)
+	modelID, ok := p.resolveAnthropicModelID(w, conf, req.Model)
 	if !ok {
 		return
 	}
@@ -86,11 +86,31 @@ func (p *Proxy) handleAnthropicMessagesEntry(w http.ResponseWriter, r *http.Requ
 	}
 }
 
-// resolveAnthropicModelID returns the Bedrock model ID to call. Claude Code sends its own
-// model names (e.g. "claude-sonnet-4-..."), which are not Bedrock IDs, so the configured
-// default_model is the source of truth. Governance is applied by validating that configured
-// model against the LLM's allowed_models.
-func (p *Proxy) resolveAnthropicModelID(w http.ResponseWriter, conf *models.LLM) (string, bool) {
+// resolveAnthropicModelID returns the Bedrock model ID to call. Without selectable
+// models, Claude Code's own model names (e.g. "claude-sonnet-4-...") are not Bedrock
+// IDs, so the configured default_model is used whatever the client asks for. With
+// selectable models, the client's model must be one of them exactly (the ids discovery
+// lists, which Claude Code sends back unchanged) and pass allowed_models; anything
+// else is refused. An empty model still gets the default. Governance is applied by
+// validating the chosen model against the LLM's allowed_models.
+func (p *Proxy) resolveAnthropicModelID(w http.ResponseWriter, conf *models.LLM, requested string) (string, bool) {
+	if len(conf.SelectableModels) > 0 && requested != "" {
+		offered := anthropicSelectableModels(conf)
+		for _, id := range offered {
+			if id == requested {
+				return bedrockVendor.GetModelID(conf, id), true
+			}
+		}
+		list := "none"
+		if len(offered) > 0 {
+			list = strings.Join(offered, ", ")
+		}
+		respondWithAnthropicError(w, http.StatusForbidden, "permission_error",
+			fmt.Sprintf("model %q is not selectable on this route; selectable models: %s. "+
+				"In Claude Code, set ANTHROPIC_MODEL (and ANTHROPIC_DEFAULT_HAIKU_MODEL, _SONNET_, _OPUS_) to one of them "+
+				"or turn on CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY; see the AI Studio proxy docs, Anthropic Messages endpoint", requested, list))
+		return "", false
+	}
 	modelID := bedrockVendor.GetModelID(conf, "")
 	if modelID == "" {
 		respondWithAnthropicError(w, http.StatusBadRequest, "invalid_request_error",
@@ -103,6 +123,19 @@ func (p *Proxy) resolveAnthropicModelID(w http.ResponseWriter, conf *models.LLM)
 		return "", false
 	}
 	return modelID, true
+}
+
+// anthropicSelectableModels is the LLM's selectable models that its allowed_models
+// permit, in order: what discovery lists and what resolveAnthropicModelID accepts.
+func anthropicSelectableModels(conf *models.LLM) []string {
+	mv := NewModelValidator(conf.AllowedModels)
+	var out []string
+	for _, id := range conf.SelectableModels {
+		if mv.IsModelAllowed(id) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // respondAnthropicAttemptFailure answers a Converse call that failed before

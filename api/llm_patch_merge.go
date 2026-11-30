@@ -63,6 +63,9 @@ func mergeLLMPatch(input *LLMInput, existing *models.LLM, present map[string]jso
 	if !has("allowed_models") {
 		attrs.AllowedModels = existing.AllowedModels
 	}
+	if !has("selectable_models") {
+		attrs.SelectableModels = existing.SelectableModels
+	}
 	if !has("namespace") {
 		attrs.Namespace = existing.Namespace
 	}

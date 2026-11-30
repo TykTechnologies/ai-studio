@@ -184,7 +184,11 @@ const (
 	//     tool_catalogues, model_prices and secrets: caller-defined stable
 	//     IDs (midsommar-clean-p8a.2). Older code ignores the columns; rows
 	//     it writes have none.
-	SchemaVersion          = 49
+	// 50: llms.selectable_models (nullable text; additive): the Bedrock
+	//     models a client may pick on the Anthropic Messages bridge
+	//     (TAS-35, midsommar-clean-gkwm.2). Older code ignores the column,
+	//     so its bridge sends every request to the default model, as before.
+	SchemaVersion          = 50
 	MinReaderSchemaVersion = 42
 )
 
