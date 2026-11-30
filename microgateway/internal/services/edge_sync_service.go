@@ -502,6 +502,8 @@ func (s *EdgeSyncService) syncLLMs(tx *gorm.DB, llms []*pb.LLMConfig) error {
 		if pbLLM.PriceMultipliers != "" {
 			llm.PriceMultipliers = database.JSON(pbLLM.PriceMultipliers)
 		}
+		// llm is built fresh from the snapshot and upsertByID writes every
+		// column, so a list the hub cleared is stored as NULL here.
 		if pbLLM.SelectableModels != "" {
 			llm.SelectableModels = database.JSON(pbLLM.SelectableModels)
 		}
