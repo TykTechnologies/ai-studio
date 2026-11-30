@@ -12,6 +12,9 @@
 ### Plugins and marketplace
 - **A refused marketplace host now says which host and how to allow it.** Adding a marketplace, and its sync status, showed only "the marketplace URL could not be fetched" when the host was an internal address, resolved to one or did not resolve on the host (a proxy-only network). The error now names the host and `LLM_UPSTREAM_ALLOWED_INTERNAL_HOSTS`. Marketplace fetches have honored `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` since 2.3.0 (TAS-36); this is now covered by tests.
 
+### Gateway
+- **Images and documents reach Bedrock models on the Anthropic endpoint** (TAS-43). Claude Code and other Anthropic SDK clients on `/anthropic/{llmSlug}` can attach screenshots, images and documents (PDFs included), in a message or in a tool result, and the Bedrock model now receives them. They used to be dropped without a word, and an image a tool returned became an empty text. Base64 sources in the image and document types Bedrock reads are supported. A `url` source, an unsupported type or invalid base64 gets a 400 that says why, instead of reaching the model as text. Block types the endpoint does not translate yet (such as `thinking`) are logged as a warning. See [Anthropic Messages Endpoint](docs/site/docs/proxy.md#4-anthropic-messages-endpoint-anthropicllmslug).
+
 ## Upgrade notes
 
 ### Network access

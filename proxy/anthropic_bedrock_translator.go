@@ -1,9 +1,12 @@
 package proxy
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
+	"unicode"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -299,6 +302,7 @@ func (p *Proxy) buildConverseInputFromAnthropic(modelID string, req *AnthropicMe
 // --- wire -> vendor mapping helpers ---
 
 func anthropicMessagesToVendor(req *AnthropicMessagesRequest) ([]bedrockVendor.AnthropicMsg, []bedrockVendor.AnthropicSystemBlock, error) {
+	names := &documentNamer{used: map[string]bool{}}
 	msgs := make([]bedrockVendor.AnthropicMsg, 0, len(req.Messages))
 	for _, m := range req.Messages {
 		blocks, err := parseAnthropicBlocks(m.Content)
@@ -314,6 +318,7 @@ func anthropicMessagesToVendor(req *AnthropicMessagesRequest) ([]bedrockVendor.A
 				CacheTTL:   cacheTTL(b.CacheControl),
 			}
 			switch b.Type {
+			case "text":
 			case "tool_use":
 				vb.ToolUseID = b.ID
 				vb.Name = b.Name
@@ -322,8 +327,19 @@ func anthropicMessagesToVendor(req *AnthropicMessagesRequest) ([]bedrockVendor.A
 				}
 			case "tool_result":
 				vb.ToolUseID = b.ToolUseID
-				vb.ResultText = anthropicContentToText(b.Content)
 				vb.IsError = b.IsError
+				if err := toolResultToVendor(b.Content, &vb, names); err != nil {
+					return nil, nil, err
+				}
+			case "image", "document":
+				if err := mediaToVendor(b, &vb, names); err != nil {
+					return nil, nil, err
+				}
+			default:
+				// thinking, redacted_thinking, server tool blocks and types added
+				// later have no Converse mapping here: drop them, visibly.
+				log.Warn().Str("type", b.Type).Msg("anthropic bridge: content block type not supported on Bedrock, dropped")
+				continue
 			}
 			vBlocks = append(vBlocks, vb)
 		}
@@ -344,6 +360,149 @@ func anthropicMessagesToVendor(req *AnthropicMessagesRequest) ([]bedrockVendor.A
 	}
 
 	return msgs, system, nil
+}
+
+// toolResultToVendor maps a tool_result's content onto vb. A string stays
+// ResultText; a block array becomes text, image and document sub-blocks.
+// Content that is neither is an error, never passed on as raw text.
+func toolResultToVendor(raw json.RawMessage, vb *bedrockVendor.AnthropicBlock, names *documentNamer) error {
+	var s string
+	if len(raw) == 0 || json.Unmarshal(raw, &s) == nil {
+		vb.ResultText = s
+		return nil
+	}
+	var blocks []AnthropicContentBlock
+	if err := json.Unmarshal(raw, &blocks); err != nil {
+		return fmt.Errorf("invalid tool_result content: must be a string or an array of content blocks")
+	}
+	for _, b := range blocks {
+		sb := bedrockVendor.AnthropicBlock{Type: b.Type, Text: b.Text}
+		switch b.Type {
+		case "text":
+		case "image", "document":
+			if err := mediaToVendor(b, &sb, names); err != nil {
+				return err
+			}
+		default:
+			log.Warn().Str("type", b.Type).Msg("anthropic bridge: tool_result content block type not supported on Bedrock, dropped")
+			continue
+		}
+		vb.ResultBlocks = append(vb.ResultBlocks, sb)
+	}
+	return nil
+}
+
+// bedrockImageFormats maps the image media types Anthropic accepts to Bedrock's.
+var bedrockImageFormats = map[string]types.ImageFormat{
+	"image/png":  types.ImageFormatPng,
+	"image/jpeg": types.ImageFormatJpeg,
+	"image/gif":  types.ImageFormatGif,
+	"image/webp": types.ImageFormatWebp,
+}
+
+// bedrockDocumentFormats maps document media types to Bedrock's document formats.
+var bedrockDocumentFormats = map[string]types.DocumentFormat{
+	"application/pdf":          types.DocumentFormatPdf,
+	"text/csv":                 types.DocumentFormatCsv,
+	"application/msword":       types.DocumentFormatDoc,
+	"application/vnd.ms-excel": types.DocumentFormatXls,
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document": types.DocumentFormatDocx,
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":       types.DocumentFormatXlsx,
+	"text/html":     types.DocumentFormatHtml,
+	"text/plain":    types.DocumentFormatTxt,
+	"text/markdown": types.DocumentFormatMd,
+}
+
+// mediaToVendor decodes an image or document block's source into vb. Only
+// inline sources are accepted (base64, and text for documents): the gateway
+// never fetches a url source on the client's behalf.
+func mediaToVendor(b AnthropicContentBlock, vb *bedrockVendor.AnthropicBlock, names *documentNamer) error {
+	src := b.Source
+	if src == nil {
+		return fmt.Errorf("%s block has no source", b.Type)
+	}
+	if src.Type == "url" {
+		return fmt.Errorf("url %s sources are not supported on Bedrock routes; send the %s as base64", b.Type, b.Type)
+	}
+
+	if b.Type == "image" {
+		if src.Type != "base64" {
+			return fmt.Errorf("image source type %q is not supported on Bedrock routes; use base64", src.Type)
+		}
+		format, ok := bedrockImageFormats[src.MediaType]
+		if !ok {
+			return fmt.Errorf("image media type %q is not supported on Bedrock routes (png, jpeg, gif, webp)", src.MediaType)
+		}
+		data, err := base64.StdEncoding.DecodeString(src.Data)
+		if err != nil {
+			return fmt.Errorf("image source data is not valid base64")
+		}
+		vb.ImageFormat, vb.Bytes = format, data
+		return nil
+	}
+
+	switch src.Type {
+	case "base64":
+		format, ok := bedrockDocumentFormats[src.MediaType]
+		if !ok {
+			return fmt.Errorf("document media type %q is not supported on Bedrock routes (pdf, csv, doc, docx, xls, xlsx, html, txt, md)", src.MediaType)
+		}
+		data, err := base64.StdEncoding.DecodeString(src.Data)
+		if err != nil {
+			return fmt.Errorf("document source data is not valid base64")
+		}
+		vb.DocFormat, vb.Bytes = format, data
+	case "text":
+		vb.DocFormat, vb.Bytes = types.DocumentFormatTxt, []byte(src.Data)
+	default:
+		return fmt.Errorf("document source type %q is not supported on Bedrock routes; use base64 or text", src.Type)
+	}
+	vb.DocName = names.name(b.Title)
+	return nil
+}
+
+// documentNamer gives each document in a request the name Bedrock requires:
+// the title with only the characters Bedrock allows, else document-N, and
+// unique within the request.
+type documentNamer struct {
+	n    int
+	used map[string]bool
+}
+
+func (d *documentNamer) name(title string) string {
+	d.n++
+	base := sanitizeDocumentName(title)
+	if base == "" {
+		base = fmt.Sprintf("document-%d", d.n)
+	}
+	name := base
+	for i := 2; d.used[strings.ToLower(name)]; i++ {
+		name = fmt.Sprintf("%s (%d)", base, i)
+	}
+	d.used[strings.ToLower(name)] = true
+	return name
+}
+
+// sanitizeDocumentName keeps the characters Bedrock allows in a document
+// name (ASCII letters and digits, hyphens, parentheses, square brackets and
+// single spaces) and drops the rest.
+func sanitizeDocumentName(title string) string {
+	var sb strings.Builder
+	space := false
+	for _, r := range title {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
+			r == '-', r == '(', r == ')', r == '[', r == ']':
+			if space && sb.Len() > 0 {
+				sb.WriteByte(' ')
+			}
+			space = false
+			sb.WriteRune(r)
+		case unicode.IsSpace(r):
+			space = true
+		}
+	}
+	return sb.String()
 }
 
 func anthropicToolsToVendor(tools []AnthropicTool) []bedrockVendor.AnthropicToolSpec {

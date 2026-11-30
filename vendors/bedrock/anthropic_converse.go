@@ -3,6 +3,8 @@ package bedrockVendor
 import (
 	"strings"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/document"
@@ -26,18 +28,27 @@ type AnthropicMsg struct {
 // AnthropicBlock is a single content block. Only the fields relevant to its Type
 // are populated.
 type AnthropicBlock struct {
-	Type string // "text" | "tool_use" | "tool_result"
+	Type string // "text" | "image" | "document" | "tool_use" | "tool_result"
 
 	Text string // text
+
+	// image and document: the decoded bytes (the proxy decodes the client's
+	// base64 and maps its media type), never base64 text.
+	ImageFormat types.ImageFormat
+	DocFormat   types.DocumentFormat
+	DocName     string // required by Bedrock; unique per request
+	Bytes       []byte
 
 	// tool_use
 	ToolUseID string
 	Name      string
 	Input     map[string]any
 
-	// tool_result
-	ResultText string
-	IsError    bool
+	// tool_result: ResultBlocks are its text, image and document sub-blocks.
+	// ResultText is used only when there are none (string content).
+	ResultText   string
+	ResultBlocks []AnthropicBlock
+	IsError      bool
 
 	// prompt caching: a cache breakpoint sits at (and includes) this block.
 	// CacheTTL is "1h" to ask for a one-hour cache, empty for Bedrock's default.
@@ -101,6 +112,10 @@ func AnthropicMessagesToConverse(msgs []AnthropicMsg, system []AnthropicSystemBl
 						Input:     document.NewLazyDocument(b.Input),
 					},
 				})
+			case "image":
+				content = append(content, &types.ContentBlockMemberImage{Value: imageBlock(b)})
+			case "document":
+				content = append(content, &types.ContentBlockMemberDocument{Value: documentBlock(b)})
 			case "tool_result":
 				status := types.ToolResultStatusSuccess
 				if b.IsError {
@@ -110,11 +125,14 @@ func AnthropicMessagesToConverse(msgs []AnthropicMsg, system []AnthropicSystemBl
 					Value: types.ToolResultBlock{
 						ToolUseId: aws.String(b.ToolUseID),
 						Status:    status,
-						Content: []types.ToolResultContentBlock{
-							&types.ToolResultContentBlockMemberText{Value: b.ResultText},
-						},
+						Content:   toolResultContent(b),
 					},
 				})
+			default:
+				// The proxy only maps the types above; anything else is a bug
+				// there, so say so instead of dropping it silently.
+				log.Warn().Str("type", b.Type).Msg("bedrock converse: unsupported Anthropic content block type dropped")
+				continue
 			}
 			if b.CachePoint {
 				content = append(content, &types.ContentBlockMemberCachePoint{
@@ -144,6 +162,45 @@ func AnthropicMessagesToConverse(msgs []AnthropicMsg, system []AnthropicSystemBl
 	}
 
 	return converseMsgs, systemBlocks
+}
+
+// imageBlock is an image content block with its bytes inline.
+func imageBlock(b AnthropicBlock) types.ImageBlock {
+	return types.ImageBlock{Format: b.ImageFormat, Source: &types.ImageSourceMemberBytes{Value: b.Bytes}}
+}
+
+// documentBlock is a document content block with its bytes inline.
+func documentBlock(b AnthropicBlock) types.DocumentBlock {
+	return types.DocumentBlock{
+		Format: b.DocFormat,
+		Name:   aws.String(b.DocName),
+		Source: &types.DocumentSourceMemberBytes{Value: b.Bytes},
+	}
+}
+
+// toolResultContent maps a tool_result's sub-blocks to Converse tool result
+// content. With no sub-blocks it is the single text block of ResultText, as
+// Bedrock requires content on every tool result.
+func toolResultContent(b AnthropicBlock) []types.ToolResultContentBlock {
+	var out []types.ToolResultContentBlock
+	for _, sb := range b.ResultBlocks {
+		switch sb.Type {
+		case "text":
+			if sb.Text != "" {
+				out = append(out, &types.ToolResultContentBlockMemberText{Value: sb.Text})
+			}
+		case "image":
+			out = append(out, &types.ToolResultContentBlockMemberImage{Value: imageBlock(sb)})
+		case "document":
+			out = append(out, &types.ToolResultContentBlockMemberDocument{Value: documentBlock(sb)})
+		default:
+			log.Warn().Str("type", sb.Type).Msg("bedrock converse: unsupported Anthropic tool_result content block type dropped")
+		}
+	}
+	if len(out) == 0 {
+		out = []types.ToolResultContentBlock{&types.ToolResultContentBlockMemberText{Value: b.ResultText}}
+	}
+	return out
 }
 
 // cachePointBlock builds a cache point, with a one-hour TTL when ttl is "1h".
