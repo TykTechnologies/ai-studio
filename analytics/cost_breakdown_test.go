@@ -137,9 +137,11 @@ func TestCostBreakdown_MatchesChatRecordCost(t *testing.T) {
 		assert.Greater(t, rows["openai-unset-cache"].CacheReadCost, 0.0)
 		assert.Greater(t, rows["google_ai-unset-cache"].CacheWriteCost, 0.0)
 		assert.Zero(t, rows["anthropic-unset-cache"].CacheReadCost)
-		// The 1 hour price prices the 1 hour writes: 120 x 0.000012 + 80 x 0.000020.
-		assert.InDelta(t, 120*0.000012+80*0.000020, rows["anthropic-set-1h"].CacheWriteCost, 1e-12)
-		assert.InDelta(t, 80*0.000020, rows["anthropic-only-1h"].CacheWriteCost, 1e-12)
+		// The 1 hour price prices the 1 hour writes, the cache write price the rest.
+		set1h, only1h := priceSets["set-1h"], priceSets["only-1h"]
+		writes5m, writes1h := float64(breakdownUsage.cacheWrite-breakdownUsage.cacheWrite1h), float64(breakdownUsage.cacheWrite1h)
+		assert.InDelta(t, writes5m*set1h.CacheWritePT+writes1h*set1h.CacheWrite1hPT, rows["anthropic-set-1h"].CacheWriteCost, 1e-12)
+		assert.InDelta(t, writes1h*only1h.CacheWrite1hPT, rows["anthropic-only-1h"].CacheWriteCost, 1e-12)
 	})
 }
 

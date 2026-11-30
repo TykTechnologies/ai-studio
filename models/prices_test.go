@@ -150,7 +150,7 @@ func TestChatRecordCostTTL(t *testing.T) {
 		unset := ChatRecordCostTTL(string(vendor), cpt, cpit, write, 0, read, pt, rt, writes, writes1h, reads)
 		assert.Equal(t, ChatRecordCost(string(vendor), cpt, cpit, write, read, pt, rt, writes, reads), unset,
 			"%s: an unset 1 hour price bills every write at the cache write price", vendor)
-		assert.InDelta(t, 248.7, unset, 1e-9, "%s: today's cost to the cent", vendor)
+		assert.InDelta(t, (rt*cpt+pt*cpit+writes*write+reads*read)*10000, unset, 1e-9, "%s: today's cost to the cent", vendor)
 
 		assert.Equal(t, ChatRecordCost(string(vendor), cpt, cpit, write, read, pt, rt, writes, reads),
 			ChatRecordCostTTL(string(vendor), cpt, cpit, write, write1h, read, pt, rt, writes, 0, reads),
