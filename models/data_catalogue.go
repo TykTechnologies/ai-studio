@@ -12,6 +12,10 @@ type DataCatalogue struct {
 	// as the Default workspace (EffectiveWorkspaceID).
 	WorkspaceID uint `json:"workspace_id" gorm:"not null;default:0;index"`
 
+	// ExternalRef: the caller-defined external_id and managed_by
+	// (external_ref.go).
+	ExternalRef
+
 	Name             string       `json:"name"`
 	ShortDescription string       `json:"short_description"`
 	LongDescription  string       `json:"long_description"`

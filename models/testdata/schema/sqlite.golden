@@ -350,6 +350,8 @@ TABLE apps
   column `updated_at` datetime
   column `deleted_at` datetime
   column `workspace_id` integer NOT NULL DEFAULT 0
+  column `external_id` text DEFAULT ""
+  column `managed_by` text DEFAULT ""
   column `name` text
   column `description` text
   column `user_id` integer
@@ -371,6 +373,7 @@ TABLE apps
   index CREATE INDEX `idx_apps_deleted_at` ON `apps`(`deleted_at`)
   index CREATE INDEX `idx_apps_team_id` ON `apps`(`team_id`)
   index CREATE INDEX `idx_apps_workspace_id` ON `apps`(`workspace_id`)
+  index CREATE UNIQUE INDEX idx_apps_external_id ON apps (external_id) WHERE external_id <> '' AND deleted_at IS NULL
 TABLE attestation_templates
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -495,9 +498,12 @@ TABLE catalogues
   column `updated_at` datetime
   column `deleted_at` datetime
   column `workspace_id` integer NOT NULL DEFAULT 0
+  column `external_id` text DEFAULT ""
+  column `managed_by` text DEFAULT ""
   column `name` text
   index CREATE INDEX `idx_catalogues_deleted_at` ON `catalogues`(`deleted_at`)
   index CREATE INDEX `idx_catalogues_workspace_id` ON `catalogues`(`workspace_id`)
+  index CREATE UNIQUE INDEX idx_catalogues_external_id ON catalogues (external_id) WHERE external_id <> '' AND deleted_at IS NULL
 TABLE chat_filestores
   column `chat_id` integer
   column `file_store_id` integer
@@ -657,12 +663,15 @@ TABLE data_catalogues
   column `updated_at` datetime
   column `deleted_at` datetime
   column `workspace_id` integer NOT NULL DEFAULT 0
+  column `external_id` text DEFAULT ""
+  column `managed_by` text DEFAULT ""
   column `name` text
   column `short_description` text
   column `long_description` text
   column `icon` text
   index CREATE INDEX `idx_data_catalogues_deleted_at` ON `data_catalogues`(`deleted_at`)
   index CREATE INDEX `idx_data_catalogues_workspace_id` ON `data_catalogues`(`workspace_id`)
+  index CREATE UNIQUE INDEX idx_data_catalogues_external_id ON data_catalogues (external_id) WHERE external_id <> '' AND deleted_at IS NULL
 TABLE data_key_salts
   column `id` integer
   column `salt` blob NOT NULL
@@ -688,6 +697,8 @@ TABLE datasources
   column `updated_at` datetime
   column `deleted_at` datetime
   column `workspace_id` integer NOT NULL DEFAULT 0
+  column `external_id` text DEFAULT ""
+  column `managed_by` text DEFAULT ""
   column `name` text
   column `short_description` text
   column `long_description` text
@@ -715,6 +726,7 @@ TABLE datasources
   index CREATE INDEX `idx_datasources_name` ON `datasources`(`name`)
   index CREATE INDEX `idx_datasources_workspace_id` ON `datasources`(`workspace_id`)
   index CREATE INDEX `idx_ds_user_community` ON `datasources`(`user_id`,`community_submitted`)
+  index CREATE UNIQUE INDEX idx_datasources_external_id ON datasources (external_id) WHERE external_id <> '' AND deleted_at IS NULL
 TABLE edge_analytics_batches
   column `key` text
   column `edge_id` text
@@ -830,6 +842,8 @@ TABLE filters
   column `updated_at` datetime
   column `deleted_at` datetime
   column `workspace_id` integer NOT NULL DEFAULT 0
+  column `external_id` text DEFAULT ""
+  column `managed_by` text DEFAULT ""
   column `name` text
   column `description` text
   column `script` blob
@@ -841,6 +855,7 @@ TABLE filters
   index CREATE INDEX `idx_filter_namespace` ON `filters`(`namespace`)
   index CREATE INDEX `idx_filters_deleted_at` ON `filters`(`deleted_at`)
   index CREATE INDEX `idx_filters_workspace_id` ON `filters`(`workspace_id`)
+  index CREATE UNIQUE INDEX idx_filters_external_id ON filters (external_id) WHERE external_id <> '' AND deleted_at IS NULL
 TABLE group_catalogues
   column `group_id` integer
   column `catalogue_id` integer
@@ -880,8 +895,11 @@ TABLE groups
   column `created_at` datetime
   column `updated_at` datetime
   column `deleted_at` datetime
+  column `external_id` text DEFAULT ""
+  column `managed_by` text DEFAULT ""
   column `name` text
   index CREATE INDEX `idx_groups_deleted_at` ON `groups`(`deleted_at`)
+  index CREATE UNIQUE INDEX idx_groups_external_id ON groups (external_id) WHERE external_id <> '' AND deleted_at IS NULL
 TABLE guardrail_exceptions
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -1035,6 +1053,8 @@ TABLE llms
   column `updated_at` datetime
   column `deleted_at` datetime
   column `workspace_id` integer NOT NULL DEFAULT 0
+  column `external_id` text DEFAULT ""
+  column `managed_by` text DEFAULT ""
   column `name` text
   column `api_key` text
   column `api_endpoint` text
@@ -1064,6 +1084,7 @@ TABLE llms
   index CREATE INDEX `idx_llm_namespace` ON `llms`(`namespace`)
   index CREATE INDEX `idx_llms_deleted_at` ON `llms`(`deleted_at`)
   index CREATE INDEX `idx_llms_workspace_id` ON `llms`(`workspace_id`)
+  index CREATE UNIQUE INDEX idx_llms_external_id ON llms (external_id) WHERE external_id <> '' AND deleted_at IS NULL
 TABLE marketplace_config
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -1383,6 +1404,8 @@ TABLE model_prices
   column `created_at` datetime
   column `updated_at` datetime
   column `deleted_at` datetime
+  column `external_id` text DEFAULT ""
+  column `managed_by` text DEFAULT ""
   column `model_name` text
   column `vendor` text
   column `cpt` real
@@ -1392,6 +1415,7 @@ TABLE model_prices
   column `currency` text
   index CREATE INDEX `idx_model_prices_deleted_at` ON `model_prices`(`deleted_at`)
   index CREATE UNIQUE INDEX `idx_model_vendor` ON `model_prices`(`model_name`,`vendor`)
+  index CREATE UNIQUE INDEX idx_model_prices_external_id ON model_prices (external_id) WHERE external_id <> '' AND deleted_at IS NULL
 TABLE model_routers
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -1866,10 +1890,13 @@ TABLE secrets
   column `updated_at` datetime
   column `deleted_at` datetime
   column `workspace_id` integer NOT NULL DEFAULT 0
+  column `external_id` text DEFAULT ""
+  column `managed_by` text DEFAULT ""
   column `var_name` text
   column `value` text
   index CREATE INDEX `idx_secrets_deleted_at` ON `secrets`(`deleted_at`)
   index CREATE INDEX `idx_secrets_workspace_id` ON `secrets`(`workspace_id`)
+  index CREATE UNIQUE INDEX idx_secrets_external_id ON secrets (external_id) WHERE external_id <> '' AND deleted_at IS NULL
 TABLE semantic_router_targets
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `router_id` integer NOT NULL
@@ -2067,12 +2094,15 @@ TABLE tool_catalogues
   column `updated_at` datetime
   column `deleted_at` datetime
   column `workspace_id` integer NOT NULL DEFAULT 0
+  column `external_id` text DEFAULT ""
+  column `managed_by` text DEFAULT ""
   column `name` text
   column `short_description` text
   column `long_description` text
   column `icon` text
   index CREATE INDEX `idx_tool_catalogues_deleted_at` ON `tool_catalogues`(`deleted_at`)
   index CREATE INDEX `idx_tool_catalogues_workspace_id` ON `tool_catalogues`(`workspace_id`)
+  index CREATE UNIQUE INDEX idx_tool_catalogues_external_id ON tool_catalogues (external_id) WHERE external_id <> '' AND deleted_at IS NULL
 TABLE tool_dependencies
   column `tool_id` integer
   column `dependency_id` integer
@@ -2100,6 +2130,8 @@ TABLE tools
   column `updated_at` datetime
   column `deleted_at` datetime
   column `workspace_id` integer NOT NULL DEFAULT 0
+  column `external_id` text DEFAULT ""
+  column `managed_by` text DEFAULT ""
   column `name` text
   column `slug` text
   column `description` text
@@ -2125,6 +2157,7 @@ TABLE tools
   index CREATE INDEX `idx_tools_name` ON `tools`(`name`)
   index CREATE INDEX `idx_tools_slug` ON `tools`(`slug`)
   index CREATE INDEX `idx_tools_workspace_id` ON `tools`(`workspace_id`)
+  index CREATE UNIQUE INDEX idx_tools_external_id ON tools (external_id) WHERE external_id <> '' AND deleted_at IS NULL
 TABLE tyk_connection_ingests
   column `connection_id` integer
   column `token_hash` text

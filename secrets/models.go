@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/TykTechnologies/midsommar/v2/models/extref"
 	"github.com/TykTechnologies/midsommar/v2/models/wsstamp"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	log "github.com/sirupsen/logrus"
@@ -195,6 +196,10 @@ type Secret struct {
 	// WorkspaceID is the Workspace that owns the secret (models.Workspace);
 	// 0 reads as the Default workspace.
 	WorkspaceID uint `json:"workspace_id" gorm:"not null;default:0;index"`
+
+	// ExternalRef: the caller-defined external_id and managed_by
+	// (package extref).
+	extref.ExternalRef
 
 	VarName string `json:"name"`
 	Value   string `json:"value"`
@@ -863,13 +868,20 @@ func ListSecrets(db *gorm.DB, pageSize int, pageNumber int, all bool, scopes ...
 }
 
 // BeforeUpdate keeps the Workspace stamp out of ordinary updates
-// (wsstamp.KeepOnUpdate).
+// (wsstamp.KeepOnUpdate) and enforces the external_id rules
+// (extref.OnUpdate).
 func (s *Secret) BeforeUpdate(tx *gorm.DB) error {
-	return wsstamp.KeepOnUpdate(tx)
+	if err := wsstamp.KeepOnUpdate(tx); err != nil {
+		return err
+	}
+	return extref.OnUpdate(tx)
 }
 
-// BeforeCreate stamps the secret's Workspace and locks it for the insert
-// (wsstamp.OnCreate).
+// BeforeCreate validates the external_id (extref.OnCreate), stamps the
+// secret's Workspace and locks it for the insert (wsstamp.OnCreate).
 func (s *Secret) BeforeCreate(tx *gorm.DB) error {
+	if err := extref.OnCreate(s.ExternalRef); err != nil {
+		return err
+	}
 	return wsstamp.OnCreate(tx, &s.WorkspaceID)
 }

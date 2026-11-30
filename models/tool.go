@@ -18,6 +18,10 @@ type Tool struct {
 	// as the Default workspace (EffectiveWorkspaceID).
 	WorkspaceID uint `json:"workspace_id" gorm:"not null;default:0;index"`
 
+	// ExternalRef: the caller-defined external_id and managed_by
+	// (external_ref.go).
+	ExternalRef
+
 	Name        string `json:"name" gorm:"index"`
 	Slug        string `json:"slug" gorm:"index"`
 	Description string `json:"description"`

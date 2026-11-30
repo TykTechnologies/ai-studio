@@ -178,7 +178,13 @@ const (
 	//     ($ENC/) without breaking 2.3.0 readers (midsommar-clean-o4a.21,
 	//     part A). This release still writes plain URLs. Older code reads the
 	//     widened plain column as before, so the minimum reader stays.
-	SchemaVersion          = 48
+	// 49: external_id and managed_by (defaulted '', additive) and the
+	//     partial unique index idx_<table>_external_id on llms, apps, tools,
+	//     datasources, filters, groups, catalogues, data_catalogues,
+	//     tool_catalogues, model_prices and secrets: caller-defined stable
+	//     IDs (midsommar-clean-p8a.2). Older code ignores the columns; rows
+	//     it writes have none.
+	SchemaVersion          = 49
 	MinReaderSchemaVersion = 42
 )
 

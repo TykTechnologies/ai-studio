@@ -365,6 +365,7 @@ TABLE apps
   index CREATE INDEX idx_app_namespace ON apps USING btree (namespace)
   index CREATE INDEX idx_apps_credential_id ON apps USING btree (credential_id)
   index CREATE INDEX idx_apps_deleted_at ON apps USING btree (deleted_at)
+  index CREATE UNIQUE INDEX idx_apps_external_id ON apps USING btree (external_id) WHERE (((external_id)::text <> ''::text) AND (deleted_at IS NULL))
   index CREATE INDEX idx_apps_team_id ON apps USING btree (team_id)
   index CREATE INDEX idx_apps_workspace_id ON apps USING btree (workspace_id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('apps_id_seq'::regclass)
@@ -372,6 +373,8 @@ TABLE apps
   column updated_at timestamp with time zone(timestamptz) nullable=YES
   column deleted_at timestamp with time zone(timestamptz) nullable=YES
   column workspace_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column external_id character varying(varchar) nullable=YES len=253 default=''::character varying
+  column managed_by character varying(varchar) nullable=YES len=64 default=''::character varying
   column name text(text) nullable=YES
   column description text(text) nullable=YES
   column user_id bigint(int8) nullable=YES precision=64 scale=0
@@ -519,12 +522,15 @@ TABLE catalogues
   constraint catalogues_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX catalogues_pkey ON catalogues USING btree (id)
   index CREATE INDEX idx_catalogues_deleted_at ON catalogues USING btree (deleted_at)
+  index CREATE UNIQUE INDEX idx_catalogues_external_id ON catalogues USING btree (external_id) WHERE (((external_id)::text <> ''::text) AND (deleted_at IS NULL))
   index CREATE INDEX idx_catalogues_workspace_id ON catalogues USING btree (workspace_id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('catalogues_id_seq'::regclass)
   column created_at timestamp with time zone(timestamptz) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
   column deleted_at timestamp with time zone(timestamptz) nullable=YES
   column workspace_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column external_id character varying(varchar) nullable=YES len=253 default=''::character varying
+  column managed_by character varying(varchar) nullable=YES len=64 default=''::character varying
   column name text(text) nullable=YES
 TABLE chat_filestores
   constraint chat_filestores_pkey PRIMARY KEY (chat_id, file_store_id)
@@ -693,12 +699,15 @@ TABLE data_catalogues
   constraint data_catalogues_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX data_catalogues_pkey ON data_catalogues USING btree (id)
   index CREATE INDEX idx_data_catalogues_deleted_at ON data_catalogues USING btree (deleted_at)
+  index CREATE UNIQUE INDEX idx_data_catalogues_external_id ON data_catalogues USING btree (external_id) WHERE (((external_id)::text <> ''::text) AND (deleted_at IS NULL))
   index CREATE INDEX idx_data_catalogues_workspace_id ON data_catalogues USING btree (workspace_id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('data_catalogues_id_seq'::regclass)
   column created_at timestamp with time zone(timestamptz) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
   column deleted_at timestamp with time zone(timestamptz) nullable=YES
   column workspace_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column external_id character varying(varchar) nullable=YES len=253 default=''::character varying
+  column managed_by character varying(varchar) nullable=YES len=64 default=''::character varying
   column name text(text) nullable=YES
   column short_description text(text) nullable=YES
   column long_description text(text) nullable=YES
@@ -731,6 +740,7 @@ TABLE datasources
   index CREATE INDEX idx_datasources_db_conn_string ON datasources USING btree (db_conn_string)
   index CREATE INDEX idx_datasources_deleted_at ON datasources USING btree (deleted_at)
   index CREATE INDEX idx_datasources_embedder_id ON datasources USING btree (embedder_id)
+  index CREATE UNIQUE INDEX idx_datasources_external_id ON datasources USING btree (external_id) WHERE (((external_id)::text <> ''::text) AND (deleted_at IS NULL))
   index CREATE INDEX idx_datasources_name ON datasources USING btree (name)
   index CREATE INDEX idx_datasources_workspace_id ON datasources USING btree (workspace_id)
   index CREATE INDEX idx_ds_user_community ON datasources USING btree (user_id, community_submitted)
@@ -739,6 +749,8 @@ TABLE datasources
   column updated_at timestamp with time zone(timestamptz) nullable=YES
   column deleted_at timestamp with time zone(timestamptz) nullable=YES
   column workspace_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column external_id character varying(varchar) nullable=YES len=253 default=''::character varying
+  column managed_by character varying(varchar) nullable=YES len=64 default=''::character varying
   column name text(text) nullable=YES
   column short_description text(text) nullable=YES
   column long_description text(text) nullable=YES
@@ -881,12 +893,15 @@ TABLE filters
   index CREATE INDEX idx_filter_kind ON filters USING btree (kind)
   index CREATE INDEX idx_filter_namespace ON filters USING btree (namespace)
   index CREATE INDEX idx_filters_deleted_at ON filters USING btree (deleted_at)
+  index CREATE UNIQUE INDEX idx_filters_external_id ON filters USING btree (external_id) WHERE (((external_id)::text <> ''::text) AND (deleted_at IS NULL))
   index CREATE INDEX idx_filters_workspace_id ON filters USING btree (workspace_id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('filters_id_seq'::regclass)
   column created_at timestamp with time zone(timestamptz) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
   column deleted_at timestamp with time zone(timestamptz) nullable=YES
   column workspace_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column external_id character varying(varchar) nullable=YES len=253 default=''::character varying
+  column managed_by character varying(varchar) nullable=YES len=64 default=''::character varying
   column name text(text) nullable=YES
   column description text(text) nullable=YES
   column script bytea(bytea) nullable=YES
@@ -934,10 +949,13 @@ TABLE groups
   constraint groups_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX groups_pkey ON groups USING btree (id)
   index CREATE INDEX idx_groups_deleted_at ON groups USING btree (deleted_at)
+  index CREATE UNIQUE INDEX idx_groups_external_id ON groups USING btree (external_id) WHERE (((external_id)::text <> ''::text) AND (deleted_at IS NULL))
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('groups_id_seq'::regclass)
   column created_at timestamp with time zone(timestamptz) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
   column deleted_at timestamp with time zone(timestamptz) nullable=YES
+  column external_id character varying(varchar) nullable=YES len=253 default=''::character varying
+  column managed_by character varying(varchar) nullable=YES len=64 default=''::character varying
   column name text(text) nullable=YES
 TABLE guardrail_exceptions
   constraint guardrail_exceptions_pkey PRIMARY KEY (id)
@@ -1102,6 +1120,7 @@ TABLE llms
   constraint llms_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_llm_namespace ON llms USING btree (namespace)
   index CREATE INDEX idx_llms_deleted_at ON llms USING btree (deleted_at)
+  index CREATE UNIQUE INDEX idx_llms_external_id ON llms USING btree (external_id) WHERE (((external_id)::text <> ''::text) AND (deleted_at IS NULL))
   index CREATE INDEX idx_llms_workspace_id ON llms USING btree (workspace_id)
   index CREATE UNIQUE INDEX llms_pkey ON llms USING btree (id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('llms_id_seq'::regclass)
@@ -1109,6 +1128,8 @@ TABLE llms
   column updated_at timestamp with time zone(timestamptz) nullable=YES
   column deleted_at timestamp with time zone(timestamptz) nullable=YES
   column workspace_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column external_id character varying(varchar) nullable=YES len=253 default=''::character varying
+  column managed_by character varying(varchar) nullable=YES len=64 default=''::character varying
   column name text(text) nullable=YES
   column api_key text(text) nullable=YES
   column api_endpoint text(text) nullable=YES
@@ -1476,12 +1497,15 @@ TABLE model_pools
 TABLE model_prices
   constraint model_prices_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_model_prices_deleted_at ON model_prices USING btree (deleted_at)
+  index CREATE UNIQUE INDEX idx_model_prices_external_id ON model_prices USING btree (external_id) WHERE (((external_id)::text <> ''::text) AND (deleted_at IS NULL))
   index CREATE UNIQUE INDEX idx_model_vendor ON model_prices USING btree (model_name, vendor)
   index CREATE UNIQUE INDEX model_prices_pkey ON model_prices USING btree (id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('model_prices_id_seq'::regclass)
   column created_at timestamp with time zone(timestamptz) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
   column deleted_at timestamp with time zone(timestamptz) nullable=YES
+  column external_id character varying(varchar) nullable=YES len=253 default=''::character varying
+  column managed_by character varying(varchar) nullable=YES len=64 default=''::character varying
   column model_name text(text) nullable=YES
   column vendor text(text) nullable=YES
   column cpt numeric(numeric) nullable=YES
@@ -2010,6 +2034,7 @@ TABLE secret_references
 TABLE secrets
   constraint secrets_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_secrets_deleted_at ON secrets USING btree (deleted_at)
+  index CREATE UNIQUE INDEX idx_secrets_external_id ON secrets USING btree (external_id) WHERE (((external_id)::text <> ''::text) AND (deleted_at IS NULL))
   index CREATE INDEX idx_secrets_workspace_id ON secrets USING btree (workspace_id)
   index CREATE UNIQUE INDEX secrets_pkey ON secrets USING btree (id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('secrets_id_seq'::regclass)
@@ -2017,6 +2042,8 @@ TABLE secrets
   column updated_at timestamp with time zone(timestamptz) nullable=YES
   column deleted_at timestamp with time zone(timestamptz) nullable=YES
   column workspace_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column external_id character varying(varchar) nullable=YES len=253 default=''::character varying
+  column managed_by character varying(varchar) nullable=YES len=64 default=''::character varying
   column var_name text(text) nullable=YES
   column value text(text) nullable=YES
 TABLE semantic_router_targets
@@ -2236,6 +2263,7 @@ TABLE tool_catalogue_tools
 TABLE tool_catalogues
   constraint tool_catalogues_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_tool_catalogues_deleted_at ON tool_catalogues USING btree (deleted_at)
+  index CREATE UNIQUE INDEX idx_tool_catalogues_external_id ON tool_catalogues USING btree (external_id) WHERE (((external_id)::text <> ''::text) AND (deleted_at IS NULL))
   index CREATE INDEX idx_tool_catalogues_workspace_id ON tool_catalogues USING btree (workspace_id)
   index CREATE UNIQUE INDEX tool_catalogues_pkey ON tool_catalogues USING btree (id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('tool_catalogues_id_seq'::regclass)
@@ -2243,6 +2271,8 @@ TABLE tool_catalogues
   column updated_at timestamp with time zone(timestamptz) nullable=YES
   column deleted_at timestamp with time zone(timestamptz) nullable=YES
   column workspace_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column external_id character varying(varchar) nullable=YES len=253 default=''::character varying
+  column managed_by character varying(varchar) nullable=YES len=64 default=''::character varying
   column name text(text) nullable=YES
   column short_description text(text) nullable=YES
   column long_description text(text) nullable=YES
@@ -2273,6 +2303,7 @@ TABLE tools
   index CREATE INDEX idx_tool_namespace ON tools USING btree (namespace)
   index CREATE INDEX idx_tool_user_community ON tools USING btree (user_id, community_submitted)
   index CREATE INDEX idx_tools_deleted_at ON tools USING btree (deleted_at)
+  index CREATE UNIQUE INDEX idx_tools_external_id ON tools USING btree (external_id) WHERE (((external_id)::text <> ''::text) AND (deleted_at IS NULL))
   index CREATE INDEX idx_tools_name ON tools USING btree (name)
   index CREATE INDEX idx_tools_slug ON tools USING btree (slug)
   index CREATE INDEX idx_tools_workspace_id ON tools USING btree (workspace_id)
@@ -2282,6 +2313,8 @@ TABLE tools
   column updated_at timestamp with time zone(timestamptz) nullable=YES
   column deleted_at timestamp with time zone(timestamptz) nullable=YES
   column workspace_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column external_id character varying(varchar) nullable=YES len=253 default=''::character varying
+  column managed_by character varying(varchar) nullable=YES len=64 default=''::character varying
   column name text(text) nullable=YES
   column slug text(text) nullable=YES
   column description text(text) nullable=YES

@@ -9,7 +9,10 @@ const (
 
 type Group struct {
 	gorm.Model
-	ID             uint            `json:"id" gorm:"primaryKey"`
+	ID uint `json:"id" gorm:"primaryKey"`
+	// ExternalRef: the caller-defined external_id and managed_by
+	// (external_ref.go).
+	ExternalRef
 	Name           string          `json:"name"`
 	Users          []User          `json:"users" gorm:"many2many:user_groups;"`
 	Catalogues     []Catalogue     `json:"catalogues" gorm:"many2many:group_catalogues;"`

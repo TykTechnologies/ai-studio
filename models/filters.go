@@ -22,6 +22,10 @@ type Filter struct {
 	// as the Default workspace (EffectiveWorkspaceID).
 	WorkspaceID uint `json:"workspace_id" gorm:"not null;default:0;index"`
 
+	// ExternalRef: the caller-defined external_id and managed_by
+	// (external_ref.go).
+	ExternalRef
+
 	Name           string `json:"name"`
 	Description    string `json:"description"`
 	Script         []byte `json:"script"`
