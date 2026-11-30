@@ -217,12 +217,22 @@ func TestApplyConcurrentForcedRace_Postgres(t *testing.T) {
 	allIn := make(chan struct{})
 	var creates atomic.Int32
 	create := a.Create
-	var dirtyRetries atomic.Int32
+	// The retry finds the winner's row and compares it with desired
+	// (Owned): desired must be as passed in, not as the failed Create left
+	// it (CreatedAt set by gorm before the insert failed).
+	var dirtyRetries, desiredCompared atomic.Int32
+	owned := a.Owned
+	a.Owned = func(p *models.ModelPrice) any {
+		if p.ID == 0 {
+			desiredCompared.Add(1)
+			if !p.CreatedAt.IsZero() {
+				dirtyRetries.Add(1)
+			}
+		}
+		return owned(p)
+	}
 	a.Create = func(tx *gorm.DB, desired *models.ModelPrice) (*models.ModelPrice, error) {
 		creates.Add(1)
-		if desired.ID != 0 || !desired.CreatedAt.IsZero() {
-			dirtyRetries.Add(1) // a retry saw the failed attempt's changes
-		}
 		if arrived.Add(1) == n {
 			close(allIn)
 		}
@@ -246,7 +256,8 @@ func TestApplyConcurrentForcedRace_Postgres(t *testing.T) {
 		assert.NoError(t, err, "apply %d", i)
 	}
 	assert.Equal(t, int32(n), creates.Load(), "every apply tried to create")
-	assert.Zero(t, dirtyRetries.Load(), "Create always gets desired as passed in")
+	assert.Equal(t, int32(n-1), desiredCompared.Load(), "every loser retried and compared")
+	assert.Zero(t, dirtyRetries.Load(), "the retry compares desired as passed in")
 	assert.Equal(t, int64(1), pgtest.LiveRows(t, db, "model_prices", extID, true))
 	assert.Equal(t, 1, log.count(services.TopicModelPriceCreated))
 	assert.Equal(t, 0, log.count(services.TopicModelPriceUpdated))
