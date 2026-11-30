@@ -78,3 +78,23 @@ func TestModelPriceCacheWrite1hPT(t *testing.T) {
 		rec.PromptTokens, rec.ResponseTokens, rec.CacheWritePromptTokens, rec.CacheWrite1hPromptTokens, rec.CacheReadPromptTokens)
 	assert.InDelta(t, want, got.Cost, 1e-9)
 }
+
+// PUT /model-prices/by-external-id sets and replaces the 1 hour price like
+// every other price attribute: an omitted one is 0.
+func TestModelPriceCacheWrite1hPT_ByExternalID(t *testing.T) {
+	api, _ := setupTestAPI(t)
+	w := performRequest(api.router, http.MethodPut, priceByExt+"price-1h", priceBody("gpt-1h", 0.00001, map[string]interface{}{"cache_write_1h_pt": 0.000006}))
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	assert.Equal(t, 0.000006, decodePrice(t, w).Attributes.CacheWrite1hPT)
+
+	w = performRequest(api.router, http.MethodPut, priceByExt+"price-1h", priceBody("gpt-1h", 0.00001, map[string]interface{}{"cache_write_1h_pt": 0.000007}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, 0.000007, decodePrice(t, w).Attributes.CacheWrite1hPT)
+
+	w = performRequest(api.router, http.MethodPut, priceByExt+"price-1h", priceBody("gpt-1h", 0.00001, nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Zero(t, decodePrice(t, w).Attributes.CacheWrite1hPT, "a PUT replaces every price")
+
+	w = performRequest(api.router, http.MethodPut, priceByExt+"price-1h", priceBody("gpt-1h", 0.00001, map[string]interface{}{"cache_write_1h_pt": 6}))
+	assert.Equal(t, http.StatusBadRequest, w.Code, "a per-million figure is refused")
+}
