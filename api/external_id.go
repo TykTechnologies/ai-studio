@@ -203,9 +203,11 @@ func (a *API) writeExternalIDError(c *gin.Context, kind services.ExternalKind, e
 		writeExternalIDErrorBody(c, http.StatusUnprocessableEntity, "Unknown References", err.Error(),
 			map[string]interface{}{"kind": unknown.Kind, "missing": unknown.Missing})
 	case errors.As(err, &priceExists):
+		// The clash is on model and vendor: name the existing price's own
+		// external_id, if it has one (not the request's).
 		meta := map[string]interface{}{"existing_id": priceExists.ID}
-		if extID != "" {
-			meta["external_id"] = extID
+		if priceExists.ExternalID != "" {
+			meta["external_id"] = priceExists.ExternalID
 		}
 		writeExternalIDErrorBody(c, http.StatusConflict, "Conflict", priceExists.Error(), meta)
 	case errors.As(err, &slugConflict):

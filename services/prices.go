@@ -14,6 +14,8 @@ type ModelPriceExistsError struct {
 	ID        uint
 	ModelName string
 	Vendor    string
+	// ExternalID is the existing price's external_id, "" when it has none.
+	ExternalID string
 }
 
 func (e *ModelPriceExistsError) Error() string {
@@ -58,8 +60,11 @@ func (s *Service) CreateOrFillModelPriceRef(ref models.ExternalRef, modelName, v
 		err = existing.GetByModelNameAndVendor(s.DB, modelName, vendor)
 		if err == nil {
 			if ref.ExternalID != "" && existing.ExternalID != "" && existing.ExternalID != ref.ExternalID {
-				return nil, false, &ModelPriceExistsError{ID: existing.ID, ModelName: modelName, Vendor: vendor}
+				return nil, false, &ModelPriceExistsError{ID: existing.ID, ModelName: modelName, Vendor: vendor, ExternalID: existing.ExternalID}
 			}
+			// The stored external_id, before Updates copies the map's values
+			// into existing (it does so whether or not a row matches).
+			storedExtID := existing.ExternalID
 			// Fill only while still unpriced, so a price set concurrently is
 			// not overwritten.
 			res := s.DB.Model(existing).
@@ -69,7 +74,7 @@ func (s *Service) CreateOrFillModelPriceRef(ref models.ExternalRef, modelName, v
 				return nil, false, res.Error
 			}
 			if res.RowsAffected == 0 {
-				return nil, false, &ModelPriceExistsError{ID: existing.ID, ModelName: modelName, Vendor: vendor}
+				return nil, false, &ModelPriceExistsError{ID: existing.ID, ModelName: modelName, Vendor: vendor, ExternalID: storedExtID}
 			}
 			modelPrice, err = s.GetModelPriceByID(existing.ID)
 			return modelPrice, err == nil, err

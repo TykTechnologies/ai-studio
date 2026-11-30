@@ -42,7 +42,7 @@ func modelPriceTakenOn(db *gorm.DB, id uint, modelName, vendor string) error {
 	if err != nil {
 		return err
 	}
-	return &ModelPriceExistsError{ID: other.ID, ModelName: modelName, Vendor: vendor}
+	return &ModelPriceExistsError{ID: other.ID, ModelName: modelName, Vendor: vendor, ExternalID: other.ExternalID}
 }
 
 // ModelPriceApplyAdapter wires model prices to Apply (PUT

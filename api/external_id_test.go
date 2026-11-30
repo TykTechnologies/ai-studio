@@ -360,6 +360,22 @@ func TestModelPriceByExternalID_Postgres(t *testing.T) {
 			assert.Equal(t, extID, meta["external_id"], model)
 		}
 
+		// A clash on model and vendor names the existing price's own
+		// external_id, never the request's (midsommar-clean-p8a.67).
+		w = performRequest(api.router, http.MethodPost, "/api/v1/model-prices", priceBody("gpt-pg-unmanaged-"+string(e), 0.001, nil))
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		unmanaged := decodePrice(t, w)
+		w = performRequest(api.router, http.MethodPost, "/api/v1/model-prices", priceBody("gpt-pg-unmanaged-"+string(e), 0.002, map[string]interface{}{"external_id": "prices/newcomer-" + string(e)}))
+		require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+		meta := decodeExternalIDError(t, w).Errors[0].Meta
+		assert.Equal(t, float64(extTestID(t, unmanaged.ID)), meta["existing_id"])
+		assert.NotContains(t, meta, "external_id", "the existing price has none")
+		w = performRequest(api.router, http.MethodPost, "/api/v1/model-prices", priceBody("gpt-pg-"+string(e), 0.002, map[string]interface{}{"external_id": "prices/other-" + string(e)}))
+		require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+		meta = decodeExternalIDError(t, w).Errors[0].Meta
+		assert.Equal(t, float64(extTestID(t, created.ID)), meta["existing_id"])
+		assert.Equal(t, extID, meta["external_id"], "the existing price's own external_id")
+
 		w = performRequest(api.router, http.MethodDelete, priceByExt+extID, nil)
 		require.Equal(t, http.StatusNoContent, w.Code)
 		w = performRequest(api.router, http.MethodPut, priceByExt+extID, body)
