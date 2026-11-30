@@ -773,6 +773,7 @@ type ToolResponseAttributes struct {
 
 	// Flattened into the attributes; see toolGatewayAccess.
 	ToolGatewayAccess
+	ExternalRefAttributes
 }
 
 // ToolGatewayAccess describes how an App may reach a tool on the gateway. It

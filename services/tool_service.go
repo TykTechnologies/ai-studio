@@ -45,6 +45,9 @@ type ToolCreateOptions struct {
 	// AllowInternalHost is the admin-only "Allow internal host" switch;
 	// the caller checks who sets it. Submissions never do.
 	AllowInternalHost bool
+	// ExternalRef is the caller-defined external_id and managed_by
+	// (TAS-49); empty for a tool without.
+	ExternalRef models.ExternalRef
 }
 
 // CreateToolWithOptions creates a tool fully configured in one step, so the
@@ -79,6 +82,7 @@ func (s *Service) CreateToolWithOptions(db *gorm.DB, name, description, toolType
 		RESTAccessDisabled: !restEnabled,
 		MCPAccessDisabled:  !mcpEnabled,
 		AllowInternalHost:  opts.AllowInternalHost,
+		ExternalRef:        opts.ExternalRef,
 	}
 	if opts.TracingContentModeMax != nil {
 		tool.TracingContentModeMax = *opts.TracingContentModeMax
@@ -273,6 +277,17 @@ func (s *Service) GetToolByID(id uint) (*models.Tool, error) {
 
 // DeleteTool deletes a tool
 func (s *Service) DeleteTool(id uint) error {
+	return s.deleteTool(id, true)
+}
+
+// DeleteToolWithoutEvent is DeleteTool without the system.tool.deleted
+// event, for a caller that emits it itself (DELETE
+// /tools/by-external-id/..., whose event carries the external_id).
+func (s *Service) DeleteToolWithoutEvent(id uint) error {
+	return s.deleteTool(id, false)
+}
+
+func (s *Service) deleteTool(id uint, emit bool) error {
 	tool, err := s.GetToolByID(id)
 	if err != nil {
 		return err
@@ -317,7 +332,7 @@ func (s *Service) DeleteTool(id uint) error {
 	}
 
 	// Emit system event
-	if s.SystemEvents != nil {
+	if emit && s.SystemEvents != nil {
 		s.SystemEvents.EmitToolDeleted(id, 0)
 	}
 
