@@ -217,8 +217,12 @@ func TestApplyConcurrentForcedRace_Postgres(t *testing.T) {
 	allIn := make(chan struct{})
 	var creates atomic.Int32
 	create := a.Create
+	var dirtyRetries atomic.Int32
 	a.Create = func(tx *gorm.DB, desired *models.ModelPrice) (*models.ModelPrice, error) {
 		creates.Add(1)
+		if desired.ID != 0 || !desired.CreatedAt.IsZero() {
+			dirtyRetries.Add(1) // a retry saw the failed attempt's changes
+		}
 		if arrived.Add(1) == n {
 			close(allIn)
 		}
@@ -242,6 +246,7 @@ func TestApplyConcurrentForcedRace_Postgres(t *testing.T) {
 		assert.NoError(t, err, "apply %d", i)
 	}
 	assert.Equal(t, int32(n), creates.Load(), "every apply tried to create")
+	assert.Zero(t, dirtyRetries.Load(), "Create always gets desired as passed in")
 	assert.Equal(t, int64(1), pgtest.LiveRows(t, db, "model_prices", extID, true))
 	assert.Equal(t, 1, log.count(services.TopicModelPriceCreated))
 	assert.Equal(t, 0, log.count(services.TopicModelPriceUpdated))
@@ -287,6 +292,11 @@ func TestApplyPreconditionAndErrors(t *testing.T) {
 	_, err = services.Apply(ctx, db, a, extID, price("gpt-pre", 0.5), stale)
 	assert.ErrorIs(t, err, services.ErrPreconditionFailed)
 	assert.Equal(t, 0, log.count(services.TopicModelPriceUpdated))
+
+	withID := price("gpt-pre", 0.5)
+	withID.ID = 99
+	_, err = services.Apply(ctx, db, a, extID, withID, services.ApplyOptions[models.ModelPrice]{})
+	assert.ErrorContains(t, err, "must not have an id")
 
 	_, err = services.Apply(ctx, db, a, "", price("gpt-pre", 0.5), services.ApplyOptions[models.ModelPrice]{})
 	assert.ErrorIs(t, err, models.ErrInvalidExternalID)

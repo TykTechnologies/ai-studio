@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -65,6 +66,7 @@ var (
 	// caller's precondition (If-Match; ApplyOptions.Precondition).
 	ErrPreconditionFailed  = errors.New("the object has changed since it was read")
 	errUnknownExternalKind = errors.New("unknown external_id kind")
+	errDesiredHasID        = errors.New("apply: the desired object must not have an id")
 )
 
 // ErrUnknownReferences is returned by ResolveExternalIDs when some of the
@@ -173,6 +175,16 @@ type externalRefPtr[T any] interface {
 // existing service paths, so hooks, secret encryption and derived fields
 // stay correct; they MUST write on the tx they are given (Apply holds the
 // row lock in it), never on a connection of their own.
+//
+// desired has no id (Apply refuses one: ids are the server's). When a
+// create loses a race, Apply retries once from a shallow copy of desired as
+// it was passed in, so changes a failed Create made to desired's own fields
+// (timestamps, hook stamps, an inline association's id such as
+// App.Credential.ID) are undone. Elements of slices or pointed-to structs
+// are shared with that copy, so Create must not rely on them being
+// unchanged after a failure: build association rows from desired's values
+// (ids to link, specs) rather than saving desired's slices in place, or
+// clear the ids it set when it fails.
 type ApplyAdapter[T any] struct {
 	// Kind is the type (its table and event object type).
 	Kind ExternalKind
@@ -248,9 +260,21 @@ func Apply[T any, P externalRefPtr[T]](ctx context.Context, db *gorm.DB, a Apply
 	if a.Owned == nil || a.Create == nil || a.Update == nil {
 		return none, fmt.Errorf("apply %s: the adapter needs Owned, Create and Update", a.Kind)
 	}
+	if id, ok := primaryKeyOf(desired); !ok || id != 0 {
+		// The id is the server's (a caller-chosen one would collide with
+		// the Postgres sequence later, design 2.3); Update gets stored's.
+		return none, errDesiredHasID
+	}
 	desired.SetExternalRef(extID, opts.ManagedBy)
+	// A failed Create changes desired (timestamps, hook stamps, the ids of
+	// association rows its transaction rolled back); the retry starts from
+	// this copy. It is shallow: see ApplyAdapter.
+	pristine := *desired
 
 	for attempt := 0; ; attempt++ {
+		if attempt > 0 {
+			*desired = pristine
+		}
 		var res ApplyResult[T]
 		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			id, found, err := lockExternalID(tx, table, extID)
@@ -367,4 +391,27 @@ func sameSpec[T any](a ApplyAdapter[T], stored, desired *T, managedBy string) (b
 		return false, err
 	}
 	return string(s) == string(d), nil
+}
+
+// primaryKeyOf reads the ID field of a model (gorm.Model's or its own).
+func primaryKeyOf(obj any) (uint64, bool) {
+	v := reflect.ValueOf(obj)
+	for v.Kind() == reflect.Ptr {
+		if v.IsNil() {
+			return 0, false
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return 0, false
+	}
+	f := v.FieldByName("ID")
+	if !f.IsValid() {
+		return 0, false
+	}
+	switch f.Kind() {
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return f.Uint(), true
+	}
+	return 0, false
 }
