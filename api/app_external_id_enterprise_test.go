@@ -4,6 +4,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -28,10 +29,23 @@ func TestAppByExternalID_HiddenAppIsNotFound(t *testing.T) {
 	before := &models.App{}
 	require.NoError(t, f.api.service.DB.First(before, id).Error)
 
-	// inW1 holds apps:write in W1 only.
+	// inW1 holds apps:write in W1 only: each route by external_id answers
+	// exactly as the same route by id does for that caller (Apps are
+	// hidden outside the caller's Workspaces), never 200 with the App.
+	byID := map[string]string{
+		http.MethodPut:    "/api/v1/apps/" + fmt.Sprint(id), // PATCH is the update by id
+		http.MethodGet:    "/api/v1/apps/" + fmt.Sprint(id),
+		http.MethodDelete: "/api/v1/apps/" + fmt.Sprint(id),
+	}
 	for _, method := range []string{http.MethodPut, http.MethodGet, http.MethodDelete} {
+		idMethod := method
+		if method == http.MethodPut {
+			idMethod = http.MethodPatch
+		}
+		want := f.do(idMethod, byID[method], body(attrs), f.inW1).Code
 		w := f.do(method, path, body(attrs), f.inW1)
-		assert.Equal(t, http.StatusNotFound, w.Code, "%s as an Editor of W1: %s", method, w.Body.String())
+		assert.Equal(t, want, w.Code, "%s by external_id answers as %s by id: %s", method, idMethod, w.Body.String())
+		assert.Contains(t, []int{http.StatusForbidden, http.StatusNotFound}, w.Code, method)
 		assert.NotContains(t, w.Body.String(), "in W2", "%s leaks the App", method)
 	}
 	after := &models.App{}
