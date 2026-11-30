@@ -4648,6 +4648,26 @@
                 }
             }
         },
+        "/auth/config": {
+            "get": {
+                "description": "Public (no session): what the console needs before sign-in, such as URLs, sign-up mode, branding, auth mode and password_policy, the password rules the server enforces on sign-up, reset and admin user create (min_length characters; at least one A-Z, a-z, 0-9 and special character, where special is any character outside A-Z, a-z and 0-9).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Console bootstrap configuration",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.FrontendConfig"
+                        }
+                    }
+                }
+            }
+        },
         "/auth/forgot-password": {
             "post": {
                 "description": "Request a password reset",
@@ -26228,7 +26248,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Create a new user with the provided information. Optional data.attributes.role_ids (Enterprise) binds roles; it needs roles:write, checked before the user is created. Optional data.attributes.account_type \"service\" creates a service account: send only name (and is_admin, role_ids); its email (svc-...@service-account.invalid) and API key are generated, the key is returned once in this response, and it has no password, Portal, Chat, teams or notifications (422 service_account otherwise).",
+                "description": "Create a new user with the provided information. A person's password must meet the password policy served in /auth/config as password_policy (at least 8 characters with an uppercase letter, a lowercase letter, a digit and a special character, i.e. any character outside A-Z, a-z and 0-9); otherwise 400 with the policy message and no user is created. Optional data.attributes.role_ids (Enterprise) binds roles; it needs roles:write, checked before the user is created. Optional data.attributes.account_type \"service\" creates a service account: send only name (and is_admin, role_ids); its email (svc-...@service-account.invalid) and API key are generated, the key is returned once in this response, and it has no password, Portal, Chat, teams or notifications (422 service_account otherwise).",
                 "consumes": [
                     "application/json"
                 ],
@@ -29597,6 +29617,32 @@
                 }
             }
         },
+        "api.BrandingConfig": {
+            "type": "object",
+            "properties": {
+                "app_title": {
+                    "type": "string"
+                },
+                "background_color": {
+                    "type": "string"
+                },
+                "custom_css": {
+                    "type": "string"
+                },
+                "has_custom_favicon": {
+                    "type": "boolean"
+                },
+                "has_custom_logo": {
+                    "type": "boolean"
+                },
+                "primary_color": {
+                    "type": "string"
+                },
+                "secondary_color": {
+                    "type": "string"
+                }
+            }
+        },
         "api.BrandingSettingsAttributes": {
             "type": "object",
             "properties": {
@@ -31447,6 +31493,89 @@
                             "type": "string"
                         }
                     }
+                }
+            }
+        },
+        "api.FrontendConfig": {
+            "description": "Front-end config model",
+            "type": "object",
+            "properties": {
+                "allowSSOUserAPIKeys": {
+                    "description": "AllowSSOUserAPIKeys mirrors ALLOW_SSO_USER_API_KEYS so the console can\nhide key issuance for SSO-provisioned users instead of offering a\nbutton that returns 403.",
+                    "type": "boolean"
+                },
+                "apiBaseURL": {
+                    "type": "string"
+                },
+                "authMode": {
+                    "description": "AuthMode is \"local\" when Studio signs users in itself and \"host\" when\nthe application it is embedded in does; then LoginURL and LogoutURL\nsay where to send the user.",
+                    "type": "string"
+                },
+                "basePath": {
+                    "description": "BasePath is the path prefix the console is served under (\"\" for the\nroot), so it can build URLs and route under it.",
+                    "type": "string"
+                },
+                "branding": {
+                    "$ref": "#/definitions/api.BrandingConfig"
+                },
+                "chrome": {
+                    "description": "Chrome is \"none\" when the host application draws the navigation, and\nthe console then leaves out its top bar and drawers; \"full\" otherwise.",
+                    "type": "string"
+                },
+                "csrfTokenHeader": {
+                    "description": "CSRFTokenHeader and CSRFTokenURL say how the console obtains and\npresents a CSRF token for cookie-authenticated writes.",
+                    "type": "string"
+                },
+                "csrfTokenURL": {
+                    "type": "string"
+                },
+                "dataSourceDisplayURL": {
+                    "type": "string"
+                },
+                "defaultSignUpMode": {
+                    "type": "string"
+                },
+                "docsEnabled": {
+                    "type": "boolean"
+                },
+                "docsLinks": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "docsURL": {
+                    "type": "string"
+                },
+                "is_enterprise": {
+                    "type": "boolean"
+                },
+                "loginURL": {
+                    "type": "string"
+                },
+                "logoutURL": {
+                    "type": "string"
+                },
+                "password_policy": {
+                    "description": "PasswordPolicy is the policy the server enforces on sign-up, reset\nand admin user create, so every console form checks the same rules.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/auth.PasswordPolicy"
+                        }
+                    ]
+                },
+                "proxyURL": {
+                    "type": "string"
+                },
+                "tibEnabled": {
+                    "type": "boolean"
+                },
+                "toolDisplayURL": {
+                    "type": "string"
+                },
+                "unifiedRouterPath": {
+                    "description": "UnifiedRouterPath is the base path of the gateway's unified OpenAI-compatible\ningress ({base}/chat/completions), normalized as the proxy itself resolves it.\nEmpty when the ingress is disabled, so the portal hides it instead of\nadvertising an endpoint that would 404.",
+                    "type": "string"
                 }
             }
         },
@@ -35570,6 +35699,31 @@
                 },
                 "total": {
                     "type": "integer"
+                }
+            }
+        },
+        "auth.PasswordPolicy": {
+            "type": "object",
+            "properties": {
+                "min_length": {
+                    "description": "MinLength counts characters (Unicode code points), not bytes.",
+                    "type": "integer"
+                },
+                "require_digit": {
+                    "description": "an ASCII digit 0-9",
+                    "type": "boolean"
+                },
+                "require_lower": {
+                    "description": "an ASCII letter a-z",
+                    "type": "boolean"
+                },
+                "require_special": {
+                    "description": "any character outside [A-Za-z0-9]",
+                    "type": "boolean"
+                },
+                "require_upper": {
+                    "description": "an ASCII letter A-Z",
+                    "type": "boolean"
                 }
             }
         },

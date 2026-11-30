@@ -71,7 +71,7 @@ The User Form allows administrators to create new user accounts on the platform.
    A text field for the user's email address, which serves as their primary login identifier.
 
 3. **Password** *(Required)*:
-   A password field where the administrator sets an initial password for the user.
+   A password field where the administrator sets an initial password for the user. It must meet the same password policy as sign-up and password reset: at least 8 characters, with an uppercase letter, a lowercase letter, a digit and a special character (any character other than a letter A-Z/a-z or a digit, including space, `_`, `-` and `~`). A password that does not is refused (`400`) and no user is created.
 
 ---
 

@@ -122,7 +122,7 @@ type User struct {
 
 3. **Name**: Display name of the user.
 
-4. **Password**: Bcrypt-hashed password. Never stored in plaintext.
+4. **Password**: Bcrypt-hashed password. Never stored in plaintext. New passwords must meet the password policy (see "Password policy" below).
 
 5. **SessionToken**: Token used for session-based authentication. Set during login and cleared on logout.
 
@@ -172,6 +172,20 @@ type User struct {
 17. **APIKeyLastUsedAt**: Stamped when the API key authenticates a request, at most once per five minutes per user (`auth.Config.APIKeyTouchInterval`), written off the request path as a column update.
 
 18. **Disabled / DisabledAt**: The account switch. A disabled user is refused by every authentication path: session cookie, API key (header and query), password login (401 "Account disabled, contact your administrator"), SSO login (403, before any name/group/verification mutation), OAuth access tokens on the gateway, the OAuth token exchange, and password reset. `POST /users/{id}/disable` also clears the live session and any pending reset token and deactivates the credentials of apps the user owns; `POST /users/{id}/enable` restores the account but not those credentials. The caller cannot disable themselves, the super admin, or (Enterprise) the last Owner. Column updates only: `User.Update` is a whole-struct `Save`, so lifecycle writes must never go through it.
+
+### Password policy
+
+One policy, defined on the server (`auth.DefaultPasswordPolicy`, `auth/password_policy.go`):
+
+- at least 8 characters (counted as Unicode code points, not bytes);
+- at least one uppercase letter `A-Z`, one lowercase letter `a-z` and one digit `0-9`;
+- at least one special character: **any character that is not an ASCII letter or digit**, so space, `_`, `-`, `~`, punctuation and non-ASCII characters all count. Before 2.4 only `!@#$%^&*(),.?":{}|<>` counted; the wider rule accepts every password the old one did.
+
+It is enforced on self-registration (`/auth/register`), password reset (`/auth/reset-password`) and admin user creation (`POST /users`, for person accounts; service accounts have no password). A refusal is a 400 with the policy message: "password must be at least 8 characters long" when too short, otherwise "password must contain at least one uppercase letter, one lowercase letter, one number, and one special character". `auth.ValidatePassword` returns an `*auth.PasswordPolicyError` whose `Failed` lists every rule broken (`length`, `upper`, `lower`, `digit`, `special`); `AuthService.ValidatePasswordComplexity` is a wrapper over it.
+
+It is deliberately not enforced inside `services.CreateUser`: host-identity users (`services/host_identity.go`) get a random password they never use, and service accounts have none.
+
+The policy is served to the console, unauthenticated, in `/auth/config` as `password_policy: {min_length, require_upper, require_lower, require_digit, require_special}`. No regex goes on the wire; the console implements the same class checks from these fields, so its hints can never disagree with the server.
 
 ## 3a. Service accounts
 
@@ -328,6 +342,7 @@ func (ue *UserEntitlements) HasToolAccess(toolID uint) bool {
   - `/auth/forgot-password` - Password reset request
   - `/auth/reset-password` - Password reset completion
   - `/auth/resend-verification` - Resend verification email
+  - `/auth/config` - Public console bootstrap configuration, including `password_policy`
   - `/common/me` - Get current user with entitlements
 
 * **User Management:**
