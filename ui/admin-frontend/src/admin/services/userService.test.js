@@ -115,6 +115,21 @@ describe('userService', () => {
     });
   });
 
+  describe('sendPasswordResetEmail', () => {
+    it('should POST to /users/:id/password-reset', async () => {
+      jest.spyOn(apiClient, 'post').mockResolvedValueOnce({ data: { message: 'Password reset email sent' } });
+      const result = await userService.sendPasswordResetEmail('user-1');
+      expect(apiClient.post).toHaveBeenCalledWith('/users/user-1/password-reset');
+      expect(result).toEqual({ message: 'Password reset email sent' });
+    });
+
+    it('should throw handled error on failure', async () => {
+      jest.spyOn(apiClient, 'post').mockRejectedValueOnce(new Error('fail'));
+      jest.spyOn(require('./utils/errorHandler'), 'handleApiError').mockImplementation(e => new Error('handled'));
+      await expect(userService.sendPasswordResetEmail('id')).rejects.toThrow('handled');
+    });
+  });
+
   describe('setUserPassword', () => {
     it('should POST the password to /users/:id/password', async () => {
       const mockResponse = { data: { data: { id: 'user-1' } } };
