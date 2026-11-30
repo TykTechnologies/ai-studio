@@ -107,7 +107,6 @@ No change. Edges key on the numeric ids; a no-op apply writes nothing, so the sn
 
 ## 8. Admin UI
 
-<!-- p8a.14 (ext-ids/p8a-14-ui): check against the merged UI before closing p8a.16. -->
 
 Objects with a `managed_by` show an "Externally managed (`managed_by`)" badge in lists and on detail pages, and `external_id` read-only on detail pages; edit forms warn that changes may be overwritten by the next reconcile from `managed_by`. The forms never send `external_id` or `managed_by`, and a PATCH without them keeps both.
 

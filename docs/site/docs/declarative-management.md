@@ -247,7 +247,6 @@ Events of applies that change something carry the `external_id` in their payload
 
 ## The admin UI
 
-<!-- p8a.14 (ext-ids/p8a-14-ui): check against the merged UI before closing p8a.16. -->
 
 Objects with a `managed_by` show an **Externally managed (`managed_by`)** badge in lists and on their detail pages, and the detail page shows their `external_id` read-only. Their edit forms warn: "Changes made here may be overwritten by the next reconcile from `managed_by`."
 
