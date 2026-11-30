@@ -28,7 +28,15 @@ jest.mock("../../context/EditionContext", () => ({
   useEdition: () => ({ isEnterprise: false }),
 }));
 jest.mock("../../hooks/useSystemFeatures", () => ({ __esModule: true, default: () => ({ features: {} }) }));
-jest.mock("../../hooks/useConfig", () => ({ __esModule: true, default: () => ({ getDocsLink: () => "" }) }));
+// ToolList's docs link reads the config too; keep its fetch out of the
+// counts below, while the managed-object hook still reads the real flag.
+jest.mock("../../hooks/useConfig", () => ({
+  __esModule: true,
+  default: () => ({
+    getDocsLink: () => "",
+    fetchConfig: () => require("../../utils/pubClient").default.get("/auth/config").then((r) => r.data),
+  }),
+}));
 jest.mock("./ImportOpenAPIWizard", () => ({ __esModule: true, default: () => null }));
 jest.mock("../../../components/common/Icon", () => (props) => <div data-testid="mock-icon">{props.name}</div>);
 jest.mock("../common/relationship-picker", () =>

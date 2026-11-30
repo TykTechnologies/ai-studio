@@ -3,9 +3,7 @@ import { Box, Chip, Tooltip, Typography } from "@mui/material";
 import { Link } from "react-router-dom";
 import WarningBanner from "./WarningBanner";
 import Banner from "./Banner";
-import pubClient from "../../utils/pubClient";
-import cacheService from "../../utils/cacheService";
-import { CACHE_KEYS } from "../../utils/constants";
+import useConfig from "../../hooks/useConfig";
 
 /**
  * Objects applied by external_id (PUT /<type>/by-external-id/{id}, e.g. by
@@ -32,26 +30,6 @@ export const withoutExternalRef = ({ external_id, managed_by, resource_version, 
 export const managedReadOnlyReason = (managedBy) =>
   `Managed by ${managedBy}: read-only in this console. Change it in ${managedBy}.`;
 
-let configRequest = null;
-
-// The bootstrap config, from the cache useConfig fills or fetched once.
-const loadFrontendConfig = () => {
-  const cached = cacheService.get(CACHE_KEYS.CONFIG);
-  if (cached) return Promise.resolve(cached);
-  if (!configRequest) {
-    configRequest = pubClient
-      .get("/auth/config")
-      .then((response) => {
-        cacheService.set(CACHE_KEYS.CONFIG, response.data);
-        return response.data;
-      })
-      .finally(() => {
-        configRequest = null;
-      });
-  }
-  return configRequest;
-};
-
 /**
  * Whether the deployment makes managed objects read-only in the console.
  * Only asks for the config when `enabled` (a managed object is on screen),
@@ -59,16 +37,16 @@ const loadFrontendConfig = () => {
  * the banner then still warns, and the API is the authority either way.
  */
 export const useManagedReadOnly = (enabled = true) => {
-  const [readOnly, setReadOnly] = useState(
-    () => Boolean(enabled && cacheService.get(CACHE_KEYS.CONFIG)?.externallyManagedReadOnly),
-  );
+  // The bootstrap config through useConfig's own (cached) fetch.
+  const { fetchConfig } = useConfig(true);
+  const [readOnly, setReadOnly] = useState(false);
   useEffect(() => {
     if (!enabled) {
       setReadOnly(false);
       return undefined;
     }
     let live = true;
-    loadFrontendConfig()
+    fetchConfig()
       .then((config) => {
         if (live) setReadOnly(Boolean(config?.externallyManagedReadOnly));
       })
@@ -78,7 +56,7 @@ export const useManagedReadOnly = (enabled = true) => {
     return () => {
       live = false;
     };
-  }, [enabled]);
+  }, [enabled, fetchConfig]);
   return readOnly;
 };
 
