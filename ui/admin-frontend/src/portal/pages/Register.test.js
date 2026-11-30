@@ -5,6 +5,7 @@ import { MemoryRouter, Routes, Route, useNavigate } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material/styles';
 import { createTheme } from '@mui/material';
 import Register from './Register';
+import { NO_SPECIAL, COMPLIANT } from '../../test-utils/passwordSamples';
 
 // Mock pubClient
 jest.mock('../../admin/utils/pubClient', () => {
@@ -182,6 +183,39 @@ describe('Register Component', () => {
     expect(screen.getByText('Contains a number')).toBeInTheDocument();
     expect(screen.getByText('Contains a special character')).toBeInTheDocument();
     expect(screen.getByText('Contains an uppercase letter')).toBeInTheDocument();
+    expect(screen.getByText('Contains a lowercase letter')).toBeInTheDocument();
+  });
+
+  // TAS-22: the special-character hint went green for letters (a regex
+  // range bug), so qwe123 and A ticked "Contains a special character".
+  test.each(['qwe123', 'A'])('typing %p leaves the special character unmet', (pw) => {
+    render(<Register />, { wrapper: Wrapper });
+    const passwordField = screen.getByLabelText('Password');
+    fireEvent.focus(passwordField);
+    fireEvent.change(passwordField, { target: { value: pw } });
+    expect(screen.getByTestId('password-criterion-special')).toHaveAttribute('data-met', 'false');
+  });
+
+  test('a password with no special character cannot be submitted; one with _ can', async () => {
+    pubClient.post.mockResolvedValue({ data: { message: 'User registered successfully' } });
+    render(<Register />, { wrapper: Wrapper });
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Test User' } });
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'test@example.com' } });
+
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: NO_SPECIAL } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign up' }));
+    await waitFor(() => {
+      expect(screen.getByText('Please ensure all password criteria are met.')).toBeInTheDocument();
+    });
+    expect(pubClient.post).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: COMPLIANT } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign up' }));
+    await waitFor(() => {
+      expect(pubClient.post).toHaveBeenCalledWith('/auth/register', expect.objectContaining({
+        data: expect.objectContaining({ attributes: expect.objectContaining({ password: COMPLIANT }) }),
+      }));
+    });
   });
 
   test('validates password criteria correctly', async () => {

@@ -1,5 +1,6 @@
 import { PRIVACY_LEVELS, privacyLevelForScore } from '../../common/privacy/privacyLevels';
 import { getConfig } from "../../../../config";
+import { firstFailureMessage } from "../../../../common/passwordPolicy";
 
 export const generateSlug = (name) => {
   return name
@@ -149,22 +150,9 @@ export const validateEmail = (email) => {
   return null;
 };
 
-export const validatePassword = (passwordCriteria) => {
-  switch (false) {
-    case passwordCriteria.length:
-      return "Password must be at least 8 characters";
-    case passwordCriteria.number:
-      return "Password must contain a number";
-    case passwordCriteria.special:
-      return "Password must contain a special character";
-    case passwordCriteria.uppercase:
-      return "Password must contain an uppercase letter";
-    case passwordCriteria.lowercase:
-      return "Password must contain a lowercase letter";
-    default:
-      return null;
-  }
-};
+// validatePassword returns the message for the first password-policy rule
+// the password breaks, or null (the shared module, not a copy of the rules).
+export const validatePassword = (password) => firstFailureMessage(password);
 
 // The quick-start keeps its named options, but the labels, descriptions and
 // default scores come from the one privacy scale in

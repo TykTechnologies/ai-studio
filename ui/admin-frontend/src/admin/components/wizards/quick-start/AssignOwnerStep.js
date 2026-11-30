@@ -14,6 +14,7 @@ import { createUser, updateUser, setUserPassword } from '../../../services';
 import { ActionsContainer } from './styles';
 import { PrimaryButton, SecondaryLinkButton } from '../../../styles/sharedStyles';
 import CustomSelect from '../../common/CustomSelect';
+import PasswordCriteria from '../../../../components/common/PasswordCriteria';
 import CustomSelectBadge from '../../common/CustomSelectBadge';
 import RadioSelectionGroup from '../../common/RadioSelectionGroup';
 import { validateEmail, validatePassword } from './utils';
@@ -41,13 +42,6 @@ const AssignOwnerStep = () => {
   const [errors, setErrors] = useState({});
   const [isFormValid, setIsFormValid] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [passwordCriteria, setPasswordCriteria] = useState({
-    length: false,
-    number: false,
-    special: false,
-    uppercase: false,
-    lowercase: false,
-  });
   const [snackbar, setSnackbar] = useState({
     open: false,
     message: '',
@@ -98,16 +92,6 @@ const AssignOwnerStep = () => {
   }, [checkRequiredFields]);
 
   useEffect(() => {
-    setPasswordCriteria({
-      length: formData.password.length >= 8,
-      number: /\d/.test(formData.password),
-      special: /[!@#$%^&*(),.?":{}|<>_+=\-~]/.test(formData.password),
-      uppercase: /[A-Z]/.test(formData.password),
-      lowercase: /[a-z]/.test(formData.password),
-    });
-  }, [formData.password]);
-  
-  useEffect(() => {
     if (ownerData && Object.keys(ownerData).length > 0) {
       setOwnerType(ownerData.ownerType || 'current');
       if (ownerData.formData) {
@@ -128,7 +112,7 @@ const AssignOwnerStep = () => {
       newErrors.email = emailError;
     }
     
-    const passwordError = validatePassword(passwordCriteria);
+    const passwordError = validatePassword(formData.password);
     if (passwordError) {
       newErrors.password = passwordError;
     }
@@ -338,6 +322,7 @@ const AssignOwnerStep = () => {
                         required
                         autoComplete="new-password"
                       />
+                      {formData.password && <PasswordCriteria password={formData.password} />}
                     </Box>
                   </Box>
 

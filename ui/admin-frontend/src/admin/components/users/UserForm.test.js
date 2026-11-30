@@ -5,6 +5,7 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material/styles';
 import { createTheme } from '@mui/material';
 import UserForm from './UserForm';
+import { NO_SPECIAL, COMPLIANT } from '../../../test-utils/passwordSamples';
 
 // Mock apiClient
 jest.mock("../../context/EditionContext", () => ({
@@ -184,7 +185,7 @@ describe('UserForm Component', () => {
     // Fill in the form
     fireEvent.change(nameInput, { target: { value: 'Test Admin' } });
     fireEvent.change(emailInput, { target: { value: 'admin@example.com' } });
-    fireEvent.change(passwordInput, { target: { value: 'password123' } });
+    fireEvent.change(passwordInput, { target: { value: 'Passw0rd-123' } });
 
     // Toggle the Admin switch
     const adminSwitch = screen.getByLabelText('Admin User');
@@ -208,7 +209,7 @@ describe('UserForm Component', () => {
           attributes: {
             name: 'Test Admin',
             email: 'admin@example.com',
-            password: 'password123',
+            password: 'Passw0rd-123',
             is_admin: true,
             show_portal: true,
             show_chat: true,
@@ -238,7 +239,7 @@ describe('UserForm Component', () => {
     // Fill in the form
     fireEvent.change(nameInput, { target: { value: 'Regular User' } });
     fireEvent.change(emailInput, { target: { value: 'user@example.com' } });
-    fireEvent.change(passwordInput, { target: { value: 'password123' } });
+    fireEvent.change(passwordInput, { target: { value: 'Passw0rd-123' } });
 
     // Submit the form (without toggling Admin)
     fireEvent.click(screen.getByRole('button', { name: /add user/i }));
@@ -251,7 +252,7 @@ describe('UserForm Component', () => {
           attributes: {
             name: 'Regular User',
             email: 'user@example.com',
-            password: 'password123',
+            password: 'Passw0rd-123',
             is_admin: false,
             show_portal: true,
             show_chat: true,
@@ -266,5 +267,44 @@ describe('UserForm Component', () => {
     // Verify that access_to_sso_config is false in the API call
     const apiCall = apiClient.post.mock.calls[0][1];
     expect(apiCall.data.attributes.access_to_sso_config).toBe(false);
+  });
+
+  // TAS-22: admin-created users meet the same password policy as sign-up.
+  const fillCreate = async (pw) => {
+    render(<UserForm />, { wrapper: Wrapper });
+    await waitFor(() => {
+      expect(screen.getAllByText('Add user')[0]).toBeInTheDocument();
+    });
+    fireEvent.change(screen.getByRole('textbox', { name: /name/i }), { target: { value: 'New User' } });
+    fireEvent.change(screen.getByRole('textbox', { name: /email/i }), { target: { value: 'new@example.com' } });
+    fireEvent.change(screen.getByLabelText(/password/i), { target: { value: pw } });
+  };
+
+  test('shows the criteria and blocks a password with no special character', async () => {
+    await fillCreate(NO_SPECIAL);
+    expect(screen.getByTestId('password-criterion-special')).toHaveAttribute('data-met', 'false');
+    expect(screen.getByText('Contains a lowercase letter')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /add user/i }));
+    expect(await screen.findByText(/Password must contain a special character/)).toBeInTheDocument();
+    expect(apiClient.post).not.toHaveBeenCalledWith('/users', expect.anything());
+  });
+
+  test('submits a compliant password', async () => {
+    await fillCreate(COMPLIANT);
+    fireEvent.click(screen.getByRole('button', { name: /add user/i }));
+    await waitFor(() => {
+      expect(apiClient.post).toHaveBeenCalledWith('/users', expect.objectContaining({
+        data: expect.objectContaining({ attributes: expect.objectContaining({ password: COMPLIANT }) }),
+      }));
+    });
+  });
+
+  test("shows the server's 400 message", async () => {
+    const detail = 'password must contain at least one uppercase letter, one lowercase letter, one number, and one special character';
+    apiClient.post.mockRejectedValue({ response: { status: 400, data: { errors: [{ detail }] } } });
+    await fillCreate(COMPLIANT);
+    fireEvent.click(screen.getByRole('button', { name: /add user/i }));
+    expect((await screen.findAllByText(detail)).length).toBeGreaterThan(0);
   });
 });
