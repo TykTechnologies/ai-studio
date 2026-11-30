@@ -4,7 +4,6 @@
 package api
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -120,9 +119,9 @@ func (a *API) groupExternalIDRoutes() externalIDRoutes[models.Group] {
 		},
 		// The catalogues the caller cannot see were dropped where the group
 		// was read (load, the apply adapter), where the request is known.
-		serialize: func(g *models.Group) interface{} {
+		serializeCtx: func(c *gin.Context, g *models.Group) interface{} {
 			resp := serializeGroup(g)
-			a.attachGroupRoles(context.Background(), &resp)
+			a.finishGroupRoles(c, &resp)
 			return resp
 		},
 		idOf:      func(g *models.Group) uint { return g.ID },
