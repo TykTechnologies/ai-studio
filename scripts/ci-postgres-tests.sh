@@ -42,6 +42,9 @@ mkdir -p "$OUT"
 # (containers.StartPostgresPair), which skips when Docker is missing. Here a
 # skip would pass for a test that never ran, so a missing Docker fails them.
 export PGPAIR_REQUIRED=1
+# The same for the SQLite-and-Postgres cases of pkg/testinfra/pgtest
+# (ForEachEngine): without a working DATABASE_URL they fail, not skip.
+export PGTEST_REQUIRED=1
 
 # Suites: label | module dir | build tags | -run regexp | DSN variables | packages
 #
@@ -50,8 +53,8 @@ export PGPAIR_REQUIRED=1
 # database (the budget tracker test drops and recreates its tables, and the
 # edge schema has its own apps/llms tables).
 SUITES=$(cat <<'EOF'
-# Studio's Postgres-specific tests.
-studio|.||PostgreSQL|_Postgres|InTransaction|EnsureInDefaultCatalogue|TestUpdateModelPriceAndRecalculate|TestBackfillUnpricedHistory||./models/ ./services/ ./pkg/studio/ ./analytics/
+# Studio's Postgres-specific tests, and pkg/testinfra/pgtest's own.
+studio|.||PostgreSQL|_Postgres|InTransaction|EnsureInDefaultCatalogue|TestUpdateModelPriceAndRecalculate|TestBackfillUnpricedHistory||./models/ ./services/ ./pkg/studio/ ./analytics/ ./pkg/testinfra/pgtest/
 # The pricing regression suite: price changes against recorded history.
 pricing|.||TestPricingRegression||./proxy/ ./api/
 # The chat queue (LISTEN/NOTIFY), config and startup.
