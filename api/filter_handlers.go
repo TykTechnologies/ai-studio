@@ -440,7 +440,7 @@ func toFilterResponse(filter *models.Filter) FilterResponse {
 			// update that sends the redaction back keeps the stored value.
 			Config:                models.RedactFilterCredentials(filter).Config,
 			WorkspaceID:           filter.WorkspaceID,
-			ExternalRefAttributes: externalRefAttributes(filter),
+			ExternalRefAttributes: externalRefAttributes(filter.ExternalRef, filter.UpdatedAt),
 		},
 	}
 }
