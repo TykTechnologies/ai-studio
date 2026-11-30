@@ -136,6 +136,12 @@ func (a *API) createAppCore(c *gin.Context, input *AppInput, ref models.External
 	}
 	appOpts = append(appOpts, tracingOpt)
 
+	// Every referenced id exists before anything is written; checked
+	// after the permission gates, so a refused caller learns nothing.
+	if !a.requireAppReferencesExist(c, input) {
+		return nil, false
+	}
+
 	// Use namespace-aware service method if namespace is provided
 	var app *models.App
 	var err error
@@ -478,6 +484,12 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 	// A change to the App's resources by anyone but a full administrator
 	// clears its attested guardrail capability.
 	appOpts = append(appOpts, capabilityActorOption(c))
+
+	// Every referenced id exists before anything is written; checked
+	// after the permission gates, so a refused caller learns nothing.
+	if !a.requireAppReferencesExist(c, input) {
+		return nil, false
+	}
 
 	// The move goes first; a failed update puts it back.
 	finishMove, ok := a.beginMove(c, &models.App{}, stored.ID, stored.WorkspaceID, moveTo)

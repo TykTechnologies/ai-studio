@@ -363,3 +363,33 @@ func TestAppByExternalIDNonAdminDenied(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, w.Code, "%s: %s", method, w.Body.String())
 	}
 }
+
+// Unknown numeric references in POST and PATCH are a 422 naming them
+// before anything is written, as in a PUT (midsommar-clean-p8a.73).
+func TestAppNumericReferencesByExternalID_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		f := newAppExtFixture(t, db)
+		var apps, credentials int64
+		count := func() (int64, int64) {
+			require.NoError(t, db.Model(&models.App{}).Count(&apps).Error)
+			require.NoError(t, db.Model(&models.Credential{}).Count(&credentials).Error)
+			return apps, credentials
+		}
+		a0, c0 := count()
+		for _, attr := range []string{"llm_ids", "tool_ids", "datasource_ids"} {
+			w := f.do(http.MethodPost, "/api/v1/apps", f.body("Unknown "+attr, map[string]interface{}{attr: []uint{999999}, "external_id": fmt.Sprintf("apps/num-%d", appExtSeq.Add(1))}))
+			require.Equal(t, http.StatusUnprocessableEntity, w.Code, "%s: %s", attr, w.Body.String())
+			assert.Equal(t, []interface{}{"999999"}, decodeExternalIDError(t, w).Errors[0].Meta["missing"], attr)
+		}
+		a1, c1 := count()
+		assert.Equal(t, a0, a1, "no App")
+		assert.Equal(t, c0, c1, "no credential")
+
+		w := f.do(http.MethodPost, "/api/v1/apps", f.body("Numeric", nil))
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		app := decodeApp(t, w)
+		w = f.do(http.MethodPatch, "/api/v1/apps/"+app.ID, map[string]interface{}{"data": map[string]interface{}{"attributes": map[string]interface{}{"tool_ids": []uint{999999}}}})
+		require.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
+		assert.Equal(t, "tool", decodeExternalIDError(t, w).Errors[0].Meta["kind"])
+	})
+}

@@ -92,6 +92,10 @@ func (a *API) authorizeAppByExternalID(c *gin.Context, op externalIDOp, stored *
 	if stored == nil {
 		return true
 	}
+	// A PUT keeps the App in its Workspace; a move is PATCH's.
+	if !a.refuseWorkspaceMove(c, stored.WorkspaceID, "App", "/apps/{id}") {
+		return false
+	}
 	_, ok := a.appUpdateGate(c, stored)
 	return ok
 }
@@ -128,6 +132,12 @@ func (a *API) decodeAppApply(c *gin.Context) (*models.App, bool) {
 		return nil, false
 	}
 	attrs := &req.input.Data.Attributes
+	// Resolving references reveals which exist: the caller must be allowed
+	// to read the member types first, as for numeric ids.
+	if !a.requireAppMemberRead(c, markIfSent(refs.Data.Attributes.LLMExternalIDs),
+		markIfSent(refs.Data.Attributes.ToolExternalIDs), markIfSent(refs.Data.Attributes.DatasourceExternalIDs)) {
+		return nil, false
+	}
 	for _, r := range []struct {
 		idsKey, extKey string
 		ext            *[]string
@@ -160,23 +170,8 @@ func (a *API) decodeAppApply(c *gin.Context) (*models.App, bool) {
 		simpleError(c, http.StatusBadRequest, "Bad Request", "Name is required")
 		return nil, false
 	}
-	// Every referenced id exists before anything is written (design 4.4):
-	// an unknown one is a 422 naming it, as an unknown external_id is.
-	for _, ref := range []struct {
-		table, kind string
-		ids         []uint
-	}{
-		{"llms", "llm", attrs.LLMIDs},
-		{"tools", "tool", attrs.ToolIDs},
-		{"datasources", "datasource", attrs.DatasourceIDs},
-		{"mcp_servers", "mcp_server", derefIDs(attrs.MCPServerIDs)},
-		{"model_routers", "model_router", derefIDs(attrs.ModelRouterIDs)},
-		{"semantic_routers", "semantic_router", derefIDs(attrs.SemanticRouterIDs)},
-	} {
-		if !a.requireExistingIDs(c, ref.table, ref.kind, ref.ids) {
-			return nil, false
-		}
-	}
+	// Numeric references are checked by the create and update cores, after
+	// their permission gates (a no-op stores no unknown ones).
 	c.Set(appApplyRequestKey, &req)
 
 	desired := &models.App{
@@ -377,34 +372,43 @@ func (a *API) appOwned(req *appApplyRequest) func(*models.App) any {
 	}
 }
 
+// requireAppReferencesExist checks, before anything is written (design
+// 4.4), that every id an App's create or update input references exists:
+// an unknown one is a 422 naming it, as an unknown external_id is. POST,
+// PATCH and PUT by external_id share it (the cores and decodeAppApply).
+func (a *API) requireAppReferencesExist(c *gin.Context, input *AppInput) bool {
+	attrs := &input.Data.Attributes
+	for _, ref := range []struct {
+		kind services.ExternalKind
+		ids  []uint
+	}{
+		{services.ExternalKindLLM, attrs.LLMIDs},
+		{services.ExternalKindTool, attrs.ToolIDs},
+		{services.ExternalKindDatasource, attrs.DatasourceIDs},
+		{"mcp_server", derefIDs(attrs.MCPServerIDs)},
+		{"model_router", derefIDs(attrs.ModelRouterIDs)},
+		{"semantic_router", derefIDs(attrs.SemanticRouterIDs)},
+	} {
+		if err := services.RequireLiveIDs(a.service.DB, ref.kind, ref.ids); err != nil {
+			a.writeExternalIDError(c, ref.kind, "", err)
+			return false
+		}
+	}
+	return true
+}
+
+// markIfSent stands for a non-empty list of external_id references when
+// deciding which member types the caller must be able to read.
+func markIfSent(ext *[]string) []uint {
+	if ext == nil || len(*ext) == 0 {
+		return nil
+	}
+	return []uint{0}
+}
+
 func derefIDs(ids *[]uint) []uint {
 	if ids == nil {
 		return nil
 	}
 	return *ids
-}
-
-// requireExistingIDs answers 422 {kind, missing} when any of ids names no
-// live row of table, and returns false.
-func (a *API) requireExistingIDs(c *gin.Context, table, kind string, ids []uint) bool {
-	if len(ids) == 0 {
-		return true
-	}
-	var found []uint
-	if err := a.service.DB.Table(table).Where("id IN ? AND deleted_at IS NULL", ids).Pluck("id", &found).Error; err != nil {
-		simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
-		return false
-	}
-	var missing []uint
-	for _, id := range ids {
-		if !slices.Contains(found, id) && !slices.Contains(missing, id) {
-			missing = append(missing, id)
-		}
-	}
-	if len(missing) == 0 {
-		return true
-	}
-	writeExternalIDErrorBody(c, http.StatusUnprocessableEntity, "Unknown References",
-		fmt.Sprintf("unknown %s ids: %v", kind, missing), map[string]interface{}{"kind": kind, "missing": missing})
-	return false
 }
