@@ -877,7 +877,7 @@ func (a *API) serializeLLM(llm *models.LLM) LLMResponse {
 			TracingPropagationOptOut: llm.TracingPropagationOptOut,
 			AllowInternalHost:        llm.AllowInternalHost,
 			WorkspaceID:              a.responseWorkspaceID(llm.WorkspaceID),
-			ExternalRefAttributes:    externalRefAttributes(llm),
+			ExternalRefAttributes:    externalRefAttributes(llm.ExternalRef, llm.UpdatedAt),
 		},
 	}
 }
@@ -1022,7 +1022,7 @@ func (a *API) serializeLLMs(llms models.LLMs) []LLMResponse {
 				TracingPropagationOptOut: llm.TracingPropagationOptOut,
 				AllowInternalHost:        llm.AllowInternalHost,
 				WorkspaceID:              a.responseWorkspaceID(llm.WorkspaceID),
-				ExternalRefAttributes:    externalRefAttributes(&llm),
+				ExternalRefAttributes:    externalRefAttributes(llm.ExternalRef, llm.UpdatedAt),
 			},
 		}
 	}

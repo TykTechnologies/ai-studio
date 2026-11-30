@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
@@ -75,6 +76,8 @@ func (a *API) llmExternalIDRoutes() externalIDRoutes[models.LLM] {
 		serialize: func(l *models.LLM) interface{} {
 			return a.withLLMGovernedMetadataOne(a.serializeLLM(l))
 		},
+		idOf:      func(l *models.LLM) uint { return l.ID },
+		updatedAt: func(l *models.LLM) time.Time { return l.UpdatedAt },
 	}
 }
 
