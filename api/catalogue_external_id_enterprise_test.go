@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -199,6 +200,33 @@ func TestCatalogueByExternalIDWorkspaces(t *testing.T) {
 			var ws uint
 			require.NoError(t, f.api.service.DB.Table(tc.table).Where("external_id = ?", extID).Pluck("workspace_id", &ws).Error)
 			assert.Equal(t, f.w2, ws, "not moved")
+		})
+	}
+}
+
+// POST and PATCH do not set members by external_id: a body with the
+// member references is a 400 naming PUT by-external-id, and nothing is
+// written (midsommar-clean-p8a.80).
+func TestCatalogueMemberRefsRefusedOnPostAndPatch(t *testing.T) {
+	db := apitest.SetupTestDB(t)
+	f := newAppExtFixture(t, db)
+	for _, tc := range catalogueExtCases() {
+		t.Run(tc.resource, func(t *testing.T) {
+			name := fmt.Sprintf("Refs refused %s %d", tc.resource, appExtSeq.Add(1))
+			w := f.do(http.MethodPost, "/api/v1/"+tc.resource, catalogueBody(name, map[string]any{tc.memberKey: []string{"x/missing"}}))
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			assert.Contains(t, w.Body.String(), "PUT /"+tc.resource+"/by-external-id/")
+			var n int64
+			require.NoError(t, db.Table(tc.table).Where("name = ?", name).Count(&n).Error)
+			assert.Zero(t, n, "POST wrote nothing")
+
+			w = f.do(http.MethodPost, "/api/v1/"+tc.resource, catalogueBody(name, nil))
+			require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+			id := decodeCatalogueDoc(t, w.Body.Bytes()).Data.ID
+			w = f.do(http.MethodPatch, "/api/v1/"+tc.resource+"/"+id, catalogueBody(name+" renamed", map[string]any{tc.memberKey: []string{"x/missing"}}))
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			require.NoError(t, db.Table(tc.table).Where("name = ?", name).Count(&n).Error)
+			assert.Equal(t, int64(1), n, "PATCH wrote nothing")
 		})
 	}
 }

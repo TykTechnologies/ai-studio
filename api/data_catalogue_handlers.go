@@ -36,6 +36,10 @@ func (a *API) createDataCatalogue(c *gin.Context) {
 		})
 		return
 	}
+	// Members by external_id are PUT by-external-id's (p8a.80).
+	if !refuseApplyOnlyRefs(c, "data-catalogues", "datasource_external_ids") {
+		return
+	}
 
 	// Optional data.attributes.external_id and managed_by.
 	ref, err := bindExternalRef(c)
@@ -120,6 +124,10 @@ func (a *API) updateDataCatalogue(c *gin.Context) {
 				Detail string `json:"detail"`
 			}{{Title: "Bad Request", Detail: err.Error()}},
 		})
+		return
+	}
+	// Members by external_id are PUT by-external-id's (p8a.80).
+	if !refuseApplyOnlyRefs(c, "data-catalogues", "datasource_external_ids") {
 		return
 	}
 	// An omitted attribute keeps the stored one (96e); the stored record's
