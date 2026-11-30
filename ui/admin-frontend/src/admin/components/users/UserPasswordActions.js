@@ -12,6 +12,7 @@ import {
 } from "@mui/material";
 import apiClient from "../../utils/apiClient";
 import { handleApiError } from "../../services/utils/errorHandler";
+import { setUserPassword } from "../../services/userService";
 import PasswordCriteria from "../../../components/common/PasswordCriteria";
 import { meetsPasswordPolicy } from "../../../common/passwordPolicy";
 
@@ -51,13 +52,12 @@ const UserPasswordActions = ({ user, isSelf = false, onMessage }) => {
     setBusy(true);
     setError("");
     try {
-      await apiClient.post(`/users/${user.id}/password`, {
-        data: { type: "User", attributes: { password } },
-      });
+      await setUserPassword(user.id, password);
       closeSet();
       onMessage?.(isSelf ? "Your password was changed" : `Password set for ${name}`);
     } catch (err) {
-      setError(handleApiError(err).message || "Failed to set the password");
+      // setUserPassword already turns the response into the server's message.
+      setError(err?.message || "Failed to set the password");
     } finally {
       setBusy(false);
     }
