@@ -314,6 +314,8 @@ The operations are counted in the `aistudio_native_*` metrics (see [Observabilit
     export CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1
     ```
 
+    Pass the App key as `ANTHROPIC_AUTH_TOKEN`. In an interactive session, Claude Code skips discovery for a key that is only in `ANTHROPIC_API_KEY` until you approve that key when it prompts (its debug log says `[gatewayDiscovery] skipped: no credential`).
+
     The picker then shows one entry per selectable model that the allowed models permit, or, when the LLM has no selectable models, one entry for the default model. Each is marked "From gateway" and labelled `<LLM name> — <model id>`, for example `Bedrock Claude — eu.anthropic.claude-3-5-sonnet-20241022-v2:0`. The id is the Bedrock model id, unchanged, and picking it sends that id as the request's model.
 
     ```json
