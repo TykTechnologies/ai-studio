@@ -422,6 +422,7 @@ func (p *AnalyticsPulsePlugin) HandleAnalytics(ctx context.Context, req *interfa
 		TotalTokens:            req.TotalTokens,
 		CacheWritePromptTokens: req.CacheWritePromptTokens,
 		CacheReadPromptTokens:  req.CacheReadPromptTokens,
+		CacheWrite1hPromptTokens: req.CacheWrite1hPromptTokens,
 
 		// Cost and timing
 		Cost:                   req.Cost,
@@ -1391,6 +1392,7 @@ func (p *AnalyticsPulsePlugin) buildPulseMessage(
 			TotalTokens:             uint32(event.TotalTokens),
 			CacheWritePromptTokens:  uint32(event.CacheWritePromptTokens),
 			CacheReadPromptTokens:   uint32(event.CacheReadPromptTokens),
+			CacheWrite_1HPromptTokens: uint32(event.CacheWrite1hPromptTokens),
 
 			// Cost and timing
 			Cost:                    event.Cost,

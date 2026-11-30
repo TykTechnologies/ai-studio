@@ -174,6 +174,9 @@ type ModelPrice struct {
 	CPIT         float64 `gorm:"not null"`     // Cost per input token (prompt)
 	CacheWritePT float64 `gorm:"default:0"`   // Cost per cache write token
 	CacheReadPT  float64 `gorm:"default:0"`   // Cost per cache read token
+	// CacheWrite1hPT is the cost per 1 hour cache write token
+	// (models.ModelPrice.CacheWrite1hPT); 0 bills those writes at CacheWritePT.
+	CacheWrite1hPT float64 `gorm:"column:cache_write_1h_pt;default:0"`
 	Currency     string  `gorm:"default:USD"`
 
 	// Hub-and-Spoke Configuration
@@ -234,6 +237,9 @@ type AnalyticsEvent struct {
 	TotalTokens            int
 	CacheWritePromptTokens int     // Cache creation/write tokens (e.g., Anthropic prompt caching)
 	CacheReadPromptTokens  int     // Cache read tokens (e.g., Anthropic prompt caching)
+	// CacheWrite1hPromptTokens is how many of CacheWritePromptTokens were
+	// written with the 1 hour cache TTL.
+	CacheWrite1hPromptTokens int `gorm:"column:cache_write_1h_prompt_tokens"`
 
 	// Cost and timing
 	Cost                   float64

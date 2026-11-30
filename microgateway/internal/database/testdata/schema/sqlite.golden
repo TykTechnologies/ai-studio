@@ -35,6 +35,7 @@ TABLE analytics_events
   column `total_tokens` integer
   column `cache_write_prompt_tokens` integer
   column `cache_read_prompt_tokens` integer
+  column `cache_write_1h_prompt_tokens` integer
   column `cost` real
   column `total_time_ms` integer
   column `error_message` text
@@ -372,6 +373,7 @@ TABLE model_prices
   column `cpit` real NOT NULL
   column `cache_write_pt` real DEFAULT 0
   column `cache_read_pt` real DEFAULT 0
+  column `cache_write_1h_pt` real DEFAULT 0
   column `currency` text DEFAULT "USD"
   column `namespace` text DEFAULT ""
   index CREATE INDEX `idx_model_price_namespace` ON `model_prices`(`namespace`)

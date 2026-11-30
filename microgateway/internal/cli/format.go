@@ -472,6 +472,7 @@ func printPricingItem(dataMap map[string]interface{}, w *tabwriter.Writer) error
 	cpt := getMapValueCaseInsensitive(dataMap, []string{"cpt", "CPT"}, 0.0)
 	cacheWritePT := getMapValueCaseInsensitive(dataMap, []string{"cache_write_pt", "CacheWritePT"}, 0.0)
 	cacheReadPT := getMapValueCaseInsensitive(dataMap, []string{"cache_read_pt", "CacheReadPT"}, 0.0)
+	cacheWrite1hPT := getMapValueCaseInsensitive(dataMap, []string{"cache_write_1h_pt", "CacheWrite1hPT"}, 0.0)
 	currency := getMapValueCaseInsensitive(dataMap, []string{"currency", "Currency"}, "USD")
 	createdAt := getMapValueCaseInsensitive(dataMap, []string{"created_at", "CreatedAt"}, "")
 
@@ -496,6 +497,11 @@ func printPricingItem(dataMap map[string]interface{}, w *tabwriter.Writer) error
 		cacheReadFloat = val * 1000000
 	}
 
+	cacheWrite1h := "not set (cache write price)"
+	if val, ok := cacheWrite1hPT.(float64); ok && val != 0 {
+		cacheWrite1h = fmt.Sprintf("$%.2f", val*1000000)
+	}
+
 	// Print pricing details
 	fmt.Fprintf(w, "ID:\t%v\n", id)
 	fmt.Fprintf(w, "Vendor:\t%v\n", vendor)
@@ -504,6 +510,7 @@ func printPricingItem(dataMap map[string]interface{}, w *tabwriter.Writer) error
 	fmt.Fprintf(w, "Output Price ($/MTok):\t$%.2f\n", cptFloat)
 	fmt.Fprintf(w, "Cache Write Price ($/MTok):\t$%.2f\n", cacheWriteFloat)
 	fmt.Fprintf(w, "Cache Read Price ($/MTok):\t$%.2f\n", cacheReadFloat)
+	fmt.Fprintf(w, "Cache Write Price, 1 Hour ($/MTok):\t%s\n", cacheWrite1h)
 	fmt.Fprintf(w, "Currency:\t%v\n", currency)
 	fmt.Fprintf(w, "Created At:\t%v\n", createdAt)
 	

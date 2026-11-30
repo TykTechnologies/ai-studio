@@ -1368,6 +1368,9 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 			// values are untrusted, so both are bounded.
 			chatRecords[i].RequestedModel = edgeRequestedModel(event.RequestedModel)
 			chatRecords[i].PriceMultiplier = edgePriceMultiplier(event.PriceMultiplier)
+			// The 1 hour cache writes are a part of the cache writes; an edge
+			// value is untrusted, so it is kept within them.
+			chatRecords[i].CacheWrite1hPromptTokens = int(min(event.CacheWrite_1HPromptTokens, event.CacheWritePromptTokens))
 			// Model class. A decision call's choices are its answered
 			// questions, so the edge's count is kept instead of the default.
 			kind := models.RequestKind(event.RequestKind)
@@ -2261,6 +2264,9 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			Namespace:    "", // AI Studio ModelPrice doesn't have namespace yet
 			CreatedAt:    timestamppb.New(price.CreatedAt),
 			UpdatedAt:    timestamppb.New(price.UpdatedAt),
+			// 0 (unset) is left out of the message, so the config checksum
+			// moves only for a price that has one.
+			CacheWrite_1HPt: price.CacheWrite1hPT,
 		}
 		snapshot.ModelPrices = append(snapshot.ModelPrices, pbPrice)
 	}

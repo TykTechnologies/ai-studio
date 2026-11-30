@@ -391,6 +391,10 @@ message AnalyticsEvent {
   // 0.5 for batch...); unset from older edges. Kept so a price
   // recalculation can reprice the row (llm_chat_records price_multiplier).
   optional double price_multiplier = 51;
+  // How many of cache_write_prompt_tokens were written with the 1 hour
+  // cache TTL (llm_chat_records cache_write_1h_prompt_tokens); 0 from
+  // older edges.
+  uint32 cache_write_1h_prompt_tokens = 52;
 }
 
 // Budget usage event for pulse batching

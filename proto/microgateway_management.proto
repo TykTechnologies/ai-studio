@@ -235,6 +235,7 @@ message ModelPriceInfo {
     string currency = 8;
     google.protobuf.Timestamp created_at = 9;
     google.protobuf.Timestamp updated_at = 10;
+    double cache_write_1h_pt = 11; // 1 hour cache write cost per token; 0 bills them at cache_write_pt
 }
 
 // Credential Messages

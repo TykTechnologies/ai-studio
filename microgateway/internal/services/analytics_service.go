@@ -96,6 +96,7 @@ func (s *DatabaseAnalyticsService) GetEvents(appID uint, page, limit int) ([]Ana
 			TotalTokens:            event.TotalTokens,
 			CacheWritePromptTokens: event.CacheWritePromptTokens,
 			CacheReadPromptTokens:  event.CacheReadPromptTokens,
+			CacheWrite1hPromptTokens: event.CacheWrite1hPromptTokens,
 
 			// Cost and timing
 			Cost:                   event.Cost,

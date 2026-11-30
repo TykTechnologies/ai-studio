@@ -2047,8 +2047,12 @@ type AnalyticsEvent struct {
 	// 0.5 for batch...); unset from older edges. Kept so a price
 	// recalculation can reprice the row (llm_chat_records price_multiplier).
 	PriceMultiplier *float64 `protobuf:"fixed64,51,opt,name=price_multiplier,json=priceMultiplier,proto3,oneof" json:"price_multiplier,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// How many of cache_write_prompt_tokens were written with the 1 hour
+	// cache TTL (llm_chat_records cache_write_1h_prompt_tokens); 0 from
+	// older edges.
+	CacheWrite_1HPromptTokens uint32 `protobuf:"varint,52,opt,name=cache_write_1h_prompt_tokens,json=cacheWrite1hPromptTokens,proto3" json:"cache_write_1h_prompt_tokens,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *AnalyticsEvent) Reset() {
@@ -2434,6 +2438,13 @@ func (x *AnalyticsEvent) GetRequestedModel() string {
 func (x *AnalyticsEvent) GetPriceMultiplier() float64 {
 	if x != nil && x.PriceMultiplier != nil {
 		return *x.PriceMultiplier
+	}
+	return 0
+}
+
+func (x *AnalyticsEvent) GetCacheWrite_1HPromptTokens() uint32 {
+	if x != nil {
+		return x.CacheWrite_1HPromptTokens
 	}
 	return 0
 }
@@ -4885,7 +4896,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x0fmax_buffer_size\x18\x05 \x01(\rR\rmaxBufferSize\x126\n" +
 	"\x17include_proxy_summaries\x18\x06 \x01(\bR\x15includeProxySummaries\x120\n" +
 	"\x14edge_retention_hours\x18\a \x01(\rR\x12edgeRetentionHours\x12)\n" +
-	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\xe9\x0e\n" +
+	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\xa9\x0f\n" +
 	"\x0eAnalyticsEvent\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x15\n" +
@@ -4948,7 +4959,8 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\bno_usage\x180 \x01(\bR\anoUsage\x12\"\n" +
 	"\rtrace_span_id\x181 \x01(\tR\vtraceSpanId\x12'\n" +
 	"\x0frequested_model\x182 \x01(\tR\x0erequestedModel\x12.\n" +
-	"\x10price_multiplier\x183 \x01(\x01H\x00R\x0fpriceMultiplier\x88\x01\x01B\x13\n" +
+	"\x10price_multiplier\x183 \x01(\x01H\x00R\x0fpriceMultiplier\x88\x01\x01\x12>\n" +
+	"\x1ccache_write_1h_prompt_tokens\x184 \x01(\rR\x18cacheWrite1hPromptTokensB\x13\n" +
 	"\x11_price_multiplier\"\xa2\x03\n" +
 	"\x10BudgetUsageEvent\x12\x15\n" +
 	"\x06app_id\x18\x01 \x01(\rR\x05appId\x12\x15\n" +

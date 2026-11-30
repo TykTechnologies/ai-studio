@@ -126,6 +126,7 @@ func (h *MicrogatewaAnalyticsHandler) processChatRecordsBatchSync(records []*mod
 			TotalTokens:            record.TotalTokens,
 			CacheWritePromptTokens: record.CacheWritePromptTokens,
 			CacheReadPromptTokens:  record.CacheReadPromptTokens,
+			CacheWrite1hPromptTokens: record.CacheWrite1hPromptTokens,
 
 			// Cost and timing
 			Cost:                   record.Cost,
@@ -263,6 +264,7 @@ func (h *MicrogatewaAnalyticsHandler) RecordExchange(ctx context.Context, proxyL
 				TotalTokens:            record.TotalTokens,
 				CacheWritePromptTokens: record.CacheWritePromptTokens,
 				CacheReadPromptTokens:  record.CacheReadPromptTokens,
+				CacheWrite1hPromptTokens: record.CacheWrite1hPromptTokens,
 				Cost:                   record.Cost,
 				Currency:               record.Currency,
 				AppID:                  record.AppID,
@@ -372,6 +374,7 @@ func (h *MicrogatewaAnalyticsHandler) RecordChatRecord(_ context.Context, record
 			TotalTokens:            record.TotalTokens,
 			CacheWritePromptTokens: record.CacheWritePromptTokens,
 			CacheReadPromptTokens:  record.CacheReadPromptTokens,
+			CacheWrite1hPromptTokens: record.CacheWrite1hPromptTokens,
 			Cost:                   record.Cost,
 			Currency:               record.Currency,
 			AppID:                  record.AppID,
@@ -492,6 +495,7 @@ func applyChatRecord(event *database.AnalyticsEvent, record *models.LLMChatRecor
 	event.TotalTokens = record.TotalTokens
 	event.CacheWritePromptTokens = record.CacheWritePromptTokens
 	event.CacheReadPromptTokens = record.CacheReadPromptTokens
+	event.CacheWrite1hPromptTokens = record.CacheWrite1hPromptTokens
 	event.Cost = record.Cost // Already in AI Studio format (dollars * 10000) from proxy layer
 	event.Currency = record.Currency
 	event.Choices = record.Choices

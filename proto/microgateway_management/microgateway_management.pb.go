@@ -1458,19 +1458,20 @@ func (x *GetModelPriceResponse) GetModelPrice() *ModelPriceInfo {
 }
 
 type ModelPriceInfo struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            uint32                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	Vendor        string                 `protobuf:"bytes,2,opt,name=vendor,proto3" json:"vendor,omitempty"`
-	ModelName     string                 `protobuf:"bytes,3,opt,name=model_name,json=modelName,proto3" json:"model_name,omitempty"`
-	Cpt           float64                `protobuf:"fixed64,4,opt,name=cpt,proto3" json:"cpt,omitempty"`                                         // Cost per token (output)
-	Cpit          float64                `protobuf:"fixed64,5,opt,name=cpit,proto3" json:"cpit,omitempty"`                                       // Cost per input token
-	CacheWritePt  float64                `protobuf:"fixed64,6,opt,name=cache_write_pt,json=cacheWritePt,proto3" json:"cache_write_pt,omitempty"` // Cache write cost per token
-	CacheReadPt   float64                `protobuf:"fixed64,7,opt,name=cache_read_pt,json=cacheReadPt,proto3" json:"cache_read_pt,omitempty"`    // Cache read cost per token
-	Currency      string                 `protobuf:"bytes,8,opt,name=currency,proto3" json:"currency,omitempty"`
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Id              uint32                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	Vendor          string                 `protobuf:"bytes,2,opt,name=vendor,proto3" json:"vendor,omitempty"`
+	ModelName       string                 `protobuf:"bytes,3,opt,name=model_name,json=modelName,proto3" json:"model_name,omitempty"`
+	Cpt             float64                `protobuf:"fixed64,4,opt,name=cpt,proto3" json:"cpt,omitempty"`                                         // Cost per token (output)
+	Cpit            float64                `protobuf:"fixed64,5,opt,name=cpit,proto3" json:"cpit,omitempty"`                                       // Cost per input token
+	CacheWritePt    float64                `protobuf:"fixed64,6,opt,name=cache_write_pt,json=cacheWritePt,proto3" json:"cache_write_pt,omitempty"` // Cache write cost per token
+	CacheReadPt     float64                `protobuf:"fixed64,7,opt,name=cache_read_pt,json=cacheReadPt,proto3" json:"cache_read_pt,omitempty"`    // Cache read cost per token
+	Currency        string                 `protobuf:"bytes,8,opt,name=currency,proto3" json:"currency,omitempty"`
+	CreatedAt       *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt       *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	CacheWrite_1HPt float64                `protobuf:"fixed64,11,opt,name=cache_write_1h_pt,json=cacheWrite1hPt,proto3" json:"cache_write_1h_pt,omitempty"` // 1 hour cache write cost per token; 0 bills them at cache_write_pt
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ModelPriceInfo) Reset() {
@@ -1571,6 +1572,13 @@ func (x *ModelPriceInfo) GetUpdatedAt() *timestamppb.Timestamp {
 		return x.UpdatedAt
 	}
 	return nil
+}
+
+func (x *ModelPriceInfo) GetCacheWrite_1HPt() float64 {
+	if x != nil {
+		return x.CacheWrite_1HPt
+	}
+	return 0
 }
 
 type ValidateCredentialRequest struct {
@@ -2401,7 +2409,7 @@ const file_proto_microgateway_management_proto_rawDesc = "" +
 	"\x06vendor\x18\x03 \x01(\tR\x06vendor\"a\n" +
 	"\x15GetModelPriceResponse\x12H\n" +
 	"\vmodel_price\x18\x01 \x01(\v2'.microgateway_management.ModelPriceInfoR\n" +
-	"modelPrice\"\xd9\x02\n" +
+	"modelPrice\"\x84\x03\n" +
 	"\x0eModelPriceInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x16\n" +
 	"\x06vendor\x18\x02 \x01(\tR\x06vendor\x12\x1d\n" +
@@ -2416,7 +2424,8 @@ const file_proto_microgateway_management_proto_rawDesc = "" +
 	"created_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
 	"updated_at\x18\n" +
-	" \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"u\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12)\n" +
+	"\x11cache_write_1h_pt\x18\v \x01(\x01R\x0ecacheWrite1hPt\"u\n" +
 	"\x19ValidateCredentialRequest\x12@\n" +
 	"\acontext\x18\x01 \x01(\v2&.microgateway_management.PluginContextR\acontext\x12\x16\n" +
 	"\x06secret\x18\x02 \x01(\tR\x06secret\"\xa1\x01\n" +

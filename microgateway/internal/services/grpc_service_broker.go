@@ -856,5 +856,6 @@ func (s *MicrogatewayManagementServer) convertModelPriceToPB(price *database.Mod
 		Currency:     price.Currency,
 		CreatedAt:    timestamppb.New(price.CreatedAt),
 		UpdatedAt:    timestamppb.New(price.UpdatedAt),
+		CacheWrite_1HPt: price.CacheWrite1hPT,
 	}
 }

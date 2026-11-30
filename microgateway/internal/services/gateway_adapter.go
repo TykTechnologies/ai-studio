@@ -649,6 +649,8 @@ func (a *GatewayServiceAdapter) loadModelPrice(modelName, vendor string) (models
 		CacheWritePT: dbPrice.CacheWritePT,
 		CacheReadPT:  dbPrice.CacheReadPT,
 		Currency:     dbPrice.Currency,
+		// Priced by the proxy's models.ChatRecordCostTTL, as on the hub.
+		CacheWrite1hPT: dbPrice.CacheWrite1hPT,
 	}, nil
 }
 
