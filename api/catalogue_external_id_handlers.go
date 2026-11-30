@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -221,15 +222,21 @@ func (t catalogueExternalID[T, P]) routes(a *API) externalIDRoutes[T] {
 			if !a.refuseWorkspaceMove(c, t.workspaceOf(stored), t.noun, "/"+t.resource+"/{id}") {
 				return false
 			}
-			// Removing members is the member DELETE route's permission.
+			// Removing members is the member DELETE route's permission:
+			// one check when the desired set drops any stored member.
 			req := c.MustGet(catalogueApplyRequestKey).(*catalogueApplyRequest)
 			current, err := t.members(t.idOf(stored))
 			if err != nil {
-				simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+				logger.Errorf("%s by external_id: reading the members: %v", t.kind, err)
+				simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request could not be completed")
 				return false
 			}
+			want := make(map[uint]bool, len(req.members))
+			for _, id := range req.members {
+				want[id] = true
+			}
 			for _, id := range current {
-				if !slices.Contains(req.members, id) {
+				if !want[id] {
 					return a.requireVisibleObject(c, t.resource, t.model(), t.idOf(stored), authz.Delete(t.resource), t.notFound)
 				}
 			}
