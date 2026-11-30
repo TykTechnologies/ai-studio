@@ -176,16 +176,49 @@ func (s *Service) checkToolDependencies(tool *models.Tool, depIDs []uint) error 
 	if len(deps) != len(unique) {
 		return fmt.Errorf("%w: a dependency does not exist", ErrToolDependency)
 	}
+	if tool.ID == 0 {
+		return nil // nothing depends on a tool not yet created
+	}
+	// A cycle: a dependency that reaches this tool through the dependency
+	// graph. The graph's edges between live tools, in one query, walked in
+	// memory.
+	var edges []struct{ ToolID, DependencyID uint }
+	if err := s.DB.Table("tool_dependencies").Select("tool_dependencies.tool_id, tool_dependencies.dependency_id").
+		Joins("JOIN tools t ON t.id = tool_dependencies.tool_id AND t.deleted_at IS NULL").
+		Joins("JOIN tools d ON d.id = tool_dependencies.dependency_id AND d.deleted_at IS NULL").
+		Scan(&edges).Error; err != nil {
+		return err
+	}
+	next := map[uint][]uint{}
+	for _, e := range edges {
+		next[e.ToolID] = append(next[e.ToolID], e.DependencyID)
+	}
 	for i := range deps {
-		circular, err := tool.WouldCreateCircularDependency(s.DB, &deps[i])
-		if err != nil {
-			return err
-		}
-		if circular {
+		if reaches(next, deps[i].ID, tool.ID) {
 			return fmt.Errorf("%w: tool %q already depends on this tool", ErrToolDependency, deps[i].Name)
 		}
 	}
 	return nil
+}
+
+// reaches reports whether target can be reached from start along next.
+func reaches(next map[uint][]uint, start, target uint) bool {
+	seen := map[uint]bool{start: true}
+	queue := []uint{start}
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		if id == target {
+			return true
+		}
+		for _, n := range next[id] {
+			if !seen[n] {
+				seen[n] = true
+				queue = append(queue, n)
+			}
+		}
+	}
+	return false
 }
 
 // setToolRelations replaces a tool's filters and dependencies.
