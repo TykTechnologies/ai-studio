@@ -251,6 +251,7 @@ func (a *API) decodeLLMApply(c *gin.Context) (*models.LLM, bool) {
 		Filters:                  filtersOf(filterIDs),
 		DefaultModel:             attrs.DefaultModel,
 		AllowedModels:            attrs.AllowedModels,
+		SelectableModels:         attrs.SelectableModels,
 		MonthlyBudget:            attrs.MonthlyBudget,
 		BudgetStartDate:          parseBudgetStartDate(attrs.BudgetStartDate),
 		Namespace:                attrs.Namespace,

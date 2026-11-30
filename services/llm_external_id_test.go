@@ -241,3 +241,35 @@ func TestLLMApply_Concurrent_Postgres(t *testing.T) {
 		assert.Empty(t, events(services.TopicLLMUpdated))
 	})
 }
+
+// selectable_models (TAS-35, Bedrock only) is operator-owned: applied as
+// given, a re-apply with the same list (even with spacing or repeats) is a
+// no-op, and omitting it clears it, as its create default is none.
+func TestLLMApply_SelectableModels_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		svc := services.NewService(db)
+		extID := uniqueExtID("llms/selectable")
+		d := func(selectable ...string) *models.LLM {
+			return &models.LLM{Name: "Apply Bedrock " + string(e), Vendor: models.BEDROCK, Active: true,
+				AllowedModels: []string{"anthropic.claude-.*"}, SelectableModels: selectable}
+		}
+		first, err := applyLLM(t, svc, extID, d("anthropic.claude-sonnet", "anthropic.claude-haiku"))
+		require.NoError(t, err)
+		got := models.NewLLM()
+		require.NoError(t, got.Get(db, first.Object.ID))
+		assert.Equal(t, []string{"anthropic.claude-sonnet", "anthropic.claude-haiku"}, got.SelectableModels)
+
+		res, err := applyLLM(t, svc, extID, d(" anthropic.claude-sonnet", "anthropic.claude-haiku", "anthropic.claude-haiku"))
+		require.NoError(t, err)
+		assert.False(t, res.Changed, "the list as stored: a no-op")
+
+		res, err = applyLLM(t, svc, extID, d())
+		require.NoError(t, err)
+		assert.True(t, res.Changed)
+		require.NoError(t, got.Get(db, first.Object.ID))
+		assert.Empty(t, got.SelectableModels)
+
+		_, err = applyLLM(t, svc, extID, d("openai.gpt-4o"))
+		require.Error(t, err, "a model allowed_models refuses")
+	})
+}

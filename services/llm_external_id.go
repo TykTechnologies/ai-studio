@@ -3,6 +3,7 @@ package services
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -29,6 +30,7 @@ type llmSpec struct {
 	FilterIDs                []uint                     `json:"filters"` // in chain order
 	DefaultModel             string                     `json:"default_model"`
 	AllowedModels            []string                   `json:"allowed_models"`
+	SelectableModels         []string                   `json:"selectable_models"`
 	MonthlyBudget            *float64                   `json:"monthly_budget"`
 	BudgetStartDate          string                     `json:"budget_start_date"`
 	Namespace                string                     `json:"namespace"`
@@ -68,6 +70,15 @@ func llmSpecOf(l *models.LLM) llmSpec {
 	if sp.AllowedModels == nil {
 		sp.AllowedModels = []string{}
 	}
+	// As WithSelectableModels stores them: trimmed, deduplicated.
+	sp.SelectableModels = []string{}
+	seen := map[string]bool{}
+	for _, id := range l.SelectableModels {
+		if id = strings.TrimSpace(id); id != "" && !seen[id] {
+			seen[id] = true
+			sp.SelectableModels = append(sp.SelectableModels, id)
+		}
+	}
 	if sp.Metadata == nil {
 		sp.Metadata = models.JSONMap{}
 	}
@@ -88,6 +99,7 @@ func llmOptionsOf(desired *models.LLM) []LLMOption {
 		WithPriceMultipliers(desired.PriceMultipliers),
 		WithLLMTracing(desired.TracingContentModeMax, desired.TracingPropagationOptOut),
 		WithAllowInternalHost(desired.AllowInternalHost),
+		WithSelectableModels(desired.SelectableModels),
 		WithExternalRef(desired.ExternalRef),
 	}
 }
