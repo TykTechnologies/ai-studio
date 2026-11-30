@@ -5,6 +5,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,7 +13,6 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
-	"github.com/TykTechnologies/midsommar/v2/pkg/marketplace"
 )
 
 // Validating a marketplace URL makes AI Studio fetch a URL the caller
@@ -56,7 +56,11 @@ func TestMarketplaceAdd_RefusesAnInternalAddress(t *testing.T) {
 	} {
 		w := f.do("POST", "/api/v1/admin/marketplaces", map[string]interface{}{"url": u}, f.owner)
 		require.Equal(t, http.StatusBadRequest, w.Code, "%s: %s", u, w.Body.String())
-		assert.Contains(t, w.Body.String(), marketplace.ErrFetchFailed.Error(), u)
+		assert.Contains(t, w.Body.String(), "the marketplace URL could not be fetched", u)
+		if !strings.HasPrefix(u, "file:") {
+			// The host refusal names the host and the setting that allows it.
+			assert.Contains(t, w.Body.String(), "LLM_UPSTREAM_ALLOWED_INTERNAL_HOSTS", u)
+		}
 
 		var count int64
 		require.NoError(t, db.Model(&models.MarketplaceIndex{}).Where("source_url = ?", u).Count(&count).Error)

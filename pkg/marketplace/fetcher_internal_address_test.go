@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -95,9 +96,15 @@ func TestFetcherRefusesInternalAddresses(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			for i, err := range fetchAll(f, u) {
 				require.Error(t, err, "fetch %d", i)
-				// The same error value for every cause: nothing to tell a
-				// listening port from a closed one, or a 401 from a 404.
-				assert.Equal(t, ErrFetchFailed, err, "fetch %d", i)
+				// ErrFetchFailed, or the host refusal, which names only the
+				// host asked for: nothing to tell a listening port from a
+				// closed one, or a 401 from a 404.
+				require.ErrorIs(t, err, ErrFetchFailed, "fetch %d", i)
+				if err != ErrFetchFailed {
+					refused := &HostRefusedError{}
+					require.ErrorAs(t, err, &refused, "fetch %d", i)
+					assert.Equal(t, hostOf(t, u), refused.Host, "fetch %d", i)
+				}
 			}
 			_, err := f.FetchChangelog(context.Background(), u)
 			assert.Error(t, err)
@@ -105,6 +112,19 @@ func TestFetcherRefusesInternalAddresses(t *testing.T) {
 	}
 	assert.Zero(t, hits.Load(), "no request may reach the internal server")
 	assert.NotContains(t, ErrFetchFailed.Error(), "127.0.0.1")
+
+	// A listening port and a closed one on the same host give one error.
+	_, _, listening := f.FetchIndex(context.Background(), srv.URL+"/index.yaml")
+	_, _, closedErr := f.FetchIndex(context.Background(), "http://"+closedAddr+"/index.yaml")
+	assert.Equal(t, listening.Error(), closedErr.Error())
+	assert.NotContains(t, listening.Error(), portStr)
+}
+
+func hostOf(t *testing.T, rawURL string) string {
+	t.Helper()
+	u, err := url.Parse(rawURL)
+	require.NoError(t, err)
+	return u.Hostname()
 }
 
 // A URL that is allowed may not lead to one that is not: every redirect hop
@@ -125,7 +145,10 @@ func TestFetcherRefusesARedirectToAnInternalAddress(t *testing.T) {
 
 	f := NewFetcher(3 * time.Second)
 	for i, err := range fetchAll(f, entryURL) {
-		assert.Equal(t, ErrFetchFailed, err, "fetch %d", i)
+		// The refusal names the redirect's host, not the allowed entry.
+		refused := &HostRefusedError{}
+		require.ErrorAs(t, err, &refused, "fetch %d", i)
+		assert.Equal(t, "127.0.0.1", refused.Host, "fetch %d", i)
 	}
 	assert.Positive(t, entryHits.Load(), "the allowed host is fetched")
 	assert.Zero(t, targetHits.Load(), "the redirect to an internal address is not followed")
@@ -148,8 +171,8 @@ func TestFetcherAllowsAnInternalIndexTheOperatorAllowed(t *testing.T) {
 
 		// The same server by an address that was not named is still refused.
 		_, _, err = f.FetchIndex(context.Background(), srv.URL+"/index.yaml")
-		assert.Equal(t, ErrFetchFailed, err)
-		assert.Equal(t, ErrFetchFailed, CheckIndexURL(srv.URL+"/index.yaml"))
+		assert.ErrorIs(t, err, ErrFetchFailed)
+		assert.ErrorIs(t, CheckIndexURL(srv.URL+"/index.yaml"), ErrFetchFailed)
 		assert.Equal(t, before+1, hits.Load())
 	})
 
@@ -201,6 +224,7 @@ func TestCheckIndexURL(t *testing.T) {
 		"internal.example.com": "10.1.2.3",
 		"metadata.example.com": "169.254.169.254",
 		"gone.example.com":     "",
+		"<b>x.example.com":     "",
 	})
 	for _, u := range []string{
 		"http://127.0.0.1:8080/index.yaml",
@@ -229,8 +253,16 @@ func TestCheckIndexURL(t *testing.T) {
 		"http://",
 		"http://[::1",
 	} {
-		assert.Equal(t, ErrFetchFailed, CheckIndexURL(u), u)
+		assert.ErrorIs(t, CheckIndexURL(u), ErrFetchFailed, u)
 	}
+	// A refused host is named, without the URL's credentials.
+	err := CheckIndexURL("http://user:secret@127.0.0.1/index.yaml")
+	assert.Contains(t, err.Error(), `"127.0.0.1"`)
+	assert.Contains(t, err.Error(), "LLM_UPSTREAM_ALLOWED_INTERNAL_HOSTS")
+	assert.NotContains(t, err.Error(), "secret")
+	assert.Equal(t, ErrFetchFailed, CheckIndexURL("file:///etc/passwd"), "not a host refusal")
+	// A host with markup in it is refused without being echoed.
+	assert.Equal(t, ErrFetchFailed, CheckIndexURL("http://<b>x.example.com/index.yaml"))
 	for _, u := range []string{
 		"https://marketplace.example.com/index.yaml",
 		"http://marketplace.example.com:8443/index.yaml",

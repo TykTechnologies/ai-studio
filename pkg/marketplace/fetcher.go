@@ -26,6 +26,57 @@ import (
 // listens on which address inside the network.
 var ErrFetchFailed = errors.New("the marketplace URL could not be fetched: the address was refused, did not answer, or did not return the file. Internal addresses are refused unless the host is in LLM_UPSTREAM_ALLOWED_INTERNAL_HOSTS or ALLOW_INTERNAL_NETWORK_ACCESS=true. The cause is in the AI Studio log")
 
+// HostRefusedError is ErrFetchFailed (errors.Is) for a URL whose host the
+// plugin host rule refused by name, before anything was sent: an internal
+// address, a name that resolves to one, or a name that does not resolve on
+// this host (a proxy-only network; behind an HTTP(S) proxy the name must
+// still resolve). It names the host the request set out to reach and the
+// setting that allows it, so an administrator can act on the add-source
+// error or the sync status alone. It says no more than that: internal and
+// unresolvable names, and listening and closed ports, all give the same
+// message, as nothing was connected to.
+type HostRefusedError struct {
+	Host string
+}
+
+func (e *HostRefusedError) Error() string {
+	return fmt.Sprintf("the marketplace URL could not be fetched: host %q is an internal address, resolves to one, or does not resolve on this host (also when an HTTP(S) proxy is used). An administrator can add the host to %s to allow it", e.Host, netguard.EnvAllowedInternalHosts)
+}
+
+// Is makes errors.Is(err, ErrFetchFailed) true.
+func (e *HostRefusedError) Is(target error) bool { return target == ErrFetchFailed }
+
+// refusedHost is the error to return for cause, a failure to fetch rawURL:
+// a HostRefusedError for rawURL's host when the plugin host rule refused it,
+// otherwise ErrFetchFailed.
+func refusedHost(cause error, rawURL string) error {
+	if !errors.Is(cause, netguard.ErrInternalPluginHost) {
+		return ErrFetchFailed
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ErrFetchFailed
+	}
+	return refusedHostOf(u)
+}
+
+// refusedHostOf is the HostRefusedError for u's host, or ErrFetchFailed
+// when u has none.
+func refusedHostOf(u *url.URL) error {
+	host := u.Hostname()
+	if host == "" || strings.IndexFunc(host, notHostChar) >= 0 {
+		// Only a plain host name or IP is echoed back: the message is
+		// stored and shown in the admin UI.
+		return ErrFetchFailed
+	}
+	return &HostRefusedError{Host: host}
+}
+
+// notHostChar reports a rune that has no place in a host name or IP literal.
+func notHostChar(r rune) bool {
+	return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '-' || r == '_' || r == ':')
+}
+
 // ErrInvalidDocument is the error for an answer that is not the YAML
 // document asked for. The parser's message quotes the answer, so it is
 // logged and not returned.
@@ -42,17 +93,21 @@ const (
 // not resolve to one, and resolves (netguard's plugin host rule, the one
 // plugin registries are under). For a URL that is stored now and fetched
 // later (adding a marketplace). The fetch itself is checked again, on the
-// address it connects to. The error is ErrFetchFailed.
+// address it connects to. The error is a HostRefusedError when the host is
+// refused, otherwise ErrFetchFailed.
 func CheckIndexURL(indexURL string) error {
 	u, err := url.Parse(strings.TrimSpace(indexURL))
 	if err == nil && u.Hostname() == "" {
 		err = errors.New("no host")
 	}
+	// The host rule first, so an internal address is the host refusal (as
+	// on the fetch itself), not the upstream policy's internal-literal check.
 	if err == nil {
+		if hostErr := netguard.CheckPluginHost(u.Hostname()); hostErr != nil {
+			log.Warn().Err(hostErr).Str("url", redactURL(indexURL)).Msg("Marketplace URL refused")
+			return refusedHostOf(u)
+		}
 		err = netguard.ValidateUpstreamURL(u)
-	}
-	if err == nil {
-		err = netguard.CheckPluginHost(u.Hostname())
 	}
 	if err != nil {
 		log.Warn().Err(err).Str("url", redactURL(indexURL)).Msg("Marketplace URL refused")
@@ -97,11 +152,18 @@ func NewFetcher(timeout time.Duration) *Fetcher {
 
 // get fetches fetchURL and returns its body (at most maxBytes) and the
 // response, whose body is already closed. Every failure is ErrFetchFailed,
-// with the cause in the log. notModified is true for a 304.
+// or a HostRefusedError for the host the plugin host rule refused (the
+// request's own, or a redirect's), with the cause in the log. notModified is
+// true for a 304.
 func (f *Fetcher) get(ctx context.Context, fetchURL string, header http.Header, maxBytes int64) (body []byte, resp *http.Response, notModified bool, err error) {
 	fail := func(cause error) ([]byte, *http.Response, bool, error) {
 		log.Warn().Err(cause).Str("url", redactURL(fetchURL)).Msg("Marketplace fetch failed")
-		return nil, nil, false, ErrFetchFailed
+		refusedURL := fetchURL
+		var urlErr *url.Error
+		if errors.As(cause, &urlErr) {
+			refusedURL = urlErr.URL // a redirect's target when that was refused
+		}
+		return nil, nil, false, refusedHost(cause, refusedURL)
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", fetchURL, nil)
 	if err != nil {
