@@ -3,6 +3,7 @@ package api
 import (
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/auth"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/rbac"
 )
@@ -1412,6 +1413,9 @@ type FrontendConfig struct {
 	// Chrome is "none" when the host application draws the navigation, and
 	// the console then leaves out its top bar and drawers; "full" otherwise.
 	Chrome string `json:"chrome"`
+	// PasswordPolicy is the policy the server enforces on sign-up, reset
+	// and admin user create, so every console form checks the same rules.
+	PasswordPolicy auth.PasswordPolicy `json:"password_policy"`
 }
 
 // PluginPolicyResponse tells the console which plugin deployment types it

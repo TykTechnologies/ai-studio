@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"strings"
 	"sync"
 	"text/template"
@@ -628,21 +627,11 @@ func (a *AuthService) UpdatePassword(user *models.User, oldPassword, newPassword
 	return user.Update(a.Config.DB)
 }
 
+// ValidatePasswordComplexity checks password against the password policy
+// (DefaultPasswordPolicy). A failure is a *PasswordPolicyError naming the
+// rules it broke.
 func (a *AuthService) ValidatePasswordComplexity(password string) error {
-	if len(password) < 8 {
-		return errors.New("password must be at least 8 characters long")
-	}
-
-	hasUppercase := regexp.MustCompile(`[A-Z]`).MatchString(password)
-	hasLowercase := regexp.MustCompile(`[a-z]`).MatchString(password)
-	hasNumbers := regexp.MustCompile(`[0-9]`).MatchString(password)
-	hasSpecialChars := regexp.MustCompile(`[!@#$%^&*(),.?":{}|<>]`).MatchString(password)
-
-	if !hasUppercase || !hasLowercase || !hasNumbers || !hasSpecialChars {
-		return errors.New("password must contain at least one uppercase letter, one lowercase letter, one number, and one special character")
-	}
-
-	return nil
+	return ValidatePassword(password)
 }
 
 // entitlements returns the host's entitlements service. A ServiceInterface

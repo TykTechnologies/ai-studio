@@ -175,7 +175,7 @@ func TestGroupEndpoints(t *testing.T) {
 				}{
 					Email:                "groupuser@example.com",
 					Name:                 "Group User",
-					Password:             "password123",
+					Password:             "Passw0rd-123",
 					IsAdmin:              boolPtr(false),
 					ShowChat:             false,
 					ShowPortal:           false,
@@ -624,7 +624,7 @@ func TestUpdateGroupUsers(t *testing.T) {
 				}{
 					Email:                "user1@example.com",
 					Name:                 "User One",
-					Password:             "password123",
+					Password:             "Passw0rd-123",
 					IsAdmin:              boolPtr(false),
 					ShowChat:             false,
 					ShowPortal:           false,
@@ -666,7 +666,7 @@ func TestUpdateGroupUsers(t *testing.T) {
 				}{
 					Email:                "user2@example.com",
 					Name:                 "User Two",
-					Password:             "password123",
+					Password:             "Passw0rd-123",
 					IsAdmin:              boolPtr(false),
 					ShowChat:             false,
 					ShowPortal:           false,
@@ -708,7 +708,7 @@ func TestUpdateGroupUsers(t *testing.T) {
 				}{
 					Email:                "user3@example.com",
 					Name:                 "User Three",
-					Password:             "password123",
+					Password:             "Passw0rd-123",
 					IsAdmin:              boolPtr(false),
 					ShowChat:             false,
 					ShowPortal:           false,

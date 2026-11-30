@@ -53,6 +53,15 @@ func (a *API) validateUserInput(userInput UserInput, userId uint, accountType st
 	if strings.TrimSpace(attrs.Name) == "" {
 		return helpers.NewBadRequestError("Name is required (send data.attributes.name)")
 	}
+	// An admin-created user signs in with this password, so it meets the
+	// same policy as sign-up and reset. Checked here at the API boundary,
+	// not in services.CreateUser: host-identity users get a random password
+	// they never use, and service accounts have none.
+	if userId == 0 {
+		if err := auth.ValidatePassword(attrs.Password); err != nil {
+			return helpers.NewBadRequestError(err.Error())
+		}
+	}
 
 	isUnique, err := models.IsEmailUnique(a.service.DB, userInput.Data.Attributes.Email, userId)
 	if err != nil {
@@ -67,7 +76,7 @@ func (a *API) validateUserInput(userInput UserInput, userId uint, accountType st
 }
 
 // @Summary Create a new user
-// @Description Create a new user with the provided information. Optional data.attributes.role_ids (Enterprise) binds roles; it needs roles:write, checked before the user is created. Optional data.attributes.account_type "service" creates a service account: send only name (and is_admin, role_ids); its email (svc-...@service-account.invalid) and API key are generated, the key is returned once in this response, and it has no password, Portal, Chat, teams or notifications (422 service_account otherwise).
+// @Description Create a new user with the provided information. A person's password must meet the password policy served in /auth/config as password_policy (at least 8 characters with an uppercase letter, a lowercase letter, a digit and a special character, i.e. any character outside A-Z, a-z and 0-9); otherwise 400 with the policy message and no user is created. Optional data.attributes.role_ids (Enterprise) binds roles; it needs roles:write, checked before the user is created. Optional data.attributes.account_type "service" creates a service account: send only name (and is_admin, role_ids); its email (svc-...@service-account.invalid) and API key are generated, the key is returned once in this response, and it has no password, Portal, Chat, teams or notifications (422 service_account otherwise).
 // @Tags users
 // @Accept json
 // @Produce json

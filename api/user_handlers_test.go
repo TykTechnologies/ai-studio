@@ -94,7 +94,7 @@ func TestUserEndpoints(t *testing.T) {
 			}{
 				Email:                "test@example.com",
 				Name:                 "Test User",
-				Password:             "password123",
+				Password:             "Passw0rd-123",
 				IsAdmin:              boolPtr(true),
 				ShowChat:             true,
 				ShowPortal:           true,
@@ -154,7 +154,7 @@ func TestUserEndpoints(t *testing.T) {
 			}{
 				Email:    "nonexistent-group@example.com",
 				Name:     "Non-existent Group User",
-				Password: "password123",
+				Password: "Passw0rd-123",
 				IsAdmin:  boolPtr(false),
 				Groups:   []uint{nonExistentGroupID},
 			},
@@ -354,7 +354,7 @@ func TestAdminPermissions(t *testing.T) {
 			}{
 				Email:    "new-admin@example.com",
 				Name:     "New Admin User",
-				Password: "password123",
+				Password: "Passw0rd-123",
 				IsAdmin:  boolPtr(true), // Trying to create an admin user
 			},
 		},
@@ -403,7 +403,7 @@ func TestAdminPermissions(t *testing.T) {
 			}{
 				Email:    "second-admin@example.com",
 				Name:     "Second Admin User",
-				Password: "password123",
+				Password: "Passw0rd-123",
 				IsAdmin:  boolPtr(true),
 			},
 		},
@@ -505,7 +505,7 @@ func TestUserEmailUniqueness(t *testing.T) {
 			}{
 				Email:    "test@example.com",
 				Name:     "Test User",
-				Password: "password123",
+				Password: "Passw0rd-123",
 				IsAdmin:  boolPtr(true),
 				Groups:   []uint{},
 			},
@@ -559,7 +559,7 @@ func TestUserEmailUniqueness(t *testing.T) {
 			}{
 				Email:    "test2@example.com",
 				Name:     "Second Test User",
-				Password: "password123",
+				Password: "Passw0rd-123",
 				IsAdmin:  boolPtr(false),
 				Groups:   []uint{},
 			},
@@ -657,7 +657,7 @@ func TestSkipUserQuickStart(t *testing.T) {
 			}{
 				Email:    "quickstart@example.com",
 				Name:     "QuickStart User",
-				Password: "password123",
+				Password: "Passw0rd-123",
 				IsAdmin:  boolPtr(false),
 				Groups:   []uint{},
 			},
@@ -719,7 +719,7 @@ func TestListUsersSearchFunctionality(t *testing.T) {
 				}{
 					Email:    "alice@example.com",
 					Name:     "Alice Smith",
-					Password: "password123",
+					Password: "Passw0rd-123",
 					IsAdmin:  boolPtr(false),
 					Groups:   []uint{},
 				},
@@ -756,7 +756,7 @@ func TestListUsersSearchFunctionality(t *testing.T) {
 				}{
 					Email:    "bob@example.com",
 					Name:     "Bob Johnson",
-					Password: "password123",
+					Password: "Passw0rd-123",
 					IsAdmin:  boolPtr(false),
 					Groups:   []uint{},
 				},

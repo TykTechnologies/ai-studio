@@ -1457,6 +1457,12 @@ func (a *API) corsMiddleware() gin.HandlerFunc {
 	})
 }
 
+// @Summary Console bootstrap configuration
+// @Description Public (no session): what the console needs before sign-in, such as URLs, sign-up mode, branding, auth mode and password_policy, the password rules the server enforces on sign-up, reset and admin user create (min_length characters; at least one A-Z, a-z, 0-9 and special character, where special is any character outside A-Z, a-z and 0-9).
+// @Tags auth
+// @Produce json
+// @Success 200 {object} FrontendConfig
+// @Router /auth/config [get]
 func (a *API) handleGetConfig(c *gin.Context) {
 	scheme := "http"
 
@@ -1527,6 +1533,7 @@ func (a *API) handleGetConfig(c *gin.Context) {
 		DocsEnabled:          !config.Get("").DocsDisabled,
 		DocsURL:              config.Get("").DocsURL,
 		AllowSSOUserAPIKeys:  config.Get("").AllowSSOUserAPIKeys,
+		PasswordPolicy:       auth.DefaultPasswordPolicy(),
 	}
 	boot := a.frontendBootstrap()
 	cfg.BasePath = boot.BasePath
