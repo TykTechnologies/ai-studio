@@ -12,9 +12,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -210,5 +212,53 @@ func TestFilterByExternalID_Postgres(t *testing.T) {
 			assert.Contains(t, []int{http.StatusCreated, http.StatusOK}, code, "PUT %d", i)
 		}
 		assert.Equal(t, int64(1), pgtest.LiveRows(t, db, "filters", concurrent, true))
+	})
+}
+
+// An HTTP-classifier guardrail with a connection key, given once as a value
+// and once as a $SECRET/ reference, applied three times on SQLite and
+// Postgres: one filter, one created event, no updated event (the config is
+// compared as stored, the key included), and the key never in a response.
+func TestFilterByExternalID_HTTPProvider_Postgres(t *testing.T) {
+	t.Setenv("TYK_AI_SECRET_KEY", "test-key")
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		// A real admin request: a $SECRET/ reference needs secrets:read,
+		// which only an authenticated caller holds.
+		service := apitest.SetupTestService(db)
+		cfg := apitest.SetupTestAuthConfig(db, service)
+		cfg.TestMode = false
+		authService := apitest.SetupTestAuthService(db, service)
+		authService.Config.TestMode = false
+		api := NewAPI(service, true, authService, cfg, nil, emptyFile, nil)
+		admin := models.NewUser()
+		admin.Email, admin.Name, admin.Password, admin.IsAdmin, admin.EmailVerified = "http-guard-admin@tyk.io", "Admin", "hash", true, true
+		require.NoError(t, admin.Create(db))
+		events := recordTopics(t, api, services.TopicFilterCreated, services.TopicFilterUpdated)
+		require.NoError(t, api.service.CreateSecret(&secrets.Secret{VarName: "CLASSIFIER_KEY_" + string(e), Value: "classifier-secret-value"}))
+		const literal = "classifier-literal-key-value"
+
+		for _, key := range []string{literal, "$SECRET/CLASSIFIER_KEY_" + string(e)} {
+			extID := "guardrails/http-" + string(e) + "-" + map[bool]string{true: "literal", false: "ref"}[key == literal]
+			body := map[string]interface{}{"data": map[string]interface{}{"attributes": map[string]interface{}{
+				"name": "HTTP Guard " + extID, "description": "d", "kind": models.FilterKindGuardrail,
+				"config": httpGuardrailConfig("https://classifier.example/v1", key),
+			}}}
+			created := len(events(services.TopicFilterCreated))
+			var responses string
+			for i := 0; i < 3; i++ {
+				w := apitest.PerformAuthRequest(api.router, http.MethodPut, filterByExt+extID, body, admin.APIKey)
+				want := http.StatusOK
+				if i == 0 {
+					want = http.StatusCreated
+				}
+				require.Equal(t, want, w.Code, "%s apply %d: %s", extID, i+1, w.Body.String())
+				responses += w.Body.String()
+			}
+			assert.Equal(t, int64(1), pgtest.LiveRows(t, db, "filters", extID, true), extID)
+			assert.Len(t, events(services.TopicFilterCreated), created+1, extID)
+			assert.Empty(t, events(services.TopicFilterUpdated), extID)
+			assert.NotContains(t, responses, literal, "the key was echoed")
+			assert.NotContains(t, responses, "classifier-secret-value")
+		}
 	})
 }
