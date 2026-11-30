@@ -817,6 +817,7 @@ func (a *API) setupRoutes() error {
 	v1.InWorkspace().DELETE("/apps/:id", authz.Delete("apps"), a.onObject(&models.App{}, authz.Delete("apps"), appNotFound), a.deleteApp)
 	v1.InWorkspace().GET("/users/:id/apps", authz.Read("apps"), a.getAppsByUserID)
 	v1.InWorkspace().GET("/apps/by-name", authz.Read("apps"), a.getAppByName)
+	registerExternalIDRoutes(v1.InWorkspace(), a.appExternalIDRoutes())
 	v1.InWorkspace().POST("/apps/:id/activate-credential", authz.Write("apps"), a.onObject(&models.App{}, authz.Write("apps"), appNotFound), a.activateAppCredential)
 	v1.InWorkspace().POST("/apps/:id/deactivate-credential", authz.Write("apps"), a.onObject(&models.App{}, authz.Write("apps"), appNotFound), a.deactivateAppCredential)
 	v1.InWorkspace().POST("/apps/:id/reset-budget", authz.Write("apps"), a.onObject(&models.App{}, authz.Write("apps"), appNotFound), a.resetAppBudget)

@@ -610,6 +610,7 @@ type AppResponse struct {
 		// cleared the attested capability (a resource change by someone who
 		// is not a full administrator, on an App whose LLMs run guardrails).
 		GuardrailCapabilityReset bool `json:"guardrail_capability_reset,omitempty"`
+		ExternalRefAttributes
 	} `json:"attributes"`
 }
 
