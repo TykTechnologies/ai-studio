@@ -91,7 +91,6 @@ func (a *API) createLLM(c *gin.Context) {
 
 	filters := []*models.Filter{}
 	for _, f := range input.Data.Attributes.Filters {
-		a.service.GetFilterByID(uint(f))
 		filters = append(filters, &models.Filter{ID: uint(f)})
 	}
 
@@ -328,7 +327,6 @@ func (a *API) updateLLM(c *gin.Context) {
 
 	filters := []*models.Filter{}
 	for _, f := range input.Data.Attributes.Filters {
-		a.service.GetFilterByID(uint(f))
 		filters = append(filters, &models.Filter{ID: uint(f)})
 	}
 

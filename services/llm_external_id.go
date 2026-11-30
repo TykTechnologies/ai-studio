@@ -1,6 +1,8 @@
 package services
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -12,11 +14,11 @@ import (
 // when an apply would change nothing. Server-owned fields are not in it:
 // the slug (derived from the name), plugins (their own endpoints), the
 // resource signing keys, the Workspace (fixed at create) and timestamps.
-// The credentials are compared as stored, decrypted (or the $SECRET/ or
-// $ENV/ reference); the view is never logged.
+// The API key is compared by a digest of its stored form (decrypted, or the
+// $SECRET/ or $ENV/ reference), so the view never holds it.
 type llmSpec struct {
 	Name                     string                     `json:"name"`
-	APIKey                   string                     `json:"api_key"`
+	APIKeyDigest             string                     `json:"api_key_digest"`
 	APIEndpoint              string                     `json:"api_endpoint"`
 	PrivacyScore             int                        `json:"privacy_score"`
 	ShortDescription         string                     `json:"short_description"`
@@ -40,9 +42,16 @@ type llmSpec struct {
 	AllowInternalHost        bool                       `json:"allow_internal_host"`
 }
 
+// digestOf is a hex SHA-256 of v, for comparing a credential without
+// holding it.
+func digestOf(v string) string {
+	sum := sha256.Sum256([]byte(v))
+	return hex.EncodeToString(sum[:])
+}
+
 func llmSpecOf(l *models.LLM) llmSpec {
 	sp := llmSpec{
-		Name: l.Name, APIKey: l.APIKey, APIEndpoint: l.APIEndpoint, PrivacyScore: l.PrivacyScore,
+		Name: l.Name, APIKeyDigest: digestOf(l.APIKey), APIEndpoint: l.APIEndpoint, PrivacyScore: l.PrivacyScore,
 		ShortDescription: l.ShortDescription, LongDescription: l.LongDescription, LogoURL: l.LogoURL,
 		Vendor: l.Vendor, Active: l.Active, DefaultModel: l.DefaultModel, AllowedModels: l.AllowedModels,
 		MonthlyBudget: l.MonthlyBudget, Namespace: l.Namespace, DontLogBodies: l.DontLogBodies,
