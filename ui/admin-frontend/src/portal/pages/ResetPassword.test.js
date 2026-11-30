@@ -54,7 +54,7 @@ describe('ResetPassword', () => {
     await waitFor(() => expect(pubClient.get).toHaveBeenCalled());
     fill(NO_SPECIAL);
     await waitFor(() => {
-      expect(screen.getByText('Please ensure all password criteria are met.')).toBeInTheDocument();
+      expect(screen.getByText(/Password must contain a special character/)).toBeInTheDocument();
     });
     expect(pubClient.post).not.toHaveBeenCalled();
   });

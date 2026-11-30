@@ -205,7 +205,7 @@ describe('Register Component', () => {
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: NO_SPECIAL } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign up' }));
     await waitFor(() => {
-      expect(screen.getByText('Please ensure all password criteria are met.')).toBeInTheDocument();
+      expect(screen.getByText(/Password must contain a special character/)).toBeInTheDocument();
     });
     expect(pubClient.post).not.toHaveBeenCalled();
 
@@ -315,7 +315,7 @@ describe('Register Component', () => {
 
     // Check that an error message is displayed
     await waitFor(() => {
-      expect(screen.getByText('Please ensure all password criteria are met.')).toBeInTheDocument();
+      expect(screen.getByText('Password must contain an uppercase letter')).toBeInTheDocument();
     });
 
     // Check that the API was not called

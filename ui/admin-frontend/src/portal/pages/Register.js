@@ -11,7 +11,7 @@ import apiClient from "../../admin/utils/pubClient";
 import { getConfig } from "../../config";
 import AuthLayout from "./AuthLayout";
 import PasswordCriteria from "../../components/common/PasswordCriteria";
-import { meetsPasswordPolicy } from "../../common/passwordPolicy";
+import { firstFailureMessage } from "../../common/passwordPolicy";
 import { PrimaryButton } from "../../admin/styles/sharedStyles";
 import {
   StyledTextField,
@@ -59,8 +59,9 @@ const Register = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
-    if (!meetsPasswordPolicy(password)) {
-      setError("Please ensure all password criteria are met.");
+    const passwordError = firstFailureMessage(password);
+    if (passwordError) {
+      setError(passwordError);
       return;
     }
 

@@ -10,7 +10,7 @@ import {
 } from "@mui/material";
 import apiClient from "../../admin/utils/pubClient";
 import PasswordCriteria from "../../components/common/PasswordCriteria";
-import { meetsPasswordPolicy } from "../../common/passwordPolicy";
+import { firstFailureMessage } from "../../common/passwordPolicy";
 
 const ResetPassword = () => {
   const [password, setPassword] = useState("");
@@ -52,8 +52,9 @@ const ResetPassword = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
-    if (!meetsPasswordPolicy(password)) {
-      setError("Please ensure all password criteria are met.");
+    const passwordError = firstFailureMessage(password);
+    if (passwordError) {
+      setError(passwordError);
       return;
     }
     if (password !== confirmPassword) {
