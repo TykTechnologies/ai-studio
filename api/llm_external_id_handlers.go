@@ -191,6 +191,24 @@ func (a *API) requireLiveIDs(c *gin.Context, kind services.ExternalKind, ids []u
 	return true
 }
 
+// llmFilterIDs is an LLM write's filter chain: filter_external_ids resolved
+// in order when the body sends them, else the filter ids, which are checked
+// when sent (filtersSent). Either way nothing is written for an unknown one
+// (422 naming it), and sending both is a 400. POST, PATCH and PUT by
+// external_id share it. It writes the response and returns false to stop.
+func (a *API) llmFilterIDs(c *gin.Context, ids []uint, filtersSent bool) ([]uint, bool) {
+	refIDs, present, ok := a.resolveFilterExternalIDs(c, filtersSent)
+	switch {
+	case !ok:
+		return nil, false
+	case present:
+		return refIDs, true
+	case filtersSent && !a.requireLiveIDs(c, services.ExternalKindFilter, ids):
+		return nil, false
+	}
+	return ids, true
+}
+
 func filtersOf(ids []uint) []*models.Filter {
 	filters := make([]*models.Filter, 0, len(ids))
 	for _, id := range ids {
@@ -216,12 +234,8 @@ func (a *API) decodeLLMApply(c *gin.Context) (*models.LLM, bool) {
 		simpleError(c, http.StatusBadRequest, "Bad Request", errRedactedCredential(field).Error())
 		return nil, false
 	}
-	filterIDs := attrs.Filters
-	if ids, present, ok := a.resolveFilterExternalIDs(c, attrs.Filters != nil); !ok {
-		return nil, false
-	} else if present {
-		filterIDs = ids
-	} else if !a.requireLiveIDs(c, services.ExternalKindFilter, filterIDs) {
+	filterIDs, ok := a.llmFilterIDs(c, attrs.Filters, attrs.Filters != nil)
+	if !ok {
 		return nil, false
 	}
 	desired := &models.LLM{

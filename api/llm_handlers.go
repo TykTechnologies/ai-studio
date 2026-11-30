@@ -57,13 +57,11 @@ func (a *API) createLLM(c *gin.Context) {
 	}
 	// Filters by external_id, as an alternative to their ids; filter ids
 	// are checked before anything is written (422 naming unknown ones).
-	if ids, present, ok := a.resolveFilterExternalIDs(c, input.Data.Attributes.Filters != nil); !ok {
-		return
-	} else if present {
-		input.Data.Attributes.Filters = ids
-	} else if !a.requireLiveIDs(c, services.ExternalKindFilter, input.Data.Attributes.Filters) {
+	filterIDs, ok := a.llmFilterIDs(c, input.Data.Attributes.Filters, input.Data.Attributes.Filters != nil)
+	if !ok {
 		return
 	}
+	input.Data.Attributes.Filters = filterIDs
 
 	// The write checks, shared with PATCH and PUT by external_id; the
 	// Workspace the provider lands in (decision D5).
@@ -278,13 +276,11 @@ func (a *API) updateLLM(c *gin.Context) {
 		return
 	}
 	_, filtersSent := present["filters"]
-	if ids, has, ok := a.resolveFilterExternalIDs(c, filtersSent); !ok {
-		return
-	} else if has {
-		input.Data.Attributes.Filters = ids
-	} else if filtersSent && !a.requireLiveIDs(c, services.ExternalKindFilter, input.Data.Attributes.Filters) {
+	filterIDs, ok := a.llmFilterIDs(c, input.Data.Attributes.Filters, filtersSent)
+	if !ok {
 		return
 	}
+	input.Data.Attributes.Filters = filterIDs
 	// Write in the provider's Workspace; a changed workspace_id is a move.
 	requested, ok := requestedWorkspaceID(c, rawBody)
 	if !ok {

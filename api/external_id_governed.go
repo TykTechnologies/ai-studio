@@ -51,10 +51,12 @@ func (a *API) applyGovernedMetadata(c *gin.Context, objectType, objectID string,
 func sameJSON(a, b interface{}) bool {
 	ja, err := json.Marshal(a)
 	if err != nil {
+		logger.Warnf("governed metadata comparison: stored values do not encode: %v", err)
 		return false
 	}
 	jb, err := json.Marshal(b)
 	if err != nil {
+		logger.Warnf("governed metadata comparison: requested values do not encode: %v", err)
 		return false
 	}
 	return string(ja) == string(jb)
