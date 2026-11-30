@@ -109,6 +109,12 @@ func (a *API) createModelPrice(c *gin.Context) {
 		input.Data.Attributes.Currency,
 	)
 	var exists *services.ModelPriceExistsError
+	if errors.As(err, &exists) && ref.ExternalID != "" {
+		// A POST with an external_id names the existing price (meta), as
+		// a PUT by external_id does.
+		a.writeExternalIDError(c, services.ExternalKindModelPrice, ref.ExternalID, err)
+		return
+	}
 	if errors.As(err, &exists) {
 		c.JSON(http.StatusConflict, ErrorResponse{
 			Errors: []struct {

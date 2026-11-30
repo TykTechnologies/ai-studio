@@ -18,7 +18,9 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // The by-external-id routes of the reference adopter, model prices
@@ -314,4 +316,64 @@ func TestResourceVersionIsToTheMicrosecond(t *testing.T) {
 	assert.Equal(t, "2026-11-30T05:00:09.631891Z", resourceVersion(written))
 	assert.Equal(t, resourceVersion(written), resourceVersion(readBack))
 	assert.Equal(t, "", resourceVersion(&models.ModelPrice{}))
+}
+
+// newExternalIDTestAPI builds an API on db (a pgtest database).
+func newExternalIDTestAPI(t *testing.T, db *gorm.DB) *API {
+	t.Helper()
+	service := apitest.SetupTestService(db)
+	return NewAPI(service, true, apitest.SetupTestAuthService(db, service), apitest.SetupTestAuthConfig(db, service), nil, emptyFile, nil)
+}
+
+// The model price by-external-id routes through the real handlers on
+// SQLite and Postgres (CI: the external-ids-api suite): the version is the
+// same on create, read and no-op (Postgres stores microseconds,
+// midsommar-clean-p8a.61); delete then the same PUT creates a new row
+// (D2); concurrent PUTs give one row and no 5xx; a POST with the
+// external_id that loses to the PUT gets a 409 naming the existing price
+// (midsommar-clean-p8a.65).
+func TestModelPriceByExternalID_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		api := newExternalIDTestAPI(t, db)
+		extID := "prices/pg-" + string(e)
+		body := priceBody("gpt-pg-"+string(e), 0.002, nil)
+
+		w := performRequest(api.router, http.MethodPut, priceByExt+extID, body)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		created := decodePrice(t, w)
+		version := created.Attributes.ResourceVersion
+		w = performRequest(api.router, http.MethodGet, priceByExt+extID, nil)
+		require.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, version, decodePrice(t, w).Attributes.ResourceVersion, "create and read agree")
+		assert.Equal(t, `"`+version+`"`, w.Header().Get("ETag"))
+		w = performRequest(api.router, http.MethodPut, priceByExt+extID, body)
+		require.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, version, decodePrice(t, w).Attributes.ResourceVersion, "a no-op keeps the version")
+
+		// A POST with the external_id: same model (the natural key) or
+		// another one, a 409 naming the existing price.
+		for _, model := range []string{"gpt-pg-" + string(e), "gpt-pg-other-" + string(e)} {
+			w = performRequest(api.router, http.MethodPost, "/api/v1/model-prices", priceBody(model, 0.003, map[string]interface{}{"external_id": extID}))
+			require.Equal(t, http.StatusConflict, w.Code, "%s: %s", model, w.Body.String())
+			meta := decodeExternalIDError(t, w).Errors[0].Meta
+			assert.Equal(t, float64(extTestID(t, created.ID)), meta["existing_id"], model)
+			assert.Equal(t, extID, meta["external_id"], model)
+		}
+
+		w = performRequest(api.router, http.MethodDelete, priceByExt+extID, nil)
+		require.Equal(t, http.StatusNoContent, w.Code)
+		w = performRequest(api.router, http.MethodPut, priceByExt+extID, body)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+
+		concurrent := "prices/pg-concurrent-" + string(e)
+		codes := make([]int, 8)
+		pgtest.Concurrently(8, func(i int) error {
+			codes[i] = performRequest(api.router, http.MethodPut, priceByExt+concurrent, priceBody("gpt-pg-conc-"+string(e), 0.001, nil)).Code
+			return nil
+		})
+		for i, code := range codes {
+			assert.Contains(t, []int{http.StatusCreated, http.StatusOK}, code, "PUT %d", i)
+		}
+		assert.Equal(t, int64(1), pgtest.LiveRows(t, db, "model_prices", concurrent, true))
+	})
 }

@@ -203,8 +203,11 @@ func (a *API) writeExternalIDError(c *gin.Context, kind services.ExternalKind, e
 		writeExternalIDErrorBody(c, http.StatusUnprocessableEntity, "Unknown References", err.Error(),
 			map[string]interface{}{"kind": unknown.Kind, "missing": unknown.Missing})
 	case errors.As(err, &priceExists):
-		writeExternalIDErrorBody(c, http.StatusConflict, "Conflict", priceExists.Error(),
-			map[string]interface{}{"existing_id": priceExists.ID})
+		meta := map[string]interface{}{"existing_id": priceExists.ID}
+		if extID != "" {
+			meta["external_id"] = extID
+		}
+		writeExternalIDErrorBody(c, http.StatusConflict, "Conflict", priceExists.Error(), meta)
 	case errors.As(err, &slugConflict):
 		writeExternalIDErrorBody(c, http.StatusConflict, "Conflict", slugConflict.Error(),
 			map[string]interface{}{"existing_id": slugConflict.ExistingID})
