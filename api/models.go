@@ -299,6 +299,8 @@ type CatalogueResponse struct {
 		Name        string   `json:"name"`
 		LLMNames    []string `json:"llm_names"`
 		WorkspaceID uint     `json:"workspace_id,omitempty"`
+
+		ExternalRefAttributes
 	} `json:"attributes"`
 }
 
@@ -463,6 +465,8 @@ type DataCatalogueResponse struct {
 		Datasources      []DatasourceResponse `json:"datasources"`
 		Tags             []TagResponse        `json:"tags"`
 		WorkspaceID      uint                 `json:"workspace_id,omitempty"`
+
+		ExternalRefAttributes
 	} `json:"attributes"`
 }
 
@@ -1038,6 +1042,8 @@ type ToolCatalogueResponse struct {
 		Tools            []ToolResponse `json:"tools"`
 		Tags             []TagResponse  `json:"tags"`
 		WorkspaceID      uint           `json:"workspace_id,omitempty"`
+
+		ExternalRefAttributes
 	} `json:"attributes"`
 }
 
