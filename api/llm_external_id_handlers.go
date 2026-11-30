@@ -326,26 +326,3 @@ func (a *API) llmExternalRefError(c *gin.Context, extID string, err error) bool 
 	return false
 }
 
-// refuseWorkspaceMove answers 400 when a PUT by external_id names a
-// workspace_id other than the object's (stored): a PUT never moves an
-// object, PATCH (patchPath) does. It reports whether the request may go on.
-func (a *API) refuseWorkspaceMove(c *gin.Context, stored uint, noun, patchPath string) bool {
-	requested, ok := boundWorkspaceID(c)
-	if !ok {
-		return false
-	}
-	if requested == nil {
-		return true
-	}
-	current, ok := a.effectiveWorkspaceID(c, stored)
-	if !ok {
-		return false
-	}
-	if *requested != current {
-		simpleError(c, http.StatusBadRequest, "Bad Request",
-			"a PUT by external_id does not move a "+noun+" to another Workspace; use PATCH "+patchPath)
-		c.Abort()
-		return false
-	}
-	return true
-}
