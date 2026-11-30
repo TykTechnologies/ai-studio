@@ -17,8 +17,10 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/entitlements"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // PUT, GET and DELETE /llms/by-external-id/..., and external_id on POST,
@@ -306,4 +308,73 @@ func TestWriteExternalIDError_MappedAndQuota(t *testing.T) {
 	w = run(fmt.Errorf("create: %w", entitlements.NewExceededError("licensed limit of 1 LLM")))
 	assert.Equal(t, http.StatusConflict, w.Code)
 	assert.Contains(t, w.Body.String(), entitlements.CodeQuotaExceeded)
+}
+
+// The LLM routes through the real handlers on SQLite and Postgres (CI's
+// external-ids-api suite): apply, no-op, filter_external_ids, the slug
+// conflict, adoption, POST duplicate, D2 delete then re-apply, and
+// concurrent PUTs of one new external_id.
+func TestLLMByExternalID_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		api := newExternalIDTestAPI(t, db)
+		extID := "llms/pg-" + string(e)
+		name := "PG LLM " + string(e)
+		f := &models.Filter{Name: "pg filter " + string(e), Description: "d", Script: []byte("x")}
+		f.ExternalID = "filters/pg-" + string(e)
+		require.NoError(t, db.Create(f).Error)
+		body := llmApplyBody(name, map[string]interface{}{"filter_external_ids": []string{f.ExternalID}})
+
+		w := performRequest(api.router, http.MethodPut, llmByExt+extID, body)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		created := decodeLLM(t, w)
+		require.Len(t, created.Attributes.Filters, 1)
+		w = performRequest(api.router, http.MethodPut, llmByExt+extID, body)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Equal(t, created.Attributes.ResourceVersion, decodeLLM(t, w).Attributes.ResourceVersion, "a no-op keeps the version")
+
+		// Unknown reference: 422, nothing changed.
+		w = performRequest(api.router, http.MethodPut, llmByExt+extID, llmApplyBody(name, map[string]interface{}{
+			"filter_external_ids": []string{"filters/missing"}, "default_model": "changed",
+		}))
+		require.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
+		w = performRequest(api.router, http.MethodGet, llmByExt+extID, nil)
+		assert.Equal(t, "gpt-4o", decodeLLM(t, w).Attributes.DefaultModel)
+
+		// Same slug, another external_id: 409 naming it. POST with the
+		// external_id: 409.
+		w = performRequest(api.router, http.MethodPut, llmByExt+extID+"-other", llmApplyBody(name, nil))
+		require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+		assert.Equal(t, float64(extTestID(t, created.ID)), decodeExternalIDError(t, w).Errors[0].Meta["existing_id"])
+		w = performRequest(api.router, http.MethodPost, "/api/v1/llms", llmApplyBody(name+" posted", map[string]interface{}{"external_id": extID}))
+		require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+
+		// Adoption of an unmanaged LLM by PATCH, once.
+		w = performRequest(api.router, http.MethodPost, "/api/v1/llms", llmApplyBody(name+" legacy", nil))
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		legacy := decodeLLM(t, w)
+		w = performRequest(api.router, http.MethodPatch, "/api/v1/llms/"+legacy.ID, map[string]interface{}{
+			"data": map[string]interface{}{"attributes": map[string]interface{}{"external_id": extID + "-legacy"}}})
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		w = performRequest(api.router, http.MethodPatch, "/api/v1/llms/"+legacy.ID, map[string]interface{}{
+			"data": map[string]interface{}{"attributes": map[string]interface{}{"external_id": extID + "-changed"}}})
+		assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+
+		// D2: delete, then the same body again.
+		w = performRequest(api.router, http.MethodDelete, llmByExt+extID, nil)
+		require.Equal(t, http.StatusNoContent, w.Code)
+		w = performRequest(api.router, http.MethodPut, llmByExt+extID, body)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		assert.NotEqual(t, created.ID, decodeLLM(t, w).ID)
+
+		concurrent := "llms/pg-concurrent-" + string(e)
+		codes := make([]int, 8)
+		pgtest.Concurrently(8, func(i int) error {
+			codes[i] = performRequest(api.router, http.MethodPut, llmByExt+concurrent, llmApplyBody("PG Concurrent "+string(e), nil)).Code
+			return nil
+		})
+		for i, code := range codes {
+			assert.Contains(t, []int{http.StatusCreated, http.StatusOK}, code, "PUT %d", i)
+		}
+		assert.Equal(t, int64(1), pgtest.LiveRows(t, db, "llms", concurrent, true))
+	})
 }
