@@ -22,6 +22,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	applog "github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
@@ -65,7 +66,7 @@ func skipOrFail(t testing.TB, format string, args ...any) {
 func OpenPostgres(t testing.TB, maxConns int) *gorm.DB {
 	t.Helper()
 	base := DSN(t)
-	admin, err := gorm.Open(postgres.Open(base), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	admin, err := gorm.Open(postgres.Open(base), quietConfig())
 	if err != nil {
 		skipOrFail(t, "Failed to connect to PostgreSQL: %v", err)
 	}
@@ -77,7 +78,7 @@ func OpenPostgres(t testing.TB, maxConns int) *gorm.DB {
 	q := u.Query()
 	q.Set("search_path", schema)
 	u.RawQuery = q.Encode()
-	db, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(postgres.Open(u.String()), quietConfig())
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
@@ -102,7 +103,7 @@ func OpenSQLite(t testing.TB) *gorm.DB {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "studio.db")
 	db, err := gorm.Open(sqlite.Open(path+"?_busy_timeout=10000&_journal_mode=WAL&_txlock=immediate"),
-		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+		quietConfig())
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		if s, err := db.DB(); err == nil {
@@ -180,4 +181,12 @@ func ClusterEvents(t testing.TB, db *gorm.DB, topicLike string) int64 {
 	var n int64
 	require.NoError(t, db.Table("cluster_events").Where("topic LIKE ?", topicLike).Count(&n).Error)
 	return n
+}
+
+// quietConfig is Studio's gorm configuration (logger.GetGormConfig, which
+// every connection uses) with SQL logging silenced for tests.
+func quietConfig() *gorm.Config {
+	cfg := applog.GetGormConfig()
+	cfg.Logger = cfg.Logger.LogMode(logger.Silent)
+	return cfg
 }
