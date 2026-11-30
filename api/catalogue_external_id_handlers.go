@@ -238,13 +238,27 @@ func (t catalogueExternalID[T, P]) routes(a *API) externalIDRoutes[T] {
 		apply: func(c *gin.Context, extID string, desired *T, managedBy string) (services.ApplyResult[T], error) {
 			req := c.MustGet(catalogueApplyRequestKey).(*catalogueApplyRequest)
 			ref := models.ExternalRef{ExternalID: extID, ManagedBy: managedBy}
+			// The stored members are read in Load, where a failed read
+			// fails the apply; Owned (which cannot return an error) reads
+			// them from here. Apply compares only what Load returned.
+			storedMembers := map[uint][]uint{}
 			adapter := services.ApplyAdapter[T]{
 				Kind: t.kind,
-				Load: func(db *gorm.DB, id uint) (*T, error) { return t.load(id) },
+				Load: func(db *gorm.DB, id uint) (*T, error) {
+					obj, err := t.load(id)
+					if err != nil {
+						return nil, err
+					}
+					members, err := t.members(id)
+					if err != nil {
+						return nil, err
+					}
+					storedMembers[id] = members
+					return obj, nil
+				},
 				Owned: func(obj *T) any {
 					if id := t.idOf(obj); id != 0 {
-						members, _ := t.members(id)
-						return catalogueSpec{Attrs: t.attrsOf(obj), Members: sortedCopy(members)}
+						return catalogueSpec{Attrs: t.attrsOf(obj), Members: sortedCopy(storedMembers[id])}
 					}
 					return catalogueSpec{Attrs: req.attrs, Members: sortedCopy(req.members)}
 				},
