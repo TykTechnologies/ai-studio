@@ -221,6 +221,8 @@ func (a *API) updateModelPrice(c *gin.Context) {
 		})
 		return
 	}
+	// PATCH: every attribute the body leaves out (cache_write_1h_pt
+	// included) takes its stored value here, so none is reset to zero.
 	if !a.mergeModelPricePatch(c, uint(id), &input) {
 		return
 	}
@@ -565,6 +567,8 @@ func (a *API) updateModelPriceAndRecalculate(c *gin.Context) {
 		})
 		return
 	}
+	// PATCH: every attribute the body leaves out (cache_write_1h_pt
+	// included) takes its stored value here, so none is reset to zero.
 	if !a.mergeModelPricePatch(c, uint(id), &input) {
 		return
 	}
