@@ -505,6 +505,7 @@ func (p *GRPCProvider) convertPBLLMToDatabase(pbLLM *pb.LLMConfig) *database.LLM
 		ResourceSigningPrevExpiresAt:       timeOrNil(pbLLM.ResourceSigningPrevExpiresAt),
 		VendorWorkspaceID:                  pbLLM.VendorWorkspaceId,
 		PriceMultipliers:                   jsonOrNil(pbLLM.PriceMultipliers),
+		SelectableModels:                   jsonOrNil(pbLLM.SelectableModels),
 		TracingContentModeMax:              pbLLM.TracingContentModeMax,
 		TracingPropagationOptOut:           pbLLM.TracingPropagationOptOut,
 		// Note: JSON fields (Metadata, AllowedModels, AuthConfig) would need proper JSON unmarshaling

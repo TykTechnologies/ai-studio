@@ -329,6 +329,7 @@ TABLE llms
   column `resource_signing_prev_expires_at` datetime
   column `vendor_workspace_id` text
   column `price_multipliers` JSON
+  column `selectable_models` JSON
   column `tracing_content_mode_max` text
   column `tracing_propagation_opt_out` numeric NOT NULL DEFAULT false
   column `allow_internal_host` numeric NOT NULL DEFAULT false

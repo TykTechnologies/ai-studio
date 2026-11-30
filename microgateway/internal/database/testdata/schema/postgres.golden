@@ -358,6 +358,7 @@ TABLE llms
   column resource_signing_prev_expires_at timestamp with time zone(timestamptz) nullable=YES
   column vendor_workspace_id text(text) nullable=YES
   column price_multipliers jsonb(jsonb) nullable=YES
+  column selectable_models jsonb(jsonb) nullable=YES
   column tracing_content_mode_max text(text) nullable=YES
   column tracing_propagation_opt_out boolean(bool) nullable=NO default=false
   column allow_internal_host boolean(bool) nullable=NO default=false

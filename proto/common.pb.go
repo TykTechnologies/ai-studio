@@ -252,8 +252,12 @@ type LLMConfig struct {
 	// only this LLM's own host(s) from internal-address blocking. Edges
 	// released before it ignore the field and keep blocking.
 	AllowInternalHost bool `protobuf:"varint,35,opt,name=allow_internal_host,json=allowInternalHost,proto3" json:"allow_internal_host,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// The Bedrock model ids a client may pick on the Anthropic Messages bridge
+	// (JSON array; TAS-35); empty when none, so the bridge uses default_model.
+	// Edges released before it ignore the field and use default_model.
+	SelectableModels string `protobuf:"bytes,36,opt,name=selectable_models,json=selectableModels,proto3" json:"selectable_models,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *LLMConfig) Reset() {
@@ -529,6 +533,13 @@ func (x *LLMConfig) GetAllowInternalHost() bool {
 		return x.AllowInternalHost
 	}
 	return false
+}
+
+func (x *LLMConfig) GetSelectableModels() string {
+	if x != nil {
+		return x.SelectableModels
+	}
+	return ""
 }
 
 // AppConfig represents an application configuration with embedded relationships
@@ -3565,7 +3576,7 @@ var File_proto_common_proto protoreflect.FileDescriptor
 
 const file_proto_common_proto_rawDesc = "" +
 	"\n" +
-	"\x12proto/common.proto\x12\fmicrogateway\x1a\x1fgoogle/protobuf/timestamp.proto\"\xcc\f\n" +
+	"\x12proto/common.proto\x12\fmicrogateway\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf9\f\n" +
 	"\tLLMConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -3609,7 +3620,8 @@ const file_proto_common_proto_rawDesc = "" +
 	"\x18tracing_content_mode_max\x18  \x01(\tR\x15tracingContentModeMax\x12=\n" +
 	"\x1btracing_propagation_opt_out\x18! \x01(\bR\x18tracingPropagationOptOut\x12s\n" +
 	"\x1ametadata_secrets_encrypted\x18\" \x03(\v25.microgateway.LLMConfig.MetadataSecretsEncryptedEntryR\x18metadataSecretsEncrypted\x12.\n" +
-	"\x13allow_internal_host\x18# \x01(\bR\x11allowInternalHost\x1aK\n" +
+	"\x13allow_internal_host\x18# \x01(\bR\x11allowInternalHost\x12+\n" +
+	"\x11selectable_models\x18$ \x01(\tR\x10selectableModels\x1aK\n" +
 	"\x1dMetadataSecretsEncryptedEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xe8\a\n" +

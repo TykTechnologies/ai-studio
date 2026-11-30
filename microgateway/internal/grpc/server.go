@@ -1025,6 +1025,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			ResourceSigningSecretPrevEncrypted: llm.ResourceSigningSecretPrevEncrypted,
 			VendorWorkspaceId:                  llm.VendorWorkspaceID,
 			PriceMultipliers:                   string(llm.PriceMultipliers),
+			SelectableModels:                   string(llm.SelectableModels),
 			TracingContentModeMax:              llm.TracingContentModeMax,
 			TracingPropagationOptOut:           llm.TracingPropagationOptOut,
 			AllowInternalHost:                  llm.AllowInternalHost,
