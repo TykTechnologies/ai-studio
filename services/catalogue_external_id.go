@@ -2,6 +2,7 @@ package services
 
 import (
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // External ID variants of the catalogue create and update paths (POST,
@@ -106,29 +107,49 @@ func setRef(stored *models.ExternalRef, ref models.ExternalRef) {
 	}
 }
 
-// SetMembers replaces a set of member ids through the add and remove paths
-// the member routes use: current is the stored set, want the desired one.
-func SetMembers(current, want []uint, add, remove func(id uint) error) error {
+// CatalogueMembers names a catalogue type's member join table and its two
+// columns.
+type CatalogueMembers struct {
+	JoinTable, OwnerColumn, MemberColumn string
+}
+
+// SetCatalogueMembers replaces the member set of catalogue id, current
+// being the stored set and want the desired one, in one transaction: one
+// DELETE for the members it drops and one INSERT for the ones it adds.
+// Nothing is written when the sets are equal. The member ids are known to
+// exist (resolved before the apply). The apply's update of the catalogue
+// itself moves its updated_at (resource_version).
+func (s *Service) SetCatalogueMembers(m CatalogueMembers, id uint, current, want []uint) error {
 	have := make(map[uint]bool, len(current))
-	for _, id := range current {
-		have[id] = true
+	for _, x := range current {
+		have[x] = true
 	}
 	keep := make(map[uint]bool, len(want))
-	for _, id := range want {
-		keep[id] = true
-		if !have[id] {
-			if err := add(id); err != nil {
-				return err
-			}
-			have[id] = true
+	var add []map[string]interface{}
+	for _, x := range want {
+		if !keep[x] && !have[x] {
+			add = append(add, map[string]interface{}{m.OwnerColumn: id, m.MemberColumn: x})
+		}
+		keep[x] = true
+	}
+	var drop []uint
+	for _, x := range current {
+		if !keep[x] {
+			drop = append(drop, x)
 		}
 	}
-	for _, id := range current {
-		if !keep[id] {
-			if err := remove(id); err != nil {
+	if len(add) == 0 && len(drop) == 0 {
+		return nil
+	}
+	return s.DB.Transaction(func(tx *gorm.DB) error {
+		if len(drop) > 0 {
+			if err := tx.Exec("DELETE FROM "+m.JoinTable+" WHERE "+m.OwnerColumn+" = ? AND "+m.MemberColumn+" IN ?", id, drop).Error; err != nil {
 				return err
 			}
 		}
-	}
-	return nil
+		if len(add) > 0 {
+			return tx.Table(m.JoinTable).Create(&add).Error
+		}
+		return nil
+	})
 }

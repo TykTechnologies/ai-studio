@@ -112,6 +112,19 @@ func TestCatalogueByExternalID_Postgres(t *testing.T) {
 				}
 				assert.Equal(t, int64(1), live())
 
+				// A member-only change is written (one batch) and moves the
+				// resource_version.
+				llm2, tool2, ds2 := f.refs(t)
+				attrs2 := map[string]any{}
+				for k, v := range attrs {
+					attrs2[k] = v
+				}
+				attrs2[tc.memberKey] = []string{member, tc.member(llm2, tool2, ds2)}
+				w = f.do(http.MethodPut, path, catalogueBody("Managed "+tc.resource, attrs2))
+				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+				assert.Len(t, tc.members(f, id), 2)
+				assert.NotEqual(t, version, decodeCatalogueDoc(t, w.Body.Bytes()).Data.Attributes["resource_version"])
+
 				// Full replace: omitted members and description are reset.
 				w = f.do(http.MethodPut, path, catalogueBody("Managed "+tc.resource, nil))
 				require.Equal(t, http.StatusOK, w.Code, w.Body.String())

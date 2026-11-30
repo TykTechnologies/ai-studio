@@ -125,8 +125,8 @@ type catalogueExternalID[T any, P externalRefModel[T]] struct {
 	update    func(c *gin.Context, stored *T, attrs services.CatalogueAttrs, ref models.ExternalRef) (*T, bool)
 	load      func(id uint) (*T, error)
 	members   func(id uint) ([]uint, error)
-	addMember func(memberID, id uint) error
-	delMember func(memberID, id uint) error
+	// join names the member join table (written in one batch on apply).
+	join      services.CatalogueMembers
 	isDefault func(*T) bool
 	remove    func(id uint) error
 	serialize func(*T) interface{}
@@ -235,12 +235,17 @@ func (t catalogueExternalID[T, P]) routes(a *API) externalIDRoutes[T] {
 			for _, id := range req.members {
 				want[id] = true
 			}
+			drops := false
 			for _, id := range current {
 				if !want[id] {
-					return a.requireVisibleObject(c, t.resource, t.model(), t.idOf(stored), authz.Delete(t.resource), t.notFound)
+					drops = true
+					break
 				}
 			}
-			return true
+			if !drops {
+				return true
+			}
+			return a.requireVisibleObject(c, t.resource, t.model(), t.idOf(stored), authz.Delete(t.resource), t.notFound)
 		},
 		apply: func(c *gin.Context, extID string, desired *T, managedBy string) (services.ApplyResult[T], error) {
 			req := c.MustGet(catalogueApplyRequestKey).(*catalogueApplyRequest)
@@ -274,14 +279,15 @@ func (t catalogueExternalID[T, P]) routes(a *API) externalIDRoutes[T] {
 					if !ok {
 						return nil, errCatalogueResponseWritten
 					}
-					return t.reloadAfter(obj, t.setMembers(t.idOf(obj), req.members))
+					return t.reloadAfter(obj, a.service.SetCatalogueMembers(t.join, t.idOf(obj), nil, req.members))
 				},
 				Update: func(db *gorm.DB, stored, _ *T) (*T, error) {
 					obj, ok := t.update(c, stored, req.attrs, ref)
 					if !ok {
 						return nil, errCatalogueResponseWritten
 					}
-					return t.reloadAfter(obj, t.setMembers(t.idOf(obj), req.members))
+					// The stored members are the ones Load read.
+					return t.reloadAfter(obj, a.service.SetCatalogueMembers(t.join, t.idOf(obj), storedMembers[t.idOf(obj)], req.members))
 				},
 			}
 			return services.Apply(c.Request.Context(), a.service.DB, adapter, extID, P(desired),
@@ -299,16 +305,6 @@ func (t catalogueExternalID[T, P]) routes(a *API) externalIDRoutes[T] {
 		idOf:      t.idOf,
 		updatedAt: t.updatedAtOf,
 	}
-}
-
-func (t catalogueExternalID[T, P]) setMembers(id uint, want []uint) error {
-	current, err := t.members(id)
-	if err != nil {
-		return err
-	}
-	return services.SetMembers(current, want,
-		func(m uint) error { return t.addMember(m, id) },
-		func(m uint) error { return t.delMember(m, id) })
 }
 
 // reloadAfter returns the stored catalogue once its members are set (a
@@ -359,8 +355,7 @@ func (a *API) catalogueExternalIDRoutes() externalIDRoutes[models.Catalogue] {
 		},
 		load:      a.service.GetCatalogueByID,
 		members:   a.joinedIDs("catalogue_llms", "catalogue_id", "llm_id"),
-		addMember: a.service.AddLLMToCatalogue,
-		delMember: a.service.RemoveLLMFromCatalogue,
+		join:      services.CatalogueMembers{JoinTable: "catalogue_llms", OwnerColumn: "catalogue_id", MemberColumn: "llm_id"},
 		isDefault: func(o *models.Catalogue) bool { return o.IsDefault() },
 		remove:    a.service.DeleteCatalogue,
 		serialize: func(o *models.Catalogue) interface{} { return serializeCatalogue(o) },
@@ -393,8 +388,7 @@ func (a *API) dataCatalogueExternalIDRoutes() externalIDRoutes[models.DataCatalo
 		},
 		load:      a.service.GetDataCatalogueByID,
 		members:   a.joinedIDs("data_catalogue_data_sources", "data_catalogue_id", "datasource_id"),
-		addMember: func(m, id uint) error { return a.service.AddDatasourceToDataCatalogue(id, m) },
-		delMember: func(m, id uint) error { return a.service.RemoveDatasourceFromDataCatalogue(id, m) },
+		join:      services.CatalogueMembers{JoinTable: "data_catalogue_data_sources", OwnerColumn: "data_catalogue_id", MemberColumn: "datasource_id"},
 		isDefault: func(o *models.DataCatalogue) bool { return o.IsDefault() },
 		remove:    a.service.DeleteDataCatalogue,
 		serialize: func(o *models.DataCatalogue) interface{} { return serializeDataCatalogue(o) },
@@ -427,8 +421,7 @@ func (a *API) toolCatalogueExternalIDRoutes() externalIDRoutes[models.ToolCatalo
 		},
 		load:      a.service.GetToolCatalogueByID,
 		members:   a.joinedIDs("tool_catalogue_tools", "tool_catalogue_id", "tool_id"),
-		addMember: a.service.AddToolToToolCatalogue,
-		delMember: a.service.RemoveToolFromToolCatalogue,
+		join:      services.CatalogueMembers{JoinTable: "tool_catalogue_tools", OwnerColumn: "tool_catalogue_id", MemberColumn: "tool_id"},
 		isDefault: func(o *models.ToolCatalogue) bool { return o.IsDefault() },
 		remove:    a.service.DeleteToolCatalogue,
 		serialize: func(o *models.ToolCatalogue) interface{} { return toToolCatalogueResponse(o) },
