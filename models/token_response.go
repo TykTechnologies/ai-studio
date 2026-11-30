@@ -31,3 +31,24 @@ type IPriceAdjustedResponse interface {
 	ServiceTier() string
 	PriceMultiplier() float64
 }
+
+// ICacheTTLResponse is a token response that splits its cache writes by TTL
+// (Anthropic usage.cache_creation, Bedrock usage.cacheDetails).
+// GetCacheWrite1hPromptTokens is how many of GetCacheWritePromptTokens were
+// written with the 1 hour TTL, billed at ModelPrice.CacheWrite1hPT; the rest
+// are 5 minute writes.
+type ICacheTTLResponse interface {
+	ITokenResponse
+	GetCacheWrite1hPromptTokens() int
+}
+
+// CacheWrite1hPromptTokens returns a response's 1 hour cache write tokens:
+// 0 when it does not split its writes by TTL, and never more than its cache
+// write tokens or less than 0.
+func CacheWrite1hPromptTokens(r ITokenResponse) int {
+	tr, ok := r.(ICacheTTLResponse)
+	if !ok {
+		return 0
+	}
+	return min(max(tr.GetCacheWrite1hPromptTokens(), 0), max(r.GetCacheWritePromptTokens(), 0))
+}

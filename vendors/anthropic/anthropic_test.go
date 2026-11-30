@@ -6,6 +6,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestAnalyzeStreamingResponse(t *testing.T) {
@@ -38,6 +39,33 @@ data: {"type":"message_delta","delta":{"stop_reason":null,"stop_sequence":null},
 	assert.Equal(t, 5, tokenResp.GetCacheWritePromptTokens())
 	assert.Equal(t, 15, tokenResp.GetCacheReadPromptTokens())
 	assert.Equal(t, "claude-3-sonnet-20240229", tokenResp.GetModel())
+}
+
+// message_start's usage.cache_creation splits the cache writes by TTL; the
+// 1 hour part is read, and a stream without it has none (TAS-47).
+func TestAnalyzeStreamingResponse_CacheWrite1hTokens(t *testing.T) {
+	v := &Anthropic{}
+	req, _ := http.NewRequest("POST", "/v1/messages", nil)
+	for _, tc := range []struct {
+		name, creation string
+		want           int
+	}{
+		{"with cache_creation", `,"cache_creation":{"ephemeral_5m_input_tokens":200,"ephemeral_1h_input_tokens":700}`, 700},
+		{"without cache_creation", ``, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stream := `event: message_start
+data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-5","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":8,"output_tokens":1,"cache_creation_input_tokens":900,"cache_read_input_tokens":0` + tc.creation + `}}}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":4}}
+`
+			_, _, tokenResp, err := v.AnalyzeStreamingResponse(&models.LLM{}, &models.App{}, 200, []byte(stream), req, nil)
+			require.NoError(t, err)
+			assert.Equal(t, 900, tokenResp.GetCacheWritePromptTokens())
+			assert.Equal(t, tc.want, models.CacheWrite1hPromptTokens(tokenResp))
+		})
+	}
 }
 
 func TestAnalyzeStreamingResponse_OutputTokens(t *testing.T) {

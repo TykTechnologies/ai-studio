@@ -138,6 +138,7 @@ func (v *Anthropic) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, s
 				aggregate.Model = startMsg.Message.Model
 				aggregate.CacheWritePromptTokens = startMsg.Message.Usage.CacheCreationInputTokens
 				aggregate.CacheReadPromptTokens = startMsg.Message.Usage.CacheReadInputTokens
+				aggregate.CacheWrite1hPromptTokens = startMsg.Message.Usage.CacheCreation.Ephemeral1hInputTokens
 				// Until a message_delta arrives, message_start's count is all we have.
 				aggregate.CompletionTokens = startMsg.Message.Usage.OutputTokens
 

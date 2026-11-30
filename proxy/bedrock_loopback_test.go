@@ -27,6 +27,7 @@ import (
 type converseVendor struct {
 	t      *testing.T
 	stream []byte
+	answer string // the Converse answer, converseAnswer when empty
 
 	mu      sync.Mutex
 	status  int    // answer every request with this status and body, when set
@@ -64,7 +65,11 @@ func (v *converseVendor) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write([]byte(converseAnswer))
+	answer := v.answer
+	if answer == "" {
+		answer = converseAnswer
+	}
+	_, _ = w.Write([]byte(answer))
 }
 
 func (v *converseVendor) calls() []vendorCall {
@@ -336,6 +341,7 @@ func TestBedrockBridges_RunTheChainOnTheInnerHop(t *testing.T) {
 				assert.Equal(t, 3, recs[0].CacheReadPromptTokens)
 				assert.Equal(t, 2, recs[0].CacheWritePromptTokens)
 			}
+			assert.Zero(t, recs[0].CacheWrite1hPromptTokens, "no cacheDetails, no 1 hour writes")
 			assert.Equal(t, "anthropic.claude-3", recs[0].Name, "the chat record names the model")
 		})
 	}

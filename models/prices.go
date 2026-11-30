@@ -16,7 +16,7 @@ type ModelPrice struct {
 	ExternalRef
 	ModelName string `gorm:"uniqueIndex:idx_model_vendor" json:"model_name"`
 	Vendor    string `gorm:"uniqueIndex:idx_model_vendor" json:"vendor"`
-	// All four prices are PER TOKEN, not per million tokens.
+	// All the prices are PER TOKEN, not per million tokens.
 	//
 	// The admin form collects per-million figures and divides by 1e6 before
 	// posting, and the UI's own column header says "per million" -- so an API
@@ -31,7 +31,12 @@ type ModelPrice struct {
 	CPIT         float64 `json:"cpit"`           // Price per INPUT (prompt) token
 	CacheWritePT float64 `json:"cache_write_pt"` // Price per token for cache writes
 	CacheReadPT  float64 `json:"cache_read_pt"`  // Price per token for cache reads
-	Currency     string  `json:"currency"`
+	// CacheWrite1hPT is the price per token of a cache write with the 1 hour
+	// TTL (Anthropic and Bedrock bill it at 2x input, a 5 minute write at
+	// 1.25x). CacheWritePT prices the 5 minute writes. 0 means unset: 1 hour
+	// writes then bill at the cache write price (CacheWrite1hPriceFor).
+	CacheWrite1hPT float64 `gorm:"column:cache_write_1h_pt;default:0" json:"cache_write_1h_pt"`
+	Currency       string  `json:"currency"`
 }
 
 type ModelPrices []ModelPrice
@@ -64,6 +69,18 @@ func CachePricesFor(vendor string, cpit, cacheWritePT, cacheReadPT float64) (wri
 	return cacheWritePT, cacheReadPT
 }
 
+// CacheWrite1hPriceFor returns the per-token price to bill a 1 hour cache
+// write at: cacheWrite1hPT when it is set, else the cache write price as
+// CachePricesFor returns it (cacheWritePT), so a price row without a 1 hour
+// price bills every write as before. The analytics cost breakdown and the
+// price recalculation SQL apply the same rule.
+func CacheWrite1hPriceFor(cacheWritePT, cacheWrite1hPT float64) float64 {
+	if cacheWrite1hPT == 0 {
+		return cacheWritePT
+	}
+	return cacheWrite1hPT
+}
+
 // CacheFallbackVendors are the vendors whose unset (zero) cache prices bill at
 // the input price; see CachePricesFor.
 var CacheFallbackVendors = []string{string(OPENAI), string(GOOGLEAI)}
@@ -81,12 +98,24 @@ func PromptTokensExcludingCache(vendor string, promptTokens, cacheWriteTokens, c
 
 // ChatRecordCost is the cost the gateway stores on a chat record at list
 // price, in currency units x 10000, before any price multiplier
-// (IPriceAdjustedResponse) is applied.
+// (IPriceAdjustedResponse) is applied. It is ChatRecordCostTTL for usage
+// without a 1 hour cache write split: every write bills at the cache write
+// price.
 func ChatRecordCost(vendor string, cpt, cpit, cacheWritePT, cacheReadPT float64, promptTokens, responseTokens, cacheWriteTokens, cacheReadTokens int) float64 {
+	return ChatRecordCostTTL(vendor, cpt, cpit, cacheWritePT, 0, cacheReadPT, promptTokens, responseTokens, cacheWriteTokens, 0, cacheReadTokens)
+}
+
+// ChatRecordCostTTL is ChatRecordCost with the cache writes split by TTL:
+// cacheWrite1hTokens of the cacheWriteTokens were written with the 1 hour
+// TTL and bill at CacheWrite1hPriceFor, the rest (the 5 minute writes) at
+// the cache write price.
+func ChatRecordCostTTL(vendor string, cpt, cpit, cacheWritePT, cacheWrite1hPT, cacheReadPT float64, promptTokens, responseTokens, cacheWriteTokens, cacheWrite1hTokens, cacheReadTokens int) float64 {
 	cacheWritePT, cacheReadPT = CachePricesFor(vendor, cpit, cacheWritePT, cacheReadPT)
+	cacheWrite1hPT = CacheWrite1hPriceFor(cacheWritePT, cacheWrite1hPT)
 	return ((cpt * float64(responseTokens)) +
 		(cpit * float64(promptTokens)) +
-		(cacheWritePT * float64(cacheWriteTokens)) +
+		(cacheWritePT * float64(cacheWriteTokens-cacheWrite1hTokens)) +
+		(cacheWrite1hPT * float64(cacheWrite1hTokens)) +
 		(cacheReadPT * float64(cacheReadTokens))) * 10000
 }
 

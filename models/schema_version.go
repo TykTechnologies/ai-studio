@@ -188,7 +188,14 @@ const (
 	//     models a client may pick on the Anthropic Messages bridge
 	//     (TAS-35, midsommar-clean-gkwm.2). Older code ignores the column,
 	//     so its bridge sends every request to the default model, as before.
-	SchemaVersion          = 50
+	// 51: model_prices.cache_write_1h_pt (defaulted 0, so existing rows
+	//     stay unpriced-or-priced as they were) and
+	//     llm_chat_records.cache_write_1h_prompt_tokens (nullable;
+	//     additive): 1 hour cache writes recorded and priced apart from 5
+	//     minute writes (midsommar-clean-gkwm.5, TAS-47). Older code ignores
+	//     the columns and prices every cache write at cache_write_pt, as
+	//     before; a price recalculation it runs reprices 1 hour writes so.
+	SchemaVersion          = 51
 	MinReaderSchemaVersion = 42
 )
 

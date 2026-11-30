@@ -68,7 +68,7 @@ func (s *Service) CreateOrFillModelPriceRef(ref models.ExternalRef, modelName, v
 			// Fill only while still unpriced, so a price set concurrently is
 			// not overwritten.
 			res := s.DB.Model(existing).
-				Where("cpt = 0 AND cpit = 0 AND cache_write_pt = 0 AND cache_read_pt = 0").
+				Where("cpt = 0 AND cpit = 0 AND cache_write_pt = 0 AND cache_write_1h_pt = 0 AND cache_read_pt = 0").
 				Updates(prices)
 			if res.Error != nil {
 				return nil, false, res.Error
@@ -173,7 +173,7 @@ func chatRecordsPricedBySQL(modelName, vendor string) (string, []any) {
 				SELECT 1 FROM model_prices mp
 				WHERE mp.model_name = llm_chat_records.name AND mp.vendor = llm_chat_records.vendor
 				AND mp.deleted_at IS NULL
-				AND (mp.cpt <> 0 OR mp.cpit <> 0 OR mp.cache_write_pt <> 0 OR mp.cache_read_pt <> 0))))`,
+				AND (mp.cpt <> 0 OR mp.cpit <> 0 OR mp.cache_write_pt <> 0 OR mp.cache_write_1h_pt <> 0 OR mp.cache_read_pt <> 0))))`,
 		[]any{vendor, modelName, modelName}
 }
 
@@ -236,7 +236,7 @@ func (s *Service) CountUnpricedHistory(prices models.ModelPrices) (map[uint]int6
 	}
 	var priced []struct{ ModelName, Vendor string }
 	if err := s.DB.Model(&models.ModelPrice{}).
-		Where("cpt <> 0 OR cpit <> 0 OR cache_write_pt <> 0 OR cache_read_pt <> 0").
+		Where("cpt <> 0 OR cpit <> 0 OR cache_write_pt <> 0 OR cache_write_1h_pt <> 0 OR cache_read_pt <> 0").
 		Select("model_name, vendor").Scan(&priced).Error; err != nil {
 		return nil, err
 	}
@@ -262,16 +262,20 @@ func (s *Service) CountUnpricedHistory(prices models.ModelPrices) (map[uint]int6
 }
 
 // chatRecordListCostSQL is a chat record's cost at price p in SQL, in the
-// stored unit, matching models.ChatRecordCost. The casts keep Postgres from
+// stored unit, matching models.ChatRecordCostTTL. The casts keep Postgres from
 // typing the price parameters as integers and also work on SQLite.
 func chatRecordListCostSQL(vendor string, p models.ModelPrice) (string, []any) {
-	// Bill cache tokens the way the gateway does when it records them.
+	// Bill cache tokens the way the gateway does when it records them: the
+	// 5 minute writes (all writes less the 1 hour ones) at the cache write
+	// price, the 1 hour writes at the 1 hour price.
 	cacheWritePT, cacheReadPT := models.CachePricesFor(vendor, p.CPIT, p.CacheWritePT, p.CacheReadPT)
+	cacheWrite1hPT := models.CacheWrite1hPriceFor(cacheWritePT, p.CacheWrite1hPT)
 	return `((COALESCE(response_tokens, 0) * CAST(? AS DOUBLE PRECISION) +
 			COALESCE(prompt_tokens, 0) * CAST(? AS DOUBLE PRECISION) +
-			COALESCE(cache_write_prompt_tokens, 0) * CAST(? AS DOUBLE PRECISION) +
+			(COALESCE(cache_write_prompt_tokens, 0) - COALESCE(cache_write_1h_prompt_tokens, 0)) * CAST(? AS DOUBLE PRECISION) +
+			COALESCE(cache_write_1h_prompt_tokens, 0) * CAST(? AS DOUBLE PRECISION) +
 			COALESCE(cache_read_prompt_tokens, 0) * CAST(? AS DOUBLE PRECISION)) * 10000)`,
-		[]any{p.CPT, p.CPIT, cacheWritePT, cacheReadPT}
+		[]any{p.CPT, p.CPIT, cacheWritePT, cacheWrite1hPT, cacheReadPT}
 }
 
 // UpdateModelPrice updates an existing model price
