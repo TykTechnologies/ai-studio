@@ -71,6 +71,10 @@ func (a *API) createToolCatalogue(c *gin.Context) {
 		}{{"Bad Request", err.Error()}}})
 		return
 	}
+	// Members by external_id are PUT by-external-id's (p8a.80).
+	if !refuseApplyOnlyRefs(c, "tool-catalogues", "tool_external_ids") {
+		return
+	}
 
 	if strings.TrimSpace(input.Data.Attributes.Name) == "" {
 		c.JSON(http.StatusBadRequest, ErrorResponse{Errors: []struct {
@@ -218,6 +222,10 @@ func (a *API) updateToolCatalogue(c *gin.Context) {
 			Title  string `json:"title"`
 			Detail string `json:"detail"`
 		}{{"Bad Request", err.Error()}}})
+		return
+	}
+	// Members by external_id are PUT by-external-id's (p8a.80).
+	if !refuseApplyOnlyRefs(c, "tool-catalogues", "tool_external_ids") {
 		return
 	}
 	// An omitted attribute keeps the stored one (96e); the stored record's
