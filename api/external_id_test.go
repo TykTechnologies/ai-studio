@@ -413,6 +413,11 @@ func TestRegisterExternalIDRoutes_PanicsOnMissingHook(t *testing.T) {
 		}
 	}
 	assert.NotPanics(t, func() { complete().mustBeComplete() })
+	// serializeCtx stands in for serialize.
+	withCtx := complete()
+	withCtx.serialize = nil
+	withCtx.serializeCtx = func(*gin.Context, *models.ModelPrice) interface{} { return nil }
+	assert.NotPanics(t, func() { withCtx.mustBeComplete() })
 
 	for name, clear := range map[string]func(*externalIDRoutes[models.ModelPrice]){
 		"decode":    func(h *externalIDRoutes[models.ModelPrice]) { h.decode = nil },

@@ -294,6 +294,10 @@ type externalIDRoutes[T any] struct {
 	remove func(c *gin.Context, obj *T) error
 	// serialize is the object's JSON:API data (with ExternalRefAttributes).
 	serialize func(obj *T) interface{}
+	// serializeCtx, when set, is used instead of serialize: for a type
+	// whose response needs the request (its context for a lookup, the
+	// caller's visibility). One of the two is required.
+	serializeCtx func(c *gin.Context, obj *T) interface{}
 	// idOf and updatedAt read the object's id and last update (the
 	// deleted event's object id; the ETag).
 	idOf      func(obj *T) uint
@@ -329,7 +333,7 @@ func (h externalIDRoutes[T]) mustBeComplete() {
 		{"apply", h.apply != nil},
 		{"load", h.load != nil},
 		{"remove", h.remove != nil},
-		{"serialize", h.serialize != nil},
+		{"serialize", h.serialize != nil || h.serializeCtx != nil},
 		{"idOf", h.idOf != nil},
 		{"updatedAt", h.updatedAt != nil},
 	} {
@@ -337,6 +341,14 @@ func (h externalIDRoutes[T]) mustBeComplete() {
 			panic(fmt.Sprintf("external_id: by-external-id routes of %q have no %s hook", h.resource, f.name))
 		}
 	}
+}
+
+// serializeFor is the response data of obj (serializeCtx when set).
+func (h externalIDRoutes[T]) serializeFor(c *gin.Context, obj *T) interface{} {
+	if h.serializeCtx != nil {
+		return h.serializeCtx(c, obj)
+	}
+	return h.serialize(obj)
 }
 
 // lookup resolves extID to the live object, nil when there is none.
@@ -399,7 +411,7 @@ func (h externalIDRoutes[T]) put(c *gin.Context) {
 		status = http.StatusCreated
 	}
 	setResourceVersionETag(c, h.updatedAt(res.Object))
-	resp := gin.H{"data": h.serialize(res.Object)}
+	resp := gin.H{"data": h.serializeFor(c, res.Object)}
 	if meta, ok := c.Get(externalIDMetaKey); ok {
 		resp["meta"] = meta // e.g. a governed metadata write error
 	}
@@ -425,7 +437,7 @@ func (h externalIDRoutes[T]) get(c *gin.Context) {
 		return
 	}
 	setResourceVersionETag(c, h.updatedAt(obj))
-	c.JSON(http.StatusOK, gin.H{"data": h.serialize(obj)})
+	c.JSON(http.StatusOK, gin.H{"data": h.serializeFor(c, obj)})
 }
 
 func (h externalIDRoutes[T]) delete(c *gin.Context) {
