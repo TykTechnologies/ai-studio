@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
-	"strconv"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
@@ -185,33 +184,16 @@ func (a *API) resolveFilterExternalIDs(c *gin.Context, filtersSent bool) (ids []
 }
 
 // requireLiveIDs answers 422, naming the missing ones, when a relationship
-// given by id names objects of kind that do not exist (or are deleted), so
-// a PUT by external_id refuses it before anything is written, like an
-// unknown external_id. It reports whether the request may go on.
+// given by id names objects of kind that do not exist (or are deleted)
+// (services.RequireLiveIDs), so a write refuses it before anything is
+// written, like an unknown external_id. It reports whether the request may
+// go on.
 func (a *API) requireLiveIDs(c *gin.Context, kind services.ExternalKind, ids []uint) bool {
-	if len(ids) == 0 {
-		return true
-	}
-	var found []uint
-	if err := a.service.DB.Table(kind.Table()).Where("id IN ? AND deleted_at IS NULL", ids).Pluck("id", &found).Error; err != nil {
-		simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+	if err := services.RequireLiveIDs(a.service.DB, kind, ids); err != nil {
+		a.writeExternalIDError(c, kind, "", err)
 		return false
 	}
-	live := make(map[uint]bool, len(found))
-	for _, id := range found {
-		live[id] = true
-	}
-	var missing []string
-	for _, id := range ids {
-		if !live[id] {
-			missing = append(missing, strconv.FormatUint(uint64(id), 10))
-		}
-	}
-	if len(missing) == 0 {
-		return true
-	}
-	a.writeExternalIDError(c, kind, "", &services.ErrUnknownReferences{Kind: kind, Missing: missing})
-	return false
+	return true
 }
 
 func filtersOf(ids []uint) []*models.Filter {
