@@ -1900,6 +1900,16 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			}
 		}
 
+		// Selectable models (TAS-35): the edge's Anthropic bridge resolves the
+		// client's model against them. Empty when none, so an LLM without
+		// them keeps the snapshot (and its checksum) it had before.
+		var selectableModelsJSON string
+		if len(llm.SelectableModels) > 0 {
+			if b, err := json.Marshal(llm.SelectableModels); err == nil {
+				selectableModelsJSON = string(b)
+			}
+		}
+
 		// Serialize the failover waterfall the same way; empty when none so the
 		// edge stores NULL and the checksum only moves when a waterfall exists.
 		var failoverJSON string
@@ -1938,6 +1948,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			TracingPropagationOptOut:           llm.TracingPropagationOptOut,
 			MetadataSecretsEncrypted:           metadataSecrets,
 			AllowInternalHost:                  llm.AllowInternalHost,
+			SelectableModels:                   selectableModelsJSON,
 			FilterIds:        filterIDs,
 			PluginIds:        llmPluginOrder[llm.ID],
 			CreatedAt:        timestamppb.New(llm.CreatedAt),

@@ -46,3 +46,11 @@ func TestConvertPBLLMToDatabase_ResourceSigningKeys(t *testing.T) {
 	assert.Nil(t, without.ResourceSigningPrevExpiresAt)
 	assert.Nil(t, without.PriceMultipliers)
 }
+
+// The in-memory path carries the selectable models (TAS-35) as well.
+func TestConvertPBLLMToDatabase_SelectableModels(t *testing.T) {
+	p := &GRPCProvider{}
+	with := p.convertPBLLMToDatabase(&pb.LLMConfig{Id: 1, Name: "claude", SelectableModels: `["us.anthropic.claude-haiku-4-5-20251001-v1:0"]`})
+	assert.JSONEq(t, `["us.anthropic.claude-haiku-4-5-20251001-v1:0"]`, string(with.SelectableModels))
+	assert.Nil(t, p.convertPBLLMToDatabase(&pb.LLMConfig{Id: 2, Name: "plain"}).SelectableModels, "an empty string stays NULL")
+}

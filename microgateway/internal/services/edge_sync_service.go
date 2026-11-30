@@ -502,6 +502,9 @@ func (s *EdgeSyncService) syncLLMs(tx *gorm.DB, llms []*pb.LLMConfig) error {
 		if pbLLM.PriceMultipliers != "" {
 			llm.PriceMultipliers = database.JSON(pbLLM.PriceMultipliers)
 		}
+		if pbLLM.SelectableModels != "" {
+			llm.SelectableModels = database.JSON(pbLLM.SelectableModels)
+		}
 		if pbLLM.AuthConfig != "" {
 			llm.AuthConfig = database.JSON(pbLLM.AuthConfig)
 		}

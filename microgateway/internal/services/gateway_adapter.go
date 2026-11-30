@@ -827,6 +827,16 @@ func (a *GatewayServiceAdapter) convertDatabaseLLMToModel(dbLLM *database.LLM) m
 		}
 	}
 
+	// Selectable models: the shared Anthropic bridge resolves the client's
+	// model against them exactly as the hub does.
+	var selectableModels []string
+	if len(dbLLM.SelectableModels) > 0 {
+		if err := json.Unmarshal(dbLLM.SelectableModels, &selectableModels); err != nil {
+			log.Error().Err(err).Uint("llm_id", dbLLM.ID).Msg("Failed to unmarshal LLM selectable models")
+			selectableModels = nil
+		}
+	}
+
 	// The native API resource signing keys are held in plaintext in memory,
 	// as the API key is (models.LLM.ResourceSigningKeys reads them as is).
 	var signingSecret, signingPrev string
@@ -866,6 +876,7 @@ func (a *GatewayServiceAdapter) convertDatabaseLLMToModel(dbLLM *database.LLM) m
 		ResourceSigningPrevExpiresAt: dbLLM.ResourceSigningPrevExpiresAt,
 		VendorWorkspaceID:            dbLLM.VendorWorkspaceID,
 		PriceMultipliers:             priceMultipliers,
+		SelectableModels:             selectableModels,
 		TracingContentModeMax:        dbLLM.TracingContentModeMax,
 		TracingPropagationOptOut:     dbLLM.TracingPropagationOptOut,
 		AllowInternalHost:            dbLLM.AllowInternalHost,

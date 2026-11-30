@@ -29,6 +29,9 @@ type MidsommarLLM struct {
 	Metadata      map[string]interface{} `json:"metadata,omitempty"`
 	AllowedModels []string               `json:"allowed_models,omitempty"`
 	Failover      *models.LLMFailover    `json:"failover,omitempty"`
+	// SelectableModels are the Bedrock model ids a client may pick on the
+	// Anthropic Messages bridge (synced from the hub).
+	SelectableModels []string `json:"selectable_models,omitempty"`
 }
 
 type MidsommarCredential struct {
@@ -68,6 +71,11 @@ func ConvertToMidsommarLLM(dbLLM database.LLM) MidsommarLLM {
 		json.Unmarshal(dbLLM.AllowedModels, &allowedModels)
 	}
 
+	var selectableModels []string
+	if len(dbLLM.SelectableModels) > 0 {
+		json.Unmarshal(dbLLM.SelectableModels, &selectableModels)
+	}
+
 	var failover *models.LLMFailover
 	if len(dbLLM.Failover) > 0 {
 		var f models.LLMFailover
@@ -92,6 +100,8 @@ func ConvertToMidsommarLLM(dbLLM database.LLM) MidsommarLLM {
 		Metadata:      metadata,
 		AllowedModels: allowedModels,
 		Failover:      failover,
+
+		SelectableModels: selectableModels,
 	}
 }
 

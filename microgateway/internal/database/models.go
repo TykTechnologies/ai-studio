@@ -84,6 +84,9 @@ type LLM struct {
 	// PriceMultipliers is the hub LLM's per-tier price multiplier overrides
 	// (models.LLMPriceMultipliers JSON); NULL when it has none.
 	PriceMultipliers JSON `gorm:"type:json" json:"price_multipliers"`
+	// SelectableModels is the hub LLM's selectable Bedrock model ids for the
+	// Anthropic Messages bridge (JSON array); NULL when it has none.
+	SelectableModels JSON `gorm:"type:json" json:"selectable_models"`
 	// Agent tracing (Enterprise): the hub LLM's content mode cap ("" is no
 	// cap) and whether traceparent propagation to its upstream is off.
 	TracingContentModeMax    string `json:"tracing_content_mode_max"`

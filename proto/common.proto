@@ -64,6 +64,10 @@ message LLMConfig {
   // only this LLM's own host(s) from internal-address blocking. Edges
   // released before it ignore the field and keep blocking.
   bool allow_internal_host = 35;
+  // The Bedrock model ids a client may pick on the Anthropic Messages bridge
+  // (JSON array; TAS-35); empty when none, so the bridge uses default_model.
+  // Edges released before it ignore the field and use default_model.
+  string selectable_models = 36;
 }
 
 // AppConfig represents an application configuration with embedded relationships
