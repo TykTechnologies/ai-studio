@@ -168,9 +168,23 @@ func (s *Service) CreateDatasourceWithRef(db *gorm.DB, ref models.ExternalRef, n
 }
 
 func (s *Service) UpdateDatasource(id uint, name, shortDesc, longDesc, icon, url string, privacyScore int, dbConnString, dbSourceType, dbConnAPIKey, dbName string, embed EmbedderInput, active bool, tagNames []string, userID uint, namespace ...string) (*models.Datasource, error) {
+	return s.UpdateDatasourceWithRef(models.ExternalRef{}, id, name, shortDesc, longDesc, icon, url, privacyScore,
+		dbConnString, dbSourceType, dbConnAPIKey, dbName, embed, active, tagNames, userID, namespace...)
+}
+
+// UpdateDatasourceWithRef is UpdateDatasource that also sets the
+// datasource's external_id (adoption, while it has none) and managed_by in
+// the same save; empty values leave the stored ones.
+func (s *Service) UpdateDatasourceWithRef(ref models.ExternalRef, id uint, name, shortDesc, longDesc, icon, url string, privacyScore int, dbConnString, dbSourceType, dbConnAPIKey, dbName string, embed EmbedderInput, active bool, tagNames []string, userID uint, namespace ...string) (*models.Datasource, error) {
 	datasource, err := s.GetDatasourceByID(id)
 	if err != nil {
 		return nil, err
+	}
+	if ref.ExternalID != "" {
+		datasource.ExternalID = ref.ExternalID
+	}
+	if ref.ManagedBy != "" {
+		datasource.ManagedBy = ref.ManagedBy
 	}
 
 	datasource.Name = name
@@ -336,23 +350,6 @@ func (s *Service) DeleteDatasource(id uint) error {
 // external_id).
 func (s *Service) DeleteDatasourceWithoutEvent(id uint) error {
 	return s.deleteDatasource(id, false)
-}
-
-// SetDatasourceExternalRef sets a datasource's external_id (adoption: only
-// while it has none, see models.ErrExternalIDImmutable) and managed_by;
-// empty values leave the stored ones.
-func (s *Service) SetDatasourceExternalRef(id uint, ref models.ExternalRef) error {
-	updates := map[string]interface{}{}
-	if ref.ExternalID != "" {
-		updates["external_id"] = ref.ExternalID
-	}
-	if ref.ManagedBy != "" {
-		updates["managed_by"] = ref.ManagedBy
-	}
-	if len(updates) == 0 {
-		return nil
-	}
-	return s.DB.Model(&models.Datasource{ID: id}).Updates(updates).Error
 }
 
 func (s *Service) deleteDatasource(id uint, emit bool) error {

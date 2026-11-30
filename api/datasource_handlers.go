@@ -292,9 +292,19 @@ func (a *API) updateDatasource(c *gin.Context) {
 		a.writeExternalIDError(c, services.ExternalKindDatasource, "", err)
 		return
 	}
-	// A change of a set external_id is refused before anything is written.
-	if ref.ExternalID != "" {
+	// A change of a set external_id, or one another datasource holds, is
+	// refused before anything is written.
+	if ref.ExternalID != "" && ref.ExternalID != existingDS.ExternalID {
 		if err := extref.CheckChange(existingDS.ExternalID, ref.ExternalID); err != nil {
+			a.writeExternalIDError(c, services.ExternalKindDatasource, ref.ExternalID, err)
+			return
+		}
+		if holder, err := services.ResolveExternalID(a.service.DB, services.ExternalKindDatasource, ref.ExternalID); err == nil {
+			writeExternalIDErrorBody(c, http.StatusConflict, "Conflict",
+				fmt.Sprintf("a datasource with external_id %q already exists (id %d)", ref.ExternalID, holder),
+				map[string]interface{}{"existing_id": holder, "external_id": ref.ExternalID})
+			return
+		} else if !errors.Is(err, services.ErrExternalIDNotFound) {
 			a.writeExternalIDError(c, services.ExternalKindDatasource, ref.ExternalID, err)
 			return
 		}
@@ -338,7 +348,8 @@ func (a *API) updateDatasource(c *gin.Context) {
 	}
 	updated := false
 	defer func() { finishMove(updated) }()
-	datasource, err := a.service.UpdateDatasource(
+	datasource, err := a.service.UpdateDatasourceWithRef(
+		ref,
 		uint(id),
 		input.Data.Attributes.Name,
 		input.Data.Attributes.ShortDescription,
@@ -356,6 +367,10 @@ func (a *API) updateDatasource(c *gin.Context) {
 		input.Data.Attributes.UserID,
 		input.Data.Attributes.Namespace,
 	)
+	if err != nil && externalRefWriteError(err) {
+		a.writeExternalIDError(c, services.ExternalKindDatasource, ref.ExternalID, err)
+		return
+	}
 	if err != nil {
 		status := datasourceWriteStatus(err)
 		c.JSON(status, ErrorResponse{
@@ -366,16 +381,6 @@ func (a *API) updateDatasource(c *gin.Context) {
 		})
 		return
 	}
-	if err := a.service.SetDatasourceExternalRef(datasource.ID, ref); err != nil {
-		if externalRefWriteError(err) {
-			a.writeExternalIDError(c, services.ExternalKindDatasource, ref.ExternalID, err)
-			return
-		}
-		status := datasourceWriteStatus(err)
-		simpleError(c, status, http.StatusText(status), err.Error())
-		return
-	}
-	datasource.ExternalID, datasource.ManagedBy = coalesce(ref.ExternalID, datasource.ExternalID), coalesce(ref.ManagedBy, datasource.ManagedBy)
 	if moveTo != nil {
 		datasource.WorkspaceID = *moveTo
 	}
@@ -928,12 +933,4 @@ func datasourceWriteStatus(err error) int {
 		return http.StatusBadRequest
 	}
 	return http.StatusInternalServerError
-}
-
-// coalesce returns v, or fallback when v is empty.
-func coalesce(v, fallback string) string {
-	if v != "" {
-		return v
-	}
-	return fallback
 }

@@ -194,3 +194,25 @@ func TestDatasourceByExternalID_Postgres(t *testing.T) {
 		assert.Equal(t, int64(1), pgtest.LiveRows(t, db, "datasources", concurrent, true))
 	})
 }
+
+// A PATCH adopting an external_id another datasource holds is refused
+// before anything is written (p8a.82).
+func TestDatasourceExternalID_AdoptingATakenIDWritesNothing(t *testing.T) {
+	api, _ := setupTestAPI(t)
+	w := performRequest(api.router, http.MethodPut, dsByExt+"datasources/taken", dsApplyBody("Holder DS", nil))
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	holder := decodeDS(t, w)
+	w = performRequest(api.router, http.MethodPost, "/api/v1/datasources", dsApplyBody("Other DS", nil))
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	other := decodeDS(t, w)
+
+	w = performRequest(api.router, http.MethodPatch, "/api/v1/datasources/"+other.ID, map[string]interface{}{
+		"data": map[string]interface{}{"attributes": map[string]interface{}{"external_id": "datasources/taken", "name": "Renamed DS"}}})
+	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Equal(t, float64(extTestID(t, holder.ID)), decodeExternalIDError(t, w).Errors[0].Meta["existing_id"])
+	w = performRequest(api.router, http.MethodGet, "/api/v1/datasources/"+other.ID, nil)
+	got := decodeDS(t, w)
+	assert.Equal(t, "Other DS", got.Attributes.Name, "nothing written")
+	assert.Empty(t, got.Attributes.ExternalID)
+	assert.Equal(t, other.Attributes.ResourceVersion, got.Attributes.ResourceVersion)
+}

@@ -150,12 +150,7 @@ func (s *Service) DatasourceApplyAdapter() ApplyAdapter[models.Datasource] {
 					return nil, err
 				}
 			}
-			if d.ManagedBy != "" && d.ManagedBy != stored.ManagedBy {
-				if err := s.SetDatasourceExternalRef(stored.ID, models.ExternalRef{ManagedBy: d.ManagedBy}); err != nil {
-					return nil, err
-				}
-			}
-			if _, err := s.UpdateDatasource(stored.ID, d.Name, d.ShortDescription, d.LongDescription, d.Icon, d.Url,
+			if _, err := s.UpdateDatasourceWithRef(models.ExternalRef{ManagedBy: d.ManagedBy}, stored.ID, d.Name, d.ShortDescription, d.LongDescription, d.Icon, d.Url,
 				d.PrivacyScore, d.DBConnString, d.DBSourceType, d.DBConnAPIKey, d.DBName, datasourceEmbedInput(d),
 				d.Active, datasourceTags(d), stored.UserID, d.Namespace); err != nil {
 				return nil, err
