@@ -107,10 +107,23 @@ func TestToolApply_IdempotentAndReplace_Postgres(t *testing.T) {
 		assert.Len(t, events(services.TopicToolCreated), 2) // the dependency and the tool
 		assert.Empty(t, events(services.TopicToolUpdated))
 
+		// The view holds a digest of the auth key: a new key is a change.
+		rekeyed := spec()
+		rekeyed.AuthKey = "tool-key-2"
+		res, err := applyTool(t, svc, extID, rekeyed)
+		require.NoError(t, err)
+		assert.True(t, res.Changed, "a new auth key is an update")
+		require.NoError(t, got.Get(db, first.Object.ID))
+		assert.Equal(t, "tool-key-2", got.AuthKey)
+		res, err = applyTool(t, svc, extID, spec())
+		require.NoError(t, err)
+		require.True(t, res.Changed)
+		assert.Len(t, events(services.TopicToolUpdated), 2)
+
 		// Full replace: explicit false, defaults, no filters or deps.
 		bare := &models.Tool{Name: "Apply Tool " + string(e), ToolType: models.ToolTypeREST, OASSpec: applyToolSpec,
 			RESTAccessDisabled: true, MCPAccessDisabled: true}
-		res, err := applyTool(t, svc, extID, bare)
+		res, err = applyTool(t, svc, extID, bare)
 		require.NoError(t, err)
 		assert.True(t, res.Changed)
 		require.NoError(t, got.Get(db, first.Object.ID))
@@ -120,7 +133,7 @@ func TestToolApply_IdempotentAndReplace_Postgres(t *testing.T) {
 		assert.Empty(t, got.GetOperations())
 		assert.Empty(t, got.Filters)
 		assert.Empty(t, got.Dependencies)
-		assert.Len(t, events(services.TopicToolUpdated), 1)
+		assert.Len(t, events(services.TopicToolUpdated), 3)
 		res, err = applyTool(t, svc, extID, &models.Tool{Name: "Apply Tool " + string(e), ToolType: models.ToolTypeREST,
 			OASSpec: applyToolSpec, RESTAccessDisabled: true, MCPAccessDisabled: true})
 		require.NoError(t, err)

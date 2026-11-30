@@ -19,14 +19,15 @@ var ErrToolDependency = errors.New("invalid tool dependency")
 // (POST /tools) plus its filters and dependencies (by id, sorted: neither
 // list is ordered). Server-owned fields are not in it: the slug (derived),
 // file stores, Apps, auth plugins, ownership and submission fields, the
-// Workspace (fixed at create) and timestamps.
+// Workspace (fixed at create) and timestamps. The auth key is compared by
+// a digest, as the LLM view does, so the view never holds it.
 type toolSpec struct {
 	Name                  string   `json:"name"`
 	Description           string   `json:"description"`
 	ToolType              string   `json:"tool_type"`
 	OASSpec               string   `json:"oas_spec"`
 	PrivacyScore          int      `json:"privacy_score"`
-	AuthKey               string   `json:"auth_key"`
+	AuthKeyDigest         string   `json:"auth_key_digest"`
 	AuthSchemaName        string   `json:"auth_schema_name"`
 	Operations            []string `json:"operations"`
 	Namespace             string   `json:"namespace"`
@@ -42,7 +43,7 @@ type toolSpec struct {
 func toolSpecOf(t *models.Tool) toolSpec {
 	sp := toolSpec{
 		Name: t.Name, Description: t.Description, ToolType: t.ToolType, OASSpec: t.OASSpec,
-		PrivacyScore: t.PrivacyScore, AuthKey: t.AuthKey, AuthSchemaName: t.AuthSchemaName,
+		PrivacyScore: t.PrivacyScore, AuthKeyDigest: digestOf(t.AuthKey), AuthSchemaName: t.AuthSchemaName,
 		Operations: t.GetOperations(), Namespace: t.Namespace, Active: t.Active,
 		RESTAccessDisabled: t.RESTAccessDisabled, MCPAccessDisabled: t.MCPAccessDisabled,
 		TracingContentModeMax: t.TracingContentModeMax, AllowInternalHost: t.AllowInternalHost,
