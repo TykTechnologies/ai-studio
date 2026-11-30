@@ -20,12 +20,15 @@ import (
 //
 // The body of PUT is the create input (POST /tools) plus the tool's filters
 // and dependencies, and replaces all of it: an omitted attribute resets to
-// its create default (active true, both gateway access methods off, no
-// tracing cap, allow_internal_host off, no filters, no dependencies).
+// its create default (both gateway access methods off, no tracing cap,
+// allow_internal_host off, no filters, no dependencies). The live switch,
+// whose default depends on the caller, follows POST when omitted on create
+// (live for a caller holding tools:publish, a draft otherwise) and keeps
+// the stored value when omitted on update; a change needs tools:publish.
 // Filters are given as ids (filters) or external_ids (filter_external_ids),
 // dependencies as tool ids (dependencies) or external_ids
-// (dependency_external_ids); external_ids are resolved before anything is
-// written (an unknown one is a 422). The "[redacted]" placeholder of
+// (dependency_external_ids); all are checked before anything is written
+// (an unknown one is a 422 naming it). The "[redacted]" placeholder of
 // responses is refused as an auth_key. A PUT never moves a tool to another
 // Workspace, and two tools whose names give the same slug conflict (409),
 // whatever their external_ids.
@@ -118,9 +121,10 @@ func (a *API) toolRelationIDs(c *gin.Context, numericAttr, extAttr string, kind 
 		return nil, false
 	}
 	if present {
-		ids = refIDs
+		return refIDs, true
 	}
-	return ids, true
+	// Ids are checked before anything is written too (422 naming them).
+	return ids, a.requireLiveIDs(c, kind, ids)
 }
 
 // decodeToolApply binds and checks the body of a PUT by external_id and
@@ -163,8 +167,9 @@ func (a *API) decodeToolApply(c *gin.Context) (*models.Tool, bool) {
 		Name: attrs.Name, Description: attrs.Description, ToolType: attrs.ToolType, OASSpec: attrs.OASSpec,
 		PrivacyScore: attrs.PrivacyScore, AuthKey: attrs.AuthKey, AuthSchemaName: attrs.AuthSchemaName,
 		Namespace: attrs.Namespace,
-		// Omitted: the create defaults.
-		Active:             attrs.Active == nil || *attrs.Active,
+		// Omitted: the create defaults. An omitted active is settled in
+		// authorize: on create POST's rule, on update the stored value.
+		Active:             attrs.Active != nil && *attrs.Active,
 		RESTAccessDisabled: !models.DefaultToolRESTAccessEnabled,
 		MCPAccessDisabled:  !models.DefaultToolMCPAccessEnabled,
 		AllowInternalHost:  attrs.AllowInternalHost != nil && *attrs.AllowInternalHost,
@@ -206,19 +211,24 @@ func (a *API) authorizeToolExternalID(c *gin.Context, op externalIDOp, stored *m
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request was not decoded")
 		return false
 	}
-	// Omitted settings were given their defaults by decode: the checks see
-	// what the apply will store (an omitted active is live, and so needs
-	// tools:publish, on every apply alike).
+	// Omitted settings were given their static defaults by decode: the
+	// checks see what the apply will store. The live switch is the one
+	// whose default depends on the caller: omitted, a create follows
+	// POST's rule (live for a caller who may publish, a draft otherwise)
+	// and an update keeps the stored value.
 	tracing := desired.TracingContentModeMax
 	w := toolWrite{
 		Stored: stored, AuthKey: desired.AuthKey, TracingContentModeMax: &tracing,
-		AllowInternalHost: &desired.AllowInternalHost, Active: &desired.Active,
+		AllowInternalHost: &desired.AllowInternalHost, Active: input.Data.Attributes.Active,
 		Namespace: desired.Namespace, GovernedMetadata: input.Data.Attributes.GovernedMetadata,
 	}
 	if stored == nil {
-		ws, _, ok := a.checkToolWrite(c, w)
-		desired.WorkspaceID = ws
+		ws, active, ok := a.checkToolWrite(c, w)
+		desired.WorkspaceID, desired.Active = ws, active
 		return ok
+	}
+	if input.Data.Attributes.Active == nil {
+		desired.Active = stored.Active
 	}
 	// A PUT keeps the tool in its Workspace; a move is PATCH's.
 	if !a.requireVisible(c, "tools", stored.WorkspaceID, nil) ||

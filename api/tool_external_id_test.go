@@ -14,7 +14,9 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // PUT, GET and DELETE /tools/by-external-id/..., and external_id on POST,
@@ -84,6 +86,15 @@ func TestToolExternalID_ApplyGetDelete(t *testing.T) {
 	assert.False(t, stored.Active)
 	assert.False(t, stored.RESTAccessEnabled())
 
+	// An omitted active keeps the stored value on update: the same body
+	// without it is a no-op, the tool stays a draft.
+	w = performRequest(api.router, http.MethodPut, toolByExt+extID, toolApplyBody("Ext Items", map[string]interface{}{
+		"rest_access_enabled": nil, "auth_key": nil, "operations": nil,
+	}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.False(t, decodeTool(t, w).Attributes.Active)
+	assert.Len(t, events(services.TopicToolUpdated), 1, "a no-op")
+
 	// GET, list filter, DELETE twice, then D2 re-apply.
 	w = performRequest(api.router, http.MethodGet, toolByExt+extID, nil)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -131,6 +142,22 @@ func TestToolExternalID_References(t *testing.T) {
 	assert.Equal(t, []interface{}{"tools/missing"}, decodeExternalIDError(t, w).Errors[0].Meta["missing"])
 	w = performRequest(api.router, http.MethodGet, toolByExt+"tools/main", nil)
 	assert.Equal(t, "d", decodeTool(t, w).Attributes.Description)
+
+	// Unknown numeric ids: 422 naming them, no tool created.
+	for attr, kind := range map[string]string{"filters": "filter", "dependencies": "tool"} {
+		w = performRequest(api.router, http.MethodPut, toolByExt+"tools/bad-ids", toolApplyBody("Bad Ids Tool", map[string]interface{}{
+			attr: []uint{99999},
+		}))
+		require.Equal(t, http.StatusUnprocessableEntity, w.Code, "%s: %s", attr, w.Body.String())
+		meta := decodeExternalIDError(t, w).Errors[0].Meta
+		assert.Equal(t, []interface{}{"99999"}, meta["missing"], attr)
+		assert.Equal(t, kind, meta["kind"], attr)
+		w = performRequest(api.router, http.MethodGet, toolByExt+"tools/bad-ids", nil)
+		assert.Equal(t, http.StatusNotFound, w.Code, attr)
+	}
+	var n int64
+	require.NoError(t, api.service.DB.Model(&models.Tool{}).Where("name = ?", "Bad Ids Tool").Count(&n).Error)
+	assert.Zero(t, n, "no tool row left behind")
 
 	// Both forms: 400. A cycle: 400, nothing written.
 	w = performRequest(api.router, http.MethodPut, toolByExt+"tools/main", toolApplyBody("Main Tool", map[string]interface{}{
@@ -235,4 +262,53 @@ func recordTopics(t *testing.T, api *API, topics ...string) func(topic string) [
 		defer mu.Unlock()
 		return append([]services.ObjectEventPayload(nil), got[topic]...)
 	}
+}
+
+// The tool routes through the real handlers on SQLite and Postgres (CI's
+// external-ids-api suite).
+func TestToolByExternalID_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		api := newExternalIDTestAPI(t, db)
+		extID := "tools/pg-" + string(e)
+		name := "PG Tool " + string(e)
+		w := performRequest(api.router, http.MethodPut, toolByExt+"tools/pg-dep-"+string(e), toolApplyBody(name+" dep", nil))
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		body := toolApplyBody(name, map[string]interface{}{"dependency_external_ids": []string{"tools/pg-dep-" + string(e)}})
+
+		w = performRequest(api.router, http.MethodPut, toolByExt+extID, body)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		created := decodeTool(t, w)
+		require.Len(t, created.Attributes.Dependencies, 1)
+		w = performRequest(api.router, http.MethodPut, toolByExt+extID, body)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Equal(t, created.Attributes.ResourceVersion, decodeTool(t, w).Attributes.ResourceVersion, "a no-op keeps the version")
+
+		// Explicit false survives the default:true column.
+		w = performRequest(api.router, http.MethodPut, toolByExt+extID, toolApplyBody(name, map[string]interface{}{"active": false}))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.False(t, decodeTool(t, w).Attributes.Active)
+
+		w = performRequest(api.router, http.MethodPut, toolByExt+extID, toolApplyBody(name, map[string]interface{}{
+			"dependency_external_ids": []string{"tools/missing"}}))
+		require.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
+		w = performRequest(api.router, http.MethodPut, toolByExt+extID+"-other", toolApplyBody(name, nil))
+		require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+
+		w = performRequest(api.router, http.MethodDelete, toolByExt+extID, nil)
+		require.Equal(t, http.StatusNoContent, w.Code)
+		w = performRequest(api.router, http.MethodPut, toolByExt+extID, body)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		assert.NotEqual(t, created.ID, decodeTool(t, w).ID)
+
+		concurrent := "tools/pg-concurrent-" + string(e)
+		codes := make([]int, 8)
+		pgtest.Concurrently(8, func(i int) error {
+			codes[i] = performRequest(api.router, http.MethodPut, toolByExt+concurrent, toolApplyBody("PG Concurrent Tool "+string(e), nil)).Code
+			return nil
+		})
+		for i, code := range codes {
+			assert.Contains(t, []int{http.StatusCreated, http.StatusOK}, code, "PUT %d", i)
+		}
+		assert.Equal(t, int64(1), pgtest.LiveRows(t, db, "tools", concurrent, true))
+	})
 }
