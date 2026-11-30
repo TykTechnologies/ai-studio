@@ -31,12 +31,18 @@ type AnthropicMessage struct {
 }
 
 // AnthropicContentBlock is one block within a message's content array (or a
-// system block). Different block types populate different fields.
+// system block). Different block types populate different fields. The bridge
+// translates text, image, document, tool_use and tool_result; other types
+// (thinking, redacted_thinking, server tools) are logged and dropped.
 type AnthropicContentBlock struct {
-	Type string `json:"type"` // "text" | "tool_use" | "tool_result"
+	Type string `json:"type"` // "text" | "image" | "document" | "tool_use" | "tool_result" | ...
 
 	// text
 	Text string `json:"text,omitempty"`
+
+	// image and document
+	Source *AnthropicSource `json:"source,omitempty"`
+	Title  string           `json:"title,omitempty"` // document only
 
 	// tool_use (assistant asking to call a tool)
 	ID    string          `json:"id,omitempty"`
@@ -50,6 +56,16 @@ type AnthropicContentBlock struct {
 
 	// prompt caching marker
 	CacheControl *AnthropicCacheControl `json:"cache_control,omitempty"`
+}
+
+// AnthropicSource is an image or document block's source. The bridge accepts
+// "base64" (data is base64) and, for documents, "text" (data is plain text).
+// "url" and other sources are refused: the gateway never fetches URLs.
+type AnthropicSource struct {
+	Type      string `json:"type"` // "base64" | "text" | "url" | ...
+	MediaType string `json:"media_type,omitempty"`
+	Data      string `json:"data,omitempty"`
+	URL       string `json:"url,omitempty"`
 }
 
 // AnthropicCacheControl marks a block as a prompt-cache breakpoint.
@@ -141,21 +157,4 @@ func parseAnthropicBlocks(raw json.RawMessage) ([]AnthropicContentBlock, error) 
 		return nil, err
 	}
 	return blocks, nil
-}
-
-// anthropicContentToText flattens a tool_result content field (string or block
-// array) into plain text for the Bedrock tool result content block.
-func anthropicContentToText(raw json.RawMessage) string {
-	blocks, err := parseAnthropicBlocks(raw)
-	if err != nil {
-		// Fall back to the raw JSON so nothing is silently dropped.
-		return string(raw)
-	}
-	var out string
-	for _, b := range blocks {
-		if b.Type == "text" || b.Text != "" {
-			out += b.Text
-		}
-	}
-	return out
 }

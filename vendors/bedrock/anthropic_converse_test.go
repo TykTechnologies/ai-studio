@@ -1,9 +1,15 @@
 package bedrockVendor
 
 import (
+	"bytes"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSupportsOneHourCacheTTL(t *testing.T) {
@@ -33,4 +39,61 @@ func TestSupportsOneHourCacheTTL(t *testing.T) {
 			assert.Equal(t, tt.want, SupportsOneHourCacheTTL(tt.modelID))
 		})
 	}
+}
+
+func TestAnthropicMessagesToConverse_MediaBlocks(t *testing.T) {
+	img := []byte("png-bytes")
+	pdf := []byte("%PDF")
+	msgs, _ := AnthropicMessagesToConverse([]AnthropicMsg{{Role: "user", Blocks: []AnthropicBlock{
+		{Type: "image", ImageFormat: types.ImageFormatPng, Bytes: img, CachePoint: true},
+		{Type: "document", DocFormat: types.DocumentFormatPdf, DocName: "report", Bytes: pdf},
+		{Type: "tool_result", ToolUseID: "tu1", ResultBlocks: []AnthropicBlock{
+			{Type: "text", Text: "see"},
+			{Type: "text"}, // empty text is skipped
+			{Type: "image", ImageFormat: types.ImageFormatJpeg, Bytes: img},
+			{Type: "document", DocFormat: types.DocumentFormatTxt, DocName: "notes", Bytes: []byte("hi")},
+		}},
+		{Type: "tool_result", ToolUseID: "tu2", ResultText: "plain"},
+	}}}, nil)
+	require.Len(t, msgs, 1)
+	c := msgs[0].Content
+	require.Len(t, c, 5)
+
+	im := c[0].(*types.ContentBlockMemberImage).Value
+	assert.Equal(t, types.ImageFormatPng, im.Format)
+	assert.Equal(t, img, im.Source.(*types.ImageSourceMemberBytes).Value)
+	assert.IsType(t, &types.ContentBlockMemberCachePoint{}, c[1], "the cache point follows the image")
+
+	doc := c[2].(*types.ContentBlockMemberDocument).Value
+	assert.Equal(t, types.DocumentFormatPdf, doc.Format)
+	assert.Equal(t, "report", aws.ToString(doc.Name))
+	assert.Equal(t, pdf, doc.Source.(*types.DocumentSourceMemberBytes).Value)
+
+	tr := c[3].(*types.ContentBlockMemberToolResult).Value.Content
+	require.Len(t, tr, 3)
+	assert.Equal(t, "see", tr[0].(*types.ToolResultContentBlockMemberText).Value)
+	assert.Equal(t, types.ImageFormatJpeg, tr[1].(*types.ToolResultContentBlockMemberImage).Value.Format)
+	assert.Equal(t, "notes", aws.ToString(tr[2].(*types.ToolResultContentBlockMemberDocument).Value.Name))
+
+	plain := c[4].(*types.ContentBlockMemberToolResult).Value.Content
+	require.Len(t, plain, 1, "no sub-blocks: the single text block of ResultText")
+	assert.Equal(t, "plain", plain[0].(*types.ToolResultContentBlockMemberText).Value)
+}
+
+func TestAnthropicMessagesToConverse_UnknownTypeLogged(t *testing.T) {
+	var buf bytes.Buffer
+	prev := log.Logger
+	log.Logger = zerolog.New(&buf)
+	t.Cleanup(func() { log.Logger = prev })
+
+	msgs, _ := AnthropicMessagesToConverse([]AnthropicMsg{{Role: "user", Blocks: []AnthropicBlock{
+		{Type: "thinking", Text: "secret", CachePoint: true},
+		{Type: "text", Text: "hi"},
+		{Type: "tool_result", ToolUseID: "t", ResultBlocks: []AnthropicBlock{{Type: "video"}}},
+	}}}, nil)
+	require.Len(t, msgs, 1)
+	require.Len(t, msgs[0].Content, 2, "the unknown block and its cache point are dropped")
+	assert.Contains(t, buf.String(), `"type":"thinking"`)
+	assert.Contains(t, buf.String(), `"type":"video"`)
+	assert.NotContains(t, buf.String(), "secret")
 }

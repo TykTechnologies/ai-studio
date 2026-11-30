@@ -309,6 +309,14 @@ The operations are counted in the `aistudio_native_*` metrics (see [Observabilit
     *   **Application inference profiles are not shown.** If the default model is an application inference profile ARN (`arn:aws:bedrock:...:application-inference-profile/...`), the id contains neither word and Claude Code drops it. Requests still work; only the picker entry is missing. System inference profile ARNs contain "anthropic" and are shown.
     *   **Don't redirect this path.** Claude Code treats any redirect as a failed discovery, including an ingress redirect from `http://` to `https://`. Point `ANTHROPIC_BASE_URL` at the final URL.
 
+*   **Content blocks:** the endpoint translates `text`, `image`, `document`, `tool_use` and `tool_result` blocks to Bedrock Converse. Images and documents (PDFs included) attached in Claude Code reach the model as files, not as text.
+    *   **Images:** base64 sources in PNG, JPEG, GIF or WebP (`image/png`, `image/jpeg`, `image/gif`, `image/webp`).
+    *   **Documents:** base64 sources in a type Bedrock reads (PDF, CSV, DOC, DOCX, XLS, XLSX, HTML, plain text, Markdown), or a `text` source, sent as plain text. Bedrock needs a name for each document: the gateway uses the block's `title` with only letters, digits, single spaces, hyphens, parentheses and square brackets kept, or `document-1`, `document-2` and so on when there is no usable title. A repeated name gets a ` (2)`, ` (3)` suffix.
+    *   **Tool results** keep their text, image and document parts, so a tool that returns a screenshot passes the image on.
+    *   **Refused with 400 `invalid_request_error`:** a `url` source (the gateway never fetches URLs; send the file as base64), a `file` or `content` source, any other media type, data that is not valid base64, and `tool_result` content that is neither a string nor an array of blocks.
+    *   **Other block types** (`thinking`, `redacted_thinking`, server tool blocks) have no Bedrock mapping here yet. They are dropped, and the gateway logs a warning naming the block type.
+    *   Bedrock's own limits apply, for example on image dimensions and on how many images and documents one request may carry; a request over them gets Bedrock's error. A `cache_control` marker on an image or document works as on any other block.
+
 *   **Prompt caching:** each `cache_control` marker becomes a Bedrock cache point after the same block (system, message or tool). The cache lifetime comes from the marker's `ttl`, which the client chooses per request (Claude Code sends `"1h"` when `promptCacheTtl` is `"1h"`). There is no admin setting.
     *   `"ttl": "1h"` is sent to Bedrock as a one-hour cache point.
     *   No `ttl`, `"5m"`, or any other value gives Bedrock's default 5-minute cache. An unknown value is logged at debug level.
