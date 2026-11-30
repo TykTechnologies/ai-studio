@@ -8,10 +8,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/entitlements"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
@@ -189,7 +191,15 @@ func (a *API) writeExternalIDError(c *gin.Context, kind services.ExternalKind, e
 	var unknown *services.ErrUnknownReferences
 	var priceExists *services.ModelPriceExistsError
 	var slugConflict *models.SlugConflictError
+	var mapped *externalIDStatusError
 	switch {
+	case errors.As(err, &mapped):
+		simpleError(c, mapped.status, mapped.title, mapped.err.Error())
+		c.Abort()
+	case isQuotaExceeded(err):
+		ee, _ := entitlements.AsExceeded(err)
+		helpers.SendErrorResponse(c, ee.HTTPError())
+		c.Abort()
 	case errors.Is(err, models.ErrInvalidExternalID), errors.Is(err, models.ErrInvalidManagedBy):
 		simpleError(c, http.StatusBadRequest, "Bad Request", err.Error())
 	case errors.Is(err, gorm.ErrRecordNotFound):
@@ -233,6 +243,28 @@ func (a *API) writeExternalIDError(c *gin.Context, kind services.ExternalKind, e
 		logger.Errorf("%s%s by external_id: %v", route, kind, err)
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request could not be completed")
 	}
+}
+
+// externalIDStatusError is an error a type's adapter has already mapped to
+// its status (the type's own validation and conflict errors, as its POST,
+// PATCH and DELETE answer them); writeExternalIDError answers it as is.
+type externalIDStatusError struct {
+	status int
+	title  string
+	err    error
+}
+
+func (e *externalIDStatusError) Error() string { return e.err.Error() }
+func (e *externalIDStatusError) Unwrap() error { return e.err }
+
+// withStatus maps err to status for writeExternalIDError.
+func withStatus(status int, err error) error {
+	return &externalIDStatusError{status: status, title: http.StatusText(status), err: err}
+}
+
+func isQuotaExceeded(err error) bool {
+	_, ok := entitlements.AsExceeded(err)
+	return ok
 }
 
 // externalIDOp names the by-external-id operation an authorize hook checks.

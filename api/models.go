@@ -269,6 +269,7 @@ type LLMResponse struct {
 		TracingPropagationOptOut bool   `json:"tracing_propagation_opt_out"`
 		AllowInternalHost        bool   `json:"allow_internal_host"`
 		WorkspaceID              uint   `json:"workspace_id"`
+		ExternalRefAttributes
 	} `json:"attributes"`
 }
 

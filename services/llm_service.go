@@ -500,6 +500,17 @@ func (s *Service) UpdateLLMMetadata(id uint, metadata models.JSONMap) error {
 
 // The following functions remain unchanged
 func (s *Service) DeleteLLM(id uint) error {
+	return s.deleteLLM(id, true)
+}
+
+// DeleteLLMWithoutEvent is DeleteLLM without the system.llm.deleted event,
+// for a caller that emits it itself (DELETE /llms/by-external-id/...,
+// whose event carries the external_id).
+func (s *Service) DeleteLLMWithoutEvent(id uint) error {
+	return s.deleteLLM(id, false)
+}
+
+func (s *Service) deleteLLM(id uint, emit bool) error {
 	llm, err := s.GetLLMByID(id)
 	if err != nil {
 		return err
@@ -559,7 +570,7 @@ func (s *Service) DeleteLLM(id uint) error {
 	}
 
 	// Emit system event
-	if s.SystemEvents != nil {
+	if emit && s.SystemEvents != nil {
 		s.SystemEvents.EmitLLMDeleted(id, 0)
 	}
 
