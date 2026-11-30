@@ -72,13 +72,13 @@ import {
 } from "../../utils/vendorLogos";
 import { useTheme } from "@mui/material/styles";
 import Stack from "@mui/material/Stack";
-import AddIcon from "@mui/icons-material/Add";
 import SettingsIcon from "@mui/icons-material/Settings";
 import LLMFailoverSection, { validateFailover } from "./LLMFailoverSection";
 import { listAll } from "../../utils/listAll";
 import BudgetField from "../common/BudgetField";
 import { ResourceTracingSection } from "../common/TracingSettingsSection";
 import AllowInternalHostSwitch from "../common/AllowInternalHostSwitch";
+import ModelChipInput from "./ModelChipInput";
 import LLMPriceMultipliersField, {
   rowsFromPriceMultipliers,
   validatePriceMultipliers,
@@ -177,8 +177,6 @@ const LLMForm = () => {
   // left alone on save (it is not sent, so nothing attached is dropped).
   const { can } = usePermissions();
   const canReadPlugins = can(P.PLUGINS_READ);
-  const [newModel, setNewModel] = useState("");
-  const [newSelectableModel, setNewSelectableModel] = useState("");
 
   // Unsaved-changes tracking over everything the form saves (the LLM record,
   // its ordered plugins, governed metadata and the Bedrock credentials).
@@ -245,44 +243,9 @@ const LLMForm = () => {
     }
   };
 
-  const handleAddModel = () => {
-    if (newModel.trim()) {
-      setLLM((prev) => ({
-        ...prev,
-        allowed_models: [...(prev.allowed_models || []), newModel.trim()],
-      }));
-      setNewModel("");
-    }
-  };
-
-  const handleDeleteModel = (modelToDelete) => {
-    setLLM((prev) => ({
-      ...prev,
-      allowed_models: prev.allowed_models.filter(
-        (model) => model !== modelToDelete,
-      ),
-    }));
-  };
-
-  const handleAddSelectableModel = () => {
-    const model = newSelectableModel.trim();
-    if (model) {
-      setLLM((prev) => ({
-        ...prev,
-        selectable_models: (prev.selectable_models || []).includes(model)
-          ? prev.selectable_models
-          : [...(prev.selectable_models || []), model],
-      }));
-      setNewSelectableModel("");
-      setErrors(({ selectable_models, ...rest }) => rest);
-    }
-  };
-
-  const handleDeleteSelectableModel = (modelToDelete) => {
-    setLLM((prev) => ({
-      ...prev,
-      selectable_models: (prev.selectable_models || []).filter((model) => model !== modelToDelete),
-    }));
+  // A changed selectable list clears the server's error on it.
+  const setSelectableModels = (list) => {
+    setLLM((prev) => ({ ...prev, selectable_models: list }));
     setErrors(({ selectable_models, ...rest }) => rest);
   };
 
@@ -967,42 +930,13 @@ const LLMForm = () => {
                 (e.g. "^gpt-4.*$") to match the whole name. Leaving this empty
                 allows <strong>all</strong> models.
               </Typography>
-              <Box sx={{ display: "flex", gap: 1, mb: 2 }}>
-                <TextField
-                  fullWidth
-                  label="Model Pattern"
-                  value={newModel}
-                  autoComplete="off"
-                  onChange={(e) => setNewModel(e.target.value)}
-                  placeholder="Enter model pattern (e.g., gpt-4.*)"
-                  onKeyPress={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleAddModel();
-                    }
-                  }}
-                />
-                <IconButton
-                  onClick={handleAddModel}
-                  sx={{ ml: 1 }}
-                >
-                  <AddIcon />
-                </IconButton>
-              </Box>
-              <Stack
-                direction="row"
-                spacing={1}
-                flexWrap="wrap"
-                sx={{ gap: 1 }}
-              >
-                {llm.allowed_models?.map((model, index) => (
-                  <Chip
-                    key={index}
-                    label={model}
-                    onDelete={() => handleDeleteModel(model)}
-                  />
-                ))}
-              </Stack>
+              <ModelChipInput
+                values={llm.allowed_models}
+                onChange={(list) => setLLM((prev) => ({ ...prev, allowed_models: list }))}
+                label="Model Pattern"
+                placeholder="Enter model pattern (e.g., gpt-4.*)"
+                addLabel="Add allowed model pattern"
+              />
             </Grid>
             {llm.vendor === "bedrock" && (
               <Grid item xs={12} data-testid="selectable-models-section">
@@ -1016,41 +950,17 @@ const LLMForm = () => {
                   request for any other model is refused. Each must be allowed by Allowed Models.
                   Leave empty to send every request to the default model.
                 </Typography>
-                <Box sx={{ display: "flex", gap: 1, mb: 2 }}>
-                  <TextField
-                    fullWidth
-                    label="Selectable Model ID"
-                    value={newSelectableModel}
-                    autoComplete="off"
-                    onChange={(e) => setNewSelectableModel(e.target.value)}
-                    placeholder="e.g., global.anthropic.claude-sonnet-4-5-20250929-v1:0"
-                    error={!!errors.selectable_models}
-                    helperText={errors.selectable_models}
-                    inputProps={{ "data-testid": "selectable-model-input" }}
-                    onKeyPress={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        handleAddSelectableModel();
-                      }
-                    }}
-                  />
-                  <IconButton
-                    onClick={handleAddSelectableModel}
-                    sx={{ ml: 1 }}
-                    aria-label="Add selectable model"
-                  >
-                    <AddIcon />
-                  </IconButton>
-                </Box>
-                <Stack direction="row" spacing={1} flexWrap="wrap" sx={{ gap: 1 }}>
-                  {llm.selectable_models?.map((model) => (
-                    <Chip
-                      key={model}
-                      label={model}
-                      onDelete={() => handleDeleteSelectableModel(model)}
-                    />
-                  ))}
-                </Stack>
+                <ModelChipInput
+                  values={llm.selectable_models}
+                  onChange={setSelectableModels}
+                  unique
+                  label="Selectable Model ID"
+                  placeholder="e.g., global.anthropic.claude-sonnet-4-5-20250929-v1:0"
+                  error={errors.selectable_models}
+                  helperText={errors.selectable_models}
+                  inputTestId="selectable-model-input"
+                  addLabel="Add selectable model"
+                />
               </Grid>
             )}
             <Grid item xs={12}>
