@@ -14,7 +14,6 @@
 package netguard
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -362,28 +361,45 @@ func newUnguardedDialer() *net.Dialer {
 // a host allowlist expressible at all, and it does not reopen the
 // DNS-rebinding window the Control hook closes: an exempted name is one the
 // operator has declared may resolve internally, not one an attacker chose.
+//
+// Behind a forward proxy (HTTPS_PROXY / HTTP_PROXY, NO_PROXY honoured) the
+// proxy endpoint is dialled unguarded, since it is operator configuration and
+// is usually an internal address, and the request's target is checked by
+// name instead (checkProxiedTarget) before it is handed to the proxy: an
+// exempt host passes, anything else must resolve, and only to public
+// addresses. Connect-time rebinding protection does not apply to a proxied
+// target; the proxy is responsible for egress. A target that bypasses the
+// proxy (NO_PROXY) is dial-guarded as above.
 func HTTPTransport() *http.Transport {
 	return httpTransport(Exemption{})
 }
 
 // httpTransport is HTTPTransport with an asset's exemption: its hosts are
-// dialled unguarded too.
+// dialled unguarded too, and pass the target check behind a proxy.
 func httpTransport(exempt Exemption) *http.Transport {
-	guarded := NewDialer()
-	unguarded := newUnguardedDialer()
-
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		host, _, err := net.SplitHostPort(address)
-		if err != nil {
-			host = address
-		}
-		if internalHostExempt(host) || exempt.Has(host) {
-			return unguarded.DialContext(ctx, network, address)
-		}
-		return guarded.DialContext(ctx, network, address)
-	}
+	guardProxy(transport, NewDialer(),
+		func(host string) bool { return internalHostExempt(host) || exempt.Has(host) },
+		func(host string) error { return exempt.checkProxiedTarget(host) })
 	return transport
+}
+
+// checkProxiedTarget applies the dial guard's rule to an upstream host by
+// name, for a request that is sent through a forward proxy and so never
+// dialled here: with internal blocking on, a host that is not exempt
+// (LLM_UPSTREAM_ALLOWED_INTERNAL_HOSTS or the asset's own exemption) is
+// refused when it is an internal address, resolves to one, or does not
+// resolve (a proxy-only network lists the hosts it reaches in
+// LLM_UPSTREAM_ALLOWED_INTERNAL_HOSTS). The refusal is a RefusalError naming
+// the host and the settings.
+func (e Exemption) checkProxiedTarget(host string) error {
+	if !blockInternalEnabled() || internalHostExempt(host) || e.Has(host) {
+		return nil
+	}
+	if HostIsInternal(host, lookupIP) {
+		return refusedf("upstream host %q is an internal address, resolves to one, or does not resolve — blocked by %s (behind a proxy the target is checked by name; add the host to %s to allow it)", host, EnvBlockInternal, EnvAllowedInternalHosts)
+	}
+	return nil
 }
 
 // validatingTransport applies ValidateUpstreamURL to every request before

@@ -17,8 +17,8 @@ func stubProxy(t *testing.T, proxyURL string, noProxy ...string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	orig := proxyFromEnvironment
-	proxyFromEnvironment = func(req *http.Request) (*url.URL, error) {
+	orig := ProxyFromEnvironment
+	ProxyFromEnvironment = func(req *http.Request) (*url.URL, error) {
 		for _, h := range noProxy {
 			if req.URL.Hostname() == h {
 				return nil, nil
@@ -26,7 +26,7 @@ func stubProxy(t *testing.T, proxyURL string, noProxy ...string) {
 		}
 		return u, nil
 	}
-	t.Cleanup(func() { proxyFromEnvironment = orig })
+	t.Cleanup(func() { ProxyFromEnvironment = orig })
 }
 
 // Behind a proxy on an internal address, a public registry is reached
