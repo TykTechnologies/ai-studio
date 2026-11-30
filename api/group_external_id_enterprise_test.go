@@ -288,3 +288,30 @@ func normalizeLinks(l [3][]uint) [3][]uint {
 	}
 	return l
 }
+
+// POST and PATCH /groups do not resolve catalogue references by
+// external_id: a body with them is a 400 naming PUT by-external-id, and
+// nothing is written (midsommar-clean-p8a.80).
+func TestGroupRefsByExternalIDRefusedOnPostAndPatch(t *testing.T) {
+	db := apitest.SetupTestDB(t)
+	f := newAppExtFixture(t, db)
+	for _, attr := range []string{"catalogue_external_ids", "data_catalogue_external_ids", "tool_catalogue_external_ids"} {
+		t.Run(attr, func(t *testing.T) {
+			name := fmt.Sprintf("Refs refused %s %d", attr, appExtSeq.Add(1))
+			w := f.do(http.MethodPost, "/api/v1/groups", groupBody(name, map[string]any{attr: []string{"x/missing"}}))
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			assert.Contains(t, w.Body.String(), "PUT /groups/by-external-id/")
+			var n int64
+			require.NoError(t, db.Model(&models.Group{}).Where("name = ?", name).Count(&n).Error)
+			assert.Zero(t, n, "POST wrote nothing")
+
+			w = f.do(http.MethodPost, "/api/v1/groups", groupBody(name, nil))
+			require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+			id := decodeCatalogueDoc(t, w.Body.Bytes()).Data.ID
+			w = f.do(http.MethodPatch, "/api/v1/groups/"+id, groupBody(name+" renamed", map[string]any{attr: []string{"x/missing"}}))
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			require.NoError(t, db.Model(&models.Group{}).Where("name = ?", name).Count(&n).Error)
+			assert.Equal(t, int64(1), n, "PATCH wrote nothing")
+		})
+	}
+}
