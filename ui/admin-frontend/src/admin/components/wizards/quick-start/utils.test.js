@@ -238,89 +238,21 @@ describe('Quick Start Wizard Utils', () => {
   });
 
   describe('validatePassword', () => {
-    test('returns null when all criteria are met', () => {
-      const passwordCriteria = {
-        length: true,
-        number: true,
-        special: true,
-        uppercase: true,
-        lowercase: true
-      };
-      
-      expect(validatePassword(passwordCriteria)).toBeNull();
+    // The shared policy (common/passwordPolicy); its own tests cover the
+    // rules. getConfig here carries no password_policy, so the default is
+    // the server's.
+    test('returns null for a compliant password', () => {
+      expect(validatePassword('qweASD123_')).toBeNull();
     });
 
-    test('returns error message when length criterion is not met', () => {
-      const passwordCriteria = {
-        length: false,
-        number: true,
-        special: true,
-        uppercase: true,
-        lowercase: true
-      };
-      
-      expect(validatePassword(passwordCriteria)).toBe('Password must be at least 8 characters');
-    });
-
-    test('returns error message when number criterion is not met', () => {
-      const passwordCriteria = {
-        length: true,
-        number: false,
-        special: true,
-        uppercase: true,
-        lowercase: true
-      };
-      
-      expect(validatePassword(passwordCriteria)).toBe('Password must contain a number');
-    });
-
-    test('returns error message when special character criterion is not met', () => {
-      const passwordCriteria = {
-        length: true,
-        number: true,
-        special: false,
-        uppercase: true,
-        lowercase: true
-      };
-      
-      expect(validatePassword(passwordCriteria)).toBe('Password must contain a special character');
-    });
-
-    test('returns error message when uppercase criterion is not met', () => {
-      const passwordCriteria = {
-        length: true,
-        number: true,
-        special: true,
-        uppercase: false,
-        lowercase: true
-      };
-      
-      expect(validatePassword(passwordCriteria)).toBe('Password must contain an uppercase letter');
-    });
-
-    test('returns error message when lowercase criterion is not met', () => {
-      const passwordCriteria = {
-        length: true,
-        number: true,
-        special: true,
-        uppercase: true,
-        lowercase: false
-      };
-      
-      expect(validatePassword(passwordCriteria)).toBe('Password must contain a lowercase letter');
-    });
-
-    test('checks criteria in the correct order', () => {
-      const passwordCriteria = {
-        length: false,
-        number: false,
-        special: false,
-        uppercase: false,
-        lowercase: false
-      };
-      
-      // Should return the first error (length) even though all criteria fail
-      expect(validatePassword(passwordCriteria)).toBe('Password must be at least 8 characters');
+    test.each([
+      ['Aa1!', 'Password must be at least 8 characters'],
+      ['password123!', 'Password must contain an uppercase letter'],
+      ['PASSWORD123!', 'Password must contain a lowercase letter'],
+      ['Password!!', 'Password must contain a number'],
+      ['qweASD123', 'Password must contain a special character (anything other than a letter or digit)'],
+    ])('%p: %p', (pw, message) => {
+      expect(validatePassword(pw)).toBe(message);
     });
   });
 });

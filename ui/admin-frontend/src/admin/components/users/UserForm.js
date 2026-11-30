@@ -36,6 +36,8 @@ import {
 } from "../../styles/sharedStyles";
 import { usePermissions } from "../../context/PermissionsContext";
 import RoleSelect from "../roles/RoleSelect";
+import PasswordCriteria from "../../../components/common/PasswordCriteria";
+import { firstFailureMessage } from "../../../common/passwordPolicy";
 import RelationshipPicker from "../common/relationship-picker";
 import { listRoles, sortRoles } from "../../services/rbacService";
 import ConfirmationDialog from "../common/ConfirmationDialog";
@@ -211,7 +213,14 @@ const UserForm = () => {
     // A service account has no email or password: the server generates
     // its address, and it signs in with its API key only.
     if (!isService && !email.trim()) newErrors.email = "Email is required";
-    if (!isService && !id && !password.trim()) newErrors.password = "Password is required";
+    if (!isService && !id) {
+      // The same policy the server enforces on create (/auth/config).
+      if (!password) newErrors.password = "Password is required";
+      else {
+        const passwordError = firstFailureMessage(password);
+        if (passwordError) newErrors.password = passwordError;
+      }
+    }
     // The last team cannot be removed. This used to block the delete click;
     // now it is a validation error on save. A user who arrived with no teams
     // (possible through the API) is not blocked from saving other changes.
@@ -361,9 +370,15 @@ const UserForm = () => {
         return;
       }
       console.error("Error saving user", error);
+      // A 400 carries the server's reason (a password the policy refuses,
+      // an email in use): show it rather than a generic failure.
+      const detail = error?.response?.status === 400 ? error.response.data?.errors?.[0]?.detail : null;
+      if (detail && detail.toLowerCase().startsWith("password")) {
+        setErrors((prev) => ({ ...prev, password: detail }));
+      }
       setSnackbar({
         open: true,
-        message: "Failed to save user. Please try again.",
+        message: detail || "Failed to save user. Please try again.",
         severity: "error",
       });
     }
@@ -581,6 +596,7 @@ const UserForm = () => {
                   helperText={errors.password}
                   required
                 />
+                {password && <PasswordCriteria password={password} />}
               </Grid>
             )}
             <Grid item xs={12}>

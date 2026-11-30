@@ -187,6 +187,8 @@ It is deliberately not enforced inside `services.CreateUser`: host-identity user
 
 The policy is served to the console, unauthenticated, in `/auth/config` as `password_policy: {min_length, require_upper, require_lower, require_digit, require_special}`. No regex goes on the wire; the console implements the same class checks from these fields, so its hints can never disagree with the server.
 
+In the console, `ui/admin-frontend/src/common/passwordPolicy.js` is the only copy of the rules: `checkPassword(pw, policy)` returns `{length, upper, lower, digit, special}`, `meetsPasswordPolicy` and `firstFailureMessage` build on it, and the policy comes from `getConfig().password_policy` (`DEFAULT_PASSWORD_POLICY`, equal to the server's, when absent). Characters are classed by code point (no regex) and length counts code points, as on the server. `components/common/PasswordCriteria.js` is the hint list (length, uppercase, lowercase, number, special). Sign-up, Reset Password, the quick-start owner step and the Users create form all use them, show the hints and refuse to submit until every rule is met; the Users form also shows the server's 400 message. `src/test-utils/passwordSamples.js` mirrors the server's table test so both sides are checked against the same passwords.
+
 ### Admin password actions
 
 An administrator can set another user's password or send them a reset email. Both need `users:write`; a target that is an administrator also goes through `validateAdminPermissions`, as on update. Handlers: `api/user_handlers.go` (`setUserPassword`, `sendUserPasswordReset`); service: `services/user_password.go`.

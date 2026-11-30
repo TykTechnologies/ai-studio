@@ -6,6 +6,7 @@ import AssignOwnerStep from './AssignOwnerStep';
 import { useQuickStart } from './QuickStartContext';
 import { createUser, updateUser, setUserPassword } from '../../../services';
 import { validateEmail, validatePassword } from './utils';
+import { NO_SPECIAL, COMPLIANT } from '../../../../test-utils/passwordSamples';
 
 // Mock the QuickStartContext hook
 jest.mock('./QuickStartContext', () => ({
@@ -98,10 +99,10 @@ jest.mock('../../common/CustomSelectBadge', () => {
   };
 });
 
-// Mock the validation functions
+// Mock the email check; the password check is the real shared policy.
 jest.mock('./utils', () => ({
   validateEmail: jest.fn(),
-  validatePassword: jest.fn(),
+  validatePassword: jest.requireActual('./utils').validatePassword,
 }));
 
 describe('AssignOwnerStep Component', () => {
@@ -202,12 +203,6 @@ describe('AssignOwnerStep Component', () => {
     validateEmail.mockImplementation((email) => {
       if (!email || !/\S+@\S+\.\S+/.test(email)) {
         return "Email is invalid";
-      }
-      return null;
-    });
-    validatePassword.mockImplementation((passwordCriteria) => {
-      if (!passwordCriteria.length) {
-        return "Password must be at least 8 characters";
       }
       return null;
     });
@@ -347,8 +342,34 @@ describe('AssignOwnerStep Component', () => {
     expect(validateEmail('john@example.com')).toBeNull(); // Valid email returns null (no error)
     expect(validateEmail('invalid-email')).toBe('Email is invalid'); // Invalid email returns error message
     
-    // We can't directly test validatePassword without mocking passwordCriteria
-    // So we'll just verify the form can be filled with valid data
+    expect(validatePassword('short')).toBe('Password must be at least 8 characters');
+    expect(validatePassword('Password123!')).toBeNull();
+  });
+
+  test('shows the shared criteria and refuses a password with no special character', async () => {
+    createUser.mockResolvedValue({ id: 'user456' });
+    renderWithTheme(<AssignOwnerStep />);
+    fireEvent.click(screen.getByLabelText('Add a new user'));
+    fireEvent.change(screen.getByTestId('input-name'), { target: { value: 'John Doe' } });
+    fireEvent.change(screen.getByTestId('input-email'), { target: { value: 'john@example.com' } });
+    fireEvent.change(screen.getByTestId('input-password'), { target: { value: NO_SPECIAL } });
+
+    expect(screen.getByTestId('password-criterion-special')).toHaveAttribute('data-met', 'false');
+    expect(screen.getByText('Contains a lowercase letter')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('primary-button'));
+    // Validation marks the password field invalid and stops the save.
+    await waitFor(() => {
+      expect(screen.getByTestId('input-password')).toHaveAttribute('aria-invalid', 'true');
+    });
+    expect(createUser).not.toHaveBeenCalled();
+    expect(mockGoToNextStep).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByTestId('input-password'), { target: { value: COMPLIANT } });
+    fireEvent.click(screen.getByTestId('primary-button'));
+    await waitFor(() => {
+      expect(createUser).toHaveBeenCalledWith(expect.objectContaining({ password: COMPLIANT }));
+    });
   });
 
   test('creates a new user when form is submitted', async () => {

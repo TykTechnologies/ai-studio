@@ -5,14 +5,13 @@ import {
   Box,
   Alert,
   Typography,
-  FormHelperText,
   FormGroup,
 } from "@mui/material";
-import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
-import CancelOutlinedIcon from "@mui/icons-material/CancelOutlined";
 import apiClient from "../../admin/utils/pubClient";
 import { getConfig } from "../../config";
 import AuthLayout from "./AuthLayout";
+import PasswordCriteria from "../../components/common/PasswordCriteria";
+import { firstFailureMessage } from "../../common/passwordPolicy";
 import { PrimaryButton } from "../../admin/styles/sharedStyles";
 import {
   StyledTextField,
@@ -32,12 +31,6 @@ const Register = () => {
   const [error, setError] = useState(null);
   const [passwordFocused, setPasswordFocused] = useState(false);
   const [signupMode, setSignupMode] = useState("both");
-  const [passwordCriteria, setPasswordCriteria] = useState({
-    length: false,
-    number: false,
-    special: false,
-    uppercase: false,
-  });
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -63,28 +56,12 @@ const Register = () => {
     }
   }, []);
 
-  useEffect(() => {
-    const checkPasswordCriteria = () => {
-      setPasswordCriteria({
-        length: password.length >= 8,
-        number: /\d/.test(password),
-        special: /[!@#$%^&*(),.?":{}|<>_+=-~]/.test(password),
-        uppercase: /[A-Z]/.test(password),
-      });
-    };
-    checkPasswordCriteria();
-  }, [password]);
-
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
-    const meetsAllCriteria =
-      password.length >= 8 &&
-      /\d/.test(password) &&
-      /[!@#$%^&*(),.?":{}|<>_+=-~]/.test(password) &&
-      /[A-Z]/.test(password);
-    if (!meetsAllCriteria) {
-      setError("Please ensure all password criteria are met.");
+    const passwordError = firstFailureMessage(password);
+    if (passwordError) {
+      setError(passwordError);
       return;
     }
 
@@ -134,36 +111,6 @@ const Register = () => {
       }
     }
   };
-
-  const renderPasswordCriteria = () => (
-    <Box sx={{ mt: 1 }}>
-      {Object.entries(passwordCriteria).map(([criterion, isMet]) => (
-        <FormHelperText
-          key={criterion}
-          error={!isMet}
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            color: isMet ? 'success.main' : 'error.main',
-            ml: 0
-          }}
-        >
-          {isMet ? (
-            <CheckCircleOutlineIcon color="success" fontSize="small" sx={{ mr: 1 }} />
-          ) : (
-            <CancelOutlinedIcon color="error" fontSize="small" sx={{ mr: 1 }} />
-          )}
-          {criterion === "length"
-            ? "At least 8 characters"
-            : criterion === "number"
-              ? "Contains a number"
-              : criterion === "special"
-                ? "Contains a special character"
-                : "Contains an uppercase letter"}
-        </FormHelperText>
-      ))}
-    </Box>
-  );
 
   return (
     <AuthLayout>
@@ -226,7 +173,7 @@ const Register = () => {
             autoComplete="new-password"
             variant="outlined"
           />
-          {passwordFocused && renderPasswordCriteria()}
+          {passwordFocused && <PasswordCriteria password={password} />}
         </Box>
         
         {signupMode === "both" && (
