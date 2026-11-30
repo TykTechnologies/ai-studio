@@ -397,3 +397,5 @@ The Tool System provides native integration with the Model Context Protocol (MCP
   `tool-operations-usage-over-time` and `tool-calls-per-day` therefore count
   edge and embedded-gateway traffic alike.
 * **Enhanced Security:** More authentication methods, request signing and verification, and rate limiting.
+
+**Declarative management:** Tools can be created, updated and deleted by a caller-defined `external_id` (`PUT /api/v1/tools/by-external-id/{external_id}`); see [External IDs](ExternalIDs.md).

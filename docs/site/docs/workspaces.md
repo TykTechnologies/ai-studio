@@ -227,6 +227,7 @@ The Tyk Operator manages AI Studio objects from Kubernetes and pushes configurat
 The Operator then:
 
 - lists and changes only its own Workspace's objects (`?workspace_id=<id>` on lists, `workspace_id` on creates);
+- applies its objects by their caller-defined `external_id` (`PUT /api/v1/<type>/by-external-id/<external_id>`), so it finds them again after a retry or a rebuild; see [Declarative Management](./declarative-management);
 - reads `GET /api/v1/sync/pending-changes?namespace=<ns>&workspace_id=<id>` before a push: `outside_total` and `stained` say whether changes from outside its Workspace are waiting;
 - pushes with `POST /api/v1/namespaces/<ns>/reload`, choosing in its own configuration how to treat a *stained* push:
   - **allow**: push without a body, and report the foreign changes it read from pending changes as a warning;

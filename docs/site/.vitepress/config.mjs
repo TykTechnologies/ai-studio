@@ -76,6 +76,7 @@ export default defineConfig({
           { text: 'Webhooks (Enterprise)', link: '/docs/webhooks' }, // Outbound event delivery
           { text: 'Roles and Permissions (Enterprise)', link: '/docs/rbac' }, // Fine-grained RBAC
           { text: 'Workspaces (Enterprise)', link: '/docs/workspaces' }, // Scoped roles, service-account Operator recipe
+          { text: 'Declarative Management', link: '/docs/declarative-management' }, // external_id, apply by PUT (Operator, Terraform, GitOps)
           { text: 'Notifications', link: '/docs/notifications' }, // New
           { text: 'Edge Gateways (Enterprise)', link: '/docs/edge-gateways' }, // Enterprise hub-spoke management
           { text: 'Tyk Dashboard MCP Integration (Enterprise)', link: '/docs/tyk-mcp-integration' }, // MCP proxies as portal assets, keys, registration

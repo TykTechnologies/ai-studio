@@ -163,3 +163,5 @@ Topics (`asset_catalog.` prefix, configurable): `asset.created|updated|version_c
 - Update proposals for plugin resources through the submission system (owners edit directly today).
 - Grant expiry (`duration_days` is captured in the request form but not enforced).
 - Bulk actions and CSV export in the admin UI.
+
+**Declarative management:** LLM, data and tool catalogues can be created, updated and deleted by a caller-defined `external_id` (`PUT /api/v1/catalogues/by-external-id/{external_id}`); see [External IDs](ExternalIDs.md).

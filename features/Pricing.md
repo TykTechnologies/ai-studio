@@ -137,3 +137,5 @@ Bedrock reports no model in its responses, so a record is named and priced by th
 The derivation reads the identifier only and is used for pricing only (the allowed-models check still runs on the identifier as sent). An application inference profile, a provisioned, custom or imported model, a prompt router and any ARN outside the `bedrock` service have opaque ids: nothing is derived, even when the id is spelled like a model, and the call stays unpriced unless the ARN itself has a price. A geography prefix is stripped only from an id whose remainder has the `provider.model` shape.
 
 When the price comes from a derived name, the chat record's `name` is that priced model and `requested_model` keeps what the client sent, so recalculation (`UpdateModelPriceAndRecalculate`, which matches by name) and analytics treat every spelling of a model as that model. Studio creates the usual zero-price row for each name it looks up.
+
+**Declarative management:** Model prices can be created, updated and deleted by a caller-defined `external_id` (`PUT /api/v1/model-prices/by-external-id/{external_id}`); see [External IDs](ExternalIDs.md).
