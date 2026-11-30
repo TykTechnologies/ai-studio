@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -516,4 +517,19 @@ func TestApplyPanicReleasesLock_Postgres(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, res.Created)
 	})
+}
+
+// A Postgres database opened on an existing pool, without its DSN, has no
+// separate lock pool: Apply refuses it rather than lock on the pool its
+// writes use.
+func TestApplyNeedsTheDSN_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 4)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	noDSN, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB}), &gorm.Config{})
+	require.NoError(t, err)
+	a, _ := newPriceAdapter(t)
+	_, err = services.Apply(context.Background(), noDSN, a, uniqueExtID("prices/no-dsn"), price("gpt-no-dsn", 0.001), services.ApplyOptions[models.ModelPrice]{})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "DSN")
 }
