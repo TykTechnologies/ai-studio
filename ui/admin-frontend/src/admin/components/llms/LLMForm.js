@@ -107,6 +107,7 @@ const LLMForm = () => {
     filters: [],
     default_model: "",
     allowed_models: [],
+    selectable_models: [], // Bedrock only: models clients may pick (Claude Code's /model picker)
     monthly_budget: null,
     budget_start_date: null,
     namespace: "", // Added for edge availability
@@ -177,6 +178,7 @@ const LLMForm = () => {
   const { can } = usePermissions();
   const canReadPlugins = can(P.PLUGINS_READ);
   const [newModel, setNewModel] = useState("");
+  const [newSelectableModel, setNewSelectableModel] = useState("");
 
   // Unsaved-changes tracking over everything the form saves (the LLM record,
   // its ordered plugins, governed metadata and the Bedrock credentials).
@@ -262,6 +264,28 @@ const LLMForm = () => {
     }));
   };
 
+  const handleAddSelectableModel = () => {
+    const model = newSelectableModel.trim();
+    if (model) {
+      setLLM((prev) => ({
+        ...prev,
+        selectable_models: (prev.selectable_models || []).includes(model)
+          ? prev.selectable_models
+          : [...(prev.selectable_models || []), model],
+      }));
+      setNewSelectableModel("");
+      setErrors(({ selectable_models, ...rest }) => rest);
+    }
+  };
+
+  const handleDeleteSelectableModel = (modelToDelete) => {
+    setLLM((prev) => ({
+      ...prev,
+      selectable_models: (prev.selectable_models || []).filter((model) => model !== modelToDelete),
+    }));
+    setErrors(({ selectable_models, ...rest }) => rest);
+  };
+
   const fetchFilters = async () => {
     setFiltersLoading(true);
     try {
@@ -321,6 +345,7 @@ const LLMForm = () => {
         dont_log_bodies: llmData.dont_log_bodies || false,
         failover: llmData.failover?.targets?.length ? llmData.failover : null,
         vendor_workspace_id: llmData.vendor_workspace_id || "",
+        selectable_models: llmData.selectable_models || [],
         tracing_content_mode_max: llmData.tracing_content_mode_max || "",
         tracing_propagation_opt_out: Boolean(llmData.tracing_propagation_opt_out),
         allow_internal_host: Boolean(llmData.allow_internal_host),
@@ -512,6 +537,9 @@ const LLMForm = () => {
           governed_metadata: governedMetadata,
           // Only Anthropic uses the pin; switching vendor away clears it.
           vendor_workspace_id: llm.vendor === "anthropic" ? llm.vendor_workspace_id : "",
+          // Only Bedrock has selectable models. Other vendors send [], so moving
+          // a provider off Bedrock clears a stored list (the server refuses one).
+          selectable_models: llm.vendor === "bedrock" ? llm.selectable_models || [] : [],
           // The whole map replaces the stored one; null removes every override.
           price_multipliers: validatePriceMultipliers(priceMultiplierRows).map,
           // An empty waterfall is sent as null so a PATCH clears it.
@@ -580,6 +608,11 @@ const LLMForm = () => {
       }
       if (error.response?.status === 400 && detail && detail.startsWith("price_multipliers")) {
         setPriceMultiplierServerError(detail);
+        setSnackbar({ open: true, message: detail, severity: "error" });
+        return;
+      }
+      if (error.response?.status === 400 && detail && detail.startsWith("selectable")) {
+        setErrors((prev) => ({ ...prev, selectable_models: detail }));
         setSnackbar({ open: true, message: detail, severity: "error" });
         return;
       }
@@ -971,6 +1004,55 @@ const LLMForm = () => {
                 ))}
               </Stack>
             </Grid>
+            {llm.vendor === "bedrock" && (
+              <Grid item xs={12} data-testid="selectable-models-section">
+                <Typography variant="subtitle2" gutterBottom>
+                  Selectable Models
+                </Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                  Bedrock model IDs that clients of the Anthropic endpoint may pick, for
+                  example <strong>us.anthropic.claude-haiku-4-5-20251001-v1:0</strong>. These
+                  models appear in Claude Code's /model picker for this model provider, and a
+                  request for any other model is refused. Each must be allowed by Allowed Models.
+                  Leave empty to send every request to the default model.
+                </Typography>
+                <Box sx={{ display: "flex", gap: 1, mb: 2 }}>
+                  <TextField
+                    fullWidth
+                    label="Selectable Model ID"
+                    value={newSelectableModel}
+                    autoComplete="off"
+                    onChange={(e) => setNewSelectableModel(e.target.value)}
+                    placeholder="e.g., global.anthropic.claude-sonnet-4-5-20250929-v1:0"
+                    error={!!errors.selectable_models}
+                    helperText={errors.selectable_models}
+                    inputProps={{ "data-testid": "selectable-model-input" }}
+                    onKeyPress={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddSelectableModel();
+                      }
+                    }}
+                  />
+                  <IconButton
+                    onClick={handleAddSelectableModel}
+                    sx={{ ml: 1 }}
+                    aria-label="Add selectable model"
+                  >
+                    <AddIcon />
+                  </IconButton>
+                </Box>
+                <Stack direction="row" spacing={1} flexWrap="wrap" sx={{ gap: 1 }}>
+                  {llm.selectable_models?.map((model) => (
+                    <Chip
+                      key={model}
+                      label={model}
+                      onDelete={() => handleDeleteSelectableModel(model)}
+                    />
+                  ))}
+                </Stack>
+              </Grid>
+            )}
             <Grid item xs={12}>
               <LLMFailoverSection
                 value={llm.failover}

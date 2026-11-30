@@ -781,6 +781,39 @@ const LLMDetails = () => {
                 "legacy-gpt-4o". Anchor with ^ and $ to match the whole name.
               </Typography>
             </Grid>
+            {llm.attributes.vendor === "bedrock" && (
+              <>
+                <Grid item xs={3}>
+                  <FieldLabel>Selectable Models:</FieldLabel>
+                </Grid>
+                <Grid item xs={9} data-testid="llm-selectable-models">
+                  {llm.attributes.selectable_models?.length ? (
+                    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
+                      {llm.attributes.selectable_models.map((model) => (
+                        <Chip
+                          key={model}
+                          label={model}
+                          color="primary"
+                          variant="outlined"
+                          sx={{
+                            backgroundColor: theme.palette.background.paper,
+                            "& .MuiChip-label": {
+                              color: theme.palette.text.primary,
+                            },
+                          }}
+                        />
+                      ))}
+                    </Box>
+                  ) : (
+                    <FieldValue>None: every request uses the default model</FieldValue>
+                  )}
+                  <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
+                    Claude Code's /model picker shows these models for this model provider, and
+                    the Anthropic endpoint refuses any other.
+                  </Typography>
+                </Grid>
+              </>
+            )}
             <Grid item xs={3}>
               <FieldLabel>Failover:</FieldLabel>
             </Grid>

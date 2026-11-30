@@ -19,7 +19,8 @@ export const createLLM = async (llmData) => {
           active: llmData.active !== undefined ? llmData.active : true,
           filters: llmData.filters || [],
           default_model: llmData.defaultModel || "",
-          allowed_models: llmData.allowedModels || []
+          allowed_models: llmData.allowedModels || [],
+          selectable_models: llmData.llmProvider === "bedrock" ? llmData.selectableModels || [] : []
         }
       }
     };
@@ -29,6 +30,14 @@ export const createLLM = async (llmData) => {
   } catch (error) {
     throw handleApiError(error);
   }
+};
+
+// selectableModelsPatch is the selectable_models a PATCH sends: Bedrock's
+// list when the caller has one (absent keeps the stored list), and [] for
+// other vendors, so moving a provider off Bedrock clears it.
+const selectableModelsPatch = (llmData) => {
+  if (llmData.llmProvider !== "bedrock") return { selectable_models: [] };
+  return llmData.selectableModels !== undefined ? { selectable_models: llmData.selectableModels } : {};
 };
 
 export const updateLLM = async (llmId, llmData) => {
@@ -48,7 +57,8 @@ export const updateLLM = async (llmId, llmData) => {
           active: llmData.active !== undefined ? llmData.active : true,
           filters: llmData.filters || [],
           default_model: llmData.defaultModel || "",
-          allowed_models: llmData.allowedModels || []
+          allowed_models: llmData.allowedModels || [],
+          ...selectableModelsPatch(llmData)
         }
       }
     };

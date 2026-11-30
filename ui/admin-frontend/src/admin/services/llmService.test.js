@@ -33,7 +33,8 @@ describe('llmService', () => {
             active: false,
             filters: [1],
             default_model: 'def',
-            allowed_models: ['gpt']
+            allowed_models: ['gpt'],
+            selectable_models: []
           }
         }
       };
@@ -93,7 +94,8 @@ describe('llmService', () => {
             active: true,
             filters: [2],
             default_model: 'def',
-            allowed_models: ['gpt4']
+            allowed_models: ['gpt4'],
+            selectable_models: []
           }
         }
       };
@@ -119,6 +121,32 @@ describe('llmService', () => {
       jest.spyOn(apiClient, 'patch').mockRejectedValueOnce(new Error('fail'));
       jest.spyOn(require('./utils/errorHandler'), 'handleApiError').mockImplementation(e => new Error('handled'));
       await expect(llmService.updateLLM('id', {})).rejects.toThrow('handled');
+    });
+  });
+
+  describe('selectable_models (Bedrock only)', () => {
+    const sent = (method) => apiClient[method].mock.calls[apiClient[method].mock.calls.length - 1][1].data.attributes;
+    beforeEach(() => {
+      jest.spyOn(apiClient, 'post').mockResolvedValue({ data: { data: {} } });
+      jest.spyOn(apiClient, 'patch').mockResolvedValue({ data: { data: {} } });
+    });
+
+    it('sends the list on a Bedrock create, and [] for other vendors', async () => {
+      await llmService.createLLM({ name: 'B', llmProvider: 'bedrock', selectableModels: ['us.anthropic.claude-haiku-4-5-20251001-v1:0'] });
+      expect(sent('post').selectable_models).toEqual(['us.anthropic.claude-haiku-4-5-20251001-v1:0']);
+      await llmService.createLLM({ name: 'B', llmProvider: 'bedrock' });
+      expect(sent('post').selectable_models).toEqual([]);
+      await llmService.createLLM({ name: 'O', llmProvider: 'openai', selectableModels: ['x'] });
+      expect(sent('post').selectable_models).toEqual([]);
+    });
+
+    it('on update, keeps a Bedrock list it was not given and clears it off Bedrock', async () => {
+      await llmService.updateLLM('1', { name: 'B', llmProvider: 'bedrock' });
+      expect(sent('patch')).not.toHaveProperty('selectable_models');
+      await llmService.updateLLM('1', { name: 'B', llmProvider: 'bedrock', selectableModels: ['m'] });
+      expect(sent('patch').selectable_models).toEqual(['m']);
+      await llmService.updateLLM('1', { name: 'O', llmProvider: 'openai' });
+      expect(sent('patch').selectable_models).toEqual([]);
     });
   });
 });
