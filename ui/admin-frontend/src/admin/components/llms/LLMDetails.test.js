@@ -192,6 +192,33 @@ describe("LLMDetails native API resource signing key", () => {
     expect(await screen.findByText("batch ×0.4, priority ×1.2")).toBeInTheDocument();
   });
 
+  it("lists a Bedrock provider's selectable models, or says there are none", async () => {
+    mockVendor("bedrock");
+    const base = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url) => {
+      if (url === "/llms/7") {
+        return base(url).then((res) => {
+          res.data.data.attributes.selectable_models = [
+            "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+            "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+          ];
+          return res;
+        });
+      }
+      return base(url);
+    });
+    renderWith(["llms:read"]);
+    expect(await screen.findByText("us.anthropic.claude-haiku-4-5-20251001-v1:0")).toBeInTheDocument();
+    expect(screen.getByText("global.anthropic.claude-sonnet-4-5-20250929-v1:0")).toBeInTheDocument();
+    expect(screen.getByText("Selectable Models:")).toBeInTheDocument();
+  });
+
+  it("says a Bedrock provider without selectable models uses the default model", async () => {
+    mockVendor("bedrock");
+    renderWith(["llms:read"]);
+    expect(await screen.findByText("None: every request uses the default model")).toBeInTheDocument();
+  });
+
   it("shows no workspace row for other vendors", async () => {
     mockVendor("openai");
     renderWith(["llms:read"]);
@@ -199,6 +226,7 @@ describe("LLMDetails native API resource signing key", () => {
     expect(screen.queryByText("Workspace:")).not.toBeInTheDocument();
     expect(screen.queryByText("API key's default workspace")).not.toBeInTheDocument();
     expect(screen.queryByText("Price Multipliers:")).not.toBeInTheDocument();
+    expect(screen.queryByText("Selectable Models:")).not.toBeInTheDocument();
   });
 
   it("does not fetch or show it for a vendor without native resource IDs", async () => {
