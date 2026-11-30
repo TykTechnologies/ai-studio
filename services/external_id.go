@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/models/extref"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 // The external_id service framework (features/ExternalIDs.md, TAS-49):
@@ -172,14 +174,20 @@ type externalRefPtr[T any] interface {
 }
 
 // ApplyAdapter wires one type to Apply. Create and Update are the type's
-// existing service paths, so hooks, secret encryption and derived fields
-// stay correct; they MUST write on the tx they are given (Apply holds the
-// row lock in it), never on a connection of their own.
+// existing service paths (the ones POST and PATCH use), so hooks, secret
+// encryption, derived fields and their own transactions stay as they are;
+// they write on the db they are given (Apply's handle, with its context).
+// Apply does not wrap them in a transaction of its own: it serializes the
+// applies of one external_id with a lock (see Apply), so the atomicity of
+// one apply is that of those paths. Anything that can refuse the request
+// (unknown references, permissions) must be checked before Create or
+// Update writes, as POST and PATCH do.
 //
 // desired has no id (Apply refuses one: ids are the server's). When a
-// create loses a race, Apply retries once from a shallow copy of desired as
-// it was passed in, so changes a failed Create made to desired's own fields
-// (timestamps, hook stamps, an inline association's id such as
+// create loses a race to a writer that does not take the lock (a POST with
+// the same external_id), Apply retries once from a shallow copy of desired
+// as it was passed in, so changes a failed Create made to desired's own
+// fields (timestamps, hook stamps, an inline association's id such as
 // App.Credential.ID) are undone. Elements of slices or pointed-to structs
 // are shared with that copy, so Create must not rely on them being
 // unchanged after a failure: build association rows from desired's values
@@ -188,27 +196,37 @@ type externalRefPtr[T any] interface {
 type ApplyAdapter[T any] struct {
 	// Kind is the type (its table and event object type).
 	Kind ExternalKind
-	// Load reads the live object id on tx with everything Owned and Update
-	// need (associations). Nil: tx.First.
-	Load func(tx *gorm.DB, id uint) (*T, error)
+	// Load reads the live object id with everything Owned and Update need
+	// (associations). Nil: db.First.
+	Load func(db *gorm.DB, id uint) (*T, error)
 	// Owned returns the operator-owned view of an object: the attributes
 	// of the type's create input, normalised (nil and empty slices alike,
 	// associations as sorted ids). Apply compares stored and desired by the
 	// JSON of this view (plus managed_by) to detect a no-op. external_id
 	// itself need not be in it. Required.
 	Owned func(obj *T) any
-	// Create creates desired (ExternalRef already set) on tx and returns
-	// the stored object. Required.
-	Create func(tx *gorm.DB, desired *T) (*T, error)
-	// Update replaces stored's operator-owned attributes with desired's on
-	// tx and returns the stored object. Server-owned fields (credentials,
-	// derived slugs, counters) come from stored. Required.
-	Update func(tx *gorm.DB, stored, desired *T) (*T, error)
-	// AfterCommit runs after the transaction commits, only when Apply
-	// created or changed the object: system events, proxy reloads, edge
-	// pushes. Never on a no-op. Optional.
+	// Create creates desired (ExternalRef already set) through the type's
+	// create path and returns the stored object. Required.
+	Create func(db *gorm.DB, desired *T) (*T, error)
+	// Update replaces stored's operator-owned attributes with desired's
+	// through the type's update path and returns the stored object.
+	// Server-owned fields (credentials, derived slugs, counters) come from
+	// stored. Required.
+	Update func(db *gorm.DB, stored, desired *T) (*T, error)
+	// AfterCommit runs once the apply has written and released its lock,
+	// only when it created or changed the object: system events, proxy
+	// reloads, edge pushes the type's path does not do itself. Never on a
+	// no-op. Optional.
 	AfterCommit func(obj *T, created bool)
 }
+
+// DefaultApplyLockTimeout bounds the wait for another apply of the same
+// external_id (ApplyOptions.LockTimeout).
+const DefaultApplyLockTimeout = 30 * time.Second
+
+// ErrApplyLockTimeout: another apply of the same external_id held it for
+// longer than the lock timeout. The request can be retried.
+var ErrApplyLockTimeout = errors.New("another apply of this external_id is in progress; retry later")
 
 // ApplyOptions are the per-call options of Apply.
 type ApplyOptions[T any] struct {
@@ -219,6 +237,9 @@ type ApplyOptions[T any] struct {
 	// (the If-Match hook, p8a.13); return ErrPreconditionFailed when stale.
 	// Not called on create.
 	Precondition func(stored *T) error
+	// LockTimeout bounds the wait for the external_id's lock; 0 is
+	// DefaultApplyLockTimeout.
+	LockTimeout time.Duration
 }
 
 // ApplyResult is Apply's outcome.
@@ -237,11 +258,13 @@ type ApplyResult[T any] struct {
 // nothing otherwise. desired's ExternalRef is set from extID and
 // opts.ManagedBy.
 //
-// The row is locked for the decision: SELECT ... FOR UPDATE on Postgres; on
-// SQLite a write first (UPDATE ... SET id = id), so the transaction holds
-// the write lock before it reads. Two applies of a new external_id racing
-// to create it both insert; the loser fails on the external_id index, and
-// its transaction is retried once, which finds the winner's row.
+// Applies of one (kind, external_id) are serialized, across replicas, by a
+// lock held for the whole apply: on Postgres pg_advisory_xact_lock in a
+// short transaction of its own (released when it ends, also on any error
+// or a dropped connection, and correct behind transaction-mode poolers);
+// on SQLite, which is single-process, an in-process keyed mutex. The wait
+// is bounded (ErrApplyLockTimeout). The writes themselves run through the
+// adapter's paths on db, outside that transaction.
 func Apply[T any, P externalRefPtr[T]](ctx context.Context, db *gorm.DB, a ApplyAdapter[T], extID string, desired P, opts ApplyOptions[T]) (ApplyResult[T], error) {
 	var none ApplyResult[T]
 	if extID == "" {
@@ -267,85 +290,84 @@ func Apply[T any, P externalRefPtr[T]](ctx context.Context, db *gorm.DB, a Apply
 	}
 	desired.SetExternalRef(extID, opts.ManagedBy)
 	// A failed Create changes desired (timestamps, hook stamps, the ids of
-	// association rows its transaction rolled back); the retry starts from
-	// this copy. It is shallow: see ApplyAdapter.
+	// association rows it wrote); the retry starts from this copy. It is
+	// shallow: see ApplyAdapter.
 	pristine := *desired
 
+	db = db.WithContext(ctx)
+	unlock, err := lockApply(ctx, db, a.Kind, extID, opts.LockTimeout)
+	if err != nil {
+		return none, err
+	}
+	res, err := applyLocked(db, a, table, extID, desired, &pristine, opts)
+	unlock()
+	if err != nil {
+		return none, err
+	}
+	if res.Changed && a.AfterCommit != nil {
+		a.AfterCommit(res.Object, res.Created)
+	}
+	return res, nil
+}
+
+// applyLocked is Apply's decision and write, under the external_id's lock.
+func applyLocked[T any, P externalRefPtr[T]](db *gorm.DB, a ApplyAdapter[T], table, extID string, desired P, pristine *T, opts ApplyOptions[T]) (ApplyResult[T], error) {
 	for attempt := 0; ; attempt++ {
 		if attempt > 0 {
-			*desired = pristine
+			*desired = *pristine
 		}
-		var res ApplyResult[T]
-		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			id, found, err := lockExternalID(tx, table, extID)
-			if err != nil {
-				return err
-			}
-			if !found {
-				obj, err := a.Create(tx, (*T)(desired))
-				if err != nil {
-					return err
-				}
-				res = ApplyResult[T]{Object: obj, Created: true, Changed: true}
-				return nil
-			}
-			stored, err := loadApplied(tx, a, id)
-			if err != nil {
-				return err
-			}
-			if opts.Precondition != nil {
-				if err := opts.Precondition(stored); err != nil {
-					return err
-				}
-			}
-			same, err := sameSpec(a, stored, (*T)(desired), opts.ManagedBy)
-			if err != nil {
-				return err
-			}
-			if same {
-				res = ApplyResult[T]{Object: stored}
-				return nil
-			}
-			obj, err := a.Update(tx, stored, (*T)(desired))
-			if err != nil {
-				return err
-			}
-			res = ApplyResult[T]{Object: obj, Changed: true}
-			return nil
-		})
-		if err != nil {
-			if attempt == 0 && models.IsUniqueViolation(err) && liveExternalID(db.WithContext(ctx), table, extID) {
-				// A concurrent apply created it first: apply again, now
-				// as an update (or a no-op).
-				continue
-			}
-			return none, err
+		res, err := applyOnce(db, a, table, extID, (*T)(desired), opts)
+		if err != nil && attempt == 0 && models.IsUniqueViolation(err) && liveExternalID(db, table, extID) {
+			// A writer that does not take the lock (a POST with this
+			// external_id) created it first: apply again, now as an update
+			// (or a no-op).
+			continue
 		}
-		if res.Changed && a.AfterCommit != nil {
-			a.AfterCommit(res.Object, res.Created)
-		}
-		return res, nil
+		return res, err
 	}
 }
 
-// lockExternalID finds the live row of table with extID and locks it for
-// tx: FOR UPDATE on Postgres; on SQLite a write first, which takes the
-// database write lock before the read, so two applies cannot both read and
-// then deadlock upgrading to write.
-func lockExternalID(tx *gorm.DB, table, extID string) (uint, bool, error) {
-	q := tx.Session(&gorm.Session{NewDB: true})
-	where := "external_id = ? AND deleted_at IS NULL"
-	if tx.Dialector.Name() == "sqlite" {
-		if err := q.Exec("UPDATE "+table+" SET id = id WHERE "+where, extID).Error; err != nil {
-			return 0, false, err
+func applyOnce[T any](db *gorm.DB, a ApplyAdapter[T], table, extID string, desired *T, opts ApplyOptions[T]) (ApplyResult[T], error) {
+	var none ApplyResult[T]
+	id, found, err := findExternalID(db, table, extID)
+	if err != nil {
+		return none, err
+	}
+	if !found {
+		obj, err := a.Create(db, desired)
+		if err != nil {
+			return none, err
+		}
+		return ApplyResult[T]{Object: obj, Created: true, Changed: true}, nil
+	}
+	stored, err := loadApplied(db, a, id)
+	if err != nil {
+		return none, err
+	}
+	if opts.Precondition != nil {
+		if err := opts.Precondition(stored); err != nil {
+			return none, err
 		}
 	}
-	sel := q.Table(table).Where(where, extID).Limit(1)
-	if tx.Dialector.Name() == "postgres" {
-		sel = sel.Clauses(clause.Locking{Strength: "UPDATE"})
+	same, err := sameSpec(a, stored, desired, opts.ManagedBy)
+	if err != nil {
+		return none, err
 	}
+	if same {
+		return ApplyResult[T]{Object: stored}, nil
+	}
+	obj, err := a.Update(db, stored, desired)
+	if err != nil {
+		return none, err
+	}
+	return ApplyResult[T]{Object: obj, Changed: true}, nil
+}
+
+// findExternalID returns the id of the live row of table with extID.
+func findExternalID(db *gorm.DB, table, extID string) (uint, bool, error) {
 	var ids []uint
-	if err := sel.Pluck("id", &ids).Error; err != nil {
+	if err := db.Session(&gorm.Session{NewDB: true}).Table(table).
+		Where("external_id = ? AND deleted_at IS NULL", extID).Limit(1).Pluck("id", &ids).Error; err != nil {
 		return 0, false, err
 	}
 	if len(ids) == 0 {
@@ -354,20 +376,107 @@ func lockExternalID(tx *gorm.DB, table, extID string) (uint, bool, error) {
 	return ids[0], true, nil
 }
 
-// liveExternalID reports whether a live row of table has extID (read
-// outside the failed transaction).
+// lockApply takes the lock of (kind, extID) and returns its release.
+func lockApply(ctx context.Context, db *gorm.DB, kind ExternalKind, extID string, timeout time.Duration) (func(), error) {
+	if timeout <= 0 {
+		timeout = DefaultApplyLockTimeout
+	}
+	key := string(kind) + ":" + extID
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if db.Dialector.Name() != "postgres" {
+		release, err := applyLocks.lock(waitCtx, key)
+		if err != nil {
+			return nil, lockWaitError(ctx, err)
+		}
+		return release, nil
+	}
+	// The transaction holds the lock until it ends; it is begun on ctx,
+	// not waitCtx, which ends once the lock is taken.
+	lockTx := db.Session(&gorm.Session{NewDB: true}).WithContext(ctx).Begin()
+	if lockTx.Error != nil {
+		return nil, lockTx.Error
+	}
+	if err := lockTx.WithContext(waitCtx).Exec("SELECT pg_advisory_xact_lock(hashtext(?))", key).Error; err != nil {
+		lockTx.Rollback()
+		return nil, lockWaitError(ctx, err)
+	}
+	return func() { lockTx.Rollback() }, nil
+}
+
+// lockWaitError is the error of a lock wait that failed: the caller's own
+// context ending, or ErrApplyLockTimeout.
+func lockWaitError(ctx context.Context, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "canceling statement") {
+		return ErrApplyLockTimeout
+	}
+	return err
+}
+
+// applyLocks is the in-process lock of each (kind, external_id) being
+// applied on SQLite.
+var applyLocks = &keyedLocks{m: map[string]*keyedLock{}}
+
+type keyedLocks struct {
+	mu sync.Mutex
+	m  map[string]*keyedLock
+}
+
+type keyedLock struct {
+	ch   chan struct{}
+	refs int
+}
+
+// lock takes key's lock, waiting at most until ctx ends.
+func (k *keyedLocks) lock(ctx context.Context, key string) (func(), error) {
+	k.mu.Lock()
+	l := k.m[key]
+	if l == nil {
+		l = &keyedLock{ch: make(chan struct{}, 1)}
+		k.m[key] = l
+	}
+	l.refs++
+	k.mu.Unlock()
+	select {
+	case l.ch <- struct{}{}:
+		var once sync.Once
+		return func() {
+			once.Do(func() {
+				<-l.ch
+				k.release(key, l)
+			})
+		}, nil
+	case <-ctx.Done():
+		k.release(key, l)
+		return nil, ctx.Err()
+	}
+}
+
+func (k *keyedLocks) release(key string, l *keyedLock) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	l.refs--
+	if l.refs == 0 {
+		delete(k.m, key)
+	}
+}
+
+// liveExternalID reports whether a live row of table has extID.
 func liveExternalID(db *gorm.DB, table, extID string) bool {
 	var n int64
 	err := db.Table(table).Where("external_id = ? AND deleted_at IS NULL", extID).Count(&n).Error
 	return err == nil && n > 0
 }
 
-func loadApplied[T any](tx *gorm.DB, a ApplyAdapter[T], id uint) (*T, error) {
+func loadApplied[T any](db *gorm.DB, a ApplyAdapter[T], id uint) (*T, error) {
 	if a.Load != nil {
-		return a.Load(tx, id)
+		return a.Load(db, id)
 	}
 	obj := new(T)
-	if err := tx.First(obj, id).Error; err != nil {
+	if err := db.First(obj, id).Error; err != nil {
 		return nil, err
 	}
 	return obj, nil

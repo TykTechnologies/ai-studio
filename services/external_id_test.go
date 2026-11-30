@@ -181,7 +181,12 @@ func TestApplyConcurrent_Postgres(t *testing.T) {
 		ctx := context.Background()
 		a, log := newPriceAdapter(t)
 		extID := uniqueExtID("prices/concurrent")
-		var created atomic.Int32
+		var created, creates atomic.Int32
+		create := a.Create
+		a.Create = func(db *gorm.DB, desired *models.ModelPrice) (*models.ModelPrice, error) {
+			creates.Add(1)
+			return create(db, desired)
+		}
 		var errs []error
 		require.NoError(t, pgtest.Within(t, 30*time.Second, "10 concurrent applies", func() error {
 			errs = pgtest.Concurrently(10, func(i int) error {
@@ -199,68 +204,123 @@ func TestApplyConcurrent_Postgres(t *testing.T) {
 		}
 		assert.Equal(t, int64(1), pgtest.LiveRows(t, db, "model_prices", extID, true))
 		assert.Equal(t, int32(1), created.Load())
+		assert.Equal(t, int32(1), creates.Load(), "the lock serializes the applies: one creates, the rest find it")
 		assert.Equal(t, 1, log.count(services.TopicModelPriceCreated))
 		assert.Equal(t, 0, log.count(services.TopicModelPriceUpdated))
 	})
 }
 
-// The same on Postgres with the race forced: every apply reaches Create
-// (none found the row) before any inserts, so all but one fail on the
-// external_id index and must be retried into no-ops. (SQLite cannot race
-// here: the first write serializes the applies.)
-func TestApplyConcurrentForcedRace_Postgres(t *testing.T) {
-	db := pgtest.OpenPostgres(t, 40)
-	ctx := context.Background()
-	a, log := newPriceAdapter(t)
-	const n = 10
-	var arrived atomic.Int32
-	allIn := make(chan struct{})
-	var creates atomic.Int32
-	create := a.Create
-	// The retry finds the winner's row and compares it with desired
-	// (Owned): desired must be as passed in, not as the failed Create left
-	// it (CreatedAt set by gorm before the insert failed).
-	var dirtyRetries, desiredCompared atomic.Int32
-	owned := a.Owned
-	a.Owned = func(p *models.ModelPrice) any {
-		if p.ID == 0 {
-			desiredCompared.Add(1)
-			if !p.CreatedAt.IsZero() {
-				dirtyRetries.Add(1)
+// A writer that does not take the apply lock (a POST with the same
+// external_id) can create the row between Apply's find and its Create:
+// Create then fails on the external_id index, and Apply retries once,
+// under the lock, from desired as passed in, which finds that row.
+func TestApplyRetryAfterUnlockedWriter_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		a, log := newPriceAdapter(t)
+		extID := uniqueExtID("prices/outside-writer")
+
+		// The retry compares the competitor's row with desired (Owned):
+		// desired must be as passed in, not as the failed Create left it
+		// (CreatedAt set by gorm before the insert failed).
+		var dirty, compared, creates atomic.Int32
+		owned := a.Owned
+		a.Owned = func(p *models.ModelPrice) any {
+			if p.ID == 0 {
+				compared.Add(1)
+				if !p.CreatedAt.IsZero() {
+					dirty.Add(1)
+				}
 			}
+			return owned(p)
 		}
-		return owned(p)
-	}
-	a.Create = func(tx *gorm.DB, desired *models.ModelPrice) (*models.ModelPrice, error) {
-		creates.Add(1)
-		if arrived.Add(1) == n {
-			close(allIn)
+		create := a.Create
+		a.Create = func(db *gorm.DB, desired *models.ModelPrice) (*models.ModelPrice, error) {
+			if creates.Add(1) == 1 {
+				competitor := price("gpt-outside", 0.001)
+				competitor.ExternalID = extID
+				require.NoError(t, competitor.Create(db))
+			}
+			return create(db, desired)
 		}
-		select {
-		case <-allIn:
-		case <-time.After(10 * time.Second):
+
+		res, err := services.Apply(ctx, db, a, extID, price("gpt-outside-2", 0.002), services.ApplyOptions[models.ModelPrice]{})
+		require.NoError(t, err)
+		assert.False(t, res.Created)
+		assert.True(t, res.Changed, "the competitor's row is updated to the spec")
+		assert.Equal(t, "gpt-outside-2", res.Object.ModelName)
+		assert.Equal(t, int32(1), creates.Load())
+		assert.Equal(t, int32(1), compared.Load())
+		assert.Zero(t, dirty.Load(), "the retry compares desired as passed in")
+		assert.Equal(t, int64(1), pgtest.LiveRows(t, db, "model_prices", extID, true))
+		assert.Equal(t, 0, log.count(services.TopicModelPriceCreated))
+		assert.Equal(t, 1, log.count(services.TopicModelPriceUpdated))
+	})
+}
+
+// A failing Create does not leave the external_id locked.
+func TestApplyLockReleasedOnError_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		a, _ := newPriceAdapter(t)
+		extID := uniqueExtID("prices/failing")
+		failing := a
+		failing.Create = func(*gorm.DB, *models.ModelPrice) (*models.ModelPrice, error) {
+			return nil, errors.New("create failed")
 		}
-		return create(tx, desired)
-	}
-	extID := uniqueExtID("prices/forced-race")
-	var errs []error
-	require.NoError(t, pgtest.Within(t, 60*time.Second, "10 racing applies", func() error {
-		errs = pgtest.Concurrently(n, func(i int) error {
-			_, err := services.Apply(ctx, db, a, extID, price("gpt-race", 0.001),
-				services.ApplyOptions[models.ModelPrice]{ManagedBy: "tyk-operator"})
+		_, err := services.Apply(ctx, db, failing, extID, price("gpt-failing", 0.001), services.ApplyOptions[models.ModelPrice]{})
+		require.EqualError(t, err, "create failed")
+
+		require.NoError(t, pgtest.Within(t, 10*time.Second, "apply after a failed one", func() error {
+			res, err := services.Apply(ctx, db, a, extID, price("gpt-failing", 0.001),
+				services.ApplyOptions[models.ModelPrice]{LockTimeout: 5 * time.Second})
+			if err == nil {
+				assert.True(t, res.Created)
+			}
 			return err
-		})
-		return nil
-	}))
-	for i, err := range errs {
-		assert.NoError(t, err, "apply %d", i)
-	}
-	assert.Equal(t, int32(n), creates.Load(), "every apply tried to create")
-	assert.Equal(t, int32(n-1), desiredCompared.Load(), "every loser retried and compared")
-	assert.Zero(t, dirtyRetries.Load(), "the retry compares desired as passed in")
-	assert.Equal(t, int64(1), pgtest.LiveRows(t, db, "model_prices", extID, true))
-	assert.Equal(t, 1, log.count(services.TopicModelPriceCreated))
-	assert.Equal(t, 0, log.count(services.TopicModelPriceUpdated))
+		}))
+	})
+}
+
+// A second apply of an external_id waits for the first, at most the lock
+// timeout, then fails with ErrApplyLockTimeout; other external IDs are not
+// held up.
+func TestApplyLockTimeout_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		a, _ := newPriceAdapter(t)
+		extID := uniqueExtID("prices/held")
+		entered, release := make(chan struct{}), make(chan struct{})
+		holding := a
+		holding.Create = func(db *gorm.DB, desired *models.ModelPrice) (*models.ModelPrice, error) {
+			close(entered)
+			<-release
+			return a.Create(db, desired)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := services.Apply(ctx, db, holding, extID, price("gpt-held", 0.001), services.ApplyOptions[models.ModelPrice]{})
+			done <- err
+		}()
+		<-entered
+
+		start := time.Now()
+		_, err := services.Apply(ctx, db, a, extID, price("gpt-held", 0.001),
+			services.ApplyOptions[models.ModelPrice]{LockTimeout: 300 * time.Millisecond})
+		assert.ErrorIs(t, err, services.ErrApplyLockTimeout)
+		assert.Less(t, time.Since(start), 5*time.Second)
+
+		other, err := services.Apply(ctx, db, a, uniqueExtID("prices/free"), price("gpt-free", 0.001),
+			services.ApplyOptions[models.ModelPrice]{LockTimeout: 5 * time.Second})
+		require.NoError(t, err)
+		assert.True(t, other.Created)
+
+		close(release)
+		require.NoError(t, <-done)
+		res, err := services.Apply(ctx, db, a, extID, price("gpt-held", 0.001), services.ApplyOptions[models.ModelPrice]{})
+		require.NoError(t, err)
+		assert.False(t, res.Changed)
+	})
 }
 
 // D2: after a delete, re-applying the same body creates a new row.
