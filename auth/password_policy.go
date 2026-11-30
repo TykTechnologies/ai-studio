@@ -1,9 +1,6 @@
 package auth
 
-import (
-	"fmt"
-	"unicode/utf8"
-)
+import "fmt"
 
 // PasswordPolicy is the one set of password rules. The server enforces it
 // (Register, password reset, admin user create) and serves it to the console
@@ -68,7 +65,9 @@ func (e *PasswordPolicyError) Error() string { return e.message }
 // lower, digit, special. It is empty when the password meets the policy.
 func (p PasswordPolicy) Failures(password string) []PasswordRule {
 	var hasUpper, hasLower, hasDigit, hasSpecial bool
+	length := 0 // characters (code points), counted in the same pass
 	for _, r := range password {
+		length++
 		switch {
 		case r >= 'A' && r <= 'Z':
 			hasUpper = true
@@ -82,7 +81,7 @@ func (p PasswordPolicy) Failures(password string) []PasswordRule {
 	}
 
 	var failed []PasswordRule
-	if utf8.RuneCountInString(password) < p.MinLength {
+	if length < p.MinLength {
 		failed = append(failed, PasswordRuleLength)
 	}
 	if p.RequireUpper && !hasUpper {

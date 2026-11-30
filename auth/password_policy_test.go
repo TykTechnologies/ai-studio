@@ -2,6 +2,8 @@ package auth
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -65,7 +67,7 @@ func TestPasswordPolicyFailures(t *testing.T) {
 func TestPasswordPolicyMessages(t *testing.T) {
 	err := ValidatePassword("Aa1!")
 	require.Error(t, err)
-	assert.Equal(t, "password must be at least 8 characters long", err.Error())
+	assert.Equal(t, fmt.Sprintf("password must be at least %d characters long", DefaultPasswordPolicy().MinLength), err.Error())
 
 	err = ValidatePassword("password123!")
 	require.Error(t, err)
@@ -76,11 +78,12 @@ func TestPasswordPolicyMessages(t *testing.T) {
 // special set is a subset of "anything outside [A-Za-z0-9]".
 func TestPasswordPolicyAcceptsOldSpecialSet(t *testing.T) {
 	const oldSpecial = `!@#$%^&*(),.?":{}|<>`
+	minLength := DefaultPasswordPolicy().MinLength
 	for _, r := range oldSpecial {
 		for _, base := range []string{"Passw0rd", "aB3xxxxx", "Zz9"} {
 			pw := base + string(r)
-			if len(pw) < 8 {
-				pw += "yyyyy"
+			if n := minLength - len(pw); n > 0 {
+				pw += strings.Repeat("y", n)
 			}
 			assert.NoError(t, ValidatePassword(pw), "%q", pw)
 			assert.NoError(t, ValidatePassword(string(r)+pw), "%q", string(r)+pw)

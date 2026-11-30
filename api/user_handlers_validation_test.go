@@ -126,16 +126,19 @@ func TestAuthConfig_ServesPasswordPolicy(t *testing.T) {
 	w := performRequest(api.router, "GET", "/auth/config", nil)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
+	// The wire shape the console reads: exactly these five fields, with the
+	// values of the policy the server enforces.
 	var body struct {
 		PasswordPolicy map[string]interface{} `json:"password_policy"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	policy := auth.DefaultPasswordPolicy()
 	assert.Equal(t, map[string]interface{}{
-		"min_length":      float64(8),
-		"require_upper":   true,
-		"require_lower":   true,
-		"require_digit":   true,
-		"require_special": true,
+		"min_length":      float64(policy.MinLength),
+		"require_upper":   policy.RequireUpper,
+		"require_lower":   policy.RequireLower,
+		"require_digit":   policy.RequireDigit,
+		"require_special": policy.RequireSpecial,
 	}, body.PasswordPolicy)
 
 	var cfg FrontendConfig
