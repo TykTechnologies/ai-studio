@@ -211,51 +211,76 @@ func TestApplyConcurrent_Postgres(t *testing.T) {
 	})
 }
 
-// A writer that does not take the apply lock (a POST with the same
-// external_id) can create the row between Apply's find and its Create:
-// Create then fails on the external_id index, and Apply retries once,
-// under the lock, from desired as passed in, which finds that row.
-func TestApplyRetryAfterUnlockedWriter_Postgres(t *testing.T) {
+// A POST (which does not take the apply lock) racing a PUT apply of the
+// same external_id: exactly one row; the loser's error is the unique
+// violation the API answers with 409 naming the existing object (never a
+// 5xx); applying again then succeeds as an update (design 4.2: no retry).
+func TestApplyRacingPost_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
 		ctx := context.Background()
-		a, log := newPriceAdapter(t)
-		extID := uniqueExtID("prices/outside-writer")
+		// The create a POST with an external_id ends in, without the
+		// apply lock.
+		post := func(extID, model string) error {
+			p := price(model, 0.001)
+			p.ExternalID = extID
+			return p.Create(db)
+		}
+		// conflictsOn is what the API's 409 needs: a unique violation and
+		// a live row with the external_id to name.
+		conflictsOn := func(t *testing.T, err error, extID string) {
+			t.Helper()
+			require.Error(t, err)
+			assert.True(t, models.IsUniqueViolation(err), "%v", err)
+			_, rerr := services.ResolveExternalID(db, services.ExternalKindModelPrice, extID)
+			assert.NoError(t, rerr, "the winner's row is there to name")
+		}
 
-		// The retry compares the competitor's row with desired (Owned):
-		// desired must be as passed in, not as the failed Create left it
-		// (CreatedAt set by gorm before the insert failed).
-		var dirty, compared, creates atomic.Int32
-		owned := a.Owned
-		a.Owned = func(p *models.ModelPrice) any {
-			if p.ID == 0 {
-				compared.Add(1)
-				if !p.CreatedAt.IsZero() {
-					dirty.Add(1)
+		t.Run("POST wins inside the apply", func(t *testing.T) {
+			a, log := newPriceAdapter(t)
+			extID := uniqueExtID("prices/post-race")
+			create := a.Create
+			a.Create = func(db *gorm.DB, desired *models.ModelPrice) (*models.ModelPrice, error) {
+				require.NoError(t, post(extID, "gpt-post-race-post"))
+				return create(db, desired)
+			}
+			_, err := services.Apply(ctx, db, a, extID, price("gpt-post-race-put", 0.002), services.ApplyOptions[models.ModelPrice]{})
+			conflictsOn(t, err, extID)
+			assert.Equal(t, int64(1), pgtest.LiveRows(t, db, "model_prices", extID, true))
+			assert.Zero(t, log.count(services.TopicModelPriceCreated))
+
+			a2, _ := newPriceAdapter(t)
+			res, err := services.Apply(ctx, db, a2, extID, price("gpt-post-race-put", 0.002), services.ApplyOptions[models.ModelPrice]{})
+			require.NoError(t, err, "re-apply")
+			assert.False(t, res.Created)
+			assert.True(t, res.Changed)
+			assert.Equal(t, int64(1), pgtest.LiveRows(t, db, "model_prices", extID, true))
+		})
+
+		t.Run("concurrent", func(t *testing.T) {
+			a, _ := newPriceAdapter(t)
+			for round := 0; round < 20; round++ {
+				extID := uniqueExtID("prices/post-race-conc")
+				errs := pgtest.Concurrently(2, func(i int) error {
+					if i == 0 {
+						_, err := services.Apply(ctx, db, a, extID, price(fmt.Sprintf("gpt-conc-put-%d", round), 0.002), services.ApplyOptions[models.ModelPrice]{})
+						return err
+					}
+					return post(extID, fmt.Sprintf("gpt-conc-post-%d", round))
+				})
+				assert.Equal(t, int64(1), pgtest.LiveRows(t, db, "model_prices", extID, true), "round %d", round)
+				failed := 0
+				for _, err := range errs {
+					if err != nil {
+						failed++
+						conflictsOn(t, err, extID)
+					}
 				}
+				assert.LessOrEqual(t, failed, 1, "round %d: %v", round, errs)
+				res, err := services.Apply(ctx, db, a, extID, price(fmt.Sprintf("gpt-conc-put-%d", round), 0.002), services.ApplyOptions[models.ModelPrice]{})
+				require.NoError(t, err, "round %d re-apply", round)
+				assert.False(t, res.Created)
 			}
-			return owned(p)
-		}
-		create := a.Create
-		a.Create = func(db *gorm.DB, desired *models.ModelPrice) (*models.ModelPrice, error) {
-			if creates.Add(1) == 1 {
-				competitor := price("gpt-outside", 0.001)
-				competitor.ExternalID = extID
-				require.NoError(t, competitor.Create(db))
-			}
-			return create(db, desired)
-		}
-
-		res, err := services.Apply(ctx, db, a, extID, price("gpt-outside-2", 0.002), services.ApplyOptions[models.ModelPrice]{})
-		require.NoError(t, err)
-		assert.False(t, res.Created)
-		assert.True(t, res.Changed, "the competitor's row is updated to the spec")
-		assert.Equal(t, "gpt-outside-2", res.Object.ModelName)
-		assert.Equal(t, int32(1), creates.Load())
-		assert.Equal(t, int32(1), compared.Load())
-		assert.Zero(t, dirty.Load(), "the retry compares desired as passed in")
-		assert.Equal(t, int64(1), pgtest.LiveRows(t, db, "model_prices", extID, true))
-		assert.Equal(t, 0, log.count(services.TopicModelPriceCreated))
-		assert.Equal(t, 1, log.count(services.TopicModelPriceUpdated))
+		})
 	})
 }
 

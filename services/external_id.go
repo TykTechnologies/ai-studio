@@ -182,16 +182,11 @@ type externalRefPtr[T any] interface {
 // (unknown references, permissions) must be checked before Create or
 // Update writes, as POST and PATCH do.
 //
-// desired has no id (Apply refuses one: ids are the server's). When a
-// create loses a race to a writer that does not take the lock (a POST with
-// the same external_id), Apply retries once from a shallow copy of desired
-// as it was passed in, so changes a failed Create made to desired's own
-// fields (timestamps, hook stamps, an inline association's id such as
-// App.Credential.ID) are undone. Elements of slices or pointed-to structs
-// are shared with that copy, so Create must not rely on them being
-// unchanged after a failure: build association rows from desired's values
-// (ids to link, specs) rather than saving desired's slices in place, or
-// clear the ids it set when it fails.
+// desired has no id (Apply refuses one: ids are the server's). Applies
+// are serialized by the lock, so a create can only lose a race to a writer
+// that does not take it (a POST with the same external_id): Create then
+// fails on the external_id index and Apply returns that error (the API
+// answers 409 naming the existing object); applying again updates it.
 type ApplyAdapter[T any] struct {
 	// Kind is the type (its table and event object type).
 	Kind ExternalKind
@@ -288,10 +283,6 @@ func Apply[T any, P externalRefPtr[T]](ctx context.Context, db *gorm.DB, a Apply
 		return none, errDesiredHasID
 	}
 	desired.SetExternalRef(extID, opts.ManagedBy)
-	// A failed Create changes desired (timestamps, hook stamps, the ids of
-	// association rows it wrote); the retry starts from this copy. It is
-	// shallow: see ApplyAdapter.
-	pristine := *desired
 
 	db = db.WithContext(ctx)
 	unlock, err := lockApply(ctx, db, a.Kind, extID, opts.LockTimeout)
@@ -302,7 +293,7 @@ func Apply[T any, P externalRefPtr[T]](ctx context.Context, db *gorm.DB, a Apply
 		// Deferred: an adapter that panics (gin recovers it) must not
 		// leave the external_id locked.
 		defer unlock()
-		return applyLocked(db, a, table, extID, desired, &pristine, opts)
+		return applyOnce(db, a, table, extID, (*T)(desired), opts)
 	}()
 	if err != nil {
 		return none, err
@@ -313,23 +304,7 @@ func Apply[T any, P externalRefPtr[T]](ctx context.Context, db *gorm.DB, a Apply
 	return res, nil
 }
 
-// applyLocked is Apply's decision and write, under the external_id's lock.
-func applyLocked[T any, P externalRefPtr[T]](db *gorm.DB, a ApplyAdapter[T], table, extID string, desired P, pristine *T, opts ApplyOptions[T]) (ApplyResult[T], error) {
-	for attempt := 0; ; attempt++ {
-		if attempt > 0 {
-			*desired = *pristine
-		}
-		res, err := applyOnce(db, a, table, extID, (*T)(desired), opts)
-		if err != nil && attempt == 0 && models.IsUniqueViolation(err) && liveExternalID(db, table, extID) {
-			// A writer that does not take the lock (a POST with this
-			// external_id) created it first: apply again, now as an update
-			// (or a no-op).
-			continue
-		}
-		return res, err
-	}
-}
-
+// applyOnce is Apply's decision and write, under the external_id's lock.
 func applyOnce[T any](db *gorm.DB, a ApplyAdapter[T], table, extID string, desired *T, opts ApplyOptions[T]) (ApplyResult[T], error) {
 	var none ApplyResult[T]
 	id, found, err := findExternalID(db, table, extID)
@@ -377,13 +352,6 @@ func findExternalID(db *gorm.DB, table, extID string) (uint, bool, error) {
 		return 0, false, nil
 	}
 	return ids[0], true, nil
-}
-
-// liveExternalID reports whether a live row of table has extID.
-func liveExternalID(db *gorm.DB, table, extID string) bool {
-	var n int64
-	err := db.Table(table).Where("external_id = ? AND deleted_at IS NULL", extID).Count(&n).Error
-	return err == nil && n > 0
 }
 
 func loadApplied[T any](db *gorm.DB, a ApplyAdapter[T], id uint) (*T, error) {
