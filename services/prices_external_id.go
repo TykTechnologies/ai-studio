@@ -32,10 +32,10 @@ func (sp ModelPriceSpec) ModelPrice() *models.ModelPrice {
 }
 
 // modelPriceTakenOn returns a *ModelPriceExistsError when another price than
-// id has the model and vendor (idx_model_vendor), read on tx.
-func modelPriceTakenOn(tx *gorm.DB, id uint, modelName, vendor string) error {
+// id has the model and vendor (idx_model_vendor).
+func modelPriceTakenOn(db *gorm.DB, id uint, modelName, vendor string) error {
 	other := &models.ModelPrice{}
-	err := other.GetByModelNameAndVendor(tx, modelName, vendor)
+	err := other.GetByModelNameAndVendor(db, modelName, vendor)
 	if errors.Is(err, gorm.ErrRecordNotFound) || err == nil && other.ID == id {
 		return nil
 	}
@@ -46,8 +46,9 @@ func modelPriceTakenOn(tx *gorm.DB, id uint, modelName, vendor string) error {
 }
 
 // ModelPriceApplyAdapter wires model prices to Apply (PUT
-// /model-prices/by-external-id/...). It writes on the apply's transaction
-// and emits the system.model_price.* events after commit. Unlike POST, it
+// /model-prices/by-external-id/...). It writes through the model price
+// paths on Apply's db and emits the system.model_price.* events once the
+// apply is done. Unlike POST, it
 // never fills (adopts) an existing unpriced row of the same model and
 // vendor: that row's id is in a *ModelPriceExistsError (409), and it can be
 // adopted with PATCH /model-prices/{id} and an external_id.

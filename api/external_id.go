@@ -59,7 +59,7 @@ func bindExternalRef(c *gin.Context) (models.ExternalRef, error) {
 type ExternalRefAttributes struct {
 	ExternalID string `json:"external_id"`
 	ManagedBy  string `json:"managed_by"`
-	// The object's version (its last update, RFC 3339 with nanoseconds); also the ETag of single-object responses.
+	// The object's version (its last update, RFC 3339 to the microsecond); also the ETag of single-object responses.
 	ResourceVersion string `json:"resource_version"`
 }
 
@@ -75,7 +75,9 @@ func externalRefAttributes(obj interface{}) ExternalRefAttributes {
 	return out
 }
 
-// resourceVersion is obj's UpdatedAt as RFC 3339 with nanoseconds, or "".
+// resourceVersion is obj's UpdatedAt as RFC 3339, to the microsecond (what
+// Postgres stores: the object just written and the same object read back
+// have the same version), or "".
 func resourceVersion(obj interface{}) string {
 	v := reflect.ValueOf(obj)
 	for v.Kind() == reflect.Ptr {
@@ -95,7 +97,7 @@ func resourceVersion(obj interface{}) string {
 	if !ok || t.IsZero() {
 		return ""
 	}
-	return t.UTC().Format(time.RFC3339Nano)
+	return t.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
 }
 
 func isNilPtr(v interface{}) bool {
@@ -176,6 +178,7 @@ func writeExternalIDErrorBody(c *gin.Context, status int, title, detail string, 
 //	409 duplicate external_id (meta: existing_id, external_id), an
 //	    external_id that cannot change, a natural-key conflict
 //	412 stale precondition (If-Match)
+//	503 another apply of the external_id held its lock too long (retry)
 //	422 unknown external_id references (meta: kind, missing)
 //	500 anything else
 //
@@ -192,6 +195,8 @@ func (a *API) writeExternalIDError(c *gin.Context, kind services.ExternalKind, e
 		simpleError(c, http.StatusNotFound, "Not Found", fmt.Sprintf("no %s with that id", kind))
 	case errors.Is(err, models.ErrExternalIDImmutable):
 		simpleError(c, http.StatusConflict, "Conflict", err.Error())
+	case errors.Is(err, services.ErrApplyLockTimeout):
+		simpleError(c, http.StatusServiceUnavailable, "Service Unavailable", err.Error())
 	case errors.Is(err, services.ErrPreconditionFailed):
 		simpleError(c, http.StatusPreconditionFailed, "Precondition Failed", err.Error())
 	case errors.As(err, &unknown):

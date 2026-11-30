@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -253,6 +254,7 @@ func TestWriteExternalIDError(t *testing.T) {
 		return w
 	}
 	assert.Equal(t, http.StatusPreconditionFailed, run(services.ErrPreconditionFailed).Code)
+	assert.Equal(t, http.StatusServiceUnavailable, run(services.ErrApplyLockTimeout).Code)
 	w := run(&services.ErrUnknownReferences{Kind: services.ExternalKindLLM, Missing: []string{"llms/a", "llms/b"}})
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code)
 	meta := decodeExternalIDError(t, w).Errors[0].Meta
@@ -298,4 +300,18 @@ func extTestID(t *testing.T, s string) uint {
 	n, err := strconv.ParseUint(s, 10, 64)
 	require.NoError(t, err)
 	return uint(n)
+}
+
+// The version is to the microsecond, what Postgres stores: the object a
+// create returns (UpdatedAt in memory, with nanoseconds) and the same
+// object read back have the same version (midsommar-clean-p8a.61).
+func TestResourceVersionIsToTheMicrosecond(t *testing.T) {
+	at := time.Date(2026, 11, 30, 5, 0, 9, 631891403, time.UTC)
+	written := &models.ModelPrice{}
+	written.UpdatedAt = at
+	readBack := &models.ModelPrice{}
+	readBack.UpdatedAt = at.Truncate(time.Microsecond)
+	assert.Equal(t, "2026-11-30T05:00:09.631891Z", resourceVersion(written))
+	assert.Equal(t, resourceVersion(written), resourceVersion(readBack))
+	assert.Equal(t, "", resourceVersion(&models.ModelPrice{}))
 }
