@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
@@ -46,6 +47,8 @@ func (a *API) filterExternalIDRoutes() externalIDRoutes[models.Filter] {
 			return a.service.DeleteFilterWithoutEvent(f.ID)
 		},
 		serialize: func(f *models.Filter) interface{} { return a.filterResponseIn(f) },
+		idOf:      func(f *models.Filter) uint { return f.ID },
+		updatedAt: func(f *models.Filter) time.Time { return f.UpdatedAt },
 	}
 }
 
