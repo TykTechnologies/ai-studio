@@ -381,7 +381,11 @@ func (h externalIDRoutes[T]) put(c *gin.Context) {
 		status = http.StatusCreated
 	}
 	setResourceVersionETag(c, res.Object)
-	c.JSON(status, gin.H{"data": h.serialize(res.Object)})
+	resp := gin.H{"data": h.serialize(res.Object)}
+	if meta, ok := c.Get(externalIDMetaKey); ok {
+		resp["meta"] = meta // e.g. a governed metadata write error
+	}
+	c.JSON(status, resp)
 }
 
 func (h externalIDRoutes[T]) get(c *gin.Context) {

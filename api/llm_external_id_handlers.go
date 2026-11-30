@@ -54,10 +54,10 @@ func (a *API) llmExternalIDRoutes() externalIDRoutes[models.LLM] {
 			if l, err := a.service.GetLLMByID(res.Object.ID); err == nil {
 				res.Object = l
 			}
-			if in := llmApplyInput(c); in != nil && in.Data.Attributes.GovernedMetadata != nil {
+			if in := llmApplyInput(c); in != nil {
 				// Governed metadata (Enterprise) is stored apart from the
-				// LLM, as on POST and PATCH.
-				a.persistGovernedMetadata(c, models.GovernedObjectTypeLLM, models.BuiltinObjectID(res.Object.ID), in.Data.Attributes.GovernedMetadata)
+				// LLM, only when it differs.
+				a.applyGovernedMetadata(c, models.GovernedObjectTypeLLM, models.BuiltinObjectID(res.Object.ID), in.Data.Attributes.GovernedMetadata)
 			}
 			return res, nil
 		},
@@ -261,71 +261,30 @@ func (a *API) authorizeLLMExternalID(c *gin.Context, op externalIDOp, stored *mo
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request was not decoded")
 		return false
 	}
-	gm := input.Data.Attributes.GovernedMetadata
-	newFields := llmCredentialFields(desired.APIKey, desired.APIEndpoint, desired.Metadata)
-	if stored == nil {
-		if !a.validateGovernedMetadataInput(c, models.GovernedObjectTypeLLM, gm, true) {
-			return false
-		}
-		ws, ok := a.resolveCreateFromBody(c, "llms")
-		if !ok {
-			return false
-		}
-		desired.WorkspaceID = ws
-		if !a.requireSecretRefsIn(c, ws, nil, newFields) ||
-			!a.requireTracingWrite(c, desired.TracingContentModeMax != "" || desired.TracingPropagationOptOut) {
-			return false
-		}
-		if _, ok := allowInternalHostUpdate(c, false, &desired.AllowInternalHost); !ok {
-			return false
-		}
-		if !a.requirePublishToCreateLiveIn(c, "llms", ws, desired.Active) {
-			return false
-		}
-		return !desired.Active || a.publishGateOpen(c, models.GovernedObjectTypeLLM, "", gm)
+	w := llmWrite{
+		Stored: stored, APIKey: desired.APIKey, APIEndpoint: desired.APIEndpoint, Metadata: desired.Metadata,
+		TracingContentModeMax:    desired.TracingContentModeMax,
+		TracingPropagationOptOut: desired.TracingPropagationOptOut,
+		AllowInternalHost:        &desired.AllowInternalHost,
+		Active:                   desired.Active,
+		GovernedMetadata:         input.Data.Attributes.GovernedMetadata,
 	}
-
-	if !a.requireVisible(c, "llms", stored.WorkspaceID, nil) {
-		return false
+	if stored == nil {
+		ws, ok := a.checkLLMWrite(c, w)
+		desired.WorkspaceID = ws
+		return ok
 	}
 	// A PUT keeps the LLM in its Workspace; a move is PATCH's.
-	requested, ok := boundWorkspaceID(c)
-	if !ok {
+	if !a.requireVisible(c, "llms", stored.WorkspaceID, nil) ||
+		!a.refuseWorkspaceMove(c, stored.WorkspaceID, "LLM", "/llms/{id}") {
 		return false
-	}
-	if requested != nil {
-		current, ok := a.effectiveWorkspaceID(c, stored.WorkspaceID)
-		if !ok {
-			return false
-		}
-		if *requested != current {
-			simpleError(c, http.StatusBadRequest, "Bad Request",
-				"a PUT by external_id does not move an LLM to another Workspace; use PATCH /llms/{id}")
-			return false
-		}
 	}
 	if _, ok := a.checkObjectUpdate(c, "llms", stored.WorkspaceID, nil); !ok {
 		return false
 	}
-	if !a.requireSecretRefsIn(c, stored.WorkspaceID,
-		llmCredentialFields(stored.APIKey, stored.APIEndpoint, stored.Metadata), newFields) {
-		return false
-	}
-	if !a.requireTracingWrite(c, desired.TracingContentModeMax != stored.TracingContentModeMax ||
-		desired.TracingPropagationOptOut != stored.TracingPropagationOptOut) {
-		return false
-	}
-	if _, ok := allowInternalHostUpdate(c, stored.AllowInternalHost, &desired.AllowInternalHost); !ok {
-		return false
-	}
-	if !a.requirePublishIfChangedIn(c, "llms", stored.WorkspaceID, stored.Active, desired.Active) {
-		return false
-	}
-	if !stored.Active && desired.Active &&
-		!a.publishGateOpen(c, models.GovernedObjectTypeLLM, models.BuiltinObjectID(stored.ID), gm) {
-		return false
-	}
-	return a.validateGovernedMetadataInput(c, models.GovernedObjectTypeLLM, gm, false)
+	w.Workspace = stored.WorkspaceID
+	_, ok := a.checkLLMWrite(c, w)
+	return ok
 }
 
 // llmExternalRefError answers a POST or PATCH /llms error about the
@@ -337,4 +296,28 @@ func (a *API) llmExternalRefError(c *gin.Context, extID string, err error) bool 
 		return true
 	}
 	return false
+}
+
+// refuseWorkspaceMove answers 400 when a PUT by external_id names a
+// workspace_id other than the object's (stored): a PUT never moves an
+// object, PATCH (patchPath) does. It reports whether the request may go on.
+func (a *API) refuseWorkspaceMove(c *gin.Context, stored uint, noun, patchPath string) bool {
+	requested, ok := boundWorkspaceID(c)
+	if !ok {
+		return false
+	}
+	if requested == nil {
+		return true
+	}
+	current, ok := a.effectiveWorkspaceID(c, stored)
+	if !ok {
+		return false
+	}
+	if *requested != current {
+		simpleError(c, http.StatusBadRequest, "Bad Request",
+			"a PUT by external_id does not move a "+noun+" to another Workspace; use PATCH "+patchPath)
+		c.Abort()
+		return false
+	}
+	return true
 }

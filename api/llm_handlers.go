@@ -60,22 +60,18 @@ func (a *API) createLLM(c *gin.Context) {
 		input.Data.Attributes.Filters = ids
 	}
 
-	if !a.validateGovernedMetadataInput(c, models.GovernedObjectTypeLLM, input.Data.Attributes.GovernedMetadata, true) {
-		return
-	}
-	// The Workspace the provider lands in (decision D5).
-	workspaceID, ok := a.resolveCreateFromBody(c, "llms")
+	// The write checks, shared with PATCH and PUT by external_id; the
+	// Workspace the provider lands in (decision D5).
+	workspaceID, ok := a.checkLLMWrite(c, llmWrite{
+		APIKey: input.Data.Attributes.APIKey, APIEndpoint: input.Data.Attributes.APIEndpoint,
+		Metadata:                 input.Data.Attributes.Metadata,
+		TracingContentModeMax:    input.Data.Attributes.TracingContentModeMax,
+		TracingPropagationOptOut: input.Data.Attributes.TracingPropagationOptOut,
+		AllowInternalHost:        input.Data.Attributes.AllowInternalHost,
+		Active:                   input.Data.Attributes.Active,
+		GovernedMetadata:         input.Data.Attributes.GovernedMetadata,
+	})
 	if !ok {
-		return
-	}
-	if !a.requireSecretRefsIn(c, workspaceID, nil, llmCredentialFields(input.Data.Attributes.APIKey,
-		input.Data.Attributes.APIEndpoint, input.Data.Attributes.Metadata)) {
-		return
-	}
-	if !a.requireTracingWrite(c, input.Data.Attributes.TracingContentModeMax != "" || input.Data.Attributes.TracingPropagationOptOut) {
-		return
-	}
-	if _, ok := allowInternalHostUpdate(c, false, input.Data.Attributes.AllowInternalHost); !ok {
 		return
 	}
 	llmOpts := []services.LLMOption{
@@ -87,15 +83,6 @@ func (a *API) createLLM(c *gin.Context) {
 	}
 	if allow, ok := internalHostRequested(input.Data.Attributes.AllowInternalHost); ok {
 		llmOpts = append(llmOpts, services.WithAllowInternalHost(allow))
-	}
-
-	// Creating a provider already active is the publish action on llms, and
-	// needs every "required to publish" metadata field.
-	if !a.requirePublishToCreateLiveIn(c, "llms", workspaceID, input.Data.Attributes.Active) {
-		return
-	}
-	if input.Data.Attributes.Active && !a.publishGateOpen(c, models.GovernedObjectTypeLLM, "", input.Data.Attributes.GovernedMetadata) {
-		return
 	}
 
 	filters := []*models.Filter{}
@@ -303,22 +290,24 @@ func (a *API) updateLLM(c *gin.Context) {
 	if moveTo != nil {
 		refsIn = *moveTo
 	}
-	newFields := llmCredentialFields(input.Data.Attributes.APIKey, input.Data.Attributes.APIEndpoint, input.Data.Attributes.Metadata)
-	if !a.requireSecretRefsIn(c, refsIn,
-		llmCredentialFields(thisLLM.APIKey, thisLLM.APIEndpoint, thisLLM.Metadata), newFields) {
-		return
-	}
-	if moveTo != nil && !a.requireSecretRefsStayIn(c, *moveTo, newFields) {
-		return
-	}
 	if !validatePrivacyScore(c, input.Data.Attributes.PrivacyScore) {
 		return
 	}
-	if !a.requireTracingWrite(c, input.Data.Attributes.TracingContentModeMax != thisLLM.TracingContentModeMax ||
-		input.Data.Attributes.TracingPropagationOptOut != thisLLM.TracingPropagationOptOut) {
+	// The write checks, shared with POST and PUT by external_id.
+	if _, ok := a.checkLLMWrite(c, llmWrite{
+		Stored: thisLLM, Workspace: refsIn,
+		APIKey: input.Data.Attributes.APIKey, APIEndpoint: input.Data.Attributes.APIEndpoint,
+		Metadata:                 input.Data.Attributes.Metadata,
+		TracingContentModeMax:    input.Data.Attributes.TracingContentModeMax,
+		TracingPropagationOptOut: input.Data.Attributes.TracingPropagationOptOut,
+		AllowInternalHost:        input.Data.Attributes.AllowInternalHost,
+		Active:                   input.Data.Attributes.Active,
+		GovernedMetadata:         input.Data.Attributes.GovernedMetadata,
+	}); !ok {
 		return
 	}
-	if _, ok := allowInternalHostUpdate(c, thisLLM.AllowInternalHost, input.Data.Attributes.AllowInternalHost); !ok {
+	newFields := llmCredentialFields(input.Data.Attributes.APIKey, input.Data.Attributes.APIEndpoint, input.Data.Attributes.Metadata)
+	if moveTo != nil && !a.requireSecretRefsStayIn(c, *moveTo, newFields) {
 		return
 	}
 	llmOpts := []services.LLMOption{
@@ -330,21 +319,6 @@ func (a *API) updateLLM(c *gin.Context) {
 	allowInternalHost, allowInternalHostSet := internalHostRequested(input.Data.Attributes.AllowInternalHost)
 	if allowInternalHostSet {
 		llmOpts = append(llmOpts, services.WithAllowInternalHost(allowInternalHost))
-	}
-
-	// Flipping the active switch is the publish action on llms; editing an
-	// already-active provider without touching the switch is plain write.
-	if !a.requirePublishIfChangedIn(c, "llms", thisLLM.WorkspaceID, thisLLM.Active, input.Data.Attributes.Active) {
-		return
-	}
-	// Going live also needs every "required to publish" metadata field.
-	if !thisLLM.Active && input.Data.Attributes.Active &&
-		!a.publishGateOpen(c, models.GovernedObjectTypeLLM, models.BuiltinObjectID(uint(id)), input.Data.Attributes.GovernedMetadata) {
-		return
-	}
-
-	if !a.validateGovernedMetadataInput(c, models.GovernedObjectTypeLLM, input.Data.Attributes.GovernedMetadata, false) {
-		return
 	}
 
 	filters := []*models.Filter{}

@@ -70,7 +70,7 @@ func liveLLMs(t *testing.T, db *gorm.DB, extID string) int64 {
 	return n
 }
 
-func TestLLMApply_Idempotent(t *testing.T) {
+func TestLLMApply_Idempotent_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
 		svc := services.NewService(db)
 		events := llmEvents(t, svc)
@@ -112,7 +112,7 @@ func TestLLMApply_Idempotent(t *testing.T) {
 
 // Apply is a full replace: what the spec leaves out resets to its default,
 // and an explicit false is stored as false.
-func TestLLMApply_FullReplace(t *testing.T) {
+func TestLLMApply_FullReplace_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
 		svc := services.NewService(db)
 		extID := uniqueExtID("llms/replace")
@@ -145,7 +145,7 @@ func TestLLMApply_FullReplace(t *testing.T) {
 }
 
 // Filters are applied in the order given; a reorder is a change.
-func TestLLMApply_FilterOrder(t *testing.T) {
+func TestLLMApply_FilterOrder_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
 		svc := services.NewService(db)
 		var ids []uint
@@ -184,7 +184,7 @@ func TestLLMApply_FilterOrder(t *testing.T) {
 // D2: deleting an applied LLM and applying the same spec again creates a new
 // LLM; neither the external_id nor the name's slug of the soft-deleted row
 // blocks it.
-func TestLLMApply_DeleteThenReapply(t *testing.T) {
+func TestLLMApply_DeleteThenReapply_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
 		svc := services.NewService(db)
 		extID := uniqueExtID("llms/d2")
@@ -203,7 +203,7 @@ func TestLLMApply_DeleteThenReapply(t *testing.T) {
 }
 
 // Two external_ids cannot hold LLMs whose names give the same slug.
-func TestLLMApply_SlugConflict(t *testing.T) {
+func TestLLMApply_SlugConflict_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
 		svc := services.NewService(db)
 		first, err := applyLLM(t, svc, uniqueExtID("llms/ns-a"), desiredLLM("Shared Name "+string(e)))
@@ -216,7 +216,7 @@ func TestLLMApply_SlugConflict(t *testing.T) {
 }
 
 // Ten concurrent applies of one new external_id give one LLM and no errors.
-func TestLLMApply_Concurrent(t *testing.T) {
+func TestLLMApply_Concurrent_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
 		svc := services.NewService(db)
 		events := llmEvents(t, svc)
