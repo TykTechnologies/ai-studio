@@ -47,6 +47,18 @@ func (a *API) createLLM(c *gin.Context) {
 	if !validatePrivacyScore(c, input.Data.Attributes.PrivacyScore) {
 		return
 	}
+	// Optional data.attributes.external_id and managed_by (TAS-49).
+	ref, err := bindExternalRef(c)
+	if err != nil {
+		a.writeExternalIDError(c, services.ExternalKindLLM, "", err)
+		return
+	}
+	// Filters by external_id, as an alternative to their ids.
+	if ids, present, ok := a.resolveFilterExternalIDs(c, input.Data.Attributes.Filters != nil); !ok {
+		return
+	} else if present {
+		input.Data.Attributes.Filters = ids
+	}
 
 	if !a.validateGovernedMetadataInput(c, models.GovernedObjectTypeLLM, input.Data.Attributes.GovernedMetadata, true) {
 		return
@@ -72,6 +84,7 @@ func (a *API) createLLM(c *gin.Context) {
 		services.WithLLMTracing(input.Data.Attributes.TracingContentModeMax, input.Data.Attributes.TracingPropagationOptOut),
 		services.WithSelectableModels(input.Data.Attributes.SelectableModels),
 		services.WithWorkspace(workspaceID),
+		services.WithExternalRef(ref),
 	}
 	if allow, ok := internalHostRequested(input.Data.Attributes.AllowInternalHost); ok {
 		llmOpts = append(llmOpts, services.WithAllowInternalHost(allow))
@@ -94,7 +107,6 @@ func (a *API) createLLM(c *gin.Context) {
 
 	// Use namespace-aware service method if namespace is provided
 	var llm *models.LLM
-	var err error
 	if input.Data.Attributes.Namespace != "" {
 		llm, err = a.service.CreateLLMWithNamespace(
 			input.Data.Attributes.Name,
@@ -141,6 +153,9 @@ func (a *API) createLLM(c *gin.Context) {
 	}
 	if isWorkspaceNotFound(err) {
 		invalidWorkspace(c)
+		return
+	}
+	if err != nil && a.llmExternalRefError(c, ref.ExternalID, err) {
 		return
 	}
 	if err != nil {
@@ -259,7 +274,23 @@ func (a *API) updateLLM(c *gin.Context) {
 	// current value. Binding straight onto LLMInput, whose attributes are plain
 	// values rather than pointers, meant an omitted field arrived as its zero
 	// value and was written -- so {"filters":[3]} wiped the provider.
-	mergeLLMPatch(&input, thisLLM, llmPatchAttributeKeys(rawBody))
+	present := llmPatchAttributeKeys(rawBody)
+	mergeLLMPatch(&input, thisLLM, present)
+	// The body is cached for the probes below (ShouldBindBodyWith).
+	c.Set(gin.BodyBytesKey, rawBody)
+	// data.attributes.external_id can be set once, while the LLM has none
+	// (adoption, TAS-49); omitted, the stored one is kept.
+	ref, err := bindExternalRef(c)
+	if err != nil {
+		a.writeExternalIDError(c, services.ExternalKindLLM, "", err)
+		return
+	}
+	_, filtersSent := present["filters"]
+	if ids, has, ok := a.resolveFilterExternalIDs(c, filtersSent); !ok {
+		return
+	} else if has {
+		input.Data.Attributes.Filters = ids
+	}
 	// Write in the provider's Workspace; a changed workspace_id is a move.
 	requested, ok := requestedWorkspaceID(c, rawBody)
 	if !ok {
@@ -296,6 +327,7 @@ func (a *API) updateLLM(c *gin.Context) {
 		services.WithPriceMultipliers(input.Data.Attributes.PriceMultipliers),
 		services.WithLLMTracing(input.Data.Attributes.TracingContentModeMax, input.Data.Attributes.TracingPropagationOptOut),
 		services.WithSelectableModels(input.Data.Attributes.SelectableModels),
+		services.WithExternalRef(ref),
 	}
 	allowInternalHost, allowInternalHostSet := internalHostRequested(input.Data.Attributes.AllowInternalHost)
 	if allowInternalHostSet {
@@ -353,6 +385,9 @@ func (a *API) updateLLM(c *gin.Context) {
 		input.Data.Attributes.Failover,
 		llmOpts...,
 	)
+	if err != nil && a.llmExternalRefError(c, ref.ExternalID, err) {
+		return
+	}
 	if err != nil {
 		respondLLMServiceError(c, err)
 		return
@@ -555,6 +590,14 @@ func (a *API) listLLMs(c *gin.Context) {
 	}
 	if opts.Filters, ok = a.listWorkspaceScopes(c, "llms", ""); !ok {
 		return
+	}
+	// ?external_id= (TAS-49).
+	extFilter, ok := externalIDListFilter(c)
+	if !ok {
+		return
+	}
+	if extFilter != nil {
+		opts.Filters = append(opts.Filters, extFilter)
 	}
 
 	llms, totalCount, totalPages, err := a.service.GetAllLLMs(pageSize, pageNumber, all, opts)
@@ -821,6 +864,7 @@ func (a *API) serializeLLM(llm *models.LLM) LLMResponse {
 			TracingPropagationOptOut bool                       `json:"tracing_propagation_opt_out"`
 			AllowInternalHost        bool                       `json:"allow_internal_host"`
 			WorkspaceID              uint                       `json:"workspace_id"`
+			ExternalRefAttributes
 		}{
 			Name:                     llm.Name,
 			APIKey:                   services.REDACTED_VALUE,
@@ -852,6 +896,7 @@ func (a *API) serializeLLM(llm *models.LLM) LLMResponse {
 			TracingPropagationOptOut: llm.TracingPropagationOptOut,
 			AllowInternalHost:        llm.AllowInternalHost,
 			WorkspaceID:              a.responseWorkspaceID(llm.WorkspaceID),
+			ExternalRefAttributes:    externalRefAttributes(llm),
 		},
 	}
 }
@@ -964,6 +1009,7 @@ func (a *API) serializeLLMs(llms models.LLMs) []LLMResponse {
 				TracingPropagationOptOut bool                       `json:"tracing_propagation_opt_out"`
 				AllowInternalHost        bool                       `json:"allow_internal_host"`
 				WorkspaceID              uint                       `json:"workspace_id"`
+				ExternalRefAttributes
 			}{
 				Name:                     llm.Name,
 				APIKey:                   services.REDACTED_VALUE,
@@ -995,6 +1041,7 @@ func (a *API) serializeLLMs(llms models.LLMs) []LLMResponse {
 				TracingPropagationOptOut: llm.TracingPropagationOptOut,
 				AllowInternalHost:        llm.AllowInternalHost,
 				WorkspaceID:              a.responseWorkspaceID(llm.WorkspaceID),
+				ExternalRefAttributes:    externalRefAttributes(&llm),
 			},
 		}
 	}

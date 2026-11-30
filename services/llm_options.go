@@ -126,3 +126,22 @@ func WithWorkspace(workspaceID uint) LLMOption {
 		return nil
 	}
 }
+
+// WithExternalRef sets the LLM's external_id and managed_by (TAS-49). An
+// empty value leaves the stored one alone; setting an external_id on an LLM
+// that has none is the adoption of an existing LLM, and changing a set one
+// is refused by the model (models.ErrExternalIDImmutable).
+func WithExternalRef(ref models.ExternalRef) LLMOption {
+	return func(l *models.LLM) error {
+		if err := ref.Validate(); err != nil {
+			return err
+		}
+		if ref.ExternalID != "" {
+			l.ExternalID = ref.ExternalID
+		}
+		if ref.ManagedBy != "" {
+			l.ManagedBy = ref.ManagedBy
+		}
+		return nil
+	}
+}
