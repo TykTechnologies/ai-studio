@@ -4,13 +4,12 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 	"strconv"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/models"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
 )
@@ -38,28 +37,14 @@ func (a *API) createDataCatalogue(c *gin.Context) {
 		return
 	}
 
-	workspaceID, ok := a.resolveCreateFromBody(c, "data-catalogues")
-	if !ok {
-		return
-	}
-	dataCatalogue, err := a.service.CreateDataCatalogue(
-		input.Data.Attributes.Name,
-		input.Data.Attributes.ShortDescription,
-		input.Data.Attributes.LongDescription,
-		input.Data.Attributes.Icon,
-		workspaceID,
-	)
-	if isWorkspaceNotFound(err) {
-		invalidWorkspace(c)
-		return
-	}
+	// Optional data.attributes.external_id and managed_by.
+	ref, err := bindExternalRef(c)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, ErrorResponse{
-			Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Internal Server Error", Detail: err.Error()}},
-		})
+		a.writeExternalIDError(c, services.ExternalKindDataCatalogue, "", err)
+		return
+	}
+	dataCatalogue, ok := a.createDataCatalogueCore(c, services.CatalogueAttrs{Name: input.Data.Attributes.Name, ShortDescription: input.Data.Attributes.ShortDescription, LongDescription: input.Data.Attributes.LongDescription, Icon: input.Data.Attributes.Icon}, ref)
+	if !ok {
 		return
 	}
 
@@ -148,42 +133,16 @@ func (a *API) updateDataCatalogue(c *gin.Context) {
 		simpleError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
-	moveTo, ok := a.catalogueMoveTarget(c, "data-catalogues", stored.WorkspaceID)
+	// data.attributes.external_id can be set once, while the catalogue
+	// has none (adoption); omitted, the stored one is kept.
+	ref, rerr := bindExternalRef(c)
+	if rerr != nil {
+		a.writeExternalIDError(c, services.ExternalKindDataCatalogue, "", rerr)
+		return
+	}
+	dataCatalogue, ok := a.updateDataCatalogueCore(c, uint(id), stored.WorkspaceID, services.CatalogueAttrs{Name: input.Data.Attributes.Name, ShortDescription: input.Data.Attributes.ShortDescription, LongDescription: input.Data.Attributes.LongDescription, Icon: input.Data.Attributes.Icon}, ref)
 	if !ok {
 		return
-	}
-
-	// A move goes first (guarded on the stored value) and is undone if the
-	// update fails.
-	finishMove, ok := a.beginMove(c, &models.DataCatalogue{}, uint(id), stored.WorkspaceID, moveTo)
-	if !ok {
-		return
-	}
-	dataCatalogue, err := a.service.UpdateDataCatalogue(
-		uint(id),
-		input.Data.Attributes.Name,
-		input.Data.Attributes.ShortDescription,
-		input.Data.Attributes.LongDescription,
-		input.Data.Attributes.Icon,
-	)
-	if err != nil {
-		finishMove(false)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			simpleError(c, http.StatusNotFound, "Not Found", "Data catalogue not found")
-			return
-		}
-		c.JSON(http.StatusInternalServerError, ErrorResponse{
-			Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Internal Server Error", Detail: err.Error()}},
-		})
-		return
-	}
-
-	finishMove(true)
-	if moveTo != nil {
-		dataCatalogue.WorkspaceID = *moveTo
 	}
 
 	c.JSON(http.StatusOK, gin.H{"data": serializeDataCatalogue(dataCatalogue)})
@@ -261,6 +220,13 @@ func (a *API) listDataCatalogues(c *gin.Context) {
 		return
 	}
 	opts.Filters = append(opts.Filters, scopes...)
+	extFilter, ok := externalIDListFilterOn(c, "data_catalogues.external_id")
+	if !ok {
+		return
+	}
+	if extFilter != nil {
+		opts.Filters = append(opts.Filters, extFilter)
+	}
 	dataCatalogues, totalCount, totalPages, err := a.service.GetAllDataCatalogues(pageSize, pageNumber, all, opts)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
@@ -633,6 +599,8 @@ func serializeDataCatalogue(dataCatalogue *models.DataCatalogue) DataCatalogueRe
 			Datasources      []DatasourceResponse `json:"datasources"`
 			Tags             []TagResponse        `json:"tags"`
 			WorkspaceID      uint                 `json:"workspace_id,omitempty"`
+
+			ExternalRefAttributes
 		}{
 			Name:             dataCatalogue.Name,
 			ShortDescription: dataCatalogue.ShortDescription,
@@ -641,6 +609,8 @@ func serializeDataCatalogue(dataCatalogue *models.DataCatalogue) DataCatalogueRe
 			Datasources:      serializeDatasources(dataCatalogue.Datasources),
 			Tags:             serializeTags(dataCatalogue.Tags),
 			WorkspaceID:      dataCatalogue.WorkspaceID,
+
+			ExternalRefAttributes: externalRefAttributes(dataCatalogue),
 		},
 	}
 }

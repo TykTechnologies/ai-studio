@@ -1170,6 +1170,8 @@ func serializeToolCatalogue(tc *models.ToolCatalogue, db *gorm.DB) ToolCatalogue
 			Tools            []ToolResponse `json:"tools"`
 			Tags             []TagResponse  `json:"tags"`
 			WorkspaceID      uint           `json:"workspace_id,omitempty"`
+
+			ExternalRefAttributes
 		}{
 			Name:             tc.Name,
 			ShortDescription: tc.ShortDescription,
@@ -1177,6 +1179,8 @@ func serializeToolCatalogue(tc *models.ToolCatalogue, db *gorm.DB) ToolCatalogue
 			Icon:             tc.Icon,
 			Tools:            serializeToolsSlim(tc.Tools, db),
 			Tags:             serializeTags(tc.Tags),
+
+			ExternalRefAttributes: externalRefAttributes(tc),
 		},
 	}
 }

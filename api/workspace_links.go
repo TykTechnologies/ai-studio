@@ -164,26 +164,38 @@ func (a *API) onVisibleObject(resource string, model interface{}, perm authz.Per
 			c.Next()
 			return
 		}
-		ws, found, err := a.storedWorkspaceID(model, uint(id))
-		if err != nil {
-			simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
-			c.Abort()
-			return
-		}
-		if !found {
-			// A missing object answers with the same writer as a hidden
-			// one, so the two are byte-identical on every guarded route.
-			if notFound != nil {
-				notFound(c)
-			} else {
-				simpleError(c, http.StatusNotFound, "Not Found", "not found")
-			}
-			c.Abort()
-			return
-		}
-		if !a.requireVisible(c, resource, ws, notFound) || !a.requireInWorkspace(c, perm, ws) {
+		if !a.requireVisibleObject(c, resource, model, uint(id), perm, notFound) {
 			return
 		}
 		c.Next()
 	}
+}
+
+// requireVisibleObject is onVisibleObject's check of object id, for
+// handlers that find the object another way (by external_id): hidden or
+// missing answers notFound, then perm in its Workspace (403). It writes the
+// response and returns false when refused; with Workspace checks off it
+// allows.
+func (a *API) requireVisibleObject(c *gin.Context, resource string, model interface{}, id uint, perm authz.Permission, notFound func(*gin.Context)) bool {
+	if !a.workspaceChecksOn(c) {
+		return true
+	}
+	ws, found, err := a.storedWorkspaceID(model, id)
+	if err != nil {
+		simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		c.Abort()
+		return false
+	}
+	if !found {
+		// A missing object answers with the same writer as a hidden
+		// one, so the two are byte-identical on every guarded route.
+		if notFound != nil {
+			notFound(c)
+		} else {
+			simpleError(c, http.StatusNotFound, "Not Found", "not found")
+		}
+		c.Abort()
+		return false
+	}
+	return a.requireVisible(c, resource, ws, notFound) && a.requireInWorkspace(c, perm, ws)
 }

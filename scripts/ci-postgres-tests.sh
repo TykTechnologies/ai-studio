@@ -104,6 +104,9 @@ ent-failover|.|enterprise|TestFailover_PushInFlight||./pkg/studio/
 # (the license is validated before the first write; its enterprise test is
 # linked into pkg/studio). The unit job runs it on SQLite only.
 ent-license-before-write|.|enterprise|TestRefusedLicenseLeavesTheDatabaseUntouched_Postgres||./pkg/studio/
+# The by-external-id API routes of the Enterprise types (catalogues;
+# TAS-49) through the real handlers on Postgres.
+ent-external-ids-api|.|enterprise|ByExternalID.*_Postgres||./api/
 # Agent Call Tracing: the store and capture staging in core, and the
 # enterprise assembler, correlation goldens, JSON v1 and content API
 # (purge). Their gates read DATABASE_URL or AGENT_TRACE_TEST_POSTGRES_DSN,
