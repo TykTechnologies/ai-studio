@@ -23,9 +23,21 @@ func (e *ModelPriceExistsError) Error() string {
 		e.ModelName, e.Vendor, e.ID)
 }
 
+// ModelPriceOption sets a model price field that the create and update
+// methods do not take positionally. On an update, a field without its option
+// keeps its stored value.
+type ModelPriceOption func(*models.ModelPrice)
+
+// WithCacheWrite1hPT sets the price per 1 hour cache write token
+// (models.ModelPrice.CacheWrite1hPT; 0 bills those writes at the cache write
+// price).
+func WithCacheWrite1hPT(v float64) ModelPriceOption {
+	return func(mp *models.ModelPrice) { mp.CacheWrite1hPT = v }
+}
+
 // CreateModelPrice creates a new model price; see CreateOrFillModelPrice.
-func (s *Service) CreateModelPrice(modelName, vendor string, cpt, cpit, cacheWritePT, cacheReadPT float64, currency string) (*models.ModelPrice, error) {
-	modelPrice, _, err := s.CreateOrFillModelPrice(modelName, vendor, cpt, cpit, cacheWritePT, cacheReadPT, currency)
+func (s *Service) CreateModelPrice(modelName, vendor string, cpt, cpit, cacheWritePT, cacheReadPT float64, currency string, opts ...ModelPriceOption) (*models.ModelPrice, error) {
+	modelPrice, _, err := s.CreateOrFillModelPrice(modelName, vendor, cpt, cpit, cacheWritePT, cacheReadPT, currency, opts...)
 	return modelPrice, err
 }
 
@@ -33,8 +45,8 @@ func (s *Service) CreateModelPrice(modelName, vendor string, cpt, cpit, cacheWri
 // unpriced (all zero) row for every model it sees, so when the model and
 // vendor already have one, it is filled in instead (filled is true). When
 // they have a priced row, it returns a *ModelPriceExistsError naming it.
-func (s *Service) CreateOrFillModelPrice(modelName, vendor string, cpt, cpit, cacheWritePT, cacheReadPT float64, currency string) (modelPrice *models.ModelPrice, filled bool, err error) {
-	return s.CreateOrFillModelPriceRef(models.ExternalRef{}, modelName, vendor, cpt, cpit, cacheWritePT, cacheReadPT, currency)
+func (s *Service) CreateOrFillModelPrice(modelName, vendor string, cpt, cpit, cacheWritePT, cacheReadPT float64, currency string, opts ...ModelPriceOption) (modelPrice *models.ModelPrice, filled bool, err error) {
+	return s.CreateOrFillModelPriceRef(models.ExternalRef{}, modelName, vendor, cpt, cpit, cacheWritePT, cacheReadPT, currency, opts...)
 }
 
 // CreateOrFillModelPriceRef is CreateOrFillModelPrice with the new price's
@@ -42,11 +54,16 @@ func (s *Service) CreateOrFillModelPrice(modelName, vendor string, cpt, cpit, ca
 // unpriced row takes them too; one that already has another external_id is
 // a *ModelPriceExistsError. A duplicate external_id fails on the external_id
 // index (models.IsUniqueViolation).
-func (s *Service) CreateOrFillModelPriceRef(ref models.ExternalRef, modelName, vendor string, cpt, cpit, cacheWritePT, cacheReadPT float64, currency string) (modelPrice *models.ModelPrice, filled bool, err error) {
+func (s *Service) CreateOrFillModelPriceRef(ref models.ExternalRef, modelName, vendor string, cpt, cpit, cacheWritePT, cacheReadPT float64, currency string, opts ...ModelPriceOption) (modelPrice *models.ModelPrice, filled bool, err error) {
 	if err := ref.Validate(); err != nil {
 		return nil, false, err
 	}
-	prices := map[string]any{"cpt": cpt, "cpit": cpit, "cache_write_pt": cacheWritePT, "cache_read_pt": cacheReadPT, "currency": currency}
+	var set models.ModelPrice
+	for _, opt := range opts {
+		opt(&set)
+	}
+	prices := map[string]any{"cpt": cpt, "cpit": cpit, "cache_write_pt": cacheWritePT, "cache_write_1h_pt": set.CacheWrite1hPT,
+		"cache_read_pt": cacheReadPT, "currency": currency}
 	if ref.ExternalID != "" {
 		prices["external_id"] = ref.ExternalID
 	}
@@ -84,14 +101,15 @@ func (s *Service) CreateOrFillModelPriceRef(ref models.ExternalRef, modelName, v
 		}
 
 		modelPrice = &models.ModelPrice{
-			ModelName:    modelName,
-			Vendor:       vendor,
-			CPT:          cpt,
-			CPIT:         cpit,
-			CacheWritePT: cacheWritePT,
-			CacheReadPT:  cacheReadPT,
-			Currency:     currency,
-			ExternalRef:  ref,
+			ModelName:      modelName,
+			Vendor:         vendor,
+			CPT:            cpt,
+			CPIT:           cpit,
+			CacheWritePT:   cacheWritePT,
+			CacheWrite1hPT: set.CacheWrite1hPT,
+			CacheReadPT:    cacheReadPT,
+			Currency:       currency,
+			ExternalRef:    ref,
 		}
 		err = modelPrice.Create(s.DB)
 		if err == nil {
@@ -279,14 +297,14 @@ func chatRecordListCostSQL(vendor string, p models.ModelPrice) (string, []any) {
 }
 
 // UpdateModelPrice updates an existing model price
-func (s *Service) UpdateModelPrice(id uint, modelName, vendor string, cpt, cpit, cacheWritePT, cacheReadPT float64, currency string) (*models.ModelPrice, error) {
-	return s.UpdateModelPriceRef(id, models.ExternalRef{}, modelName, vendor, cpt, cpit, cacheWritePT, cacheReadPT, currency)
+func (s *Service) UpdateModelPrice(id uint, modelName, vendor string, cpt, cpit, cacheWritePT, cacheReadPT float64, currency string, opts ...ModelPriceOption) (*models.ModelPrice, error) {
+	return s.UpdateModelPriceRef(id, models.ExternalRef{}, modelName, vendor, cpt, cpit, cacheWritePT, cacheReadPT, currency, opts...)
 }
 
 // UpdateModelPriceRef is UpdateModelPrice that also sets the price's
 // external_id (once, while it has none: models.ErrExternalIDImmutable
 // otherwise) and managed_by. Empty fields keep the stored ones.
-func (s *Service) UpdateModelPriceRef(id uint, ref models.ExternalRef, modelName, vendor string, cpt, cpit, cacheWritePT, cacheReadPT float64, currency string) (*models.ModelPrice, error) {
+func (s *Service) UpdateModelPriceRef(id uint, ref models.ExternalRef, modelName, vendor string, cpt, cpit, cacheWritePT, cacheReadPT float64, currency string, opts ...ModelPriceOption) (*models.ModelPrice, error) {
 	modelPrice, err := s.GetModelPriceByID(id)
 	if err != nil {
 		return nil, err
@@ -299,6 +317,9 @@ func (s *Service) UpdateModelPriceRef(id uint, ref models.ExternalRef, modelName
 	modelPrice.CacheWritePT = cacheWritePT
 	modelPrice.CacheReadPT = cacheReadPT
 	modelPrice.Currency = currency
+	for _, opt := range opts {
+		opt(modelPrice)
+	}
 	if ref.ExternalID != "" {
 		modelPrice.ExternalID = ref.ExternalID
 	}
@@ -314,7 +335,7 @@ func (s *Service) UpdateModelPriceRef(id uint, ref models.ExternalRef, modelName
 }
 
 // UpdateModelPriceAndRecalculate updates an existing model price and recalculates all associated chat record costs
-func (s *Service) UpdateModelPriceAndRecalculate(id uint, modelName, vendor string, cpt, cpit, cacheWritePT, cacheReadPT float64, currency string) (*models.ModelPrice, error) {
+func (s *Service) UpdateModelPriceAndRecalculate(id uint, modelName, vendor string, cpt, cpit, cacheWritePT, cacheReadPT float64, currency string, opts ...ModelPriceOption) (*models.ModelPrice, error) {
 	var modelPrice *models.ModelPrice
 
 	err := s.DB.Transaction(func(tx *gorm.DB) error {
@@ -339,6 +360,9 @@ func (s *Service) UpdateModelPriceAndRecalculate(id uint, modelName, vendor stri
 		mp.CacheWritePT = cacheWritePT
 		mp.CacheReadPT = cacheReadPT
 		mp.Currency = currency
+		for _, opt := range opts {
+			opt(mp)
+		}
 
 		// Save the updated model price
 		if err = mp.Update(tx); err != nil {

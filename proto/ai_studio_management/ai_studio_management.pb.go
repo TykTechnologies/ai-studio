@@ -12995,17 +12995,18 @@ func (x *GetModelPriceResponse) GetModelPrice() *ModelPriceInfo {
 }
 
 type CreateModelPriceRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Context       *PluginContext         `protobuf:"bytes,1,opt,name=context,proto3" json:"context,omitempty"`
-	ModelName     string                 `protobuf:"bytes,2,opt,name=model_name,json=modelName,proto3" json:"model_name,omitempty"`
-	Vendor        string                 `protobuf:"bytes,3,opt,name=vendor,proto3" json:"vendor,omitempty"`
-	Cpt           float64                `protobuf:"fixed64,4,opt,name=cpt,proto3" json:"cpt,omitempty"`                                         // Cost per token (completion/output)
-	Cpit          float64                `protobuf:"fixed64,5,opt,name=cpit,proto3" json:"cpit,omitempty"`                                       // Cost per input token (prompt)
-	CacheWritePt  float64                `protobuf:"fixed64,6,opt,name=cache_write_pt,json=cacheWritePt,proto3" json:"cache_write_pt,omitempty"` // Cost per cache write token
-	CacheReadPt   float64                `protobuf:"fixed64,7,opt,name=cache_read_pt,json=cacheReadPt,proto3" json:"cache_read_pt,omitempty"`    // Cost per cache read token
-	Currency      string                 `protobuf:"bytes,8,opt,name=currency,proto3" json:"currency,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Context         *PluginContext         `protobuf:"bytes,1,opt,name=context,proto3" json:"context,omitempty"`
+	ModelName       string                 `protobuf:"bytes,2,opt,name=model_name,json=modelName,proto3" json:"model_name,omitempty"`
+	Vendor          string                 `protobuf:"bytes,3,opt,name=vendor,proto3" json:"vendor,omitempty"`
+	Cpt             float64                `protobuf:"fixed64,4,opt,name=cpt,proto3" json:"cpt,omitempty"`                                         // Cost per token (completion/output)
+	Cpit            float64                `protobuf:"fixed64,5,opt,name=cpit,proto3" json:"cpit,omitempty"`                                       // Cost per input token (prompt)
+	CacheWritePt    float64                `protobuf:"fixed64,6,opt,name=cache_write_pt,json=cacheWritePt,proto3" json:"cache_write_pt,omitempty"` // Cost per cache write token
+	CacheReadPt     float64                `protobuf:"fixed64,7,opt,name=cache_read_pt,json=cacheReadPt,proto3" json:"cache_read_pt,omitempty"`    // Cost per cache read token
+	Currency        string                 `protobuf:"bytes,8,opt,name=currency,proto3" json:"currency,omitempty"`
+	CacheWrite_1HPt float64                `protobuf:"fixed64,9,opt,name=cache_write_1h_pt,json=cacheWrite1hPt,proto3" json:"cache_write_1h_pt,omitempty"` // Cost per 1 hour cache write token; 0 bills them at cache_write_pt
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *CreateModelPriceRequest) Reset() {
@@ -13094,6 +13095,13 @@ func (x *CreateModelPriceRequest) GetCurrency() string {
 	return ""
 }
 
+func (x *CreateModelPriceRequest) GetCacheWrite_1HPt() float64 {
+	if x != nil {
+		return x.CacheWrite_1HPt
+	}
+	return 0
+}
+
 type CreateModelPriceResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ModelPrice    *ModelPriceInfo        `protobuf:"bytes,1,opt,name=model_price,json=modelPrice,proto3" json:"model_price,omitempty"`
@@ -13139,18 +13147,19 @@ func (x *CreateModelPriceResponse) GetModelPrice() *ModelPriceInfo {
 }
 
 type UpdateModelPriceRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Context       *PluginContext         `protobuf:"bytes,1,opt,name=context,proto3" json:"context,omitempty"`
-	ModelPriceId  uint32                 `protobuf:"varint,2,opt,name=model_price_id,json=modelPriceId,proto3" json:"model_price_id,omitempty"`
-	ModelName     string                 `protobuf:"bytes,3,opt,name=model_name,json=modelName,proto3" json:"model_name,omitempty"`
-	Vendor        string                 `protobuf:"bytes,4,opt,name=vendor,proto3" json:"vendor,omitempty"`
-	Cpt           float64                `protobuf:"fixed64,5,opt,name=cpt,proto3" json:"cpt,omitempty"`
-	Cpit          float64                `protobuf:"fixed64,6,opt,name=cpit,proto3" json:"cpit,omitempty"`
-	CacheWritePt  float64                `protobuf:"fixed64,7,opt,name=cache_write_pt,json=cacheWritePt,proto3" json:"cache_write_pt,omitempty"`
-	CacheReadPt   float64                `protobuf:"fixed64,8,opt,name=cache_read_pt,json=cacheReadPt,proto3" json:"cache_read_pt,omitempty"`
-	Currency      string                 `protobuf:"bytes,9,opt,name=currency,proto3" json:"currency,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Context         *PluginContext         `protobuf:"bytes,1,opt,name=context,proto3" json:"context,omitempty"`
+	ModelPriceId    uint32                 `protobuf:"varint,2,opt,name=model_price_id,json=modelPriceId,proto3" json:"model_price_id,omitempty"`
+	ModelName       string                 `protobuf:"bytes,3,opt,name=model_name,json=modelName,proto3" json:"model_name,omitempty"`
+	Vendor          string                 `protobuf:"bytes,4,opt,name=vendor,proto3" json:"vendor,omitempty"`
+	Cpt             float64                `protobuf:"fixed64,5,opt,name=cpt,proto3" json:"cpt,omitempty"`
+	Cpit            float64                `protobuf:"fixed64,6,opt,name=cpit,proto3" json:"cpit,omitempty"`
+	CacheWritePt    float64                `protobuf:"fixed64,7,opt,name=cache_write_pt,json=cacheWritePt,proto3" json:"cache_write_pt,omitempty"`
+	CacheReadPt     float64                `protobuf:"fixed64,8,opt,name=cache_read_pt,json=cacheReadPt,proto3" json:"cache_read_pt,omitempty"`
+	Currency        string                 `protobuf:"bytes,9,opt,name=currency,proto3" json:"currency,omitempty"`
+	CacheWrite_1HPt *float64               `protobuf:"fixed64,10,opt,name=cache_write_1h_pt,json=cacheWrite1hPt,proto3,oneof" json:"cache_write_1h_pt,omitempty"` // unset keeps the stored 1 hour cache write price
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *UpdateModelPriceRequest) Reset() {
@@ -13244,6 +13253,13 @@ func (x *UpdateModelPriceRequest) GetCurrency() string {
 		return x.Currency
 	}
 	return ""
+}
+
+func (x *UpdateModelPriceRequest) GetCacheWrite_1HPt() float64 {
+	if x != nil && x.CacheWrite_1HPt != nil {
+		return *x.CacheWrite_1HPt
+	}
+	return 0
 }
 
 type UpdateModelPriceResponse struct {
@@ -13491,19 +13507,20 @@ func (x *GetModelPricesByVendorResponse) GetModelPrices() []*ModelPriceInfo {
 }
 
 type ModelPriceInfo struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            uint32                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	ModelName     string                 `protobuf:"bytes,2,opt,name=model_name,json=modelName,proto3" json:"model_name,omitempty"`
-	Vendor        string                 `protobuf:"bytes,3,opt,name=vendor,proto3" json:"vendor,omitempty"`
-	Cpt           float64                `protobuf:"fixed64,4,opt,name=cpt,proto3" json:"cpt,omitempty"`                                         // Cost per token (completion/output)
-	Cpit          float64                `protobuf:"fixed64,5,opt,name=cpit,proto3" json:"cpit,omitempty"`                                       // Cost per input token (prompt)
-	CacheWritePt  float64                `protobuf:"fixed64,6,opt,name=cache_write_pt,json=cacheWritePt,proto3" json:"cache_write_pt,omitempty"` // Cost per cache write token
-	CacheReadPt   float64                `protobuf:"fixed64,7,opt,name=cache_read_pt,json=cacheReadPt,proto3" json:"cache_read_pt,omitempty"`    // Cost per cache read token
-	Currency      string                 `protobuf:"bytes,8,opt,name=currency,proto3" json:"currency,omitempty"`
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Id              uint32                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	ModelName       string                 `protobuf:"bytes,2,opt,name=model_name,json=modelName,proto3" json:"model_name,omitempty"`
+	Vendor          string                 `protobuf:"bytes,3,opt,name=vendor,proto3" json:"vendor,omitempty"`
+	Cpt             float64                `protobuf:"fixed64,4,opt,name=cpt,proto3" json:"cpt,omitempty"`                                         // Cost per token (completion/output)
+	Cpit            float64                `protobuf:"fixed64,5,opt,name=cpit,proto3" json:"cpit,omitempty"`                                       // Cost per input token (prompt)
+	CacheWritePt    float64                `protobuf:"fixed64,6,opt,name=cache_write_pt,json=cacheWritePt,proto3" json:"cache_write_pt,omitempty"` // Cost per cache write token
+	CacheReadPt     float64                `protobuf:"fixed64,7,opt,name=cache_read_pt,json=cacheReadPt,proto3" json:"cache_read_pt,omitempty"`    // Cost per cache read token
+	Currency        string                 `protobuf:"bytes,8,opt,name=currency,proto3" json:"currency,omitempty"`
+	CreatedAt       *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt       *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	CacheWrite_1HPt float64                `protobuf:"fixed64,11,opt,name=cache_write_1h_pt,json=cacheWrite1hPt,proto3" json:"cache_write_1h_pt,omitempty"` // Cost per 1 hour cache write token; 0 bills them at cache_write_pt
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ModelPriceInfo) Reset() {
@@ -13604,6 +13621,13 @@ func (x *ModelPriceInfo) GetUpdatedAt() *timestamppb.Timestamp {
 		return x.UpdatedAt
 	}
 	return nil
+}
+
+func (x *ModelPriceInfo) GetCacheWrite_1HPt() float64 {
+	if x != nil {
+		return x.CacheWrite_1HPt
+	}
+	return 0
 }
 
 type ListFiltersRequest struct {
@@ -18005,7 +18029,7 @@ const file_proto_ai_studio_management_ai_studio_management_proto_rawDesc = "" +
 	"\x0emodel_price_id\x18\x02 \x01(\rR\fmodelPriceId\"^\n" +
 	"\x15GetModelPriceResponse\x12E\n" +
 	"\vmodel_price\x18\x01 \x01(\v2$.ai_studio_management.ModelPriceInfoR\n" +
-	"modelPrice\"\x9b\x02\n" +
+	"modelPrice\"\xc6\x02\n" +
 	"\x17CreateModelPriceRequest\x12=\n" +
 	"\acontext\x18\x01 \x01(\v2#.ai_studio_management.PluginContextR\acontext\x12\x1d\n" +
 	"\n" +
@@ -18015,10 +18039,11 @@ const file_proto_ai_studio_management_ai_studio_management_proto_rawDesc = "" +
 	"\x04cpit\x18\x05 \x01(\x01R\x04cpit\x12$\n" +
 	"\x0ecache_write_pt\x18\x06 \x01(\x01R\fcacheWritePt\x12\"\n" +
 	"\rcache_read_pt\x18\a \x01(\x01R\vcacheReadPt\x12\x1a\n" +
-	"\bcurrency\x18\b \x01(\tR\bcurrency\"a\n" +
+	"\bcurrency\x18\b \x01(\tR\bcurrency\x12)\n" +
+	"\x11cache_write_1h_pt\x18\t \x01(\x01R\x0ecacheWrite1hPt\"a\n" +
 	"\x18CreateModelPriceResponse\x12E\n" +
 	"\vmodel_price\x18\x01 \x01(\v2$.ai_studio_management.ModelPriceInfoR\n" +
-	"modelPrice\"\xc1\x02\n" +
+	"modelPrice\"\x87\x03\n" +
 	"\x17UpdateModelPriceRequest\x12=\n" +
 	"\acontext\x18\x01 \x01(\v2#.ai_studio_management.PluginContextR\acontext\x12$\n" +
 	"\x0emodel_price_id\x18\x02 \x01(\rR\fmodelPriceId\x12\x1d\n" +
@@ -18029,7 +18054,10 @@ const file_proto_ai_studio_management_ai_studio_management_proto_rawDesc = "" +
 	"\x04cpit\x18\x06 \x01(\x01R\x04cpit\x12$\n" +
 	"\x0ecache_write_pt\x18\a \x01(\x01R\fcacheWritePt\x12\"\n" +
 	"\rcache_read_pt\x18\b \x01(\x01R\vcacheReadPt\x12\x1a\n" +
-	"\bcurrency\x18\t \x01(\tR\bcurrency\"a\n" +
+	"\bcurrency\x18\t \x01(\tR\bcurrency\x12.\n" +
+	"\x11cache_write_1h_pt\x18\n" +
+	" \x01(\x01H\x00R\x0ecacheWrite1hPt\x88\x01\x01B\x14\n" +
+	"\x12_cache_write_1h_pt\"a\n" +
 	"\x18UpdateModelPriceResponse\x12E\n" +
 	"\vmodel_price\x18\x01 \x01(\v2$.ai_studio_management.ModelPriceInfoR\n" +
 	"modelPrice\"~\n" +
@@ -18043,7 +18071,7 @@ const file_proto_ai_studio_management_ai_studio_management_proto_rawDesc = "" +
 	"\acontext\x18\x01 \x01(\v2#.ai_studio_management.PluginContextR\acontext\x12\x16\n" +
 	"\x06vendor\x18\x02 \x01(\tR\x06vendor\"i\n" +
 	"\x1eGetModelPricesByVendorResponse\x12G\n" +
-	"\fmodel_prices\x18\x01 \x03(\v2$.ai_studio_management.ModelPriceInfoR\vmodelPrices\"\xd9\x02\n" +
+	"\fmodel_prices\x18\x01 \x03(\v2$.ai_studio_management.ModelPriceInfoR\vmodelPrices\"\x84\x03\n" +
 	"\x0eModelPriceInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x1d\n" +
 	"\n" +
@@ -18058,7 +18086,8 @@ const file_proto_ai_studio_management_ai_studio_management_proto_rawDesc = "" +
 	"created_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
 	"updated_at\x18\n" +
-	" \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\x9a\x01\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12)\n" +
+	"\x11cache_write_1h_pt\x18\v \x01(\x01R\x0ecacheWrite1hPt\"\x9a\x01\n" +
 	"\x12ListFiltersRequest\x12=\n" +
 	"\acontext\x18\x01 \x01(\v2#.ai_studio_management.PluginContextR\acontext\x12\x1b\n" +
 	"\tis_active\x18\x02 \x01(\bR\bisActive\x12\x12\n" +
@@ -19195,6 +19224,7 @@ func file_proto_ai_studio_management_ai_studio_management_proto_init() {
 	file_proto_ai_studio_management_ai_studio_management_proto_msgTypes[175].OneofWrappers = []any{}
 	file_proto_ai_studio_management_ai_studio_management_proto_msgTypes[177].OneofWrappers = []any{}
 	file_proto_ai_studio_management_ai_studio_management_proto_msgTypes[179].OneofWrappers = []any{}
+	file_proto_ai_studio_management_ai_studio_management_proto_msgTypes[196].OneofWrappers = []any{}
 	file_proto_ai_studio_management_ai_studio_management_proto_msgTypes[246].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

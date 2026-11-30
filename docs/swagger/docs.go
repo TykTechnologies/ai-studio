@@ -31165,6 +31165,9 @@ const docTemplate = `{
                         "last_sync_ack": {
                             "type": "string"
                         },
+                        "license_state": {
+                            "type": "string"
+                        },
                         "loaded_checksum": {
                             "type": "string"
                         },
@@ -31176,7 +31179,6 @@ const docTemplate = `{
                             "additionalProperties": true
                         },
                         "namespace": {
-                            "description": "Always \"default\" in CE",
                             "type": "string"
                         },
                         "owner_label": {
@@ -32750,6 +32752,10 @@ const docTemplate = `{
                                     "description": "Price per token read from the provider's prompt cache, per single token. Values above 0.01 are rejected.",
                                     "type": "number"
                                 },
+                                "cache_write_1h_pt": {
+                                    "description": "Price per token written to the prompt cache with the 1 hour TTL (Anthropic, Bedrock), per single token. 0 bills those writes at cache_write_pt. Values above 0.01 are rejected.",
+                                    "type": "number"
+                                },
                                 "cache_write_pt": {
                                     "description": "Price per token written to the provider's prompt cache, per single token. Values above 0.01 are rejected.",
                                     "type": "number"
@@ -32798,6 +32804,10 @@ const docTemplate = `{
                     "properties": {
                         "cache_read_pt": {
                             "description": "Price per token read from the provider's prompt cache, per single token.",
+                            "type": "number"
+                        },
+                        "cache_write_1h_pt": {
+                            "description": "Price per token written to the prompt cache with the 1 hour TTL, per single token. 0 bills those writes at cache_write_pt.",
                             "type": "number"
                         },
                         "cache_write_pt": {

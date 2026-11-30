@@ -36,17 +36,23 @@ The table displays the following columns:
    - The price charged for tokens written to the LLM's prompt cache.
    - Used for models that support prompt caching (e.g., Anthropic Claude with prompt caching).
    - If not set, cache write costs default to the input token price.
-   - There is one cache-write price per model. Anthropic and Bedrock charge more for one-hour cache writes than for five-minute ones, and one-hour writes are recorded at this single price. If most of a model's traffic uses one-hour caching (for example Claude Code with `promptCacheTtl` set to `"1h"`), set this to the one-hour rate.
+   - For Anthropic and Bedrock models this is the price of a five-minute cache write. One-hour writes have their own price (below).
 
-6. **Cost per Cache Read Token** *(Optional)*:
+6. **Cost per 1 Hour Cache Write Token** *(Optional)*:
+   - The price charged for tokens written to the prompt cache with the one-hour TTL (`cache_control: {"type": "ephemeral", "ttl": "1h"}`, which Claude Code sends when `promptCacheTtl` is `"1h"`). Anthropic and Bedrock bill these at twice the input price, and five-minute writes at 1.25 times.
+   - Both vendors report how many of a request's cache writes had each TTL. The gateway bills the one-hour writes at this price and the rest at the cache write price, on the native Anthropic endpoint and on every Bedrock endpoint, including the Anthropic endpoint Claude Code uses.
+   - If not set (0), one-hour writes are billed at the cache write price, as before 2.4.0.
+   - In the API it is `cache_write_1h_pt`, per token like the other prices.
+
+7. **Cost per Cache Read Token** *(Optional)*:
    - The price charged for tokens read from the LLM's prompt cache (cache hits).
    - Typically significantly lower than input token costs.
    - If not set, cache read costs default to the input token price.
 
-7. **Currency**:
+8. **Currency**:
    - The currency in which the model's pricing is defined (e.g., USD).
 
-6. **Actions**:
+9. **Actions**:
    - A menu (three-dot icon) with quick actions for each model, allowing administrators to:
      - Edit the pricing.
      - Delete the pricing configuration.

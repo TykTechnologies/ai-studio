@@ -7,11 +7,11 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/ai_studio_management"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // ModelPricingServer implements the AIStudioManagementService for model pricing operations
@@ -125,6 +125,7 @@ func (s *ModelPricingServer) CreateModelPrice(ctx context.Context, req *pb.Creat
 		req.GetCacheWritePt(),
 		req.GetCacheReadPt(),
 		req.GetCurrency(),
+		services.WithCacheWrite1hPT(req.GetCacheWrite_1HPt()),
 	)
 	var exists *services.ModelPriceExistsError
 	if errors.As(err, &exists) {
@@ -156,7 +157,12 @@ func (s *ModelPricingServer) UpdateModelPrice(ctx context.Context, req *pb.Updat
 		return nil, status.Errorf(codes.InvalidArgument, "model_price_id is required")
 	}
 
-	// Call existing service method
+	// An unset 1 hour price keeps the stored one, so a client that does not
+	// know the field does not clear it.
+	var opts []services.ModelPriceOption
+	if req.CacheWrite_1HPt != nil {
+		opts = append(opts, services.WithCacheWrite1hPT(req.GetCacheWrite_1HPt()))
+	}
 	modelPrice, err := s.service.UpdateModelPrice(
 		uint(modelPriceID),
 		req.GetModelName(),
@@ -166,6 +172,7 @@ func (s *ModelPricingServer) UpdateModelPrice(ctx context.Context, req *pb.Updat
 		req.GetCacheWritePt(),
 		req.GetCacheReadPt(),
 		req.GetCurrency(),
+		opts...,
 	)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -256,5 +263,7 @@ func convertModelPriceToPB(modelPrice *models.ModelPrice) *pb.ModelPriceInfo {
 		Currency:     modelPrice.Currency,
 		CreatedAt:    timestamppb.New(modelPrice.CreatedAt),
 		UpdatedAt:    timestamppb.New(modelPrice.UpdatedAt),
+		// protoc-gen-go names cache_write_1h_pt CacheWrite_1HPt.
+		CacheWrite_1HPt: modelPrice.CacheWrite1hPT,
 	}
 }

@@ -108,6 +108,16 @@ const ModelPriceDetail = () => {
             </FieldValue>
           </Grid>
           <Grid item xs={4}>
+            <FieldLabel>Cost per Million Cache Write Tokens, 1 Hour:</FieldLabel>
+          </Grid>
+          <Grid item xs={8}>
+            <FieldValue>
+              {price.attributes.cache_write_1h_pt
+                ? `${(price.attributes.cache_write_1h_pt * 1000000).toFixed(2)} ${price.attributes.currency}`
+                : "Not set (billed at the cache write price)"}
+            </FieldValue>
+          </Grid>
+          <Grid item xs={4}>
             <FieldLabel>Cost per Million Cache Read Tokens:</FieldLabel>
           </Grid>
           <Grid item xs={8}>

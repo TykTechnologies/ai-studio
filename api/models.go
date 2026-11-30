@@ -840,7 +840,9 @@ type ModelPriceInput struct {
 			CacheWritePT float64 `json:"cache_write_pt"`
 			// Price per token read from the provider's prompt cache, per single token. Values above 0.01 are rejected.
 			CacheReadPT float64 `json:"cache_read_pt"`
-			Currency    string  `json:"currency"`
+			// Price per token written to the prompt cache with the 1 hour TTL (Anthropic, Bedrock), per single token. 0 bills those writes at cache_write_pt. Values above 0.01 are rejected.
+			CacheWrite1hPT float64 `json:"cache_write_1h_pt"`
+			Currency       string  `json:"currency"`
 		} `json:"attributes"`
 	} `json:"data"`
 }
@@ -861,7 +863,9 @@ type ModelPriceResponse struct {
 		CacheWritePT float64 `json:"cache_write_pt"`
 		// Price per token read from the provider's prompt cache, per single token.
 		CacheReadPT float64 `json:"cache_read_pt"`
-		Currency    string  `json:"currency"`
+		// Price per token written to the prompt cache with the 1 hour TTL, per single token. 0 bills those writes at cache_write_pt.
+		CacheWrite1hPT float64 `json:"cache_write_1h_pt"`
+		Currency       string  `json:"currency"`
 		ExternalRefAttributes
 	} `json:"attributes"`
 	// Meta is set on the list response only.

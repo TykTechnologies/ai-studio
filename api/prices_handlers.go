@@ -18,10 +18,11 @@ import (
 // and every cost figure, budget calculation and budget alert downstream is
 // wrong by a factor of a million.
 func validatePricePlausibility(attrs struct {
-	CPT          float64
-	CPIT         float64
-	CacheWritePT float64
-	CacheReadPT  float64
+	CPT            float64
+	CPIT           float64
+	CacheWritePT   float64
+	CacheReadPT    float64
+	CacheWrite1hPT float64
 }) (bool, string) {
 	for _, f := range []struct {
 		name  string
@@ -31,6 +32,7 @@ func validatePricePlausibility(attrs struct {
 		{"cpit (price per input token)", attrs.CPIT},
 		{"cache_write_pt", attrs.CacheWritePT},
 		{"cache_read_pt", attrs.CacheReadPT},
+		{"cache_write_1h_pt", attrs.CacheWrite1hPT},
 	} {
 		if bad, msg := models.ImplausiblePerTokenPrice(f.name, f.value); bad {
 			return true, msg
@@ -53,11 +55,12 @@ func modelPriceInputProblem(input *ModelPriceInput) (title, detail string) {
 		return "Bad Request", "CPT must be greater than or equal to 0.0"
 	}
 	if bad, detail := validatePricePlausibility(struct {
-		CPT          float64
-		CPIT         float64
-		CacheWritePT float64
-		CacheReadPT  float64
-	}{attrs.CPT, attrs.CPIT, attrs.CacheWritePT, attrs.CacheReadPT}); bad {
+		CPT            float64
+		CPIT           float64
+		CacheWritePT   float64
+		CacheReadPT    float64
+		CacheWrite1hPT float64
+	}{attrs.CPT, attrs.CPIT, attrs.CacheWritePT, attrs.CacheReadPT, attrs.CacheWrite1hPT}); bad {
 		return "Implausible Price", detail
 	}
 	return "", ""
@@ -107,6 +110,7 @@ func (a *API) createModelPrice(c *gin.Context) {
 		input.Data.Attributes.CacheWritePT,
 		input.Data.Attributes.CacheReadPT,
 		input.Data.Attributes.Currency,
+		services.WithCacheWrite1hPT(input.Data.Attributes.CacheWrite1hPT),
 	)
 	var exists *services.ModelPriceExistsError
 	if errors.As(err, &exists) && ref.ExternalID != "" {
@@ -217,20 +221,24 @@ func (a *API) updateModelPrice(c *gin.Context) {
 		})
 		return
 	}
+	// PATCH: every attribute the body leaves out (cache_write_1h_pt
+	// included) takes its stored value here, so none is reset to zero.
 	if !a.mergeModelPricePatch(c, uint(id), &input) {
 		return
 	}
 
 	if bad, detail := validatePricePlausibility(struct {
-		CPT          float64
-		CPIT         float64
-		CacheWritePT float64
-		CacheReadPT  float64
+		CPT            float64
+		CPIT           float64
+		CacheWritePT   float64
+		CacheReadPT    float64
+		CacheWrite1hPT float64
 	}{
 		input.Data.Attributes.CPT,
 		input.Data.Attributes.CPIT,
 		input.Data.Attributes.CacheWritePT,
 		input.Data.Attributes.CacheReadPT,
+		input.Data.Attributes.CacheWrite1hPT,
 	}); bad {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
 			Errors: []struct {
@@ -258,6 +266,7 @@ func (a *API) updateModelPrice(c *gin.Context) {
 		input.Data.Attributes.CacheWritePT,
 		input.Data.Attributes.CacheReadPT,
 		input.Data.Attributes.Currency,
+		services.WithCacheWrite1hPT(input.Data.Attributes.CacheWrite1hPT),
 	)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
@@ -492,22 +501,24 @@ func serializeModelPrice(mp *models.ModelPrice) ModelPriceResponse {
 		Type: "model-prices",
 		ID:   strconv.FormatUint(uint64(mp.ID), 10),
 		Attributes: struct {
-			ModelName    string  `json:"model_name"`
-			Vendor       string  `json:"vendor"`
-			CPT          float64 `json:"cpt"`
-			CPIT         float64 `json:"cpit"`
-			CacheWritePT float64 `json:"cache_write_pt"`
-			CacheReadPT  float64 `json:"cache_read_pt"`
-			Currency     string  `json:"currency"`
+			ModelName      string  `json:"model_name"`
+			Vendor         string  `json:"vendor"`
+			CPT            float64 `json:"cpt"`
+			CPIT           float64 `json:"cpit"`
+			CacheWritePT   float64 `json:"cache_write_pt"`
+			CacheReadPT    float64 `json:"cache_read_pt"`
+			CacheWrite1hPT float64 `json:"cache_write_1h_pt"`
+			Currency       string  `json:"currency"`
 			ExternalRefAttributes
 		}{
-			ModelName:    mp.ModelName,
-			Vendor:       mp.Vendor,
-			CPT:          mp.CPT,
-			CPIT:         mp.CPIT,
-			CacheWritePT: mp.CacheWritePT,
-			CacheReadPT:  mp.CacheReadPT,
-			Currency:     mp.Currency,
+			ModelName:      mp.ModelName,
+			Vendor:         mp.Vendor,
+			CPT:            mp.CPT,
+			CPIT:           mp.CPIT,
+			CacheWritePT:   mp.CacheWritePT,
+			CacheReadPT:    mp.CacheReadPT,
+			CacheWrite1hPT: mp.CacheWrite1hPT,
+			Currency:       mp.Currency,
 
 			ExternalRefAttributes: externalRefAttributes(mp.ExternalRef, mp.UpdatedAt),
 		},
@@ -556,6 +567,8 @@ func (a *API) updateModelPriceAndRecalculate(c *gin.Context) {
 		})
 		return
 	}
+	// PATCH: every attribute the body leaves out (cache_write_1h_pt
+	// included) takes its stored value here, so none is reset to zero.
 	if !a.mergeModelPricePatch(c, uint(id), &input) {
 		return
 	}
@@ -569,6 +582,7 @@ func (a *API) updateModelPriceAndRecalculate(c *gin.Context) {
 		input.Data.Attributes.CacheWritePT,
 		input.Data.Attributes.CacheReadPT,
 		input.Data.Attributes.Currency,
+		services.WithCacheWrite1hPT(input.Data.Attributes.CacheWrite1hPT),
 	)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {

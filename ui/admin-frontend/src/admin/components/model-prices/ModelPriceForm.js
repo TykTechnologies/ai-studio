@@ -66,6 +66,7 @@ const ModelPriceForm = () => {
     cpit: 0,
     cpt: 0,
     cache_write_pt: 0,
+    cache_write_1h_pt: 0,
     cache_read_pt: 0,
     currency: "USD",
   });
@@ -74,6 +75,7 @@ const ModelPriceForm = () => {
     cpit_million: 0,
     cpt_million: 0,
     cache_write_pt_million: 0,
+    cache_write_1h_pt_million: 0,
     cache_read_pt_million: 0,
   });
 
@@ -95,6 +97,7 @@ const ModelPriceForm = () => {
       cpit: price.cpit,
       cpt: price.cpt,
       cache_write_pt: price.cache_write_pt,
+      cache_write_1h_pt: price.cache_write_1h_pt,
       cache_read_pt: price.cache_read_pt,
       currency: price.currency,
     },
@@ -118,6 +121,7 @@ const ModelPriceForm = () => {
         cpit_million: response.data.data.attributes.cpit * 1000000,
         cpt_million: response.data.data.attributes.cpt * 1000000,
         cache_write_pt_million: response.data.data.attributes.cache_write_pt * 1000000,
+        cache_write_1h_pt_million: (response.data.data.attributes.cache_write_1h_pt || 0) * 1000000,
         cache_read_pt_million: response.data.data.attributes.cache_read_pt * 1000000,
       });
       setLoaded(true);
@@ -133,15 +137,13 @@ const ModelPriceForm = () => {
 
   const handleChange = (e) => {
     const { name, value } = e.target;
-    if (name === "cpit_million" || name === "cpt_million" || name === "cache_write_pt_million" || name === "cache_read_pt_million") {
+    if (name.endsWith("_million")) {
       setDisplayPrice((prev) => ({
         ...prev,
         [name]: parseFloat(value) || 0,
       }));
       // Update the actual price state with per-token values
-      const perTokenName = name === "cpit_million" ? "cpit" :
-        name === "cpt_million" ? "cpt" :
-          name === "cache_write_pt_million" ? "cache_write_pt" : "cache_read_pt";
+      const perTokenName = name.slice(0, -"_million".length); // cpit_million -> cpit
       setPrice((prev) => ({
         ...prev,
         [perTokenName]: (parseFloat(value) || 0) / 1000000,
@@ -352,6 +354,23 @@ const ModelPriceForm = () => {
                 })}
                 required
                 tooltip="The cost per million tokens for writing to the cache (e.g., 0.20 for $0.20 per million tokens)"
+              />
+            </Grid>
+            <Grid item xs={12}>
+              <TooltipTextField
+                fullWidth
+                label="Cost per Million Cache Write Tokens, 1 Hour"
+                name="cache_write_1h_pt_million"
+                type="number"
+                inputProps={{ step: 0.01, min: 0, inputMode: "decimal" }}
+                value={displayPrice.cache_write_1h_pt_million}
+                onChange={(e) => handleChange({
+                  target: {
+                    name: e.target.name,
+                    value: e.target.value.replace(',', '.')
+                  }
+                })}
+                tooltip="The cost per million tokens written to the cache with the 1 hour TTL (Anthropic and Bedrock bill these at 2x the input price). Leave at 0 to bill them at the cache write price."
               />
             </Grid>
             <Grid item xs={12}>
