@@ -182,6 +182,15 @@ func TestLLMExternalID_FilterExternalIDs(t *testing.T) {
 	assert.Equal(t, "gpt-4o", decodeLLM(t, w).Attributes.DefaultModel)
 	assert.Len(t, decodeLLM(t, w).Attributes.Filters, 2)
 
+	// An unknown filter id: 422 naming it, nothing created.
+	w = performRequest(api.router, http.MethodPut, llmByExt+"llms/bad-filter-id", llmApplyBody("Bad Filter Id", map[string]interface{}{
+		"filters": []uint{99999},
+	}))
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
+	assert.Equal(t, []interface{}{"99999"}, decodeExternalIDError(t, w).Errors[0].Meta["missing"])
+	w = performRequest(api.router, http.MethodGet, llmByExt+"llms/bad-filter-id", nil)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+
 	// Both filters and filter_external_ids: 400.
 	w = performRequest(api.router, http.MethodPut, llmByExt+"llms/filtered", llmApplyBody("Filtered", map[string]interface{}{
 		"filter_external_ids": []string{ids[0]}, "filters": []uint{1},
