@@ -52,7 +52,7 @@ The table displays the following columns:
 8. **Currency**:
    - The currency in which the model's pricing is defined (e.g., USD).
 
-6. **Actions**:
+9. **Actions**:
    - A menu (three-dot icon) with quick actions for each model, allowing administrators to:
      - Edit the pricing.
      - Delete the pricing configuration.
