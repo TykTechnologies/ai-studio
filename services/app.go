@@ -47,6 +47,7 @@ func (s *Service) CreateApp(name, description string, userID uint, datasourceIDs
 		BudgetStartDate: budgetStartDate,
 		Namespace:       "", // Default to global namespace
 		Metadata:        keepGovernanceFlags(metadata, nil),
+		ExternalRef:     o.externalRef,
 	}
 
 	// Attribute the App to its team; a managed team pool supplies (or
@@ -192,6 +193,7 @@ func (s *Service) CreateAppWithNamespace(name, description string, userID uint, 
 		BudgetStartDate: budgetStartDate,
 		Namespace:       namespace,
 		Metadata:        keepGovernanceFlags(metadata, nil),
+		ExternalRef:     o.externalRef,
 	}
 
 	// Attribute the App to its team; a managed team pool supplies (or
@@ -324,6 +326,12 @@ func (s *Service) UpdateApp(id uint, name, description string, userID uint, data
 	app.MonthlyBudget = monthlyBudget
 	app.BudgetStartDate = budgetStartDate
 	app.Metadata = keepGovernanceFlags(metadata, app.Metadata)
+	if o.externalRef.ExternalID != "" {
+		app.ExternalID = o.externalRef.ExternalID
+	}
+	if o.externalRef.ManagedBy != "" {
+		app.ManagedBy = o.externalRef.ManagedBy
+	}
 
 	// A change to the datasources or tools by anyone but a full
 	// administrator clears the attested guardrail capability.
@@ -684,6 +692,16 @@ func (s *Service) GetAppByCredentialID(credentialID uint) (*models.App, error) {
 
 // DeleteApp deletes an app
 func (s *Service) DeleteApp(id uint) error {
+	return s.deleteApp(id, true)
+}
+
+// DeleteAppNoEvent is DeleteApp for a caller that emits system.app.deleted
+// itself (the by-external-id route, which adds the external_id).
+func (s *Service) DeleteAppNoEvent(id uint) error {
+	return s.deleteApp(id, false)
+}
+
+func (s *Service) deleteApp(id uint, emit bool) error {
 	app, err := s.GetAppByID(id)
 	if err != nil {
 		return err
@@ -726,7 +744,7 @@ func (s *Service) DeleteApp(id uint) error {
 	s.syncAppMCPGrants(id)
 
 	// Emit system event
-	if s.SystemEvents != nil {
+	if emit && s.SystemEvents != nil {
 		s.SystemEvents.EmitAppDeleted(id, 0)
 	}
 

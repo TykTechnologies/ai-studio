@@ -39,6 +39,25 @@ func (a *API) createApp(c *gin.Context) {
 		return
 	}
 
+	// Optional data.attributes.external_id and managed_by.
+	ref, err := bindExternalRef(c)
+	if err != nil {
+		a.writeExternalIDError(c, services.ExternalKindApp, "", err)
+		return
+	}
+	app, ok := a.createAppCore(c, &input, ref)
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"data": a.serializeAppWithPluginResources(app)})
+}
+
+// createAppCore creates an App from a bound create input with every gate
+// of POST /apps (Workspace landing, member read access, plugin resources,
+// MCP bindings, router grants, publish, team, tracing); POST and PUT
+// /apps/by-external-id share it. It writes the error response and returns
+// false when refused.
+func (a *API) createAppCore(c *gin.Context, input *AppInput, ref models.ExternalRef) (*models.App, bool) {
 	if input.Data.Attributes.Name == "" {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
 			Errors: []struct {
@@ -46,14 +65,14 @@ func (a *API) createApp(c *gin.Context) {
 				Detail string `json:"detail"`
 			}{{Title: "Bad Request", Detail: "Name is required"}},
 		})
-		return
+		return nil, false
 	}
 
 	// The Workspace the App lands in (decision D5); binding servers and
 	// routers and publishing it live are checked there.
 	workspaceID, ok := a.resolveCreateFromBody(c, "apps")
 	if !ok {
-		return
+		return nil, false
 	}
 
 	datasourceIDs := input.Data.Attributes.DatasourceIDs
@@ -61,7 +80,7 @@ func (a *API) createApp(c *gin.Context) {
 	toolIDs := input.Data.Attributes.ToolIDs // Added toolIDs
 	metadata := input.Data.Attributes.Metadata
 	if !a.requireAppMemberRead(c, llmIDs, toolIDs, datasourceIDs) {
-		return
+		return nil, false
 	}
 
 	// Convert plugin resource inputs to service selections
@@ -74,7 +93,7 @@ func (a *API) createApp(c *gin.Context) {
 		})
 	}
 	if !a.requireNewPluginResourcesReadable(c, nil, pluginResources) {
-		return
+		return nil, false
 	}
 
 	// MCP server bindings are validated before the app exists so a refusal
@@ -82,13 +101,13 @@ func (a *API) createApp(c *gin.Context) {
 	if input.Data.Attributes.MCPServerIDs != nil {
 		actorID, actorAdmin := a.adminAppActorIn(c, workspaceID)
 		if !a.validateAppMCPBindings(c, actorID, actorAdmin, llmIDs, *input.Data.Attributes.MCPServerIDs) {
-			return
+			return nil, false
 		}
 	}
 	// So are router grants.
 	routerOpts, ok := a.adminAppRouterOptions(c, 0, input.Data.Attributes.ModelRouterIDs, input.Data.Attributes.SemanticRouterIDs)
 	if !ok {
-		return
+		return nil, false
 	}
 
 	// Apps default to active. Asking for an active app explicitly needs
@@ -98,22 +117,22 @@ func (a *API) createApp(c *gin.Context) {
 	if input.Data.Attributes.IsActive != nil {
 		wantActive = *input.Data.Attributes.IsActive
 		if !a.requirePublishToCreateLiveIn(c, "apps", workspaceID, wantActive) {
-			return
+			return nil, false
 		}
 	} else if !a.canPublishAppIn(c, workspaceID) {
 		wantActive = false
 	}
 
-	appOpts := []services.AppOption{services.WithAppWorkspace(workspaceID)}
+	appOpts := []services.AppOption{services.WithAppWorkspace(workspaceID), services.WithAppExternalRef(ref)}
 	if input.Data.Attributes.TeamID != nil {
 		if !a.authorizeAppTeam(c, input.Data.Attributes.UserID, input.Data.Attributes.TeamID) {
-			return
+			return nil, false
 		}
 		appOpts = append(appOpts, services.WithAppTeam(*input.Data.Attributes.TeamID))
 	}
 	tracingOpt, ok := a.appTracingOption(c, input.Data.Attributes.Tracing, models.AppTracingSettings{})
 	if !ok {
-		return
+		return nil, false
 	}
 	appOpts = append(appOpts, tracingOpt)
 
@@ -165,7 +184,7 @@ func (a *API) createApp(c *gin.Context) {
 	}
 	if isWorkspaceNotFound(err) {
 		invalidWorkspace(c)
-		return
+		return nil, false
 	}
 	if err != nil {
 		if errors.Is(err, services.ERRPrivacyScoreMismatch) {
@@ -175,7 +194,7 @@ func (a *API) createApp(c *gin.Context) {
 					Detail string `json:"detail"`
 				}{{Title: "Privacy Score Mismatch", Detail: err.Error()}},
 			})
-			return
+			return nil, false
 		}
 		if errors.Is(err, services.ErrResourceNotAppGranted) {
 			c.JSON(http.StatusBadRequest, ErrorResponse{
@@ -184,11 +203,15 @@ func (a *API) createApp(c *gin.Context) {
 					Detail string `json:"detail"`
 				}{{Title: "Resource Not Available To Apps", Detail: err.Error()}},
 			})
-			return
+			return nil, false
 		}
 		if he, ok := asHelperError(err); ok {
 			helpers.SendErrorResponse(c, he)
-			return
+			return nil, false
+		}
+		if ref.ExternalID != "" && (models.IsUniqueViolation(err) || errors.Is(err, models.ErrInvalidExternalID)) {
+			a.writeExternalIDError(c, services.ExternalKindApp, ref.ExternalID, err)
+			return nil, false
 		}
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {
@@ -196,7 +219,7 @@ func (a *API) createApp(c *gin.Context) {
 				Detail string `json:"detail"`
 			}{{Title: "Internal Server Error", Detail: err.Error()}},
 		})
-		return
+		return nil, false
 	}
 
 	// The column defaults to true on insert; write the value decided above.
@@ -208,17 +231,17 @@ func (a *API) createApp(c *gin.Context) {
 					Detail string `json:"detail"`
 				}{{Title: "Internal Server Error", Detail: err.Error()}},
 			})
-			return
+			return nil, false
 		}
 	}
 
 	if input.Data.Attributes.MCPServerIDs != nil {
 		var ok bool
 		if app, ok = a.applyAppMCPServers(c, app, *input.Data.Attributes.MCPServerIDs); !ok {
-			return
+			return nil, false
 		}
 	}
-	c.JSON(http.StatusCreated, gin.H{"data": a.serializeAppWithPluginResources(app)})
+	return app, true
 }
 
 // @Summary Get an app by ID
@@ -306,24 +329,45 @@ func (a *API) updateApp(c *gin.Context) {
 		})
 		return
 	}
+	// data.attributes.external_id can be set once, while the App has none
+	// (adoption); omitted, the stored one is kept.
+	ref, err := bindExternalRef(c)
+	if err != nil {
+		a.writeExternalIDError(c, services.ExternalKindApp, "", err)
+		return
+	}
+	app, ok := a.updateAppCore(c, uint(id), &input, present, ref)
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": a.serializeAppWithPluginResources(app)})
+}
+
+// updateAppCore updates App id from a bound input with every gate of
+// PATCH /apps/{id} (visibility, moves, member read access, publish,
+// plugin resources, MCP bindings, router grants, team, tracing); present
+// holds the attribute keys the request sets, the others keep their stored
+// values. PATCH and PUT /apps/by-external-id share it. It writes the error
+// response and returns false when refused.
+func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present map[string]json.RawMessage, ref models.ExternalRef) (*models.App, bool) {
 	// Apps are hidden outside the caller's Workspaces (workspace_full): a
 	// hidden App answers as a missing one. Write in its Workspace; a
 	// changed workspace_id is a move (write in both).
-	stored, err := a.service.GetAppByID(uint(id))
+	stored, err := a.service.GetAppByID(id)
 	if err != nil {
 		appNotFound(c)
-		return
+		return nil, false
 	}
 	if !a.requireVisible(c, "apps", stored.WorkspaceID, appNotFound) {
-		return
+		return nil, false
 	}
 	requested, ok := boundWorkspaceID(c)
 	if !ok {
-		return
+		return nil, false
 	}
 	moveTo, ok := a.checkObjectUpdate(c, "apps", stored.WorkspaceID, requested)
 	if !ok {
-		return
+		return nil, false
 	}
 	dest := stored.WorkspaceID // where the App is after this request
 	if moveTo != nil {
@@ -334,7 +378,7 @@ func (a *API) updateApp(c *gin.Context) {
 	// the body holds, so a metadata-only PATCH must not blank the App's
 	// name, owner or LLM access (dg5).
 	if !hasAllAppAttributes(present) {
-		existing, err := a.service.GetAppByID(uint(id))
+		existing, err := a.service.GetAppByID(id)
 		if err != nil {
 			c.JSON(http.StatusNotFound, ErrorResponse{
 				Errors: []struct {
@@ -342,9 +386,9 @@ func (a *API) updateApp(c *gin.Context) {
 					Detail string `json:"detail"`
 				}{{Title: "Not Found", Detail: "App not found"}},
 			})
-			return
+			return nil, false
 		}
-		keepOmittedAppAttributes(&input, present, existing)
+		keepOmittedAppAttributes(input, present, existing)
 	}
 
 	datasourceIDs := input.Data.Attributes.DatasourceIDs
@@ -352,13 +396,13 @@ func (a *API) updateApp(c *gin.Context) {
 	toolIDs := input.Data.Attributes.ToolIDs // Added toolIDs
 	metadata := input.Data.Attributes.Metadata
 	if !a.requireAppMemberRead(c, llmIDs, toolIDs, datasourceIDs) {
-		return
+		return nil, false
 	}
 
 	// Flipping the active switch is the publish action on apps; an omitted
 	// switch keeps its value.
 	if input.Data.Attributes.IsActive != nil {
-		existing, err := a.service.GetAppByID(uint(id))
+		existing, err := a.service.GetAppByID(id)
 		if err != nil {
 			c.JSON(http.StatusNotFound, ErrorResponse{
 				Errors: []struct {
@@ -366,10 +410,10 @@ func (a *API) updateApp(c *gin.Context) {
 					Detail string `json:"detail"`
 				}{{Title: "Not Found", Detail: "App not found"}},
 			})
-			return
+			return nil, false
 		}
 		if !a.requirePublishIfChangedIn(c, "apps", existing.WorkspaceID, existing.IsActive, *input.Data.Attributes.IsActive) {
-			return
+			return nil, false
 		}
 	}
 
@@ -383,29 +427,29 @@ func (a *API) updateApp(c *gin.Context) {
 		})
 	}
 	if !a.requireNewPluginResourcesReadable(c, &stored.ID, pluginResources) {
-		return
+		return nil, false
 	}
 
 	if input.Data.Attributes.MCPServerIDs != nil {
 		actorID, actorAdmin := a.adminAppActorIn(c, dest)
 		if !a.validateAppMCPBindings(c, actorID, actorAdmin, llmIDs, *input.Data.Attributes.MCPServerIDs) {
-			return
+			return nil, false
 		}
 	}
 	routerOpts, ok := a.adminAppRouterOptions(c, stored.ID, input.Data.Attributes.ModelRouterIDs, input.Data.Attributes.SemanticRouterIDs)
 	if !ok {
-		return
+		return nil, false
 	}
 
-	var appOpts []services.AppOption
+	appOpts := []services.AppOption{services.WithAppExternalRef(ref)}
 	if input.Data.Attributes.TeamID != nil {
 		if !a.authorizeAppTeam(c, input.Data.Attributes.UserID, input.Data.Attributes.TeamID) {
-			return
+			return nil, false
 		}
 		appOpts = append(appOpts, services.WithAppTeam(*input.Data.Attributes.TeamID))
 	}
 	if input.Data.Attributes.Tracing != nil {
-		existing, err := a.service.GetAppByID(uint(id))
+		existing, err := a.service.GetAppByID(id)
 		if err != nil {
 			c.JSON(http.StatusNotFound, ErrorResponse{
 				Errors: []struct {
@@ -413,11 +457,11 @@ func (a *API) updateApp(c *gin.Context) {
 					Detail string `json:"detail"`
 				}{{Title: "Not Found", Detail: "App not found"}},
 			})
-			return
+			return nil, false
 		}
 		tracingOpt, ok := a.appTracingOption(c, input.Data.Attributes.Tracing, existing.Tracing)
 		if !ok {
-			return
+			return nil, false
 		}
 		appOpts = append(appOpts, tracingOpt)
 	}
@@ -429,7 +473,7 @@ func (a *API) updateApp(c *gin.Context) {
 	// The move goes first; a failed update puts it back.
 	finishMove, ok := a.beginMove(c, &models.App{}, stored.ID, stored.WorkspaceID, moveTo)
 	if !ok {
-		return
+		return nil, false
 	}
 	updated := false
 	defer func() { finishMove(updated) }()
@@ -437,7 +481,7 @@ func (a *API) updateApp(c *gin.Context) {
 	var app *models.App
 	if len(pluginResources) > 0 {
 		app, err = a.service.UpdateAppWithResources(
-			uint(id),
+			id,
 			input.Data.Attributes.Name,
 			input.Data.Attributes.Description,
 			input.Data.Attributes.UserID,
@@ -452,7 +496,7 @@ func (a *API) updateApp(c *gin.Context) {
 		)
 	} else {
 		app, err = a.service.UpdateApp(
-			uint(id),
+			id,
 			input.Data.Attributes.Name,
 			input.Data.Attributes.Description,
 			input.Data.Attributes.UserID,
@@ -473,7 +517,7 @@ func (a *API) updateApp(c *gin.Context) {
 					Detail string `json:"detail"`
 				}{{Title: "Not Found", Detail: "App not found"}},
 			})
-			return
+			return nil, false
 		}
 		if errors.Is(err, services.ERRPrivacyScoreMismatch) {
 			c.JSON(http.StatusBadRequest, ErrorResponse{
@@ -482,7 +526,7 @@ func (a *API) updateApp(c *gin.Context) {
 					Detail string `json:"detail"`
 				}{{Title: "Privacy Score Mismatch", Detail: err.Error()}},
 			})
-			return
+			return nil, false
 		}
 		if errors.Is(err, services.ErrResourceNotAppGranted) {
 			c.JSON(http.StatusBadRequest, ErrorResponse{
@@ -491,11 +535,16 @@ func (a *API) updateApp(c *gin.Context) {
 					Detail string `json:"detail"`
 				}{{Title: "Resource Not Available To Apps", Detail: err.Error()}},
 			})
-			return
+			return nil, false
 		}
 		if he, ok := asHelperError(err); ok {
 			helpers.SendErrorResponse(c, he)
-			return
+			return nil, false
+		}
+		if errors.Is(err, models.ErrExternalIDImmutable) || errors.Is(err, models.ErrInvalidExternalID) ||
+			ref.ExternalID != "" && models.IsUniqueViolation(err) {
+			a.writeExternalIDError(c, services.ExternalKindApp, ref.ExternalID, err)
+			return nil, false
 		}
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {
@@ -503,7 +552,7 @@ func (a *API) updateApp(c *gin.Context) {
 				Detail string `json:"detail"`
 			}{{Title: "Internal Server Error", Detail: err.Error()}},
 		})
-		return
+		return nil, false
 	}
 	if moveTo != nil {
 		app.WorkspaceID = *moveTo
@@ -519,7 +568,7 @@ func (a *API) updateApp(c *gin.Context) {
 					Detail string `json:"detail"`
 				}{{Title: "Internal Server Error", Detail: err.Error()}},
 			})
-			return
+			return nil, false
 		}
 		// A reset by an earlier step of the same request stays reported,
 		// as in applyAppMCPServers.
@@ -529,10 +578,10 @@ func (a *API) updateApp(c *gin.Context) {
 	if input.Data.Attributes.MCPServerIDs != nil {
 		var ok bool
 		if app, ok = a.applyAppMCPServers(c, app, *input.Data.Attributes.MCPServerIDs); !ok {
-			return
+			return nil, false
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{"data": a.serializeAppWithPluginResources(app)})
+	return app, true
 }
 
 // @Summary Delete an app
@@ -671,6 +720,7 @@ func serializeApp(app *models.App) AppResponse {
 	}
 	resp.Attributes.Name = app.Name
 	resp.Attributes.Description = app.Description
+	resp.Attributes.ExternalRefAttributes = externalRefAttributes(app)
 	resp.Attributes.WorkspaceID = app.WorkspaceID
 	resp.Attributes.UserID = app.UserID
 	resp.Attributes.CredentialID = app.CredentialID
@@ -970,6 +1020,13 @@ func (a *API) listApps(c *gin.Context) {
 	scopes, ok := a.listWorkspaceScopes(c, "apps", "apps.workspace_id")
 	if !ok {
 		return
+	}
+	extFilter, ok := externalIDListFilterOn(c, "apps.external_id")
+	if !ok {
+		return
+	}
+	if extFilter != nil {
+		scopes = append(scopes, extFilter)
 	}
 
 	var apps models.Apps

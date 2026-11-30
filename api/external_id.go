@@ -116,6 +116,12 @@ func parseExternalIDParam(c *gin.Context) (string, bool) {
 // services.ListOptions.Filters, nil without the parameter. It writes a 400
 // and returns false when the value is invalid.
 func externalIDListFilter(c *gin.Context) (func(*gorm.DB) *gorm.DB, bool) {
+	return externalIDListFilterOn(c, "external_id")
+}
+
+// externalIDListFilterOn is externalIDListFilter on a qualified column
+// ("apps.external_id"), for list queries that join other tables.
+func externalIDListFilterOn(c *gin.Context, column string) (func(*gorm.DB) *gorm.DB, bool) {
 	extID, present := c.GetQuery(externalIDParam)
 	if !present {
 		return nil, true
@@ -128,7 +134,7 @@ func externalIDListFilter(c *gin.Context) (func(*gorm.DB) *gorm.DB, bool) {
 		simpleError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return nil, false
 	}
-	return func(db *gorm.DB) *gorm.DB { return db.Where("external_id = ?", extID) }, true
+	return func(db *gorm.DB) *gorm.DB { return db.Where(column+" = ?", extID) }, true
 }
 
 // externalIDError is a JSON:API error object with meta, for the 409 and
@@ -350,6 +356,9 @@ func (h externalIDRoutes[T]) put(c *gin.Context) {
 	}
 	res, err := h.apply(c, extID, desired, ref.ManagedBy)
 	if err != nil {
+		if c.Writer.Written() || c.IsAborted() {
+			return // the type's create/update path answered (a refused gate)
+		}
 		a.writeExternalIDError(c, h.kind, extID, err)
 		return
 	}

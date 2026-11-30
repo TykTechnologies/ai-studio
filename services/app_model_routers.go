@@ -43,6 +43,18 @@ type appOptions struct {
 	// workspaceID is the Workspace a new App lands in (WithAppWorkspace);
 	// nil leaves it to the create hook (0: the Default).
 	workspaceID *uint
+	// externalRef is the App's external_id and managed_by
+	// (WithAppExternalRef).
+	externalRef models.ExternalRef
+}
+
+// WithAppExternalRef sets a new App's external_id and managed_by (POST,
+// PUT by external_id). On an update, a non-empty external_id is set once
+// while the App has none (adoption; changing one is
+// models.ErrExternalIDImmutable) and a non-empty managed_by replaces the
+// stored one; empty fields keep the stored values.
+func WithAppExternalRef(ref models.ExternalRef) AppOption {
+	return func(o *appOptions) { o.externalRef = ref }
 }
 
 // WithAppWorkspace lands a new App in the Workspace (Enterprise Workspaces,
