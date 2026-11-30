@@ -741,7 +741,7 @@ func serializeApp(app *models.App) AppResponse {
 	}
 	resp.Attributes.Name = app.Name
 	resp.Attributes.Description = app.Description
-	resp.Attributes.ExternalRefAttributes = externalRefAttributes(app)
+	resp.Attributes.ExternalRefAttributes = externalRefAttributes(app.ExternalRef, app.UpdatedAt)
 	resp.Attributes.WorkspaceID = app.WorkspaceID
 	resp.Attributes.UserID = app.UserID
 	resp.Attributes.CredentialID = app.CredentialID

@@ -423,6 +423,7 @@ func (h externalIDRoutes[T]) delete(c *gin.Context) {
 	}
 	c.Status(http.StatusNoContent)
 }
+
 // refuseWorkspaceMove answers 400 when a PUT by external_id names a
 // workspace_id other than the object's (stored): a PUT never moves an
 // object, PATCH (patchPath) does. It reports whether the request may go on.
