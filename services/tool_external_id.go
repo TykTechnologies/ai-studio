@@ -180,45 +180,35 @@ func (s *Service) checkToolDependencies(tool *models.Tool, depIDs []uint) error 
 		return nil // nothing depends on a tool not yet created
 	}
 	// A cycle: a dependency that reaches this tool through the dependency
-	// graph. The graph's edges between live tools, in one query, walked in
-	// memory.
-	var edges []struct{ ToolID, DependencyID uint }
-	if err := s.DB.Table("tool_dependencies").Select("tool_dependencies.tool_id, tool_dependencies.dependency_id").
-		Joins("JOIN tools t ON t.id = tool_dependencies.tool_id AND t.deleted_at IS NULL").
-		Joins("JOIN tools d ON d.id = tool_dependencies.dependency_id AND d.deleted_at IS NULL").
-		Scan(&edges).Error; err != nil {
-		return err
-	}
-	next := map[uint][]uint{}
-	for _, e := range edges {
-		next[e.ToolID] = append(next[e.ToolID], e.DependencyID)
-	}
+	// graph. Walked from the new dependencies one level at a time (one
+	// query per level, live tools only), so only the part of the graph
+	// they reach is read.
+	seen := map[uint]bool{}
+	frontier := make([]uint, 0, len(deps))
 	for i := range deps {
-		if reaches(next, deps[i].ID, tool.ID) {
-			return fmt.Errorf("%w: tool %q already depends on this tool", ErrToolDependency, deps[i].Name)
-		}
+		seen[deps[i].ID] = true
+		frontier = append(frontier, deps[i].ID)
 	}
-	return nil
-}
-
-// reaches reports whether target can be reached from start along next.
-func reaches(next map[uint][]uint, start, target uint) bool {
-	seen := map[uint]bool{start: true}
-	queue := []uint{start}
-	for len(queue) > 0 {
-		id := queue[0]
-		queue = queue[1:]
-		if id == target {
-			return true
+	for len(frontier) > 0 && !seen[tool.ID] {
+		var next []uint
+		if err := s.DB.Table("tool_dependencies").
+			Joins("JOIN tools d ON d.id = tool_dependencies.dependency_id AND d.deleted_at IS NULL").
+			Where("tool_dependencies.tool_id IN ?", frontier).
+			Pluck("tool_dependencies.dependency_id", &next).Error; err != nil {
+			return err
 		}
-		for _, n := range next[id] {
-			if !seen[n] {
-				seen[n] = true
-				queue = append(queue, n)
+		frontier = frontier[:0]
+		for _, id := range next {
+			if !seen[id] {
+				seen[id] = true
+				frontier = append(frontier, id)
 			}
 		}
 	}
-	return false
+	if seen[tool.ID] {
+		return fmt.Errorf("%w: a dependency already depends on this tool", ErrToolDependency)
+	}
+	return nil
 }
 
 // setToolRelations replaces a tool's filters and dependencies.
