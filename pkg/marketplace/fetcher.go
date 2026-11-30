@@ -63,10 +63,18 @@ func refusedHost(cause error, rawURL string) error {
 // refusedHostOf is the HostRefusedError for u's host, or ErrFetchFailed
 // when u has none.
 func refusedHostOf(u *url.URL) error {
-	if u.Hostname() == "" {
+	host := u.Hostname()
+	if host == "" || strings.IndexFunc(host, notHostChar) >= 0 {
+		// Only a plain host name or IP is echoed back: the message is
+		// stored and shown in the admin UI.
 		return ErrFetchFailed
 	}
-	return &HostRefusedError{Host: u.Hostname()}
+	return &HostRefusedError{Host: host}
+}
+
+// notHostChar reports a rune that has no place in a host name or IP literal.
+func notHostChar(r rune) bool {
+	return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '-' || r == '_' || r == ':')
 }
 
 // ErrInvalidDocument is the error for an answer that is not the YAML

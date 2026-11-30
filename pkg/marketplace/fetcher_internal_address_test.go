@@ -224,6 +224,7 @@ func TestCheckIndexURL(t *testing.T) {
 		"internal.example.com": "10.1.2.3",
 		"metadata.example.com": "169.254.169.254",
 		"gone.example.com":     "",
+		"<b>x.example.com":     "",
 	})
 	for _, u := range []string{
 		"http://127.0.0.1:8080/index.yaml",
@@ -260,6 +261,8 @@ func TestCheckIndexURL(t *testing.T) {
 	assert.Contains(t, err.Error(), "LLM_UPSTREAM_ALLOWED_INTERNAL_HOSTS")
 	assert.NotContains(t, err.Error(), "secret")
 	assert.Equal(t, ErrFetchFailed, CheckIndexURL("file:///etc/passwd"), "not a host refusal")
+	// A host with markup in it is refused without being echoed.
+	assert.Equal(t, ErrFetchFailed, CheckIndexURL("http://<b>x.example.com/index.yaml"))
 	for _, u := range []string{
 		"https://marketplace.example.com/index.yaml",
 		"http://marketplace.example.com:8443/index.yaml",
