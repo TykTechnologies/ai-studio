@@ -59,9 +59,11 @@ func (a *API) secretExternalIDRoutes() externalIDRoutes[secrets.Secret] {
 			return secrets.GetSecretByID(a.config.DB, id, true)
 		},
 		remove: func(c *gin.Context, s *secrets.Secret) error {
+			// A delete fails with 409 only on a referenced secret; the name
+			// errors come from create and update.
 			err := a.service.DeleteSecret(s.ID)
 			var referenced *services.SecretReferencedError
-			if errors.Is(err, services.ErrSecretNameTaken) || errors.Is(err, services.ErrSecretDuplicateName) || errors.As(err, &referenced) {
+			if errors.As(err, &referenced) {
 				return withStatus(http.StatusConflict, err)
 			}
 			return err
