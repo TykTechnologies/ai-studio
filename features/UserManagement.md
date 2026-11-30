@@ -391,6 +391,7 @@ func (ue *UserEntitlements) HasToolAccess(toolID uint) bool {
      - Create/edit user details (email, name, admin status, etc.)
      - Manage group membership
      - API key rotation
+     - Password actions on the user details page (`UserPasswordActions.js`, shown with `users:write`, hidden for service accounts and host users): **Set password** opens a dialog with password, confirm and the shared `PasswordCriteria` hints and calls `POST /users/{id}/password`; it says so when the target is the caller (who stays signed in) and shows server errors in the dialog. **Send password reset email** asks for confirmation, calls `POST /users/{id}/password-reset`, and is disabled for a disabled user. Both end in a toast.
      - Toggle UI visibility flags (ShowPortal, ShowChat)
      - Toggle email verification status (admin only)
      - Toggle notifications enabled (admin only)
