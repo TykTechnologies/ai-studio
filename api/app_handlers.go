@@ -375,6 +375,8 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 	// Apps are hidden outside the caller's Workspaces (workspace_full): a
 	// hidden App answers as a missing one. Write in its Workspace; a
 	// changed workspace_id is a move (write in both).
+	// stored is read once: nothing is written before the update, so the
+	// attribute, publish and tracing checks below all use it.
 	stored, err := a.service.GetAppByID(id)
 	if err != nil {
 		appNotFound(c)
@@ -393,17 +395,7 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 	// the body holds, so a metadata-only PATCH must not blank the App's
 	// name, owner or LLM access (dg5).
 	if !hasAllAppAttributes(present) {
-		existing, err := a.service.GetAppByID(id)
-		if err != nil {
-			c.JSON(http.StatusNotFound, ErrorResponse{
-				Errors: []struct {
-					Title  string `json:"title"`
-					Detail string `json:"detail"`
-				}{{Title: "Not Found", Detail: "App not found"}},
-			})
-			return nil, false
-		}
-		keepOmittedAppAttributes(input, present, existing)
+		keepOmittedAppAttributes(input, present, stored)
 	}
 
 	datasourceIDs := input.Data.Attributes.DatasourceIDs
@@ -417,17 +409,7 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 	// Flipping the active switch is the publish action on apps; an omitted
 	// switch keeps its value.
 	if input.Data.Attributes.IsActive != nil {
-		existing, err := a.service.GetAppByID(id)
-		if err != nil {
-			c.JSON(http.StatusNotFound, ErrorResponse{
-				Errors: []struct {
-					Title  string `json:"title"`
-					Detail string `json:"detail"`
-				}{{Title: "Not Found", Detail: "App not found"}},
-			})
-			return nil, false
-		}
-		if !a.requirePublishIfChangedIn(c, "apps", existing.WorkspaceID, existing.IsActive, *input.Data.Attributes.IsActive) {
+		if !a.requirePublishIfChangedIn(c, "apps", stored.WorkspaceID, stored.IsActive, *input.Data.Attributes.IsActive) {
 			return nil, false
 		}
 	}
@@ -464,17 +446,7 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 		appOpts = append(appOpts, services.WithAppTeam(*input.Data.Attributes.TeamID))
 	}
 	if input.Data.Attributes.Tracing != nil {
-		existing, err := a.service.GetAppByID(id)
-		if err != nil {
-			c.JSON(http.StatusNotFound, ErrorResponse{
-				Errors: []struct {
-					Title  string `json:"title"`
-					Detail string `json:"detail"`
-				}{{Title: "Not Found", Detail: "App not found"}},
-			})
-			return nil, false
-		}
-		tracingOpt, ok := a.appTracingOption(c, input.Data.Attributes.Tracing, existing.Tracing)
+		tracingOpt, ok := a.appTracingOption(c, input.Data.Attributes.Tracing, stored.Tracing)
 		if !ok {
 			return nil, false
 		}
