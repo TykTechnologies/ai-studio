@@ -36,7 +36,9 @@ func (s *Service) SecretApplyAdapter() ApplyAdapter[secrets.Secret] {
 	return ApplyAdapter[secrets.Secret]{
 		Kind: ExternalKindSecret,
 		Load: func(db *gorm.DB, id uint) (*secrets.Secret, error) {
-			return secrets.GetSecretByID(db, id, false)
+			// preserveRef false: decrypted, so the digest compares plaintext.
+			const preserveRef = false
+			return secrets.GetSecretByID(db, id, preserveRef)
 		},
 		Owned: func(sec *secrets.Secret) any { return secretSpecOf(sec) },
 		Create: func(_ *gorm.DB, d *secrets.Secret) (*secrets.Secret, error) {

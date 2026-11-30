@@ -56,7 +56,9 @@ func (a *API) secretExternalIDRoutes() externalIDRoutes[secrets.Secret] {
 			return res, err
 		},
 		load: func(c *gin.Context, id uint) (*secrets.Secret, error) {
-			return secrets.GetSecretByID(a.config.DB, id, true)
+			// preserveRef true: the $SECRET/ reference, nothing decrypted.
+			const preserveRef = true
+			return secrets.GetSecretByID(a.config.DB, id, preserveRef)
 		},
 		remove: func(c *gin.Context, s *secrets.Secret) error {
 			// A delete fails with 409 only on a referenced secret; the name
