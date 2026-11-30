@@ -107,9 +107,11 @@ No change. Edges key on the numeric ids; a no-op apply writes nothing, so the sn
 
 ## 8. Admin UI
 
-<!-- p8a.14: update to the shipped UI and the setting's name before closing p8a.16. -->
+<!-- p8a.14 (ext-ids/p8a-14-ui): check against the merged UI before closing p8a.16. -->
 
-Objects with a `managed_by` show an "Externally managed (`managed_by`)" badge in lists and on detail pages, and `external_id` read-only; edit forms warn that changes may be overwritten by the next reconcile. A Studio setting (exposed in the frontend config) makes the edit and delete actions of managed objects read-only in the UI (D3). The UI never sends `external_id` or `managed_by` in PATCH bodies.
+Objects with a `managed_by` show an "Externally managed (`managed_by`)" badge in lists and on detail pages, and `external_id` read-only on detail pages; edit forms warn that changes may be overwritten by the next reconcile from `managed_by`. The forms never send `external_id` or `managed_by`, and a PATCH without them keeps both.
+
+D3 read-only mode: `EXTERNALLY_MANAGED_READ_ONLY` (bool, default false), exposed to the console as `externallyManagedReadOnly` in `/auth/config`. When on, the console disables edit, delete, activate/deactivate, a price's quick update, LLM catalogue provider add/remove and bulk actions that include a managed object; the edit route shows a notice instead of the form. Team member management and App credential approval stay available. The API is unchanged.
 
 ## 9. Deferred
 

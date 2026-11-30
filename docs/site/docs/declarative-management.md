@@ -244,11 +244,13 @@ Events of applies that change something carry the `external_id` in their payload
 
 ## The admin UI
 
-<!-- p8a.14: finalize against the shipped UI, and name the setting, before closing p8a.16. -->
+<!-- p8a.14 (ext-ids/p8a-14-ui): check against the merged UI before closing p8a.16. -->
 
-Objects with a `managed_by` show an **Externally managed** badge in lists and on their detail pages, and their `external_id` is shown read-only. Their edit forms warn that changes may be overwritten by the next reconcile.
+Objects with a `managed_by` show an **Externally managed (`managed_by`)** badge in lists and on their detail pages, and the detail page shows their `external_id` read-only. Their edit forms warn: "Changes made here may be overwritten by the next reconcile from `managed_by`."
 
-For fully managed environments, a Studio setting makes the edit and delete actions of managed objects read-only in the admin UI. The setting changes only the UI: the API behaves the same, since the managing tool itself writes through it.
+The console never sends `external_id` or `managed_by` when it saves an object, and a PATCH without them keeps both, so editing in the UI never strips them.
+
+**Read-only mode.** For fully managed environments, set `EXTERNALLY_MANAGED_READ_ONLY=true` (default `false`; see [Configuration](./configuration.md)). On objects with a `managed_by`, the console then disables edit, delete, activate and deactivate, a model price's quick update, adding or removing an LLM catalogue's providers, and bulk actions that include such an object. Opening an edit page shows a notice instead of the form. Managing a team's members and approving an App's credential stay available. The setting changes only the console: the API behaves the same, since the managing tool itself writes through it.
 
 ## See also
 
