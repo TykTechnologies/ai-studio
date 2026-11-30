@@ -75,6 +75,8 @@ func (a *API) appExternalIDRoutes() externalIDRoutes[models.App] {
 			return a.service.DeleteAppNoEvent(app.ID)
 		},
 		serialize: func(app *models.App) interface{} { return a.serializeAppWithPluginResources(app) },
+		idOf:      func(app *models.App) uint { return app.ID },
+		updatedAt: func(app *models.App) time.Time { return app.UpdatedAt },
 	}
 }
 
