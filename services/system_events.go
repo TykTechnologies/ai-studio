@@ -1,10 +1,12 @@
 package services
 
 import (
+	"reflect"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/models/extref"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 )
 
@@ -103,6 +105,10 @@ type ObjectEventPayload struct {
 	UserID     uint        `json:"user_id"`     // User who performed the action (0 if system/unknown)
 	Timestamp  time.Time   `json:"timestamp"`   // When the event occurred
 	Object     interface{} `json:"object"`      // The full object (for create/update, nil for delete)
+	// ExternalID is the object's caller-defined external_id
+	// (models.ExternalRef), when the event's object carries one, so
+	// watchers can correlate events with their manifests. Additive.
+	ExternalID string `json:"external_id,omitempty"`
 }
 
 // SystemEventEmitter provides a clean interface for emitting system events
@@ -176,6 +182,9 @@ func (e *SystemEventEmitter) EmitObjectEvent(topic string, objectType string, ac
 		UserID:     userID,
 		Timestamp:  time.Now().UTC(),
 		Object:     object,
+	}
+	if h, ok := object.(extref.Holder); ok && !isNilPointer(object) {
+		payload.ExternalID = h.GetExternalRef().ExternalID
 	}
 
 	if err := eventbridge.PublishLocal(e.bus, e.nodeID, topic, payload); err != nil {
@@ -412,4 +421,11 @@ func (e *SystemEventEmitter) EmitEmbedderDeleted(objectID uint, userID uint) {
 // Deleted) without the secret itself.
 func (e *SystemEventEmitter) EmitSecretChanged(topic, action string, objectID uint, userID uint) {
 	e.EmitObjectEvent(topic, "secret", action, objectID, userID, nil)
+}
+
+// isNilPointer reports whether v is a typed nil pointer (a nil *models.LLM
+// in an interface), whose promoted methods would panic.
+func isNilPointer(v interface{}) bool {
+	rv := reflect.ValueOf(v)
+	return rv.Kind() == reflect.Ptr && rv.IsNil()
 }

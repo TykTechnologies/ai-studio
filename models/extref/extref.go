@@ -52,6 +52,12 @@ type ExternalRef struct {
 // that embed it, so hooks can read it from any of them.
 func (r ExternalRef) GetExternalRef() ExternalRef { return r }
 
+// SetExternalRef sets both fields; promoted to the models that embed
+// ExternalRef, so generic code (services.Apply) can stamp a desired object.
+func (r *ExternalRef) SetExternalRef(externalID, managedBy string) {
+	r.ExternalID, r.ManagedBy = externalID, managedBy
+}
+
 // Holder is a model embedding ExternalRef.
 type Holder interface {
 	GetExternalRef() ExternalRef
