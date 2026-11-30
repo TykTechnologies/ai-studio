@@ -358,7 +358,10 @@ describe('AssignOwnerStep Component', () => {
     expect(screen.getByText('Contains a lowercase letter')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('primary-button'));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Validation marks the password field invalid and stops the save.
+    await waitFor(() => {
+      expect(screen.getByTestId('input-password')).toHaveAttribute('aria-invalid', 'true');
+    });
     expect(createUser).not.toHaveBeenCalled();
     expect(mockGoToNextStep).not.toHaveBeenCalled();
 
