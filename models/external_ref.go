@@ -19,6 +19,7 @@ var (
 	ErrInvalidExternalID   = extref.ErrInvalidExternalID
 	ErrInvalidManagedBy    = extref.ErrInvalidManagedBy
 	ErrExternalIDImmutable = extref.ErrExternalIDImmutable
+	ErrNoPrimaryKey        = extref.ErrNoPrimaryKey
 	ValidateExternalID     = extref.ValidateExternalID
 )
 

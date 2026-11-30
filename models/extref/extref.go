@@ -193,9 +193,9 @@ func desiredValues(tx *gorm.DB) (ExternalRef, map[string]bool, error) {
 	return desired, named, nil
 }
 
-// errNoPrimaryKey: an update by condition (no single object) names
-// external_id.
-var errNoPrimaryKey = errors.New("external_id can only be written by an update of one object by its id")
+// ErrNoPrimaryKey: an update by condition (no single object) names
+// external_id; it can only be written to one object, by its id.
+var ErrNoPrimaryKey = errors.New("external_id can only be written by an update of one object by its id")
 
 // storedExternalID reads the external_id stored for the row the update
 // targets, inside the update's transaction. A row that does not exist (Save
@@ -203,18 +203,18 @@ var errNoPrimaryKey = errors.New("external_id can only be written by an update o
 func storedExternalID(tx *gorm.DB) (string, error) {
 	sch := tx.Statement.Schema
 	if sch == nil || sch.PrioritizedPrimaryField == nil {
-		return "", errNoPrimaryKey
+		return "", ErrNoPrimaryKey
 	}
 	rv := tx.Statement.ReflectValue
 	for rv.Kind() == reflect.Ptr {
 		rv = rv.Elem()
 	}
 	if rv.Kind() != reflect.Struct {
-		return "", errNoPrimaryKey
+		return "", ErrNoPrimaryKey
 	}
 	id, zero := sch.PrioritizedPrimaryField.ValueOf(tx.Statement.Context, rv)
 	if zero {
-		return "", errNoPrimaryKey
+		return "", ErrNoPrimaryKey
 	}
 	var stored []string
 	if err := tx.Session(&gorm.Session{NewDB: true}).Table(sch.Table).

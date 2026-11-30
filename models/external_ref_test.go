@@ -195,7 +195,7 @@ func TestExternalIDImmutable_Postgres(t *testing.T) {
 
 				// An update by condition that sets one is refused.
 				err = db.Table(ty.table).Where("id > 0").Model(ty.new()).Updates(map[string]interface{}{"external_id": "bulk"}).Error
-				require.Error(t, err)
+				assert.ErrorIs(t, err, models.ErrNoPrimaryKey)
 				assert.Equal(t, int64(0), pgtest.LiveRows(t, db, ty.table, "bulk", true))
 			})
 		}
