@@ -66,9 +66,12 @@ func WithAllowInternalHost(allow bool) LLMOption {
 
 // WithSelectableModels sets the Bedrock model ids a client may pick on the
 // Anthropic Messages bridge. Entries are trimmed and deduplicated; an empty
-// list removes them. It runs after the vendor and allowed models are set,
-// and refuses a list on a vendor other than Bedrock or an entry the LLM's
-// allowed models refuse, so the bridge never offers a model it would deny.
+// list removes them. It refuses a list on a vendor other than Bedrock or an
+// entry the LLM's allowed models refuse, so the bridge never offers a model
+// it would deny. The vendor and allowed models are positional parameters of
+// CreateLLM, CreateLLMWithNamespace and UpdateLLM, which set them on the LLM
+// before applyLLMOptions runs any option, so the check sees the values being
+// saved whatever order the options are passed in. No option sets either.
 func WithSelectableModels(ids []string) LLMOption {
 	return func(l *models.LLM) error {
 		var out []string
