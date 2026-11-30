@@ -96,6 +96,7 @@ func TestLLMExternalID_ApplyGetDelete(t *testing.T) {
 		w = performRequest(api.router, http.MethodPut, llmByExt+extID, body)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		same := decodeLLM(t, w)
+		assert.NotContains(t, w.Body.String(), "sk-apply", "a no-op answer never echoes the key")
 		assert.Equal(t, created.ID, same.ID)
 		assert.Equal(t, created.Attributes.ResourceVersion, same.Attributes.ResourceVersion)
 	}

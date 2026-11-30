@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/services/governed_metadata"
 	"github.com/gin-gonic/gin"
 )
@@ -28,7 +29,9 @@ func (a *API) applyGovernedMetadata(c *gin.Context, objectType, objectID string,
 		return
 	}
 	if err != nil && !errors.Is(err, governed_metadata.ErrNotFound) {
-		c.Set(externalIDMetaKey, gin.H{"governed_metadata_error": gin.H{"code": "metadata_write_failed", "detail": err.Error()}})
+		logger.Warnf("governed metadata for %s/%s not read: %v", objectType, objectID, err)
+		c.Set(externalIDMetaKey, gin.H{"governed_metadata_error": gin.H{"code": "metadata_write_failed",
+			"detail": "the stored governed metadata could not be read; it was not written"}})
 		return
 	}
 	if rec == nil && len(*values) == 0 {
@@ -40,7 +43,11 @@ func (a *API) applyGovernedMetadata(c *gin.Context, objectType, objectID string,
 }
 
 // sameJSON reports whether a and b encode to the same JSON (maps sorted by
-// key, numbers as decoded from JSON).
+// key, numbers as decoded from JSON). The stored values come back from a
+// JSON column and the requested ones from a request body, so their Go types
+// can differ where the JSON does not (an int and a float64 of the same
+// number); comparing the encodings is the comparison that matters, and the
+// maps are small.
 func sameJSON(a, b interface{}) bool {
 	ja, err := json.Marshal(a)
 	if err != nil {
