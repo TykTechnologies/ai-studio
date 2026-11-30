@@ -343,6 +343,22 @@ func (a *API) updateApp(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": a.serializeAppWithPluginResources(app)})
 }
 
+// appUpdateGate is the object check of an update of stored (PATCH and
+// PUT by external_id, before anything else): hidden outside the caller's
+// Workspaces (404), write in its Workspace, and a requested workspace_id is
+// a checked move, whose destination it returns. It writes the response and
+// returns false when refused.
+func (a *API) appUpdateGate(c *gin.Context, stored *models.App) (*uint, bool) {
+	if !a.requireVisible(c, "apps", stored.WorkspaceID, appNotFound) {
+		return nil, false
+	}
+	requested, ok := boundWorkspaceID(c)
+	if !ok {
+		return nil, false
+	}
+	return a.checkObjectUpdate(c, "apps", stored.WorkspaceID, requested)
+}
+
 // updateAppCore updates App id from a bound input with every gate of
 // PATCH /apps/{id} (visibility, moves, member read access, publish,
 // plugin resources, MCP bindings, router grants, team, tracing); present
@@ -358,14 +374,7 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 		appNotFound(c)
 		return nil, false
 	}
-	if !a.requireVisible(c, "apps", stored.WorkspaceID, appNotFound) {
-		return nil, false
-	}
-	requested, ok := boundWorkspaceID(c)
-	if !ok {
-		return nil, false
-	}
-	moveTo, ok := a.checkObjectUpdate(c, "apps", stored.WorkspaceID, requested)
+	moveTo, ok := a.appUpdateGate(c, stored)
 	if !ok {
 		return nil, false
 	}

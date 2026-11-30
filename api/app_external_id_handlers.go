@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"time"
@@ -29,11 +30,14 @@ import (
 //
 // The operator-owned attributes (full replace, an omitted one is reset):
 // name, description, user_id, llm/tool/datasource references and metadata.
-// monthly_budget, budget_start_date and is_active are compared and written
-// only when the body sends them (omitted, they keep their stored values,
-// so a team or default budget and the publish switch are not fought over);
-// so are team_id, tracing, plugin_resources and the Enterprise MCP server
-// and router bindings, as on PATCH. The credential is never part of the
+// monthly_budget, budget_start_date and is_active are context-derived
+// (design 4.4): on create they take POST's defaults (team allocation or
+// DEFAULT_APP_BUDGET, active when the caller may publish); on update an
+// omitted one keeps its stored value, and a sent one is compared and
+// written (a change of is_active needs apps:publish, as on PATCH). So are
+// team_id, tracing, plugin_resources and the Enterprise MCP server and
+// router bindings, as on PATCH. The object checks (appUpdateGate) run
+// before the no-op compare. The credential is never part of the
 // spec: a create mints it as POST does, and an update never touches it.
 
 // appApplyRequestKey holds a PUT's parsed body between decode and apply.
@@ -74,9 +78,10 @@ func (a *API) appExternalIDRoutes() externalIDRoutes[models.App] {
 	}
 }
 
-// authorizeAppByExternalID applies the object checks of the App routes:
-// GET and DELETE those of GET and DELETE /apps/{id} (onObject); an apply's
-// are in createAppCore and updateAppCore.
+// authorizeAppByExternalID applies the object checks of the App routes,
+// before the apply looks at the object (a no-op answers with it): GET and
+// DELETE those of GET and DELETE /apps/{id} (onObject), an apply to an
+// existing App PATCH's (appUpdateGate). A create's are createAppCore's.
 func (a *API) authorizeAppByExternalID(c *gin.Context, op externalIDOp, stored *models.App) bool {
 	switch op {
 	case externalIDGet:
@@ -84,7 +89,11 @@ func (a *API) authorizeAppByExternalID(c *gin.Context, op externalIDOp, stored *
 	case externalIDDelete:
 		return a.requireOnObject(c, &models.App{}, stored.ID, authz.Delete("apps"), appNotFound)
 	}
-	return true
+	if stored == nil {
+		return true
+	}
+	_, ok := a.appUpdateGate(c, stored)
+	return ok
 }
 
 // appExternalRefsInput is the relationship references by external_id of a
@@ -151,6 +160,23 @@ func (a *API) decodeAppApply(c *gin.Context) (*models.App, bool) {
 		simpleError(c, http.StatusBadRequest, "Bad Request", "Name is required")
 		return nil, false
 	}
+	// Every referenced id exists before anything is written (design 4.4):
+	// an unknown one is a 422 naming it, as an unknown external_id is.
+	for _, ref := range []struct {
+		table, kind string
+		ids         []uint
+	}{
+		{"llms", "llm", attrs.LLMIDs},
+		{"tools", "tool", attrs.ToolIDs},
+		{"datasources", "datasource", attrs.DatasourceIDs},
+		{"mcp_servers", "mcp_server", derefIDs(attrs.MCPServerIDs)},
+		{"model_routers", "model_router", derefIDs(attrs.ModelRouterIDs)},
+		{"semantic_routers", "semantic_router", derefIDs(attrs.SemanticRouterIDs)},
+	} {
+		if !a.requireExistingIDs(c, ref.table, ref.kind, ref.ids) {
+			return nil, false
+		}
+	}
 	c.Set(appApplyRequestKey, &req)
 
 	desired := &models.App{
@@ -173,6 +199,27 @@ func (a *API) decodeAppApply(c *gin.Context) (*models.App, bool) {
 	for _, id := range attrs.DatasourceIDs {
 		desired.Datasources = append(desired.Datasources, models.Datasource{ID: id})
 	}
+	desired.TeamID = attrs.TeamID
+	if attrs.Tracing != nil {
+		desired.Tracing = *attrs.Tracing
+	}
+	if attrs.MCPServerIDs != nil {
+		for _, id := range *attrs.MCPServerIDs {
+			m := models.MCPServer{}
+			m.ID = id
+			desired.MCPServers = append(desired.MCPServers, m)
+		}
+	}
+	if attrs.ModelRouterIDs != nil {
+		for _, id := range *attrs.ModelRouterIDs {
+			desired.ModelRouters = append(desired.ModelRouters, models.ModelRouter{ID: id})
+		}
+	}
+	if attrs.SemanticRouterIDs != nil {
+		for _, id := range *attrs.SemanticRouterIDs {
+			desired.SemanticRouters = append(desired.SemanticRouters, models.SemanticRouter{ID: id})
+		}
+	}
 	return desired, true
 }
 
@@ -183,7 +230,7 @@ func (a *API) appApplyAdapter(c *gin.Context, req *appApplyRequest, ref models.E
 		Load: func(db *gorm.DB, id uint) (*models.App, error) {
 			return a.service.GetAppByID(id)
 		},
-		Owned: appOwned(req.present),
+		Owned: a.appOwned(req),
 		Create: func(db *gorm.DB, desired *models.App) (*models.App, error) {
 			app, ok := a.createAppCore(c, &req.input, ref)
 			if !ok {
@@ -221,13 +268,23 @@ type appSpec struct {
 	MonthlyBudget   *float64               `json:"monthly_budget,omitempty"`
 	BudgetStartDate *string                `json:"budget_start_date,omitempty"`
 	IsActive        *bool                  `json:"is_active,omitempty"`
+	// Compared only when the body sends them (as PATCH writes them).
+	TeamID            *uint                      `json:"team_id,omitempty"`
+	TeamSent          bool                       `json:"team_sent,omitempty"`
+	Tracing           *models.AppTracingSettings `json:"tracing,omitempty"`
+	PluginResources   map[string][]string        `json:"plugin_resources,omitempty"`
+	MCPServerIDs      []uint                     `json:"mcp_server_ids,omitempty"`
+	ModelRouterIDs    []uint                     `json:"model_router_ids,omitempty"`
+	SemanticRouterIDs []uint                     `json:"semantic_router_ids,omitempty"`
 	// budgetSent records that monthly_budget was compared (null included).
 	BudgetSent bool `json:"budget_sent,omitempty"`
 }
 
 // appOwned returns the operator-owned view of an App for a PUT whose body
-// sets the attribute keys present.
-func appOwned(present map[string]json.RawMessage) func(*models.App) any {
+// sets the attribute keys req.present. The desired App (no id) takes its
+// plugin resources from the request, a stored one from the database.
+func (a *API) appOwned(req *appApplyRequest) func(*models.App) any {
+	present := req.present
 	has := func(k string) bool { _, ok := present[k]; return ok }
 	return func(app *models.App) any {
 		spec := appSpec{
@@ -268,6 +325,86 @@ func appOwned(present map[string]json.RawMessage) func(*models.App) any {
 			active := app.IsActive
 			spec.IsActive = &active
 		}
+		if has("team_id") {
+			spec.TeamSent, spec.TeamID = true, app.TeamID
+		}
+		if has("tracing") {
+			tracing := app.Tracing
+			spec.Tracing = &tracing
+		}
+		idsOf := func(n int, id func(int) uint) []uint {
+			out := make([]uint, 0, n)
+			for i := 0; i < n; i++ {
+				out = append(out, id(i))
+			}
+			slices.Sort(out)
+			return out
+		}
+		if has("mcp_server_ids") {
+			spec.MCPServerIDs = idsOf(len(app.MCPServers), func(i int) uint { return app.MCPServers[i].ID })
+		}
+		if has("model_router_ids") {
+			spec.ModelRouterIDs = idsOf(len(app.ModelRouters), func(i int) uint { return app.ModelRouters[i].ID })
+		}
+		if has("semantic_router_ids") {
+			spec.SemanticRouterIDs = idsOf(len(app.SemanticRouters), func(i int) uint { return app.SemanticRouters[i].ID })
+		}
+		if has("plugin_resources") {
+			spec.PluginResources = map[string][]string{}
+			if app.ID == 0 {
+				for _, pr := range req.input.Data.Attributes.PluginResources {
+					k := fmt.Sprintf("%d/%s", pr.PluginID, pr.ResourceTypeSlug)
+					spec.PluginResources[k] = append(spec.PluginResources[k], pr.InstanceIDs...)
+				}
+			} else if aprs, err := a.service.GetAppPluginResources(app.ID); err == nil {
+				for _, apr := range aprs {
+					if apr.PluginResourceType == nil {
+						continue
+					}
+					k := fmt.Sprintf("%d/%s", apr.PluginResourceType.PluginID, apr.PluginResourceType.Slug)
+					spec.PluginResources[k] = append(spec.PluginResources[k], apr.InstanceID)
+				}
+			}
+			for k, v := range spec.PluginResources {
+				if len(v) == 0 {
+					delete(spec.PluginResources, k)
+					continue
+				}
+				slices.Sort(v)
+			}
+		}
 		return spec
 	}
+}
+
+func derefIDs(ids *[]uint) []uint {
+	if ids == nil {
+		return nil
+	}
+	return *ids
+}
+
+// requireExistingIDs answers 422 {kind, missing} when any of ids names no
+// live row of table, and returns false.
+func (a *API) requireExistingIDs(c *gin.Context, table, kind string, ids []uint) bool {
+	if len(ids) == 0 {
+		return true
+	}
+	var found []uint
+	if err := a.service.DB.Table(table).Where("id IN ? AND deleted_at IS NULL", ids).Pluck("id", &found).Error; err != nil {
+		simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		return false
+	}
+	var missing []uint
+	for _, id := range ids {
+		if !slices.Contains(found, id) && !slices.Contains(missing, id) {
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) == 0 {
+		return true
+	}
+	writeExternalIDErrorBody(c, http.StatusUnprocessableEntity, "Unknown References",
+		fmt.Sprintf("unknown %s ids: %v", kind, missing), map[string]interface{}{"kind": kind, "missing": missing})
+	return false
 }
