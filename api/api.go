@@ -660,6 +660,8 @@ func (a *API) setupRoutes() error {
 	v1.DELETE("/users/:id/api-key", authz.Write("users"), a.revokeUserAPIKey)
 	v1.POST("/users/:id/disable", authz.Write("users"), a.disableUser)
 	v1.POST("/users/:id/enable", authz.Write("users"), a.enableUser)
+	v1.POST("/users/:id/password", authz.Write("users"), a.setUserPassword)
+	v1.POST("/users/:id/password-reset", authz.Write("users"), a.sendUserPasswordReset)
 	v1.POST("/users/:id/skip-quick-start", authz.Write("users"), a.skipUserQuickStart)
 
 	// Group routes

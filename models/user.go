@@ -235,6 +235,18 @@ func SetDisabled(db *gorm.DB, userID uint, disabled bool) error {
 	return db.Model(&User{}).Where("id = ?", userID).Updates(updates).Error
 }
 
+// SetPasswordHash stores a new password hash for the user and ends what the
+// old password gave: the live session and any pending reset token. Column
+// updates only (User.Update is a whole-struct Save).
+func SetPasswordHash(db *gorm.DB, userID uint, hash string) error {
+	return db.Model(&User{}).Where("id = ?", userID).Updates(map[string]interface{}{
+		"password":           hash,
+		"session_token":      "",
+		"reset_token":        "",
+		"reset_token_expiry": time.Time{},
+	}).Error
+}
+
 // BackfillAuthSource classifies rows created before AuthSource existed.
 // Only rows with an empty (or NULL, on Postgres) auth_source are touched,
 // so it is idempotent and safe to run on every start. The order matters:

@@ -75,7 +75,6 @@ describe('userService', () => {
           attributes: {
             name: 'Updated User',
             email: 'updated@example.com',
-            password: 'newpass',
             is_admin: false,
             show_portal: false,
             show_chat: true
@@ -113,6 +112,24 @@ describe('userService', () => {
       jest.spyOn(apiClient, 'patch').mockRejectedValueOnce(error);
       jest.spyOn(require('./utils/errorHandler'), 'handleApiError').mockImplementation(e => new Error('handled'));
       await expect(userService.updateUser('id', {})).rejects.toThrow('handled');
+    });
+  });
+
+  describe('setUserPassword', () => {
+    it('should POST the password to /users/:id/password', async () => {
+      const mockResponse = { data: { data: { id: 'user-1' } } };
+      jest.spyOn(apiClient, 'post').mockResolvedValueOnce(mockResponse);
+      const result = await userService.setUserPassword('user-1', 'New-passw0rd!');
+      expect(apiClient.post).toHaveBeenCalledWith('/users/user-1/password', {
+        data: { type: 'User', attributes: { password: 'New-passw0rd!' } },
+      });
+      expect(result).toEqual(mockResponse.data.data);
+    });
+
+    it('should throw handled error on failure', async () => {
+      jest.spyOn(apiClient, 'post').mockRejectedValueOnce(new Error('fail'));
+      jest.spyOn(require('./utils/errorHandler'), 'handleApiError').mockImplementation(e => new Error('handled'));
+      await expect(userService.setUserPassword('id', 'x')).rejects.toThrow('handled');
     });
   });
 });
