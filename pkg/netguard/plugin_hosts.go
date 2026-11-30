@@ -1,15 +1,12 @@
 package netguard
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
-	"sync"
 	"syscall"
 )
 
@@ -130,11 +127,6 @@ func PluginDialControl(network, address string, _ syscall.RawConn) error {
 	return nil
 }
 
-// proxyFromEnvironment picks the proxy for a plugin transport request; a
-// variable so tests can set a proxy (http.ProxyFromEnvironment reads the
-// environment once per process).
-var proxyFromEnvironment = http.ProxyFromEnvironment
-
 // PluginHTTPTransport returns the transport for OCI client requests
 // (registry, signature and token-server connections): the upstream URL policy
 // (scheme, LLM_UPSTREAM_ALLOWED_HOSTS) on every request, and every dial
@@ -162,45 +154,9 @@ func PluginHTTPTransport() http.RoundTripper {
 func PluginHTTPTransportFor(exempt Exemption) http.RoundTripper {
 	guarded := NewDialer()
 	guarded.Control = PluginDialControl
-	unguarded := newUnguardedDialer()
-	var proxies sync.Map // "host:port" of each proxy endpoint in use
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = func(req *http.Request) (*url.URL, error) {
-		proxyURL, err := proxyFromEnvironment(req)
-		if err != nil || proxyURL == nil {
-			return proxyURL, err
-		}
-		if err := CheckPluginHostWith(exempt, req.URL.Hostname()); err != nil {
-			return nil, err
-		}
-		proxies.Store(proxyAddress(proxyURL), true)
-		return proxyURL, nil
-	}
-	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		host, _, err := net.SplitHostPort(address)
-		if err != nil {
-			host = address
-		}
-		if _, isProxy := proxies.Load(address); isProxy || PluginHostExempt(host) || exempt.Has(host) {
-			return unguarded.DialContext(ctx, network, address)
-		}
-		return guarded.DialContext(ctx, network, address)
-	}
+	guardProxy(transport, guarded,
+		func(host string) bool { return PluginHostExempt(host) || exempt.Has(host) },
+		func(host string) error { return CheckPluginHostWith(exempt, host) })
 	return validatingTransport{inner: transport, pluginHosts: true}
-}
-
-// proxyAddress is the "host:port" the transport dials for proxyURL.
-func proxyAddress(proxyURL *url.URL) string {
-	port := proxyURL.Port()
-	if port == "" {
-		switch proxyURL.Scheme {
-		case "https":
-			port = "443"
-		case "socks5", "socks5h":
-			port = "1080"
-		default:
-			port = "80"
-		}
-	}
-	return net.JoinHostPort(proxyURL.Hostname(), port)
 }
