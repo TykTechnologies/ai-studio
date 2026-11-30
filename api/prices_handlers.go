@@ -509,7 +509,7 @@ func serializeModelPrice(mp *models.ModelPrice) ModelPriceResponse {
 			CacheReadPT:  mp.CacheReadPT,
 			Currency:     mp.Currency,
 
-			ExternalRefAttributes: externalRefAttributes(mp),
+			ExternalRefAttributes: externalRefAttributes(mp.ExternalRef, mp.UpdatedAt),
 		},
 	}
 }

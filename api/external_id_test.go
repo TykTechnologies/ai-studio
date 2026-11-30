@@ -311,13 +311,9 @@ func extTestID(t *testing.T, s string) uint {
 // object read back have the same version (midsommar-clean-p8a.61).
 func TestResourceVersionIsToTheMicrosecond(t *testing.T) {
 	at := time.Date(2026, 11, 30, 5, 0, 9, 631891403, time.UTC)
-	written := &models.ModelPrice{}
-	written.UpdatedAt = at
-	readBack := &models.ModelPrice{}
-	readBack.UpdatedAt = at.Truncate(time.Microsecond)
-	assert.Equal(t, "2026-11-30T05:00:09.631891Z", resourceVersion(written))
-	assert.Equal(t, resourceVersion(written), resourceVersion(readBack))
-	assert.Equal(t, "", resourceVersion(&models.ModelPrice{}))
+	assert.Equal(t, "2026-11-30T05:00:09.631891Z", resourceVersion(at))
+	assert.Equal(t, resourceVersion(at), resourceVersion(at.Truncate(time.Microsecond)), "written and read back agree")
+	assert.Equal(t, "", resourceVersion(time.Time{}))
 }
 
 // newExternalIDTestAPI builds an API on db (a pgtest database).
@@ -384,8 +380,9 @@ func TestModelPriceByExternalID_Postgres(t *testing.T) {
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 
 		concurrent := "prices/pg-concurrent-" + string(e)
-		codes := make([]int, 8)
-		pgtest.Concurrently(8, func(i int) error {
+		const racingPuts = 8
+		codes := make([]int, racingPuts)
+		pgtest.Concurrently(racingPuts, func(i int) error {
 			codes[i] = performRequest(api.router, http.MethodPut, priceByExt+concurrent, priceBody("gpt-pg-conc-"+string(e), 0.001, nil)).Code
 			return nil
 		})
@@ -394,12 +391,4 @@ func TestModelPriceByExternalID_Postgres(t *testing.T) {
 		}
 		assert.Equal(t, int64(1), pgtest.LiveRows(t, db, "model_prices", concurrent, true))
 	})
-}
-
-func TestPrimaryKeyNeverPanics(t *testing.T) {
-	assert.Equal(t, uint(7), primaryKey(&models.ModelPrice{ID: 7}))
-	assert.Zero(t, primaryKey((*models.ModelPrice)(nil)))
-	assert.Zero(t, primaryKey(struct{ Name string }{}))
-	assert.Zero(t, primaryKey(struct{ ID string }{"x"}))
-	assert.Zero(t, primaryKey(42))
 }

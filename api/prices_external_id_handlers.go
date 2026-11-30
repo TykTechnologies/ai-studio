@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -51,5 +52,7 @@ func (a *API) modelPriceExternalIDRoutes() externalIDRoutes[models.ModelPrice] {
 			return a.service.DeleteModelPrice(p.ID)
 		},
 		serialize: func(p *models.ModelPrice) interface{} { return serializeModelPrice(p) },
+		idOf:      func(p *models.ModelPrice) uint { return p.ID },
+		updatedAt: func(p *models.ModelPrice) time.Time { return p.UpdatedAt },
 	}
 }

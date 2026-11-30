@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"reflect"
 	"strings"
 	"time"
 
@@ -64,51 +63,29 @@ type ExternalRefAttributes struct {
 	ResourceVersion string `json:"resource_version"`
 }
 
-// externalRefAttributes builds the response fields of obj, a model
-// embedding models.ExternalRef.
-func externalRefAttributes(obj interface{}) ExternalRefAttributes {
-	var out ExternalRefAttributes
-	if h, ok := obj.(interface{ GetExternalRef() models.ExternalRef }); ok && !isNilPtr(obj) {
-		ref := h.GetExternalRef()
-		out.ExternalID, out.ManagedBy = ref.ExternalID, ref.ManagedBy
+// externalRefAttributes builds the response fields of an object from its
+// ExternalRef and its last update (gorm.Model's UpdatedAt).
+func externalRefAttributes(ref models.ExternalRef, updatedAt time.Time) ExternalRefAttributes {
+	return ExternalRefAttributes{
+		ExternalID:      ref.ExternalID,
+		ManagedBy:       ref.ManagedBy,
+		ResourceVersion: resourceVersion(updatedAt),
 	}
-	out.ResourceVersion = resourceVersion(obj)
-	return out
 }
 
-// resourceVersion is obj's UpdatedAt as RFC 3339, to the microsecond (what
-// Postgres stores: the object just written and the same object read back
-// have the same version), or "".
-func resourceVersion(obj interface{}) string {
-	v := reflect.ValueOf(obj)
-	for v.Kind() == reflect.Ptr {
-		if v.IsNil() {
-			return ""
-		}
-		v = v.Elem()
-	}
-	if v.Kind() != reflect.Struct {
+// resourceVersion is an object's last update as RFC 3339, to the
+// microsecond (what Postgres stores: the object just written and the same
+// object read back have the same version), or "" before it is stored.
+func resourceVersion(updatedAt time.Time) string {
+	if updatedAt.IsZero() {
 		return ""
 	}
-	f := v.FieldByName("UpdatedAt")
-	if !f.IsValid() {
-		return ""
-	}
-	t, ok := f.Interface().(time.Time)
-	if !ok || t.IsZero() {
-		return ""
-	}
-	return t.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
-}
-
-func isNilPtr(v interface{}) bool {
-	rv := reflect.ValueOf(v)
-	return rv.Kind() == reflect.Ptr && rv.IsNil()
+	return updatedAt.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
 }
 
 // setResourceVersionETag sets the ETag header of a single-object response.
-func setResourceVersionETag(c *gin.Context, obj interface{}) {
-	if v := resourceVersion(obj); v != "" {
+func setResourceVersionETag(c *gin.Context, updatedAt time.Time) {
+	if v := resourceVersion(updatedAt); v != "" {
 		c.Header("ETag", `"`+v+`"`)
 	}
 }
@@ -279,6 +256,10 @@ type externalIDRoutes[T any] struct {
 	remove func(c *gin.Context, obj *T) error
 	// serialize is the object's JSON:API data (with ExternalRefAttributes).
 	serialize func(obj *T) interface{}
+	// idOf and updatedAt read the object's id and last update (the
+	// deleted event's object id; the ETag).
+	idOf      func(obj *T) uint
+	updatedAt func(obj *T) time.Time
 }
 
 // registerExternalIDRoutes registers the by-external-id routes of h on r
@@ -348,7 +329,7 @@ func (h externalIDRoutes[T]) put(c *gin.Context) {
 	if res.Created {
 		status = http.StatusCreated
 	}
-	setResourceVersionETag(c, res.Object)
+	setResourceVersionETag(c, h.updatedAt(res.Object))
 	c.JSON(status, gin.H{"data": h.serialize(res.Object)})
 }
 
@@ -370,7 +351,7 @@ func (h externalIDRoutes[T]) get(c *gin.Context) {
 	if h.authorize != nil && !h.authorize(c, externalIDGet, obj) {
 		return
 	}
-	setResourceVersionETag(c, obj)
+	setResourceVersionETag(c, h.updatedAt(obj))
 	c.JSON(http.StatusOK, gin.H{"data": h.serialize(obj)})
 }
 
@@ -401,30 +382,7 @@ func (h externalIDRoutes[T]) delete(c *gin.Context) {
 		return
 	}
 	if a.service.SystemEvents != nil {
-		a.service.SystemEvents.EmitObjectDeleted(string(h.kind), primaryKey(obj), currentUserID(c), extID)
+		a.service.SystemEvents.EmitObjectDeleted(string(h.kind), h.idOf(obj), currentUserID(c), extID)
 	}
 	c.Status(http.StatusNoContent)
-}
-
-// primaryKey reads a model's uint ID field; 0 when it has none (every
-// model embedding ExternalRef has gorm.Model's).
-func primaryKey(obj interface{}) uint {
-	v := reflect.ValueOf(obj)
-	for v.Kind() == reflect.Ptr {
-		if v.IsNil() {
-			return 0
-		}
-		v = v.Elem()
-	}
-	if v.Kind() != reflect.Struct {
-		return 0
-	}
-	f := v.FieldByName("ID")
-	switch {
-	case !f.IsValid():
-		return 0
-	case f.CanUint():
-		return uint(f.Uint())
-	}
-	return 0
 }
