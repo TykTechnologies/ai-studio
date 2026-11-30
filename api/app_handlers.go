@@ -57,6 +57,13 @@ func (a *API) createApp(c *gin.Context) {
 // MCP bindings, router grants, publish, team, tracing); POST and PUT
 // /apps/by-external-id share it. It writes the error response and returns
 // false when refused.
+//
+// The cores are API-layer functions on purpose: the App gates are the
+// handlers' existing gin helpers (requireAppMemberRead, the Workspace and
+// publish checks, ...), which answer with route-specific statuses and
+// bodies. Sharing those helpers keeps POST, PATCH and PUT byte-identical
+// in what they refuse and how; the business logic stays in the services
+// the cores call (services.CreateApp and its variants, UpdateAppWithResources and the other update paths).
 func (a *API) createAppCore(c *gin.Context, input *AppInput, ref models.ExternalRef) (*models.App, bool) {
 	if input.Data.Attributes.Name == "" {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
