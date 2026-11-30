@@ -1628,6 +1628,7 @@ message CreateModelPriceRequest {
     double cache_write_pt = 6; // Cost per cache write token
     double cache_read_pt = 7;  // Cost per cache read token
     string currency = 8;
+    double cache_write_1h_pt = 9; // Cost per 1 hour cache write token; 0 bills them at cache_write_pt
 }
 
 message CreateModelPriceResponse {
@@ -1644,6 +1645,7 @@ message UpdateModelPriceRequest {
     double cache_write_pt = 7;
     double cache_read_pt = 8;
     string currency = 9;
+    optional double cache_write_1h_pt = 10; // unset keeps the stored 1 hour cache write price
 }
 
 message UpdateModelPriceResponse {
@@ -1680,6 +1682,7 @@ message ModelPriceInfo {
     string currency = 8;
     google.protobuf.Timestamp created_at = 9;
     google.protobuf.Timestamp updated_at = 10;
+    double cache_write_1h_pt = 11; // Cost per 1 hour cache write token; 0 bills them at cache_write_pt
 }
 
 // Filter Management Messages

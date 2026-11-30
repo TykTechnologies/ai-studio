@@ -343,7 +343,7 @@ The operations are counted in the `aistudio_native_*` metrics (see [Observabilit
     *   Claude 3 models (for example Claude 3.7 Sonnet and Claude 3.5 Sonnet v2) only have 5-minute caching, and Bedrock rejects a `ttl` on non-Anthropic models such as Amazon Nova. For both, the `ttl` is dropped and the cache points stay.
     *   The model is recognised from the configured model id. An application inference profile ARN names no model, so a `"1h"` ttl is passed through; Bedrock can reject the request if the profile points at a non-Anthropic model (such as Amazon Nova), Claude 3.7 Sonnet or Claude 3.5 Sonnet v2.
     *   As with Anthropic, one-hour markers must come before five-minute ones in the request. The gateway keeps the order the client sent.
-    *   Cost reporting records one-hour cache writes at the LLM's single cache-write price; see [Model Prices](./model-prices.md).
+    *   Bedrock reports how many cache writes had each lifetime. Cost reporting bills one-hour writes at the model's one-hour cache write price, and at its cache write price when that is not set; see [Model Prices](./model-prices.md).
 
 ### How the translating endpoints reach the vendor
 

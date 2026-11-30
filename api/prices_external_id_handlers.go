@@ -39,6 +39,7 @@ func (a *API) modelPriceExternalIDRoutes() externalIDRoutes[models.ModelPrice] {
 			return services.ModelPriceSpec{
 				ModelName: attrs.ModelName, Vendor: attrs.Vendor, CPT: attrs.CPT, CPIT: attrs.CPIT,
 				CacheWritePT: attrs.CacheWritePT, CacheReadPT: attrs.CacheReadPT, Currency: attrs.Currency,
+				CacheWrite1hPT: attrs.CacheWrite1hPT,
 			}.ModelPrice(), true
 		},
 		apply: func(c *gin.Context, extID string, desired *models.ModelPrice, managedBy string) (services.ApplyResult[models.ModelPrice], error) {

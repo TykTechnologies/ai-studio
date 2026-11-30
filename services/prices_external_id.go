@@ -17,10 +17,13 @@ type ModelPriceSpec struct {
 	CacheWritePT float64 `json:"cache_write_pt"`
 	CacheReadPT  float64 `json:"cache_read_pt"`
 	Currency     string  `json:"currency"`
+	// CacheWrite1hPT is the 1 hour cache write price (0: billed at
+	// CacheWritePT).
+	CacheWrite1hPT float64 `json:"cache_write_1h_pt"`
 }
 
 func modelPriceSpecOf(p *models.ModelPrice) ModelPriceSpec {
-	return ModelPriceSpec{p.ModelName, p.Vendor, p.CPT, p.CPIT, p.CacheWritePT, p.CacheReadPT, p.Currency}
+	return ModelPriceSpec{p.ModelName, p.Vendor, p.CPT, p.CPIT, p.CacheWritePT, p.CacheReadPT, p.Currency, p.CacheWrite1hPT}
 }
 
 // ModelPrice returns the spec as a model price (without an id).
@@ -28,6 +31,7 @@ func (sp ModelPriceSpec) ModelPrice() *models.ModelPrice {
 	return &models.ModelPrice{
 		ModelName: sp.ModelName, Vendor: sp.Vendor, CPT: sp.CPT, CPIT: sp.CPIT,
 		CacheWritePT: sp.CacheWritePT, CacheReadPT: sp.CacheReadPT, Currency: sp.Currency,
+		CacheWrite1hPT: sp.CacheWrite1hPT,
 	}
 }
 
@@ -70,6 +74,7 @@ func (s *Service) ModelPriceApplyAdapter() ApplyAdapter[models.ModelPrice] {
 			stored.ModelName, stored.Vendor, stored.Currency = spec.ModelName, spec.Vendor, spec.Currency
 			stored.CPT, stored.CPIT = spec.CPT, spec.CPIT
 			stored.CacheWritePT, stored.CacheReadPT = spec.CacheWritePT, spec.CacheReadPT
+			stored.CacheWrite1hPT = spec.CacheWrite1hPT
 			if desired.ManagedBy != "" {
 				stored.ManagedBy = desired.ManagedBy
 			}

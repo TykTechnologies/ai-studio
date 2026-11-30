@@ -17,24 +17,26 @@ func TestModelPriceEndpoints(t *testing.T) {
 		Data: struct {
 			Type       string `json:"type"`
 			Attributes struct {
-				ModelName    string  `json:"model_name"`
-				Vendor       string  `json:"vendor"`
-				CPT          float64 `json:"cpt"`
-				CPIT         float64 `json:"cpit"`
-				CacheWritePT float64 `json:"cache_write_pt"`
-				CacheReadPT  float64 `json:"cache_read_pt"`
-				Currency     string  `json:"currency"`
+				ModelName      string  `json:"model_name"`
+				Vendor         string  `json:"vendor"`
+				CPT            float64 `json:"cpt"`
+				CPIT           float64 `json:"cpit"`
+				CacheWritePT   float64 `json:"cache_write_pt"`
+				CacheReadPT    float64 `json:"cache_read_pt"`
+				CacheWrite1hPT float64 `json:"cache_write_1h_pt"`
+				Currency       string  `json:"currency"`
 			} `json:"attributes"`
 		}{
 			Type: "model-prices",
 			Attributes: struct {
-				ModelName    string  `json:"model_name"`
-				Vendor       string  `json:"vendor"`
-				CPT          float64 `json:"cpt"`
-				CPIT         float64 `json:"cpit"`
-				CacheWritePT float64 `json:"cache_write_pt"`
-				CacheReadPT  float64 `json:"cache_read_pt"`
-				Currency     string  `json:"currency"`
+				ModelName      string  `json:"model_name"`
+				Vendor         string  `json:"vendor"`
+				CPT            float64 `json:"cpt"`
+				CPIT           float64 `json:"cpit"`
+				CacheWritePT   float64 `json:"cache_write_pt"`
+				CacheReadPT    float64 `json:"cache_read_pt"`
+				CacheWrite1hPT float64 `json:"cache_write_1h_pt"`
+				Currency       string  `json:"currency"`
 			}{
 				ModelName:    "GPT-3",
 				Vendor:       "OpenAI",
@@ -70,24 +72,26 @@ func TestModelPriceEndpoints(t *testing.T) {
 		Data: struct {
 			Type       string `json:"type"`
 			Attributes struct {
-				ModelName    string  `json:"model_name"`
-				Vendor       string  `json:"vendor"`
-				CPT          float64 `json:"cpt"`
-				CPIT         float64 `json:"cpit"`
-				CacheWritePT float64 `json:"cache_write_pt"`
-				CacheReadPT  float64 `json:"cache_read_pt"`
-				Currency     string  `json:"currency"`
+				ModelName      string  `json:"model_name"`
+				Vendor         string  `json:"vendor"`
+				CPT            float64 `json:"cpt"`
+				CPIT           float64 `json:"cpit"`
+				CacheWritePT   float64 `json:"cache_write_pt"`
+				CacheReadPT    float64 `json:"cache_read_pt"`
+				CacheWrite1hPT float64 `json:"cache_write_1h_pt"`
+				Currency       string  `json:"currency"`
 			} `json:"attributes"`
 		}{
 			Type: "model-prices",
 			Attributes: struct {
-				ModelName    string  `json:"model_name"`
-				Vendor       string  `json:"vendor"`
-				CPT          float64 `json:"cpt"`
-				CPIT         float64 `json:"cpit"`
-				CacheWritePT float64 `json:"cache_write_pt"`
-				CacheReadPT  float64 `json:"cache_read_pt"`
-				Currency     string  `json:"currency"`
+				ModelName      string  `json:"model_name"`
+				Vendor         string  `json:"vendor"`
+				CPT            float64 `json:"cpt"`
+				CPIT           float64 `json:"cpit"`
+				CacheWritePT   float64 `json:"cache_write_pt"`
+				CacheReadPT    float64 `json:"cache_read_pt"`
+				CacheWrite1hPT float64 `json:"cache_write_1h_pt"`
+				Currency       string  `json:"currency"`
 			}{
 				ModelName:    "GPT-3",
 				Vendor:       "OpenAI",
@@ -151,24 +155,26 @@ func TestModelPriceEndpointsErrors(t *testing.T) {
 		Data: struct {
 			Type       string `json:"type"`
 			Attributes struct {
-				ModelName    string  `json:"model_name"`
-				Vendor       string  `json:"vendor"`
-				CPT          float64 `json:"cpt"`
-				CPIT         float64 `json:"cpit"`
-				CacheWritePT float64 `json:"cache_write_pt"`
-				CacheReadPT  float64 `json:"cache_read_pt"`
-				Currency     string  `json:"currency"`
+				ModelName      string  `json:"model_name"`
+				Vendor         string  `json:"vendor"`
+				CPT            float64 `json:"cpt"`
+				CPIT           float64 `json:"cpit"`
+				CacheWritePT   float64 `json:"cache_write_pt"`
+				CacheReadPT    float64 `json:"cache_read_pt"`
+				CacheWrite1hPT float64 `json:"cache_write_1h_pt"`
+				Currency       string  `json:"currency"`
 			} `json:"attributes"`
 		}{
 			Type: "model-prices",
 			Attributes: struct {
-				ModelName    string  `json:"model_name"`
-				Vendor       string  `json:"vendor"`
-				CPT          float64 `json:"cpt"`
-				CPIT         float64 `json:"cpit"`
-				CacheWritePT float64 `json:"cache_write_pt"`
-				CacheReadPT  float64 `json:"cache_read_pt"`
-				Currency     string  `json:"currency"`
+				ModelName      string  `json:"model_name"`
+				Vendor         string  `json:"vendor"`
+				CPT            float64 `json:"cpt"`
+				CPIT           float64 `json:"cpit"`
+				CacheWritePT   float64 `json:"cache_write_pt"`
+				CacheReadPT    float64 `json:"cache_read_pt"`
+				CacheWrite1hPT float64 `json:"cache_write_1h_pt"`
+				Currency       string  `json:"currency"`
 			}{
 				ModelName:    "GPT-3",
 				Vendor:       "OpenAI",
@@ -192,24 +198,26 @@ func TestModelPriceEndpointsErrors(t *testing.T) {
 		Data: struct {
 			Type       string `json:"type"`
 			Attributes struct {
-				ModelName    string  `json:"model_name"`
-				Vendor       string  `json:"vendor"`
-				CPT          float64 `json:"cpt"`
-				CPIT         float64 `json:"cpit"`
-				CacheWritePT float64 `json:"cache_write_pt"`
-				CacheReadPT  float64 `json:"cache_read_pt"`
-				Currency     string  `json:"currency"`
+				ModelName      string  `json:"model_name"`
+				Vendor         string  `json:"vendor"`
+				CPT            float64 `json:"cpt"`
+				CPIT           float64 `json:"cpit"`
+				CacheWritePT   float64 `json:"cache_write_pt"`
+				CacheReadPT    float64 `json:"cache_read_pt"`
+				CacheWrite1hPT float64 `json:"cache_write_1h_pt"`
+				Currency       string  `json:"currency"`
 			} `json:"attributes"`
 		}{
 			Type: "model-prices",
 			Attributes: struct {
-				ModelName    string  `json:"model_name"`
-				Vendor       string  `json:"vendor"`
-				CPT          float64 `json:"cpt"`
-				CPIT         float64 `json:"cpit"`
-				CacheWritePT float64 `json:"cache_write_pt"`
-				CacheReadPT  float64 `json:"cache_read_pt"`
-				Currency     string  `json:"currency"`
+				ModelName      string  `json:"model_name"`
+				Vendor         string  `json:"vendor"`
+				CPT            float64 `json:"cpt"`
+				CPIT           float64 `json:"cpit"`
+				CacheWritePT   float64 `json:"cache_write_pt"`
+				CacheReadPT    float64 `json:"cache_read_pt"`
+				CacheWrite1hPT float64 `json:"cache_write_1h_pt"`
+				Currency       string  `json:"currency"`
 			}{
 				ModelName:    "",
 				Vendor:       "",
