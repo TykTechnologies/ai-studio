@@ -188,6 +188,17 @@ func TestToolExternalID_RefusalsPostAndAdoption(t *testing.T) {
 	w = performRequest(api.router, http.MethodPut, toolByExt+"ns-a/items", toolApplyBody("Same Tool", map[string]interface{}{"workspace_id": 987654}))
 	assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 
+	// POST and PATCH do not set relationships: their external_id forms
+	// are refused rather than dropped, and nothing is created.
+	for _, attr := range []string{"filter_external_ids", "dependency_external_ids"} {
+		w = performRequest(api.router, http.MethodPost, "/api/v1/tools", toolApplyBody("Refs On Post", map[string]interface{}{attr: []string{"x"}}))
+		assert.Equal(t, http.StatusBadRequest, w.Code, "%s: %s", attr, w.Body.String())
+		assert.Contains(t, w.Body.String(), "by-external-id", attr)
+	}
+	var refsOnPost int64
+	require.NoError(t, api.service.DB.Model(&models.Tool{}).Where("name = ?", "Refs On Post").Count(&refsOnPost).Error)
+	assert.Zero(t, refsOnPost)
+
 	// POST with an external_id, its duplicate; adoption by PATCH.
 	w = performRequest(api.router, http.MethodPost, "/api/v1/tools", toolApplyBody("Posted Tool", map[string]interface{}{"external_id": "tools/posted"}))
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
@@ -212,6 +223,8 @@ func TestToolExternalID_RefusalsPostAndAdoption(t *testing.T) {
 	assert.Equal(t, "tools/legacy", decodeTool(t, w).Attributes.ExternalID)
 	w = patch(map[string]interface{}{"external_id": "tools/other"})
 	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	w = patch(map[string]interface{}{"filter_external_ids": []string{"x"}})
+	assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 	w = performRequest(api.router, http.MethodPut, toolByExt+"tools/legacy", toolApplyBody("Legacy Tool", nil))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, legacy.ID, decodeTool(t, w).ID)

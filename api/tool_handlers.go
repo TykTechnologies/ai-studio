@@ -106,6 +106,9 @@ func (a *API) createTool(c *gin.Context) {
 		a.writeExternalIDError(c, services.ExternalKindTool, "", err)
 		return
 	}
+	if !refuseToolRelationRefs(c) {
+		return
+	}
 
 	// Refuse an impossible access-method request before anything is written.
 	if err := applyToolAccessInput(&models.Tool{ToolType: input.Data.Attributes.ToolType},
@@ -361,6 +364,9 @@ func (a *API) updateTool(c *gin.Context) {
 	ref, err := bindExternalRef(c)
 	if err != nil {
 		a.writeExternalIDError(c, services.ExternalKindTool, "", err)
+		return
+	}
+	if !refuseToolRelationRefs(c) {
 		return
 	}
 	if ref.ExternalID != "" {
@@ -1258,7 +1264,7 @@ func serializeTool(tool *models.Tool, db *gorm.DB) ToolResponse {
 			TracingContentModeMax: tool.TracingContentModeMax,
 
 			ToolGatewayAccess:     toolGatewayAccess(tool),
-			ExternalRefAttributes: externalRefAttributes(tool),
+			ExternalRefAttributes: externalRefAttributes(tool.ExternalRef, tool.UpdatedAt),
 		},
 	}
 
@@ -1309,7 +1315,7 @@ func serializeToolSlim(tool *models.Tool, db *gorm.DB) ToolResponse {
 			Dependencies:   serializeToolsPointersSlim(dependencies, db),
 
 			ToolGatewayAccess:     toolGatewayAccess(tool),
-			ExternalRefAttributes: externalRefAttributes(tool),
+			ExternalRefAttributes: externalRefAttributes(tool.ExternalRef, tool.UpdatedAt),
 		},
 	}
 
