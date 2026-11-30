@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
@@ -68,9 +69,11 @@ func (a *API) secretExternalIDRoutes() externalIDRoutes[secrets.Secret] {
 			out := *s
 			out.PreserveReference()
 			resp := a.secretIn(serializeSecret(&out, a.secretReferencesFor([]string{out.VarName})), out.WorkspaceID)
-			resp.Attributes.ExternalRefAttributes = externalRefAttributes(s)
+			resp.Attributes.ExternalRefAttributes = externalRefAttributes(s.ExternalRef, s.UpdatedAt)
 			return resp
 		},
+		idOf:      func(s *secrets.Secret) uint { return s.ID },
+		updatedAt: func(s *secrets.Secret) time.Time { return s.UpdatedAt },
 	}
 }
 

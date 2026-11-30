@@ -147,12 +147,19 @@ func TestSecretExternalID_ApplyNeverEchoesTheValue(t *testing.T) {
 	w = performRequest(api.router, http.MethodGet, secretByExt+extID, nil)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	bodies += w.Body.String()
+	byExtBodies := bodies // the PUT and GET by external_id answers
 	w = performRequest(api.router, http.MethodGet, "/api/v1/secrets?external_id=secrets%2Fopenai", nil)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	bodies += w.Body.String()
 	assert.Contains(t, w.Body.String(), extID)
 
 	out := logs()
+	// Nor the ciphertext: PUT and GET answer the reference (DoD-11).
+	// (The list answers the stored form as it always has; see the deferred
+	// security bead on POST, PATCH and the list.)
+	for _, ct := range []string{before.Value, storedSecretRow(t, db, created.ID).Value} {
+		assert.NotContains(t, byExtBodies, ct, "a by-external-id response carried the ciphertext")
+	}
 	for _, v := range []string{value, changed} {
 		assert.NotContains(t, bodies, v, "a response carried the value")
 		assert.NotContains(t, out, v, "a log line carried the value")

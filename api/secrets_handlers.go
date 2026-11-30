@@ -487,7 +487,7 @@ func serializeSecret(secret *secrets.Secret, refs map[string][]services.SecretRe
 	response.Attributes.VarName = secret.VarName
 	response.Attributes.HasValue = secret.HasValue()
 	response.Attributes.WorkspaceID = secret.WorkspaceID
-	response.Attributes.ExternalRefAttributes = externalRefAttributes(secret)
+	response.Attributes.ExternalRefAttributes = externalRefAttributes(secret.ExternalRef, secret.UpdatedAt)
 	response.Attributes.ReferencedBy = make([]SecretReferenceResponse, 0, len(refs[secret.VarName]))
 	for _, ref := range refs[secret.VarName] {
 		response.Attributes.ReferencedBy = append(response.Attributes.ReferencedBy, SecretReferenceResponse{
