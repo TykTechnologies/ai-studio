@@ -122,4 +122,16 @@ describe('UserPasswordActions', () => {
     expect(screen.getByTestId('user-send-password-reset')).toBeDisabled();
     expect(screen.getByTestId('user-set-password')).toBeEnabled();
   });
+
+  test('an error from one dialog does not show in the other', async () => {
+    apiClient.post.mockRejectedValueOnce({ response: { status: 500, data: { errors: [{ detail: 'Mail server down' }] } } });
+    render(<UserPasswordActions user={user()} />);
+    fireEvent.click(screen.getByTestId('user-send-password-reset'));
+    fireEvent.click(screen.getByTestId('send-reset-confirm'));
+    expect(await screen.findByTestId('send-reset-error')).toHaveTextContent('Mail server down');
+    fireEvent.click(screen.getByText('Cancel'));
+
+    openSetDialog();
+    expect(screen.queryByTestId('set-password-error')).not.toBeInTheDocument();
+  });
 });

@@ -5,6 +5,7 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material/styles';
 import { createTheme } from '@mui/material';
 import UserDetails from './UserDetails';
+import { COMPLIANT } from '../../../test-utils/passwordSamples';
 import { EditionProvider } from '../../context/EditionContext';
 
 // Permission gates: the caller manages users, so every action renders.
@@ -425,8 +426,8 @@ describe('UserDetails Component', () => {
     apiClient.post.mockResolvedValue({ data: { data: {} } });
     render(<UserDetails />, { wrapper: Wrapper });
     fireEvent.click(await screen.findByTestId('user-set-password'));
-    fireEvent.change(screen.getByTestId('set-password-input'), { target: { value: 'qweASD123_' } });
-    fireEvent.change(screen.getByTestId('set-password-confirm'), { target: { value: 'qweASD123_' } });
+    fireEvent.change(screen.getByTestId('set-password-input'), { target: { value: COMPLIANT } });
+    fireEvent.change(screen.getByTestId('set-password-confirm'), { target: { value: COMPLIANT } });
     fireEvent.click(screen.getByTestId('set-password-save'));
     expect(await screen.findByText('Password set for Plain User')).toBeInTheDocument();
     expect(apiClient.post).toHaveBeenCalledWith('/users/123/password', expect.anything());

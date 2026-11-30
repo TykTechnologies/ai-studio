@@ -78,7 +78,15 @@ const UserPasswordActions = ({ user, isSelf = false, onMessage }) => {
   return (
     <>
       <Box display="flex" gap={1} flexWrap="wrap">
-        <Button size="small" variant="outlined" onClick={() => setSetOpen(true)} data-testid="user-set-password">
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={() => {
+            setError("");
+            setSetOpen(true);
+          }}
+          data-testid="user-set-password"
+        >
           Set password
         </Button>
         <Button
