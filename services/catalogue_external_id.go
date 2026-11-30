@@ -98,6 +98,9 @@ func (s *Service) UpdateToolCatalogueWithRef(id uint, ref models.ExternalRef, at
 
 // setRef applies an update's external_id and managed_by: empty fields keep
 // the stored ones (a changed external_id is refused by the model hook).
+// An omitted managed_by never clears the stored one: it records which tool
+// manages the object, and a PUT or a UI PATCH that leaves it out must not
+// strip that provenance (design 4.1; sameSpec compares it only when sent).
 func setRef(stored *models.ExternalRef, ref models.ExternalRef) {
 	if ref.ExternalID != "" {
 		stored.ExternalID = ref.ExternalID
