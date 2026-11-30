@@ -3,7 +3,6 @@ package services
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -70,14 +69,10 @@ func llmSpecOf(l *models.LLM) llmSpec {
 	if sp.AllowedModels == nil {
 		sp.AllowedModels = []string{}
 	}
-	// As WithSelectableModels stores them: trimmed, deduplicated.
-	sp.SelectableModels = []string{}
-	seen := map[string]bool{}
-	for _, id := range l.SelectableModels {
-		if id = strings.TrimSpace(id); id != "" && !seen[id] {
-			seen[id] = true
-			sp.SelectableModels = append(sp.SelectableModels, id)
-		}
+	// As WithSelectableModels stores them.
+	sp.SelectableModels = normalizeSelectableModels(l.SelectableModels)
+	if sp.SelectableModels == nil {
+		sp.SelectableModels = []string{}
 	}
 	if sp.Metadata == nil {
 		sp.Metadata = models.JSONMap{}
