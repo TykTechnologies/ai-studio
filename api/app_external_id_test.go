@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,11 +14,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
+	midsommargrpc "github.com/TykTechnologies/midsommar/v2/grpc"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 // The by-external-id routes of Apps (app_external_id_handlers.go), on
@@ -264,4 +269,97 @@ func TestAppAdoptionByPatch(t *testing.T) {
 	w = f.do(http.MethodPost, "/api/v1/apps", f.body("Second", map[string]interface{}{"external_id": "apps/adopted"}))
 	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
 	assert.Equal(t, float64(extTestID(t, app.ID)), decodeExternalIDError(t, w).Errors[0].Meta["existing_id"])
+}
+
+// Budget and is_active are context-derived (design 4.4): an omitted one
+// keeps the stored value, a sent one changes it. Team bindings sent in the
+// body are part of the no-op compare. Unknown numeric references are a 422
+// before anything is written. A no-op apply leaves the edge configuration
+// snapshot, and its checksum, as it was.
+func TestAppByExternalIDContextFields_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		f := newAppExtFixture(t, db)
+		extID := fmt.Sprintf("apps/ctx/%d", appExtSeq.Add(1))
+		limit := 25.0
+
+		w := f.do(http.MethodPut, appByExt+extID, f.body("Ctx app", map[string]interface{}{"monthly_budget": limit}))
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		require.NotNil(t, decodeApp(t, w).Attributes.MonthlyBudget)
+
+		// Omitted: the limit is kept, and the apply is a no-op.
+		updates := f.count(services.TopicAppUpdated)
+		w = f.do(http.MethodPut, appByExt+extID, f.body("Ctx app", nil))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		got := decodeApp(t, w).Attributes.MonthlyBudget
+		require.NotNil(t, got, "an omitted budget keeps the limit")
+		assert.Equal(t, limit, *got)
+		assert.Equal(t, updates, f.count(services.TopicAppUpdated), "no-op")
+
+		// Sent: it changes.
+		w = f.do(http.MethodPut, appByExt+extID, f.body("Ctx app", map[string]interface{}{"monthly_budget": 40.0}))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Equal(t, 40.0, *decodeApp(t, w).Attributes.MonthlyBudget)
+		assert.Greater(t, f.count(services.TopicAppUpdated), updates)
+
+		// A team sent in the body is compared: a change is applied, the
+		// same again is a no-op.
+		team := &models.Group{Name: fmt.Sprintf("Team %d", appExtSeq.Add(1))}
+		require.NoError(t, db.Create(team).Error)
+		updates = f.count(services.TopicAppUpdated)
+		w = f.do(http.MethodPut, appByExt+extID, f.body("Ctx app", map[string]interface{}{"monthly_budget": 40.0, "team_id": team.ID}))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.NotNil(t, decodeApp(t, w).Attributes.TeamID)
+		assert.Equal(t, team.ID, *decodeApp(t, w).Attributes.TeamID)
+		assert.Greater(t, f.count(services.TopicAppUpdated), updates, "a team change is not a no-op")
+		updates = f.count(services.TopicAppUpdated)
+		w = f.do(http.MethodPut, appByExt+extID, f.body("Ctx app", map[string]interface{}{"monthly_budget": 40.0, "team_id": team.ID}))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Equal(t, updates, f.count(services.TopicAppUpdated))
+
+		// Unknown numeric references: 422, nothing written.
+		other := fmt.Sprintf("apps/ctx-unknown/%d", appExtSeq.Add(1))
+		w = f.do(http.MethodPut, appByExt+other, f.body("Unknown refs", map[string]interface{}{"llm_ids": []uint{999999}}))
+		require.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
+		assert.Equal(t, "llm", decodeExternalIDError(t, w).Errors[0].Meta["kind"])
+		assert.Equal(t, int64(0), f.liveApps(t, other))
+
+		// The edge snapshot is unchanged by no-op applies. Apps are left out
+		// of the snapshot checksum (they also sync on demand,
+		// grpc/snapshot_checksum.go), so the App's own entry is compared.
+		server, err := midsommargrpc.NewControlServer(&midsommargrpc.Config{GRPCHost: "localhost", AuthToken: "ext-ids", EncryptionKey: "external-ids-test-key-32-chars!!"}, db)
+		require.NoError(t, err)
+		appID := extTestID(t, decodeApp(t, f.do(http.MethodGet, appByExt+extID, nil)).ID)
+		entry := func() string {
+			snap, err := server.GetFullConfiguration(context.Background(), &pb.ConfigurationRequest{})
+			require.NoError(t, err)
+			for _, app := range snap.Apps {
+				if uint(app.Id) == appID {
+					b, err := protojson.Marshal(app)
+					require.NoError(t, err)
+					return string(b)
+				}
+			}
+			t.Fatalf("App %d is not in the edge snapshot", appID)
+			return ""
+		}
+		body := f.body("Ctx app", map[string]interface{}{"monthly_budget": 40.0, "team_id": team.ID})
+		before := entry()
+		for i := 0; i < 2; i++ {
+			require.Equal(t, http.StatusOK, f.do(http.MethodPut, appByExt+extID, body).Code)
+			assert.Equal(t, before, entry(), "no-op apply %d", i+1)
+		}
+		require.Equal(t, http.StatusOK, f.do(http.MethodPut, appByExt+extID, f.body("Ctx app renamed", map[string]interface{}{"monthly_budget": 40.0, "team_id": team.ID})).Code)
+		assert.NotEqual(t, before, entry(), "a real change does change it")
+	})
+}
+
+// Community Edition route gate: a non-admin is refused all three.
+func TestAppByExternalIDNonAdminDenied(t *testing.T) {
+	api, admin, member := setupAuthzAPI(t)
+	w := apitest.PerformAuthRequest(api.router, http.MethodPost, "/api/v1/apps", map[string]interface{}{"data": map[string]interface{}{"attributes": map[string]interface{}{"name": "CE gate", "user_id": admin.ID, "external_id": "apps/ce-gate"}}}, admin.APIKey)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	for _, method := range []string{http.MethodPut, http.MethodGet, http.MethodDelete} {
+		w := apitest.PerformAuthRequest(api.router, method, appByExt+"apps/ce-gate", map[string]interface{}{"data": map[string]interface{}{"attributes": map[string]interface{}{"name": "CE gate"}}}, member.APIKey)
+		assert.Equal(t, http.StatusForbidden, w.Code, "%s: %s", method, w.Body.String())
+	}
 }
