@@ -558,3 +558,29 @@ func TestApplyNeedsTheDSN_Postgres(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "DSN")
 }
+
+// Numeric relationship ids are checked like external_id references: the
+// same typed error, listing the unknown ones (as strings, in input order,
+// without repeats); soft-deleted rows do not count.
+func TestRequireLiveIDs(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	a := price("gpt-live-a", 0.001)
+	b := price("gpt-live-b", 0.001)
+	require.NoError(t, a.Create(db))
+	require.NoError(t, b.Create(db))
+	require.NoError(t, db.Delete(&models.ModelPrice{}, b.ID).Error)
+
+	assert.NoError(t, services.RequireLiveIDs(db, services.ExternalKindModelPrice, nil))
+	assert.NoError(t, services.RequireLiveIDs(db, services.ExternalKindModelPrice, []uint{a.ID, a.ID}))
+	err := services.RequireLiveIDs(db, services.ExternalKindModelPrice, []uint{999, a.ID, b.ID, 999})
+	var unknown *services.ErrUnknownReferences
+	require.True(t, errors.As(err, &unknown), "%v", err)
+	assert.Equal(t, services.ExternalKindModelPrice, unknown.Kind)
+	assert.Equal(t, []string{"999", fmt.Sprint(b.ID)}, unknown.Missing)
+
+	// Relationship kinds without an external_id (phase 2) are known too.
+	assert.NoError(t, services.RequireLiveIDs(db, "model_router", nil))
+	err = services.RequireLiveIDs(db, "model_router", []uint{12345})
+	require.True(t, errors.As(err, &unknown), "%v", err)
+	assert.Error(t, services.RequireLiveIDs(db, "no_such_kind", []uint{1}))
+}
