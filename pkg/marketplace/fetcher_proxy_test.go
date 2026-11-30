@@ -38,7 +38,7 @@ capabilities:
 
 const testIndexETag = `"index-v1"`
 
-// marketplaceServer serves index.yaml (304 for a matching If-None-Match) and
+// marketplaceHandler serves index.yaml (304 for a matching If-None-Match) and
 // manifest.yaml, counting requests.
 func marketplaceHandler(hits *atomic.Int32) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
