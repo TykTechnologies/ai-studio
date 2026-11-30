@@ -206,7 +206,7 @@ func TestAnthropicBridge_UnknownBlocksLogged(t *testing.T) {
 	for _, typ := range []string{"thinking", "redacted_thinking", "made_up_block", "search_result"} {
 		assert.Contains(t, logged, `"type":"`+typ+`"`)
 	}
-	assert.Equal(t, 4, strings.Count(logged, `"level":"warn"`), logged)
+	assert.Equal(t, 4, strings.Count(logged, `not supported on Bedrock, dropped"`), logged)
 	assert.NotContains(t, logged, "hmm", "block content is never logged")
 }
 
