@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -88,25 +87,6 @@ func toolApplyError(err error) error {
 		return withStatus(http.StatusBadRequest, err)
 	}
 	return err
-}
-
-// numericIDsAttr reads a list of ids in data.attributes.<attr> (a
-// relationship given by id), present false when the body does not have it.
-func numericIDsAttr(c *gin.Context, attr string) (ids []uint, present, ok bool) {
-	var probe externalIDsAttrProbe
-	if err := c.ShouldBindBodyWith(&probe, binding.JSON); err != nil {
-		simpleError(c, http.StatusBadRequest, "Bad Request", err.Error())
-		return nil, false, false
-	}
-	raw, present := probe.Data.Attributes[attr]
-	if !present {
-		return nil, false, true
-	}
-	if err := json.Unmarshal(raw, &ids); err != nil {
-		simpleError(c, http.StatusBadRequest, "Bad Request", attr+" must be a list of ids")
-		return nil, true, false
-	}
-	return ids, true, true
 }
 
 // toolRelationIDs reads one relationship of a tool apply body, by id

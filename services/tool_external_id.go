@@ -160,19 +160,29 @@ func (s *Service) checkToolDependencies(tool *models.Tool, depIDs []uint) error 
 		if id == tool.ID {
 			return fmt.Errorf("%w: a tool cannot depend on itself", ErrToolDependency)
 		}
-		dep := models.NewTool()
-		if err := dep.Get(s.DB, id); err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return fmt.Errorf("%w: tool %d does not exist", ErrToolDependency, id)
-			}
-			return err
-		}
-		circular, err := tool.WouldCreateCircularDependency(s.DB, dep)
+	}
+	if len(depIDs) == 0 {
+		return nil
+	}
+	// The dependencies in one query (names and ids only).
+	var deps []models.Tool
+	if err := s.DB.Select("id", "name").Where("id IN ?", depIDs).Find(&deps).Error; err != nil {
+		return err
+	}
+	unique := map[uint]bool{}
+	for _, id := range depIDs {
+		unique[id] = true
+	}
+	if len(deps) != len(unique) {
+		return fmt.Errorf("%w: a dependency does not exist", ErrToolDependency)
+	}
+	for i := range deps {
+		circular, err := tool.WouldCreateCircularDependency(s.DB, &deps[i])
 		if err != nil {
 			return err
 		}
 		if circular {
-			return fmt.Errorf("%w: tool %q already depends on this tool", ErrToolDependency, dep.Name)
+			return fmt.Errorf("%w: tool %q already depends on this tool", ErrToolDependency, deps[i].Name)
 		}
 	}
 	return nil
