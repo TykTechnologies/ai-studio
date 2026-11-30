@@ -856,6 +856,7 @@ type ModelPriceResponse struct {
 		// Price per token read from the provider's prompt cache, per single token.
 		CacheReadPT float64 `json:"cache_read_pt"`
 		Currency    string  `json:"currency"`
+		ExternalRefAttributes
 	} `json:"attributes"`
 	// Meta is set on the list response only.
 	Meta *ModelPriceMeta `json:"meta,omitempty"`

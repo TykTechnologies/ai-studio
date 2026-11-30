@@ -39,6 +39,30 @@ func validatePricePlausibility(attrs struct {
 	return false, ""
 }
 
+// modelPriceInputProblem is the validation of a model price's create input
+// (POST, and PUT by external_id): the title and detail of the 400, or ""
+// when the input is valid.
+func modelPriceInputProblem(input *ModelPriceInput) (title, detail string) {
+	attrs := input.Data.Attributes
+	switch {
+	case attrs.ModelName == "":
+		return "Bad Request", "Model name is required"
+	case attrs.Vendor == "":
+		return "Bad Request", "Vendor is required"
+	case attrs.CPT < 0.0:
+		return "Bad Request", "CPT must be greater than or equal to 0.0"
+	}
+	if bad, detail := validatePricePlausibility(struct {
+		CPT          float64
+		CPIT         float64
+		CacheWritePT float64
+		CacheReadPT  float64
+	}{attrs.CPT, attrs.CPIT, attrs.CacheWritePT, attrs.CacheReadPT}); bad {
+		return "Implausible Price", detail
+	}
+	return "", ""
+}
+
 // @Summary Create a new model price
 // @Description Create a new model price with the provided information. Traffic auto-creates an unpriced (all zero) price for every model it sees; when the model and vendor have one, it is filled in and 200 is returned. When they already have a priced row, 409 names it.
 // @Tags model-prices
@@ -54,7 +78,7 @@ func validatePricePlausibility(attrs struct {
 // @Security BearerAuth
 func (a *API) createModelPrice(c *gin.Context) {
 	var input ModelPriceInput
-	if err := c.ShouldBindJSON(&input); err != nil {
+	if err := c.ShouldBindBodyWith(&input, binding.JSON); err != nil {
 		c.JSON(http.StatusBadRequest, ErrorResponse{
 			Errors: []struct {
 				Title  string `json:"title"`
@@ -63,58 +87,19 @@ func (a *API) createModelPrice(c *gin.Context) {
 		})
 		return
 	}
-
-	if input.Data.Attributes.ModelName == "" {
-		c.JSON(http.StatusBadRequest, ErrorResponse{
-			Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Bad Request", Detail: "Model name is required"}},
-		})
+	if title, detail := modelPriceInputProblem(&input); title != "" {
+		simpleError(c, http.StatusBadRequest, title, detail)
+		return
+	}
+	// Optional data.attributes.external_id and managed_by.
+	ref, err := bindExternalRef(c)
+	if err != nil {
+		a.writeExternalIDError(c, services.ExternalKindModelPrice, "", err)
 		return
 	}
 
-	if input.Data.Attributes.Vendor == "" {
-		c.JSON(http.StatusBadRequest, ErrorResponse{
-			Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Bad Request", Detail: "Vendor is required"}},
-		})
-		return
-	}
-
-	if input.Data.Attributes.CPT < 0.0 {
-		c.JSON(http.StatusBadRequest, ErrorResponse{
-			Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Bad Request", Detail: "CPT must be greater than or equal to 0.0"}},
-		})
-		return
-	}
-
-	if bad, detail := validatePricePlausibility(struct {
-		CPT          float64
-		CPIT         float64
-		CacheWritePT float64
-		CacheReadPT  float64
-	}{
-		input.Data.Attributes.CPT,
-		input.Data.Attributes.CPIT,
-		input.Data.Attributes.CacheWritePT,
-		input.Data.Attributes.CacheReadPT,
-	}); bad {
-		c.JSON(http.StatusBadRequest, ErrorResponse{
-			Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Implausible Price", Detail: detail}},
-		})
-		return
-	}
-
-	modelPrice, filled, err := a.service.CreateOrFillModelPrice(
+	modelPrice, filled, err := a.service.CreateOrFillModelPriceRef(
+		ref,
 		input.Data.Attributes.ModelName,
 		input.Data.Attributes.Vendor,
 		input.Data.Attributes.CPT,
@@ -134,12 +119,7 @@ func (a *API) createModelPrice(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, ErrorResponse{
-			Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Internal Server Error", Detail: err.Error()}},
-		})
+		a.writeExternalIDError(c, services.ExternalKindModelPrice, ref.ExternalID, err)
 		return
 	}
 
@@ -255,8 +235,16 @@ func (a *API) updateModelPrice(c *gin.Context) {
 		return
 	}
 
-	modelPrice, err := a.service.UpdateModelPrice(
+	// data.attributes.external_id can be set once, while the price has
+	// none (adoption); omitted, the merge above keeps the stored one.
+	ref, err := bindExternalRef(c)
+	if err != nil {
+		a.writeExternalIDError(c, services.ExternalKindModelPrice, "", err)
+		return
+	}
+	modelPrice, err := a.service.UpdateModelPriceRef(
 		uint(id),
+		ref,
 		input.Data.Attributes.ModelName,
 		input.Data.Attributes.Vendor,
 		input.Data.Attributes.CPT,
@@ -275,12 +263,7 @@ func (a *API) updateModelPrice(c *gin.Context) {
 			})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, ErrorResponse{
-			Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Internal Server Error", Detail: err.Error()}},
-		})
+		a.writeExternalIDError(c, services.ExternalKindModelPrice, ref.ExternalID, err)
 		return
 	}
 
@@ -350,6 +333,13 @@ func (a *API) getAllModelPrices(c *gin.Context) {
 	opts, ok := parseListQuery(c, modelPriceSortFields)
 	if !ok {
 		return
+	}
+	extFilter, ok := externalIDListFilter(c)
+	if !ok {
+		return
+	}
+	if extFilter != nil {
+		opts.Filters = append(opts.Filters, extFilter)
 	}
 
 	modelPrices, totalCount, totalPages, err := a.service.GetAllModelPrices(pageSize, pageNumber, all, opts)
@@ -503,6 +493,7 @@ func serializeModelPrice(mp *models.ModelPrice) ModelPriceResponse {
 			CacheWritePT float64 `json:"cache_write_pt"`
 			CacheReadPT  float64 `json:"cache_read_pt"`
 			Currency     string  `json:"currency"`
+			ExternalRefAttributes
 		}{
 			ModelName:    mp.ModelName,
 			Vendor:       mp.Vendor,
@@ -511,6 +502,8 @@ func serializeModelPrice(mp *models.ModelPrice) ModelPriceResponse {
 			CacheWritePT: mp.CacheWritePT,
 			CacheReadPT:  mp.CacheReadPT,
 			Currency:     mp.Currency,
+
+			ExternalRefAttributes: externalRefAttributes(mp),
 		},
 	}
 }

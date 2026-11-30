@@ -32,13 +32,34 @@ func (s *Service) CreateModelPrice(modelName, vendor string, cpt, cpit, cacheWri
 // vendor already have one, it is filled in instead (filled is true). When
 // they have a priced row, it returns a *ModelPriceExistsError naming it.
 func (s *Service) CreateOrFillModelPrice(modelName, vendor string, cpt, cpit, cacheWritePT, cacheReadPT float64, currency string) (modelPrice *models.ModelPrice, filled bool, err error) {
+	return s.CreateOrFillModelPriceRef(models.ExternalRef{}, modelName, vendor, cpt, cpit, cacheWritePT, cacheReadPT, currency)
+}
+
+// CreateOrFillModelPriceRef is CreateOrFillModelPrice with the new price's
+// external_id and managed_by (POST with attributes.external_id). A filled
+// unpriced row takes them too; one that already has another external_id is
+// a *ModelPriceExistsError. A duplicate external_id fails on the external_id
+// index (models.IsUniqueViolation).
+func (s *Service) CreateOrFillModelPriceRef(ref models.ExternalRef, modelName, vendor string, cpt, cpit, cacheWritePT, cacheReadPT float64, currency string) (modelPrice *models.ModelPrice, filled bool, err error) {
+	if err := ref.Validate(); err != nil {
+		return nil, false, err
+	}
 	prices := map[string]any{"cpt": cpt, "cpit": cpit, "cache_write_pt": cacheWritePT, "cache_read_pt": cacheReadPT, "currency": currency}
+	if ref.ExternalID != "" {
+		prices["external_id"] = ref.ExternalID
+	}
+	if ref.ManagedBy != "" {
+		prices["managed_by"] = ref.ManagedBy
+	}
 	// Twice: a create that loses a race to another (the gateway's
 	// auto-create, say) finds the row on the second pass.
 	for attempt := 0; attempt < 2; attempt++ {
 		existing := &models.ModelPrice{}
 		err = existing.GetByModelNameAndVendor(s.DB, modelName, vendor)
 		if err == nil {
+			if ref.ExternalID != "" && existing.ExternalID != "" && existing.ExternalID != ref.ExternalID {
+				return nil, false, &ModelPriceExistsError{ID: existing.ID, ModelName: modelName, Vendor: vendor}
+			}
 			// Fill only while still unpriced, so a price set concurrently is
 			// not overwritten.
 			res := s.DB.Model(existing).
@@ -65,6 +86,7 @@ func (s *Service) CreateOrFillModelPrice(modelName, vendor string, cpt, cpit, ca
 			CacheWritePT: cacheWritePT,
 			CacheReadPT:  cacheReadPT,
 			Currency:     currency,
+			ExternalRef:  ref,
 		}
 		err = modelPrice.Create(s.DB)
 		if err == nil {
@@ -72,6 +94,11 @@ func (s *Service) CreateOrFillModelPrice(modelName, vendor string, cpt, cpit, ca
 		}
 		if !models.IsUniqueViolation(err) {
 			return nil, false, err
+		}
+		if ref.ExternalID != "" {
+			if _, rerr := ResolveExternalID(s.DB, ExternalKindModelPrice, ref.ExternalID); rerr == nil {
+				return nil, false, err // the external_id is taken, not the model
+			}
 		}
 	}
 	return nil, false, err
@@ -244,6 +271,13 @@ func chatRecordListCostSQL(vendor string, p models.ModelPrice) (string, []any) {
 
 // UpdateModelPrice updates an existing model price
 func (s *Service) UpdateModelPrice(id uint, modelName, vendor string, cpt, cpit, cacheWritePT, cacheReadPT float64, currency string) (*models.ModelPrice, error) {
+	return s.UpdateModelPriceRef(id, models.ExternalRef{}, modelName, vendor, cpt, cpit, cacheWritePT, cacheReadPT, currency)
+}
+
+// UpdateModelPriceRef is UpdateModelPrice that also sets the price's
+// external_id (once, while it has none: models.ErrExternalIDImmutable
+// otherwise) and managed_by. Empty fields keep the stored ones.
+func (s *Service) UpdateModelPriceRef(id uint, ref models.ExternalRef, modelName, vendor string, cpt, cpit, cacheWritePT, cacheReadPT float64, currency string) (*models.ModelPrice, error) {
 	modelPrice, err := s.GetModelPriceByID(id)
 	if err != nil {
 		return nil, err
@@ -256,6 +290,12 @@ func (s *Service) UpdateModelPrice(id uint, modelName, vendor string, cpt, cpit,
 	modelPrice.CacheWritePT = cacheWritePT
 	modelPrice.CacheReadPT = cacheReadPT
 	modelPrice.Currency = currency
+	if ref.ExternalID != "" {
+		modelPrice.ExternalID = ref.ExternalID
+	}
+	if ref.ManagedBy != "" {
+		modelPrice.ManagedBy = ref.ManagedBy
+	}
 
 	if err := modelPrice.Update(s.DB); err != nil {
 		return nil, err
