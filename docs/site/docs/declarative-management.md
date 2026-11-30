@@ -202,11 +202,14 @@ The admin UI shows objects with a `managed_by` as externally managed (below).
 
 ### Datasources
 
-<!-- p8a.8: finalize against the shipped code before closing p8a.16. -->
+<!-- p8a.8 (#1180): check against the merged code before closing p8a.16. -->
 
-- The datasource's owner (`user_id`) is server-owned: set to the caller on create, never changed by an apply.
+- The body is the POST create input. Name, descriptions, icon, URL, privacy score, tags, the vector store connection (`db_conn_string`, `db_source_type`, `db_conn_api_key`, `db_name`), the embedder, `active`, `namespace`, the tracing cap and `allow_internal_host` are applied as a full replace; an omitted connection clears the stored one.
 - Tags are matched by name, and order doesn't matter.
-- Files, ingestion and embedding state aren't managed by an apply, and a no-op apply starts no ingestion and creates no embedder.
+- The embedder can be named by `embedder_id` or by the `embed_*` fields; either way it is compared by its connection (vendor, endpoint, key, model). An unknown `embedder_id` is a 422 before anything is written.
+- Credentials are compared without being echoed, so re-applying the same connection string or key is a no-op. A redacted placeholder (including a redacted password inside `db_conn_string`) is a 400.
+- The datasource's owner (`user_id`) is set to the caller on create and never changed by an apply.
+- Files, ingestion and embedding state aren't managed by an apply. A no-op apply resolves or creates no embedder, writes nothing and starts no ingestion or embedding job.
 
 ### Filters and guardrails (Enterprise)
 
