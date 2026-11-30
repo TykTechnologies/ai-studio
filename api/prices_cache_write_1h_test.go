@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -62,18 +61,20 @@ func TestModelPriceCacheWrite1hPT(t *testing.T) {
 		"model_name": "claude-other", "vendor": "anthropic", "cache_write_1h_pt": 6, "currency": "USD"}))
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 
-	// /recalculate reprices the 1 hour writes at the new 1 hour price.
+	// /recalculate reprices the 1 hour writes at the new 1 hour price. The
+	// row is at list price (multiplier 1), so it gets the new list cost.
+	one := 1.0
 	rec := models.LLMChatRecord{Name: "anthropic.claude-sonnet-4-5", Vendor: "bedrock", PromptTokens: 10,
-		CacheWritePromptTokens: 1000, CacheWrite1hPromptTokens: 600, TotalTokens: 1010, Cost: 1, Currency: "USD", TimeStamp: time.Now()}
+		CacheWritePromptTokens: 1000, CacheWrite1hPromptTokens: 600, TotalTokens: 1010, Cost: 1, PriceMultiplier: &one,
+		Currency: "USD", TimeStamp: time.Now()}
 	require.NoError(t, db.Create(&rec).Error)
 	w = performRequest(api.router, http.MethodPatch, path+"/recalculate", price(map[string]any{"cache_write_1h_pt": 0.000008}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.Equal(t, 0.000008, read(w.Body).Attributes.CacheWrite1hPT)
+	p := read(w.Body).Attributes
+	assert.Equal(t, 0.000008, p.CacheWrite1hPT)
 	var got models.LLMChatRecord
 	require.NoError(t, db.First(&got, rec.ID).Error)
-	// The row was recorded at cost 1, not its list cost, so its ratio to the
-	// old list cost carries over (see recalculateChatRecordCosts).
-	oldList := (10*0.000003 + 400*0.00000375 + 600*0.0000065) * 10000
-	newList := (10*0.000003 + 400*0.00000375 + 600*0.000008) * 10000
-	assert.InDelta(t, newList/oldList, got.Cost, 1e-9, fmt.Sprintf("cost %v", got.Cost))
+	want := models.ChatRecordCostTTL(rec.Vendor, p.CPT, p.CPIT, p.CacheWritePT, p.CacheWrite1hPT, p.CacheReadPT,
+		rec.PromptTokens, rec.ResponseTokens, rec.CacheWritePromptTokens, rec.CacheWrite1hPromptTokens, rec.CacheReadPromptTokens)
+	assert.InDelta(t, want, got.Cost, 1e-9)
 }
