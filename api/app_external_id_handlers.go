@@ -375,7 +375,8 @@ func (a *API) appOwned(req *appApplyRequest) func(*models.App) any {
 // requireAppReferencesExist checks, before anything is written (design
 // 4.4), that every id an App's create or update input references exists:
 // an unknown one is a 422 naming it, as an unknown external_id is. POST,
-// PATCH and PUT by external_id share it (the cores and decodeAppApply).
+// PATCH and PUT by external_id share it through the create and update
+// cores, which call it after their permission gates.
 func (a *API) requireAppReferencesExist(c *gin.Context, input *AppInput) bool {
 	attrs := &input.Data.Attributes
 	for _, ref := range []struct {
