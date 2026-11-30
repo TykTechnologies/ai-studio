@@ -10,9 +10,12 @@ import (
 type ModelPrice struct {
 	gorm.Model
 
-	ID           uint    `gorm:"primaryKey"`
-	ModelName    string  `gorm:"uniqueIndex:idx_model_vendor" json:"model_name"`
-	Vendor       string  `gorm:"uniqueIndex:idx_model_vendor" json:"vendor"`
+	ID uint `gorm:"primaryKey"`
+	// ExternalRef: the caller-defined external_id and managed_by
+	// (external_ref.go).
+	ExternalRef
+	ModelName string `gorm:"uniqueIndex:idx_model_vendor" json:"model_name"`
+	Vendor    string `gorm:"uniqueIndex:idx_model_vendor" json:"vendor"`
 	// All four prices are PER TOKEN, not per million tokens.
 	//
 	// The admin form collects per-million figures and divides by 1e6 before

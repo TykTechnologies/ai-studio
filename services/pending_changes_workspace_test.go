@@ -44,7 +44,7 @@ func newWSFixture(t *testing.T) *wsFixture {
 func (f *wsFixture) changed(t *testing.T, row interface{}, workspace uint) {
 	t.Helper()
 	require.NoError(t, f.db.Create(row).Error)
-	if _, stamped := row.(interface{ BeforeUpdate(*gorm.DB) error }); stamped {
+	if f.db.Migrator().HasColumn(row, "workspace_id") {
 		require.NoError(t, f.db.Model(row).UpdateColumn("workspace_id", workspace).Error)
 	}
 	at := f.push.Add(10 * time.Minute)

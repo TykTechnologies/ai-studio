@@ -20,6 +20,10 @@ type LLM struct {
 	// workspace upstream calls are pinned to.
 	WorkspaceID uint `json:"workspace_id" gorm:"not null;default:0;index"`
 
+	// ExternalRef: the caller-defined external_id and managed_by
+	// (external_ref.go).
+	ExternalRef
+
 	Name             string `json:"name"`
 	APIKey           string `json:"api_key"`
 	APIEndpoint      string `json:"api_endpoint"`

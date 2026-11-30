@@ -1,0 +1,192 @@
+// Package pgtest gives a test a Studio database on both engines: SQLite and,
+// when DATABASE_URL names a Postgres server, Postgres in a schema of its own
+// (dropped afterwards) with enough connections for real concurrency.
+//
+// SQLite hides the behaviours the external_id work depends on (FOR UPDATE,
+// partial unique indexes under concurrent inserts, sequences), so idempotency
+// and concurrency tests run through ForEachEngine and the Postgres case runs
+// in CI's Go Postgres Tests job (scripts/ci-postgres-tests.sh).
+//
+// Set PGTEST_REQUIRED=1 to fail instead of skip when DATABASE_URL is unset:
+// a skipped Postgres case must not pass for one that never ran.
+package pgtest
+
+import (
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	applog "github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
+)
+
+// Engine names the database a case runs on.
+type Engine string
+
+const (
+	SQLite   Engine = "sqlite"
+	Postgres Engine = "postgres"
+)
+
+// DSN returns the Postgres server tests may use. The rule is the one the
+// package-local Postgres helpers already follow (e.g.
+// setupIsolatedPostgresService in services): skip when DATABASE_URL is unset.
+// PGTEST_REQUIRED=1 turns that skip into a failure.
+func DSN(t testing.TB) string {
+	t.Helper()
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		skipOrFail(t, "DATABASE_URL not set - skipping PostgreSQL tests")
+	}
+	return dsn
+}
+
+// skipOrFail skips the test, or fails it when PGTEST_REQUIRED=1.
+func skipOrFail(t testing.TB, format string, args ...any) {
+	t.Helper()
+	if os.Getenv("PGTEST_REQUIRED") == "1" {
+		t.Fatalf("PGTEST_REQUIRED=1: "+format, args...)
+	}
+	t.Skipf(format, args...)
+}
+
+// OpenPostgres opens a fresh schema on DATABASE_URL, migrated with
+// models.InitModels, with maxConns open connections (at least 2: one would
+// serialise the work and hide what concurrency tests look for).
+func OpenPostgres(t testing.TB, maxConns int) *gorm.DB {
+	t.Helper()
+	base := DSN(t)
+	admin, err := gorm.Open(postgres.Open(base), quietConfig())
+	if err != nil {
+		skipOrFail(t, "Failed to connect to PostgreSQL: %v", err)
+	}
+	schema := fmt.Sprintf("pgtest_%d", time.Now().UnixNano())
+	require.NoError(t, admin.Exec(`CREATE SCHEMA "`+schema+`"`).Error)
+
+	u, err := url.Parse(base)
+	require.NoError(t, err)
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+	db, err := gorm.Open(postgres.Open(u.String()), quietConfig())
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	if maxConns < 2 {
+		maxConns = 2
+	}
+	sqlDB.SetMaxOpenConns(maxConns)
+	t.Cleanup(func() {
+		sqlDB.Close()
+		admin.Exec(`DROP SCHEMA "` + schema + `" CASCADE`)
+		if a, err := admin.DB(); err == nil {
+			a.Close()
+		}
+	})
+	require.NoError(t, models.InitModels(db))
+	return db
+}
+
+// OpenSQLite opens a migrated SQLite file database with the settings Studio's
+// own concurrent SQLite users need (WAL, busy timeout, immediate tx lock).
+func OpenSQLite(t testing.TB) *gorm.DB {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "studio.db")
+	db, err := gorm.Open(sqlite.Open(path+"?_busy_timeout=10000&_journal_mode=WAL&_txlock=immediate"),
+		quietConfig())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if s, err := db.DB(); err == nil {
+			s.Close()
+		}
+	})
+	require.NoError(t, models.InitModels(db))
+	return db
+}
+
+// ForEachEngine runs body on SQLite and on Postgres (subtests "sqlite" and
+// "postgres"; the latter skips without DATABASE_URL).
+func ForEachEngine(t *testing.T, body func(t *testing.T, e Engine, db *gorm.DB)) {
+	t.Run(string(SQLite), func(t *testing.T) { body(t, SQLite, OpenSQLite(t)) })
+	t.Run(string(Postgres), func(t *testing.T) { body(t, Postgres, OpenPostgres(t, 40)) })
+}
+
+// Concurrently starts n calls of f at the same moment (behind one barrier)
+// and returns their errors, index for index.
+func Concurrently(n int, f func(i int) error) []error {
+	start := make(chan struct{})
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					errs[i] = fmt.Errorf("panic: %v", r)
+				}
+			}()
+			<-start
+			errs[i] = f(i)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	return errs
+}
+
+// Within runs fn and fails the test if it has not returned within d: a lock
+// regression hangs rather than erroring.
+func Within(t testing.TB, d time.Duration, what string, fn func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- fn() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(d):
+		t.Fatalf("%s did not return within %s (deadlock or lock wait)", what, d)
+		return nil
+	}
+}
+
+// LiveRows counts rows of table with the given external_id that are not
+// soft-deleted. softDelete is false for tables without deleted_at.
+func LiveRows(t testing.TB, db *gorm.DB, table, externalID string, softDelete bool) int64 {
+	t.Helper()
+	q := db.Table(table).Where("external_id = ?", externalID)
+	if softDelete {
+		q = q.Where("deleted_at IS NULL")
+	}
+	var n int64
+	require.NoError(t, q.Count(&n).Error)
+	return n
+}
+
+// ClusterEvents counts cluster event log rows whose topic matches the SQL
+// LIKE pattern (e.g. "system.llm.%"); Postgres replicas only. A no-op apply
+// must leave this count unchanged.
+func ClusterEvents(t testing.TB, db *gorm.DB, topicLike string) int64 {
+	t.Helper()
+	var n int64
+	require.NoError(t, db.Table("cluster_events").Where("topic LIKE ?", topicLike).Count(&n).Error)
+	return n
+}
+
+// quietConfig is Studio's gorm configuration (logger.GetGormConfig, which
+// every connection uses) with SQL logging silenced for tests.
+func quietConfig() *gorm.Config {
+	cfg := applog.GetGormConfig()
+	cfg.Logger = cfg.Logger.LogMode(logger.Silent)
+	return cfg
+}

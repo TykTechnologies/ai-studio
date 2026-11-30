@@ -164,6 +164,12 @@ func InitModels(db *gorm.DB) error {
 		return err
 	}
 
+	// external_id: the partial unique index on every table embedding
+	// ExternalRef (external_ref.go). Runs on every start (IF NOT EXISTS).
+	if err := EnsureExternalIDIndexes(db); err != nil {
+		return err
+	}
+
 	// Migration: attribute Apps and spend recorded before team budgets
 	// existed to their team (runs once).
 	if err := BackfillTeamAttribution(db); err != nil {

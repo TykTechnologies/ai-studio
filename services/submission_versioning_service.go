@@ -275,6 +275,10 @@ func payloadToUpdatesMap(payload models.JSONMap) map[string]interface{} {
 		// The owning Workspace changes only through an authorized move, never
 		// through a contributor's payload or a version rollback.
 		"workspace_id": true,
+		// The caller-defined external_id is fixed once set and managed_by
+		// belongs to the managing tool (models.ExternalRef): neither comes
+		// from a contributor's payload or a version rollback.
+		"external_id": true, "managed_by": true,
 	}
 	for k, v := range payload {
 		if skipFields[k] {
