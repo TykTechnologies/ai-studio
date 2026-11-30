@@ -215,6 +215,10 @@ func TestLLMApply_SlugConflict_Postgres(t *testing.T) {
 	})
 }
 
+// concurrentApplies is the epic's concurrency check (design 8): ten applies
+// of one external_id at once give one row.
+const concurrentApplies = 10
+
 // Ten concurrent applies of one new external_id give one LLM and no errors.
 func TestLLMApply_Concurrent_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
@@ -223,7 +227,7 @@ func TestLLMApply_Concurrent_Postgres(t *testing.T) {
 		extID := uniqueExtID("llms/concurrent")
 		var errs []error
 		require.NoError(t, pgtest.Within(t, 60*time.Second, "10 concurrent LLM applies", func() error {
-			errs = pgtest.Concurrently(10, func(i int) error {
+			errs = pgtest.Concurrently(concurrentApplies, func(i int) error {
 				_, err := applyLLM(t, svc, extID, desiredLLM("Apply Concurrent "+string(e)))
 				return err
 			})

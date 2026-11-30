@@ -28,6 +28,15 @@ import (
 
 const llmByExt = "/api/v1/llms/by-external-id/"
 
+// otherWorkspaceID is a workspace_id no test creates: a PUT naming it asks
+// to move the LLM elsewhere.
+const otherWorkspaceID = 987654
+
+// concurrentPUTs is how many PUTs of one new external_id race in the
+// Postgres tests: more than one, so the lock is contended, and within the
+// test database's connection pool.
+const concurrentPUTs = 8
+
 func llmApplyBody(name string, extra map[string]interface{}) map[string]interface{} {
 	attrs := map[string]interface{}{
 		"name": name, "vendor": "openai", "api_key": "sk-apply", "api_endpoint": "https://api.openai.com/v1",
@@ -191,6 +200,20 @@ func TestLLMExternalID_FilterExternalIDs(t *testing.T) {
 	w = performRequest(api.router, http.MethodGet, llmByExt+"llms/bad-filter-id", nil)
 	assert.Equal(t, http.StatusNotFound, w.Code)
 
+	// POST and PATCH check filter ids the same way.
+	w = performRequest(api.router, http.MethodPost, "/api/v1/llms", llmApplyBody("Posted Bad Filter", map[string]interface{}{
+		"filters": []uint{99999},
+	}))
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
+	var n int64
+	require.NoError(t, api.service.DB.Model(&models.LLM{}).Where("name = ?", "Posted Bad Filter").Count(&n).Error)
+	assert.Zero(t, n, "no LLM created")
+	w = performRequest(api.router, http.MethodGet, llmByExt+"llms/filtered", nil)
+	filtered := decodeLLM(t, w)
+	w = performRequest(api.router, http.MethodPatch, "/api/v1/llms/"+filtered.ID, map[string]interface{}{
+		"data": map[string]interface{}{"attributes": map[string]interface{}{"filters": []uint{99999}}}})
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
+
 	// Both filters and filter_external_ids: 400.
 	w = performRequest(api.router, http.MethodPut, llmByExt+"llms/filtered", llmApplyBody("Filtered", map[string]interface{}{
 		"filter_external_ids": []string{ids[0]}, "filters": []uint{1},
@@ -229,7 +252,7 @@ func TestLLMExternalID_Refusals(t *testing.T) {
 	assert.Contains(t, doc.Errors[0].Detail, "slug")
 
 	// A PUT does not move the LLM to another Workspace.
-	w = performRequest(api.router, http.MethodPut, llmByExt+"ns-a/gpt", llmApplyBody("Same Name", map[string]interface{}{"workspace_id": 987654}))
+	w = performRequest(api.router, http.MethodPut, llmByExt+"ns-a/gpt", llmApplyBody("Same Name", map[string]interface{}{"workspace_id": otherWorkspaceID}))
 	assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 }
 
@@ -376,8 +399,8 @@ func TestLLMByExternalID_Postgres(t *testing.T) {
 		assert.NotEqual(t, created.ID, decodeLLM(t, w).ID)
 
 		concurrent := "llms/pg-concurrent-" + string(e)
-		codes := make([]int, 8)
-		pgtest.Concurrently(8, func(i int) error {
+		codes := make([]int, concurrentPUTs)
+		pgtest.Concurrently(concurrentPUTs, func(i int) error {
 			codes[i] = performRequest(api.router, http.MethodPut, llmByExt+concurrent, llmApplyBody("PG Concurrent "+string(e), nil)).Code
 			return nil
 		})

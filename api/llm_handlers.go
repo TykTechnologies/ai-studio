@@ -47,17 +47,22 @@ func (a *API) createLLM(c *gin.Context) {
 	if !validatePrivacyScore(c, input.Data.Attributes.PrivacyScore) {
 		return
 	}
-	// Optional data.attributes.external_id and managed_by (TAS-49).
+	// Optional data.attributes.external_id and managed_by (TAS-49). The
+	// input above was bound with ShouldBindBodyWith, which keeps the body
+	// (gin.BodyBytesKey), so this and the probe below read it again.
 	ref, err := bindExternalRef(c)
 	if err != nil {
 		a.writeExternalIDError(c, services.ExternalKindLLM, "", err)
 		return
 	}
-	// Filters by external_id, as an alternative to their ids.
+	// Filters by external_id, as an alternative to their ids; filter ids
+	// are checked before anything is written (422 naming unknown ones).
 	if ids, present, ok := a.resolveFilterExternalIDs(c, input.Data.Attributes.Filters != nil); !ok {
 		return
 	} else if present {
 		input.Data.Attributes.Filters = ids
+	} else if !a.requireLiveIDs(c, services.ExternalKindFilter, input.Data.Attributes.Filters) {
+		return
 	}
 
 	// The write checks, shared with PATCH and PUT by external_id; the
@@ -276,6 +281,8 @@ func (a *API) updateLLM(c *gin.Context) {
 		return
 	} else if has {
 		input.Data.Attributes.Filters = ids
+	} else if filtersSent && !a.requireLiveIDs(c, services.ExternalKindFilter, input.Data.Attributes.Filters) {
+		return
 	}
 	// Write in the provider's Workspace; a changed workspace_id is a move.
 	requested, ok := requestedWorkspaceID(c, rawBody)
