@@ -52,6 +52,17 @@ func TestAppByExternalID_HiddenAppIsNotFound(t *testing.T) {
 	require.NoError(t, f.api.service.DB.First(after, id).Error)
 	assert.Equal(t, before.UpdatedAt.UnixMicro(), after.UpdatedAt.UnixMicro(), "left as it was")
 
+	// A PUT never moves the App, whether or not the rest changes: 400,
+	// and it stays in W2 (midsommar-clean-p8a.74).
+	for _, name := range []string{"Hidden", "Hidden renamed"} {
+		moved := map[string]any{"name": name, "description": "in W2", "user_id": f.owner.ID, "workspace_id": f.w1}
+		w := f.do(http.MethodPut, path, body(moved), f.owner)
+		assert.Equal(t, http.StatusBadRequest, w.Code, "%s: %s", name, w.Body.String())
+		assert.Contains(t, w.Body.String(), "use PATCH")
+	}
+	ws, _ := f.stored(t, &models.App{}, id)
+	assert.Equal(t, f.w2, ws, "not moved")
+
 	// An Editor of W2 (and W1) and the Owner get through.
 	w = f.do(http.MethodPut, path, body(attrs), f.inW1W2)
 	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
