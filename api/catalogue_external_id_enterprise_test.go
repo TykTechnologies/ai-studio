@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -242,4 +244,51 @@ func TestCatalogueMemberRefsRefusedOnPostAndPatch(t *testing.T) {
 			assert.Equal(t, int64(1), n, "PATCH wrote nothing")
 		})
 	}
+}
+
+// Removing members by apply needs the type's delete permission, as the
+// member DELETE route does; adding them needs only write. The check runs
+// in the apply's Load, on the members it reads (midsommar-clean-p8a.11).
+func TestCatalogueByExternalIDRemovingMembersNeedsDelete(t *testing.T) {
+	f := setupRBACFixture(t)
+	db := f.api.service.DB
+	u := models.NewUser()
+	u.Email, u.Name, u.Password, u.EmailVerified = "cat-writer@tyk.io", "Writer", "hash", true
+	require.NoError(t, u.Create(db))
+	w := f.do("POST", "/api/v1/rbac/roles", map[string]interface{}{
+		"name": "catalogue writer", "permissions": []string{"catalogues:read", "catalogues:write", "llms:read"},
+	}, f.owner)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	var role struct{ Data RoleResponse }
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &role))
+	f.bind(t, "user", u.ID, uintFromString(t, role.Data.ID))
+
+	for _, ext := range []string{"llms/rm-a", "llms/rm-b"} {
+		l := &models.LLM{Name: "Removal " + ext, Vendor: models.OPENAI, PrivacyScore: 50, Active: true}
+		l.ExternalID = ext
+		require.NoError(t, db.Create(l).Error)
+	}
+	path := "/api/v1/catalogues/by-external-id/catalogues/removal"
+	put := func(as *models.User, members ...string) *httptest.ResponseRecorder {
+		return f.do(http.MethodPut, path, catalogueBody("Removal", map[string]any{"llm_external_ids": members}), as)
+	}
+	members := func() int64 {
+		var n int64
+		require.NoError(t, db.Table("catalogue_llms").Joins("JOIN catalogues ON catalogues.id = catalogue_llms.catalogue_id").
+			Where("catalogues.external_id = ?", "catalogues/removal").Count(&n).Error)
+		return n
+	}
+
+	require.Equal(t, http.StatusCreated, put(f.owner, "llms/rm-a").Code)
+	w = put(u, "llms/rm-a", "llms/rm-b")
+	require.Equal(t, http.StatusOK, w.Code, "adding needs write only: %s", w.Body.String())
+	assert.Equal(t, int64(2), members())
+
+	w = put(u, "llms/rm-b")
+	assert.Equal(t, http.StatusForbidden, w.Code, "dropping a member needs delete: %s", w.Body.String())
+	assert.Equal(t, int64(2), members(), "nothing removed")
+
+	w = put(f.owner, "llms/rm-b")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, int64(1), members())
 }

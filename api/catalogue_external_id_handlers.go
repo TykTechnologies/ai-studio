@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
-	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -222,30 +221,9 @@ func (t catalogueExternalID[T, P]) routes(a *API) externalIDRoutes[T] {
 			if !a.refuseWorkspaceMove(c, t.workspaceOf(stored), t.noun, "/"+t.resource+"/{id}") {
 				return false
 			}
-			// Removing members is the member DELETE route's permission:
-			// one check when the desired set drops any stored member.
-			req := c.MustGet(catalogueApplyRequestKey).(*catalogueApplyRequest)
-			current, err := t.members(t.idOf(stored))
-			if err != nil {
-				logger.Errorf("%s by external_id: reading the members: %v", t.kind, err)
-				simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request could not be completed")
-				return false
-			}
-			want := make(map[uint]bool, len(req.members))
-			for _, id := range req.members {
-				want[id] = true
-			}
-			drops := false
-			for _, id := range current {
-				if !want[id] {
-					drops = true
-					break
-				}
-			}
-			if !drops {
-				return true
-			}
-			return a.requireVisibleObject(c, t.resource, t.model(), t.idOf(stored), authz.Delete(t.resource), t.notFound)
+			// Removing members needs the member DELETE route's permission;
+			// the apply's Load checks it against the members it reads.
+			return true
 		},
 		apply: func(c *gin.Context, extID string, desired *T, managedBy string) (services.ApplyResult[T], error) {
 			req := c.MustGet(catalogueApplyRequestKey).(*catalogueApplyRequest)
@@ -264,6 +242,13 @@ func (t catalogueExternalID[T, P]) routes(a *API) externalIDRoutes[T] {
 					members, err := t.members(id)
 					if err != nil {
 						return nil, err
+					}
+					// Removing members is the member DELETE route's
+					// permission: one check, under the lock and before the
+					// no-op compare, when the desired set drops any of them.
+					if dropsAny(members, req.members) &&
+						!a.requireVisibleObject(c, t.resource, t.model(), id, authz.Delete(t.resource), t.notFound) {
+						return nil, errCatalogueResponseWritten
 					}
 					storedMembers[id] = members
 					return obj, nil
@@ -324,6 +309,20 @@ func (a *API) joinedIDs(table, ownerColumn, memberColumn string) func(id uint) (
 		err := a.service.DB.Table(table).Where(ownerColumn+" = ?", id).Pluck(memberColumn, &ids)
 		return ids, err.Error
 	}
+}
+
+// dropsAny reports whether want leaves out any id of current.
+func dropsAny(current, want []uint) bool {
+	keep := make(map[uint]bool, len(want))
+	for _, id := range want {
+		keep[id] = true
+	}
+	for _, id := range current {
+		if !keep[id] {
+			return true
+		}
+	}
+	return false
 }
 
 func sortedCopy(ids []uint) []uint {
