@@ -387,6 +387,7 @@ docker compose logs <service-name>
 - Verify `EDGE_AUTH_TOKEN` matches `GRPC_AUTH_TOKEN`
 - Verify `ENCRYPTION_KEY` matches `MICROGATEWAY_ENCRYPTION_KEY`
 - Check that `GATEWAY_MODE=control` is set in `studio.env`
+- If `HTTPS_PROXY` is set for the Microgateway, add the AI Studio service name to `NO_PROXY` (the edge's gRPC connection honors the proxy). See [Outbound proxy](./deployment-outbound-proxy.md)
 
 ### Edge analytics, plugins or files silently missing
 

@@ -11,6 +11,16 @@ Browsing and managing marketplace sources is out of scope here; see `docs/site/d
 The marketplace service only runs when `MARKETPLACE_ENABLED=true` (default) **and** `AI_STUDIO_OCI_CACHE_DIR`
 is set. Without it there is no index to compare against, so no plugin is linked and no updates are reported.
 
+## Fetching behind an HTTP(S) proxy
+
+Index, manifest and changelog fetches (`marketplace.NewFetcher`) use `netguard.PluginHTTPTransport`, so they
+honor `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` (since 2.3.0; TAS-36 tests in
+`pkg/marketplace/fetcher_proxy_test.go`). Behind a proxy the index host is checked by name with the plugin host
+rule before the request is handed to the proxy, and the proxy endpoint itself may be internal. A host the rule
+refuses (internal, or not resolvable locally on a proxy-only network) is a `marketplace.HostRefusedError`
+naming the host and `LLM_UPSTREAM_ALLOWED_INTERNAL_HOSTS`, shown as the add-source error and the stored sync
+status (axxn.7). Operator docs: `docs/site/docs/deployment-outbound-proxy.md`.
+
 ## How an install is linked to the marketplace
 
 A marketplace install goes through the ordinary plugin creation wizard (`POST /plugins` →

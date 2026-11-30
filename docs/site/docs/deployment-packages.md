@@ -432,6 +432,8 @@ sudo firewall-cmd --permanent --add-port=50051/tcp
 sudo firewall-cmd --reload
 ```
 
+If the hosts reach the internet through an HTTP(S) proxy, set `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` in each service's environment file, with the AI Studio host in the Microgateway's `NO_PROXY`. See [Outbound proxy](./deployment-outbound-proxy.md).
+
 ---
 
 ## TLS Configuration (Production)
