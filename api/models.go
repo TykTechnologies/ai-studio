@@ -1103,6 +1103,18 @@ type ResetPasswordInput struct {
 	} `json:"data"`
 }
 
+// SetUserPasswordInput is the body of POST /users/{id}/password, an
+// administrator setting another user's password.
+// @Description Set user password input model
+type SetUserPasswordInput struct {
+	Data struct {
+		Type       string `json:"type"`
+		Attributes struct {
+			Password string `json:"password"`
+		} `json:"attributes"`
+	} `json:"data"`
+}
+
 // VerifyEmailInput represents the input for email verification operations
 // @Description Verify Email input model
 type VerifyEmailInput struct {

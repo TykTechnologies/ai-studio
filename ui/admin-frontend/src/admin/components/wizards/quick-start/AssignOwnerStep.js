@@ -10,7 +10,7 @@ import {
 } from '@mui/material';
 import { StyledTextField } from '../../../styles/sharedStyles';
 import { useQuickStart } from './QuickStartContext';
-import { createUser, updateUser } from '../../../services';
+import { createUser, updateUser, setUserPassword } from '../../../services';
 import { ActionsContainer } from './styles';
 import { PrimaryButton, SecondaryLinkButton } from '../../../styles/sharedStyles';
 import CustomSelect from '../../common/CustomSelect';
@@ -167,6 +167,10 @@ const AssignOwnerStep = () => {
       if (createdOwnerId) {
         if (!isEqual(formData, ownerData.formData)) {
           await updateUser(createdOwnerId, userDataForApi);
+          // The password is not set through the user update.
+          if (formData.password !== ownerData.formData?.password) {
+            await setUserPassword(createdOwnerId, formData.password);
+          }
         }
       } else {
         response = await createUser(userDataForApi);

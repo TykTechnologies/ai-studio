@@ -29,10 +29,11 @@ export const updateUser = async (userId, userData) => {
     const userPayload = {
       data: {
         type: "User",
+        // PATCH does not set a password (the server refuses one with 422);
+        // use setUserPassword.
         attributes: {
           name: userData.name,
           email: userData.email,
-          password: userData.password,
           is_admin: userData.isAdmin,
           show_portal: userData.showPortal,
           show_chat: userData.showChat !== undefined ? userData.showChat : true,
@@ -42,6 +43,19 @@ export const updateUser = async (userId, userData) => {
     };
     
     const response = await apiClient.patch(`/users/${userId}`, userPayload);
+    return response.data?.data;
+  } catch (error) {
+    throw handleApiError(error);
+  }
+};
+
+// setUserPassword sets another user's password (administrators); the
+// server applies the password policy and ends the user's session.
+export const setUserPassword = async (userId, password) => {
+  try {
+    const response = await apiClient.post(`/users/${userId}/password`, {
+      data: { type: "User", attributes: { password } },
+    });
     return response.data?.data;
   } catch (error) {
     throw handleApiError(error);

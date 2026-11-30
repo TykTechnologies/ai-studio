@@ -4174,6 +4174,20 @@ definitions:
       q:
         type: string
     type: object
+  api.SetUserPasswordInput:
+    description: Set user password input model
+    properties:
+      data:
+        properties:
+          attributes:
+            properties:
+              password:
+                type: string
+            type: object
+          type:
+            type: string
+        type: object
+    type: object
   api.SimplifiedDataSourceResponse:
     properties:
       id:
@@ -26204,9 +26218,11 @@ paths:
     patch:
       consumes:
       - application/json
-      description: Update an existing user's information. account_type cannot change;
-        a service account's email and password cannot be set, nor Portal, Chat, notifications
-        or teams (422).
+      description: 'Update an existing user''s information. account_type cannot change;
+        a service account''s email and password cannot be set, nor Portal, Chat, notifications
+        or teams (422). A password is not set here: a non-empty password is refused
+        with 422 password_not_patchable naming POST /users/{id}/password and POST
+        /users/{id}/password-reset.'
       parameters:
       - description: User ID
         in: path
@@ -26401,6 +26417,103 @@ paths:
       security:
       - BearerAuth: []
       summary: Enable user
+      tags:
+      - users
+  /users/{id}/password:
+    post:
+      consumes:
+      - application/json
+      description: An administrator sets another user's password (or their own). The
+        password must meet the password policy (see /auth/config password_policy);
+        otherwise 400 with the policy message and nothing changes. The user's live
+        session and any pending reset token end; the API key is kept. When callers
+        set their own password over a session, the session is re-issued so they stay
+        signed in. Refused with 422 for a service account (service_account) and a
+        host user (host_user); SSO-provisioned users may be given a password. Only
+        an Owner (without roles, the Super Admin) can set an Owner's password (403).
+        Administrator targets need users:write.
+      parameters:
+      - description: User ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: New password
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.SetUserPasswordInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.UserResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Set a user's password
+      tags:
+      - users
+  /users/{id}/password-reset:
+    post:
+      description: Sends the user the same reset link as /auth/forgot-password, so
+        the administrator never knows the new password. The password does not change
+        until the user follows the link. Refused with 422 for a service account (service_account),
+        a host user (host_user) and a disabled user (user_disabled). Only an Owner
+        (without roles, the Super Admin) can send an Owner a reset email (403). Administrator
+        targets need users:write.
+      parameters:
+      - description: User ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Send a user a password reset email
       tags:
       - users
   /users/{id}/roll-api-key:

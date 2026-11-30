@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/mail"
 	"strconv"
@@ -278,7 +279,7 @@ func (a *API) getUser(c *gin.Context) {
 }
 
 // @Summary Update a user
-// @Description Update an existing user's information. account_type cannot change; a service account's email and password cannot be set, nor Portal, Chat, notifications or teams (422).
+// @Description Update an existing user's information. account_type cannot change; a service account's email and password cannot be set, nor Portal, Chat, notifications or teams (422). A password is not set here: a non-empty password is refused with 422 password_not_patchable naming POST /users/{id}/password and POST /users/{id}/password-reset.
 // @Tags users
 // @Accept json
 // @Produce json
@@ -329,6 +330,14 @@ func (a *API) updateUser(c *gin.Context) {
 	if _, ok := present["password"]; ok && user.IsServiceAccount() {
 		helpers.SendErrorResponse(c, helpers.NewUnprocessableEntityError(
 			"a service account has no password; it authenticates with its API key", services.ServiceAccountCode))
+		return
+	}
+	// PATCH never set a password (it was dropped silently); say where it is
+	// set instead, so a script that thought it was setting one finds out.
+	if _, ok := present["password"]; ok && input.Data.Attributes.Password != "" {
+		helpers.SendErrorResponse(c, helpers.NewUnprocessableEntityError(
+			fmt.Sprintf("PATCH /users/%d does not change the password; use POST /users/%d/password to set it, or POST /users/%d/password-reset to email the user a reset link", id, id, id),
+			PasswordNotPatchableCode))
 		return
 	}
 	if err := patchOnto(&input.Data.Attributes, base, present); err != nil {
@@ -758,6 +767,122 @@ func (a *API) setUserDisabled(c *gin.Context, disabled bool) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"data": a.finishUser(c, serializeUser(user))})
+}
+
+// PasswordNotPatchableCode is the code of the 422 for a password sent to
+// PATCH /users/{id}.
+const PasswordNotPatchableCode = "password_not_patchable"
+
+// adminPasswordTarget resolves the target of the admin password actions
+// and checks the caller may act on it; it writes the error response and
+// returns nil when not.
+func (a *API) adminPasswordTarget(c *gin.Context) (*models.User, *models.User) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
+	if err != nil {
+		helpers.SendErrorResponse(c, helpers.NewBadRequestError("Invalid user ID"))
+		return nil, nil
+	}
+	actor, ok := auth.UserFromContext(c)
+	if !ok {
+		helpers.SendErrorResponse(c, helpers.NewUnauthorizedError("User not authenticated"))
+		return nil, nil
+	}
+	target, err := a.service.AdminPasswordTarget(c.Request.Context(), actor.ID, uint(id))
+	if err != nil {
+		helpers.SendErrorResponse(c, err)
+		return nil, nil
+	}
+	if target.IsAdmin {
+		if err := a.validateAdminPermissions(c); err != nil {
+			helpers.SendErrorResponse(c, err)
+			return nil, nil
+		}
+	}
+	return actor, target
+}
+
+// @Summary Set a user's password
+// @Description An administrator sets another user's password (or their own). The password must meet the password policy (see /auth/config password_policy); otherwise 400 with the policy message and nothing changes. The user's live session and any pending reset token end; the API key is kept. When callers set their own password over a session, the session is re-issued so they stay signed in. Refused with 422 for a service account (service_account) and a host user (host_user); SSO-provisioned users may be given a password. Only an Owner (without roles, the Super Admin) can set an Owner's password (403). Administrator targets need users:write.
+// @Tags users
+// @Accept json
+// @Produce json
+// @Param id path int true "User ID"
+// @Param body body SetUserPasswordInput true "New password"
+// @Success 200 {object} UserResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 422 {object} ErrorResponse
+// @Router /users/{id}/password [post]
+// @Security BearerAuth
+func (a *API) setUserPassword(c *gin.Context) {
+	var input SetUserPasswordInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		helpers.SendErrorResponse(c, helpers.NewBadRequestError(err.Error()))
+		return
+	}
+	actor, target := a.adminPasswordTarget(c)
+	if target == nil {
+		return
+	}
+	password := input.Data.Attributes.Password
+	if err := auth.ValidatePassword(password); err != nil {
+		helpers.SendErrorResponse(c, helpers.NewBadRequestError(err.Error()))
+		return
+	}
+
+	user, err := a.service.SetUserPassword(actor.ID, target.ID, password)
+	if err != nil {
+		helpers.SendErrorResponse(c, err)
+		return
+	}
+	slog.Info("Administrator set a user's password", "actor_id", actor.ID, "user_id", target.ID, "auth_source", target.AuthSource)
+
+	// Setting your own password ends your session with the others; over a
+	// session, issue a new one so the caller stays signed in.
+	if actor.ID == target.ID && c.GetString(auth.AuthMethodKey) == auth.AuthMethodSession && a.auth != nil {
+		fresh, err := a.service.GetUserByID(actor.ID)
+		if err == nil {
+			err = a.auth.SetUserSession(c, fresh)
+		}
+		if err != nil {
+			helpers.SendErrorResponse(c, err)
+			return
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{"data": a.finishUser(c, serializeUser(user))})
+}
+
+// @Summary Send a user a password reset email
+// @Description Sends the user the same reset link as /auth/forgot-password, so the administrator never knows the new password. The password does not change until the user follows the link. Refused with 422 for a service account (service_account), a host user (host_user) and a disabled user (user_disabled). Only an Owner (without roles, the Super Admin) can send an Owner a reset email (403). Administrator targets need users:write.
+// @Tags users
+// @Produce json
+// @Param id path int true "User ID"
+// @Success 200 {object} map[string]string
+// @Failure 403 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 422 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /users/{id}/password-reset [post]
+// @Security BearerAuth
+func (a *API) sendUserPasswordReset(c *gin.Context) {
+	actor, target := a.adminPasswordTarget(c)
+	if target == nil {
+		return
+	}
+	if target.Disabled {
+		helpers.SendErrorResponse(c, helpers.NewUnprocessableEntityError(
+			"a disabled user cannot reset their password; enable the account first", services.UserDisabledCode))
+		return
+	}
+	if err := a.auth.ResetPassword(target.Email); err != nil {
+		slog.Error("Failed to send a password reset email", "user_id", target.ID, "error", err)
+		helpers.SendErrorResponse(c, helpers.NewInternalServerError("Failed to send the password reset email"))
+		return
+	}
+	slog.Info("Administrator sent a password reset email", "actor_id", actor.ID, "user_id", target.ID)
+	c.JSON(http.StatusOK, gin.H{"message": "Password reset email sent"})
 }
 
 // @Summary Skip user quick start wizard

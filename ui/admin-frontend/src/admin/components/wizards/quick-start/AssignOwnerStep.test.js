@@ -4,7 +4,7 @@ import '@testing-library/jest-dom';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import AssignOwnerStep from './AssignOwnerStep';
 import { useQuickStart } from './QuickStartContext';
-import { createUser, updateUser } from '../../../services';
+import { createUser, updateUser, setUserPassword } from '../../../services';
 import { validateEmail, validatePassword } from './utils';
 
 // Mock the QuickStartContext hook
@@ -19,6 +19,7 @@ jest.mock('../../../services', () => {
     ...originalModule,
     createUser: jest.fn(),
     updateUser: jest.fn(),
+    setUserPassword: jest.fn(),
   };
 });
 
@@ -454,6 +455,9 @@ describe('AssignOwnerStep Component', () => {
       }));
     });
     
+    // The password did not change, so it is not set again.
+    expect(setUserPassword).not.toHaveBeenCalled();
+
     // Check that context was updated
     expect(mockSetOwnerData).toHaveBeenCalledWith({
       ownerType: 'new',
@@ -465,6 +469,39 @@ describe('AssignOwnerStep Component', () => {
       },
       userId: 'user456'
     });
+    expect(mockGoToNextStep).toHaveBeenCalled();
+  });
+
+  test('sets a changed password through the password endpoint', async () => {
+    useQuickStart.mockReturnValue({
+      ...defaultContextValues,
+      createdOwnerId: 'user456',
+      ownerData: {
+        ownerType: 'new',
+        formData: {
+          name: 'John Doe',
+          email: 'john@example.com',
+          password: 'Password123!',
+          role: 'developer'
+        }
+      }
+    });
+
+    renderWithTheme(<AssignOwnerStep />);
+
+    const passwordInput = screen.getByTestId('input-password');
+    fireEvent.change(passwordInput, { target: { value: 'Changed-passw0rd!' } });
+    const confirmInput = screen.queryByTestId('input-confirmPassword');
+    if (confirmInput) {
+      fireEvent.change(confirmInput, { target: { value: 'Changed-passw0rd!' } });
+    }
+
+    fireEvent.click(screen.getByTestId('primary-button'));
+
+    await waitFor(() => {
+      expect(setUserPassword).toHaveBeenCalledWith('user456', 'Changed-passw0rd!');
+    });
+    expect(updateUser).toHaveBeenCalledWith('user456', expect.objectContaining({ name: 'John Doe' }));
     expect(mockGoToNextStep).toHaveBeenCalled();
   });
 
