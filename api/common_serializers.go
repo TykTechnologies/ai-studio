@@ -31,7 +31,7 @@ func serializeCatalogues(catalogues models.Catalogues) []CatalogueResponse {
 				Name:     catalogue.Name,
 				LLMNames: llmNames,
 
-				ExternalRefAttributes: externalRefAttributes(&catalogue),
+				ExternalRefAttributes: externalRefAttributes(catalogue.ExternalRef, catalogue.UpdatedAt),
 			},
 		}
 	}
@@ -81,7 +81,7 @@ func serializeDataCatalogues(dataCatalogues models.DataCatalogues) []DataCatalog
 				Datasources:      datasourceResponses,
 				Tags:             tagResponses,
 
-				ExternalRefAttributes: externalRefAttributes(&dataCatalogue),
+				ExternalRefAttributes: externalRefAttributes(dataCatalogue.ExternalRef, dataCatalogue.UpdatedAt),
 			},
 		}
 	}
@@ -113,7 +113,7 @@ func serializeToolCatalogues(toolCatalogues models.ToolCatalogues, db *gorm.DB) 
 				Tools:            serializeToolsSlim(tc.Tools, db),
 				Tags:             serializeTags(tc.Tags),
 
-				ExternalRefAttributes: externalRefAttributes(&tc),
+				ExternalRefAttributes: externalRefAttributes(tc.ExternalRef, tc.UpdatedAt),
 			},
 		}
 	}

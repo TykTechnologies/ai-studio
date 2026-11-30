@@ -401,7 +401,7 @@ func toToolCatalogueResponse(tc *models.ToolCatalogue) ToolCatalogueResponse {
 			Tags:             toTagResponses(tc.Tags),
 			WorkspaceID:      tc.WorkspaceID,
 
-			ExternalRefAttributes: externalRefAttributes(tc),
+			ExternalRefAttributes: externalRefAttributes(tc.ExternalRef, tc.UpdatedAt),
 		},
 	}
 }

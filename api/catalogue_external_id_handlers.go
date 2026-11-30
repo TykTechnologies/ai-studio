@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -114,6 +115,8 @@ type catalogueExternalID[T any, P externalRefModel[T]] struct {
 	memberKey      string // the member references' attribute, e.g. "llm_external_ids"
 	noun           string // for messages, e.g. "Catalogue"
 	workspaceOf    func(*T) uint
+	idOf           func(*T) uint
+	updatedAtOf    func(*T) time.Time
 	// bindAttrs binds the type's create input (ShouldBindBodyWith).
 	bindAttrs func(c *gin.Context) (services.CatalogueAttrs, error)
 	attrsOf   func(*T) services.CatalogueAttrs
@@ -204,14 +207,14 @@ func (t catalogueExternalID[T, P]) routes(a *API) externalIDRoutes[T] {
 		authorize: func(c *gin.Context, op externalIDOp, stored *T) bool {
 			switch op {
 			case externalIDGet:
-				return a.requireVisibleObject(c, t.resource, t.model(), primaryKey(stored), authz.Read(t.resource), t.notFound)
+				return a.requireVisibleObject(c, t.resource, t.model(), t.idOf(stored), authz.Read(t.resource), t.notFound)
 			case externalIDDelete:
-				return a.requireVisibleObject(c, t.resource, t.model(), primaryKey(stored), authz.Delete(t.resource), t.notFound)
+				return a.requireVisibleObject(c, t.resource, t.model(), t.idOf(stored), authz.Delete(t.resource), t.notFound)
 			}
 			if stored == nil {
 				return true // a create: createCatalogueCoreFor's gates
 			}
-			if !a.requireVisibleObject(c, t.resource, t.model(), primaryKey(stored), authz.Write(t.resource), t.notFound) {
+			if !a.requireVisibleObject(c, t.resource, t.model(), t.idOf(stored), authz.Write(t.resource), t.notFound) {
 				return false
 			}
 			// A PUT keeps the catalogue in its Workspace; a move is PATCH's.
@@ -220,14 +223,14 @@ func (t catalogueExternalID[T, P]) routes(a *API) externalIDRoutes[T] {
 			}
 			// Removing members is the member DELETE route's permission.
 			req := c.MustGet(catalogueApplyRequestKey).(*catalogueApplyRequest)
-			current, err := t.members(primaryKey(stored))
+			current, err := t.members(t.idOf(stored))
 			if err != nil {
 				simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 				return false
 			}
 			for _, id := range current {
 				if !slices.Contains(req.members, id) {
-					return a.requireVisibleObject(c, t.resource, t.model(), primaryKey(stored), authz.Delete(t.resource), t.notFound)
+					return a.requireVisibleObject(c, t.resource, t.model(), t.idOf(stored), authz.Delete(t.resource), t.notFound)
 				}
 			}
 			return true
@@ -239,7 +242,7 @@ func (t catalogueExternalID[T, P]) routes(a *API) externalIDRoutes[T] {
 				Kind: t.kind,
 				Load: func(db *gorm.DB, id uint) (*T, error) { return t.load(id) },
 				Owned: func(obj *T) any {
-					if id := primaryKey(obj); id != 0 {
+					if id := t.idOf(obj); id != 0 {
 						members, _ := t.members(id)
 						return catalogueSpec{Attrs: t.attrsOf(obj), Members: sortedCopy(members)}
 					}
@@ -250,14 +253,14 @@ func (t catalogueExternalID[T, P]) routes(a *API) externalIDRoutes[T] {
 					if !ok {
 						return nil, errCatalogueResponseWritten
 					}
-					return t.reloadAfter(obj, t.setMembers(primaryKey(obj), req.members))
+					return t.reloadAfter(obj, t.setMembers(t.idOf(obj), req.members))
 				},
 				Update: func(db *gorm.DB, stored, _ *T) (*T, error) {
 					obj, ok := t.update(c, stored, req.attrs, ref)
 					if !ok {
 						return nil, errCatalogueResponseWritten
 					}
-					return t.reloadAfter(obj, t.setMembers(primaryKey(obj), req.members))
+					return t.reloadAfter(obj, t.setMembers(t.idOf(obj), req.members))
 				},
 			}
 			return services.Apply(c.Request.Context(), a.service.DB, adapter, extID, P(desired),
@@ -269,9 +272,11 @@ func (t catalogueExternalID[T, P]) routes(a *API) externalIDRoutes[T] {
 				helpers.SendErrorResponse(c, helpers.NewBadRequestError(t.defaultDetail))
 				return errCatalogueResponseWritten
 			}
-			return t.remove(primaryKey(obj))
+			return t.remove(t.idOf(obj))
 		},
 		serialize: t.serialize,
+		idOf:      t.idOf,
+		updatedAt: t.updatedAtOf,
 	}
 }
 
@@ -291,7 +296,7 @@ func (t catalogueExternalID[T, P]) reloadAfter(obj *T, err error) (*T, error) {
 	if err != nil {
 		return nil, err
 	}
-	return t.load(primaryKey(obj))
+	return t.load(t.idOf(obj))
 }
 
 // joinedIDs reads a catalogue's member ids from its join table (every
@@ -314,6 +319,8 @@ func (a *API) catalogueExternalIDRoutes() externalIDRoutes[models.Catalogue] {
 	return catalogueExternalID[models.Catalogue, *models.Catalogue]{
 		noun:        "catalogue",
 		workspaceOf: func(o *models.Catalogue) uint { return o.WorkspaceID },
+		idOf:        func(o *models.Catalogue) uint { return o.ID },
+		updatedAtOf: func(o *models.Catalogue) time.Time { return o.UpdatedAt },
 		resource:    "catalogues", kind: services.ExternalKindCatalogue,
 		model:    func() interface{} { return &models.Catalogue{} },
 		notFound: catalogueNotFound, notFoundDetail: "Catalogue not found",
@@ -343,6 +350,8 @@ func (a *API) dataCatalogueExternalIDRoutes() externalIDRoutes[models.DataCatalo
 	return catalogueExternalID[models.DataCatalogue, *models.DataCatalogue]{
 		noun:        "data catalogue",
 		workspaceOf: func(o *models.DataCatalogue) uint { return o.WorkspaceID },
+		idOf:        func(o *models.DataCatalogue) uint { return o.ID },
+		updatedAtOf: func(o *models.DataCatalogue) time.Time { return o.UpdatedAt },
 		resource:    "data-catalogues", kind: services.ExternalKindDataCatalogue,
 		model:    func() interface{} { return &models.DataCatalogue{} },
 		notFound: dataCatalogueNotFound, notFoundDetail: "Data catalogue not found",
@@ -375,6 +384,8 @@ func (a *API) toolCatalogueExternalIDRoutes() externalIDRoutes[models.ToolCatalo
 	return catalogueExternalID[models.ToolCatalogue, *models.ToolCatalogue]{
 		noun:        "tool catalogue",
 		workspaceOf: func(o *models.ToolCatalogue) uint { return o.WorkspaceID },
+		idOf:        func(o *models.ToolCatalogue) uint { return o.ID },
+		updatedAtOf: func(o *models.ToolCatalogue) time.Time { return o.UpdatedAt },
 		resource:    "tool-catalogues", kind: services.ExternalKindToolCatalogue,
 		model:    func() interface{} { return &models.ToolCatalogue{} },
 		notFound: toolCatalogueNotFound, notFoundDetail: "Tool catalogue not found",

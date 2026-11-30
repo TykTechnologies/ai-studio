@@ -450,7 +450,7 @@ func serializeCatalogue(catalogue *models.Catalogue) CatalogueResponse {
 			LLMNames:    catalogue.LLMNames(),
 			WorkspaceID: catalogue.WorkspaceID,
 
-			ExternalRefAttributes: externalRefAttributes(catalogue),
+			ExternalRefAttributes: externalRefAttributes(catalogue.ExternalRef, catalogue.UpdatedAt),
 		},
 	}
 }
