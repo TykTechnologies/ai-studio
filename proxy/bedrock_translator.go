@@ -516,9 +516,9 @@ func recordBedrockFailedAttempt(llm *models.LLM, app *models.App, modelID string
 // recordBedrockStreamAnalytics records the proxy log and chat record for
 // Bedrock streaming paths where recordBedrockAnalytics (which expects a
 // ConverseOutput) cannot be used.
-func recordBedrockStreamAnalytics(p *Proxy, llm *models.LLM, app *models.App, modelID string, reqBody []byte, responseText string, promptTokens, responseTokens, cacheWriteTokens, cacheReadTokens int, r *http.Request, timestamp time.Time, bt *bedrockTrace) {
+func recordBedrockStreamAnalytics(p *Proxy, llm *models.LLM, app *models.App, modelID string, reqBody []byte, responseText string, usage bedrockUsage, r *http.Request, timestamp time.Time, bt *bedrockTrace) {
 	proxyLog := bedrockProxyLog(llm, app, modelID, reqBody, responseText, r, timestamp)
-	record := bedrockChatRecord(p, llm, app, modelID, promptTokens, responseTokens, cacheWriteTokens, cacheReadTokens, timestamp)
+	record := bedrockChatRecord(p, llm, app, modelID, usage, timestamp)
 	recordBedrockExchange(p, llm, app, proxyLog, record, r)
 	if bt != nil {
 		bt.setResponse([]byte(responseText))
@@ -565,20 +565,23 @@ func bedrockProxyLog(llm *models.LLM, app *models.App, modelID string, reqBody [
 // every other vendor's is built (buildChatRecordFor): the same price lookup,
 // cost (models.ChatRecordCost and its cache-price rules), total tokens and
 // default currency. Bedrock reports cache tokens apart from the input count.
-// It returns nil when the response reported no usage.
-func bedrockChatRecord(p *Proxy, llm *models.LLM, app *models.App, modelID string, promptTokens int, responseTokens int, cacheWriteTokens int, cacheReadTokens int, timestamp time.Time) *models.LLMChatRecord {
-	if promptTokens == 0 && responseTokens == 0 && cacheWriteTokens == 0 && cacheReadTokens == 0 {
+// It returns nil when the response reported no usage. The usage's model is
+// set to modelID.
+func bedrockChatRecord(p *Proxy, llm *models.LLM, app *models.App, modelID string, usage bedrockUsage, timestamp time.Time) *models.LLMChatRecord {
+	if usage.prompt == 0 && usage.response == 0 && usage.cacheWrite == 0 && usage.cacheRead == 0 {
 		return nil
 	}
-	usage := &bedrockUsage{model: modelID, prompt: promptTokens, response: responseTokens,
-		cacheWrite: cacheWriteTokens, cacheRead: cacheReadTokens}
-	return buildChatRecordFor(p.gatewayService, llm, app, usage, modelID, timestamp)
+	usage.model = modelID
+	return buildChatRecordFor(p.gatewayService, llm, app, &usage, modelID, timestamp)
 }
 
-// bedrockUsage is a Bedrock response's usage as a models.ITokenResponse.
+// bedrockUsage is a Bedrock response's usage as a models.ICacheTTLResponse.
+// cacheWrite1h is the part of cacheWrite written with the 1 hour TTL
+// (usage.cacheDetails).
 type bedrockUsage struct {
 	model                                   string
 	prompt, response, cacheWrite, cacheRead int
+	cacheWrite1h                            int
 }
 
 func (u *bedrockUsage) GetPromptTokens() int           { return u.prompt }
@@ -588,3 +591,6 @@ func (u *bedrockUsage) GetToolCount() int              { return 0 }
 func (u *bedrockUsage) GetModel() string               { return u.model }
 func (u *bedrockUsage) GetCacheWritePromptTokens() int { return u.cacheWrite }
 func (u *bedrockUsage) GetCacheReadPromptTokens() int  { return u.cacheRead }
+func (u *bedrockUsage) GetCacheWrite1hPromptTokens() int {
+	return u.cacheWrite1h
+}

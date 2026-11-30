@@ -8,6 +8,9 @@ type GenericResponse struct {
 	CompletionTokens       int
 	CacheWritePromptTokens int
 	CacheReadPromptTokens  int
+	// CacheWrite1hPromptTokens is how many of CacheWritePromptTokens were
+	// written with the 1 hour cache TTL (models.ICacheTTLResponse).
+	CacheWrite1hPromptTokens int
 }
 
 func (o *GenericResponse) GetPromptTokens() int {
@@ -36,4 +39,8 @@ func (o *GenericResponse) GetCacheWritePromptTokens() int {
 
 func (o *GenericResponse) GetCacheReadPromptTokens() int {
 	return o.CacheReadPromptTokens
+}
+
+func (o *GenericResponse) GetCacheWrite1hPromptTokens() int {
+	return o.CacheWrite1hPromptTokens
 }

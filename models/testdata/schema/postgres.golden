@@ -1065,6 +1065,7 @@ TABLE llm_chat_records
   column interaction_type text(text) nullable=YES default='chat'::text
   column cache_write_prompt_tokens bigint(int8) nullable=YES precision=64 scale=0
   column cache_read_prompt_tokens bigint(int8) nullable=YES precision=64 scale=0
+  column cache_write_1h_prompt_tokens bigint(int8) nullable=YES precision=64 scale=0
   column team_id bigint(int8) nullable=YES precision=64 scale=0
   column on_behalf_of character varying(varchar) nullable=YES len=255
   column acting_agent character varying(varchar) nullable=YES len=255
@@ -1513,6 +1514,7 @@ TABLE model_prices
   column cpit numeric(numeric) nullable=YES
   column cache_write_pt numeric(numeric) nullable=YES
   column cache_read_pt numeric(numeric) nullable=YES
+  column cache_write_1h_pt numeric(numeric) nullable=YES default=0
   column currency text(text) nullable=YES
 TABLE model_routers
   constraint model_routers_pkey PRIMARY KEY (id)

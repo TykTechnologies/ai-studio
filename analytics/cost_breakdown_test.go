@@ -13,7 +13,7 @@ import (
 
 // The cost breakdown of GetTotalCostPerVendorAndModel is computed in SQL; these
 // tests pin it to the Go path that writes the recorded cost
-// (models.ChatRecordCost, used by proxy.buildChatRecordFor). Each runs on
+// (models.ChatRecordCostTTL, used by proxy.buildChatRecordFor). Each runs on
 // SQLite and, when DATABASE_URL points at one, on Postgres.
 
 var breakdownVendors = []models.Vendor{
@@ -21,21 +21,28 @@ var breakdownVendors = []models.Vendor{
 	models.HUGGINGFACE, models.OLLAMA, models.BEDROCK, models.MOCK_VENDOR,
 }
 
-type breakdownTokens struct{ prompt, response, cacheWrite, cacheRead int }
+// breakdownTokens is a record's usage; cacheWrite1h of the cacheWrite tokens
+// were written with the 1 hour cache TTL.
+type breakdownTokens struct{ prompt, response, cacheWrite, cacheWrite1h, cacheRead int }
 
-var breakdownUsage = breakdownTokens{prompt: 1000, response: 500, cacheWrite: 200, cacheRead: 400}
+var breakdownUsage = breakdownTokens{prompt: 1000, response: 500, cacheWrite: 200, cacheWrite1h: 80, cacheRead: 400}
+
+// listCost is a record's cost at price p through the Go path, in the stored
+// unit (currency x 10000).
+func listCost(vendor string, p models.ModelPrice, tk breakdownTokens) float64 {
+	return models.ChatRecordCostTTL(vendor, p.CPT, p.CPIT, p.CacheWritePT, p.CacheWrite1hPT, p.CacheReadPT,
+		tk.prompt, tk.response, tk.cacheWrite, tk.cacheWrite1h, tk.cacheRead)
+}
 
 // listComponents prices each token type on its own through the Go path, in
-// the stored unit (currency x 10000).
+// the stored unit (currency x 10000). The cache writes, 5 minute and 1 hour,
+// are one component.
 func listComponents(vendor string, p models.ModelPrice, tk breakdownTokens) [4]float64 {
-	cost := func(pt, rt, cw, cr int) float64 {
-		return models.ChatRecordCost(vendor, p.CPT, p.CPIT, p.CacheWritePT, p.CacheReadPT, pt, rt, cw, cr)
-	}
 	return [4]float64{
-		cost(tk.prompt, 0, 0, 0),
-		cost(0, tk.response, 0, 0),
-		cost(0, 0, tk.cacheWrite, 0),
-		cost(0, 0, 0, tk.cacheRead),
+		listCost(vendor, p, breakdownTokens{prompt: tk.prompt}),
+		listCost(vendor, p, breakdownTokens{response: tk.response}),
+		listCost(vendor, p, breakdownTokens{cacheWrite: tk.cacheWrite, cacheWrite1h: tk.cacheWrite1h}),
+		listCost(vendor, p, breakdownTokens{cacheRead: tk.cacheRead}),
 	}
 }
 
@@ -43,7 +50,7 @@ func breakdownRecord(llmID uint, vendor, model string, tk breakdownTokens, cost 
 	return &models.LLMChatRecord{
 		LLMID: llmID, AppID: 1, Vendor: vendor, Name: model,
 		PromptTokens: tk.prompt, ResponseTokens: tk.response,
-		CacheWritePromptTokens: tk.cacheWrite, CacheReadPromptTokens: tk.cacheRead,
+		CacheWritePromptTokens: tk.cacheWrite, CacheWrite1hPromptTokens: tk.cacheWrite1h, CacheReadPromptTokens: tk.cacheRead,
 		Cost: cost, Currency: "USD", TimeStamp: at, InteractionType: models.ProxyInteraction,
 	}
 }
@@ -92,6 +99,11 @@ func TestCostBreakdown_MatchesChatRecordCost(t *testing.T) {
 		priceSets := map[string]models.ModelPrice{
 			"unset-cache": {CPIT: 0.000010, CPT: 0.000030},
 			"set-cache":   {CPIT: 0.000010, CPT: 0.000030, CacheWritePT: 0.000012, CacheReadPT: 0.000001},
+			// The 1 hour writes at their own price.
+			"set-1h": {CPIT: 0.000010, CPT: 0.000030, CacheWritePT: 0.000012, CacheWrite1hPT: 0.000020, CacheReadPT: 0.000001},
+			// Only the 1 hour price set: the 5 minute writes take the cache
+			// write price's fallback (the input price for OpenAI and Google).
+			"only-1h": {CPIT: 0.000010, CPT: 0.000030, CacheWrite1hPT: 0.000020},
 		}
 		type want struct {
 			vendor     string
@@ -105,8 +117,7 @@ func TestCostBreakdown_MatchesChatRecordCost(t *testing.T) {
 				model := vendor + "-" + setName
 				p.ModelName, p.Vendor, p.Currency = model, vendor, "USD"
 				require.NoError(t, db.Create(&p).Error)
-				cost := models.ChatRecordCost(vendor, p.CPT, p.CPIT, p.CacheWritePT, p.CacheReadPT,
-					breakdownUsage.prompt, breakdownUsage.response, breakdownUsage.cacheWrite, breakdownUsage.cacheRead)
+				cost := listCost(vendor, p, breakdownUsage)
 				require.NoError(t, db.Create(breakdownRecord(llmID, vendor, model, breakdownUsage, cost, now)).Error)
 				wants[model] = want{vendor: vendor, components: listComponents(vendor, p, breakdownUsage), cost: cost}
 			}
@@ -126,6 +137,11 @@ func TestCostBreakdown_MatchesChatRecordCost(t *testing.T) {
 		assert.Greater(t, rows["openai-unset-cache"].CacheReadCost, 0.0)
 		assert.Greater(t, rows["google_ai-unset-cache"].CacheWriteCost, 0.0)
 		assert.Zero(t, rows["anthropic-unset-cache"].CacheReadCost)
+		// The 1 hour price prices the 1 hour writes, the cache write price the rest.
+		set1h, only1h := priceSets["set-1h"], priceSets["only-1h"]
+		writes5m, writes1h := float64(breakdownUsage.cacheWrite-breakdownUsage.cacheWrite1h), float64(breakdownUsage.cacheWrite1h)
+		assert.InDelta(t, writes5m*set1h.CacheWritePT+writes1h*set1h.CacheWrite1hPT, rows["anthropic-set-1h"].CacheWriteCost, 1e-12)
+		assert.InDelta(t, writes1h*only1h.CacheWrite1hPT, rows["anthropic-only-1h"].CacheWriteCost, 1e-12)
 	})
 }
 
@@ -274,16 +290,12 @@ func TestCostBreakdown_AliasPricedRecords(t *testing.T) {
 		for _, p := range []*models.ModelPrice{&alias, &dated, &zero, &aliasOfDated} {
 			require.NoError(t, db.Create(p).Error)
 		}
-		listCost := func(p models.ModelPrice) float64 {
-			return models.ChatRecordCost(vendor, p.CPT, p.CPIT, p.CacheWritePT, p.CacheReadPT,
-				breakdownUsage.prompt, breakdownUsage.response, breakdownUsage.cacheWrite, breakdownUsage.cacheRead)
-		}
 		record := func(name, requested string, cost float64) {
 			rec := breakdownRecord(llmID, vendor, name, breakdownUsage, cost, now)
 			rec.RequestedModel = requested
 			require.NoError(t, db.Create(rec).Error)
 		}
-		aliasList, datedList := listCost(alias), listCost(dated)
+		aliasList, datedList := listCost(vendor, alias, breakdownUsage), listCost(vendor, dated, breakdownUsage)
 
 		// Reported snapshot with a zero price row: one sync and one batch record.
 		record("gpt-5.5-2026-04-23", "gpt-5.5", aliasList)

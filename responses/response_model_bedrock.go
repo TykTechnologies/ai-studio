@@ -19,10 +19,31 @@ type BedrockConverseResponse struct {
 		// Prompt caching: Bedrock counts these apart from InputTokens.
 		CacheReadInputTokens  int `json:"cacheReadInputTokens"`
 		CacheWriteInputTokens int `json:"cacheWriteInputTokens"`
+		// CacheDetails splits CacheWriteInputTokens by cache TTL.
+		CacheDetails []BedrockCacheDetail `json:"cacheDetails"`
 	} `json:"usage"`
 	Metrics struct {
 		LatencyMs int `json:"latencyMs"`
 	} `json:"metrics"`
+}
+
+// BedrockCacheDetail is one entry of a Converse usage's cacheDetails: the
+// tokens written to the cache with one TTL ("5m" or "1h").
+type BedrockCacheDetail struct {
+	InputTokens int    `json:"inputTokens"`
+	TTL         string `json:"ttl"`
+}
+
+// BedrockCacheWrite1hTokens returns the tokens a Converse usage's
+// cacheDetails says were written with the 1 hour TTL (0 without it).
+func BedrockCacheWrite1hTokens(details []BedrockCacheDetail) int {
+	n := 0
+	for _, d := range details {
+		if d.TTL == "1h" {
+			n += d.InputTokens
+		}
+	}
+	return n
 }
 
 func (r *BedrockConverseResponse) GetPromptTokens() int {
@@ -54,6 +75,10 @@ func (r *BedrockConverseResponse) GetCacheWritePromptTokens() int {
 
 func (r *BedrockConverseResponse) GetCacheReadPromptTokens() int {
 	return r.Usage.CacheReadInputTokens
+}
+
+func (r *BedrockConverseResponse) GetCacheWrite1hPromptTokens() int {
+	return BedrockCacheWrite1hTokens(r.Usage.CacheDetails)
 }
 
 // BedrockConverseStreamMetadataEvent represents the metadata event in a ConverseStream response.

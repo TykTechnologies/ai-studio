@@ -96,7 +96,16 @@ type AnthropicResponse struct {
 		OutputTokens             int `json:"output_tokens"`
 		CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
 		CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+		// CacheCreation splits CacheCreationInputTokens by cache TTL.
+		CacheCreation AnthropicCacheCreation `json:"cache_creation"`
 	} `json:"usage"`
+}
+
+// AnthropicCacheCreation is an Anthropic usage's cache_creation: its cache
+// writes split by TTL.
+type AnthropicCacheCreation struct {
+	Ephemeral5mInputTokens int `json:"ephemeral_5m_input_tokens"`
+	Ephemeral1hInputTokens int `json:"ephemeral_1h_input_tokens"`
 }
 
 func (m *AnthropicResponse) UnmarshalJSON(data []byte) error {
@@ -202,6 +211,10 @@ func (a *AnthropicResponse) GetCacheWritePromptTokens() int {
 
 func (a *AnthropicResponse) GetCacheReadPromptTokens() int {
 	return a.Usage.CacheReadInputTokens
+}
+
+func (a *AnthropicResponse) GetCacheWrite1hPromptTokens() int {
+	return a.Usage.CacheCreation.Ephemeral1hInputTokens
 }
 
 type DummyResponse struct {
@@ -311,10 +324,11 @@ type AnthropicStreamingChunkStart struct {
 		StopReason   any    `json:"stop_reason"`
 		StopSequence any    `json:"stop_sequence"`
 		Usage        struct {
-			InputTokens              int `json:"input_tokens"`
-			OutputTokens             int `json:"output_tokens"`
-			CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-			CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+			InputTokens              int                    `json:"input_tokens"`
+			OutputTokens             int                    `json:"output_tokens"`
+			CacheCreationInputTokens int                    `json:"cache_creation_input_tokens"`
+			CacheReadInputTokens     int                    `json:"cache_read_input_tokens"`
+			CacheCreation            AnthropicCacheCreation `json:"cache_creation"`
 		} `json:"usage"`
 	} `json:"message"`
 }

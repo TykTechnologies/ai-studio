@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/responses"
 	"github.com/TykTechnologies/midsommar/v2/switches"
 	bedrockVendor "github.com/TykTechnologies/midsommar/v2/vendors/bedrock"
 	"github.com/rs/zerolog/log"
@@ -188,22 +189,24 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		capture = newStreamCapture("application/vnd.amazon.eventstream", dialect, 0, agenttrace.CurrentFingerprinter())
 	}
 	ttftSeen := false
-	var inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens int
+	var usage bedrockUsage
 	usageFrom := func(ev streamEvent) {
 		if ev.name != "metadata" {
 			return
 		}
 		var m struct {
 			Usage struct {
-				InputTokens           int `json:"inputTokens"`
-				OutputTokens          int `json:"outputTokens"`
-				CacheWriteInputTokens int `json:"cacheWriteInputTokens"`
-				CacheReadInputTokens  int `json:"cacheReadInputTokens"`
+				InputTokens           int                            `json:"inputTokens"`
+				OutputTokens          int                            `json:"outputTokens"`
+				CacheWriteInputTokens int                            `json:"cacheWriteInputTokens"`
+				CacheReadInputTokens  int                            `json:"cacheReadInputTokens"`
+				CacheDetails          []responses.BedrockCacheDetail `json:"cacheDetails"`
 			} `json:"usage"`
 		}
 		if json.Unmarshal(ev.data, &m) == nil {
-			inputTokens, outputTokens = m.Usage.InputTokens, m.Usage.OutputTokens
-			cacheWriteTokens, cacheReadTokens = m.Usage.CacheWriteInputTokens, m.Usage.CacheReadInputTokens
+			usage = bedrockUsage{prompt: m.Usage.InputTokens, response: m.Usage.OutputTokens,
+				cacheWrite: m.Usage.CacheWriteInputTokens, cacheRead: m.Usage.CacheReadInputTokens,
+				cacheWrite1h: responses.BedrockCacheWrite1hTokens(m.Usage.CacheDetails)}
 		}
 	}
 	buf := make([]byte, 32<<10)
@@ -344,14 +347,14 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	if !isErr && (inputTokens > 0 || outputTokens > 0) {
+	if !isErr && (usage.prompt > 0 || usage.response > 0) {
 		responseText := textBuffer.String()
 		if capture != nil {
 			bt.setExtracts(capture.Finish().Extracts)
 		}
 		bt.handOff()
 		go func() {
-			recordBedrockStreamAnalytics(p, llm, app, modelID, reqBody, responseText, inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens, r, startTime, bt)
+			recordBedrockStreamAnalytics(p, llm, app, modelID, reqBody, responseText, usage, r, startTime, bt)
 		}()
 	}
 	if isErr {

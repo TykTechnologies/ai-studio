@@ -135,6 +135,40 @@ func TestCachePricesFor(t *testing.T) {
 	}
 }
 
+// A mix of 5 minute and 1 hour cache writes costs exactly 5m x
+// cache_write_pt + 1h x cache_write_1h_pt; with no 1 hour price it costs
+// what ChatRecordCost (every write at cache_write_pt) did before (TAS-47).
+func TestChatRecordCostTTL(t *testing.T) {
+	const cpt, cpit, write, write1h, read = 0.000015, 0.000003, 0.00000375, 0.000006, 0.0000003
+	const pt, rt, writes, writes1h, reads = 1000, 200, 5000, 3000, 400
+
+	for _, vendor := range []Vendor{ANTHROPIC, BEDROCK} {
+		got := ChatRecordCostTTL(string(vendor), cpt, cpit, write, write1h, read, pt, rt, writes, writes1h, reads)
+		want := (rt*cpt + pt*cpit + (writes-writes1h)*write + writes1h*write1h + reads*read) * 10000
+		assert.InDelta(t, want, got, 1e-9, vendor)
+
+		unset := ChatRecordCostTTL(string(vendor), cpt, cpit, write, 0, read, pt, rt, writes, writes1h, reads)
+		assert.Equal(t, ChatRecordCost(string(vendor), cpt, cpit, write, read, pt, rt, writes, reads), unset,
+			"%s: an unset 1 hour price bills every write at the cache write price", vendor)
+		assert.InDelta(t, (rt*cpt+pt*cpit+writes*write+reads*read)*10000, unset, 1e-9, "%s: today's cost to the cent", vendor)
+
+		assert.Equal(t, ChatRecordCost(string(vendor), cpt, cpit, write, read, pt, rt, writes, reads),
+			ChatRecordCostTTL(string(vendor), cpt, cpit, write, write1h, read, pt, rt, writes, 0, reads),
+			"%s: no 1 hour writes, no change", vendor)
+	}
+
+	// OpenAI and Google bill an unset cache write price at the input price;
+	// an unset 1 hour price follows it.
+	assert.InDelta(t, writes*cpit*10000,
+		ChatRecordCostTTL(string(OPENAI), 0, cpit, 0, 0, 0, 0, 0, writes, writes1h, 0), 1e-9)
+}
+
+func TestCacheWrite1hPriceFor(t *testing.T) {
+	assert.Equal(t, 0.000006, CacheWrite1hPriceFor(0.00000375, 0.000006))
+	assert.Equal(t, 0.00000375, CacheWrite1hPriceFor(0.00000375, 0), "unset falls back to the cache write price")
+	assert.Equal(t, 0.0, CacheWrite1hPriceFor(0, 0))
+}
+
 func TestPromptTokensExcludingCache(t *testing.T) {
 	assert.Equal(t, 1000, PromptTokensExcludingCache(string(OPENAI), 1600, 200, 400))
 	assert.Equal(t, 1000, PromptTokensExcludingCache(string(GOOGLEAI), 1600, 200, 400))

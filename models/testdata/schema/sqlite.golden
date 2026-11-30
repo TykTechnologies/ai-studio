@@ -991,6 +991,7 @@ TABLE llm_chat_records
   column `interaction_type` text DEFAULT "chat"
   column `cache_write_prompt_tokens` integer
   column `cache_read_prompt_tokens` integer
+  column `cache_write_1h_prompt_tokens` integer
   column `team_id` integer
   column `on_behalf_of` text
   column `acting_agent` text
@@ -1413,6 +1414,7 @@ TABLE model_prices
   column `cpit` real
   column `cache_write_pt` real
   column `cache_read_pt` real
+  column `cache_write_1h_pt` real DEFAULT 0
   column `currency` text
   index CREATE INDEX `idx_model_prices_deleted_at` ON `model_prices`(`deleted_at`)
   index CREATE UNIQUE INDEX `idx_model_vendor` ON `model_prices`(`model_name`,`vendor`)

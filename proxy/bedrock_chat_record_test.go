@@ -26,7 +26,8 @@ func TestBedrockChatRecord_MatchesOtherVendors(t *testing.T) {
 	app := &models.App{ID: 7, UserID: 9}
 	now := time.Now()
 
-	bedrock := bedrockChatRecord(p, &models.LLM{ID: 1, Vendor: models.BEDROCK}, app, model, 1000, 200, 400, 3000, now)
+	bedrock := bedrockChatRecord(p, &models.LLM{ID: 1, Vendor: models.BEDROCK}, app, model,
+		bedrockUsage{prompt: 1000, response: 200, cacheWrite: 400, cacheRead: 3000}, now)
 	anthropic := buildChatRecordFor(svc, &models.LLM{ID: 1, Vendor: models.ANTHROPIC}, app,
 		&MockTokenResponse{model: model, promptTokens: 1000, responseTokens: 200, cacheWriteTokens: 400, cacheReadTokens: 3000, choiceCount: 1}, model, now)
 	require.NotNil(t, bedrock)
@@ -45,14 +46,14 @@ func TestBedrockChatRecord_MatchesOtherVendors(t *testing.T) {
 	assert.Equal(t, uint(9), bedrock.UserID)
 	assert.Equal(t, models.ProxyInteraction, bedrock.InteractionType)
 
-	assert.Nil(t, bedrockChatRecord(p, &models.LLM{Vendor: models.BEDROCK}, app, model, 0, 0, 0, 0, now), "no usage, no record")
+	assert.Nil(t, bedrockChatRecord(p, &models.LLM{Vendor: models.BEDROCK}, app, model, bedrockUsage{}, now), "no usage, no record")
 }
 
 // An unpriced Bedrock model still records usage, in the default currency.
 func TestBedrockChatRecord_UnpricedModel(t *testing.T) {
 	svc := new(MockService)
 	svc.On("GetModelPriceByModelNameAndVendor", "unpriced", string(models.BEDROCK)).Return(nil, assert.AnError)
-	rec := bedrockChatRecord(&Proxy{gatewayService: svc}, &models.LLM{Vendor: models.BEDROCK}, &models.App{}, "unpriced", 10, 5, 0, 0, time.Now())
+	rec := bedrockChatRecord(&Proxy{gatewayService: svc}, &models.LLM{Vendor: models.BEDROCK}, &models.App{}, "unpriced", bedrockUsage{prompt: 10, response: 5}, time.Now())
 	require.NotNil(t, rec)
 	assert.Zero(t, rec.Cost)
 	assert.Equal(t, "USD", rec.Currency)

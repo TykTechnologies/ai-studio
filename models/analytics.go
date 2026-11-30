@@ -62,6 +62,11 @@ type LLMChatRecord struct {
 	InteractionType        InteractionType `gorm:"type:string;default:'chat'"`
 	CacheWritePromptTokens int
 	CacheReadPromptTokens  int
+	// CacheWrite1hPromptTokens is how many of CacheWritePromptTokens were
+	// written with the 1 hour cache TTL (ICacheTTLResponse), priced at
+	// ModelPrice.CacheWrite1hPT; the rest are 5 minute writes. 0 when the
+	// vendor reported no split, and NULL on older rows.
+	CacheWrite1hPromptTokens int `gorm:"column:cache_write_1h_prompt_tokens"`
 	// TeamID is the team the spend is attributed to: the App's team for
 	// proxy and edge traffic, the user's budget team for chat.
 	TeamID *uint `gorm:"index:idx_llm_chat_records_team_time,priority:1"`

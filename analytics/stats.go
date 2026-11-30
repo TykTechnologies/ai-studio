@@ -918,10 +918,11 @@ var costBreakdownColumns = func() string {
 	for i, v := range models.CacheFallbackVendors {
 		quoted[i] = "'" + strings.ReplaceAll(v, "'", "''") + "'"
 	}
-	// reportedPriced mirrors proxy.unpriced: a row with all four rates zero
+	// reportedPriced mirrors proxy.unpriced: a row with all its rates zero
 	// (or no row) is no price.
 	reportedPriced := "(COALESCE(model_prices.cpt, 0) <> 0 OR COALESCE(model_prices.cpit, 0) <> 0 OR " +
-		"COALESCE(model_prices.cache_write_pt, 0) <> 0 OR COALESCE(model_prices.cache_read_pt, 0) <> 0)"
+		"COALESCE(model_prices.cache_write_pt, 0) <> 0 OR COALESCE(model_prices.cache_write_1h_pt, 0) <> 0 OR " +
+		"COALESCE(model_prices.cache_read_pt, 0) <> 0)"
 	rate := func(col string) string {
 		return fmt.Sprintf("(CASE WHEN %s THEN COALESCE(model_prices.%s, 0) ELSE COALESCE(requested_prices.%s, 0) END)",
 			reportedPriced, col, col)
@@ -933,7 +934,13 @@ var costBreakdownColumns = func() string {
 	}
 	prompt := "llm_chat_records.prompt_tokens * " + cpit
 	response := "llm_chat_records.response_tokens * " + rate("cpt")
-	cacheWrite := "llm_chat_records.cache_write_prompt_tokens * (" + cachePrice("cache_write_pt") + ")"
+	// 5 minute writes at the cache write price, 1 hour writes at the 1 hour
+	// price or, unset, the cache write price (models.CacheWrite1hPriceFor).
+	// The 1 hour count is NULL on rows recorded before it existed.
+	writePT := "(" + cachePrice("cache_write_pt") + ")"
+	write1hTokens := "COALESCE(llm_chat_records.cache_write_1h_prompt_tokens, 0)"
+	cacheWrite := fmt.Sprintf("((llm_chat_records.cache_write_prompt_tokens - %s) * %s + %s * (CASE WHEN %s = 0 THEN %s ELSE %s END))",
+		write1hTokens, writePT, write1hTokens, rate("cache_write_1h_pt"), writePT, rate("cache_write_1h_pt"))
 	cacheRead := "llm_chat_records.cache_read_prompt_tokens * (" + cachePrice("cache_read_pt") + ")"
 	list := fmt.Sprintf("((%s) + (%s) + (%s) + (%s)) * 10000", prompt, response, cacheWrite, cacheRead)
 	scale := fmt.Sprintf("COALESCE(llm_chat_records.cost / NULLIF(%s, 0), 1)", list)

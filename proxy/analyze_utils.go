@@ -154,7 +154,7 @@ func buildChatRecord(service services.ServiceInterface, llm *models.LLM, app *mo
 // A response implementing models.IPriceAdjustedResponse has its cost scaled
 // by its multiplier.
 func buildChatRecordFor(service services.ServiceInterface, llm *models.LLM, app *models.App, response models.ITokenResponse, requested string, timestamp time.Time) *models.LLMChatRecord {
-	var pt, rt, choices, tools, cacheWriteTokens, cacheReadTokens int
+	var pt, rt, choices, tools, cacheWriteTokens, cacheWrite1hTokens, cacheReadTokens int
 	// Get model from response, fallback to the requested model if not available
 	model := ""
 	if response != nil {
@@ -171,16 +171,18 @@ func buildChatRecordFor(service services.ServiceInterface, llm *models.LLM, app 
 		tools = response.GetToolCount()
 		cacheWriteTokens = response.GetCacheWritePromptTokens()
 		cacheReadTokens = response.GetCacheReadPromptTokens()
+		cacheWrite1hTokens = models.CacheWrite1hPromptTokens(response)
 	}
 
 	// Get pricing information
-	var cpt, cpit, cacheWritePT, cacheReadPT float64
+	var cpt, cpit, cacheWritePT, cacheWrite1hPT, cacheReadPT float64
 	var currency string = "USD" // Default currency if no price found
 	price, err := priceForExchange(service, model, requested, string(llm.Vendor))
 	if err == nil && price != nil { // Check price != nil to avoid nil dereference
 		cpt = price.CPT
 		cpit = price.CPIT
 		cacheWritePT = price.CacheWritePT
+		cacheWrite1hPT = price.CacheWrite1hPT
 		cacheReadPT = price.CacheReadPT
 		currency = price.Currency
 		// Bedrock reports no model, so the record would be named by the
@@ -205,21 +207,24 @@ func buildChatRecordFor(service services.ServiceInterface, llm *models.LLM, app 
 
 	// Use actual timestamp for the record, not budget start dates
 	rec := &models.LLMChatRecord{
-		LLMID:                  llm.ID,
-		Name:                   model, // Set the model name from the response
-		Vendor:                 string(llm.Vendor),
-		PromptTokens:           pt,
-		ResponseTokens:         rt,
-		CacheWritePromptTokens: cacheWriteTokens,
-		CacheReadPromptTokens:  cacheReadTokens,
-		TotalTokens:            pt + rt + cacheWriteTokens + cacheReadTokens,
-		TimeStamp:              timestamp,
-		Choices:                choices,
-		ToolCalls:              tools,
-		AppID:                  app.ID,
-		UserID:                 app.UserID,
-		// An unset (zero) cache price bills those tokens at the input price.
-		Cost:            models.ChatRecordCost(string(llm.Vendor), cpt, cpit, cacheWritePT, cacheReadPT, pt, rt, cacheWriteTokens, cacheReadTokens),
+		LLMID:                    llm.ID,
+		Name:                     model, // Set the model name from the response
+		Vendor:                   string(llm.Vendor),
+		PromptTokens:             pt,
+		ResponseTokens:           rt,
+		CacheWritePromptTokens:   cacheWriteTokens,
+		CacheWrite1hPromptTokens: cacheWrite1hTokens,
+		CacheReadPromptTokens:    cacheReadTokens,
+		TotalTokens:              pt + rt + cacheWriteTokens + cacheReadTokens,
+		TimeStamp:                timestamp,
+		Choices:                  choices,
+		ToolCalls:                tools,
+		AppID:                    app.ID,
+		UserID:                   app.UserID,
+		// An unset (zero) cache price bills those tokens at the input price
+		// (OpenAI, Google), an unset 1 hour price at the cache write price.
+		Cost: models.ChatRecordCostTTL(string(llm.Vendor), cpt, cpit, cacheWritePT, cacheWrite1hPT, cacheReadPT,
+			pt, rt, cacheWriteTokens, cacheWrite1hTokens, cacheReadTokens),
 		Currency:        currency, // Set the currency (defaults to USD if no price found)
 		InteractionType: models.ProxyInteraction,
 		RequestedModel:  requested,
@@ -303,7 +308,7 @@ func vendorPricingAlias(service services.ServiceInterface, reported, requested, 
 }
 
 func unpriced(p *models.ModelPrice) bool {
-	return p.CPT == 0 && p.CPIT == 0 && p.CacheWritePT == 0 && p.CacheReadPT == 0
+	return p.CPT == 0 && p.CPIT == 0 && p.CacheWritePT == 0 && p.CacheWrite1hPT == 0 && p.CacheReadPT == 0
 }
 
 // serviceTierOf is the vendor service tier an analysed response was billed
