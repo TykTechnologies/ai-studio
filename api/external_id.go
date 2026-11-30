@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -224,7 +225,13 @@ func (a *API) writeExternalIDError(c *gin.Context, kind services.ExternalKind, e
 		}
 		simpleError(c, http.StatusConflict, "Conflict", "the object conflicts with an existing one")
 	default:
-		simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		// Unmapped errors may carry database detail: logged, not sent.
+		route := ""
+		if c.Request != nil {
+			route = c.Request.Method + " " + c.Request.URL.Path + ": "
+		}
+		logger.Errorf("%s%s by external_id: %v", route, kind, err)
+		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request could not be completed")
 	}
 }
 

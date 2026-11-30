@@ -265,7 +265,9 @@ func TestWriteExternalIDError(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, run(services.ErrExternalIDNotFound).Code)
 	assert.Equal(t, http.StatusConflict, run(models.ErrExternalIDImmutable).Code)
 	assert.Equal(t, http.StatusBadRequest, run(models.ErrInvalidExternalID).Code)
-	assert.Equal(t, http.StatusInternalServerError, run(errors.New("boom")).Code)
+	w = run(errors.New("boom: pq secret detail"))
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.NotContains(t, w.Body.String(), "secret detail", "an unmapped error is logged, not sent")
 }
 
 // The routes carry the permissions of the type's create/update, read and
