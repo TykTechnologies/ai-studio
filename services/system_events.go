@@ -445,6 +445,26 @@ func (e *SystemEventEmitter) EmitSecretChanged(topic, action string, objectID ui
 	e.EmitObjectEvent(topic, "secret", action, objectID, userID, nil)
 }
 
+// EmitSecretChangedWithExternalID is EmitSecretChanged for a secret that
+// has an external_id (an apply by external_id): the payload carries the
+// external_id so watchers can correlate it, and still never the secret.
+func (e *SystemEventEmitter) EmitSecretChangedWithExternalID(topic, action string, objectID, userID uint, externalID string) {
+	if e == nil || e.bus == nil {
+		return
+	}
+	payload := ObjectEventPayload{
+		ObjectType: "secret",
+		Action:     action,
+		ObjectID:   objectID,
+		UserID:     userID,
+		Timestamp:  time.Now().UTC(),
+		ExternalID: externalID,
+	}
+	if err := eventbridge.PublishLocal(e.bus, e.nodeID, topic, payload); err != nil {
+		logger.Warnf("Failed to emit system event %s: %v", topic, err)
+	}
+}
+
 // isNilPointer reports whether v is a typed nil pointer (a nil *models.LLM
 // in an interface), whose promoted methods would panic.
 func isNilPointer(v interface{}) bool {

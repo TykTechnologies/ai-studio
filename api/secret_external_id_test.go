@@ -165,6 +165,8 @@ func TestSecretExternalID_ApplyNeverEchoesTheValue(t *testing.T) {
 		assert.NotContains(t, out, v, "a log line carried the value")
 	}
 	for _, ev := range append(events(services.TopicSecretCreated), events(services.TopicSecretUpdated)...) {
+		assert.Equal(t, extID, ev.ExternalID, "%s carries the external_id", ev.Action)
+		assert.Nil(t, ev.Object, "no object, so no value or ciphertext")
 		raw, _ := json.Marshal(ev)
 		assert.NotContains(t, string(raw), value)
 		assert.NotContains(t, string(raw), changed)

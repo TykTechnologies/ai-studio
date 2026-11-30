@@ -41,7 +41,9 @@ func (a *API) secretExternalIDRoutes() externalIDRoutes[secrets.Secret] {
 				if created {
 					topic, action = services.TopicSecretCreated, "created"
 				}
-				a.emitSecretChanged(c, topic, action, s.ID)
+				if a.service.SystemEvents != nil {
+					a.service.SystemEvents.EmitSecretChangedWithExternalID(topic, action, s.ID, currentUserID(c), s.ExternalID)
+				}
 			}
 			res, err := services.Apply(c.Request.Context(), a.service.DB, adapter, extID, desired,
 				services.ApplyOptions[secrets.Secret]{ManagedBy: managedBy})
