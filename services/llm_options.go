@@ -1,7 +1,11 @@
 package services
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/modelmatch"
 )
 
 // LLMOption sets an LLM attribute that CreateLLM, CreateLLMWithNamespace and
@@ -56,6 +60,43 @@ func WithLLMTracing(contentModeMax string, propagationOptOut bool) LLMOption {
 func WithAllowInternalHost(allow bool) LLMOption {
 	return func(l *models.LLM) error {
 		l.AllowInternalHost = allow
+		return nil
+	}
+}
+
+// WithSelectableModels sets the Bedrock model ids a client may pick on the
+// Anthropic Messages bridge. Entries are trimmed and deduplicated; an empty
+// list removes them. It refuses a list on a vendor other than Bedrock or an
+// entry the LLM's allowed models refuse, so the bridge never offers a model
+// it would deny. The vendor and allowed models are positional parameters of
+// CreateLLM, CreateLLMWithNamespace and UpdateLLM, which set them on the LLM
+// before applyLLMOptions runs any option, so the check sees the values being
+// saved whatever order the options are passed in. No option sets either.
+func WithSelectableModels(ids []string) LLMOption {
+	return func(l *models.LLM) error {
+		var out []string
+		seen := map[string]bool{}
+		for _, id := range ids {
+			id = strings.TrimSpace(id)
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, id)
+		}
+		if len(out) > 0 && l.Vendor != models.BEDROCK {
+			return &LLMValidationError{Err: fmt.Errorf("selectable_models is only supported for Bedrock LLMs, not %q", l.Vendor)}
+		}
+		for _, id := range out {
+			ok, err := modelmatch.AllowedStrict(l.AllowedModels, id)
+			if err != nil {
+				return &LLMValidationError{Err: fmt.Errorf("selectable_models: %w", err)}
+			}
+			if !ok {
+				return &LLMValidationError{Err: fmt.Errorf("selectable model %q is not allowed by allowed_models", id)}
+			}
+		}
+		l.SelectableModels = out
 		return nil
 	}
 }

@@ -30,6 +30,7 @@ func existingLLM() *models.LLM {
 		Active:           true,
 		DefaultModel:     "gpt-5",
 		AllowedModels:    []string{"gpt-5", "gpt-5-mini"},
+		SelectableModels: []string{"gpt-5"},
 		Namespace:        "default",
 		DontLogBodies:    true,
 		MonthlyBudget:    &budget,

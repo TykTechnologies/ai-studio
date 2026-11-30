@@ -2521,6 +2521,15 @@ definitions:
                   stored value and null or {} removes the overrides.
               privacy_score:
                 type: integer
+              selectable_models:
+                description: |-
+                  SelectableModels (Bedrock only) are the model ids a client may
+                  pick on the Anthropic Messages bridge; each must pass
+                  allowed_models. On PATCH an absent key keeps the stored value
+                  and null or [] clears it.
+                items:
+                  type: string
+                type: array
               short_description:
                 type: string
               tracing_content_mode_max:
@@ -2605,6 +2614,10 @@ definitions:
             $ref: '#/definitions/models.LLMPriceMultipliers'
           privacy_score:
             type: integer
+          selectable_models:
+            items:
+              type: string
+            type: array
           short_description:
             type: string
           tracing_content_mode_max:

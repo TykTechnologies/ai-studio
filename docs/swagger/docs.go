@@ -32155,6 +32155,13 @@ const docTemplate = `{
                                 "privacy_score": {
                                     "type": "integer"
                                 },
+                                "selectable_models": {
+                                    "description": "SelectableModels (Bedrock only) are the model ids a client may\npick on the Anthropic Messages bridge; each must pass\nallowed_models. On PATCH an absent key keeps the stored value\nand null or [] clears it.",
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
+                                },
                                 "short_description": {
                                     "type": "string"
                                 },
@@ -32267,6 +32274,12 @@ const docTemplate = `{
                         },
                         "privacy_score": {
                             "type": "integer"
+                        },
+                        "selectable_models": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
                         },
                         "short_description": {
                             "type": "string"
