@@ -393,3 +393,30 @@ func TestAppNumericReferencesByExternalID_Postgres(t *testing.T) {
 		assert.Equal(t, "tool", decodeExternalIDError(t, w).Errors[0].Meta["kind"])
 	})
 }
+
+// POST and PATCH /apps do not resolve references by external_id: a body
+// with llm/tool/datasource_external_ids is a 400 naming PUT
+// by-external-id, and nothing is written (midsommar-clean-p8a.80).
+func TestAppRefsByExternalIDRefusedOnPostAndPatch(t *testing.T) {
+	db := apitest.SetupTestDB(t)
+	f := newAppExtFixture(t, db)
+	for _, attr := range []string{"llm_external_ids", "tool_external_ids", "datasource_external_ids"} {
+		t.Run(attr, func(t *testing.T) {
+			name := fmt.Sprintf("Refs refused %s %d", attr, appExtSeq.Add(1))
+			w := f.do(http.MethodPost, "/api/v1/apps", f.body(name, map[string]interface{}{attr: []string{"x/missing"}}))
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			assert.Contains(t, w.Body.String(), "PUT /apps/by-external-id/")
+			var n int64
+			require.NoError(t, db.Model(&models.App{}).Where("name = ?", name).Count(&n).Error)
+			assert.Zero(t, n, "POST wrote nothing")
+
+			w = f.do(http.MethodPost, "/api/v1/apps", f.body(name, nil))
+			require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+			id := decodeApp(t, w).ID
+			w = f.do(http.MethodPatch, "/api/v1/apps/"+id, f.body(name+" renamed", map[string]interface{}{attr: []string{"x/missing"}}))
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			require.NoError(t, db.Model(&models.App{}).Where("name = ?", name).Count(&n).Error)
+			assert.Equal(t, int64(1), n, "PATCH wrote nothing")
+		})
+	}
+}
