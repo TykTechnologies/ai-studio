@@ -187,7 +187,7 @@ func (p *MyPlugin) HandlePostAuth(ctx plugin_sdk.Context, req *pb.EnrichedReques
 
 ### Use Connection Pooling
 
-Reuse HTTP clients and database connections. The SDK provides a `DefaultHTTPClient()` with sensible defaults (30s timeout, connection pooling, TLS handshake timeout):
+Reuse HTTP clients and database connections. The SDK provides a `DefaultHTTPClient()` with sensible defaults (30s timeout, connection pooling, TLS handshake timeout). It honors the outbound proxy environment (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`), which AI Studio and the Microgateway pass to every plugin, so a plugin built with it works behind a corporate egress proxy. Plugins built with an SDK older than 2.4 ignore the proxy environment in this client; rebuild them to pick up the fix.
 
 ```go
 func NewMyPlugin() *MyPlugin {
@@ -199,16 +199,17 @@ func NewMyPlugin() *MyPlugin {
 }
 ```
 
-You can also configure your own client if you need different settings:
+You can also configure your own client if you need different settings. Start from a clone of `http.DefaultTransport`: a bare `&http.Transport{...}` has no `Proxy` and silently ignores the proxy environment.
 
 ```go
-httpClient: &http.Client{
-    Timeout: 10 * time.Second,
-    Transport: &http.Transport{
-        MaxIdleConns:        100,
-        MaxIdleConnsPerHost: 10,
-        IdleConnTimeout:     90 * time.Second,
-    },
+transport := http.DefaultTransport.(*http.Transport).Clone() // keeps Proxy: http.ProxyFromEnvironment
+transport.MaxIdleConns = 100
+transport.MaxIdleConnsPerHost = 10
+transport.IdleConnTimeout = 90 * time.Second
+
+httpClient := &http.Client{
+    Timeout:   10 * time.Second,
+    Transport: transport,
 }
 ```
 
