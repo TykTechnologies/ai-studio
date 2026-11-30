@@ -40,9 +40,11 @@ describe("ModelChipInput", () => {
     expect(chips()).toEqual(["a", "a"]);
   });
 
-  it("removes an entry when its chip is deleted", () => {
-    render(<Harness initial={["a", "b"]} />);
-    fireEvent.click(within(screen.getByText("a").closest(".MuiChip-root")).getByTestId("CancelIcon"));
-    expect(chips()).toEqual(["b"]);
+  it("removes only the deleted chip, even when its value repeats", () => {
+    render(<Harness initial={["a", "b", "a"]} />);
+    fireEvent.click(within(screen.getAllByText("a")[1].closest(".MuiChip-root")).getByTestId("CancelIcon"));
+    expect(chips()).toEqual(["a", "b"]);
+    fireEvent.click(within(screen.getByText("b").closest(".MuiChip-root")).getByTestId("CancelIcon"));
+    expect(chips()).toEqual(["a"]);
   });
 });

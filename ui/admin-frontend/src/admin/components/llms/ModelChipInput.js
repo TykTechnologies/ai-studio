@@ -6,7 +6,8 @@ import AddIcon from "@mui/icons-material/Add";
 // field (Enter or the add button appends its trimmed value) and one deletable
 // chip per entry. The model provider form uses it for Allowed Models and for
 // Bedrock's Selectable Models. With unique, an entry already in the list is
-// not added again. onChange gets the new list.
+// not added again. Deleting a chip removes that entry only. onChange gets
+// the new list.
 export default function ModelChipInput({
   values,
   onChange,
@@ -54,7 +55,7 @@ export default function ModelChipInput({
       </Box>
       <Stack direction="row" spacing={1} flexWrap="wrap" sx={{ gap: 1 }}>
         {list.map((value, index) => (
-          <Chip key={index} label={value} onDelete={() => onChange(list.filter((v) => v !== value))} />
+          <Chip key={index} label={value} onDelete={() => onChange(list.filter((_, i) => i !== index))} />
         ))}
       </Stack>
     </>
