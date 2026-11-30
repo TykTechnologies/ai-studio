@@ -943,6 +943,7 @@ func (a *API) setupRoutes() error {
 	v1.GET("/model-prices", authz.Read("model-prices"), a.getAllModelPrices)
 	v1.GET("/model-prices/by-vendor", authz.Read("model-prices"), a.getModelPricesByVendor)
 	v1.GET("/model-prices/by-name", authz.Write("model-prices"), a.getOrCreateModelPriceByName)
+	registerExternalIDRoutes(v1, a.modelPriceExternalIDRoutes())
 
 	// Vendor routes
 	// Static catalogues of what this build supports: no object is touched,

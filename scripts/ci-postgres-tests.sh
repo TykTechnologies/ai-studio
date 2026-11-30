@@ -57,6 +57,9 @@ SUITES=$(cat <<'EOF'
 studio|.||PostgreSQL|_Postgres|InTransaction|EnsureInDefaultCatalogue|TestUpdateModelPriceAndRecalculate|TestBackfillUnpricedHistory||./models/ ./services/ ./pkg/studio/ ./analytics/ ./pkg/testinfra/pgtest/
 # The pricing regression suite: price changes against recorded history.
 pricing|.||TestPricingRegression||./proxy/ ./api/
+# The by-external-id API routes (declarative management, TAS-49) through
+# the real handlers on Postgres: resource versions, applies, D2.
+external-ids-api|.||ByExternalID.*_Postgres||./api/
 # The chat queue (LISTEN/NOTIFY), config and startup.
 queue-config-startup|.||||./chat_session/ ./config/ ./startup/
 # The cluster code runs on every Postgres deployment: the event log and

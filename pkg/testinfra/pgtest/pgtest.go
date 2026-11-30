@@ -12,6 +12,8 @@
 package pgtest
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"net/url"
 	"os"
@@ -62,7 +64,8 @@ func skipOrFail(t testing.TB, format string, args ...any) {
 
 // OpenPostgres opens a fresh schema on DATABASE_URL, migrated with
 // models.InitModels, with maxConns open connections (at least 2: one would
-// serialise the work and hide what concurrency tests look for).
+// serialise the work and hide what concurrency tests look for), all kept
+// when idle, and up to 10 of them opened before it returns (WarmPool).
 func OpenPostgres(t testing.TB, maxConns int) *gorm.DB {
 	t.Helper()
 	base := DSN(t)
@@ -86,6 +89,9 @@ func OpenPostgres(t testing.TB, maxConns int) *gorm.DB {
 		maxConns = 2
 	}
 	sqlDB.SetMaxOpenConns(maxConns)
+	// Keep every opened connection: with database/sql's default of 2 idle
+	// connections, a warmed pool drains back to 2 between statements.
+	sqlDB.SetMaxIdleConns(maxConns)
 	t.Cleanup(func() {
 		sqlDB.Close()
 		admin.Exec(`DROP SCHEMA "` + schema + `" CASCADE`)
@@ -94,6 +100,9 @@ func OpenPostgres(t testing.TB, maxConns int) *gorm.DB {
 		}
 	})
 	require.NoError(t, models.InitModels(db))
+	// Warm up to 10 connections (a Concurrently of 10 is the common case);
+	// larger races call WarmPool themselves.
+	WarmPool(t, db, min(maxConns, 10))
 	return db
 }
 
@@ -119,6 +128,40 @@ func OpenSQLite(t testing.TB) *gorm.DB {
 func ForEachEngine(t *testing.T, body func(t *testing.T, e Engine, db *gorm.DB)) {
 	t.Run(string(SQLite), func(t *testing.T) { body(t, SQLite, OpenSQLite(t)) })
 	t.Run(string(Postgres), func(t *testing.T) { body(t, Postgres, OpenPostgres(t, 40)) })
+}
+
+// WarmPool opens n connections of db's pool at once and returns them to it
+// idle, so the calls of a following Concurrently do not wait on connection
+// setup. On a cold Postgres pool the first call can commit before the others
+// have connected, and the race a concurrency test is for never happens.
+// n must not exceed the pool's MaxOpenConns.
+func WarmPool(t testing.TB, db *gorm.DB, n int) {
+	t.Helper()
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	ctx := context.Background()
+	conns := make([]*sql.Conn, 0, n)
+	for i := 0; i < n; i++ {
+		c, err := sqlDB.Conn(ctx)
+		require.NoError(t, err)
+		require.NoError(t, c.PingContext(ctx))
+		conns = append(conns, c)
+	}
+	for _, c := range conns {
+		c.Close()
+	}
+}
+
+// FreshConnections closes db's idle connections, so the next statements run
+// on new ones. Use it after a test's own DDL on Postgres: pgx's cached
+// statements on the old connections fail with "cached plan must not change
+// result type".
+func FreshConnections(t testing.TB, db *gorm.DB) {
+	t.Helper()
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxIdleConns(0)
+	sqlDB.SetMaxIdleConns(sqlDB.Stats().MaxOpenConnections)
 }
 
 // Concurrently starts n calls of f at the same moment (behind one barrier)

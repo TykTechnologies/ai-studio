@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -163,6 +164,54 @@ func ResolveExternalIDs(db *gorm.DB, kind ExternalKind, extIDs []string) ([]uint
 		return nil, &ErrUnknownReferences{Kind: kind, Missing: missing}
 	}
 	return ids, nil
+}
+
+// liveIDTables are the tables RequireLiveIDs checks, per kind: the
+// external_id kinds and the relationship kinds that have no external_id
+// yet (phase 2).
+var liveIDTables = map[ExternalKind]string{
+	"mcp_server":      "mcp_servers",
+	"model_router":    "model_routers",
+	"semantic_router": "semantic_routers",
+}
+
+// RequireLiveIDs checks that every id names a live row of kind, for the
+// numeric relationship ids of a create or apply input, before anything is
+// written (design 4.4). Unknown ones come back as *ErrUnknownReferences,
+// the error unknown external_id references give (Missing holds the ids as
+// strings, in input order, without repeats), so the API answers both with
+// the same 422. No ids is nil.
+func RequireLiveIDs(db *gorm.DB, kind ExternalKind, ids []uint) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	table := kind.Table()
+	if table == "" {
+		table = liveIDTables[kind]
+	}
+	if table == "" {
+		return fmt.Errorf("%w %q", errUnknownExternalKind, kind)
+	}
+	var found []uint
+	if err := db.Table(table).Where("id IN ? AND deleted_at IS NULL", ids).Pluck("id", &found).Error; err != nil {
+		return err
+	}
+	live := make(map[uint]bool, len(found))
+	for _, id := range found {
+		live[id] = true
+	}
+	var missing []string
+	seen := map[uint]bool{}
+	for _, id := range ids {
+		if !live[id] && !seen[id] {
+			seen[id] = true
+			missing = append(missing, strconv.FormatUint(uint64(id), 10))
+		}
+	}
+	if len(missing) > 0 {
+		return &ErrUnknownReferences{Kind: kind, Missing: missing}
+	}
+	return nil
 }
 
 // externalRefPtr is a pointer to a model embedding models.ExternalRef.

@@ -194,6 +194,28 @@ func (e *SystemEventEmitter) EmitObjectEvent(topic string, objectType string, ac
 	}
 }
 
+// EmitObjectDeleted emits system.<objectType>.deleted for an object deleted
+// by its external_id (the by-external-id DELETE routes): like the
+// per-type delete emitters, with no object, plus the external_id so
+// watchers can correlate the delete with its manifest.
+func (e *SystemEventEmitter) EmitObjectDeleted(objectType string, objectID, userID uint, externalID string) {
+	if e == nil || e.bus == nil {
+		return
+	}
+	topic := "system." + objectType + ".deleted"
+	payload := ObjectEventPayload{
+		ObjectType: objectType,
+		Action:     "deleted",
+		ObjectID:   objectID,
+		UserID:     userID,
+		Timestamp:  time.Now().UTC(),
+		ExternalID: externalID,
+	}
+	if err := eventbridge.PublishLocal(e.bus, e.nodeID, topic, payload); err != nil {
+		logger.Warnf("Failed to emit system event %s: %v", topic, err)
+	}
+}
+
 // PublishLocal publishes payload on topic on this node's bus (DirLocal),
 // for events that are not object CRUD (guardrail alerts).
 func (e *SystemEventEmitter) PublishLocal(topic string, payload interface{}) error {
