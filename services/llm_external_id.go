@@ -105,11 +105,17 @@ func (s *Service) LLMApplyAdapter() ApplyAdapter[models.LLM] {
 		Owned: func(l *models.LLM) any { return llmSpecOf(l) },
 		Create: func(_ *gorm.DB, d *models.LLM) (*models.LLM, error) {
 			failover := d.Failover
-			return s.CreateLLMWithNamespace(d.Name, d.APIKey, d.APIEndpoint, d.PrivacyScore,
+			l, err := s.CreateLLMWithNamespace(d.Name, d.APIKey, d.APIEndpoint, d.PrivacyScore,
 				d.ShortDescription, d.LongDescription, d.LogoURL, d.Vendor, d.Active, d.Filters,
 				d.DefaultModel, d.AllowedModels, d.MonthlyBudget, d.BudgetStartDate, d.Namespace,
 				d.DontLogBodies, d.Metadata, &failover,
 				append(llmOptionsOf(d), WithWorkspace(d.WorkspaceID))...)
+			if err != nil {
+				return nil, err
+			}
+			// The create path returns the filters as the ids it was given;
+			// the result is the LLM as stored, as GET answers it.
+			return s.GetLLMByID(l.ID)
 		},
 		Update: func(_ *gorm.DB, stored, d *models.LLM) (*models.LLM, error) {
 			// A nil metadata would keep the stored map; apply replaces it.
@@ -118,10 +124,13 @@ func (s *Service) LLMApplyAdapter() ApplyAdapter[models.LLM] {
 				metadata = models.JSONMap{}
 			}
 			failover := d.Failover
-			return s.UpdateLLM(stored.ID, d.Name, d.APIKey, d.APIEndpoint, d.PrivacyScore,
+			if _, err := s.UpdateLLM(stored.ID, d.Name, d.APIKey, d.APIEndpoint, d.PrivacyScore,
 				d.ShortDescription, d.LongDescription, d.LogoURL, d.Vendor, d.Active, d.Filters,
 				d.DefaultModel, d.AllowedModels, d.MonthlyBudget, d.BudgetStartDate, d.Namespace,
-				d.DontLogBodies, metadata, &failover, llmOptionsOf(d)...)
+				d.DontLogBodies, metadata, &failover, llmOptionsOf(d)...); err != nil {
+				return nil, err
+			}
+			return s.GetLLMByID(stored.ID)
 		},
 	}
 }
