@@ -293,6 +293,11 @@ Each feature specification below provides detailed documentation on the individu
 - Roles bound globally or within a Workspace; aggregators hidden outside it, building blocks read-global
 - Landing and move rules, the Workspaces API, and the Operator's service-account recipe
 
+### [External IDs and idempotent apply](ExternalIDs.md)
+- Caller-defined stable IDs (`external_id`) next to the numeric ids, for Tyk Operator, Terraform and GitOps
+- `PUT /{type}/by-external-id/{external_id}` creates, updates or does nothing; references by external_id
+- Phase 1 types, decisions D1-D4, the omitted-field and authorization rules
+
 ### [User Management & RBAC](UserManagement.md)
 - Authentication and authorization system
 - Role-based access control (RBAC)

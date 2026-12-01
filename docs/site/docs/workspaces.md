@@ -100,6 +100,7 @@ An App linked to another Workspace's model provider, tool or data source uses it
 A few things to know:
 
 - **Secret references stay inside a Workspace.** A `$SECRET/NAME` reference must name a secret in the same Workspace as the object that uses it, and a secret's name is unique across all Workspaces. A referenced secret cannot be deleted, renamed or moved to another Workspace.
+- **A datasource's embedder stays in its Workspace or the Default.** `embedder_id` on a datasource create, update or apply must name an embedder in the datasource's Workspace or the Default workspace; another Workspace's embedder is a `422 invalid_workspace`. Moving a datasource whose embedder is in a third Workspace needs an `embedder_id` in the destination (or the Default) in the same request.
 - **Do not put secrets in file stores.** File store content is a shared building block: anyone who may read file stores in any Workspace can read every file.
 - **Tyk connections are global.** Someone who may run MCP server actions in one Workspace (register, push, link, discover) can use any Tyk Dashboard or Gateway connection. Restricting connections by Workspace is planned.
 - **Unique names are unique across Workspaces.** Where a name must be unique (secret names, agent slugs and the like), it is unique across all Workspaces. A create that takes such a name fails with a conflict, even when the other object is hidden from you, so the conflict can reveal a hidden object's name.
@@ -227,6 +228,7 @@ The Tyk Operator manages AI Studio objects from Kubernetes and pushes configurat
 The Operator then:
 
 - lists and changes only its own Workspace's objects (`?workspace_id=<id>` on lists, `workspace_id` on creates);
+- applies its objects by their caller-defined `external_id` (`PUT /api/v1/{type}/by-external-id/{external_id}`), so it finds them again after a retry or a rebuild; see [Declarative Management](./declarative-management);
 - reads `GET /api/v1/sync/pending-changes?namespace=<ns>&workspace_id=<id>` before a push: `outside_total` and `stained` say whether changes from outside its Workspace are waiting;
 - pushes with `POST /api/v1/namespaces/<ns>/reload`, choosing in its own configuration how to treat a *stained* push:
   - **allow**: push without a body, and report the foreign changes it read from pending changes as a warning;

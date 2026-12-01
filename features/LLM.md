@@ -186,3 +186,5 @@ On the OpenAI-compatible `/ai/{slug}/v1/chat/completions` hop, steps 2-13 run on
 *   **Scalability:** Consider the impact of a large number of configured LLMs on proxy reload time and memory usage. The current model loads all active LLMs into the proxy's memory.
 
 This document provides a comprehensive overview of the LLM Management and Configuration system within Midsommar, detailing its architecture, components, distinct data flows, and key implementation aspects based on code analysis and user feedback.
+
+**Declarative management:** LLMs can be created, updated and deleted by a caller-defined `external_id` (`PUT /api/v1/llms/by-external-id/{external_id}`); see [External IDs](ExternalIDs.md).

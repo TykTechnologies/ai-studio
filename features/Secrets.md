@@ -154,3 +154,5 @@ A `$SECRET/NAME` reference resolves by name alone, so a name must keep meaning o
 *   **Secret Versioning:** Not supported; updates overwrite previous values.
 *   **Automatic Secret Detection:** Implement scanning for potential secrets in configurations and suggest using the secret reference mechanism.
 *   **Secret Usage Tracking:** Add functionality to track which components are using which secrets for better management and security auditing.
+
+**Declarative management:** Secrets can be created, updated and deleted by a caller-defined `external_id` (`PUT /api/v1/secrets/by-external-id/{external_id}`); see [External IDs](ExternalIDs.md).

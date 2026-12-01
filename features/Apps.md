@@ -113,3 +113,5 @@ The Apps feature in Midsommar provides a way to create, configure, and manage AI
 * **App Marketplace:** A marketplace for discovering and sharing apps.
 * **Enhanced Analytics:** More detailed analytics on app usage and performance.
 * **App-Specific Tool Configurations:** Allow apps to have custom configurations for subscribed tools.
+
+**Declarative management:** Apps can be created, updated and deleted by a caller-defined `external_id` (`PUT /api/v1/apps/by-external-id/{external_id}`); see [External IDs](ExternalIDs.md).

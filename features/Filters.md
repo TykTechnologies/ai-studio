@@ -244,3 +244,5 @@ Implemented in `scripting/tool_filters.go`, called from `proxy/proxy.go`
 *   **Middleware Scripting:** The `scripting` package also contains `RunMiddleware`, suggesting scripts might also be usable for modifying requests/responses, not just filtering/blocking. This wasn't the focus but is related.
 
 This document outlines the Midsommar Filters functionality based on the analyzed code, detailing how custom scripts can be used to enforce policies on LLM requests.
+
+**Declarative management:** Filters and guardrails can be created, updated and deleted by a caller-defined `external_id` (`PUT /api/v1/filters/by-external-id/{external_id}`); see [External IDs](ExternalIDs.md).

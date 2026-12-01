@@ -455,3 +455,5 @@ func (ue *UserEntitlements) HasToolAccess(toolID uint) bool {
 - Self-service group management
 
 The User Management, Groups, and Role-Based Access Control system provides a solid foundation for secure, scalable access control within Midsommar. Its group-based approach simplifies administration while maintaining strong security boundaries between different user constituencies.
+
+**Declarative management:** Teams (groups) can be created, updated and deleted by a caller-defined `external_id` (`PUT /api/v1/groups/by-external-id/{external_id}`); see [External IDs](ExternalIDs.md).

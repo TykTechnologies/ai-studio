@@ -394,6 +394,7 @@ func (a *API) emitSecretChanged(c *gin.Context, topic, action string, id uint) {
 // @Param all query bool false "Return all records without pagination"
 // @Param search query string false "Case-insensitive substring match on name and description fields"
 // @Param sort query string false "Sort field, prefix with - for descending. One of: id, name (var_name), created_at, updated_at"
+// @Param external_id query string false "Only the object with this caller-defined external_id (declarative management)"
 // @Success 200 {object} SecretListResponse
 // @Failure 500 {object} ErrorResponse
 // @Failure 503 {object} ErrorResponse "When TYK_AI_SECRET_KEY is not set"

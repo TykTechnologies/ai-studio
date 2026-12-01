@@ -553,6 +553,7 @@ func (a *API) deleteLLM(c *gin.Context) {
 // @Produce json
 // @Param search query string false "Case-insensitive substring match on name and description fields"
 // @Param sort query string false "Sort field, prefix with - for descending. One of: id, name, created_at, updated_at, privacy_score, active, vendor"
+// @Param external_id query string false "Only the object with this caller-defined external_id (declarative management)"
 // @Success 200 {array} LLMResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /llms [get]

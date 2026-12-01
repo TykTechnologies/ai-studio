@@ -8,6 +8,10 @@
 
 An administrator can now offer several Bedrock models on one Bedrock LLM for the Anthropic endpoint (`/anthropic/{llmSlug}`) (TAS-35). Set **selectable models** on a Bedrock model provider, in the admin UI or as `selectable_models` in the API. Claude Code's `/model` picker lists each of them, and the model a user picks is the one Bedrock runs. Before, every request went to the default model whatever the user picked. A model that is not on the list is refused with 403, and every selectable model must be permitted by the LLM's allowed models. A request that names no model still goes to the default model, and an LLM without selectable models works as before. Edge gateways get the list with the LLM's configuration, so the picker works the same there. Set `ANTHROPIC_MODEL` and the `ANTHROPIC_DEFAULT_*_MODEL` variables in Claude Code to listed ids, because its built-in model names are refused on such an LLM. See [Anthropic Messages Endpoint](docs/site/docs/proxy.md#4-anthropic-messages-endpoint-anthropicllmslug).
 
+### Declarative management by external ID (Tyk Operator, Terraform, GitOps)
+
+LLMs, Apps, tools, datasources, model prices and Secrets, and on Enterprise also filters and guardrails, teams and the three catalogue types, can now be managed by a **caller-defined stable ID**, the `external_id` (TAS-49). A tool applies an object with `PUT /api/v1/{type}/by-external-id/{external_id}`: the first apply creates it (201), a changed body updates it (200), and an unchanged one writes nothing and emits no event or edge push (200). `GET` and `DELETE` by external ID, the `?external_id=` list filter, and `external_id` / `managed_by` on POST are there too, and relationships can be given by external ID (for example an App's `llm_external_ids`). Every reference is checked before anything is written. An existing object comes under management by setting its `external_id` once with PATCH. Every response now carries `external_id`, `managed_by` and `resource_version`. An apply never mints, rotates or activates an App's credential: activating it stays an administrator's approval step. See [Declarative Management](docs/site/docs/declarative-management.md).
+
 ## Fixes
 
 ### Networking
@@ -26,6 +30,9 @@ An administrator can now offer several Bedrock models on one Bedrock LLM for the
 - **Edges price 1 hour cache writes too** (TAS-47). The 1 hour cache write price reaches microgateways with the configuration, and an edge prices its own Anthropic and Bedrock traffic with it, as AI Studio does. The analytics pulse carries each request's 1 hour cache writes to AI Studio, so edge rows are reported, recalculated and counted toward budgets like the hub's own. `mgw pricing create` and `mgw pricing update` take `--cache-write-1h-price` (per million tokens), and `mgw pricing get` shows it. An edge on an older version ignores the price and bills 1 hour writes at the cache write price; an older AI Studio ignores the edge's 1 hour count.
 
 ## Upgrade notes
+
+### Schema
+- **Schema version 49 adds `external_id` and `managed_by`** (both default `''`) to the LLM, App, tool, datasource, filter, team, catalogue, model price and Secret tables, each with a partial unique index on `external_id`. The change is additive: older builds can still read the database (`MinReaderSchemaVersion` is unchanged), and existing objects have no `external_id` until a tool sets one.
 
 ### Network access
 - **Remove the 2.3.0 proxy workaround.** If you added your proxy's host to `LLM_UPSTREAM_ALLOWED_INTERNAL_HOSTS`, or set `LLM_UPSTREAM_BLOCK_INTERNAL=false`, to make 2.3.0 work behind an internal proxy, remove it on AI Studio and on every edge after upgrading: it is no longer needed. `LLM_UPSTREAM_BLOCK_INTERNAL=false` left in place keeps internal-address blocking off for every target. The proxy's host left in the allowlist no longer switches off the check of proxied targets, but still exempts that host itself.

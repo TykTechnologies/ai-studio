@@ -339,6 +339,7 @@ func (a *API) deleteModelPrice(c *gin.Context) {
 // @Produce json
 // @Param search query string false "Case-insensitive substring match on name and description fields"
 // @Param sort query string false "Sort field, prefix with - for descending. One of: id, name (model_name), vendor, created_at, updated_at"
+// @Param external_id query string false "Only the object with this caller-defined external_id (declarative management)"
 // @Success 200 {array} ModelPriceResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /model-prices [get]
