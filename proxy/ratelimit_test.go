@@ -249,7 +249,13 @@ func TestRateLimit_StorageErrorFollowsFailOpen(t *testing.T) {
 					continue
 				}
 				require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "%s: %s", path, body)
-				assert.Contains(t, string(body), "rate limiter storage unavailable", path)
+				if strings.HasPrefix(path, "/ai/") {
+					apiErr := decodeOAIError(t, body)
+					assert.Equal(t, "rate limiter storage unavailable", apiErr.Message)
+					assert.Equal(t, "api_error", apiErr.Type)
+				} else {
+					assert.JSONEq(t, ratelimit.StorageUnavailableBody, string(body))
+				}
 			}
 		})
 	}

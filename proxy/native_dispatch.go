@@ -20,7 +20,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/nativeapi"
-	"github.com/TykTechnologies/midsommar/v2/pkg/ratelimit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/switches"
@@ -279,12 +278,12 @@ func (p *Proxy) handleNative(w http.ResponseWriter, r *http.Request) {
 		if !c.checkBudget(w) {
 			return
 		}
-		var rl *ratelimit.Result
-		var status int
-		if w, rl, status = p.checkRateLimit(w, c.r, nr.llm, c.app); status != 0 {
+		rlw, rl, status := p.checkRateLimit(w, c.r, nr.llm, c.app)
+		if status != 0 {
 			c.status, c.respBody = status, []byte(http.StatusText(status)) // the log row's reason, as checkBudget's
 			return
 		}
+		w = rlw
 		defer rl.Release() // every exit from here gives the concurrent slots back
 	}
 	if c.op.Ledger == nativeapi.LedgerCreate && !c.checkInProgressCap(w) {

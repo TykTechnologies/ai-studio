@@ -75,9 +75,7 @@ func (p *Proxy) checkRateLimit(w http.ResponseWriter, r *http.Request, llm *mode
 		respondRateLimited(w, r, res)
 		return w, nil, http.StatusTooManyRequests
 	case ratelimit.StorageUnavailable:
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte(ratelimit.StorageUnavailableBody))
+		respondRateLimitStorageUnavailable(w, r)
 		return w, nil, http.StatusServiceUnavailable
 	}
 	if len(res.Headers) == 0 {
@@ -100,8 +98,21 @@ func respondRateLimited(w http.ResponseWriter, r *http.Request, res *ratelimit.R
 		respondWithError(w, http.StatusTooManyRequests, msg, nil, false)
 		return
 	}
-	slog.Error("api client error", "message", msg, "status", http.StatusTooManyRequests)
+	slog.Error("api client error", "message", "rate limit exceeded", "rule", res.RefusedBy.RuleName, "status", http.StatusTooManyRequests)
 	writeOAIError(w, http.StatusTooManyRequests, &APIError{Message: msg}) // rate_limit_error, rate_limit_exceeded
+}
+
+// respondRateLimitStorageUnavailable answers a request the limiter could not
+// check with fail_open off: 503 with the plugin's body to a direct caller, an
+// OpenAI envelope on the loopback hop, as respondRateLimited does.
+func respondRateLimitStorageUnavailable(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get(hdrInternalHop) == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(ratelimit.StorageUnavailableBody))
+		return
+	}
+	writeOAIError(w, http.StatusServiceUnavailable, &APIError{Message: "rate limiter storage unavailable"})
 }
 
 // rateLimitHeaderWriter sets the rate limit headers of an allowed request on
