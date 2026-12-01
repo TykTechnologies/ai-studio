@@ -100,6 +100,7 @@ An App linked to another Workspace's model provider, tool or data source uses it
 A few things to know:
 
 - **Secret references stay inside a Workspace.** A `$SECRET/NAME` reference must name a secret in the same Workspace as the object that uses it, and a secret's name is unique across all Workspaces. A referenced secret cannot be deleted, renamed or moved to another Workspace.
+- **A datasource's embedder stays in its Workspace or the Default.** `embedder_id` on a datasource create, update or apply must name an embedder in the datasource's Workspace or the Default workspace; another Workspace's embedder is a `422 invalid_workspace`. Moving a datasource whose embedder is in a third Workspace needs an `embedder_id` in the destination (or the Default) in the same request.
 - **Do not put secrets in file stores.** File store content is a shared building block: anyone who may read file stores in any Workspace can read every file.
 - **Tyk connections are global.** Someone who may run MCP server actions in one Workspace (register, push, link, discover) can use any Tyk Dashboard or Gateway connection. Restricting connections by Workspace is planned.
 - **Unique names are unique across Workspaces.** Where a name must be unique (secret names, agent slugs and the like), it is unique across all Workspaces. A create that takes such a name fails with a conflict, even when the other object is hidden from you, so the conflict can reveal a hidden object's name.

@@ -202,13 +202,12 @@ The admin UI shows objects with a `managed_by` as externally managed (below).
 
 ### Datasources
 
-<!-- p8a.8 (#1180): check against the merged code before closing p8a.16. -->
-
 - The body is the POST create input. Name, descriptions, icon, URL, privacy score, tags, the vector store connection (`db_conn_string`, `db_source_type`, `db_conn_api_key`, `db_name`), the embedder, `active`, `namespace`, the tracing cap and `allow_internal_host` are applied as a full replace; an omitted connection clears the stored one.
 - Tags are matched by name, and order doesn't matter.
 - The embedder can be named by `embedder_id` or by the `embed_*` fields; either way it is compared by its connection (vendor, endpoint, key, model). An unknown `embedder_id` is a 422 before anything is written.
+- With Workspaces (Enterprise), `embedder_id` must name an embedder in the datasource's own Workspace or in the Default workspace. An embedder owned by another Workspace is a `422 invalid_workspace`, on PUT as on POST and PATCH. A PATCH that moves the datasource to another Workspace without naming an `embedder_id` gets the same 422 when its stored embedder belongs to a Workspace other than the destination or the Default; name an embedder in the destination (or the Default) to move it.
 - Credentials are compared without being echoed, so re-applying the same connection string or key is a no-op. A redacted placeholder (including a redacted password inside `db_conn_string`) is a 400.
-- The datasource's owner (`user_id`) is set to the caller on create and never changed by an apply.
+- The datasource's owner (`user_id`) is taken from the body on create, as on POST, and never changed by a later apply.
 - Files, ingestion and embedding state aren't managed by an apply. A no-op apply resolves or creates no embedder, writes nothing and starts no ingestion or embedding job.
 
 ### Filters and guardrails (Enterprise)
