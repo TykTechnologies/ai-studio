@@ -16,7 +16,9 @@ type failSoftMeter struct {
 }
 
 // instrumentOrNoop returns inst, or fallback (a no-op instrument) with a
-// warning when creating inst failed.
+// warning when creating inst failed. Any error counts, including the SDK's
+// name-validation error, which comes with a working instrument: that
+// instrument is dropped too.
 func instrumentOrNoop[T any](name string, inst T, err error, fallback T) T {
 	if err == nil {
 		return inst
