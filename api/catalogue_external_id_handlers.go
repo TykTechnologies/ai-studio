@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -88,14 +89,16 @@ func updateCatalogueCoreFor[T any](a *API, c *gin.Context, resource string, kind
 }
 
 // writeCatalogueError answers a failed catalogue write: the external_id
-// errors as the framework maps them, anything else a 500 as before.
+// errors as the framework maps them, anything else a 500 whose detail
+// (it may carry database text) is logged, not sent.
 func writeCatalogueError(a *API, c *gin.Context, kind services.ExternalKind, ref models.ExternalRef, err error) {
 	if errors.Is(err, models.ErrExternalIDImmutable) || errors.Is(err, models.ErrInvalidExternalID) ||
 		ref.ExternalID != "" && models.IsUniqueViolation(err) {
 		a.writeExternalIDError(c, kind, ref.ExternalID, err)
 		return
 	}
-	simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+	logger.Errorf("%s write: %v", kind, err)
+	simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request could not be completed")
 }
 
 // errCatalogueResponseWritten: a catalogue core refused and answered.
