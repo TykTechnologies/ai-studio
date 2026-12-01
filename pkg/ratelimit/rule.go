@@ -6,9 +6,11 @@
 package ratelimit
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -143,12 +145,18 @@ func (r Rule) Validate() error {
 }
 
 // ValidateRules validates each rule of an LLM's rule set, naming the rule
-// that fails.
+// that fails. Two rules of one set may not share a counter group: Evaluate
+// would count a request twice on the shared counter.
 func ValidateRules(rules []Rule) error {
+	groups := make(map[string]bool, len(rules))
 	for i, r := range rules {
 		if err := r.Validate(); err != nil {
 			return fmt.Errorf("rule %d (%q): %w", i+1, r.Name, err)
 		}
+		if groups[r.CounterGroup] {
+			return fmt.Errorf("rule %d (%q): counter group %q is used by another rule of this LLM", i+1, r.Name, r.CounterGroup)
+		}
+		groups[r.CounterGroup] = true
 	}
 	return nil
 }
@@ -184,6 +192,9 @@ func (q Request) dimension(dim string) (string, bool) {
 		if q.APIKeyID != "" {
 			return q.APIKeyID, true
 		}
+		// The limiter runs after authentication, so this is a credential
+		// the gateway accepted: one counter per valid key, never one per
+		// string an unauthenticated caller makes up.
 		if q.Authorization != "" {
 			h := sha256.Sum256([]byte(q.Authorization))
 			return hex.EncodeToString(h[:]), true
@@ -252,9 +263,12 @@ type selected struct {
 // enabled, covering the requested model, matching, and with every dimension
 // present.
 func selectRules(rules []Rule, q Request) []selected {
-	sorted := make([]Rule, len(rules))
-	copy(sorted, rules)
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Position < sorted[j].Position })
+	byPosition := func(a, b Rule) int { return cmp.Compare(a.Position, b.Position) }
+	sorted := rules
+	if !slices.IsSortedFunc(rules, byPosition) { // rule sets usually arrive in order
+		sorted = slices.Clone(rules)
+		slices.SortStableFunc(sorted, byPosition)
+	}
 
 	var out []selected
 	for _, r := range sorted {

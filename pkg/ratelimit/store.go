@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"sync"
 	"time"
 )
@@ -121,9 +122,7 @@ func (s *MemoryStore) lock(keys ...string) (func(), error) {
 			idx = append(idx, i)
 		}
 	}
-	if len(idx) == 2 && idx[0] > idx[1] {
-		idx[0], idx[1] = idx[1], idx[0]
-	}
+	slices.Sort(idx)
 	for _, i := range idx {
 		s.shards[i].mu.Lock()
 	}

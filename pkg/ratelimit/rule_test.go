@@ -134,7 +134,11 @@ func TestSelectRules(t *testing.T) {
 		{Name: "missing-dim", Enabled: true, Position: 1, Dimensions: []string{DimUserID}},
 		{Name: "b", Enabled: true, Position: 2, Models: []string{"model-a"}, Match: map[string]string{DimAppID: "1"}},
 	}
+	before := rules[0].Name
 	got := selectRules(rules, Request{AppID: 1, Model: "model-a"})
+	if rules[0].Name != before {
+		t.Error("selectRules reordered the caller's rules")
+	}
 	var names []string
 	for _, s := range got {
 		names = append(names, s.rule.Name)
@@ -191,6 +195,12 @@ func TestValidateRulesNamesTheRule(t *testing.T) {
 	err := ValidateRules([]Rule{validRule(), bad})
 	if err == nil || err.Error() != `rule 2 ("second"): limit value must be > 0` {
 		t.Errorf("error = %v", err)
+	}
+	other := validRule()
+	other.Name = "copy"
+	err = ValidateRules([]Rule{validRule(), other})
+	if err == nil || err.Error() != `rule 2 ("copy"): counter group "g1" is used by another rule of this LLM` {
+		t.Errorf("shared counter group: error = %v", err)
 	}
 	if err := ValidateRules(nil); err != nil {
 		t.Errorf("an empty rule set is valid: %v", err)
