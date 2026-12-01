@@ -90,7 +90,7 @@ func createPreAuthHook(serviceContainer *services.ServiceContainer, pluginManage
 			requestID = reqID.(string)
 		}
 		if requestID == "" {
-			log.Error().Msg("Request ID not found in context - RequestIDMiddleware not configured")
+			log.Error().Ctx(r.Context()).Msg("Request ID not found in context - RequestIDMiddleware not configured")
 			respondWithError(w, http.StatusInternalServerError, "Internal server error", nil)
 			return true
 		}
@@ -124,7 +124,7 @@ func createPreAuthHook(serviceContainer *services.ServiceContainer, pluginManage
 
 		bodyBytes, err := readBodyWithoutConsuming(r)
 		if pluginlimits.IsRequestTooLarge(err) {
-			log.Warn().Err(err).Str("llm_slug", llmSlug).Msg("Request body over the plugin limit; refusing it before the pre-auth plugins")
+			log.Warn().Ctx(r.Context()).Err(err).Str("llm_slug", llmSlug).Msg("Request body over the plugin limit; refusing it before the pre-auth plugins")
 			respondPluginChainError(w, err)
 			return true
 		}
@@ -142,7 +142,7 @@ func createPreAuthHook(serviceContainer *services.ServiceContainer, pluginManage
 		// Execute pre-auth plugin chain
 		result, err := pluginManager.ExecutePluginChain(llmID, "pre_auth", pluginReq, pluginCtx)
 		if err != nil {
-			log.Error().Err(err).Msg("Pre-auth plugin chain failed")
+			log.Error().Ctx(r.Context()).Err(err).Msg("Pre-auth plugin chain failed")
 			respondPluginChainError(w, err)
 			return true
 		}
@@ -281,7 +281,7 @@ func (a *pluginAuthenticator) authenticate(r *http.Request, target proxy.AuthTar
 	for _, lp := range loaded {
 		resp, err := a.plugins.CallAuth(lp, authReq, pluginCtx)
 		if err != nil {
-			log.Warn().Err(err).Uint("plugin_id", lp.ID).Str("plugin_name", lp.Name).Msg("Auth plugin failed; trying the next")
+			log.Warn().Ctx(r.Context()).Err(err).Uint("plugin_id", lp.ID).Str("plugin_name", lp.Name).Msg("Auth plugin failed; trying the next")
 			if pluginlimits.IsRequestTooLarge(err) && tooLarge == nil {
 				tooLarge = err
 			}
@@ -300,7 +300,7 @@ func (a *pluginAuthenticator) authenticate(r *http.Request, target proxy.AuthTar
 		// app 1 when it did not, letting any plugin bug act as that app.
 		appID, err := strconv.ParseUint(resp.AppID, 10, 32)
 		if err != nil || appID == 0 {
-			log.Warn().Uint("plugin_id", lp.ID).Str("plugin_name", lp.Name).Str("app_id", resp.AppID).
+			log.Warn().Ctx(r.Context()).Uint("plugin_id", lp.ID).Str("plugin_name", lp.Name).Str("app_id", resp.AppID).
 				Msg("Auth plugin authenticated a request without a valid app id; treating it as a rejection")
 			reason = "auth plugin " + lp.Name + " named no valid app"
 			continue
@@ -383,7 +383,7 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 		}
 		if requestID == "" {
 			// CRITICAL: Request ID middleware didn't run
-			log.Error().Msg("Request ID not found in context - requestIDMiddleware not configured")
+			log.Error().Ctx(r.Context()).Msg("Request ID not found in context - requestIDMiddleware not configured")
 			respondWithError(w, http.StatusInternalServerError, "Internal server error", nil)
 			return true
 		}
@@ -417,7 +417,7 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 
 		bodyBytes, err := readBodyWithoutConsuming(r)
 		if pluginlimits.IsRequestTooLarge(err) {
-			log.Warn().Err(err).Str("llm_slug", llmSlug).Msg("Request body over the plugin limit; refusing it before the post-auth plugins")
+			log.Warn().Ctx(r.Context()).Err(err).Str("llm_slug", llmSlug).Msg("Request body over the plugin limit; refusing it before the post-auth plugins")
 			respondPluginChainError(w, err)
 			return true
 		}
@@ -466,7 +466,7 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 		// Execute post-auth plugin chain
 		result, err := pluginManager.ExecutePluginChain(llmID, "post_auth", enrichedReq, pluginCtx)
 		if err != nil {
-			log.Error().Err(err).Msg("Post-auth plugin chain failed")
+			log.Error().Ctx(r.Context()).Err(err).Msg("Post-auth plugin chain failed")
 			respondPluginChainError(w, err)
 			return true
 		}
@@ -494,7 +494,7 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 				ctx := r.Context()
 				for key, value := range pluginResp.ContextUpdates {
 					ctx = context.WithValue(ctx, key, value)
-					log.Debug().
+					log.Debug().Ctx(r.Context()).
 						Str("key", key).
 						Str("value", value).
 						Msg("Applied plugin context update to request")
@@ -513,7 +513,7 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 					r.Body = io.NopCloser(bytes.NewReader(modifiedEnrichedReq.PluginRequest.Body))
 					r.ContentLength = int64(len(modifiedEnrichedReq.PluginRequest.Body))
 
-					log.Debug().
+					log.Debug().Ctx(r.Context()).
 						Int("modified_body_len", len(modifiedEnrichedReq.PluginRequest.Body)).
 						Msg("✅ Applied post-auth plugin chain modifications to request")
 				}
@@ -526,7 +526,7 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 			for key, value := range pluginCtx.Metadata {
 				if strVal, ok := value.(string); ok {
 					ctx = context.WithValue(ctx, key, strVal)
-					log.Debug().
+					log.Debug().Ctx(r.Context()).
 						Str("key", key).
 						Str("value", strVal).
 						Msg("Applied plugin metadata to request context")
@@ -694,10 +694,10 @@ const PluginLoadFailedCode = "plugin_load_failed"
 func respondPluginsUnavailable(w http.ResponseWriter, r *http.Request, llmSlug, vendor, phase string, err error) {
 	var loadErr *plugins.PluginLoadError
 	if errors.As(err, &loadErr) {
-		log.Debug().Err(err).Str("llm_slug", llmSlug).Str("phase", phase).
+		log.Debug().Ctx(r.Context()).Err(err).Str("llm_slug", llmSlug).Str("phase", phase).
 			Msg("Request refused: a plugin of its LLM is not loaded")
 	} else {
-		log.Warn().Err(err).Str("llm_slug", llmSlug).Str("phase", phase).
+		log.Warn().Ctx(r.Context()).Err(err).Str("llm_slug", llmSlug).Str("phase", phase).
 			Msg("Request refused: the plugins of its LLM could not be looked up")
 	}
 

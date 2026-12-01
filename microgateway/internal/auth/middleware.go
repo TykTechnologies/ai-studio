@@ -43,9 +43,9 @@ func RequireAuth(provider AuthProvider) gin.HandlerFunc {
 				if pluginProvider, ok := provider.(PluginAwareAuthProvider); ok {
 					hasAuthPlugins, err := pluginProvider.HasAuthPluginsForLLM(llmSlug)
 					if err != nil {
-						log.Debug().Err(err).Str("llm_slug", llmSlug).Msg("Failed to check for auth plugins")
+						log.Debug().Ctx(c.Request.Context()).Err(err).Str("llm_slug", llmSlug).Msg("Failed to check for auth plugins")
 					} else if hasAuthPlugins {
-						log.Debug().Str("llm_slug", llmSlug).Msg("Auth plugins detected for LLM, skipping regular auth")
+						log.Debug().Ctx(c.Request.Context()).Str("llm_slug", llmSlug).Msg("Auth plugins detected for LLM, skipping regular auth")
 						c.Next()
 						return
 					}

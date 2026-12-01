@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"mime"
 	"net/http"
@@ -25,6 +24,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/nativeapi"
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/rs/zerolog/log"
 )
 
 // Native creates: an operation with an Admit step (an Anthropic batch
@@ -155,7 +155,9 @@ func (c *nativeCall) storeHealthy(w http.ResponseWriter) bool {
 	if _, err := c.store.List(c.r.Context(), services.NativeResourceListQuery{
 		LLMID: c.nr.llm.ID, AppID: c.app.ID, ResourceType: rt.Name, Limit: 1,
 	}); err != nil {
-		slog.Error("native resource ledger unavailable", "llm", c.nr.llm.Name, "error", err)
+		log.Error().Ctx(reqLogCtx(c.r)).
+			Fields([]any{"llm", c.nr.llm.Name, "error", err}).
+			Msg("native resource ledger unavailable")
 		c.fail(w, http.StatusServiceUnavailable, nativeErrAPI, "resource ledger unavailable, retry shortly")
 		return false
 	}
@@ -440,7 +442,9 @@ func (c *nativeCall) checkScreened(rt nativeapi.ResourceType, vendorID string) e
 	case errors.Is(err, services.ErrNativeResourceNotFound):
 		return errNativeScreenedElsewhere
 	case err != nil:
-		slog.Error("native resource screening check failed", "llm_id", c.nr.llm.ID, "app_id", c.app.ID, "type", rt.Name, "error", err)
+		log.Error().Ctx(reqLogCtx(c.r)).
+			Fields([]any{"llm_id", c.nr.llm.ID, "app_id", c.app.ID, "type", rt.Name, "error", err}).
+			Msg("native resource screening check failed")
 		return errNativeScreeningUnchecked
 	case row.ScreeningDigest != current:
 		return errNativeScreenedElsewhere
@@ -529,8 +533,9 @@ func (c *nativeCall) ledgerCreated(rt nativeapi.ResourceType, raw, wrapped []byt
 			return nil
 		}
 	}
-	slog.Error("native resource not recorded; cancelling it upstream",
-		"llm", c.nr.llm.Name, "app_id", c.app.ID, "type", rt.Name, "vendor_id", vendorID, "error", err)
+	log.Error().Ctx(reqLogCtx(c.r)).
+		Fields([]any{"llm", c.nr.llm.Name, "app_id", c.app.ID, "type", rt.Name, "vendor_id", vendorID, "error", err}).
+		Msg("native resource not recorded; cancelling it upstream")
 	c.cancelUpstream(ctx, rt, vendorID)
 	return err
 }
@@ -538,7 +543,9 @@ func (c *nativeCall) ledgerCreated(rt nativeapi.ResourceType, raw, wrapped []byt
 // cancelUpstream cancels a resource the gateway could not record.
 func (c *nativeCall) cancelUpstream(ctx context.Context, rt nativeapi.ResourceType, vendorID string) {
 	if rt.Async == nil || rt.Async.Cancel == nil {
-		slog.Error("native resource cannot be cancelled upstream; it will not be accounted", "type", rt.Name, "vendor_id", vendorID)
+		log.Error().Ctx(ctx).
+			Fields([]any{"type", rt.Name, "vendor_id", vendorID}).
+			Msg("native resource cannot be cancelled upstream; it will not be accounted")
 		return
 	}
 	creq := rt.Async.Cancel(vendorID)
@@ -555,7 +562,9 @@ func (c *nativeCall) cancelUpstream(ctx context.Context, rt nativeapi.ResourceTy
 		}
 	}
 	if err != nil {
-		slog.Error("native resource cancel failed; it will not be accounted", "type", rt.Name, "vendor_id", vendorID, "error", err)
+		log.Error().Ctx(ctx).
+			Fields([]any{"type", rt.Name, "vendor_id", vendorID, "error", err}).
+			Msg("native resource cancel failed; it will not be accounted")
 	}
 }
 

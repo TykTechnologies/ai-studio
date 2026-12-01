@@ -2,7 +2,8 @@ package proxy
 
 import (
 	"context"
-	"log"
+
+	"github.com/rs/zerolog/log"
 )
 
 // ResponseHookManager defines the interface for managing response hooks
@@ -135,7 +136,7 @@ func (m *DefaultResponseHookManager) ExecuteOnBeforeWriteHeaders(ctx context.Con
 		hookResp, err := hook.OnBeforeWriteHeaders(ctx, hookReq)
 		if err != nil {
 			// Log error but continue with other hooks
-			log.Printf("Response header hook %s failed: %v", hook.GetName(), err)
+			log.Log().Ctx(ctx).Msgf("Response header hook %s failed: %v", hook.GetName(), err)
 			continue
 		}
 		
@@ -174,7 +175,7 @@ func (m *DefaultResponseHookManager) ExecuteOnBeforeWrite(ctx context.Context, r
 		hookResp, err := hook.OnBeforeWrite(ctx, hookReq)
 		if err != nil {
 			// Log error but continue with other hooks
-			log.Printf("Response body hook %s failed: %v", hook.GetName(), err)
+			log.Log().Ctx(ctx).Msgf("Response body hook %s failed: %v", hook.GetName(), err)
 			continue
 		}
 		
@@ -199,7 +200,7 @@ func (m *DefaultResponseHookManager) ExecuteOnStreamComplete(ctx context.Context
 		hookResp, err := hook.OnStreamComplete(ctx, req)
 		if err != nil {
 			// Log error but continue with other hooks
-			log.Printf("Stream complete hook %s failed: %v", hook.GetName(), err)
+			log.Log().Ctx(ctx).Msgf("Stream complete hook %s failed: %v", hook.GetName(), err)
 			continue
 		}
 

@@ -351,7 +351,7 @@ func (p *Proxy) bedrockPumpStream(
 		// The stream broke: end it with an OpenAI error object and [DONE],
 		// which SDKs raise, rather than a bare [DONE] that reads as a
 		// complete answer.
-		log.Error().Err(streamErr).Msg("Bedrock ConverseStream error")
+		log.Error().Ctx(reqLogCtx(r)).Err(streamErr).Msg("Bedrock ConverseStream error")
 		b, _ := json.Marshal(ChatCompletionStreamError{Error: ChatCompletionErrorDetail{
 			Message: "the Bedrock stream failed before it completed", Type: "upstream_error"}})
 		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", b)

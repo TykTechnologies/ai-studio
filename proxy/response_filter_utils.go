@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"fmt"
-	"log/slog"
 	"net/http"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
@@ -12,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/switches"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
+	"github.com/rs/zerolog/log"
 )
 
 // ExecuteResponseFilters executes response-side filters on LLM responses
@@ -41,7 +41,9 @@ func ExecuteResponseFilters(
 		// For full responses, extract complete text
 		responseText, err = switches.ExtractResponseText(llm.Vendor, responseBody)
 		if err != nil {
-			slog.Warn("failed to extract response text for filtering, allowing response", "error", err)
+			log.Warn().Ctx(reqLogCtx(r)).
+				Fields([]any{"error", err}).
+				Msg("failed to extract response text for filtering, allowing response")
 			return false, "", nil
 		}
 	}
@@ -85,10 +87,14 @@ func ExecuteBufferedResponseFilters(
 	responseText, err := switches.ExtractResponseText(llm.Vendor, resp.Body)
 	if err != nil {
 		if !responseFiltersScanToolCalls(llm) {
-			slog.Warn("failed to extract response text for filtering, allowing response", "error", err)
+			log.Warn().Ctx(reqLogCtx(r)).
+				Fields([]any{"error", err}).
+				Msg("failed to extract response text for filtering, allowing response")
 			return false, "", nil
 		}
-		slog.Warn("failed to extract response text for filtering; screening its tool calls only", "error", err)
+		log.Warn().Ctx(reqLogCtx(r)).
+			Fields([]any{"error", err}).
+			Msg("failed to extract response text for filtering; screening its tool calls only")
 		responseText = ""
 	}
 	return runResponseFilters(llm, service, responseText, statusCode, false, false, 0, "", r, &resp)
@@ -227,12 +233,16 @@ func runResponseFilters(
 		if buffered != nil && buffered.ToolCallsOnly && !(filter.IsGuardrail() && guardrails.ConfigScansToolCalls(filter.Config)) {
 			continue
 		}
-		slog.Debug("executing response filter", "filter_name", filter.Name, "is_chunk", isChunk, "is_final", isFinal, "chunk_index", chunkIndex)
+		log.Debug().Ctx(reqLogCtx(r)).
+			Fields([]any{"filter_name", filter.Name, "is_chunk", isChunk, "is_final", isFinal, "chunk_index", chunkIndex}).
+			Msg("executing response filter")
 
 		runner := scripting.NewFilterRunner(filter)
 		output, err := runner.RunScript(scriptInput, service)
 		if err != nil {
-			slog.Error("response filter execution error", "filter_name", filter.Name, "error", err)
+			log.Error().Ctx(reqLogCtx(r)).
+				Fields([]any{"filter_name", filter.Name, "error", err}).
+				Msg("response filter execution error")
 			// On error, allow response through (fail open for safety)
 			return false, "", fmt.Errorf("filter '%s' error: %w", filter.Name, err)
 		}
@@ -248,13 +258,17 @@ func runResponseFilters(
 				msg = fmt.Sprintf("Response blocked by filter: %s", filter.Name)
 			}
 			msg = responseBlockMessage(r, msg, output)
-			slog.Info("response blocked by filter", "filter_name", filter.Name, "message", msg, "is_chunk", isChunk, "is_final", isFinal)
+			log.Info().Ctx(reqLogCtx(r)).
+				Fields([]any{"filter_name", filter.Name, "block_message", msg, "is_chunk", isChunk, "is_final", isFinal}).
+				Msg("response blocked by filter")
 			return true, msg, nil
 		}
 
 		// Note: Response filters are block-only, payload modifications are ignored
 		if output.Payload != "" && output.Payload != scriptInput.RawInput {
-			slog.Warn("response filter attempted to modify payload (not supported)", "filter_name", filter.Name)
+			log.Warn().Ctx(reqLogCtx(r)).
+				Fields([]any{"filter_name", filter.Name}).
+				Msg("response filter attempted to modify payload (not supported)")
 		}
 	}
 

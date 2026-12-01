@@ -41,7 +41,7 @@ func Init(level string) {
 		NoColor:    false,
 	}
 
-	Log = zerolog.New(output).With().Timestamp().Logger()
+	Log = zerolog.New(output).With().Timestamp().Logger().Hook(TraceHook)
 
 	// Set the global zerolog logger so all uses of "github.com/rs/zerolog/log" also use our config
 	log.Logger = Log

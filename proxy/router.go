@@ -209,7 +209,7 @@ func (p *Proxy) resolveRoute(r *http.Request, ref RouterRef, model string, body 
 		// from its own LLMs only; the marker the loopback carries grants it
 		// nothing, because it does not hold the router.
 		if _, seen := legacyRouterWarned.LoadOrStore(fmt.Sprintf("%d:%d", app.ID, ref.ID), true); !seen {
-			log.Warn().Uint("app_id", app.ID).Str("router", ref.Slug).
+			log.Warn().Ctx(r.Context()).Uint("app_id", app.ID).Str("router", ref.Slug).
 				Msg("App called a Model Router it has not been granted; routing to its own LLMs only (deprecated; grant the router to the app)")
 		}
 		req.Allow = func(llmID uint) bool { return appHoldsLLM(app, llmID) }
@@ -243,7 +243,7 @@ func (p *Proxy) routeBridgeRequest(w http.ResponseWriter, r *http.Request, ref R
 			fmt.Sprintf("router '%s' chose an LLM that is not loaded on this gateway", ref.Slug), nil, false)
 		return nil, r, body, false
 	}
-	log.Debug().
+	log.Debug().Ctx(r.Context()).
 		Str("router", ref.Slug).
 		Str("kind", string(ref.Kind)).
 		Str("requested_model", *model).

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/nativeapi"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/rs/zerolog/log"
 )
 
 // Listings and deletes of native resources.
@@ -110,7 +110,9 @@ func (c *nativeCall) serveList(w http.ResponseWriter) {
 		return
 	}
 	if err != nil {
-		slog.Error("native list", "llm", c.nr.llm.Name, "op", c.op.Name, "error", err)
+		log.Error().Ctx(reqLogCtx(c.r)).
+			Fields([]any{"llm", c.nr.llm.Name, "op", c.op.Name, "error", err}).
+			Msg("native list")
 		c.fail(w, http.StatusServiceUnavailable, nativeErrAPI, "the gateway could not read its resource ledger")
 		return
 	}
@@ -120,7 +122,9 @@ func (c *nativeCall) serveList(w http.ResponseWriter) {
 	for i := range rows {
 		item, id, err := c.listItem(rt, &rows[i])
 		if err != nil {
-			slog.Error("native list item", "row", rows[i].ID, "error", err)
+			log.Error().Ctx(reqLogCtx(c.r)).
+				Fields([]any{"row", rows[i].ID, "error", err}).
+				Msg("native list item")
 			c.fail(w, http.StatusInternalServerError, nativeErrAPI, "failed to render the listing")
 			return
 		}
@@ -140,7 +144,9 @@ func (c *nativeCall) serveList(w http.ResponseWriter) {
 		}
 		more, err := c.store.List(ctx, next)
 		if err != nil && !errors.Is(err, services.ErrNativeResourceNotFound) {
-			slog.Error("native list", "llm", c.nr.llm.Name, "op", c.op.Name, "error", err)
+			log.Error().Ctx(reqLogCtx(c.r)).
+				Fields([]any{"llm", c.nr.llm.Name, "op", c.op.Name, "error", err}).
+				Msg("native list")
 			c.fail(w, http.StatusServiceUnavailable, nativeErrAPI, "the gateway could not read its resource ledger")
 			return
 		}
@@ -186,7 +192,9 @@ func (c *nativeCall) listItem(rt nativeapi.ResourceType, row *models.NativeResou
 		if o, err := decodeNativeObject([]byte(row.Snapshot)); err == nil {
 			obj = o
 		} else {
-			slog.Warn("native ledger snapshot unreadable; listing the ID only", "row", row.ID, "error", err)
+			log.Warn().Ctx(reqLogCtx(c.r)).
+				Fields([]any{"row", row.ID, "error", err}).
+				Msg("native ledger snapshot unreadable; listing the ID only")
 		}
 	}
 	obj["id"] = id
@@ -212,7 +220,9 @@ func (c *nativeCall) serveDelete(w http.ResponseWriter, path string, body []byte
 		return
 	}
 	if err != nil {
-		slog.Error("native delete: ledger read", "llm", c.nr.llm.Name, "error", err)
+		log.Error().Ctx(reqLogCtx(c.r)).
+			Fields([]any{"llm", c.nr.llm.Name, "error", err}).
+			Msg("native delete: ledger read")
 		c.fail(w, http.StatusServiceUnavailable, nativeErrAPI, "the gateway could not read its resource ledger")
 		return
 	}
@@ -257,7 +267,9 @@ func (c *nativeCall) serveDelete(w http.ResponseWriter, path string, body []byte
 			return
 		}
 	}
-	slog.Warn("native delete: ledger row not removed", "row", row.ID, "error", err)
+	log.Warn().Ctx(reqLogCtx(c.r)).
+		Fields([]any{"row", row.ID, "error", err}).
+		Msg("native delete: ledger row not removed")
 }
 
 // parentSettled reports whether the parent of a child resource (the batch
@@ -321,6 +333,8 @@ func (c *nativeCall) untrackedAtVendor(w http.ResponseWriter, ctx context.Contex
 func (c *nativeCall) accountBeforeDelete(ctx context.Context, row *models.NativeResource) {
 	outcome, err := c.p.accountNativeRow(ctx, row)
 	if err != nil {
-		slog.Warn("native delete: accounting before the delete failed", "row", row.ID, "outcome", outcome, "error", err)
+		log.Warn().Ctx(ctx).
+			Fields([]any{"row", row.ID, "outcome", outcome, "error", err}).
+			Msg("native delete: accounting before the delete failed")
 	}
 }

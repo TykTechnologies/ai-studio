@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/rs/zerolog"
+	zlog "github.com/rs/zerolog/log"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -48,10 +50,17 @@ func TestAnalyzeResponse_AnthropicAccountsEveryContentBlockType(t *testing.T) {
 			analytics.SetHandler(h)
 			defer analytics.ResetHandler()
 
-			// Capture both loggers at their most verbose level.
+			// Capture every logger at its most verbose level.
 			var logged bytes.Buffer
 			log.SetOutput(&logged)
 			defer log.SetOutput(io.Discard)
+			prevZlog, prevZlevel := zlog.Logger, zerolog.GlobalLevel()
+			zlog.Logger = zerolog.New(&logged)
+			zerolog.SetGlobalLevel(zerolog.TraceLevel)
+			defer func() {
+				zlog.Logger = prevZlog
+				zerolog.SetGlobalLevel(prevZlevel)
+			}()
 			prevOut, prevLevel := logrus.StandardLogger().Out, logrus.GetLevel()
 			logrus.SetOutput(&logged)
 			logrus.SetLevel(logrus.DebugLevel)

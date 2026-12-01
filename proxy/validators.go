@@ -3,21 +3,26 @@ package proxy
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
+
+	"github.com/rs/zerolog/log"
 )
 
 func OpenAIValidator(r *http.Request) (string, error) {
 	h := r.Header.Get("Authorization")
 	if h == "" {
-		slog.Error("missing authorization header", "package", "proxy", "function", "OpenAIValidator")
+		log.Error().Ctx(r.Context()).
+			Fields([]any{"package", "proxy", "function", "OpenAIValidator"}).
+			Msg("missing authorization header")
 		return "", fmt.Errorf("missing authorization header")
 	}
 
 	split := strings.Split(h, "Bearer ")
 	if len(split) != 2 {
-		slog.Error("missing Bearer part", "package", "proxy", "function", "OpenAIValidator")
+		log.Error().Ctx(r.Context()).
+			Fields([]any{"package", "proxy", "function", "OpenAIValidator"}).
+			Msg("missing Bearer part")
 		return "", fmt.Errorf("invalid authorization header")
 	}
 

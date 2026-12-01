@@ -23,6 +23,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/switches"
+	"github.com/rs/zerolog/log"
 )
 
 // Native API extensions (pkg/nativeapi) on the native /llm routes.
@@ -433,8 +434,9 @@ func (c *nativeCall) unwrapID(rt nativeapi.ResourceType, wrapped string) (string
 		return "", false
 	}
 	if _, gerr := c.store.GetByOwner(c.r.Context(), c.nr.llm.ID, c.app.ID, rt.Name, parsed.VendorID); gerr == nil {
-		slog.Info("native resource id accepted by the ledger after a signature mismatch (rotated signing key?)",
-			"llm_id", c.nr.llm.ID, "app_id", c.app.ID, "type", rt.Name, "kid", parsed.KID, "error", err)
+		log.Info().Ctx(reqLogCtx(c.r)).
+			Fields([]any{"llm_id", c.nr.llm.ID, "app_id", c.app.ID, "type", rt.Name, "kid", parsed.KID, "error", err}).
+			Msg("native resource id accepted by the ledger after a signature mismatch (rotated signing key?)")
 		return parsed.VendorID, true
 	}
 	return "", false
@@ -643,7 +645,9 @@ func (c *nativeCall) forward(w http.ResponseWriter, path string, body []byte) {
 	defer cancel()
 	req, err := c.upstreamRequest(ctx, c.r.Method, path, c.r.URL.Query(), body)
 	if err != nil {
-		slog.Error("native upstream request", "llm", c.nr.llm.Name, "op", c.op.Name, "error", err)
+		log.Error().Ctx(reqLogCtx(c.r)).
+			Fields([]any{"llm", c.nr.llm.Name, "op", c.op.Name, "error", err}).
+			Msg("native upstream request")
 		c.fail(w, http.StatusBadGateway, nativeErrAPI, upstreamErrorMessage("upstream endpoint not permitted", err))
 		return
 	}
@@ -717,7 +721,9 @@ func (c *nativeCall) wrapResponse(obj map[string]any) bool {
 	}
 	for _, ref := range c.op.ResponseIDs {
 		if err := rewriteRef(obj, ref, func(id string) (string, error) { return wrap(ref.Resource, id) }); err != nil {
-			slog.Error("native response id not wrapped", "op", c.op.Name, "path", ref.Path, "error", err)
+			log.Error().Ctx(reqLogCtx(c.r)).
+				Fields([]any{"op", c.op.Name, "path", ref.Path, "error", err}).
+				Msg("native response id not wrapped")
 			return false
 		}
 	}
@@ -759,7 +765,9 @@ func (c *nativeCall) updateLedger(raw, wrapped []byte) {
 		snap.State, snap.EndedAt, snap.ResultsExpireAt = string(info.State), info.EndedAt, info.ResultsExpireAt
 	}
 	if err := c.store.UpdateSnapshot(ctx, row.ID, snap); err != nil {
-		slog.Warn("native ledger snapshot not updated", "id", row.ID, "error", err)
+		log.Warn().Ctx(reqLogCtx(c.r)).
+			Fields([]any{"id", row.ID, "error", err}).
+			Msg("native ledger snapshot not updated")
 	}
 	c.p.recordNativeChildren(ctx, c.store, row, c.nr.llm, c.nr.vendor, c.codec, c.op.ResponseIDs, raw)
 }

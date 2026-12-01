@@ -119,7 +119,7 @@ func (p *Proxy) planFailover(primary *models.LLM, requestedModel string, r *http
 
 	app, _ := r.Context().Value("app").(*models.App)
 	skip := func(i int, t models.LLMFailoverTarget, reason string) {
-		log.Warn().
+		log.Warn().Ctx(r.Context()).
 			Uint("primary_llm_id", primary.ID).
 			Str("primary_slug", plan.attempts[0].slug).
 			Uint("target_llm_id", t.LLMID).

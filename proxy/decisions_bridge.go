@@ -303,7 +303,8 @@ func (p *Proxy) decisionAttempt(ctx context.Context, r *http.Request, a llmAttem
 	if err != nil {
 		return nil, attemptFailure{err: err, status: http.StatusInternalServerError}
 	}
-	log.Debug().Str("llm", a.slug).Int("questions", len(req.Questions)).Msg("decision bridge translated System One response")
+	log.Debug().Ctx(ctx).Str("llm", a.slug).Int("questions", len(req.Questions)).
+		Msg("decision bridge translated System One response")
 	return out, attemptFailure{}
 }
 

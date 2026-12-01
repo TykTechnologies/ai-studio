@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/nativeapi"
+	"github.com/rs/zerolog/log"
 )
 
 // Results downloads (an Anthropic batch's JSONL results): streamed line by
@@ -113,7 +113,9 @@ func (c *nativeCall) serveResults(w http.ResponseWriter, path string) {
 	defer cancel()
 	req, err := c.upstreamRequest(ctx, http.MethodGet, path, c.r.URL.Query(), nil)
 	if err != nil {
-		slog.Error("native upstream request", "llm", llm.Name, "op", c.op.Name, "error", err)
+		log.Error().Ctx(reqLogCtx(c.r)).
+			Fields([]any{"llm", llm.Name, "op", c.op.Name, "error", err}).
+			Msg("native upstream request")
 		c.fail(w, http.StatusBadGateway, nativeErrAPI, upstreamErrorMessage("upstream endpoint not permitted", err))
 		return
 	}
@@ -160,7 +162,9 @@ func (c *nativeCall) serveResults(w http.ResponseWriter, path string) {
 			break
 		}
 		if err != nil {
-			slog.Warn("native results download ended early", "llm", llm.Name, "op", c.op.Name, "line", reader.Line(), "error", err)
+			log.Warn().Ctx(reqLogCtx(c.r)).
+				Fields([]any{"llm", llm.Name, "op", c.op.Name, "line", reader.Line(), "error", err}).
+				Msg("native results download ended early")
 			break
 		}
 		out, billed, isBlocked := c.resultLine(line, filtered)
@@ -177,7 +181,9 @@ func (c *nativeCall) serveResults(w http.ResponseWriter, path string) {
 		n, err := w.Write(append(out, '\n'))
 		sent += int64(n)
 		if err != nil {
-			slog.Info("native results client went away", "llm", llm.Name, "line", reader.Line(), "error", err)
+			log.Info().Ctx(reqLogCtx(c.r)).
+				Fields([]any{"llm", llm.Name, "line", reader.Line(), "error", err}).
+				Msg("native results client went away")
 			break
 		}
 		_ = rc.Flush()
@@ -195,7 +201,9 @@ func (c *nativeCall) serveResults(w http.ResponseWriter, path string) {
 	actx := context.WithoutCancel(c.r.Context())
 	won, err := settleNativeAccounting(actx, c.store, row)
 	if err != nil {
-		slog.Error("native accounting claim failed", "row", row.ID, "error", err)
+		log.Error().Ctx(reqLogCtx(c.r)).
+			Fields([]any{"row", row.ID, "error", err}).
+			Msg("native accounting claim failed")
 		return
 	}
 	if won {
@@ -211,7 +219,9 @@ func (c *nativeCall) resultLine(line []byte, filtered bool) ([]byte, nativeapi.U
 	if err != nil {
 		if filtered {
 			// A line the gateway cannot read cannot be screened.
-			slog.Warn("native results line not understood; withheld from the client", "op", c.op.Name, "error", err)
+			log.Warn().Ctx(reqLogCtx(c.r)).
+				Fields([]any{"op", c.op.Name, "error", err}).
+				Msg("native results line not understood; withheld from the client")
 			return nil, nativeapi.Usage{}, false
 		}
 		return line, nativeapi.Usage{}, false
@@ -225,7 +235,9 @@ func (c *nativeCall) resultLine(line []byte, filtered bool) ([]byte, nativeapi.U
 		BufferedResponse{Body: view.Message, Format: string(c.nr.llm.Vendor)}, http.StatusOK, c.r)
 	if ferr != nil {
 		// Response filters fail open on an error, as on the synchronous chain.
-		slog.Error("response filter failed on a results line", "op", c.op.Name, "key", view.Key, "error", ferr)
+		log.Error().Ctx(reqLogCtx(c.r)).
+			Fields([]any{"op", c.op.Name, "key", view.Key, "error", ferr}).
+			Msg("response filter failed on a results line")
 		return line, view.Usage, false
 	}
 	if !isBlocked {

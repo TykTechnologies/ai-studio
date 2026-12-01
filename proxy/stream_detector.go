@@ -17,7 +17,7 @@ func (p *Proxy) streamDetectionMiddleware(next http.Handler) http.Handler {
 		llmSlug := vars["llmSlug"]
 
 		// DEBUG: Log incoming request details
-		log.Debug().
+		log.Debug().Ctx(r.Context()).
 			Str("path", r.URL.Path).
 			Str("llmSlug", llmSlug).
 			Int64("content_length", r.ContentLength).
@@ -33,12 +33,14 @@ func (p *Proxy) streamDetectionMiddleware(next http.Handler) http.Handler {
 		// Detect streaming intent based on vendor and request
 		isStreaming, err := switches.DetectStreamingIntent(llm.Vendor, r)
 		if err != nil {
-			log.Error().Err(err).Str("vendor", string(llm.Vendor)).Msg("Failed to detect streaming intent")
+			log.Error().Ctx(r.Context()).Err(err).Str("vendor", string(llm.Vendor)).
+				Msg("Failed to detect streaming intent")
 			respondWithError(w, http.StatusBadRequest, "Failed to detect streaming intent", err, false)
 			return
 		}
 
-		log.Debug().Bool("isStreaming", isStreaming).Str("vendor", string(llm.Vendor)).Msg("streamDetectionMiddleware detected")
+		log.Debug().Ctx(r.Context()).Bool("isStreaming", isStreaming).Str("vendor", string(llm.Vendor)).
+			Msg("streamDetectionMiddleware detected")
 
 		// Store streaming decision in request context
 		ctx := context.WithValue(r.Context(), "is_streaming_request", isStreaming)

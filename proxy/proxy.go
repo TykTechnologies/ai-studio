@@ -51,6 +51,7 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 	"github.com/pb33f/libopenapi"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
+	"github.com/rs/zerolog/log"
 )
 
 const (
@@ -804,7 +805,9 @@ func respondBudgetDenial(w http.ResponseWriter, r *http.Request, status int, msg
 		respondWithError(w, status, msg, err, false)
 		return
 	}
-	slog.Error("api client error", "message", msg, "status", status, "error", err)
+	log.Error().Ctx(r.Context()).
+		Fields([]any{"client_message", msg, "status", status, "error", err}).
+		Msg("api client error")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(OAIErrorResponse{Error: budgetDenialError(status, msg, err)})
@@ -955,7 +958,9 @@ func respondPolicyBlock(w http.ResponseWriter, r *http.Request, err error) {
 		respondWithError(w, http.StatusBadRequest, err.Error(), err, false)
 		return
 	}
-	slog.Error("api client error", "message", err.Error(), "status", http.StatusBadRequest, "reason_code", pb.Code)
+	log.Error().Ctx(r.Context()).
+		Fields([]any{"client_message", err.Error(), "status", http.StatusBadRequest, "reason_code", pb.Code}).
+		Msg("api client error")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusBadRequest)
 	_ = json.NewEncoder(w).Encode(ErrorResponse{
@@ -1164,7 +1169,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 	overridden := false
 	if override := r.Context().Value("upstream_override"); override != nil {
 		if overrideURL, ok := override.(string); ok && overrideURL != "" {
-			logger.Debugf("Using upstream override from plugin: %s", overrideURL)
+			logger.Log.Debug().Ctx(r.Context()).Msgf("Using upstream override from plugin: %s", overrideURL)
 			upstreamEndpoint = overrideURL
 			overridden = true
 		}
@@ -1194,7 +1199,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 
 	exempt := llmExemption(llm)
 	if err := exempt.ValidateURL(upstreamURL); err != nil {
-		logger.Errorf("Upstream URL blocked by SSRF policy: %v", err)
+		logger.Log.Error().Ctx(r.Context()).Msgf("Upstream URL blocked by SSRF policy: %v", err)
 		respStatus = http.StatusBadGateway
 		respondWithError(w, http.StatusBadGateway, upstreamErrorMessage("upstream endpoint not permitted", err), err, false)
 		return
@@ -1206,7 +1211,8 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = r.WithContext(exempt.WithContext(r.Context()))
-	logger.Debugf("LLM proxy upstream host: %s (llm=%s)", upstreamURL.Host, llm.Name)
+	logger.Log.Debug().Ctx(r.Context()).
+		Msgf("LLM proxy upstream host: %s (llm=%s)", upstreamURL.Host, llm.Name)
 
 	proxyDirector := func(req *http.Request) {
 		req.URL.Scheme = upstreamURL.Scheme
@@ -1223,7 +1229,8 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 			remainingRaw := strings.TrimPrefix(r.URL.EscapedPath(), fmt.Sprintf("/llm/rest/%s", llmSlug))
 			req.URL.RawPath = joinUpstreamPath(upstreamURL.EscapedPath(), remainingRaw)
 		}
-		logger.Debugf("REST proxy path: upstreamPath=%s + remainingPath=%s = %s", upstreamURL.Path, remainingPath, req.URL.Path)
+		logger.Log.Debug().Ctx(r.Context()).
+			Msgf("REST proxy path: upstreamPath=%s + remainingPath=%s = %s", upstreamURL.Path, remainingPath, req.URL.Path)
 		req.Host = upstreamURL.Host
 		// Continue the trace into the upstream. Done before the vendor auth
 		// header so a vendor that rewrites headers wholesale cannot drop it.
@@ -1243,7 +1250,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 			return // set at RoundTrip (sigV4Transport), where a failure answers 502 instead of going out unauthenticated
 		}
 		if err := p.setVendorAuthHeader(req, llm); err != nil {
-			logger.Errorf("ERROR setting vendor auth header in director: %v", err)
+			logger.Log.Error().Ctx(r.Context()).Msgf("ERROR setting vendor auth header in director: %v", err)
 			// Cannot write http error from director. This needs robust handling or pre-flight check.
 		}
 	}
@@ -1295,7 +1302,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		// Execute REST-only response hooks (hooks modify the buffered response in-place)
 		if p.responseHookManager != nil && p.hasResponseHooks() {
 			if err := p.executeBufferedResponseHooks(bufferedCapture, llm, app, r); err != nil {
-				logger.Errorf("Response hook execution failed: %v", err)
+				logger.Log.Error().Ctx(r.Context()).Msgf("Response hook execution failed: %v", err)
 			}
 		}
 
@@ -1313,7 +1320,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 				r,
 			)
 			if err != nil {
-				logger.Errorf("Response filter execution failed: %v", err)
+				logger.Log.Error().Ctx(r.Context()).Msgf("Response filter execution failed: %v", err)
 				// Fail open on error - allow response through
 			} else if blocked {
 				recordPolicyBlock(r.Context(), "response_filter", "filter")
@@ -1398,7 +1405,7 @@ func (p *Proxy) executeStreamingHeaderHooks(h http.Header, r *http.Request, llm 
 	safe.Go("stream-header-hooks", func() {
 		resp, err := p.responseHookManager.ExecuteOnBeforeWriteHeaders(ctx, req)
 		if err != nil {
-			logger.Errorf("Streaming response header hooks failed: %v", err)
+			logger.Log.Error().Ctx(r.Context()).Msgf("Streaming response header hooks failed: %v", err)
 			resp = nil
 		}
 		done <- resp
@@ -1407,7 +1414,8 @@ func (p *Proxy) executeStreamingHeaderHooks(h http.Header, r *http.Request, llm 
 	select {
 	case resp = <-done:
 	case <-ctx.Done():
-		logger.Warnf("Streaming response header hooks for LLM %s did not answer within %s; sending the upstream headers", llm.Name, streamHeaderHookTimeout)
+		logger.Log.Warn().Ctx(r.Context()).
+			Msgf("Streaming response header hooks for LLM %s did not answer within %s; sending the upstream headers", llm.Name, streamHeaderHookTimeout)
 		return
 	}
 	if resp == nil || !resp.Modified {
@@ -1448,7 +1456,9 @@ func (p *Proxy) executeBufferedResponseHooks(capture *bufferedResponseCapture, l
 
 	pluginCtx := responsePluginContext(requestID, r, llm, app)
 
-	ctx := context.Background()
+	// The request's values (its trace, for log correlation) without its
+	// cancellation, which the hooks never had.
+	ctx := context.WithoutCancel(r.Context())
 
 	// Execute OnBeforeWriteHeaders hook
 	headerReq := &HeadersRequest{
@@ -1607,7 +1617,9 @@ func (p *Proxy) handleToolRequest(w http.ResponseWriter, r *http.Request) {
 	input, block, err := scripting.RunToolInputFilters(r.Context(), tool.Filters, p.gatewayService, input, identity)
 	if block != nil || err != nil {
 		recordToolPolicyBlock(r.Context(), scripting.ToolInputScope)
-		slog.Info("tool call blocked before dispatch", "tool", tool.Name, "operation", input.OperationID, "error", err, "block", block)
+		log.Info().Ctx(r.Context()).
+			Fields([]any{"tool", tool.Name, "operation", input.OperationID, "error", err, "block", block}).
+			Msg("tool call blocked before dispatch")
 		respondWithError(w, http.StatusForbidden, toolBlockedMessage, nil, false)
 		return
 	}
@@ -1635,7 +1647,9 @@ func (p *Proxy) handleToolRequest(w http.ResponseWriter, r *http.Request) {
 		filtered, block, err := scripting.RunToolOutputFilters(r.Context(), tool.Filters, p.gatewayService, body, identity)
 		if block != nil || err != nil {
 			recordToolPolicyBlock(r.Context(), scripting.ToolOutputScope)
-			slog.Info("tool response blocked", "tool", tool.Name, "operation", input.OperationID, "error", err, "block", block)
+			log.Info().Ctx(r.Context()).
+				Fields([]any{"tool", tool.Name, "operation", input.OperationID, "error", err, "block", block}).
+				Msg("tool response blocked")
 			respondWithError(w, http.StatusForbidden, toolBlockedMessage, nil, false)
 			return
 		}
@@ -2077,7 +2091,8 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	upstreamEndpoint := switches.UpstreamEndpoint(llm)
 	if override := r.Context().Value("upstream_override"); override != nil {
 		if overrideURL, ok := override.(string); ok && overrideURL != "" {
-			logger.Debugf("Using upstream override from plugin for streaming: %s", overrideURL)
+			logger.Log.Debug().Ctx(r.Context()).
+				Msgf("Using upstream override from plugin for streaming: %s", overrideURL)
 			upstreamEndpoint = overrideURL
 		}
 	}
@@ -2090,7 +2105,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 
 	exempt := llmExemption(llm)
 	if err := exempt.ValidateURL(upstreamURL); err != nil {
-		logger.Errorf("Streaming upstream URL blocked by SSRF policy: %v", err)
+		logger.Log.Error().Ctx(r.Context()).Msgf("Streaming upstream URL blocked by SSRF policy: %v", err)
 		respStatus = http.StatusBadGateway
 		respondWithError(w, http.StatusBadGateway, upstreamErrorMessage("upstream endpoint not permitted", err), err, false)
 		return
@@ -2101,14 +2116,16 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		return
 	}
 	r = r.WithContext(exempt.WithContext(r.Context()))
-	logger.Debugf("LLM streaming proxy upstream host: %s (llm=%s)", upstreamURL.Host, llm.Name)
+	logger.Log.Debug().Ctx(r.Context()).
+		Msgf("LLM streaming proxy upstream host: %s (llm=%s)", upstreamURL.Host, llm.Name)
 
 	// Strip the gateway prefix to get the remaining path, then compose it with
 	// the endpoint's own path (see joinUpstreamPath for the rules).
 	remainingPath := strings.TrimPrefix(r.URL.Path, fmt.Sprintf("/llm/stream/%s", llmSlug))
 	upstreamBasePath := upstreamURL.Path
 	upstreamURL.Path = joinUpstreamPath(upstreamBasePath, remainingPath)
-	logger.Debugf("Stream proxy path: upstreamPath=%s + remainingPath=%s = %s", upstreamBasePath, remainingPath, upstreamURL.Path)
+	logger.Log.Debug().Ctx(r.Context()).
+		Msgf("Stream proxy path: upstreamPath=%s + remainingPath=%s = %s", upstreamBasePath, remainingPath, upstreamURL.Path)
 	upstreamURL.RawQuery = r.URL.RawQuery
 
 	// Use r.Body directly as CopyRequestBody has already replaced it with a readable one.
@@ -2241,12 +2258,14 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 					held, calls, overflow := hold.take()
 					tcBlocked, tcMsg, tcErr := classifyHeldCalls(llm, p.gatewayService, calls, overflow, reqBody, string(dialect), resp.StatusCode, r)
 					if tcErr != nil {
-						logger.Errorf("Tool call filter error on a stream: %v", tcErr)
+						logger.Log.Error().Ctx(r.Context()).
+							Msgf("Tool call filter error on a stream: %v", tcErr)
 					}
 					if tcBlocked {
 						// The flagged call's events are never sent.
 						recordPolicyBlock(r.Context(), "response_filter", "filter")
-						logger.Warnf("Streamed tool call blocked by filter: %s", tcMsg)
+						logger.Log.Warn().Ctx(r.Context()).
+							Msgf("Streamed tool call blocked by filter: %s", tcMsg)
 						w.Write(release)
 						markStreamBlocked(w, r, tcMsg)
 						w.Write(dialect.blockEvent(framer, tcMsg))
@@ -2269,13 +2288,15 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 					blocked, blockMsg, filterErr = ExecuteStreamTextFilters(llm, p.gatewayService, delta.String(), resp.StatusCode, chunkIndex, textBuffer.String(), r)
 				}
 				if filterErr != nil {
-					logger.Errorf("Response filter execution error on chunk %d: %v", chunkIndex, filterErr)
+					logger.Log.Error().Ctx(r.Context()).
+						Msgf("Response filter execution error on chunk %d: %v", chunkIndex, filterErr)
 					// Fail open on error - continue streaming
 				} else if blocked {
 					recordPolicyBlock(r.Context(), "response_filter", "filter")
 					// Blocked mid-stream: the event that tripped it is never
 					// sent; the stream ends with the vendor's error event.
-					logger.Warnf("Streaming response blocked by filter at chunk %d: %s", chunkIndex, blockMsg)
+					logger.Log.Warn().Ctx(r.Context()).
+						Msgf("Streaming response blocked by filter at chunk %d: %s", chunkIndex, blockMsg)
 					markStreamBlocked(w, r, blockMsg)
 					w.Write(dialect.blockEvent(framer, blockMsg))
 					if f, ok := w.(http.Flusher); ok {
@@ -2345,7 +2366,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		if !isErr {
 			tcBlocked, tcMsg, tcErr := classifyHeldCalls(llm, p.gatewayService, calls, overflow, reqBody, string(dialect), resp.StatusCode, r)
 			if tcErr != nil {
-				logger.Errorf("Tool call filter error at end of stream: %v", tcErr)
+				logger.Log.Error().Ctx(r.Context()).Msgf("Tool call filter error at end of stream: %v", tcErr)
 			}
 			if tcBlocked {
 				recordPolicyBlock(r.Context(), "response_filter", "filter")
@@ -2369,10 +2390,12 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	if !isErr && hasResponseFilters {
 		blocked, blockMsg, filterErr := ExecuteFinalResponseFilters(llm, p.gatewayService, resp.StatusCode, chunkIndex, textBuffer.String(), r)
 		if filterErr != nil {
-			logger.Errorf("Response filter execution error at end of stream: %v", filterErr)
+			logger.Log.Error().Ctx(r.Context()).
+				Msgf("Response filter execution error at end of stream: %v", filterErr)
 		} else if blocked {
 			recordPolicyBlock(r.Context(), "response_filter", "filter")
-			logger.Warnf("Streaming response blocked by filter at end of stream: %s", blockMsg)
+			logger.Log.Warn().Ctx(r.Context()).
+				Msgf("Streaming response blocked by filter at end of stream: %s", blockMsg)
 			if !clientGone {
 				markStreamBlocked(w, r, blockMsg)
 				w.Write(dialect.blockEvent(framer, blockMsg))
@@ -2469,15 +2492,17 @@ func (p *Proxy) executeOnStreamComplete(r *http.Request, resp *http.Response, ll
 		RequestBody:         reqBody,
 	}
 
-	ctx := context.Background()
+	// The request's values (its trace, for log correlation) without its
+	// cancellation, which the hooks never had.
+	ctx := context.WithoutCancel(r.Context())
 	streamResp, err := p.responseHookManager.ExecuteOnStreamComplete(ctx, streamReq)
 	if err != nil {
-		logger.Errorf("Stream complete hook failed: %v", err)
+		logger.Log.Error().Ctx(r.Context()).Msgf("Stream complete hook failed: %v", err)
 		return
 	}
 
 	if streamResp.Cached {
-		logger.Debugf("Streaming response cached for request %s", requestID)
+		logger.Log.Debug().Ctx(r.Context()).Msgf("Streaming response cached for request %s", requestID)
 	}
 }
 
@@ -2489,7 +2514,7 @@ func (p *Proxy) handleUnifiedLLMRequest(w http.ResponseWriter, r *http.Request) 
 	isStreaming, ok := r.Context().Value("is_streaming_request").(bool)
 	if !ok {
 		// This should never happen if middleware is properly configured
-		slog.Error("Streaming detection context missing in unified handler")
+		log.Error().Ctx(r.Context()).Msg("Streaming detection context missing in unified handler")
 		respondWithError(w, http.StatusInternalServerError, "Internal routing error", nil, false)
 		return
 	}
@@ -2506,12 +2531,16 @@ func (p *Proxy) handleUnifiedLLMRequest(w http.ResponseWriter, r *http.Request) 
 	if isStreaming {
 		// Rewrite path from /llm/call/{slug}/... to /llm/stream/{slug}/...
 		rewriteLLMPathPrefix(r.URL, fmt.Sprintf("/llm/call/%s", llmSlug), fmt.Sprintf("/llm/stream/%s", llmSlug))
-		slog.Debug("Unified handler routing to streaming", "original_path", originalPath, "rewritten_path", r.URL.Path, "llm_slug", llmSlug)
+		log.Debug().Ctx(r.Context()).
+			Fields([]any{"original_path", originalPath, "rewritten_path", r.URL.Path, "llm_slug", llmSlug}).
+			Msg("Unified handler routing to streaming")
 		p.handleStreamingLLMRequest(w, r)
 	} else {
 		// Rewrite path from /llm/call/{slug}/... to /llm/rest/{slug}/...
 		rewriteLLMPathPrefix(r.URL, fmt.Sprintf("/llm/call/%s", llmSlug), fmt.Sprintf("/llm/rest/%s", llmSlug))
-		slog.Debug("Unified handler routing to REST", "original_path", originalPath, "rewritten_path", r.URL.Path, "llm_slug", llmSlug)
+		log.Debug().Ctx(r.Context()).
+			Fields([]any{"original_path", originalPath, "rewritten_path", r.URL.Path, "llm_slug", llmSlug}).
+			Msg("Unified handler routing to REST")
 		p.handleLLMRequest(w, r)
 	}
 }
@@ -2717,7 +2746,9 @@ func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models
 			// Screening an empty prompt would let the whole request through.
 			return nil, fmt.Errorf("Policy error: the request could not be read for screening: %v", err)
 		}
-		slog.Warn("Failed to extract messages for filter", "vendor", llm.Vendor, "format", format, "error", err)
+		log.Warn().Ctx(r.Context()).
+			Fields([]any{"vendor", llm.Vendor, "format", format, "error", err}).
+			Msg("Failed to extract messages for filter")
 		messages = []llms.MessageContent{} // Continue with empty messages
 	}
 
@@ -3157,7 +3188,8 @@ func (p *Proxy) getMCPServerForTool(toolModel *models.Tool, r *http.Request) (*M
 			return cache, nil
 		}
 		// Tool has changed, we'll recreate the server below
-		logger.Debugf("Tool %s (ID: %d) has changed, recreating MCP server", toolModel.Name, toolModel.ID)
+		logger.Log.Debug().Ctx(r.Context()).
+			Msgf("Tool %s (ID: %d) has changed, recreating MCP server", toolModel.Name, toolModel.ID)
 	}
 
 	// Create new MCP server if it doesn't exist or if tool has changed
@@ -3297,8 +3329,9 @@ func (p *Proxy) getMCPServerForTool(toolModel *models.Tool, r *http.Request) (*M
 			args, block, err := scripting.RunToolInputFilters(ctx, filterTool.Filters, p.gatewayService, args, identity)
 			if block != nil || err != nil {
 				recordToolPolicyBlock(ctx, scripting.ToolInputScope)
-				slog.Info("mcp tool call blocked before dispatch",
-					"tool", filterTool.Name, "operation", operationID, "error", err, "block", block)
+				log.Info().Ctx(ctx).
+					Fields([]any{"tool", filterTool.Name, "operation", operationID, "error", err, "block", block}).
+					Msg("mcp tool call blocked before dispatch")
 				return mcp.NewToolResultError(toolBlockedMessage), nil
 			}
 			params, payload = args.Parameters, args.Payload
@@ -3339,16 +3372,18 @@ func (p *Proxy) getMCPServerForTool(toolModel *models.Tool, r *http.Request) (*M
 			if hasToolOutputFilters(filterTool) {
 				body, err := toolResultBody(result)
 				if err != nil {
-					slog.Error("failed to read mcp tool response for filtering",
-						"tool", filterTool.Name, "operation", operationID, "error", err)
+					log.Error().Ctx(ctx).
+						Fields([]any{"tool", filterTool.Name, "operation", operationID, "error", err}).
+						Msg("failed to read mcp tool response for filtering")
 					return mcp.NewToolResultError(toolBlockedMessage), nil
 				}
 
 				filtered, block, err := scripting.RunToolOutputFilters(ctx, filterTool.Filters, p.gatewayService, body, identity)
 				if block != nil || err != nil {
 					recordToolPolicyBlock(ctx, scripting.ToolOutputScope)
-					slog.Info("mcp tool response blocked",
-						"tool", filterTool.Name, "operation", operationID, "error", err, "block", block)
+					log.Info().Ctx(ctx).
+						Fields([]any{"tool", filterTool.Name, "operation", operationID, "error", err, "block", block}).
+						Msg("mcp tool response blocked")
 					return mcp.NewToolResultError(toolBlockedMessage), nil
 				}
 				result = applyFilteredToolResult(result, body, filtered)
@@ -3420,7 +3455,8 @@ func (p *Proxy) authorizedMCPTool(w http.ResponseWriter, r *http.Request) *model
 	}
 
 	if toolSlug := mux.Vars(r)["toolSlug"]; toolSlug != "" && toolSlug != tool.Slug {
-		logger.Debugf("MCP request for tool slug %q authorized only for %q", toolSlug, tool.Slug)
+		logger.Log.Debug().Ctx(r.Context()).
+			Msgf("MCP request for tool slug %q authorized only for %q", toolSlug, tool.Slug)
 		respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
 		return nil
 	}
