@@ -59,7 +59,7 @@ func TestBudgetViews_ImpliedCurrency(t *testing.T) {
 	}
 	eurView, mixedView := forApp(eur.ID), forApp(mixed.ID)
 	// The period the view covers, for the UI to show rather than recompute.
-	start, next := budget.Period(nil, time.Now())
+	start, next := budget.Period(budget.PeriodMonthly, nil, time.Now())
 	assert.Equal(t, start.Format(time.RFC3339), eurView["start_date"])
 	assert.Equal(t, next.Format(time.RFC3339), eurView["period_end"])
 

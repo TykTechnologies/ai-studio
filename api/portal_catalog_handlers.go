@@ -1019,7 +1019,7 @@ func (a *API) getUserAppsUsageSummary(c *gin.Context) {
 	starts := make(map[uint]time.Time, len(apps))
 	for _, app := range apps {
 		// The current budget period, as enforcement counts it.
-		start := budget.PeriodStart(app.BudgetStartDate, now)
+		start := budget.PeriodStart(budget.PeriodMonthly, app.BudgetStartDate, now)
 		appIDs = append(appIDs, app.ID)
 		windows = append(windows, analytics.AppSpendWindow{AppID: app.ID, Start: start})
 		starts[app.ID] = start

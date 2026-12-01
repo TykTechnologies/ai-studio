@@ -1307,7 +1307,7 @@ func (a *API) getBudgetUsageForApp(c *gin.Context) {
 	// The current budget period, as enforcement counts it (not everything
 	// since the budget start date).
 	now := time.Now()
-	start, next := budget.Period(app.BudgetStartDate, now)
+	start, next := budget.Period(budget.PeriodMonthly, app.BudgetStartDate, now)
 
 	spent, err := a.service.Budget.GetMonthlySpending(uint(appID), start, now)
 	if err != nil {

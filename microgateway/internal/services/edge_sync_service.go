@@ -135,7 +135,7 @@ const namespaceScope = "(namespace = ? OR namespace = '')"
 // usage from before the reset is not counted.
 // Note: Timestamps are truncated to second precision to ensure consistency across all components.
 func calculateBudgetPeriod(budgetStartDate *time.Time, now time.Time) (time.Time, time.Time) {
-	return budget.SyncPeriod(budgetStartDate, now)
+	return budget.SyncPeriod(budget.PeriodMonthly, budgetStartDate, now)
 }
 
 // NewEdgeSyncService creates a new edge sync service

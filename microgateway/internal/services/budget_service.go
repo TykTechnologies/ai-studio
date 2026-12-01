@@ -197,7 +197,7 @@ func (s *DatabaseBudgetService) budgetApp(appID uint) (budgetApp, error) {
 // usage from before the reset is not counted.
 // Note: Timestamps are truncated to second precision to ensure consistency across all components.
 func (s *DatabaseBudgetService) calculateBudgetPeriod(budgetStartDate *time.Time, now time.Time) (time.Time, time.Time) {
-	return budget.SyncPeriod(budgetStartDate, now)
+	return budget.SyncPeriod(budget.PeriodMonthly, budgetStartDate, now)
 }
 
 
