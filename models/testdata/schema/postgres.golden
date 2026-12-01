@@ -1097,6 +1097,26 @@ TABLE llm_plugins
   column config_override text(text) nullable=YES
   column created_at timestamp with time zone(timestamptz) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE llm_rate_limit_rules
+  constraint fk_llm_rate_limit_rules_llm FOREIGN KEY (llm_id) REFERENCES llms(id) ON DELETE CASCADE
+  constraint llm_rate_limit_rules_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_llm_rate_limit_rules_llm_position ON llm_rate_limit_rules USING btree (llm_id, "position")
+  index CREATE UNIQUE INDEX llm_rate_limit_rules_pkey ON llm_rate_limit_rules USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('llm_rate_limit_rules_id_seq'::regclass)
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+  column llm_id bigint(int8) nullable=NO precision=64 scale=0
+  column position bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column name character varying(varchar) nullable=NO len=255
+  column enabled boolean(bool) nullable=NO
+  column action character varying(varchar) nullable=NO len=16 default='enforce'::character varying
+  column limit_type character varying(varchar) nullable=NO len=16
+  column limit_value bigint(int8) nullable=NO precision=64 scale=0
+  column window_seconds bigint(int8) nullable=NO precision=64 scale=0
+  column models text(text) nullable=YES
+  column match text(text) nullable=YES
+  column dimensions text(text) nullable=YES
+  column counter_group character varying(varchar) nullable=NO len=64 default=''::character varying
 TABLE llm_settings
   constraint llm_settings_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_llm_settings_deleted_at ON llm_settings USING btree (deleted_at)
@@ -1158,6 +1178,7 @@ TABLE llms
   column resource_signing_prev_expires_at timestamp with time zone(timestamptz) nullable=YES
   column resource_signing_rotated_at timestamp with time zone(timestamptz) nullable=YES
   column allow_internal_host boolean(bool) nullable=NO default=false
+  column rate_limit_rules_version bigint(int8) nullable=NO precision=64 scale=0 default=0
 TABLE marketplace_config
   constraint marketplace_config_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_marketplace_config_deleted_at ON marketplace_config USING btree (deleted_at)
@@ -1964,6 +1985,18 @@ TABLE quota_locks
   index CREATE UNIQUE INDEX quota_locks_pkey ON quota_locks USING btree (name)
   column name character varying(varchar) nullable=NO len=64
   column marked_at timestamp with time zone(timestamptz) nullable=YES
+TABLE rate_limit_settings
+  constraint rate_limit_settings_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_rate_limit_settings_namespace ON rate_limit_settings USING btree (namespace)
+  index CREATE UNIQUE INDEX rate_limit_settings_pkey ON rate_limit_settings USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('rate_limit_settings_id_seq'::regclass)
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+  column namespace character varying(varchar) nullable=NO len=255 default=''::character varying
+  column backend character varying(varchar) nullable=NO len=16 default='memory'::character varying
+  column redis_url text(text) nullable=YES
+  column redis_password text(text) nullable=YES
+  column fail_open boolean(bool) nullable=NO
 TABLE registered_plugins
   constraint fk_registered_plugins_plugin FOREIGN KEY (plugin_id) REFERENCES plugins(id)
   constraint registered_plugins_pkey PRIMARY KEY (id)

@@ -195,7 +195,12 @@ const (
 	//     minute writes (midsommar-clean-gkwm.5, TAS-47). Older code ignores
 	//     the columns and prices every cache write at cache_write_pt, as
 	//     before; a price recalculation it runs reprices 1 hour writes so.
-	SchemaVersion          = 51
+	// 52: llm_rate_limit_rules and rate_limit_settings (new tables) and
+	//     llms.rate_limit_rules_version (defaulted 0; additive): built-in
+	//     rate limiting in the Microgateway (TAS-50, midsommar-clean-46hb.2).
+	//     Older code ignores them; the rules of an LLM it deletes stay
+	//     behind unread, since rules are only read for live LLMs.
+	SchemaVersion          = 52
 	MinReaderSchemaVersion = 42
 )
 

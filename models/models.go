@@ -158,6 +158,9 @@ func InitModels(db *gorm.DB) error {
 		&AppPromptTemplate{},
 		// Guardrail exceptions (features/GuardrailExceptions.md)
 		&GuardrailException{},
+		// Built-in rate limiting (features/RateLimiting.md)
+		&LLMRateLimitRule{},
+		&RateLimitSettings{},
 		// Workspaces: the owner of every stamped object (workspace.go)
 		&Workspace{},
 	); err != nil {
