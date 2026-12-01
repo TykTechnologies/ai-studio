@@ -38,6 +38,10 @@ func (a *API) createApp(c *gin.Context) {
 		})
 		return
 	}
+	// References by external_id are PUT by-external-id's (p8a.80).
+	if !refuseApplyOnlyRefs(c, "apps", "llm_external_ids", "tool_external_ids", "datasource_external_ids") {
+		return
+	}
 
 	// Optional data.attributes.external_id and managed_by.
 	ref, err := bindExternalRef(c)
@@ -326,6 +330,10 @@ func (a *API) updateApp(c *gin.Context) {
 				Detail string `json:"detail"`
 			}{{Title: "Bad Request", Detail: err.Error()}},
 		})
+		return
+	}
+	// References by external_id are PUT by-external-id's (p8a.80).
+	if !refuseApplyOnlyRefs(c, "apps", "llm_external_ids", "tool_external_ids", "datasource_external_ids") {
 		return
 	}
 

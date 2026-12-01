@@ -106,7 +106,7 @@ func (a *API) createTool(c *gin.Context) {
 		a.writeExternalIDError(c, services.ExternalKindTool, "", err)
 		return
 	}
-	if !refuseToolRelationRefs(c) {
+	if !refuseApplyOnlyRefs(c, "tools", "filter_external_ids", "dependency_external_ids") {
 		return
 	}
 
@@ -366,7 +366,7 @@ func (a *API) updateTool(c *gin.Context) {
 		a.writeExternalIDError(c, services.ExternalKindTool, "", err)
 		return
 	}
-	if !refuseToolRelationRefs(c) {
+	if !refuseApplyOnlyRefs(c, "tools", "filter_external_ids", "dependency_external_ids") {
 		return
 	}
 	if ref.ExternalID != "" {

@@ -4,13 +4,12 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 	"strconv"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/models"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
 )
@@ -37,23 +36,19 @@ func (a *API) createCatalogue(c *gin.Context) {
 		})
 		return
 	}
+	// Members by external_id are PUT by-external-id's (p8a.80).
+	if !refuseApplyOnlyRefs(c, "catalogues", "llm_external_ids") {
+		return
+	}
 
-	workspaceID, ok := a.resolveCreateFromBody(c, "catalogues")
-	if !ok {
-		return
-	}
-	catalogue, err := a.service.CreateCatalogue(input.Data.Attributes.Name, workspaceID)
-	if isWorkspaceNotFound(err) {
-		invalidWorkspace(c)
-		return
-	}
+	// Optional data.attributes.external_id and managed_by.
+	ref, err := bindExternalRef(c)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, ErrorResponse{
-			Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Internal Server Error", Detail: err.Error()}},
-		})
+		a.writeExternalIDError(c, services.ExternalKindCatalogue, "", err)
+		return
+	}
+	catalogue, ok := a.createCatalogueCore(c, services.CatalogueAttrs{Name: input.Data.Attributes.Name}, ref)
+	if !ok {
 		return
 	}
 
@@ -131,6 +126,10 @@ func (a *API) updateCatalogue(c *gin.Context) {
 		})
 		return
 	}
+	// Members by external_id are PUT by-external-id's (p8a.80).
+	if !refuseApplyOnlyRefs(c, "catalogues", "llm_external_ids") {
+		return
+	}
 	// An omitted attribute keeps the stored one (96e); the stored record's
 	// JSON names are the input's.
 	stored, err := a.service.GetCatalogueByID(uint(id))
@@ -142,36 +141,16 @@ func (a *API) updateCatalogue(c *gin.Context) {
 		simpleError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
-	moveTo, ok := a.catalogueMoveTarget(c, "catalogues", stored.WorkspaceID)
+	// data.attributes.external_id can be set once, while the catalogue
+	// has none (adoption); omitted, the stored one is kept.
+	ref, rerr := bindExternalRef(c)
+	if rerr != nil {
+		a.writeExternalIDError(c, services.ExternalKindCatalogue, "", rerr)
+		return
+	}
+	catalogue, ok := a.updateCatalogueCore(c, uint(id), stored.WorkspaceID, services.CatalogueAttrs{Name: input.Data.Attributes.Name}, ref)
 	if !ok {
 		return
-	}
-
-	// A move goes first (guarded on the stored value) and is undone if the
-	// update fails.
-	finishMove, ok := a.beginMove(c, &models.Catalogue{}, uint(id), stored.WorkspaceID, moveTo)
-	if !ok {
-		return
-	}
-	catalogue, err := a.service.UpdateCatalogue(uint(id), input.Data.Attributes.Name)
-	if err != nil {
-		finishMove(false)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			simpleError(c, http.StatusNotFound, "Not Found", "Catalogue not found")
-			return
-		}
-		c.JSON(http.StatusInternalServerError, ErrorResponse{
-			Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Internal Server Error", Detail: err.Error()}},
-		})
-		return
-	}
-
-	finishMove(true)
-	if moveTo != nil {
-		catalogue.WorkspaceID = *moveTo
 	}
 
 	c.JSON(http.StatusOK, gin.H{"data": serializeCatalogue(catalogue)})
@@ -249,6 +228,13 @@ func (a *API) listCatalogues(c *gin.Context) {
 		return
 	}
 	opts.Filters = append(opts.Filters, scopes...)
+	extFilter, ok := externalIDListFilterOn(c, "catalogues.external_id")
+	if !ok {
+		return
+	}
+	if extFilter != nil {
+		opts.Filters = append(opts.Filters, extFilter)
+	}
 	catalogues, totalCount, totalPages, err := a.service.GetAllCatalogues(pageSize, pageNumber, all, opts)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
@@ -262,7 +248,6 @@ func (a *API) listCatalogues(c *gin.Context) {
 
 	c.Header("X-Total-Count", strconv.FormatInt(totalCount, 10))
 	c.Header("X-Total-Pages", strconv.Itoa(totalPages))
-
 
 	c.JSON(http.StatusOK, gin.H{"data": serializeCatalogues(catalogues)})
 }
@@ -465,10 +450,14 @@ func serializeCatalogue(catalogue *models.Catalogue) CatalogueResponse {
 			Name        string   `json:"name"`
 			LLMNames    []string `json:"llm_names"`
 			WorkspaceID uint     `json:"workspace_id,omitempty"`
+
+			ExternalRefAttributes
 		}{
 			Name:        catalogue.Name,
 			LLMNames:    catalogue.LLMNames(),
 			WorkspaceID: catalogue.WorkspaceID,
+
+			ExternalRefAttributes: externalRefAttributes(catalogue.ExternalRef, catalogue.UpdatedAt),
 		},
 	}
 }

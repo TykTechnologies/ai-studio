@@ -71,6 +71,10 @@ func (a *API) createToolCatalogue(c *gin.Context) {
 		}{{"Bad Request", err.Error()}}})
 		return
 	}
+	// Members by external_id are PUT by-external-id's (p8a.80).
+	if !refuseApplyOnlyRefs(c, "tool-catalogues", "tool_external_ids") {
+		return
+	}
 
 	if strings.TrimSpace(input.Data.Attributes.Name) == "" {
 		c.JSON(http.StatusBadRequest, ErrorResponse{Errors: []struct {
@@ -80,26 +84,14 @@ func (a *API) createToolCatalogue(c *gin.Context) {
 		return
 	}
 
-	workspaceID, ok := a.resolveCreateFromBody(c, "tool-catalogues")
-	if !ok {
-		return
-	}
-	toolCatalogue, err := a.service.CreateToolCatalogue(
-		input.Data.Attributes.Name,
-		input.Data.Attributes.ShortDescription,
-		input.Data.Attributes.LongDescription,
-		input.Data.Attributes.Icon,
-		workspaceID,
-	)
-	if isWorkspaceNotFound(err) {
-		invalidWorkspace(c)
-		return
-	}
+	// Optional data.attributes.external_id and managed_by.
+	ref, err := bindExternalRef(c)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, ErrorResponse{Errors: []struct {
-			Title  string `json:"title"`
-			Detail string `json:"detail"`
-		}{{"Internal Server Error", err.Error()}}})
+		a.writeExternalIDError(c, services.ExternalKindToolCatalogue, "", err)
+		return
+	}
+	toolCatalogue, ok := a.createToolCatalogueCore(c, services.CatalogueAttrs{Name: input.Data.Attributes.Name, ShortDescription: input.Data.Attributes.ShortDescription, LongDescription: input.Data.Attributes.LongDescription, Icon: input.Data.Attributes.Icon}, ref)
+	if !ok {
 		return
 	}
 
@@ -232,6 +224,10 @@ func (a *API) updateToolCatalogue(c *gin.Context) {
 		}{{"Bad Request", err.Error()}}})
 		return
 	}
+	// Members by external_id are PUT by-external-id's (p8a.80).
+	if !refuseApplyOnlyRefs(c, "tool-catalogues", "tool_external_ids") {
+		return
+	}
 	// An omitted attribute keeps the stored one (96e); the stored record's
 	// JSON names are the input's.
 	stored, err := a.service.GetToolCatalogueByID(uint(id))
@@ -243,43 +239,16 @@ func (a *API) updateToolCatalogue(c *gin.Context) {
 		simpleError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
-	moveTo, ok := a.catalogueMoveTarget(c, "tool-catalogues", stored.WorkspaceID)
+	// data.attributes.external_id can be set once, while the catalogue
+	// has none (adoption); omitted, the stored one is kept.
+	ref, rerr := bindExternalRef(c)
+	if rerr != nil {
+		a.writeExternalIDError(c, services.ExternalKindToolCatalogue, "", rerr)
+		return
+	}
+	toolCatalogue, ok := a.updateToolCatalogueCore(c, uint(id), stored.WorkspaceID, services.CatalogueAttrs{Name: input.Data.Attributes.Name, ShortDescription: input.Data.Attributes.ShortDescription, LongDescription: input.Data.Attributes.LongDescription, Icon: input.Data.Attributes.Icon}, ref)
 	if !ok {
 		return
-	}
-
-	// A move goes first (guarded on the stored value) and is undone if the
-	// update fails.
-	finishMove, ok := a.beginMove(c, &models.ToolCatalogue{}, uint(id), stored.WorkspaceID, moveTo)
-	if !ok {
-		return
-	}
-	toolCatalogue, err := a.service.UpdateToolCatalogue(
-		uint(id),
-		input.Data.Attributes.Name,
-		input.Data.Attributes.ShortDescription,
-		input.Data.Attributes.LongDescription,
-		input.Data.Attributes.Icon,
-	)
-	if err != nil {
-		finishMove(false)
-		if err == gorm.ErrRecordNotFound {
-			c.JSON(http.StatusNotFound, ErrorResponse{Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{"Not Found", "Tool Catalogue not found"}}})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, ErrorResponse{Errors: []struct {
-			Title  string `json:"title"`
-			Detail string `json:"detail"`
-		}{{"Internal Server Error", err.Error()}}})
-		return
-	}
-
-	finishMove(true)
-	if moveTo != nil {
-		toolCatalogue.WorkspaceID = *moveTo
 	}
 
 	c.JSON(http.StatusOK, gin.H{"data": toToolCatalogueResponse(toolCatalogue)})
@@ -360,6 +329,13 @@ func (a *API) listToolCatalogues(c *gin.Context) {
 		return
 	}
 	opts.Filters = append(opts.Filters, scopes...)
+	extFilter, ok := externalIDListFilterOn(c, "tool_catalogues.external_id")
+	if !ok {
+		return
+	}
+	if extFilter != nil {
+		opts.Filters = append(opts.Filters, extFilter)
+	}
 	toolCatalogues, totalCount, totalPages, err := a.service.GetAllToolCatalogues(pageSize, pageNumber, all, opts)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{Errors: []struct {
@@ -422,6 +398,8 @@ func toToolCatalogueResponse(tc *models.ToolCatalogue) ToolCatalogueResponse {
 			Tools            []ToolResponse `json:"tools"`
 			Tags             []TagResponse  `json:"tags"`
 			WorkspaceID      uint           `json:"workspace_id,omitempty"`
+
+			ExternalRefAttributes
 		}{
 			Name:             tc.Name,
 			ShortDescription: tc.ShortDescription,
@@ -430,6 +408,8 @@ func toToolCatalogueResponse(tc *models.ToolCatalogue) ToolCatalogueResponse {
 			Tools:            toToolResponses(tc.Tools),
 			Tags:             toTagResponses(tc.Tags),
 			WorkspaceID:      tc.WorkspaceID,
+
+			ExternalRefAttributes: externalRefAttributes(tc.ExternalRef, tc.UpdatedAt),
 		},
 	}
 }

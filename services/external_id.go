@@ -418,6 +418,10 @@ func loadApplied[T any](db *gorm.DB, a ApplyAdapter[T], id uint) (*T, error) {
 // operator-owned view, and the same managed_by unless the apply leaves it
 // as stored.
 func sameSpec[T any](a ApplyAdapter[T], stored, desired *T, managedBy string) (bool, error) {
+	// managed_by is provenance, not part of the spec: an apply that omits
+	// it keeps the stored value (design 4.1), so it is compared only when
+	// sent. Applies and UI PATCHes that omit it must not strip which tool
+	// manages the object, and an omitted value must still be a no-op.
 	if managedBy != "" {
 		if h, ok := any(stored).(extref.Holder); ok && h.GetExternalRef().ManagedBy != managedBy {
 			return false, nil

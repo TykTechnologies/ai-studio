@@ -738,6 +738,7 @@ func (a *API) setupRoutes() error {
 	v1.InWorkspace().GET("/catalogues/:id/groups", authz.Read("catalogues"), a.onVisibleObject("catalogues", &models.Catalogue{}, authz.Read("catalogues"), catalogueNotFound), a.getCatalogueGroups)
 	v1.InWorkspace().GET("/catalogues/:id/routers", authz.Read("catalogues"), a.onVisibleObject("catalogues", &models.Catalogue{}, authz.Read("catalogues"), catalogueNotFound), a.getCatalogueRouters)
 	v1.InWorkspace().PUT("/catalogues/:id/routers", authz.Write("catalogues"), a.onVisibleObject("catalogues", &models.Catalogue{}, authz.Write("catalogues"), catalogueNotFound), a.setCatalogueRouters)
+	a.registerCatalogueExternalIDRoutes(v1.InWorkspace())
 
 	// Tag routes
 	v1.POST("/tags", authz.Write("tags"), a.createTag)
