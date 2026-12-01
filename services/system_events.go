@@ -199,13 +199,19 @@ func (e *SystemEventEmitter) EmitObjectEvent(topic string, objectType string, ac
 // per-type delete emitters, with no object, plus the external_id so
 // watchers can correlate the delete with its manifest.
 func (e *SystemEventEmitter) EmitObjectDeleted(objectType string, objectID, userID uint, externalID string) {
+	e.EmitObjectEventWithExternalID("system."+objectType+".deleted", objectType, "deleted", objectID, userID, externalID)
+}
+
+// EmitObjectEventWithExternalID emits an object event whose payload
+// carries the external_id but not the object: the by-external-id deletes,
+// and the applies of types whose events never carry the object (secrets).
+func (e *SystemEventEmitter) EmitObjectEventWithExternalID(topic, objectType, action string, objectID, userID uint, externalID string) {
 	if e == nil || e.bus == nil {
 		return
 	}
-	topic := "system." + objectType + ".deleted"
 	payload := ObjectEventPayload{
 		ObjectType: objectType,
-		Action:     "deleted",
+		Action:     action,
 		ObjectID:   objectID,
 		UserID:     userID,
 		Timestamp:  time.Now().UTC(),
