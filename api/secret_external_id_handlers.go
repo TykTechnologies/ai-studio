@@ -42,7 +42,7 @@ func (a *API) secretExternalIDRoutes() externalIDRoutes[secrets.Secret] {
 					topic, action = services.TopicSecretCreated, "created"
 				}
 				if a.service.SystemEvents != nil {
-					a.service.SystemEvents.EmitSecretChangedWithExternalID(topic, action, s.ID, currentUserID(c), s.ExternalID)
+					a.service.SystemEvents.EmitObjectEventWithExternalID(topic, "secret", action, s.ID, currentUserID(c), s.ExternalID)
 				}
 			}
 			res, err := services.Apply(c.Request.Context(), a.service.DB, adapter, extID, desired,
