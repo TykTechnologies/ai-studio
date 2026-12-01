@@ -13,11 +13,7 @@ import (
 // those endpoints would drop them silently (midsommar-clean-p8a.79/.80).
 // It reports whether the request may go on.
 func refuseApplyOnlyRefs(c *gin.Context, resource string, attrs ...string) bool {
-	var probe struct {
-		Data struct {
-			Attributes map[string]interface{} `json:"attributes"`
-		} `json:"data"`
-	}
+	var probe externalIDsAttrProbe
 	if err := c.ShouldBindBodyWith(&probe, binding.JSON); err != nil {
 		simpleError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return false

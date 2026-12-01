@@ -225,24 +225,3 @@ func (a *API) authorizeToolExternalID(c *gin.Context, op externalIDOp, stored *m
 	_, _, ok := a.checkToolWrite(c, w)
 	return ok
 }
-
-// refuseToolRelationRefs answers 400 when a POST or PATCH /tools body sends
-// filter_external_ids or dependency_external_ids: those endpoints do not
-// set a tool's filters or dependencies (their own endpoints do), so the
-// fields would be dropped silently. PUT /tools/by-external-id/... sets
-// them. It reports whether the request may go on.
-func refuseToolRelationRefs(c *gin.Context) bool {
-	var probe externalIDsAttrProbe
-	if err := c.ShouldBindBodyWith(&probe, binding.JSON); err != nil {
-		simpleError(c, http.StatusBadRequest, "Bad Request", err.Error())
-		return false
-	}
-	for _, attr := range []string{"filter_external_ids", "dependency_external_ids"} {
-		if _, ok := probe.Data.Attributes[attr]; ok {
-			simpleError(c, http.StatusBadRequest, "Bad Request",
-				attr+" is set by PUT /tools/by-external-id/{external_id}; POST and PATCH /tools do not set a tool's filters or dependencies")
-			return false
-		}
-	}
-	return true
-}
