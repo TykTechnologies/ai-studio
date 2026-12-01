@@ -710,8 +710,13 @@ func New(opts Options) (_ *Studio, err error) {
 	if opts.MeterProvider != nil {
 		metrics.InitWithProvider(opts.MeterProvider)
 	} else if conf.MetricsEnabled {
-		metrics.Init()
-		logger.Infof("Prometheus metrics enabled at %s", conf.MetricsPath)
+		// A Prometheus exporter error leaves metrics off; Studio keeps running
+		// without /metrics.
+		if _, err := metrics.InitE(); err != nil {
+			logger.Errorf("Prometheus metrics disabled: %v", err)
+		} else {
+			logger.Infof("Prometheus metrics enabled at %s", conf.MetricsPath)
+		}
 	}
 
 	if opts.TracerProvider != nil {

@@ -212,14 +212,21 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 	// Initialize Prometheus metrics if enabled
 	var metricsHandler http.Handler
 	if cfg.Observability.EnableMetrics {
-		metricsHandler = metrics.Init()
-		registerDatabaseMetrics(cfg, serviceContainer)
-		registerStorageFullMetrics()
-		registerControlLinkMetric(cfg, serviceContainer)
-		registerConfigSourceMetrics(cfg, serviceContainer)
-		registerPulseDropMetric(cfg)
-		registerCredentialSyncMetrics(cfg, serviceContainer)
-		log.Info().Msg("Prometheus metrics enabled")
+		// A Prometheus exporter error leaves metrics off (no /metrics route);
+		// the gateway keeps running.
+		h, err := metrics.InitE()
+		if err != nil {
+			log.Error().Err(err).Msg("Prometheus metrics disabled")
+		} else {
+			metricsHandler = h
+			registerDatabaseMetrics(cfg, serviceContainer)
+			registerStorageFullMetrics()
+			registerControlLinkMetric(cfg, serviceContainer)
+			registerConfigSourceMetrics(cfg, serviceContainer)
+			registerPulseDropMetric(cfg)
+			registerCredentialSyncMetrics(cfg, serviceContainer)
+			log.Info().Msg("Prometheus metrics enabled")
+		}
 	}
 
 	// Initialize tracing. Init runs even when export is disabled so the W3C

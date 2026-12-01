@@ -21,8 +21,8 @@ var databaseStateFn atomic.Pointer[DatabaseState]
 // database takes writes, 0 while it is read-only or unreachable) and
 // aistudio_db_failovers_total (failovers of the database seen by this
 // replica since it started).
-func initDatabase(meter otelmetric.Meter) {
-	_, err := meter.Int64ObservableGauge("aistudio_db_writable",
+func initDatabase(meter failSoftMeter) {
+	_, _ = meter.Int64ObservableGauge("aistudio_db_writable",
 		otelmetric.WithDescription("1 while this replica's database takes writes, 0 while it is read-only or unreachable (PostgreSQL only)"),
 		otelmetric.WithInt64Callback(func(_ context.Context, o otelmetric.Int64Observer) error {
 			if fn := databaseStateFn.Load(); fn != nil {
@@ -36,10 +36,7 @@ func initDatabase(meter otelmetric.Meter) {
 			return nil
 		}),
 	)
-	if err != nil {
-		panic("failed to create aistudio_db_writable gauge: " + err.Error())
-	}
-	_, err = meter.Int64ObservableCounter("aistudio_db_failovers_total",
+	_, _ = meter.Int64ObservableCounter("aistudio_db_failovers_total",
 		otelmetric.WithDescription("Times this replica saw the writable database server change (another node, or a promotion) since it started (PostgreSQL only)"),
 		otelmetric.WithInt64Callback(func(_ context.Context, o otelmetric.Int64Observer) error {
 			if fn := databaseStateFn.Load(); fn != nil {
@@ -49,9 +46,6 @@ func initDatabase(meter otelmetric.Meter) {
 			return nil
 		}),
 	)
-	if err != nil {
-		panic("failed to create aistudio_db_failovers_total counter: " + err.Error())
-	}
 }
 
 // SetDatabaseState sets the function the database instruments read; nil

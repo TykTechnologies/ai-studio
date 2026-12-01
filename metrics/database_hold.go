@@ -16,33 +16,20 @@ var (
 	dbUnavailableResponsesTotal otelmetric.Int64Counter
 )
 
-func initDatabaseHold(meter otelmetric.Meter) {
-	var err error
-	dbWriteRetriesTotal, err = meter.Int64Counter("aistudio_db_write_retries_total",
+func initDatabaseHold(meter failSoftMeter) {
+	dbWriteRetriesTotal, _ = meter.Int64Counter("aistudio_db_write_retries_total",
 		otelmetric.WithDescription("Database statements tried again because they did not reach a writable server (a failover), by outcome of the hold (succeeded, gave_up, cancelled, failed)"),
 	)
-	if err != nil {
-		panic("failed to create dbWriteRetriesTotal counter: " + err.Error())
-	}
-	dbWriteHoldSeconds, err = meter.Float64Histogram("aistudio_db_write_hold_seconds",
+	dbWriteHoldSeconds, _ = meter.Float64Histogram("aistudio_db_write_hold_seconds",
 		otelmetric.WithDescription("Time a database statement was held waiting for a writable server, by outcome of the hold"),
 		otelmetric.WithExplicitBucketBoundaries(0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60),
 	)
-	if err != nil {
-		panic("failed to create dbWriteHoldSeconds histogram: " + err.Error())
-	}
-	dbWritesHeld, err = meter.Int64UpDownCounter("aistudio_db_writes_held",
+	dbWritesHeld, _ = meter.Int64UpDownCounter("aistudio_db_writes_held",
 		otelmetric.WithDescription("Database statements held now, waiting for a writable server (at most pkg/dbhold.MaxHeld, 512; beyond it a statement fails at once)"),
 	)
-	if err != nil {
-		panic("failed to create dbWritesHeld gauge: " + err.Error())
-	}
-	dbUnavailableResponsesTotal, err = meter.Int64Counter("aistudio_db_unavailable_responses_total",
+	dbUnavailableResponsesTotal, _ = meter.Int64Counter("aistudio_db_unavailable_responses_total",
 		otelmetric.WithDescription("Management API 500s answered as 503 database_unavailable because a statement found the database unavailable while the request ran (linked by time, not by request)"),
 	)
-	if err != nil {
-		panic("failed to create dbUnavailableResponsesTotal counter: " + err.Error())
-	}
 }
 
 // AddDBWritesHeld moves the count of statements held now by delta.
