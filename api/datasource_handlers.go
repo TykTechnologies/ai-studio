@@ -282,6 +282,11 @@ func (a *API) updateDatasource(c *gin.Context) {
 	if moveTo != nil && !a.requireSecretRefsStayIn(c, *moveTo, newFields) {
 		return
 	}
+	// A move that names no embedder_id keeps the stored embedder, which must
+	// be usable in the destination (a named one was checked above).
+	if moveTo != nil && input.Data.Attributes.EmbedderID == nil && !a.requireEmbedderStaysIn(c, *moveTo, existingDS.EmbedderID) {
+		return
+	}
 	allowInternal := existingDS.AllowInternalHost
 	if input.Data.Attributes.AllowInternalHost != nil {
 		allowInternal = *input.Data.Attributes.AllowInternalHost

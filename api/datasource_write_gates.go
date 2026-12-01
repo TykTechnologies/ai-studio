@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -124,31 +125,48 @@ func (a *API) checkDatasourceWrite(c *gin.Context, w datasourceWrite) (uint, boo
 // write path answers those as before. Outside Workspace checks (TestMode,
 // legacy callers) it passes, as the secret reference checks do.
 func (a *API) requireEmbedderIn(c *gin.Context, workspaceID uint, embedderID *uint) bool {
+	return a.requireEmbedderWorkspace(c, workspaceID, embedderID,
+		"embedder_id names an embedder in another Workspace; use one in the datasource's Workspace or the Default workspace")
+}
+
+// requireEmbedderStaysIn refuses (422 invalid_workspace) moving a
+// datasource to destination while it keeps its stored embedder (the move
+// names no embedder_id) and that embedder is owned by a Workspace other
+// than the destination or the Default: like requireSecretRefsStayIn, the
+// link would point across Workspaces after the move.
+func (a *API) requireEmbedderStaysIn(c *gin.Context, destination uint, stored *uint) bool {
+	return a.requireEmbedderWorkspace(c, destination, stored,
+		"the datasource's embedder is in another Workspace; name an embedder_id in the destination Workspace or the Default workspace to move it")
+}
+
+func (a *API) requireEmbedderWorkspace(c *gin.Context, workspaceID uint, embedderID *uint, refusal string) bool {
 	if embedderID == nil || *embedderID == 0 || a.workspaceCheckMode(c) != workspaceCheck {
 		return true
+	}
+	internalError := func(what string, err error) bool {
+		// The error may carry database detail: logged, not sent.
+		logger.Errorf("datasource write: %s for embedder %d: %v", what, *embedderID, err)
+		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request could not be completed")
+		c.Abort()
+		return false
 	}
 	var e models.Embedder
 	if err := a.service.DB.Select("id", "workspace_id").First(&e, *embedderID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return true
 		}
-		simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
-		c.Abort()
-		return false
+		return internalError("reading the embedder", err)
 	}
 	if e.WorkspaceID == 0 {
 		return true
 	}
 	def, err := a.service.DefaultWorkspaceID()
 	if err != nil {
-		simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
-		c.Abort()
-		return false
+		return internalError("reading the Default workspace", err)
 	}
 	if e.WorkspaceID == def || e.WorkspaceID == models.EffectiveWorkspaceID(workspaceID, def) {
 		return true
 	}
-	c.AbortWithStatusJSON(http.StatusUnprocessableEntity, authz.Body("Invalid Workspace",
-		"embedder_id names an embedder in another Workspace; use one in the datasource's Workspace or the Default workspace", authz.CodeInvalidWorkspace))
+	c.AbortWithStatusJSON(http.StatusUnprocessableEntity, authz.Body("Invalid Workspace", refusal, authz.CodeInvalidWorkspace))
 	return false
 }

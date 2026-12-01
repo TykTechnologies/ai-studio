@@ -19,8 +19,10 @@ import (
 
 // A datasource write naming an embedder_id owned by another Workspace is
 // refused (422 invalid_workspace) with nothing written, on POST, PATCH and
-// PUT by external_id (midsommar-clean-jjss); an embedder in the
-// datasource's Workspace or in the Default workspace links as before. On
+// PUT by external_id (midsommar-clean-jjss), and so is a PATCH moving a
+// datasource to a Workspace its stored embedder is not usable in
+// (p8a.91); an embedder in the datasource's Workspace or in the Default
+// workspace links as before. On
 // SQLite and Postgres (CI: ent-external-ids-api).
 func TestDatasourceByExternalID_EmbedderWorkspace_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
@@ -98,6 +100,48 @@ func TestDatasourceByExternalID_EmbedderWorkspace_Postgres(t *testing.T) {
 		code, body = do(http.MethodPatch, patchPath, dsBody("PATCH "+string(e), inDefault))
 		require.Equal(t, http.StatusOK, code, body)
 		assert.Equal(t, inDefault, storedEmbedder(patched.ID))
+
+		// PATCH moving a datasource to another Workspace without naming an
+		// embedder_id keeps its embedder, which must be usable there.
+		inW2DS := func(name string, embedderID uint) (uint, string) {
+			t.Helper()
+			b := dsApplyBody(name, map[string]interface{}{"active": false, "workspace_id": w2.ID, "embedder_id": embedderID})
+			code, body := do(http.MethodPost, "/api/v1/datasources", b)
+			require.Equal(t, http.StatusCreated, code, body)
+			var ds models.Datasource
+			require.NoError(t, db.Where("name = ?", name).First(&ds).Error)
+			return ds.ID, "/api/v1/datasources/" + fmt.Sprint(ds.ID)
+		}
+		moveToW1 := func(name string, extra map[string]interface{}) map[string]interface{} {
+			attrs := map[string]interface{}{"active": false, "workspace_id": w1.ID,
+				"embed_vendor": nil, "embed_url": nil, "embed_api_key": nil, "embed_model": nil}
+			for k, v := range extra {
+				attrs[k] = v
+			}
+			return dsApplyBody(name, attrs)
+		}
+		workspaceOf := func(id uint) uint {
+			t.Helper()
+			var ds models.Datasource
+			require.NoError(t, db.Select("id", "workspace_id").First(&ds, id).Error)
+			return ds.WorkspaceID
+		}
+		movedName := "Move " + string(e)
+		movedID, movedPath := inW2DS(movedName, inW2)
+		code, body = do(http.MethodPatch, movedPath, moveToW1(movedName, nil))
+		refused(code, body)
+		assert.Equal(t, w2.ID, workspaceOf(movedID), "the datasource stays put")
+		assert.Equal(t, inW2, storedEmbedder(movedID))
+		code, body = do(http.MethodPatch, movedPath, moveToW1(movedName, map[string]interface{}{"embedder_id": inW1}))
+		require.Equal(t, http.StatusOK, code, body)
+		assert.Equal(t, w1.ID, workspaceOf(movedID))
+		assert.Equal(t, inW1, storedEmbedder(movedID))
+		defaultName := "Move Default " + string(e)
+		defaultID, defaultPath := inW2DS(defaultName, inDefault)
+		code, body = do(http.MethodPatch, defaultPath, moveToW1(defaultName, nil))
+		require.Equal(t, http.StatusOK, code, body)
+		assert.Equal(t, w1.ID, workspaceOf(defaultID))
+		assert.Equal(t, inDefault, storedEmbedder(defaultID))
 
 		// PUT by external_id: create, then update.
 		extID := "datasources/embedder-ws-" + string(e)
