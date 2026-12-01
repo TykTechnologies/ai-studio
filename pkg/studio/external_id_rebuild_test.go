@@ -25,10 +25,14 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/sqlitedsn"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/mockllm"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	gormlogger "github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
 )
 
 // Rebuild from manifests (TAS-49 DoD-7, midsommar-clean-p8a.15), Community
@@ -162,6 +166,21 @@ var rebuildTopics = []string{
 
 func TestExternalIDRebuildFromManifests_Postgres(t *testing.T) {
 	forEachStudioDatabase(t, func(t *testing.T, opts Options) {
+		if opts.DB.Dialector.Name() == "sqlite" {
+			// Open SQLite as Studio does (sqlitedsn.Normalize: WAL,
+			// _txlock=immediate). With the test helper's bare _busy_timeout
+			// DSN, a background writer committing between an apply's read
+			// and its write fails the apply with "database is locked".
+			tuned, _ := sqlitedsn.Normalize(opts.Config.DatabaseURL)
+			tunedDB, err := gorm.Open(sqlite.Open(tuned), &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				if sqlDB, err := tunedDB.DB(); err == nil {
+					sqlDB.Close()
+				}
+			})
+			opts.DB = tunedDB
+		}
 		db := opts.DB
 		opts.Config.GatewayMode = "control"
 		opts.Config.MicrogatewayEncryptionKey = "0123456789abcdef0123456789abcdef"
