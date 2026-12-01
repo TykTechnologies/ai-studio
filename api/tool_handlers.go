@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
-	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
@@ -65,10 +64,6 @@ func (a *API) createTool(c *gin.Context) {
 	if !validatePrivacyScore(c, input.Data.Attributes.PrivacyScore) {
 		return
 	}
-	if !a.validateGovernedMetadataInput(c, models.GovernedObjectTypeTool, input.Data.Attributes.GovernedMetadata, true) {
-		return
-	}
-
 	if input.Data.Attributes.ToolType == models.ToolTypeREST {
 		if len(input.Data.Attributes.OASSpec) == 0 {
 			c.JSON(http.StatusBadRequest, ErrorResponse{
@@ -91,24 +86,27 @@ func (a *API) createTool(c *gin.Context) {
 		return
 	}
 
-	// The Workspace the tool lands in (decision D5).
-	workspaceID, ok := a.resolveCreateFromBody(c, "tools")
+	// The write checks, shared with PATCH and PUT by external_id; the
+	// Workspace the tool lands in (decision D5) and its live state.
+	workspaceID, wantActive, ok := a.checkToolWrite(c, toolWrite{
+		AuthKey:               input.Data.Attributes.AuthKey,
+		TracingContentModeMax: input.Data.Attributes.TracingContentModeMax,
+		AllowInternalHost:     input.Data.Attributes.AllowInternalHost,
+		Active:                input.Data.Attributes.Active,
+		Namespace:             input.Data.Attributes.Namespace,
+		GovernedMetadata:      input.Data.Attributes.GovernedMetadata,
+	})
 	if !ok {
 		return
 	}
-	if !a.requireSecretRefsIn(c, workspaceID, nil, map[string]string{"auth_key": input.Data.Attributes.AuthKey}) {
+	allowInternal := input.Data.Attributes.AllowInternalHost != nil && *input.Data.Attributes.AllowInternalHost
+	// Optional data.attributes.external_id and managed_by (TAS-49).
+	ref, err := bindExternalRef(c)
+	if err != nil {
+		a.writeExternalIDError(c, services.ExternalKindTool, "", err)
 		return
 	}
-
-	if !validateTracingContentModeMax(c, input.Data.Attributes.TracingContentModeMax) {
-		return
-	}
-	if !a.requireTracingWrite(c, tracingCapChanged(input.Data.Attributes.TracingContentModeMax, "")) {
-		return
-	}
-
-	allowInternal, ok := allowInternalHostUpdate(c, false, input.Data.Attributes.AllowInternalHost)
-	if !ok {
+	if !refuseToolRelationRefs(c) {
 		return
 	}
 
@@ -122,42 +120,6 @@ func (a *API) createTool(c *gin.Context) {
 			}{{Title: "Bad Request", Detail: err.Error()}},
 		})
 		return
-	}
-
-	// Tools default to active. Asking for an active tool explicitly needs
-	// tools:publish; a caller without it gets a draft (inactive) tool unless
-	// they asked for one anyway.
-	wantActive := true
-	if input.Data.Attributes.Active != nil {
-		wantActive = *input.Data.Attributes.Active
-		if !a.requirePublishToCreateLiveIn(c, "tools", workspaceID, wantActive) {
-			return
-		}
-	} else if !a.holdsIn(c, workspaceID, authz.Publish("tools")) {
-		wantActive = false
-	}
-	if wantActive && !a.publishGateOpen(c, models.GovernedObjectTypeTool, "", input.Data.Attributes.GovernedMetadata) {
-		return
-	}
-
-	// Set namespace (requires admin authorization for non-empty namespace).
-	// Checked before the create so a refusal leaves no tool behind.
-	if input.Data.Attributes.Namespace != "" {
-		user, exists := c.Get("user")
-		if !exists {
-			c.JSON(http.StatusUnauthorized, ErrorResponse{Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Unauthorized", Detail: "User not found in context"}}})
-			return
-		}
-		if _, ok := user.(*models.User); !ok || !a.holdsIn(c, workspaceID, authz.Write("tools")) {
-			c.JSON(http.StatusForbidden, ErrorResponse{Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Forbidden", Detail: "Assigning a namespace requires write access"}}})
-			return
-		}
 	}
 
 	// Create the tool via the service layer, fully configured in one step
@@ -181,9 +143,14 @@ func (a *API) createTool(c *gin.Context) {
 			MCPAccessEnabled:  input.Data.Attributes.MCPAccessEnabled,
 			TracingContentModeMax: input.Data.Attributes.TracingContentModeMax,
 			AllowInternalHost:     allowInternal,
+			ExternalRef:           ref,
 		},
 	)
 	if respondToolSlugConflict(c, err) {
+		return
+	}
+	if err != nil && externalRefWriteError(err) {
+		a.writeExternalIDError(c, services.ExternalKindTool, ref.ExternalID, err)
 		return
 	}
 	if isWorkspaceNotFound(err) {
@@ -337,65 +304,42 @@ func (a *API) updateTool(c *gin.Context) {
 		return
 	}
 
-	// Flipping the active switch is the publish action on tools; an omitted
-	// switch keeps its value.
-	if input.Data.Attributes.Active != nil {
-		if !a.requirePublishIfChangedIn(c, "tools", tool.WorkspaceID, tool.Active, *input.Data.Attributes.Active) {
-			return
-		}
-		if !tool.Active && *input.Data.Attributes.Active &&
-			!a.publishGateOpen(c, models.GovernedObjectTypeTool, models.BuiltinObjectID(tool.ID), input.Data.Attributes.GovernedMetadata) {
-			return
-		}
-		tool.Active = *input.Data.Attributes.Active
+	// The write checks, shared with POST and PUT by external_id, on the
+	// tool as stored.
+	if _, _, ok := a.checkToolWrite(c, toolWrite{
+		Stored: tool, Workspace: refsIn,
+		AuthKey:               input.Data.Attributes.AuthKey,
+		TracingContentModeMax: input.Data.Attributes.TracingContentModeMax,
+		AllowInternalHost:     input.Data.Attributes.AllowInternalHost,
+		Active:                input.Data.Attributes.Active,
+		Namespace:             input.Data.Attributes.Namespace,
+		GovernedMetadata:      input.Data.Attributes.GovernedMetadata,
+	}); !ok {
+		return
 	}
 
 	// Update fields
+	if input.Data.Attributes.Active != nil {
+		tool.Active = *input.Data.Attributes.Active
+	}
 	tool.Name = input.Data.Attributes.Name
 	tool.Description = input.Data.Attributes.Description
 	tool.ToolType = input.Data.Attributes.ToolType
 	tool.OASSpec = input.Data.Attributes.OASSpec
 	tool.PrivacyScore = input.Data.Attributes.PrivacyScore
 	tool.AuthSchemaName = input.Data.Attributes.AuthSchemaName
-	if !a.requireSecretRefsIn(c, refsIn, map[string]string{"auth_key": tool.AuthKey},
-		map[string]string{"auth_key": input.Data.Attributes.AuthKey}) {
-		return
-	}
 	if input.Data.Attributes.AuthKey != services.REDACTED_VALUE {
 		tool.AuthKey = input.Data.Attributes.AuthKey
 	}
 	if moveTo != nil && !a.requireSecretRefsStayIn(c, *moveTo, map[string]string{"auth_key": tool.AuthKey}) {
 		return
 	}
-
-	// Namespace change requires admin authorization
-	if input.Data.Attributes.Namespace != tool.Namespace {
-		_, exists := c.Get("user")
-		if !exists || !a.holdsIn(c, refsIn, authz.Write("tools")) {
-			c.JSON(http.StatusForbidden, ErrorResponse{Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Forbidden", Detail: "Only administrators can change namespace"}}})
-			return
-		}
-	}
-	if !a.validateGovernedMetadataInput(c, models.GovernedObjectTypeTool, input.Data.Attributes.GovernedMetadata, false) {
-		return
-	}
 	tool.Namespace = input.Data.Attributes.Namespace
-
-	if !validateTracingContentModeMax(c, input.Data.Attributes.TracingContentModeMax) {
-		return
-	}
-	if !a.requireTracingWrite(c, tracingCapChanged(input.Data.Attributes.TracingContentModeMax, tool.TracingContentModeMax)) {
-		return
-	}
 	if input.Data.Attributes.TracingContentModeMax != nil {
 		tool.TracingContentModeMax = *input.Data.Attributes.TracingContentModeMax
 	}
-
-	if tool.AllowInternalHost, ok = allowInternalHostUpdate(c, tool.AllowInternalHost, input.Data.Attributes.AllowInternalHost); !ok {
-		return
+	if input.Data.Attributes.AllowInternalHost != nil {
+		tool.AllowInternalHost = *input.Data.Attributes.AllowInternalHost
 	}
 
 	// Access methods; an omitted switch keeps its value.
@@ -415,6 +359,23 @@ func (a *API) updateTool(c *gin.Context) {
 		tool.AddOperation(op)
 	}
 
+	// data.attributes.external_id can be set once, while the tool has none
+	// (adoption, TAS-49); omitted, the stored one is kept.
+	ref, err := bindExternalRef(c)
+	if err != nil {
+		a.writeExternalIDError(c, services.ExternalKindTool, "", err)
+		return
+	}
+	if !refuseToolRelationRefs(c) {
+		return
+	}
+	if ref.ExternalID != "" {
+		tool.ExternalID = ref.ExternalID
+	}
+	if ref.ManagedBy != "" {
+		tool.ManagedBy = ref.ManagedBy
+	}
+
 	// The move goes first, so the stored Workspace matches the checks
 	// made against the destination; a failed update puts it back.
 	finishMove, ok := a.beginMove(c, &models.Tool{}, tool.ID, tool.WorkspaceID, moveTo)
@@ -426,6 +387,10 @@ func (a *API) updateTool(c *gin.Context) {
 	// Save changes
 	if err := tool.Update(a.config.DB); err != nil {
 		if respondToolSlugConflict(c, err) {
+			return
+		}
+		if externalRefWriteError(err) {
+			a.writeExternalIDError(c, services.ExternalKindTool, ref.ExternalID, err)
 			return
 		}
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
@@ -504,6 +469,14 @@ func (a *API) getAllTools(c *gin.Context) {
 
 	if opts.Filters, ok = a.listWorkspaceScopes(c, "tools", ""); !ok {
 		return
+	}
+	// ?external_id= (TAS-49).
+	extFilter, ok := externalIDListFilter(c)
+	if !ok {
+		return
+	}
+	if extFilter != nil {
+		opts.Filters = append(opts.Filters, extFilter)
 	}
 	tools, totalCount, totalPages, err := a.service.GetAllTools(pageSize, pageNumber, all, opts)
 	if err != nil {
@@ -1290,7 +1263,8 @@ func serializeTool(tool *models.Tool, db *gorm.DB) ToolResponse {
 
 			TracingContentModeMax: tool.TracingContentModeMax,
 
-			ToolGatewayAccess: toolGatewayAccess(tool),
+			ToolGatewayAccess:     toolGatewayAccess(tool),
+			ExternalRefAttributes: externalRefAttributes(tool.ExternalRef, tool.UpdatedAt),
 		},
 	}
 
@@ -1340,7 +1314,8 @@ func serializeToolSlim(tool *models.Tool, db *gorm.DB) ToolResponse {
 			Filters:        serializeFiltersForTool(filters),
 			Dependencies:   serializeToolsPointersSlim(dependencies, db),
 
-			ToolGatewayAccess: toolGatewayAccess(tool),
+			ToolGatewayAccess:     toolGatewayAccess(tool),
+			ExternalRefAttributes: externalRefAttributes(tool.ExternalRef, tool.UpdatedAt),
 		},
 	}
 

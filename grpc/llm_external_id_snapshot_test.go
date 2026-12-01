@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"encoding/base64"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -43,4 +44,36 @@ func TestSnapshotChecksum_UnchangedByNoOpLLMApply(t *testing.T) {
 	}
 	assert.True(t, apply("gpt-4o-mini").Changed)
 	assert.NotEqual(t, before, checksum(), "a real change does change it")
+}
+
+// The same for a tool.
+func TestSnapshotChecksum_UnchangedByNoOpToolApply(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	svc := services.NewService(db)
+	spec := `{"openapi":"3.0.0","info":{"title":"T","version":"1"},"servers":[{"url":"https://api.example.com"}],` +
+		`"paths":{"/items":{"get":{"operationId":"listItems","responses":{"200":{"description":"OK"}}}}}}`
+	apply := func(desc string) services.ApplyResult[models.Tool] {
+		t.Helper()
+		tool := &models.Tool{Name: "Snapshot Tool", Description: desc, ToolType: models.ToolTypeREST,
+			OASSpec: base64.StdEncoding.EncodeToString([]byte(spec)), Active: true}
+		tool.AddOperation("listItems")
+		res, err := services.Apply(context.Background(), db, svc.ToolApplyAdapter(), "tools/snapshot", tool,
+			services.ApplyOptions[models.Tool]{ManagedBy: "tyk-operator"})
+		require.NoError(t, err)
+		return res
+	}
+	checksum := func() string {
+		t.Helper()
+		snapshot, err := server.getConfigurationSnapshot("")
+		require.NoError(t, err)
+		return snapshot.Checksum
+	}
+	require.True(t, apply("a").Created)
+	before := checksum()
+	for i := 0; i < 2; i++ {
+		assert.False(t, apply("a").Changed)
+		assert.Equal(t, before, checksum(), "no-op apply %d", i+1)
+	}
+	assert.True(t, apply("b").Changed)
+	assert.NotEqual(t, before, checksum())
 }

@@ -141,56 +141,6 @@ func sortedKeys(m map[string]string) []string {
 	return keys
 }
 
-// filterExternalIDsProbe reads data.attributes.filter_external_ids.
-type filterExternalIDsProbe struct {
-	Data struct {
-		Attributes struct {
-			FilterExternalIDs *[]string `json:"filter_external_ids"`
-		} `json:"attributes"`
-	} `json:"data"`
-}
-
-// resolveFilterExternalIDs reads data.attributes.filter_external_ids from
-// the body (bound with ShouldBindBodyWith) and resolves it to filter ids in
-// the given order. present is false when the body has none. filtersSent says
-// the body also has numeric filters: both is a 400. It writes the response
-// (400, or 422 naming the unknown external_ids) and returns ok false on a
-// failure.
-func (a *API) resolveFilterExternalIDs(c *gin.Context, filtersSent bool) (ids []uint, present, ok bool) {
-	var probe filterExternalIDsProbe
-	if err := c.ShouldBindBodyWith(&probe, binding.JSON); err != nil {
-		simpleError(c, http.StatusBadRequest, "Bad Request", err.Error())
-		return nil, false, false
-	}
-	refs := probe.Data.Attributes.FilterExternalIDs
-	if refs == nil {
-		return nil, false, true
-	}
-	if filtersSent {
-		simpleError(c, http.StatusBadRequest, "Bad Request", "send filters or filter_external_ids, not both")
-		return nil, true, false
-	}
-	ids, err := services.ResolveExternalIDs(a.service.DB, services.ExternalKindFilter, *refs)
-	if err != nil {
-		a.writeExternalIDError(c, services.ExternalKindFilter, "", err)
-		return nil, true, false
-	}
-	return ids, true, true
-}
-
-// requireLiveIDs answers 422, naming the missing ones, when a relationship
-// given by id names objects of kind that do not exist (or are deleted)
-// (services.RequireLiveIDs), so a write refuses it before anything is
-// written, like an unknown external_id. It reports whether the request may
-// go on.
-func (a *API) requireLiveIDs(c *gin.Context, kind services.ExternalKind, ids []uint) bool {
-	if err := services.RequireLiveIDs(a.service.DB, kind, ids); err != nil {
-		a.writeExternalIDError(c, kind, "", err)
-		return false
-	}
-	return true
-}
-
 // llmFilterIDs is an LLM write's filter chain: filter_external_ids resolved
 // in order when the body sends them, else the filter ids, which are checked
 // when sent (filtersSent). Either way nothing is written for an unknown one
@@ -207,6 +157,12 @@ func (a *API) llmFilterIDs(c *gin.Context, ids []uint, filtersSent bool) ([]uint
 		return nil, false
 	}
 	return ids, true
+}
+
+// resolveFilterExternalIDs is resolveExternalIDsAttr for
+// filter_external_ids.
+func (a *API) resolveFilterExternalIDs(c *gin.Context, filtersSent bool) (ids []uint, present, ok bool) {
+	return a.resolveExternalIDsAttr(c, "filter_external_ids", services.ExternalKindFilter, filtersSent)
 }
 
 func filtersOf(ids []uint) []*models.Filter {
@@ -316,10 +272,9 @@ func (a *API) authorizeLLMExternalID(c *gin.Context, op externalIDOp, stored *mo
 }
 
 // llmExternalRefError answers a POST or PATCH /llms error about the
-// external_id (invalid, taken, immutable) and reports whether it did.
+// external_id and reports whether it did.
 func (a *API) llmExternalRefError(c *gin.Context, extID string, err error) bool {
-	if errors.Is(err, models.ErrInvalidExternalID) || errors.Is(err, models.ErrInvalidManagedBy) ||
-		errors.Is(err, models.ErrExternalIDImmutable) || models.IsUniqueViolation(err) {
+	if externalRefWriteError(err) {
 		a.writeExternalIDError(c, services.ExternalKindLLM, extID, err)
 		return true
 	}

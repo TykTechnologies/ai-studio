@@ -930,6 +930,8 @@ func (a *API) setupRoutes() error {
 	v1.InWorkspace().PUT("/tools/:id/filters", authz.Write("tools"), a.onObject(&models.Tool{}, authz.Write("tools")), a.setToolFilters)
 	v1.InWorkspace().GET("/tools/:id/dependents", authz.Read("tools"), a.getToolDependents)
 	v1.InWorkspace().HandleFn("POST", "/tools/bulk", bulkActionPermission("tools"), a.bulkTools)
+	// PUT, GET and DELETE /tools/by-external-id/{external_id} (TAS-49).
+	registerExternalIDRoutes(v1.InWorkspace(), a.toolExternalIDRoutes())
 
 	// Tools import from a Tyk Dashboard connection (Enterprise; CE answers 403)
 	v1.GET("/tools/import/tyk/connections", authz.Write("tools"), a.listToolImportConnections)
