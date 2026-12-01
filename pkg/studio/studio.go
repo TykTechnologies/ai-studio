@@ -30,24 +30,25 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/TykTechnologies/midsommar/v2/analytics"
-	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/api"
 	"github.com/TykTechnologies/midsommar/v2/auth"
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/grpc"
 	"github.com/TykTechnologies/midsommar/v2/logger"
-	"github.com/TykTechnologies/midsommar/v2/pkg/filterscript"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/notifications"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace/declared"
 	"github.com/TykTechnologies/midsommar/v2/pkg/cluster"
 	"github.com/TykTechnologies/midsommar/v2/pkg/corsutil"
 	"github.com/TykTechnologies/midsommar/v2/pkg/dbstate"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/filterscript"
+	"github.com/TykTechnologies/midsommar/v2/pkg/ociplugins"
+	"github.com/TykTechnologies/midsommar/v2/pkg/otelsetup"
 	"github.com/TykTechnologies/midsommar/v2/pkg/replicas"
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
-	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
-	"github.com/TykTechnologies/midsommar/v2/pkg/ociplugins"
-	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace/declared"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tracing"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/TykTechnologies/midsommar/v2/scripting"
@@ -724,13 +725,14 @@ func New(opts Options) (_ *Studio, err error) {
 		shutdown, err := tracing.Init(backgroundCtx, tracing.Config{
 			Enabled:        conf.TracingEnabled,
 			Endpoint:       conf.TracingEndpoint,
-			ServiceName:    "tyk-ai-studio",
+			ServiceName:    otelsetup.ServiceNameStudio,
 			ServiceVersion: opts.Version,
+			InstanceID:     nodeID,
+			Edition:        otelsetup.Edition(config.IsEnterprise()),
+			Plane:          otelsetup.PlaneControl,
 		})
 		if err != nil {
 			logger.Errorf("Tracing disabled: %v", err)
-		} else if conf.TracingEnabled {
-			logger.Infof("OpenTelemetry tracing enabled, exporting to %s", conf.TracingEndpoint)
 		}
 		s.tracingShutdown = shutdown
 	}
