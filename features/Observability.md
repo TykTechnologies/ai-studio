@@ -246,7 +246,9 @@ checks to them:
   API keys, tokens, and similar) are refused over an `http://` endpoint or
   with `OTEL_EXPORTER_OTLP_[SIGNAL_]INSECURE=true`. The check is resolved in
   the SDK's order (generic, then signal-specific). The opt-out is
-  `TYK_OTEL_ALLOW_INSECURE_CREDENTIALS=true`.
+  `TYK_OTEL_ALLOW_INSECURE_CREDENTIALS=true`. When it is what lets the
+  headers through, a warning per signal names the headers variable and the
+  opt-out, never a value.
 - Credentials in an endpoint URL are refused.
 - A malformed header entry is refused, because the SDK would log it verbatim.
 

@@ -1,9 +1,13 @@
 package otelsetup
 
 import (
+	"bytes"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 )
 
 // clearOTELEnv blanks every OTEL_* variable (and the opt-out) for the test,
@@ -252,5 +256,45 @@ func assertResolved(t *testing.T, sig string, c SignalConfig, err error, ok bool
 	}
 	if strings.Contains(err.Error(), "hunter2") {
 		t.Fatalf("%s: the error quotes the secret: %v", sig, err)
+	}
+}
+
+// The opt-out lets credential headers go in clear, but never silently: one
+// warning per signal names the headers variable and the opt-out, and no value.
+func TestAllowInsecureCredentialsWarns(t *testing.T) {
+	setEnv(t, map[string]string{
+		"OTEL_EXPORTER_OTLP_ENDPOINT": "http://c:4318",
+		"OTEL_EXPORTER_OTLP_HEADERS":  "authorization=Bearer%20hunter2",
+		EnvAllowInsecureCredentials:   "true",
+	})
+	var buf bytes.Buffer
+	prev := log.Logger
+	log.Logger = zerolog.New(&buf)
+	t.Cleanup(func() { log.Logger = prev })
+
+	if c, err := ResolveTraces(LegacyTraceConfig{}); err != nil || !c.Enabled {
+		t.Fatalf("traces: %+v, %v", c, err)
+	}
+	if c, err := ResolveMetrics(); err != nil || !c.Enabled {
+		t.Fatalf("metrics: %+v, %v", c, err)
+	}
+	out := buf.String()
+	if strings.Contains(out, "hunter2") {
+		t.Fatalf("the warning quotes the secret: %s", out)
+	}
+	for _, want := range []string{`"level":"warn"`, "OTEL_EXPORTER_OTLP_HEADERS", EnvAllowInsecureCredentials, "otel traces export", "otel metrics export"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log lacks %q: %s", want, out)
+		}
+	}
+
+	// Over TLS nothing is allowed by the opt-out, so nothing is logged.
+	buf.Reset()
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://c:4318")
+	if _, err := ResolveTraces(LegacyTraceConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("logged over TLS: %s", buf.String())
 	}
 }

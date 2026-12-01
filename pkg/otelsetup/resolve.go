@@ -230,10 +230,16 @@ func checkEnvTransport(s signal, legacyEndpoint, protocol string) error {
 			}
 		}
 	}
-	if headersVar != "" && insecure && !allowInsecureCredentials() {
+	if headersVar == "" || !insecure {
+		return nil
+	}
+	if !allowInsecureCredentials() {
 		return fmt.Errorf("%s carries credentials that would be sent in clear (http:// endpoint or OTEL_EXPORTER_OTLP_INSECURE); use TLS or set %s=true",
 			headersVar, EnvAllowInsecureCredentials)
 	}
+	// Allowed, but never silently: names only, never a value.
+	log.Warn().Str("headers_variable", headersVar).Str("opt_out", EnvAllowInsecureCredentials).
+		Msgf("otel %s export: credential headers are sent in clear because %s=true", strings.ToLower(string(s)), EnvAllowInsecureCredentials)
 	return nil
 }
 
