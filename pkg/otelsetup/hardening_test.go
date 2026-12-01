@@ -143,3 +143,49 @@ func TestPlainHTTPEndpointNeedsNoTLSInsecure(t *testing.T) {
 		t.Error("tls.ca_file with an http:// endpoint was accepted (metrics)")
 	}
 }
+
+// Configured file paths may not climb out with "..", once cleaned (defence in
+// depth: they are operator configuration). Absolute and plain relative paths
+// work; the error names the field, never the path.
+func TestConfiguredPathsRefuseDotDot(t *testing.T) {
+	cases := []struct {
+		path    string
+		refused bool
+	}{
+		{"/var/run/secrets/otel/token", false},
+		{"/var/run/secrets/../otel/token", false}, // cleans to /var/run/otel/token
+		{"secrets/token", false},
+		{"./token", false},
+		{"..hidden/token", false},
+		{"../hunter2", true},
+		{"secrets/../../hunter2", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.path, func(t *testing.T) {
+			_, err := ResolveSecret("file:" + tc.path)
+			refused := err != nil && strings.Contains(err.Error(), "'..'")
+			if refused != tc.refused {
+				t.Fatalf("ResolveSecret(file:%s) err = %v, want refused %v", tc.path, err, tc.refused)
+			}
+			for _, field := range []string{"tls.ca_file", "tls.cert_file", "tls.key_file"} {
+				c := ExporterConfig{Endpoint: "c:4317"}
+				switch field {
+				case "tls.ca_file":
+					c.TLS.CAFile = tc.path
+				case "tls.cert_file":
+					c.TLS.CertFile = tc.path
+				default:
+					c.TLS.KeyFile = tc.path
+				}
+				_, err := c.tlsConfig()
+				refused := err != nil && strings.Contains(err.Error(), field+" must not contain")
+				if refused != tc.refused {
+					t.Errorf("%s=%s: err = %v, want refused %v", field, tc.path, err, tc.refused)
+				}
+				if err != nil && strings.Contains(err.Error(), "hunter2") {
+					t.Errorf("%s: the error quotes the path: %v", field, err)
+				}
+			}
+		})
+	}
+}

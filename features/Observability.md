@@ -258,7 +258,7 @@ Errors never quote an endpoint or a header value.
 (`NewSpanExporter` / `NewMetricExporter(ctx, ExporterConfig)`, gRPC and
 `http/protobuf`). These builders moved from the Enterprise `otelexport`
 package. `ExporterConfig` keeps that exporters file's YAML keys. Header values
-may be `env:NAME` or `file:/path` and are resolved at build time. Defaults
+may be `env:NAME` or `file:/path` and are resolved at build time. A `file:` path or `tls.*_file` path that still contains `..` after cleaning is refused (defence in depth). Defaults
 are gzip, a 10 s timeout and retry for up to 1 min.
 - Every transport setting is passed explicitly, so `OTEL_EXPORTER_OTLP_*`
   (headers in particular) never leaks into an explicitly configured

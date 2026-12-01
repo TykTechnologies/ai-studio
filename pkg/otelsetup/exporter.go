@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -186,7 +187,11 @@ func ResolveSecret(v string) (string, error) {
 		}
 		return val, nil
 	case strings.HasPrefix(v, "file:"):
-		b, err := os.ReadFile(strings.TrimPrefix(v, "file:"))
+		path := strings.TrimPrefix(v, "file:")
+		if err := checkPath("file: reference", path); err != nil {
+			return "", err
+		}
+		b, err := os.ReadFile(path)
 		if err != nil {
 			return "", err
 		}
@@ -212,7 +217,25 @@ func (c ExporterConfig) headers() (map[string]string, error) {
 	return out, nil
 }
 
+// checkPath refuses a configured file path that still climbs out of its
+// directory ("..") once cleaned. The paths are operator configuration, so
+// this is defence in depth; absolute paths (/var/run/secrets/...) and plain
+// relative ones are fine. The error names the field, never the path.
+func checkPath(field, path string) error {
+	for _, elem := range strings.Split(filepath.ToSlash(filepath.Clean(path)), "/") {
+		if elem == ".." {
+			return fmt.Errorf("%s must not contain a '..' path element", field)
+		}
+	}
+	return nil
+}
+
 func (c ExporterConfig) tlsConfig() (*tls.Config, error) {
+	for field, path := range map[string]string{"tls.ca_file": c.TLS.CAFile, "tls.cert_file": c.TLS.CertFile, "tls.key_file": c.TLS.KeyFile} {
+		if err := checkPath(field, path); err != nil {
+			return nil, err
+		}
+	}
 	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
 	if c.TLS.CAFile != "" {
 		pem, err := os.ReadFile(c.TLS.CAFile)
