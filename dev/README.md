@@ -242,6 +242,11 @@ make dev-start-full    # then start the stack (or recreate studio/gateway, below
   e.g. `make dev-otel-dump | grep '^{' | jq ...`. `make dev-otel-reset` empties it.
 - Config: `dev/otel-collector.yaml`.
 
+> **Not yet:** nothing reads the `OTEL_*` variables until the TAS-41 tracing
+> config and TAS-42 OTLP metrics work lands, so `make dev-otel` with the
+> template exports nothing. Until then uncomment the legacy `ENABLE_TRACING` +
+> `TRACING_ENDPOINT` lines in `dev/.env.otel` (traces only).
+
 **Pointing the services at it.** Compose passes `dev/.env.otel` to `studio` and
 `gateway` as process environment; the file is optional, so without it nothing
 changes. One file switches export on for both planes without editing
@@ -253,7 +258,7 @@ environment, such as one from `dev/.env.otel`, wins). The template sets the gene
 `..._METRICS_ENDPOINT` for one signal, or `OTEL_TRACES_EXPORTER=none` /
 `OTEL_METRICS_EXPORTER=none` to turn one off. The legacy
 `ENABLE_TRACING=true` + `TRACING_ENDPOINT=otel-collector:4317` (traces, gRPC
-only) works too. Per-service values (for example `OTEL_SERVICE_NAME`) go in the
+only) is also in the template, commented out. Per-service values (for example `OTEL_SERVICE_NAME`) go in the
 service's `environment:` instead, since the file is shared.
 
 The environment is read when a container is **created**, so after creating or

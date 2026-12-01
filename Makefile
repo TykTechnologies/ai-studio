@@ -1503,7 +1503,7 @@ dev-otel:
 
 # Print what the collector's file exporter wrote (OTLP/JSON, one batch per line)
 dev-otel-dump:
-	@docker run --rm -v midsommar-otel-data:/data:ro alpine:3 sh -c \
+	@docker run --rm -v midsommar-otel-data:/data:ro alpine:3.20 sh -c \
 		'for f in /data/traces.jsonl /data/metrics.jsonl; do echo "== $$f"; cat $$f 2>/dev/null; done'
 
 # Empty the file exporter output (stops and restarts the collector)

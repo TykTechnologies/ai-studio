@@ -2,7 +2,7 @@
 #
 # Receives OTLP from Studio and the microgateway and keeps everything local:
 #   - debug exporter: spans in detail, metrics as a one-line summary per push,
-#     in the container log (make dev-otel-tail)
+#     in the container log (make dev-tail-otel-collector)
 #   - file exporter: one OTLP/JSON document per line in the midsommar-otel-data
 #     volume, /data/traces.jsonl and /data/metrics.jsonl (make dev-otel-dump),
 #     so end-to-end checks can assert on attributes without parsing log text.
