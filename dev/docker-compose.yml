@@ -68,9 +68,8 @@ services:
         echo "Starting AI Studio...";
         exec /app/tmp/studio -env=/app/dev/.env
       '
-    # OTEL_* settings for the opt-in collector (make dev-otel). They must be
-    # process environment, not dev/.env: Studio reads dev/.env into its own
-    # config only, and the OTel SDK reads the process environment.
+    # OTEL_* settings for the opt-in collector (make dev-otel), shared with
+    # the gateway. Container environment wins over the same key in dev/.env.
     env_file:
       - path: .env.otel
         required: false

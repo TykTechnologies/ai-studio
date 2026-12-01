@@ -244,9 +244,10 @@ make dev-start-full    # then start the stack (or recreate studio/gateway, below
 
 **Pointing the services at it.** Compose passes `dev/.env.otel` to `studio` and
 `gateway` as process environment; the file is optional, so without it nothing
-changes. Put `OTEL_*` variables there, not in `dev/.env`: Studio reads
-`dev/.env` into its own configuration only, while the OTel SDK reads the
-process environment. The template sets the generic
+changes. One file switches export on for both planes without editing
+`dev/.env` or `dev/.env.gateway` (those work too: both binaries export their
+env file into the process environment, but a value already in the container
+environment, such as one from `dev/.env.otel`, wins). The template sets the generic
 `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317`, which turns on
 **both** traces and metrics; use `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` or
 `..._METRICS_ENDPOINT` for one signal, or `OTEL_TRACES_EXPORTER=none` /
