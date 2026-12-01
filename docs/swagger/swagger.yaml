@@ -651,6 +651,8 @@ definitions:
             type: array
           description:
             type: string
+          external_id:
+            type: string
           guardrail_capability:
             description: |-
               GuardrailCapability is the attested capability ("" = unattested,
@@ -671,6 +673,8 @@ definitions:
             items:
               type: integer
             type: array
+          managed_by:
+            type: string
           mcp_server_ids:
             description: Tyk-managed MCP servers bound to the app (Enterprise).
             items:
@@ -702,6 +706,10 @@ definitions:
             items:
               $ref: '#/definitions/api.PluginResourceOutput'
             type: array
+          resource_version:
+            description: The object's version (its last update, RFC 3339 to the microsecond);
+              also the ETag of PUT and GET by external_id.
+            type: string
           semantic_router_ids:
             description: Semantic Routers the app is granted (Enterprise).
             items:
@@ -1267,11 +1275,19 @@ definitions:
     properties:
       attributes:
         properties:
+          external_id:
+            type: string
           llm_names:
             items:
               type: string
             type: array
+          managed_by:
+            type: string
           name:
+            type: string
+          resource_version:
+            description: The object's version (its last update, RFC 3339 to the microsecond);
+              also the ETag of PUT and GET by external_id.
             type: string
           workspace_id:
             type: integer
@@ -1573,11 +1589,19 @@ definitions:
             items:
               $ref: '#/definitions/api.DatasourceResponse'
             type: array
+          external_id:
+            type: string
           icon:
             type: string
           long_description:
             type: string
+          managed_by:
+            type: string
           name:
+            type: string
+          resource_version:
+            description: The object's version (its last update, RFC 3339 to the microsecond);
+              also the ETag of PUT and GET by external_id.
             type: string
           short_description:
             type: string
@@ -1709,6 +1733,8 @@ definitions:
             type: integer
           embedder_name:
             type: string
+          external_id:
+            type: string
           files:
             items:
               $ref: '#/definitions/api.FileStoreResponse'
@@ -1721,12 +1747,18 @@ definitions:
             type: string
           long_description:
             type: string
+          managed_by:
+            type: string
           name:
             type: string
           namespace:
             type: string
           privacy_score:
             type: integer
+          resource_version:
+            description: The object's version (its last update, RFC 3339 to the microsecond);
+              also the ETag of PUT and GET by external_id.
+            type: string
           short_description:
             type: string
           tags:
@@ -2019,11 +2051,19 @@ definitions:
         type: object
       description:
         type: string
+      external_id:
+        type: string
       kind:
+        type: string
+      managed_by:
         type: string
       name:
         type: string
       namespace:
+        type: string
+      resource_version:
+        description: The object's version (its last update, RFC 3339 to the microsecond);
+          also the ETag of PUT and GET by external_id.
         type: string
       response_filter:
         type: boolean
@@ -2193,6 +2233,12 @@ definitions:
         type: object
       docsURL:
         type: string
+      externallyManagedReadOnly:
+        description: |-
+          ExternallyManagedReadOnly mirrors EXTERNALLY_MANAGED_READ_ONLY: the
+          console then offers no edit or delete for objects with a managed_by.
+          The API does not change.
+        type: boolean
       is_enterprise:
         type: boolean
       loginURL:
@@ -2230,7 +2276,15 @@ definitions:
         items:
           $ref: '#/definitions/api.DataCatalogueResponse'
         type: array
+      external_id:
+        type: string
+      managed_by:
+        type: string
       name:
+        type: string
+      resource_version:
+        description: The object's version (its last update, RFC 3339 to the microsecond);
+          also the ETag of PUT and GET by external_id.
         type: string
       roles:
         items:
@@ -2586,6 +2640,8 @@ definitions:
             type: string
           dont_log_bodies:
             type: boolean
+          external_id:
+            type: string
           failover:
             $ref: '#/definitions/models.LLMFailover'
           filters:
@@ -2597,6 +2653,8 @@ definitions:
           logo_url:
             type: string
           long_description:
+            type: string
+          managed_by:
             type: string
           metadata:
             additionalProperties: true
@@ -2615,6 +2673,10 @@ definitions:
             $ref: '#/definitions/models.LLMPriceMultipliers'
           privacy_score:
             type: integer
+          resource_version:
+            description: The object's version (its last update, RFC 3339 to the microsecond);
+              also the ETag of PUT and GET by external_id.
+            type: string
           selectable_models:
             items:
               type: string
@@ -2993,7 +3055,15 @@ definitions:
             type: number
           currency:
             type: string
+          external_id:
+            type: string
+          managed_by:
+            type: string
           model_name:
+            type: string
+          resource_version:
+            description: The object's version (its last update, RFC 3339 to the microsecond);
+              also the ETag of PUT and GET by external_id.
             type: string
           vendor:
             type: string
@@ -4044,12 +4114,16 @@ definitions:
     properties:
       attributes:
         properties:
+          external_id:
+            type: string
           has_value:
             description: |-
               HasValue says whether the secret holds a non-empty value without
               exposing it, so the list can flag a placeholder that was never
               filled in.
             type: boolean
+          managed_by:
+            type: string
           referenced_by:
             description: |-
               ReferencedBy lists the objects that read this secret through a
@@ -4057,6 +4131,10 @@ definitions:
             items:
               $ref: '#/definitions/api.SecretReferenceResponse'
             type: array
+          resource_version:
+            description: The object's version (its last update, RFC 3339 to the microsecond);
+              also the ETag of PUT and GET by external_id.
+            type: string
           value:
             type: string
           var_name:
@@ -4299,11 +4377,19 @@ definitions:
     properties:
       attributes:
         properties:
+          external_id:
+            type: string
           icon:
             type: string
           long_description:
             type: string
+          managed_by:
+            type: string
           name:
+            type: string
+          resource_version:
+            description: The object's version (its last update, RFC 3339 to the microsecond);
+              also the ETag of PUT and GET by external_id.
             type: string
           short_description:
             type: string
@@ -4469,6 +4555,8 @@ definitions:
         type: array
       description:
         type: string
+      external_id:
+        type: string
       file_stores:
         items:
           $ref: '#/definitions/api.FileStoreResponse'
@@ -4479,6 +4567,8 @@ definitions:
         type: array
       has_auth_key:
         type: boolean
+      managed_by:
+        type: string
       mcp_access_enabled:
         type: boolean
       mcp_endpoint_url:
@@ -4495,6 +4585,10 @@ definitions:
         type: array
       privacy_score:
         type: integer
+      resource_version:
+        description: The object's version (its last update, RFC 3339 to the microsecond);
+          also the ETag of PUT and GET by external_id.
+        type: string
       rest_access_enabled:
         description: |-
           Access methods. Chat is always available and is not listed.
@@ -10803,6 +10897,11 @@ paths:
         in: query
         name: search
         type: string
+      - description: Only the object with this caller-defined external_id (declarative
+          management)
+        in: query
+        name: external_id
+        type: string
       produces:
       - application/json
       responses:
@@ -11728,6 +11827,136 @@ paths:
       summary: Bulk activate, deactivate or delete apps
       tags:
       - apps
+  /apps/by-external-id/{external_id}:
+    delete:
+      description: 'Deletes the App with this external_id: 204, also when there is
+        none. The external_id is free again, and the same PUT creates a new object.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete an App by external_id
+      tags:
+      - apps
+    get:
+      description: The App with this external_id. The ETag header carries its resource_version.
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.AppResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get an App by external_id
+      tags:
+      - apps
+    put:
+      consumes:
+      - application/json
+      description: 'Idempotent apply: creates the App with this external_id (201)
+        or updates it (200); an unchanged body writes nothing and emits no event (200).
+        Takes the create input; omitted operator-owned attributes are reset to their
+        create defaults. References are checked before anything is written (unknown:
+        422). A body external_id that differs from the path is a 400. A PUT never
+        moves the object to another Workspace (400). References by external_id: llm_external_ids,
+        tool_external_ids, datasource_external_ids (one form per relationship). monthly_budget,
+        budget_start_date and is_active keep their stored value when omitted. An apply
+        never mints or rotates the App''s credential.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      - description: The create input, plus optional managed_by
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.AppInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.AppResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.AppResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create or update an App by external_id
+      tags:
+      - apps
   /apps/by-name:
     get:
       consumes:
@@ -12593,6 +12822,11 @@ paths:
         in: query
         name: sort
         type: string
+      - description: Only the object with this caller-defined external_id (declarative
+          management)
+        in: query
+        name: external_id
+        type: string
       produces:
       - application/json
       responses:
@@ -12939,6 +13173,136 @@ paths:
       security:
       - BearerAuth: []
       summary: Set the routers published in an LLM catalogue
+      tags:
+      - catalogues
+  /catalogues/by-external-id/{external_id}:
+    delete:
+      description: 'Deletes the LLM catalogue with this external_id: 204, also when
+        there is none. The external_id is free again, and the same PUT creates a new
+        object.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete an LLM catalogue by external_id
+      tags:
+      - catalogues
+    get:
+      description: The LLM catalogue with this external_id. The ETag header carries
+        its resource_version.
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.CatalogueResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get an LLM catalogue by external_id
+      tags:
+      - catalogues
+    put:
+      consumes:
+      - application/json
+      description: 'Idempotent apply: creates the LLM catalogue with this external_id
+        (201) or updates it (200); an unchanged body writes nothing and emits no event
+        (200). Takes the create input; omitted operator-owned attributes are reset
+        to their create defaults. References are checked before anything is written
+        (unknown: 422). A body external_id that differs from the path is a 400. A
+        PUT never moves the object to another Workspace (400). Enterprise (Community
+        Edition: 402). Members by external_id: llm_external_ids.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      - description: The create input, plus optional managed_by
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.CatalogueInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.CatalogueResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.CatalogueResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create or update an LLM catalogue by external_id
       tags:
       - catalogues
   /catalogues/search:
@@ -15276,6 +15640,11 @@ paths:
         in: query
         name: sort
         type: string
+      - description: Only the object with this caller-defined external_id (declarative
+          management)
+        in: query
+        name: external_id
+        type: string
       produces:
       - application/json
       responses:
@@ -15650,6 +16019,136 @@ paths:
       summary: Get data catalogues by datasource (Community Edition)
       tags:
       - data-catalogues
+  /data-catalogues/by-external-id/{external_id}:
+    delete:
+      description: 'Deletes the data catalogue with this external_id: 204, also when
+        there is none. The external_id is free again, and the same PUT creates a new
+        object.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a data catalogue by external_id
+      tags:
+      - data-catalogues
+    get:
+      description: The data catalogue with this external_id. The ETag header carries
+        its resource_version.
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.DataCatalogueResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a data catalogue by external_id
+      tags:
+      - data-catalogues
+    put:
+      consumes:
+      - application/json
+      description: 'Idempotent apply: creates the data catalogue with this external_id
+        (201) or updates it (200); an unchanged body writes nothing and emits no event
+        (200). Takes the create input; omitted operator-owned attributes are reset
+        to their create defaults. References are checked before anything is written
+        (unknown: 422). A body external_id that differs from the path is a 400. A
+        PUT never moves the object to another Workspace (400). Enterprise (Community
+        Edition: 402). Members by external_id: datasource_external_ids.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      - description: The create input, plus optional managed_by
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.DataCatalogueInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.DataCatalogueResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.DataCatalogueResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create or update a data catalogue by external_id
+      tags:
+      - data-catalogues
   /data-catalogues/by-tag:
     get:
       consumes:
@@ -15759,6 +16258,11 @@ paths:
           created_at, updated_at, privacy_score, active'
         in: query
         name: sort
+        type: string
+      - description: Only the object with this caller-defined external_id (declarative
+          management)
+        in: query
+        name: external_id
         type: string
       produces:
       - application/json
@@ -16236,6 +16740,134 @@ paths:
       security:
       - BearerAuth: []
       summary: Bulk activate, deactivate or delete datasources
+      tags:
+      - datasources
+  /datasources/by-external-id/{external_id}:
+    delete:
+      description: 'Deletes the datasource with this external_id: 204, also when there
+        is none. The external_id is free again, and the same PUT creates a new object.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a datasource by external_id
+      tags:
+      - datasources
+    get:
+      description: The datasource with this external_id. The ETag header carries its
+        resource_version.
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.DatasourceResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a datasource by external_id
+      tags:
+      - datasources
+    put:
+      consumes:
+      - application/json
+      description: 'Idempotent apply: creates the datasource with this external_id
+        (201) or updates it (200); an unchanged body writes nothing and emits no event
+        (200). Takes the create input; omitted operator-owned attributes are reset
+        to their create defaults. References are checked before anything is written
+        (unknown: 422). A body external_id that differs from the path is a 400. A
+        PUT never moves the object to another Workspace (400).'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      - description: The create input, plus optional managed_by
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.DatasourceInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.DatasourceResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.DatasourceResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create or update a datasource by external_id
       tags:
       - datasources
   /datasources/by-tag:
@@ -17073,6 +17705,11 @@ paths:
         in: query
         name: sort
         type: string
+      - description: Only the object with this caller-defined external_id (declarative
+          management)
+        in: query
+        name: external_id
+        type: string
       produces:
       - application/json
       responses:
@@ -17298,6 +17935,136 @@ paths:
       summary: Bulk delete filters
       tags:
       - filters
+  /filters/by-external-id/{external_id}:
+    delete:
+      description: 'Deletes the filter or guardrail with this external_id: 204, also
+        when there is none. The external_id is free again, and the same PUT creates
+        a new object.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a filter or guardrail by external_id
+      tags:
+      - filters
+    get:
+      description: The filter or guardrail with this external_id. The ETag header
+        carries its resource_version.
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.FilterResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a filter or guardrail by external_id
+      tags:
+      - filters
+    put:
+      consumes:
+      - application/json
+      description: 'Idempotent apply: creates the filter or guardrail with this external_id
+        (201) or updates it (200); an unchanged body writes nothing and emits no event
+        (200). Takes the create input; omitted operator-owned attributes are reset
+        to their create defaults. References are checked before anything is written
+        (unknown: 422). A body external_id that differs from the path is a 400. A
+        PUT never moves the object to another Workspace (400). Enterprise; the Community
+        Edition answers 403, as POST /filters does.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      - description: The create input, plus optional managed_by
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.FilterInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.FilterResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.FilterResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create or update a filter or guardrail by external_id
+      tags:
+      - filters
   /filters/guardrail-providers:
     get:
       description: 'Describe every guardrail provider this build knows about: detectors,
@@ -17345,6 +18112,12 @@ paths:
       consumes:
       - application/json
       description: Get a list of all groups
+      parameters:
+      - description: Only the object with this caller-defined external_id (declarative
+          management)
+        in: query
+        name: external_id
+        type: string
       produces:
       - application/json
       responses:
@@ -18218,6 +18991,138 @@ paths:
       summary: Remove a user from a group
       tags:
       - groups
+  /groups/by-external-id/{external_id}:
+    delete:
+      description: 'Deletes the group (team) with this external_id: 204, also when
+        there is none. The external_id is free again, and the same PUT creates a new
+        object.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a group (team) by external_id
+      tags:
+      - groups
+    get:
+      description: The group (team) with this external_id. The ETag header carries
+        its resource_version.
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.GroupResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a group (team) by external_id
+      tags:
+      - groups
+    put:
+      consumes:
+      - application/json
+      description: 'Idempotent apply: creates the group (team) with this external_id
+        (201) or updates it (200); an unchanged body writes nothing and emits no event
+        (200). Takes the create input; omitted operator-owned attributes are reset
+        to their create defaults. References are checked before anything is written
+        (unknown: 422). A body external_id that differs from the path is a 400. A
+        PUT never moves the object to another Workspace (400). Enterprise (Community
+        Edition: 402). Catalogues by external_id: catalogue_external_ids, data_catalogue_external_ids,
+        tool_catalogue_external_ids. Members are not set by apply (a body with members
+        is a 400).'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      - description: The create input, plus optional managed_by
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.GroupInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.GroupResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.GroupResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create or update a group (team) by external_id
+      tags:
+      - groups
   /ingest/tyk-analytics:
     post:
       consumes:
@@ -18534,6 +19439,11 @@ paths:
           created_at, updated_at, privacy_score, active, vendor'
         in: query
         name: sort
+        type: string
+      - description: Only the object with this caller-defined external_id (declarative
+          management)
+        in: query
+        name: external_id
         type: string
       produces:
       - application/json
@@ -19028,6 +19938,134 @@ paths:
       security:
       - BearerAuth: []
       summary: Bulk activate, deactivate or delete LLMs
+      tags:
+      - llms
+  /llms/by-external-id/{external_id}:
+    delete:
+      description: 'Deletes the LLM with this external_id: 204, also when there is
+        none. The external_id is free again, and the same PUT creates a new object.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete an LLM by external_id
+      tags:
+      - llms
+    get:
+      description: The LLM with this external_id. The ETag header carries its resource_version.
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.LLMResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get an LLM by external_id
+      tags:
+      - llms
+    put:
+      consumes:
+      - application/json
+      description: 'Idempotent apply: creates the LLM with this external_id (201)
+        or updates it (200); an unchanged body writes nothing and emits no event (200).
+        Takes the create input; omitted operator-owned attributes are reset to their
+        create defaults. References are checked before anything is written (unknown:
+        422). A body external_id that differs from the path is a 400. A PUT never
+        moves the object to another Workspace (400). Filters by external_id: filter_external_ids
+        (chain order), instead of filters.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      - description: The create input, plus optional managed_by
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.LLMInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.LLMResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.LLMResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create or update an LLM by external_id
       tags:
       - llms
   /llms/max-privacy-score:
@@ -20175,6 +21213,11 @@ paths:
         in: query
         name: sort
         type: string
+      - description: Only the object with this caller-defined external_id (declarative
+          management)
+        in: query
+        name: external_id
+        type: string
       produces:
       - application/json
       responses:
@@ -20410,6 +21453,135 @@ paths:
       security:
       - BearerAuth: []
       summary: Update a model price and recalculate historical costs
+      tags:
+      - model-prices
+  /model-prices/by-external-id/{external_id}:
+    delete:
+      description: 'Deletes the model price with this external_id: 204, also when
+        there is none. The external_id is free again, and the same PUT creates a new
+        object.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a model price by external_id
+      tags:
+      - model-prices
+    get:
+      description: The model price with this external_id. The ETag header carries
+        its resource_version.
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ModelPriceResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a model price by external_id
+      tags:
+      - model-prices
+    put:
+      consumes:
+      - application/json
+      description: 'Idempotent apply: creates the model price with this external_id
+        (201) or updates it (200); an unchanged body writes nothing and emits no event
+        (200). Takes the create input; omitted operator-owned attributes are reset
+        to their create defaults. References are checked before anything is written
+        (unknown: 422). A body external_id that differs from the path is a 400. A
+        PUT never moves the object to another Workspace (400).'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      - description: The create input, plus optional managed_by
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.ModelPriceInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ModelPriceResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.ModelPriceResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create or update a model price by external_id
       tags:
       - model-prices
   /model-prices/by-name:
@@ -22585,6 +23757,11 @@ paths:
         in: query
         name: sort
         type: string
+      - description: Only the object with this caller-defined external_id (declarative
+          management)
+        in: query
+        name: external_id
+        type: string
       produces:
       - application/json
       responses:
@@ -22836,6 +24013,134 @@ paths:
       security:
       - BearerAuth: []
       summary: Bulk delete secrets
+      tags:
+      - secrets
+  /secrets/by-external-id/{external_id}:
+    delete:
+      description: 'Deletes the secret with this external_id: 204, also when there
+        is none. The external_id is free again, and the same PUT creates a new object.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a secret by external_id
+      tags:
+      - secrets
+    get:
+      description: The secret with this external_id. The ETag header carries its resource_version.
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SecretResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a secret by external_id
+      tags:
+      - secrets
+    put:
+      consumes:
+      - application/json
+      description: 'Idempotent apply: creates the secret with this external_id (201)
+        or updates it (200); an unchanged body writes nothing and emits no event (200).
+        Takes the create input; omitted operator-owned attributes are reset to their
+        create defaults. References are checked before anything is written (unknown:
+        422). A body external_id that differs from the path is a 400. A PUT never
+        moves the object to another Workspace (400). The value is write-only: never
+        returned. 503 when TYK_AI_SECRET_KEY is not set.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      - description: The create input, plus optional managed_by
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.SecretInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SecretResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.SecretResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create or update a secret by external_id
       tags:
       - secrets
   /semantic-routers:
@@ -23868,6 +25173,11 @@ paths:
         in: query
         name: sort
         type: string
+      - description: Only the object with this caller-defined external_id (declarative
+          management)
+        in: query
+        name: external_id
+        type: string
       produces:
       - application/json
       responses:
@@ -24338,6 +25648,136 @@ paths:
       summary: List tool catalogue tools (secure)
       tags:
       - tool-catalogues
+  /tool-catalogues/by-external-id/{external_id}:
+    delete:
+      description: 'Deletes the tool catalogue with this external_id: 204, also when
+        there is none. The external_id is free again, and the same PUT creates a new
+        object.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a tool catalogue by external_id
+      tags:
+      - tool-catalogues
+    get:
+      description: The tool catalogue with this external_id. The ETag header carries
+        its resource_version.
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ToolCatalogueResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a tool catalogue by external_id
+      tags:
+      - tool-catalogues
+    put:
+      consumes:
+      - application/json
+      description: 'Idempotent apply: creates the tool catalogue with this external_id
+        (201) or updates it (200); an unchanged body writes nothing and emits no event
+        (200). Takes the create input; omitted operator-owned attributes are reset
+        to their create defaults. References are checked before anything is written
+        (unknown: 422). A body external_id that differs from the path is a 400. A
+        PUT never moves the object to another Workspace (400). Enterprise (Community
+        Edition: 402). Members by external_id: tool_external_ids.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      - description: The create input, plus optional managed_by
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.ToolCatalogueInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ToolCatalogueResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.ToolCatalogueResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create or update a tool catalogue by external_id
+      tags:
+      - tool-catalogues
   /tool-catalogues/search:
     get:
       description: Search for tool catalogues using a query string
@@ -24381,6 +25821,11 @@ paths:
           created_at, updated_at, privacy_score, active'
         in: query
         name: sort
+        type: string
+      - description: Only the object with this caller-defined external_id (declarative
+          management)
+        in: query
+        name: external_id
         type: string
       produces:
       - application/json
@@ -25431,6 +26876,134 @@ paths:
       security:
       - BearerAuth: []
       summary: Bulk activate, deactivate or delete tools
+      tags:
+      - tools
+  /tools/by-external-id/{external_id}:
+    delete:
+      description: 'Deletes the tool with this external_id: 204, also when there is
+        none. The external_id is free again, and the same PUT creates a new object.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a tool by external_id
+      tags:
+      - tools
+    get:
+      description: The tool with this external_id. The ETag header carries its resource_version.
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ToolResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a tool by external_id
+      tags:
+      - tools
+    put:
+      consumes:
+      - application/json
+      description: 'Idempotent apply: creates the tool with this external_id (201)
+        or updates it (200); an unchanged body writes nothing and emits no event (200).
+        Takes the create input; omitted operator-owned attributes are reset to their
+        create defaults. References are checked before anything is written (unknown:
+        422). A body external_id that differs from the path is a 400. A PUT never
+        moves the object to another Workspace (400). References by external_id: filter_external_ids,
+        dependency_external_ids. active keeps its stored value when omitted.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      - description: The create input, plus optional managed_by
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.ToolInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ToolResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.ToolResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create or update a tool by external_id
       tags:
       - tools
   /tools/by-type:

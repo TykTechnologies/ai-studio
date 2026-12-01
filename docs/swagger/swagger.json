@@ -2786,6 +2786,12 @@
                         "description": "Search term (searches name, description, and user)",
                         "name": "search",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only the object with this caller-defined external_id (declarative management)",
+                        "name": "external_id",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -2900,6 +2906,194 @@
                     },
                     "403": {
                         "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/apps/by-external-id/{external_id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The App with this external_id. The ETag header carries its resource_version.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "apps"
+                ],
+                "summary": "Get an App by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.AppResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Idempotent apply: creates the App with this external_id (201) or updates it (200); an unchanged body writes nothing and emits no event (200). Takes the create input; omitted operator-owned attributes are reset to their create defaults. References are checked before anything is written (unknown: 422). A body external_id that differs from the path is a 400. A PUT never moves the object to another Workspace (400). References by external_id: llm_external_ids, tool_external_ids, datasource_external_ids (one form per relationship). monthly_budget, budget_start_date and is_active keep their stored value when omitted. An apply never mints or rotates the App's credential.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "apps"
+                ],
+                "summary": "Create or update an App by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The create input, plus optional managed_by",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.AppInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.AppResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.AppResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Deletes the App with this external_id: 204, also when there is none. The external_id is free again, and the same PUT creates a new object.",
+                "tags": [
+                    "apps"
+                ],
+                "summary": "Delete an App by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -5511,6 +5705,12 @@
                         "description": "Sort field, prefix with - for descending. One of: id, name, created_at, updated_at",
                         "name": "sort",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only the object with this caller-defined external_id (declarative management)",
+                        "name": "external_id",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -5574,6 +5774,194 @@
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/catalogues/by-external-id/{external_id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The LLM catalogue with this external_id. The ETag header carries its resource_version.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "catalogues"
+                ],
+                "summary": "Get an LLM catalogue by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.CatalogueResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Idempotent apply: creates the LLM catalogue with this external_id (201) or updates it (200); an unchanged body writes nothing and emits no event (200). Takes the create input; omitted operator-owned attributes are reset to their create defaults. References are checked before anything is written (unknown: 422). A body external_id that differs from the path is a 400. A PUT never moves the object to another Workspace (400). Enterprise (Community Edition: 402). Members by external_id: llm_external_ids.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "catalogues"
+                ],
+                "summary": "Create or update an LLM catalogue by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The create input, plus optional managed_by",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.CatalogueInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.CatalogueResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.CatalogueResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Deletes the LLM catalogue with this external_id: 204, also when there is none. The external_id is free again, and the same PUT creates a new object.",
+                "tags": [
+                    "catalogues"
+                ],
+                "summary": "Delete an LLM catalogue by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -9564,6 +9952,12 @@
                         "description": "Sort field, prefix with - for descending. One of: id, name, created_at, updated_at",
                         "name": "sort",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only the object with this caller-defined external_id (declarative management)",
+                        "name": "external_id",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -9723,6 +10117,194 @@
                     },
                     "402": {
                         "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/data-catalogues/by-external-id/{external_id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The data catalogue with this external_id. The ETag header carries its resource_version.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "data-catalogues"
+                ],
+                "summary": "Get a data catalogue by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.DataCatalogueResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Idempotent apply: creates the data catalogue with this external_id (201) or updates it (200); an unchanged body writes nothing and emits no event (200). Takes the create input; omitted operator-owned attributes are reset to their create defaults. References are checked before anything is written (unknown: 422). A body external_id that differs from the path is a 400. A PUT never moves the object to another Workspace (400). Enterprise (Community Edition: 402). Members by external_id: datasource_external_ids.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "data-catalogues"
+                ],
+                "summary": "Create or update a data catalogue by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The create input, plus optional managed_by",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.DataCatalogueInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.DataCatalogueResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.DataCatalogueResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Deletes the data catalogue with this external_id: 204, also when there is none. The external_id is free again, and the same PUT creates a new object.",
+                "tags": [
+                    "data-catalogues"
+                ],
+                "summary": "Delete a data catalogue by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -10319,6 +10901,12 @@
                         "description": "Sort field, prefix with - for descending. One of: id, name, created_at, updated_at, privacy_score, active",
                         "name": "sort",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only the object with this caller-defined external_id (declarative management)",
+                        "name": "external_id",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -10433,6 +11021,194 @@
                     },
                     "403": {
                         "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/datasources/by-external-id/{external_id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The datasource with this external_id. The ETag header carries its resource_version.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "datasources"
+                ],
+                "summary": "Get a datasource by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.DatasourceResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Idempotent apply: creates the datasource with this external_id (201) or updates it (200); an unchanged body writes nothing and emits no event (200). Takes the create input; omitted operator-owned attributes are reset to their create defaults. References are checked before anything is written (unknown: 422). A body external_id that differs from the path is a 400. A PUT never moves the object to another Workspace (400).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "datasources"
+                ],
+                "summary": "Create or update a datasource by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The create input, plus optional managed_by",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.DatasourceInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.DatasourceResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.DatasourceResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Deletes the datasource with this external_id: 204, also when there is none. The external_id is free again, and the same PUT creates a new object.",
+                "tags": [
+                    "datasources"
+                ],
+                "summary": "Delete a datasource by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -12343,6 +13119,12 @@
                         "description": "Sort field, prefix with - for descending. One of: id, name, created_at, updated_at",
                         "name": "sort",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only the object with this caller-defined external_id (declarative management)",
+                        "name": "external_id",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -12452,6 +13234,194 @@
                     },
                     "403": {
                         "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/filters/by-external-id/{external_id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The filter or guardrail with this external_id. The ETag header carries its resource_version.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "filters"
+                ],
+                "summary": "Get a filter or guardrail by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.FilterResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Idempotent apply: creates the filter or guardrail with this external_id (201) or updates it (200); an unchanged body writes nothing and emits no event (200). Takes the create input; omitted operator-owned attributes are reset to their create defaults. References are checked before anything is written (unknown: 422). A body external_id that differs from the path is a 400. A PUT never moves the object to another Workspace (400). Enterprise; the Community Edition answers 403, as POST /filters does.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "filters"
+                ],
+                "summary": "Create or update a filter or guardrail by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The create input, plus optional managed_by",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.FilterInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.FilterResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.FilterResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Deletes the filter or guardrail with this external_id: 204, also when there is none. The external_id is free again, and the same PUT creates a new object.",
+                "tags": [
+                    "filters"
+                ],
+                "summary": "Delete a filter or guardrail by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -12763,6 +13733,14 @@
                     "groups"
                 ],
                 "summary": "List all groups",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Only the object with this caller-defined external_id (declarative management)",
+                        "name": "external_id",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -12824,6 +13802,194 @@
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/groups/by-external-id/{external_id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The group (team) with this external_id. The ETag header carries its resource_version.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "groups"
+                ],
+                "summary": "Get a group (team) by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.GroupResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Idempotent apply: creates the group (team) with this external_id (201) or updates it (200); an unchanged body writes nothing and emits no event (200). Takes the create input; omitted operator-owned attributes are reset to their create defaults. References are checked before anything is written (unknown: 422). A body external_id that differs from the path is a 400. A PUT never moves the object to another Workspace (400). Enterprise (Community Edition: 402). Catalogues by external_id: catalogue_external_ids, data_catalogue_external_ids, tool_catalogue_external_ids. Members are not set by apply (a body with members is a 400).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "groups"
+                ],
+                "summary": "Create or update a group (team) by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The create input, plus optional managed_by",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.GroupInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.GroupResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.GroupResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Deletes the group (team) with this external_id: 204, also when there is none. The external_id is free again, and the same PUT creates a new object.",
+                "tags": [
+                    "groups"
+                ],
+                "summary": "Delete a group (team) by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -14603,6 +15769,12 @@
                         "description": "Sort field, prefix with - for descending. One of: id, name, created_at, updated_at, privacy_score, active, vendor",
                         "name": "sort",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only the object with this caller-defined external_id (declarative management)",
+                        "name": "external_id",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -14717,6 +15889,194 @@
                     },
                     "403": {
                         "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/llms/by-external-id/{external_id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The LLM with this external_id. The ETag header carries its resource_version.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "llms"
+                ],
+                "summary": "Get an LLM by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.LLMResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Idempotent apply: creates the LLM with this external_id (201) or updates it (200); an unchanged body writes nothing and emits no event (200). Takes the create input; omitted operator-owned attributes are reset to their create defaults. References are checked before anything is written (unknown: 422). A body external_id that differs from the path is a 400. A PUT never moves the object to another Workspace (400). Filters by external_id: filter_external_ids (chain order), instead of filters.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "llms"
+                ],
+                "summary": "Create or update an LLM by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The create input, plus optional managed_by",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.LLMInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.LLMResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.LLMResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Deletes the LLM with this external_id: 204, also when there is none. The external_id is free again, and the same PUT creates a new object.",
+                "tags": [
+                    "llms"
+                ],
+                "summary": "Delete an LLM by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -17107,6 +18467,12 @@
                         "description": "Sort field, prefix with - for descending. One of: id, name (model_name), vendor, created_at, updated_at",
                         "name": "sort",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only the object with this caller-defined external_id (declarative management)",
+                        "name": "external_id",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -17182,6 +18548,194 @@
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/model-prices/by-external-id/{external_id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The model price with this external_id. The ETag header carries its resource_version.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "model-prices"
+                ],
+                "summary": "Get a model price by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ModelPriceResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Idempotent apply: creates the model price with this external_id (201) or updates it (200); an unchanged body writes nothing and emits no event (200). Takes the create input; omitted operator-owned attributes are reset to their create defaults. References are checked before anything is written (unknown: 422). A body external_id that differs from the path is a 400. A PUT never moves the object to another Workspace (400).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "model-prices"
+                ],
+                "summary": "Create or update a model price by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The create input, plus optional managed_by",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.ModelPriceInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ModelPriceResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.ModelPriceResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Deletes the model price with this external_id: 204, also when there is none. The external_id is free again, and the same PUT creates a new object.",
+                "tags": [
+                    "model-prices"
+                ],
+                "summary": "Delete a model price by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -20827,6 +22381,12 @@
                         "description": "Sort field, prefix with - for descending. One of: id, name (var_name), created_at, updated_at",
                         "name": "sort",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only the object with this caller-defined external_id (declarative management)",
+                        "name": "external_id",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -20962,6 +22522,194 @@
                     },
                     "503": {
                         "description": "When TYK_AI_SECRET_KEY is not set",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/secrets/by-external-id/{external_id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The secret with this external_id. The ETag header carries its resource_version.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "secrets"
+                ],
+                "summary": "Get a secret by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SecretResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Idempotent apply: creates the secret with this external_id (201) or updates it (200); an unchanged body writes nothing and emits no event (200). Takes the create input; omitted operator-owned attributes are reset to their create defaults. References are checked before anything is written (unknown: 422). A body external_id that differs from the path is a 400. A PUT never moves the object to another Workspace (400). The value is write-only: never returned. 503 when TYK_AI_SECRET_KEY is not set.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "secrets"
+                ],
+                "summary": "Create or update a secret by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The create input, plus optional managed_by",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SecretInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SecretResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.SecretResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Deletes the secret with this external_id: 204, also when there is none. The external_id is free again, and the same PUT creates a new object.",
+                "tags": [
+                    "secrets"
+                ],
+                "summary": "Delete a secret by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -22797,6 +24545,12 @@
                         "description": "Sort field, prefix with - for descending. One of: id, name, created_at, updated_at",
                         "name": "sort",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only the object with this caller-defined external_id (declarative management)",
+                        "name": "external_id",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -22855,6 +24609,194 @@
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/tool-catalogues/by-external-id/{external_id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The tool catalogue with this external_id. The ETag header carries its resource_version.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "tool-catalogues"
+                ],
+                "summary": "Get a tool catalogue by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ToolCatalogueResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Idempotent apply: creates the tool catalogue with this external_id (201) or updates it (200); an unchanged body writes nothing and emits no event (200). Takes the create input; omitted operator-owned attributes are reset to their create defaults. References are checked before anything is written (unknown: 422). A body external_id that differs from the path is a 400. A PUT never moves the object to another Workspace (400). Enterprise (Community Edition: 402). Members by external_id: tool_external_ids.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "tool-catalogues"
+                ],
+                "summary": "Create or update a tool catalogue by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The create input, plus optional managed_by",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.ToolCatalogueInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ToolCatalogueResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.ToolCatalogueResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Deletes the tool catalogue with this external_id: 204, also when there is none. The external_id is free again, and the same PUT creates a new object.",
+                "tags": [
+                    "tool-catalogues"
+                ],
+                "summary": "Delete a tool catalogue by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -23578,6 +25520,12 @@
                         "description": "Sort field, prefix with - for descending. One of: id, name, created_at, updated_at, privacy_score, active",
                         "name": "sort",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only the object with this caller-defined external_id (declarative management)",
+                        "name": "external_id",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -23692,6 +25640,194 @@
                     },
                     "403": {
                         "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/tools/by-external-id/{external_id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The tool with this external_id. The ETag header carries its resource_version.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "tools"
+                ],
+                "summary": "Get a tool by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ToolResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Idempotent apply: creates the tool with this external_id (201) or updates it (200); an unchanged body writes nothing and emits no event (200). Takes the create input; omitted operator-owned attributes are reset to their create defaults. References are checked before anything is written (unknown: 422). A body external_id that differs from the path is a 400. A PUT never moves the object to another Workspace (400). References by external_id: filter_external_ids, dependency_external_ids. active keeps its stored value when omitted.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "tools"
+                ],
+                "summary": "Create or update a tool by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The create input, plus optional managed_by",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.ToolInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ToolResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.ToolResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Deletes the tool with this external_id: 204, also when there is none. The external_id is free again, and the same PUT creates a new object.",
+                "tags": [
+                    "tools"
+                ],
+                "summary": "Delete a tool by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -29504,6 +31640,9 @@
                         "description": {
                             "type": "string"
                         },
+                        "external_id": {
+                            "type": "string"
+                        },
                         "guardrail_capability": {
                             "description": "GuardrailCapability is the attested capability (\"\" = unattested,\ntreated as acting); set with PUT /apps/{id}/guardrail-capability.",
                             "type": "string"
@@ -29524,6 +31663,9 @@
                             "items": {
                                 "type": "integer"
                             }
+                        },
+                        "managed_by": {
+                            "type": "string"
                         },
                         "mcp_server_ids": {
                             "description": "Tyk-managed MCP servers bound to the app (Enterprise).",
@@ -29569,6 +31711,10 @@
                             "items": {
                                 "$ref": "#/definitions/api.PluginResourceOutput"
                             }
+                        },
+                        "resource_version": {
+                            "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
+                            "type": "string"
                         },
                         "semantic_router_ids": {
                             "description": "Semantic Routers the app is granted (Enterprise).",
@@ -30368,13 +32514,23 @@
                 "attributes": {
                     "type": "object",
                     "properties": {
+                        "external_id": {
+                            "type": "string"
+                        },
                         "llm_names": {
                             "type": "array",
                             "items": {
                                 "type": "string"
                             }
                         },
+                        "managed_by": {
+                            "type": "string"
+                        },
                         "name": {
+                            "type": "string"
+                        },
+                        "resource_version": {
+                            "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
                             "type": "string"
                         },
                         "workspace_id": {
@@ -30824,13 +32980,23 @@
                                 "$ref": "#/definitions/api.DatasourceResponse"
                             }
                         },
+                        "external_id": {
+                            "type": "string"
+                        },
                         "icon": {
                             "type": "string"
                         },
                         "long_description": {
                             "type": "string"
                         },
+                        "managed_by": {
+                            "type": "string"
+                        },
                         "name": {
+                            "type": "string"
+                        },
+                        "resource_version": {
+                            "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
                             "type": "string"
                         },
                         "short_description": {
@@ -31009,6 +33175,9 @@
                         "embedder_name": {
                             "type": "string"
                         },
+                        "external_id": {
+                            "type": "string"
+                        },
                         "files": {
                             "type": "array",
                             "items": {
@@ -31027,6 +33196,9 @@
                         "long_description": {
                             "type": "string"
                         },
+                        "managed_by": {
+                            "type": "string"
+                        },
                         "name": {
                             "type": "string"
                         },
@@ -31035,6 +33207,10 @@
                         },
                         "privacy_score": {
                             "type": "integer"
+                        },
+                        "resource_version": {
+                            "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
+                            "type": "string"
                         },
                         "short_description": {
                             "type": "string"
@@ -31450,13 +33626,23 @@
                 "description": {
                     "type": "string"
                 },
+                "external_id": {
+                    "type": "string"
+                },
                 "kind": {
+                    "type": "string"
+                },
+                "managed_by": {
                     "type": "string"
                 },
                 "name": {
                     "type": "string"
                 },
                 "namespace": {
+                    "type": "string"
+                },
+                "resource_version": {
+                    "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
                     "type": "string"
                 },
                 "response_filter": {
@@ -31680,6 +33866,10 @@
                 "docsURL": {
                     "type": "string"
                 },
+                "externallyManagedReadOnly": {
+                    "description": "ExternallyManagedReadOnly mirrors EXTERNALLY_MANAGED_READ_ONLY: the\nconsole then offers no edit or delete for objects with a managed_by.\nThe API does not change.",
+                    "type": "boolean"
+                },
                 "is_enterprise": {
                     "type": "boolean"
                 },
@@ -31728,7 +33918,17 @@
                         "$ref": "#/definitions/api.DataCatalogueResponse"
                     }
                 },
+                "external_id": {
+                    "type": "string"
+                },
+                "managed_by": {
+                    "type": "string"
+                },
                 "name": {
+                    "type": "string"
+                },
+                "resource_version": {
+                    "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
                     "type": "string"
                 },
                 "roles": {
@@ -32228,6 +34428,9 @@
                         "dont_log_bodies": {
                             "type": "boolean"
                         },
+                        "external_id": {
+                            "type": "string"
+                        },
                         "failover": {
                             "$ref": "#/definitions/models.LLMFailover"
                         },
@@ -32244,6 +34447,9 @@
                             "type": "string"
                         },
                         "long_description": {
+                            "type": "string"
+                        },
+                        "managed_by": {
                             "type": "string"
                         },
                         "metadata": {
@@ -32270,6 +34476,10 @@
                         },
                         "privacy_score": {
                             "type": "integer"
+                        },
+                        "resource_version": {
+                            "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
+                            "type": "string"
                         },
                         "selectable_models": {
                             "type": "array",
@@ -32819,7 +35029,17 @@
                         "currency": {
                             "type": "string"
                         },
+                        "external_id": {
+                            "type": "string"
+                        },
+                        "managed_by": {
+                            "type": "string"
+                        },
                         "model_name": {
+                            "type": "string"
+                        },
+                        "resource_version": {
+                            "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
                             "type": "string"
                         },
                         "vendor": {
@@ -34347,9 +36567,15 @@
                 "attributes": {
                     "type": "object",
                     "properties": {
+                        "external_id": {
+                            "type": "string"
+                        },
                         "has_value": {
                             "description": "HasValue says whether the secret holds a non-empty value without\nexposing it, so the list can flag a placeholder that was never\nfilled in.",
                             "type": "boolean"
+                        },
+                        "managed_by": {
+                            "type": "string"
                         },
                         "referenced_by": {
                             "description": "ReferencedBy lists the objects that read this secret through a\n$SECRET/\u003cname\u003e reference. Always present, empty when nothing does.",
@@ -34357,6 +36583,10 @@
                             "items": {
                                 "$ref": "#/definitions/api.SecretReferenceResponse"
                             }
+                        },
+                        "resource_version": {
+                            "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
+                            "type": "string"
                         },
                         "value": {
                             "type": "string"
@@ -34719,13 +36949,23 @@
                 "attributes": {
                     "type": "object",
                     "properties": {
+                        "external_id": {
+                            "type": "string"
+                        },
                         "icon": {
                             "type": "string"
                         },
                         "long_description": {
                             "type": "string"
                         },
+                        "managed_by": {
+                            "type": "string"
+                        },
                         "name": {
+                            "type": "string"
+                        },
+                        "resource_version": {
+                            "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
                             "type": "string"
                         },
                         "short_description": {
@@ -34943,6 +37183,9 @@
                 "description": {
                     "type": "string"
                 },
+                "external_id": {
+                    "type": "string"
+                },
                 "file_stores": {
                     "type": "array",
                     "items": {
@@ -34957,6 +37200,9 @@
                 },
                 "has_auth_key": {
                     "type": "boolean"
+                },
+                "managed_by": {
+                    "type": "string"
                 },
                 "mcp_access_enabled": {
                     "type": "boolean"
@@ -34981,6 +37227,10 @@
                 },
                 "privacy_score": {
                     "type": "integer"
+                },
+                "resource_version": {
+                    "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
+                    "type": "string"
                 },
                 "rest_access_enabled": {
                     "description": "Access methods. Chat is always available and is not listed.\nAppGrantable is false for a chat-only tool, which cannot be bound to an\nApp.",
