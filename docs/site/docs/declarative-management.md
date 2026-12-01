@@ -44,7 +44,7 @@ Every response of the managed types carries three attributes:
 |---|---|
 | `external_id` | The caller-defined ID, or `""`. |
 | `managed_by` | Which tool manages the object (for example `tyk-operator`), or `""`. Free-form, up to 64 characters. |
-| `resource_version` | The object's last update, RFC 3339 to the microsecond. Single-object responses also send it as the `ETag` header. |
+| `resource_version` | The object's last update, RFC 3339 to the microsecond. PUT and GET by `external_id` also send it as the `ETag` header. |
 
 ## Routes
 
@@ -94,11 +94,13 @@ The body is the type's create input in the usual JSON:API shape:
   |---|---|---|
   | Apps | `monthly_budget`, `budget_start_date` | The create default comes from the team's allocation or `DEFAULT_APP_BUDGET`; resetting it on every apply would lift a spending limit. |
   | Apps | `is_active` | Active on create only when the caller may publish (`apps:publish`). |
+  | Apps | `team_id`, `tracing` | The create defaults depend on context: the team's budget allocation, and a permission gate on tracing. |
+  | Apps | `plugin_resources`, MCP server and router bindings | Their targets don't take an `external_id` in this release, so a manifest can't express them; resetting them on every apply would remove bindings made in the UI. Revisited when those types get external IDs. |
   | Tools | `active` | Live on create only with `tools:publish`, otherwise a draft. |
 
   Changing one of them still needs the permission PATCH needs (for example `apps:publish` to activate an App).
 
-**No-op.** When the stored object already matches the body, the apply writes nothing: no update, no `system.<type>.updated` event, no edge push, and `resource_version` stays the same. Re-applying an unchanged manifest is free.
+**No-op.** When the stored object already matches the body, the apply writes nothing: no update, no `system.{type}.updated` event, no edge push, and `resource_version` stays the same. Re-applying an unchanged manifest is free.
 
 **Never touched by an apply:** server-owned data such as App credentials and keys, slugs derived from names, usage counters and timestamps, an object's Workspace, and the relationships each type lists below as not managed.
 
@@ -116,7 +118,7 @@ Relationships can be given by `external_id`, so a manifest never needs a numeric
 |---|---|---|
 | LLMs | `filters` | `filter_external_ids` (in filter chain order) |
 | Apps | `llm_ids`, `tool_ids`, `datasource_ids` | `llm_external_ids`, `tool_external_ids`, `datasource_external_ids` |
-| Tools | (by external_id only) | `filter_external_ids`, `dependency_external_ids` |
+| Tools | `filters`, `dependencies` | `filter_external_ids`, `dependency_external_ids` |
 | Teams | `catalogues`, `data_catalogues`, `tool_catalogues` | `catalogue_external_ids`, `data_catalogue_external_ids`, `tool_catalogue_external_ids` |
 | LLM catalogues | (by external_id only) | `llm_external_ids` |
 | Data catalogues | (by external_id only) | `datasource_external_ids` |
@@ -126,11 +128,11 @@ Relationships can be given by `external_id`, so a manifest never needs a numeric
 - An unknown reference is a 422 with `meta.kind` and `meta.missing`, and nothing is written.
 - Resolving references needs read permission on the referenced type (403 otherwise).
 - A referenced object must exist first, so apply in dependency order: Secrets, then filters, LLMs, tools and datasources, then catalogues, then teams and Apps. A tool that depends on a tool applied later in the same manifest gets a 422 until the other one exists.
-- Only PUT by `external_id` resolves these fields, except LLMs, whose POST also takes `filter_external_ids`. On the other types, a POST or PATCH body with a `*_external_ids` field is a 400 naming the PUT route, instead of dropping the field.
+- Only PUT by `external_id` resolves these fields, except LLMs, whose POST and PATCH also take `filter_external_ids`. On the other types, a POST or PATCH body with a `*_external_ids` field is a 400 naming the PUT route, instead of dropping the field.
 
 ### Delete and re-create
 
-DELETE by `external_id` deletes the object through the type's usual delete path and emits `system.<type>.deleted` with the `external_id`. It answers 204 when the object is already gone, so a tool can repeat it safely.
+DELETE by `external_id` deletes the object through the type's usual delete path and emits `system.{type}.deleted` with the `external_id`. It answers 204 when the object is already gone, so a tool can repeat it safely.
 
 Applying the same body again after a delete always works: the new object gets a new numeric `id`, and no unique name, slug or `external_id` of the deleted object blocks it. Objects the type refuses to delete by id are refused here too (the Default team and catalogues, a secret still referenced: 400 or 409).
 
@@ -187,12 +189,12 @@ The admin UI shows objects with a `managed_by` as externally managed (below).
 
 - Filters are given in chain order (`filters` or `filter_external_ids`), and the order is kept.
 - The slug is derived from the name and must be unique across all namespaces. Two manifests (for example from two Kubernetes namespaces) that give LLMs the same name collide even with different `external_id`s: the second gets a 409 naming the LLM that holds the slug. Give managed LLMs distinct names.
-- Governed metadata (Enterprise), when sent, is written on every apply.
+- Governed metadata (Enterprise), when sent, is written only when it differs from the stored values.
 
 ### Apps
 
 - An apply never mints, rotates or activates the App's credential. On create, the App gets a credential exactly as POST gives it. **Activating the credential is a separate approval step** for an administrator: `POST /api/v1/credentials/{id}/activate` (`credentials:write`). An apply never activates one, so a reconciled App can be used only after that approval.
-- `monthly_budget`, `budget_start_date` and `is_active` are kept when omitted (above). `team_id`, `tracing`, `plugin_resources` and the MCP server and router bindings are written when sent, as on PATCH.
+- `monthly_budget`, `budget_start_date`, `is_active`, `team_id`, `tracing`, `plugin_resources` and the MCP server and router bindings are kept when omitted (above), and written when sent, as on PATCH.
 
 ### Tools
 
@@ -245,7 +247,6 @@ An unchanged apply:
 Events of applies that change something carry the `external_id` in their payload, so watchers can correlate them.
 
 ## The admin UI
-
 
 Objects with a `managed_by` show an **Externally managed (`managed_by`)** badge in lists and on their detail pages, and the detail page shows their `external_id` read-only. Their edit forms warn: "Changes made here may be overwritten by the next reconcile from `managed_by`."
 

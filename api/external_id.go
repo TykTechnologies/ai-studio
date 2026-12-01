@@ -61,7 +61,7 @@ func bindExternalRef(c *gin.Context) (models.ExternalRef, error) {
 type ExternalRefAttributes struct {
 	ExternalID string `json:"external_id"`
 	ManagedBy  string `json:"managed_by"`
-	// The object's version (its last update, RFC 3339 to the microsecond); also the ETag of single-object responses.
+	// The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.
 	ResourceVersion string `json:"resource_version"`
 }
 
@@ -85,7 +85,7 @@ func resourceVersion(updatedAt time.Time) string {
 	return updatedAt.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
 }
 
-// setResourceVersionETag sets the ETag header of a single-object response.
+// setResourceVersionETag sets the ETag header of a PUT or GET by external_id.
 func setResourceVersionETag(c *gin.Context, updatedAt time.Time) {
 	if v := resourceVersion(updatedAt); v != "" {
 		c.Header("ETag", `"`+v+`"`)

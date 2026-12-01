@@ -29,7 +29,7 @@ Phase 2 (not built): Plugin, ModelRouter, SemanticRouter, MCPServer, Embedder (i
 
 Secrets live in package `secrets`, which `models` imports, so `secrets.Secret` embeds the equivalent from `pkg/extref`.
 
-**Partial unique index per table**, created by explicit migration code (not tags, so the `WHERE` is portable): `idx_<table>_external_id ON <table>(external_id) WHERE external_id <> '' AND deleted_at IS NULL`. Schema v49, additive; `MinReaderSchemaVersion` unchanged.
+**Partial unique index per table**, created by explicit migration code (not tags, so the `WHERE` is portable): `idx_{table}_external_id ON {table}(external_id) WHERE external_id <> '' AND deleted_at IS NULL`. Schema v49, additive; `MinReaderSchemaVersion` unchanged.
 
 **Validation** (`models.ValidateExternalID`): `^[a-z0-9]([a-z0-9._/-]*[a-z0-9])?$`, 1 to 253 characters; empty means not set. `managed_by` is free-form, at most 64 characters.
 
@@ -43,11 +43,11 @@ Secrets live in package `secrets`, which `models` imports, so `secrets.Secret` e
 - **D2.** Delete is the type's usual (soft) delete, no tombstone purge. The partial index frees the `external_id`; re-applying the same body after a delete must never fail on any unique index or natural-key check of the table (external_id, LLM/Tool slug, model price model+vendor, names). Every type tests delete then re-apply on SQLite and Postgres.
 - **D3.** Admin UI: an "Externally managed" warning by default, plus a Studio setting that makes managed objects read-only in the UI (section 8). The API is unchanged by it.
 - **D4.** `If-Match` / 412 is deferred (bead p8a.13). `resource_version` and `ETag` are returned; `If-Match` is ignored.
-- **Omitted fields (lead, refined after p8a.69).** An apply is a full replace of the operator-owned attributes (the create input). An omitted attribute with a static create default takes that default; an explicit `false` stays `false`. An attribute whose create default is computed from context keeps its stored value when omitted and is compared and written only when sent. Context-derived today: App `monthly_budget`, `budget_start_date`, `is_active`; Tool `active`. Adding one needs a lead decision.
+- **Omitted fields (lead, refined after p8a.69).** An apply is a full replace of the operator-owned attributes (the create input). An omitted attribute with a static create default takes that default; an explicit `false` stays `false`. An attribute whose create default is computed from context keeps its stored value when omitted and is compared and written only when sent. Context-derived today: App `monthly_budget`, `budget_start_date`, `is_active`, `team_id`, `tracing`; Tool `active`. Also kept when omitted (lead, ratifying #1174): App `plugin_resources` and MCP server / model router bindings, which a phase-1 manifest can't express (their targets get external_ids in phase 2, which revisits them). Adding one needs a lead decision.
 - **Authorization before the no-op (lead, p8a.69).** Every by-external-id request runs the type's full object checks before the find/no-op short-circuit. A cross-Workspace caller gets exactly the status the type's id routes give (PUT compared with PATCH): never 200 with data the id route hides, never a write.
 - **References validated before any write (lead, p8a.70).** Both `*_external_ids` and numeric relationship ids are existence-checked before the first write (422 `{kind, missing}`, no row). The visibility gates run first, so a refused caller learns nothing.
 - **No Workspace moves by PUT (p8a.74).** A PUT naming another `workspace_id` for an existing object is a 400, whether or not anything else changed; moves stay PATCH's.
-- **POST/PATCH refuse what only PUT resolves (p8a.79, p8a.80).** A POST or PATCH body with a `*_external_ids` field the route doesn't resolve is a 400 naming the PUT route (`refuseApplyOnlyRefs`, `api/external_id_refs.go`), not silently dropped. LLM POST resolves `filter_external_ids` itself.
+- **POST/PATCH refuse what only PUT resolves (p8a.79, p8a.80).** A POST or PATCH body with a `*_external_ids` field the route doesn't resolve is a 400 naming the PUT route (`refuseApplyOnlyRefs`, `api/external_id_refs.go`), not silently dropped. LLM POST and PATCH resolve `filter_external_ids` themselves (`llmFilterIDs`).
 - **Secret-bearing fields (lead).** The redaction placeholder in an apply is a 400; an apply never means "keep the stored secret". `$SECRET/NAME` references are allowed in secret-bearing fields (under the create/PATCH checks); only a Secret's own value refuses a `$SECRET/` reference. No-op detection compares plaintext.
 - **App credentials (Martin).** An apply never mints, rotates or activates an App's credential. Activation (`POST /credentials/{id}/activate`, privileged) is the operator's post-apply approval step.
 - **Name matches never adopt.** PUT finds objects only by `external_id`; a clash with another object's unique name or natural key is a 409 naming it (`existing_id`, and its `external_id` when set).
@@ -75,19 +75,19 @@ Events: `ObjectEventPayload.ExternalID` (additive) carries the external_id on cr
 - `parseExternalIDParam`: a catch-all, decoded once; a double-encoded value is refused.
 - `bindExternalRef`: reads `data.attributes.external_id`/`managed_by` next to the type's own binding (bodies are bound with `ShouldBindBodyWith`).
 - `externalIDListFilterOn`: the `?external_id=` list filter.
-- `ExternalRefAttributes`: `external_id`, `managed_by`, `resource_version` (updated_at, RFC 3339 to the microsecond) in every response; single-object responses send it as `ETag`.
+- `ExternalRefAttributes`: `external_id`, `managed_by`, `resource_version` (updated_at, RFC 3339 to the microsecond) in every response; PUT and GET by external_id send it as `ETag`.
 - `writeExternalIDError`: 400 invalid or mismatched id, 404, 409 (duplicate, immutable, natural-key conflict, with `existing_id`/`external_id`), 412 (unused, D4), 422 `{kind, missing}`, 503 lock timeout; anything unmapped is a logged 500 without detail.
-- DELETE by external_id: 204, also when absent; the route emits `system.<kind>.deleted` with the external_id, so `remove` uses a no-event delete path.
+- DELETE by external_id: 204, also when absent; the route emits `system.{kind}.deleted` with the external_id, so `remove` uses a no-event delete path.
 - Swagger: the generic routes carry no annotations; `api/external_id_swagger.go` holds annotation-only stubs per type.
 
 ## 5. Per-type rules
 
 | Type | References by external_id | Kept when omitted | Not managed by apply | Notes |
 |---|---|---|---|---|
-| LLM | `filter_external_ids` (chain order) | | slug (derived), plugins, signing keys, Workspace | slug unique across all namespaces: same-name LLMs 409; governed metadata written when sent |
-| App | `llm_external_ids`, `tool_external_ids`, `datasource_external_ids` | `monthly_budget`, `budget_start_date`, `is_active` | credential (never minted, rotated or activated), Workspace | `team_id`, `tracing`, `plugin_resources`, MCP/router bindings written when sent, as PATCH; object gate (`appUpdateGate`) before the compare |
+| LLM | `filter_external_ids` (chain order) | | slug (derived), plugins, signing keys, Workspace | slug unique across all namespaces: same-name LLMs 409; governed metadata written when sent and changed |
+| App | `llm_external_ids`, `tool_external_ids`, `datasource_external_ids` | `monthly_budget`, `budget_start_date`, `is_active`, `team_id`, `tracing`, `plugin_resources`, MCP/router bindings | credential (never minted, rotated or activated), Workspace | kept-when-omitted fields written when sent, as PATCH; object gate (`appUpdateGate`) before the compare |
 | Tool | `filter_external_ids`, `dependency_external_ids` | `active` | slug, file stores, submission fields, auth plugins, Workspace | self/circular dependency 400; access switches and tracing cap reset |
-| Datasource | (none) | | owner (`user_id`, set on create), files, ingestion and embedding state, submission fields, Workspace | tags by name (order-insensitive); embedder compared by connection whether named by `embedder_id` or `embed_*`, unknown `embedder_id` 422, another Workspace's embedder (not the Default's) 422 `invalid_workspace` (`requireEmbedderIn`, as on POST/PATCH); credentials compared by digest; omitted connection cleared; no-op creates no embedder and starts no ingestion |
+| Datasource | (none) | | owner (`user_id`, set on create), files, ingestion and embedding state, submission fields, Workspace | tags by name (order-insensitive); embedder compared by connection whether named by `embedder_id` or `embed_*`, unknown `embedder_id` 422, another Workspace's embedder (not the Default's) 422 `invalid_workspace` (`requireEmbedderIn`, as on POST/PATCH); a PATCH move without `embedder_id` whose stored embedder is in another non-Default Workspace 422 `invalid_workspace` (`requireEmbedderStaysIn`); credentials compared by digest; omitted connection cleared; no-op creates no embedder and starts no ingestion |
 | Filter | (none) | | Workspace | `kind` script/guardrail; guardrail config compared normalized |
 | Group | `catalogue_external_ids`, `data_catalogue_external_ids`, `tool_catalogue_external_ids` | | membership (`members` in the body is a 400) | hidden catalogue links kept (PATCH's rule); taken name 409, the Default group included; adopted Default can't be renamed or deleted |
 | Catalogues | `llm_external_ids` / `datasource_external_ids` / `tool_external_ids` | | router and MCP server members | members written in one batch from the set `Load` read; removing members needs the type's delete permission; Default catalogues can't be deleted |
@@ -106,7 +106,6 @@ No change. Edges key on the numeric ids; a no-op apply writes nothing, so the sn
 - Postgres-only behavior (advisory locks, partial indexes, concurrency) is tested on Postgres: the `*ByExternalID*_Postgres` and `*Apply*_Postgres` tests run on SQLite and Postgres in CI (`external-ids-api`, `ent-external-ids-api` suites).
 
 ## 8. Admin UI
-
 
 Objects with a `managed_by` show an "Externally managed (`managed_by`)" badge in lists and on detail pages, and `external_id` read-only on detail pages; edit forms warn that changes may be overwritten by the next reconcile from `managed_by`. The forms never send `external_id` or `managed_by`, and a PATCH without them keeps both.
 

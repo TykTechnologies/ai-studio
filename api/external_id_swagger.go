@@ -8,7 +8,7 @@ package api
 // The path parameter is a catch-all: the external_id may contain "/".
 // Clients URL-encode it; the server decodes it once.
 
-// @Summary Create or update a LLM by external_id
+// @Summary Create or update an LLM by external_id
 // @Description Idempotent apply: creates the LLM with this external_id (201) or updates it (200); an unchanged body writes nothing and emits no event (200). Takes the create input; omitted operator-owned attributes are reset to their create defaults. References are checked before anything is written (unknown: 422). A body external_id that differs from the path is a 400. A PUT never moves the object to another Workspace (400). Filters by external_id: filter_external_ids (chain order), instead of filters.
 // @Tags llms
 // @Accept json
@@ -27,7 +27,7 @@ package api
 // @Security BearerAuth
 func swaggerLLMByExternalIDPut() {}
 
-// @Summary Get a LLM by external_id
+// @Summary Get an LLM by external_id
 // @Description The LLM with this external_id. The ETag header carries its resource_version.
 // @Tags llms
 // @Produce json
@@ -40,7 +40,7 @@ func swaggerLLMByExternalIDPut() {}
 // @Security BearerAuth
 func swaggerLLMByExternalIDGet() {}
 
-// @Summary Delete a LLM by external_id
+// @Summary Delete an LLM by external_id
 // @Description Deletes the LLM with this external_id: 204, also when there is none. The external_id is free again, and the same PUT creates a new object.
 // @Tags llms
 // @Param external_id path string true "The caller-defined ID (URL-encoded; may contain /)"
@@ -53,7 +53,7 @@ func swaggerLLMByExternalIDGet() {}
 // @Security BearerAuth
 func swaggerLLMByExternalIDDelete() {}
 
-// @Summary Create or update a App by external_id
+// @Summary Create or update an App by external_id
 // @Description Idempotent apply: creates the App with this external_id (201) or updates it (200); an unchanged body writes nothing and emits no event (200). Takes the create input; omitted operator-owned attributes are reset to their create defaults. References are checked before anything is written (unknown: 422). A body external_id that differs from the path is a 400. A PUT never moves the object to another Workspace (400). References by external_id: llm_external_ids, tool_external_ids, datasource_external_ids (one form per relationship). monthly_budget, budget_start_date and is_active keep their stored value when omitted. An apply never mints or rotates the App's credential.
 // @Tags apps
 // @Accept json
@@ -72,7 +72,7 @@ func swaggerLLMByExternalIDDelete() {}
 // @Security BearerAuth
 func swaggerAppByExternalIDPut() {}
 
-// @Summary Get a App by external_id
+// @Summary Get an App by external_id
 // @Description The App with this external_id. The ETag header carries its resource_version.
 // @Tags apps
 // @Produce json
@@ -85,7 +85,7 @@ func swaggerAppByExternalIDPut() {}
 // @Security BearerAuth
 func swaggerAppByExternalIDGet() {}
 
-// @Summary Delete a App by external_id
+// @Summary Delete an App by external_id
 // @Description Deletes the App with this external_id: 204, also when there is none. The external_id is free again, and the same PUT creates a new object.
 // @Tags apps
 // @Param external_id path string true "The caller-defined ID (URL-encoded; may contain /)"
@@ -278,7 +278,7 @@ func swaggerGroupByExternalIDGet() {}
 // @Security BearerAuth
 func swaggerGroupByExternalIDDelete() {}
 
-// @Summary Create or update a LLM catalogue by external_id
+// @Summary Create or update an LLM catalogue by external_id
 // @Description Idempotent apply: creates the LLM catalogue with this external_id (201) or updates it (200); an unchanged body writes nothing and emits no event (200). Takes the create input; omitted operator-owned attributes are reset to their create defaults. References are checked before anything is written (unknown: 422). A body external_id that differs from the path is a 400. A PUT never moves the object to another Workspace (400). Enterprise (Community Edition: 402). Members by external_id: llm_external_ids.
 // @Tags catalogues
 // @Accept json
@@ -297,7 +297,7 @@ func swaggerGroupByExternalIDDelete() {}
 // @Security BearerAuth
 func swaggerCatalogueByExternalIDPut() {}
 
-// @Summary Get a LLM catalogue by external_id
+// @Summary Get an LLM catalogue by external_id
 // @Description The LLM catalogue with this external_id. The ETag header carries its resource_version.
 // @Tags catalogues
 // @Produce json
@@ -310,7 +310,7 @@ func swaggerCatalogueByExternalIDPut() {}
 // @Security BearerAuth
 func swaggerCatalogueByExternalIDGet() {}
 
-// @Summary Delete a LLM catalogue by external_id
+// @Summary Delete an LLM catalogue by external_id
 // @Description Deletes the LLM catalogue with this external_id: 204, also when there is none. The external_id is free again, and the same PUT creates a new object.
 // @Tags catalogues
 // @Param external_id path string true "The caller-defined ID (URL-encoded; may contain /)"
