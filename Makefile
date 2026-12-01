@@ -1451,8 +1451,8 @@ dev-full-ent-plugins: dev-full-ent
 dev-down:
 	@echo "🛑 Stopping development environment..."
 	@# Stop containers by name to avoid env file dependency issues
-	docker stop midsommar-studio midsommar-frontend midsommar-postgres midsommar-gateway midsommar-plugins midsommar-otel-collector 2>/dev/null || true
-	docker rm midsommar-studio midsommar-frontend midsommar-postgres midsommar-gateway midsommar-plugins midsommar-otel-collector 2>/dev/null || true
+	docker stop midsommar-studio midsommar-frontend midsommar-postgres midsommar-gateway midsommar-plugins midsommar-otel-collector midsommar-otel-data-init 2>/dev/null || true
+	docker rm midsommar-studio midsommar-frontend midsommar-postgres midsommar-gateway midsommar-plugins midsommar-otel-collector midsommar-otel-data-init 2>/dev/null || true
 	@# Also try compose down with just the base file as fallback
 	cd dev && docker compose down 2>/dev/null || true
 
@@ -1508,7 +1508,7 @@ dev-otel-dump:
 
 # Empty the file exporter output (stops and restarts the collector)
 dev-otel-reset:
-	cd dev && docker compose --profile otel rm -sf otel-collector
+	cd dev && docker compose --profile otel rm -sf otel-collector otel-data-init
 	docker volume rm midsommar-otel-data 2>/dev/null || true
 	cd dev && docker compose --profile otel up -d otel-collector
 

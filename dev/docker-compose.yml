@@ -169,9 +169,9 @@ services:
     container_name: midsommar-otel-collector
     profiles: ["otel"]
     command: ["--config=/etc/otelcol/config.yaml"]
-    # The image runs as uid 10001; root lets the file exporter write to the
-    # fresh named volume. Nothing is written to the host checkout.
-    user: "0:0"
+    depends_on:
+      otel-data-init:
+        condition: service_completed_successfully
     volumes:
       - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
       - otel_data:/data
@@ -180,6 +180,16 @@ services:
       - "127.0.0.1:${OTEL_HTTP_PORT:-4318}:4318"   # OTLP HTTP (host loopback only)
     networks:
       - midsommar-dev
+
+  # One-shot: a fresh named volume is root-owned; hand /data to the
+  # collector image's user (uid 10001) so the file exporter can write.
+  otel-data-init:
+    image: alpine:3.20
+    container_name: midsommar-otel-data-init
+    profiles: ["otel"]
+    command: ["chown", "10001:10001", "/data"]
+    volumes:
+      - otel_data:/data
 
 volumes:
   otel_data:
