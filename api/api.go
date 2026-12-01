@@ -721,6 +721,8 @@ func (a *API) setupRoutes() error {
 	// Bulk actions resolve their permission from the body: publish for
 	// activate/deactivate, delete for delete (bulk_handlers.go).
 	v1.InWorkspace().HandleFn("POST", "/llms/bulk", bulkActionPermission("llms"), a.bulkLLMs)
+	// PUT, GET and DELETE /llms/by-external-id/{external_id} (TAS-49).
+	registerExternalIDRoutes(v1.InWorkspace(), a.llmExternalIDRoutes())
 
 	// Catalogue routes
 	v1.InWorkspace().POST("/catalogues", authz.Write("catalogues"), a.createCatalogue)

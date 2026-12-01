@@ -74,16 +74,7 @@ func WithAllowInternalHost(allow bool) LLMOption {
 // saved whatever order the options are passed in. No option sets either.
 func WithSelectableModels(ids []string) LLMOption {
 	return func(l *models.LLM) error {
-		var out []string
-		seen := map[string]bool{}
-		for _, id := range ids {
-			id = strings.TrimSpace(id)
-			if id == "" || seen[id] {
-				continue
-			}
-			seen[id] = true
-			out = append(out, id)
-		}
+		out := normalizeSelectableModels(ids)
 		if len(out) > 0 && l.Vendor != models.BEDROCK {
 			return &LLMValidationError{Err: fmt.Errorf("selectable_models is only supported for Bedrock LLMs, not %q", l.Vendor)}
 		}
@@ -99,6 +90,22 @@ func WithSelectableModels(ids []string) LLMOption {
 		l.SelectableModels = out
 		return nil
 	}
+}
+
+// normalizeSelectableModels is a selectable models list as it is stored:
+// entries trimmed, empty ones and repeats dropped, nil when none remain.
+func normalizeSelectableModels(ids []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
 }
 
 // LLMValidationError is an LLM attribute the caller got wrong (a 400).
@@ -122,6 +129,25 @@ func WithWorkspace(workspaceID uint) LLMOption {
 	return func(l *models.LLM) error {
 		if l.ID == 0 {
 			l.WorkspaceID = workspaceID
+		}
+		return nil
+	}
+}
+
+// WithExternalRef sets the LLM's external_id and managed_by (TAS-49). An
+// empty value leaves the stored one alone; setting an external_id on an LLM
+// that has none is the adoption of an existing LLM, and changing a set one
+// is refused by the model (models.ErrExternalIDImmutable).
+func WithExternalRef(ref models.ExternalRef) LLMOption {
+	return func(l *models.LLM) error {
+		if err := ref.Validate(); err != nil {
+			return err
+		}
+		if ref.ExternalID != "" {
+			l.ExternalID = ref.ExternalID
+		}
+		if ref.ManagedBy != "" {
+			l.ManagedBy = ref.ManagedBy
 		}
 		return nil
 	}

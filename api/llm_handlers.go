@@ -47,23 +47,34 @@ func (a *API) createLLM(c *gin.Context) {
 	if !validatePrivacyScore(c, input.Data.Attributes.PrivacyScore) {
 		return
 	}
-
-	if !a.validateGovernedMetadataInput(c, models.GovernedObjectTypeLLM, input.Data.Attributes.GovernedMetadata, true) {
+	// Optional data.attributes.external_id and managed_by (TAS-49). The
+	// input above was bound with ShouldBindBodyWith, which keeps the body
+	// (gin.BodyBytesKey), so this and the probe below read it again.
+	ref, err := bindExternalRef(c)
+	if err != nil {
+		a.writeExternalIDError(c, services.ExternalKindLLM, "", err)
 		return
 	}
-	// The Workspace the provider lands in (decision D5).
-	workspaceID, ok := a.resolveCreateFromBody(c, "llms")
+	// Filters by external_id, as an alternative to their ids; filter ids
+	// are checked before anything is written (422 naming unknown ones).
+	filterIDs, ok := a.llmFilterIDs(c, input.Data.Attributes.Filters, input.Data.Attributes.Filters != nil)
 	if !ok {
 		return
 	}
-	if !a.requireSecretRefsIn(c, workspaceID, nil, llmCredentialFields(input.Data.Attributes.APIKey,
-		input.Data.Attributes.APIEndpoint, input.Data.Attributes.Metadata)) {
-		return
-	}
-	if !a.requireTracingWrite(c, input.Data.Attributes.TracingContentModeMax != "" || input.Data.Attributes.TracingPropagationOptOut) {
-		return
-	}
-	if _, ok := allowInternalHostUpdate(c, false, input.Data.Attributes.AllowInternalHost); !ok {
+	input.Data.Attributes.Filters = filterIDs
+
+	// The write checks, shared with PATCH and PUT by external_id; the
+	// Workspace the provider lands in (decision D5).
+	workspaceID, ok := a.checkLLMWrite(c, llmWrite{
+		APIKey: input.Data.Attributes.APIKey, APIEndpoint: input.Data.Attributes.APIEndpoint,
+		Metadata:                 input.Data.Attributes.Metadata,
+		TracingContentModeMax:    input.Data.Attributes.TracingContentModeMax,
+		TracingPropagationOptOut: input.Data.Attributes.TracingPropagationOptOut,
+		AllowInternalHost:        input.Data.Attributes.AllowInternalHost,
+		Active:                   input.Data.Attributes.Active,
+		GovernedMetadata:         input.Data.Attributes.GovernedMetadata,
+	})
+	if !ok {
 		return
 	}
 	llmOpts := []services.LLMOption{
@@ -72,29 +83,19 @@ func (a *API) createLLM(c *gin.Context) {
 		services.WithLLMTracing(input.Data.Attributes.TracingContentModeMax, input.Data.Attributes.TracingPropagationOptOut),
 		services.WithSelectableModels(input.Data.Attributes.SelectableModels),
 		services.WithWorkspace(workspaceID),
+		services.WithExternalRef(ref),
 	}
 	if allow, ok := internalHostRequested(input.Data.Attributes.AllowInternalHost); ok {
 		llmOpts = append(llmOpts, services.WithAllowInternalHost(allow))
 	}
 
-	// Creating a provider already active is the publish action on llms, and
-	// needs every "required to publish" metadata field.
-	if !a.requirePublishToCreateLiveIn(c, "llms", workspaceID, input.Data.Attributes.Active) {
-		return
-	}
-	if input.Data.Attributes.Active && !a.publishGateOpen(c, models.GovernedObjectTypeLLM, "", input.Data.Attributes.GovernedMetadata) {
-		return
-	}
-
 	filters := []*models.Filter{}
 	for _, f := range input.Data.Attributes.Filters {
-		a.service.GetFilterByID(uint(f))
 		filters = append(filters, &models.Filter{ID: uint(f)})
 	}
 
 	// Use namespace-aware service method if namespace is provided
 	var llm *models.LLM
-	var err error
 	if input.Data.Attributes.Namespace != "" {
 		llm, err = a.service.CreateLLMWithNamespace(
 			input.Data.Attributes.Name,
@@ -141,6 +142,9 @@ func (a *API) createLLM(c *gin.Context) {
 	}
 	if isWorkspaceNotFound(err) {
 		invalidWorkspace(c)
+		return
+	}
+	if err != nil && a.llmExternalRefError(c, ref.ExternalID, err) {
 		return
 	}
 	if err != nil {
@@ -259,7 +263,23 @@ func (a *API) updateLLM(c *gin.Context) {
 	// current value. Binding straight onto LLMInput, whose attributes are plain
 	// values rather than pointers, meant an omitted field arrived as its zero
 	// value and was written -- so {"filters":[3]} wiped the provider.
-	mergeLLMPatch(&input, thisLLM, llmPatchAttributeKeys(rawBody))
+	present := llmPatchAttributeKeys(rawBody)
+	mergeLLMPatch(&input, thisLLM, present)
+	// The body is cached for the probes below (ShouldBindBodyWith).
+	c.Set(gin.BodyBytesKey, rawBody)
+	// data.attributes.external_id can be set once, while the LLM has none
+	// (adoption, TAS-49); omitted, the stored one is kept.
+	ref, err := bindExternalRef(c)
+	if err != nil {
+		a.writeExternalIDError(c, services.ExternalKindLLM, "", err)
+		return
+	}
+	_, filtersSent := present["filters"]
+	filterIDs, ok := a.llmFilterIDs(c, input.Data.Attributes.Filters, filtersSent)
+	if !ok {
+		return
+	}
+	input.Data.Attributes.Filters = filterIDs
 	// Write in the provider's Workspace; a changed workspace_id is a move.
 	requested, ok := requestedWorkspaceID(c, rawBody)
 	if !ok {
@@ -273,22 +293,24 @@ func (a *API) updateLLM(c *gin.Context) {
 	if moveTo != nil {
 		refsIn = *moveTo
 	}
-	newFields := llmCredentialFields(input.Data.Attributes.APIKey, input.Data.Attributes.APIEndpoint, input.Data.Attributes.Metadata)
-	if !a.requireSecretRefsIn(c, refsIn,
-		llmCredentialFields(thisLLM.APIKey, thisLLM.APIEndpoint, thisLLM.Metadata), newFields) {
-		return
-	}
-	if moveTo != nil && !a.requireSecretRefsStayIn(c, *moveTo, newFields) {
-		return
-	}
 	if !validatePrivacyScore(c, input.Data.Attributes.PrivacyScore) {
 		return
 	}
-	if !a.requireTracingWrite(c, input.Data.Attributes.TracingContentModeMax != thisLLM.TracingContentModeMax ||
-		input.Data.Attributes.TracingPropagationOptOut != thisLLM.TracingPropagationOptOut) {
+	// The write checks, shared with POST and PUT by external_id.
+	if _, ok := a.checkLLMWrite(c, llmWrite{
+		Stored: thisLLM, Workspace: refsIn,
+		APIKey: input.Data.Attributes.APIKey, APIEndpoint: input.Data.Attributes.APIEndpoint,
+		Metadata:                 input.Data.Attributes.Metadata,
+		TracingContentModeMax:    input.Data.Attributes.TracingContentModeMax,
+		TracingPropagationOptOut: input.Data.Attributes.TracingPropagationOptOut,
+		AllowInternalHost:        input.Data.Attributes.AllowInternalHost,
+		Active:                   input.Data.Attributes.Active,
+		GovernedMetadata:         input.Data.Attributes.GovernedMetadata,
+	}); !ok {
 		return
 	}
-	if _, ok := allowInternalHostUpdate(c, thisLLM.AllowInternalHost, input.Data.Attributes.AllowInternalHost); !ok {
+	newFields := llmCredentialFields(input.Data.Attributes.APIKey, input.Data.Attributes.APIEndpoint, input.Data.Attributes.Metadata)
+	if moveTo != nil && !a.requireSecretRefsStayIn(c, *moveTo, newFields) {
 		return
 	}
 	llmOpts := []services.LLMOption{
@@ -296,30 +318,15 @@ func (a *API) updateLLM(c *gin.Context) {
 		services.WithPriceMultipliers(input.Data.Attributes.PriceMultipliers),
 		services.WithLLMTracing(input.Data.Attributes.TracingContentModeMax, input.Data.Attributes.TracingPropagationOptOut),
 		services.WithSelectableModels(input.Data.Attributes.SelectableModels),
+		services.WithExternalRef(ref),
 	}
 	allowInternalHost, allowInternalHostSet := internalHostRequested(input.Data.Attributes.AllowInternalHost)
 	if allowInternalHostSet {
 		llmOpts = append(llmOpts, services.WithAllowInternalHost(allowInternalHost))
 	}
 
-	// Flipping the active switch is the publish action on llms; editing an
-	// already-active provider without touching the switch is plain write.
-	if !a.requirePublishIfChangedIn(c, "llms", thisLLM.WorkspaceID, thisLLM.Active, input.Data.Attributes.Active) {
-		return
-	}
-	// Going live also needs every "required to publish" metadata field.
-	if !thisLLM.Active && input.Data.Attributes.Active &&
-		!a.publishGateOpen(c, models.GovernedObjectTypeLLM, models.BuiltinObjectID(uint(id)), input.Data.Attributes.GovernedMetadata) {
-		return
-	}
-
-	if !a.validateGovernedMetadataInput(c, models.GovernedObjectTypeLLM, input.Data.Attributes.GovernedMetadata, false) {
-		return
-	}
-
 	filters := []*models.Filter{}
 	for _, f := range input.Data.Attributes.Filters {
-		a.service.GetFilterByID(uint(f))
 		filters = append(filters, &models.Filter{ID: uint(f)})
 	}
 
@@ -353,6 +360,9 @@ func (a *API) updateLLM(c *gin.Context) {
 		input.Data.Attributes.Failover,
 		llmOpts...,
 	)
+	if err != nil && a.llmExternalRefError(c, ref.ExternalID, err) {
+		return
+	}
 	if err != nil {
 		respondLLMServiceError(c, err)
 		return
@@ -555,6 +565,14 @@ func (a *API) listLLMs(c *gin.Context) {
 	}
 	if opts.Filters, ok = a.listWorkspaceScopes(c, "llms", ""); !ok {
 		return
+	}
+	// ?external_id= (TAS-49).
+	extFilter, ok := externalIDListFilter(c)
+	if !ok {
+		return
+	}
+	if extFilter != nil {
+		opts.Filters = append(opts.Filters, extFilter)
 	}
 
 	llms, totalCount, totalPages, err := a.service.GetAllLLMs(pageSize, pageNumber, all, opts)
@@ -821,6 +839,7 @@ func (a *API) serializeLLM(llm *models.LLM) LLMResponse {
 			TracingPropagationOptOut bool                       `json:"tracing_propagation_opt_out"`
 			AllowInternalHost        bool                       `json:"allow_internal_host"`
 			WorkspaceID              uint                       `json:"workspace_id"`
+			ExternalRefAttributes
 		}{
 			Name:                     llm.Name,
 			APIKey:                   services.REDACTED_VALUE,
@@ -852,6 +871,7 @@ func (a *API) serializeLLM(llm *models.LLM) LLMResponse {
 			TracingPropagationOptOut: llm.TracingPropagationOptOut,
 			AllowInternalHost:        llm.AllowInternalHost,
 			WorkspaceID:              a.responseWorkspaceID(llm.WorkspaceID),
+			ExternalRefAttributes:    externalRefAttributes(llm.ExternalRef, llm.UpdatedAt),
 		},
 	}
 }
@@ -964,6 +984,7 @@ func (a *API) serializeLLMs(llms models.LLMs) []LLMResponse {
 				TracingPropagationOptOut bool                       `json:"tracing_propagation_opt_out"`
 				AllowInternalHost        bool                       `json:"allow_internal_host"`
 				WorkspaceID              uint                       `json:"workspace_id"`
+				ExternalRefAttributes
 			}{
 				Name:                     llm.Name,
 				APIKey:                   services.REDACTED_VALUE,
@@ -995,6 +1016,7 @@ func (a *API) serializeLLMs(llms models.LLMs) []LLMResponse {
 				TracingPropagationOptOut: llm.TracingPropagationOptOut,
 				AllowInternalHost:        llm.AllowInternalHost,
 				WorkspaceID:              a.responseWorkspaceID(llm.WorkspaceID),
+				ExternalRefAttributes:    externalRefAttributes(llm.ExternalRef, llm.UpdatedAt),
 			},
 		}
 	}
