@@ -53,6 +53,7 @@ func (a *API) createDatasource(c *gin.Context) {
 	workspaceID, ok := a.checkDatasourceWrite(c, datasourceWrite{
 		DBConnString: input.Data.Attributes.DBConnString, DBConnAPIKey: input.Data.Attributes.DBConnAPIKey,
 		EmbedURL: input.Data.Attributes.EmbedUrl, EmbedAPIKey: input.Data.Attributes.EmbedAPIKey,
+		EmbedderID:            input.Data.Attributes.EmbedderID,
 		TracingContentModeMax: input.Data.Attributes.TracingContentModeMax,
 		AllowInternalHost:     input.Data.Attributes.AllowInternalHost,
 		Active:                input.Data.Attributes.Active,
@@ -267,6 +268,7 @@ func (a *API) updateDatasource(c *gin.Context) {
 		Stored: existingDS, Workspace: refsIn,
 		DBConnString: input.Data.Attributes.DBConnString, DBConnAPIKey: input.Data.Attributes.DBConnAPIKey,
 		EmbedURL: input.Data.Attributes.EmbedUrl, EmbedAPIKey: input.Data.Attributes.EmbedAPIKey,
+		EmbedderID:            input.Data.Attributes.EmbedderID,
 		TracingContentModeMax: input.Data.Attributes.TracingContentModeMax,
 		AllowInternalHost:     input.Data.Attributes.AllowInternalHost,
 		Active:                input.Data.Attributes.Active,

@@ -156,7 +156,7 @@ func (a *API) authorizeDatasourceExternalID(c *gin.Context, op externalIDOp, sto
 	tracing := desired.TracingContentModeMax
 	w := datasourceWrite{
 		Stored: stored, DBConnString: attrs.DBConnString, DBConnAPIKey: attrs.DBConnAPIKey,
-		EmbedURL: attrs.EmbedUrl, EmbedAPIKey: attrs.EmbedAPIKey,
+		EmbedURL: attrs.EmbedUrl, EmbedAPIKey: attrs.EmbedAPIKey, EmbedderID: attrs.EmbedderID,
 		TracingContentModeMax: &tracing, AllowInternalHost: &desired.AllowInternalHost,
 		Active: desired.Active, Namespace: desired.Namespace, GovernedMetadata: attrs.GovernedMetadata,
 	}

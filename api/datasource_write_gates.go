@@ -1,10 +1,12 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 )
 
@@ -17,6 +19,9 @@ type datasourceWrite struct {
 	// (the datasource's Workspace, or a move's destination). A create
 	// resolves the Workspace it lands in from the body.
 	Workspace uint
+	// EmbedderID is the embedder_id the request names (nil: none named;
+	// 0 unlinks).
+	EmbedderID *uint
 	// The credential fields (connection string and key, embedder URL and
 	// key) as requested.
 	DBConnString, DBConnAPIKey, EmbedURL, EmbedAPIKey string
@@ -33,7 +38,8 @@ type datasourceWrite struct {
 // /datasources/by-external-id/...), so a check added here applies to all of
 // them: governed metadata, $SECRET/ references in the credentials, the
 // tracing cap (traces:write), allow_internal_host (administrators), the
-// publish action and gate, and the namespace (write access). A create also
+// publish action and gate, the namespace (write access), and the Workspace
+// of a named embedder (requireEmbedderIn). A create also
 // resolves the Workspace it lands in. It writes the response and returns
 // false when the write is refused.
 func (a *API) checkDatasourceWrite(c *gin.Context, w datasourceWrite) (uint, bool) {
@@ -44,7 +50,7 @@ func (a *API) checkDatasourceWrite(c *gin.Context, w datasourceWrite) (uint, boo
 			return 0, false
 		}
 		ws, ok := a.resolveCreateFromBody(c, "datasources")
-		if !ok || !a.requireSecretRefsIn(c, ws, nil, newFields) {
+		if !ok || !a.requireSecretRefsIn(c, ws, nil, newFields) || !a.requireEmbedderIn(c, ws, w.EmbedderID) {
 			return 0, false
 		}
 		if !a.requireTracingWrite(c, tracingCapChanged(w.TracingContentModeMax, "")) {
@@ -78,7 +84,8 @@ func (a *API) checkDatasourceWrite(c *gin.Context, w datasourceWrite) (uint, boo
 
 	existingEmbed := s.EmbedFields(false)
 	if !a.requireSecretRefsIn(c, w.Workspace,
-		datasourceCredentialFields(s.DBConnString, s.DBConnAPIKey, existingEmbed.URL, existingEmbed.APIKey), newFields) {
+		datasourceCredentialFields(s.DBConnString, s.DBConnAPIKey, existingEmbed.URL, existingEmbed.APIKey), newFields) ||
+		!a.requireEmbedderIn(c, w.Workspace, w.EmbedderID) {
 		return 0, false
 	}
 	// Flipping the active switch is the publish action on datasources.
@@ -105,4 +112,43 @@ func (a *API) checkDatasourceWrite(c *gin.Context, w datasourceWrite) (uint, boo
 		return 0, false
 	}
 	return w.Workspace, a.validateGovernedMetadataInput(c, models.GovernedObjectTypeDatasource, w.GovernedMetadata, false)
+}
+
+// requireEmbedderIn refuses (422 invalid_workspace, like a secret reference
+// across Workspaces) linking a datasource in workspaceID (a stored
+// workspace_id; 0 is the Default) to a named embedder owned by another
+// Workspace: the datasource would embed with that Workspace's embedder and
+// credentials. An embedder in the Default workspace stays usable from every
+// Workspace (embedders a datasource write creates from the embed_* fields
+// land there). No embedder named, 0 (unlink) and an unknown id pass: the
+// write path answers those as before. Outside Workspace checks (TestMode,
+// legacy callers) it passes, as the secret reference checks do.
+func (a *API) requireEmbedderIn(c *gin.Context, workspaceID uint, embedderID *uint) bool {
+	if embedderID == nil || *embedderID == 0 || a.workspaceCheckMode(c) != workspaceCheck {
+		return true
+	}
+	var e models.Embedder
+	if err := a.service.DB.Select("id", "workspace_id").First(&e, *embedderID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return true
+		}
+		simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		c.Abort()
+		return false
+	}
+	if e.WorkspaceID == 0 {
+		return true
+	}
+	def, err := a.service.DefaultWorkspaceID()
+	if err != nil {
+		simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		c.Abort()
+		return false
+	}
+	if e.WorkspaceID == def || e.WorkspaceID == models.EffectiveWorkspaceID(workspaceID, def) {
+		return true
+	}
+	c.AbortWithStatusJSON(http.StatusUnprocessableEntity, authz.Body("Invalid Workspace",
+		"embedder_id names an embedder in another Workspace; use one in the datasource's Workspace or the Default workspace", authz.CodeInvalidWorkspace))
+	return false
 }
