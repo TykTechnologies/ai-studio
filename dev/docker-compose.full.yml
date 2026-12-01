@@ -58,6 +58,9 @@ services:
       - "8081:8080"   # Gateway HTTP API (mapped to 8081 to avoid conflict)
     env_file:
       - .env.gateway
+      # OTEL_* settings for the opt-in collector (make dev-otel)
+      - path: .env.otel
+        required: false
     environment:
       # Override/supplement env file settings
       EDITION: ${EDITION:-ce}

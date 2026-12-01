@@ -158,6 +158,7 @@ The development environment uses separate environment files for different compon
 | `.env` | AI Studio (control plane) settings | `.env.dev` |
 | `.env.gateway` | Microgateway (edge) settings | `.env.gateway.dev` |
 | `.env.secrets` | **Your secrets** (license, API keys) | Created manually |
+| `.env.otel` | OTel export settings for studio and gateway (optional) | `.env.otel.dev`, by `make dev-otel` |
 
 These files (except `.env.secrets`) are automatically created when you run `make dev` or `make dev-full`.
 
@@ -220,6 +221,54 @@ The gateway uses `analytics-pulse-config.yaml` to configure how analytics data i
 - Budget tracking
 - Proxy logging
 
+### OpenTelemetry Collector
+
+An opt-in [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/)
+for checking trace and metrics export end to end. It is not part of `make dev`
+or any other start target; it runs only when asked for (compose profile `otel`).
+
+```bash
+make dev-otel          # start the collector, create dev/.env.otel from .env.otel.dev
+make dev-start-full    # then start the stack (or recreate studio/gateway, below)
+```
+
+- **Receives** OTLP gRPC on 4317 and OTLP HTTP on 4318, inside the compose
+  network as `otel-collector` and on the host loopback (override with `OTEL_GRPC_PORT` /
+  `OTEL_HTTP_PORT`).
+- **Debug exporter**: spans in detail, metrics as a one-line summary per push:
+  `make dev-tail-otel-collector`.
+- **File exporter**: OTLP/JSON, one batch per line, in the `midsommar-otel-data`
+  volume (`/data/traces.jsonl`, `/data/metrics.jsonl`): `make dev-otel-dump`,
+  e.g. `make dev-otel-dump | grep '^{' | jq ...`. `make dev-otel-reset` empties it.
+- Config: `dev/otel-collector.yaml`.
+
+**Pointing the services at it.** Compose passes `dev/.env.otel` to `studio` and
+`gateway` as process environment; the file is optional, so without it nothing
+changes. Put `OTEL_*` variables there, not in `dev/.env`: Studio reads
+`dev/.env` into its own configuration only, while the OTel SDK reads the
+process environment. The template sets the generic
+`OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317`, which turns on
+**both** traces and metrics; use `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` or
+`..._METRICS_ENDPOINT` for one signal, or `OTEL_TRACES_EXPORTER=none` /
+`OTEL_METRICS_EXPORTER=none` to turn one off. The legacy
+`ENABLE_TRACING=true` + `TRACING_ENDPOINT=otel-collector:4317` (traces, gRPC
+only) works too. Per-service values (for example `OTEL_SERVICE_NAME`) go in the
+service's `environment:` instead, since the file is shared.
+
+The environment is read when a container is **created**, so after creating or
+editing `dev/.env.otel` on a running stack, recreate the services (a `restart`
+keeps the old environment), with the same `-f` files the stack was started
+with, e.g. for `make dev-start-full`:
+
+```bash
+cd dev && docker compose -f docker-compose.yml -f docker-compose.full.yml up -d studio gateway
+```
+
+A Studio or microgateway run on the host reaches the collector on
+`localhost:4317` / `localhost:4318`. `make dev-down` stops the collector;
+`make dev-clean` also removes its volume and `dev/.env.otel`. See
+`features/Observability.md` for what is exported.
+
 ### Compose File Structure
 
 ```
@@ -233,6 +282,8 @@ dev/
 ├── Dockerfile.studio           # Development container
 ├── .env.dev                    # AI Studio env template
 ├── .env.gateway.dev            # Microgateway env template
+├── .env.otel.dev               # OTel export env template (make dev-otel)
+├── otel-collector.yaml         # Dev OpenTelemetry Collector config ("otel" profile)
 ├── analytics-pulse-config.yaml # Gateway analytics config
 └── air/
     ├── .air.studio.toml        # Air config for Studio
@@ -493,6 +544,8 @@ make dev
 | 9898 | Studio | HTTP | API Documentation server |
 | 8081 | Gateway | HTTP | Gateway REST/Proxy API |
 | 55432 | PostgreSQL | TCP | Database (mapped to container port 5432) |
+| 4317 | OTel Collector | gRPC | OTLP (opt-in, `make dev-otel`; override with `OTEL_GRPC_PORT`) |
+| 4318 | OTel Collector | HTTP | OTLP (opt-in, `make dev-otel`; override with `OTEL_HTTP_PORT`) |
 
 ## Volume Reference
 
@@ -505,6 +558,7 @@ make dev
 | `midsommar-gateway-data` | Gateway data directory |
 | `midsommar-go-cache` | Go module cache (shared) |
 | `midsommar-plugin-builds` | Built plugin binaries |
+| `midsommar-otel-data` | OTel Collector file exporter output (opt-in) |
 
 ## Comparison with Legacy Setup
 

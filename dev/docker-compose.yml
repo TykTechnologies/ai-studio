@@ -13,6 +13,8 @@
 #   - postgres:  PostgreSQL 17 database (host port 55432 → container 5432)
 #   - studio:    AI Studio backend (host port STUDIO_PORT, default 8080; 9090, 50051)
 #   - frontend:  React development server (host port FRONTEND_PORT, default 3000)
+#   - otel-collector: OpenTelemetry Collector, opt-in ("otel" profile, make
+#                dev-otel); OTLP gRPC 4317 + HTTP 4318. See dev/README.md.
 #
 # Ports 3000 / 8080 already taken? Set FRONTEND_PORT / STUDIO_PORT (in dev/.env
 # or the shell):
@@ -66,6 +68,12 @@ services:
         echo "Starting AI Studio...";
         exec /app/tmp/studio -env=/app/dev/.env
       '
+    # OTEL_* settings for the opt-in collector (make dev-otel). They must be
+    # process environment, not dev/.env: Studio reads dev/.env into its own
+    # config only, and the OTel SDK reads the process environment.
+    env_file:
+      - path: .env.otel
+        required: false
     volumes:
       # Mount source code
       - ..:/app
@@ -154,7 +162,29 @@ services:
     networks:
       - midsommar-dev
 
+  # OpenTelemetry Collector - opt-in ("otel" profile; make dev-otel).
+  # Debug exporter to the container log, file exporter to the
+  # midsommar-otel-data volume. Config: dev/otel-collector.yaml.
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.110.0
+    container_name: midsommar-otel-collector
+    profiles: ["otel"]
+    command: ["--config=/etc/otelcol/config.yaml"]
+    # The image runs as uid 10001; root lets the file exporter write to the
+    # fresh named volume. Nothing is written to the host checkout.
+    user: "0:0"
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
+      - otel_data:/data
+    ports:
+      - "127.0.0.1:${OTEL_GRPC_PORT:-4317}:4317"   # OTLP gRPC (host loopback only)
+      - "127.0.0.1:${OTEL_HTTP_PORT:-4318}:4318"   # OTLP HTTP (host loopback only)
+    networks:
+      - midsommar-dev
+
 volumes:
+  otel_data:
+    name: midsommar-otel-data
   postgres_data:
     name: midsommar-postgres-data
   studio_tmp:

@@ -1349,7 +1349,7 @@ stop-dev:
 # Go services rebuild on container restart. Use 'make dev-restart-<service>' to rebuild.
 # Frontend uses React HMR for live updates.
 
-.PHONY: dev dev-full dev-ent dev-full-ent dev-full-ent-plugins dev-start-full-ent-plugins dev-down dev-logs dev-clean dev-status dev-rebuild
+.PHONY: dev dev-full dev-ent dev-full-ent dev-full-ent-plugins dev-start-full-ent-plugins dev-down dev-logs dev-clean dev-status dev-rebuild dev-otel dev-otel-dump dev-otel-reset
 
 # Start minimal development environment (Studio + Frontend + PostgreSQL)
 dev:
@@ -1451,8 +1451,8 @@ dev-full-ent-plugins: dev-full-ent
 dev-down:
 	@echo "🛑 Stopping development environment..."
 	@# Stop containers by name to avoid env file dependency issues
-	docker stop midsommar-studio midsommar-frontend midsommar-postgres midsommar-gateway midsommar-plugins 2>/dev/null || true
-	docker rm midsommar-studio midsommar-frontend midsommar-postgres midsommar-gateway midsommar-plugins 2>/dev/null || true
+	docker stop midsommar-studio midsommar-frontend midsommar-postgres midsommar-gateway midsommar-plugins midsommar-otel-collector 2>/dev/null || true
+	docker rm midsommar-studio midsommar-frontend midsommar-postgres midsommar-gateway midsommar-plugins midsommar-otel-collector 2>/dev/null || true
 	@# Also try compose down with just the base file as fallback
 	cd dev && docker compose down 2>/dev/null || true
 
@@ -1484,9 +1484,33 @@ dev-clean: dev-down
 	docker volume rm midsommar-studio-tmp 2>/dev/null || true
 	docker volume rm midsommar-studio-data 2>/dev/null || true
 	docker volume rm midsommar-go-cache 2>/dev/null || true
-	rm -f dev/.env dev/.env.gateway
+	docker volume rm midsommar-otel-data 2>/dev/null || true
+	rm -f dev/.env dev/.env.gateway dev/.env.otel
 	@echo "✅ Development environment cleaned (including postgres data)"
 	@echo "   Run 'make dev' to start fresh"
+
+# Start the opt-in OpenTelemetry Collector (compose profile "otel"), detached.
+# Creates dev/.env.otel from the template; studio and gateway pick it up when
+# their containers are next created (see dev/README.md).
+dev-otel:
+	@if [ ! -f dev/.env.otel ]; then \
+		cp dev/.env.otel.dev dev/.env.otel; \
+		echo "📝 Created dev/.env.otel from template"; \
+	fi
+	cd dev && docker compose --profile otel up -d otel-collector
+	@echo "✅ Collector on OTLP gRPC :$${OTEL_GRPC_PORT:-4317} and HTTP :$${OTEL_HTTP_PORT:-4318}"
+	@echo "   Start (or recreate) studio/gateway now so they read dev/.env.otel"
+
+# Print what the collector's file exporter wrote (OTLP/JSON, one batch per line)
+dev-otel-dump:
+	@docker run --rm -v midsommar-otel-data:/data:ro alpine:3 sh -c \
+		'for f in /data/traces.jsonl /data/metrics.jsonl; do echo "== $$f"; cat $$f 2>/dev/null; done'
+
+# Empty the file exporter output (stops and restarts the collector)
+dev-otel-reset:
+	cd dev && docker compose --profile otel rm -sf otel-collector
+	docker volume rm midsommar-otel-data 2>/dev/null || true
+	cd dev && docker compose --profile otel up -d otel-collector
 
 # Show development environment status
 dev-status:
@@ -1529,6 +1553,12 @@ dev-help:
 	@echo "  make dev-logs-gateway View gateway logs only"
 	@echo "  make dev-shell-studio Shell into studio container"
 	@echo "  make dev-status       Show container status"
+	@echo ""
+	@echo "OpenTelemetry Collector (opt-in, see dev/README.md):"
+	@echo "  make dev-otel         Start the collector (OTLP 4317/4318), create dev/.env.otel"
+	@echo "  make dev-tail-otel-collector  Collector debug output"
+	@echo "  make dev-otel-dump    Spans and metrics written by the file exporter"
+	@echo "  make dev-otel-reset   Empty the file exporter output"
 	@echo "  make dev-clean        Stop and remove all data"
 	@echo ""
 	@echo "Non-blocking Logs (for automation/Claude):"
