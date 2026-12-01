@@ -23,8 +23,10 @@ func TestParsePeriodKind(t *testing.T) {
 	if got := PeriodKind("").Effective(); got != PeriodMonthly {
 		t.Errorf(`"".Effective() = %q`, got)
 	}
-	if got := PeriodWeekly.Effective(); got != PeriodWeekly {
-		t.Errorf("weekly.Effective() = %q", got)
+	for k, want := range map[PeriodKind]PeriodKind{PeriodMonthly: PeriodMonthly, PeriodWeekly: PeriodWeekly, PeriodDaily: PeriodDaily, "fortnightly": PeriodMonthly} {
+		if got := k.Effective(); got != want {
+			t.Errorf("%q.Effective() = %q, want %q", k, got, want)
+		}
 	}
 }
 

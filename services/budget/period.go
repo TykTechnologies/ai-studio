@@ -33,12 +33,14 @@ func (k PeriodKind) Valid() bool {
 	return false
 }
 
-// Effective is the kind the period maths uses: unset is monthly.
+// Effective is the kind the period maths uses: weekly and daily as they are,
+// anything else (unset or unknown) monthly, as in Period.
 func (k PeriodKind) Effective() PeriodKind {
-	if k == "" {
-		return PeriodMonthly
+	switch k {
+	case PeriodWeekly, PeriodDaily:
+		return k
 	}
-	return k
+	return PeriodMonthly
 }
 
 // isoWeekAnchor is a Monday, so weekly periods with no start date are ISO
@@ -59,13 +61,13 @@ var isoWeekAnchor = time.Date(1970, 1, 5, 0, 0, 0, 0, time.UTC)
 // periods run from 00:00 UTC. Weekly and daily instants are in UTC whatever
 // now's location is, so hub, edges and UI agree.
 func Period(kind PeriodKind, ref *time.Time, now time.Time) (start, next time.Time) {
-	switch kind {
+	switch kind.Effective() {
 	case PeriodWeekly:
 		anchor := isoWeekAnchor
 		if ref != nil {
 			anchor = utcMidnight(*ref)
 		}
-		weeks := floorDiv(floorDiv(now.Unix()-anchor.Unix(), 86400), 7)
+		weeks := floorDiv(now.Unix()-anchor.Unix(), 7*86400)
 		start = anchor.AddDate(0, 0, int(7*weeks))
 		return start, start.AddDate(0, 0, 7)
 	case PeriodDaily:
