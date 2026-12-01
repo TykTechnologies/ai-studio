@@ -191,7 +191,9 @@ type RateLimitSettings struct {
 
 	Namespace string `json:"namespace" gorm:"size:255;not null;default:'';uniqueIndex"`
 	Backend   string `json:"backend" gorm:"size:16;not null;default:memory"`
-	RedisURL  string `json:"redis_url" gorm:"type:text"`
+	// RedisURL is stored encrypted, as the password is: its userinfo can
+	// hold a password.
+	RedisURL string `json:"redis_url" gorm:"type:text"`
 	// RedisPassword is a literal (stored encrypted with TYK_AI_SECRET_KEY,
 	// as LLM keys are) or a $SECRET/ or $ENV/ reference. Never returned in
 	// clear by the API.
@@ -214,29 +216,45 @@ func RateLimitSettingsNamespace(ns string) string {
 	return strings.TrimSpace(ns)
 }
 
-// BeforeSave stores a literal password encrypted (plaintext without
-// TYK_AI_SECRET_KEY); references are stored as written.
+// BeforeSave stores the Redis URL (which can carry a password in its
+// userinfo) and a literal password encrypted, as LLM keys are (plaintext
+// without TYK_AI_SECRET_KEY); password references are stored as written.
 func (s *RateLimitSettings) BeforeSave(*gorm.DB) error {
-	if p := s.RedisPassword; p != "" && !secrets.IsReference(p) && !strings.HasPrefix(p, encryptedPrefix) {
-		s.RedisPassword = secrets.EncryptValue(p)
+	s.RedisURL = encryptRateLimitValue(s.RedisURL)
+	if !secrets.IsReference(s.RedisPassword) {
+		s.RedisPassword = encryptRateLimitValue(s.RedisPassword)
 	}
 	return nil
 }
 
-// AfterSave puts the password back in plaintext.
+func encryptRateLimitValue(v string) string {
+	if v == "" || strings.HasPrefix(v, encryptedPrefix) {
+		return v
+	}
+	return secrets.EncryptValue(v)
+}
+
+// AfterSave puts the URL and password back in plaintext.
 func (s *RateLimitSettings) AfterSave(tx *gorm.DB) error { return s.AfterFind(tx) }
 
-// AfterFind decrypts the password. One that does not decrypt (no key,
-// another key) reads as secrets.RefusedCredential, never its ciphertext.
+// AfterFind decrypts the URL and password. A value that does not decrypt
+// (no key, another key) reads as secrets.RefusedCredential, never its
+// ciphertext.
 func (s *RateLimitSettings) AfterFind(*gorm.DB) error {
-	if strings.HasPrefix(s.RedisPassword, encryptedPrefix) {
-		s.RedisPassword = secrets.DecryptValue(s.RedisPassword)
-		if strings.HasPrefix(s.RedisPassword, encryptedPrefix) {
-			logger.Errorf("rate-limit settings %q: the stored Redis password does not decrypt with TYK_AI_SECRET_KEY (unset or changed); it is refused until it is set again", s.Namespace)
-			s.RedisPassword = secrets.RefusedCredential
-		}
-	}
+	s.RedisURL = s.decryptRateLimitValue("URL", s.RedisURL)
+	s.RedisPassword = s.decryptRateLimitValue("password", s.RedisPassword)
 	return nil
+}
+
+func (s *RateLimitSettings) decryptRateLimitValue(field, v string) string {
+	if !strings.HasPrefix(v, encryptedPrefix) {
+		return v
+	}
+	if v = secrets.DecryptValue(v); strings.HasPrefix(v, encryptedPrefix) {
+		logger.Errorf("rate-limit settings %q: the stored Redis %s does not decrypt with TYK_AI_SECRET_KEY (unset or changed); it is refused until it is set again", s.Namespace, field)
+		return secrets.RefusedCredential
+	}
+	return v
 }
 
 // ListRateLimitSettings lists every settings row by namespace (default

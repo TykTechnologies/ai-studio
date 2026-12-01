@@ -194,18 +194,21 @@ func TestRateLimitSettings_Postgres(t *testing.T) {
 		rlLLM(t, db, "RL default "+string(e), "")
 
 		pw := "s3cret"
-		row, err := svc.UpsertRateLimitSettings("default", services.RateLimitSettingsInput{Backend: "redis", RedisURL: "redis://r:6379", RedisPassword: &pw, FailOpen: false})
+		row, err := svc.UpsertRateLimitSettings("default", services.RateLimitSettingsInput{Backend: "redis", RedisURL: "redis://:urlpass@r:6379", RedisPassword: &pw, FailOpen: false})
 		require.NoError(t, err)
 		requireEvent(t, changed, "a settings change")
 		assert.Equal(t, "", row.Namespace)
 		assert.False(t, row.FailOpen)
 
-		var raw string
-		require.NoError(t, db.Raw("SELECT redis_password FROM rate_limit_settings WHERE namespace = ''").Scan(&raw).Error)
-		assert.NotContains(t, raw, pw, "a literal password is stored encrypted")
+		var raw struct{ RedisURL, RedisPassword string }
+		require.NoError(t, db.Raw("SELECT redis_url, redis_password FROM rate_limit_settings WHERE namespace = ''").Scan(&raw).Error)
+		assert.NotContains(t, raw.RedisPassword, pw, "a literal password is stored encrypted")
+		assert.NotContains(t, raw.RedisURL, "urlpass", "the URL is stored encrypted")
+		assert.NotContains(t, raw.RedisURL, "redis://")
 		got, err := svc.GetRateLimitSettings("")
 		require.NoError(t, err)
 		assert.Equal(t, pw, got.RedisPassword)
+		assert.Equal(t, "redis://:urlpass@r:6379", got.RedisURL)
 
 		// nil keeps the password; the namespace has a row of its own.
 		_, err = svc.UpsertRateLimitSettings("global", services.RateLimitSettingsInput{Backend: "redis", RedisURL: "redis://r2:6379", FailOpen: true})
