@@ -435,6 +435,7 @@ type DatasourceResponse struct {
 		// WorkspaceID is the Workspace that owns the datasource (admin
 		// responses).
 		WorkspaceID uint `json:"workspace_id,omitempty"`
+		ExternalRefAttributes
 	} `json:"attributes"`
 }
 

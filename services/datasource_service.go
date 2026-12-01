@@ -50,10 +50,19 @@ func (s *Service) CreateDatasource(name, shortDesc, longDesc, icon, url string, 
 
 // CreateDatasourceWithDB creates a new datasource using the provided DB connection (supports transactions).
 func (s *Service) CreateDatasourceWithDB(db *gorm.DB, name, shortDesc, longDesc, icon, url string, privacyScore int, userID uint, tagNames []string, dbConnString, dbSourceType, dbConnAPIKey, dbName string, embed EmbedderInput, active bool, namespace ...string) (*models.Datasource, error) {
+	return s.CreateDatasourceWithRef(db, models.ExternalRef{}, name, shortDesc, longDesc, icon, url, privacyScore, userID, tagNames,
+		dbConnString, dbSourceType, dbConnAPIKey, dbName, embed, active, namespace...)
+}
+
+// CreateDatasourceWithRef is CreateDatasourceWithDB for a datasource with a
+// caller-defined external_id and managed_by (TAS-49), stored with the row so
+// the created event carries them.
+func (s *Service) CreateDatasourceWithRef(db *gorm.DB, ref models.ExternalRef, name, shortDesc, longDesc, icon, url string, privacyScore int, userID uint, tagNames []string, dbConnString, dbSourceType, dbConnAPIKey, dbName string, embed EmbedderInput, active bool, namespace ...string) (*models.Datasource, error) {
 	if err := vectorStoreAvailable(dbSourceType); err != nil {
 		return nil, err
 	}
 	datasource := &models.Datasource{
+		ExternalRef:      ref,
 		Name:             name,
 		ShortDescription: shortDesc,
 		LongDescription:  longDesc,
@@ -159,9 +168,23 @@ func (s *Service) CreateDatasourceWithDB(db *gorm.DB, name, shortDesc, longDesc,
 }
 
 func (s *Service) UpdateDatasource(id uint, name, shortDesc, longDesc, icon, url string, privacyScore int, dbConnString, dbSourceType, dbConnAPIKey, dbName string, embed EmbedderInput, active bool, tagNames []string, userID uint, namespace ...string) (*models.Datasource, error) {
+	return s.UpdateDatasourceWithRef(models.ExternalRef{}, id, name, shortDesc, longDesc, icon, url, privacyScore,
+		dbConnString, dbSourceType, dbConnAPIKey, dbName, embed, active, tagNames, userID, namespace...)
+}
+
+// UpdateDatasourceWithRef is UpdateDatasource that also sets the
+// datasource's external_id (adoption, while it has none) and managed_by in
+// the same save; empty values leave the stored ones.
+func (s *Service) UpdateDatasourceWithRef(ref models.ExternalRef, id uint, name, shortDesc, longDesc, icon, url string, privacyScore int, dbConnString, dbSourceType, dbConnAPIKey, dbName string, embed EmbedderInput, active bool, tagNames []string, userID uint, namespace ...string) (*models.Datasource, error) {
 	datasource, err := s.GetDatasourceByID(id)
 	if err != nil {
 		return nil, err
+	}
+	if ref.ExternalID != "" {
+		datasource.ExternalID = ref.ExternalID
+	}
+	if ref.ManagedBy != "" {
+		datasource.ManagedBy = ref.ManagedBy
 	}
 
 	datasource.Name = name
@@ -318,6 +341,18 @@ func (s *Service) GetDatasourceByIDResolved(id uint) (*models.Datasource, error)
 }
 
 func (s *Service) DeleteDatasource(id uint) error {
+	return s.deleteDatasource(id, true)
+}
+
+// DeleteDatasourceWithoutEvent is DeleteDatasource without the
+// system.datasource.deleted event, for a caller that emits it itself
+// (DELETE /datasources/by-external-id/..., whose event carries the
+// external_id).
+func (s *Service) DeleteDatasourceWithoutEvent(id uint) error {
+	return s.deleteDatasource(id, false)
+}
+
+func (s *Service) deleteDatasource(id uint, emit bool) error {
 	datasource, err := s.GetDatasourceByID(id)
 	if err != nil {
 		return err
@@ -362,7 +397,7 @@ func (s *Service) DeleteDatasource(id uint) error {
 	}
 
 	// Emit system event
-	if s.SystemEvents != nil {
+	if emit && s.SystemEvents != nil {
 		s.SystemEvents.EmitDatasourceDeleted(id, datasource.UserID)
 	}
 

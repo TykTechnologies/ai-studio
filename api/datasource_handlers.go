@@ -14,7 +14,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/data_session"
 	"github.com/TykTechnologies/midsommar/v2/models"
-	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/models/extref"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/gin-gonic/gin"
 )
@@ -48,59 +48,33 @@ func (a *API) createDatasource(c *gin.Context) {
 	if !validateTracingContentModeMax(c, input.Data.Attributes.TracingContentModeMax) {
 		return
 	}
-	if !a.requireTracingWrite(c, tracingCapChanged(input.Data.Attributes.TracingContentModeMax, "")) {
-		return
-	}
-	if !a.validateGovernedMetadataInput(c, models.GovernedObjectTypeDatasource, input.Data.Attributes.GovernedMetadata, true) {
-		return
-	}
-	// The Workspace the datasource lands in (decision D5).
-	workspaceID, ok := a.resolveCreateFromBody(c, "datasources")
+	// The write checks, shared with PATCH and PUT by external_id; the
+	// Workspace the datasource lands in (decision D5).
+	workspaceID, ok := a.checkDatasourceWrite(c, datasourceWrite{
+		DBConnString: input.Data.Attributes.DBConnString, DBConnAPIKey: input.Data.Attributes.DBConnAPIKey,
+		EmbedURL: input.Data.Attributes.EmbedUrl, EmbedAPIKey: input.Data.Attributes.EmbedAPIKey,
+		EmbedderID:            input.Data.Attributes.EmbedderID,
+		TracingContentModeMax: input.Data.Attributes.TracingContentModeMax,
+		AllowInternalHost:     input.Data.Attributes.AllowInternalHost,
+		Active:                input.Data.Attributes.Active,
+		Namespace:             input.Data.Attributes.Namespace,
+		GovernedMetadata:      input.Data.Attributes.GovernedMetadata,
+	})
 	if !ok {
 		return
 	}
-	if !a.requireSecretRefsIn(c, workspaceID, nil, datasourceCredentialFields(input.Data.Attributes.DBConnString,
-		input.Data.Attributes.DBConnAPIKey, input.Data.Attributes.EmbedUrl, input.Data.Attributes.EmbedAPIKey)) {
+	allowInternal := input.Data.Attributes.AllowInternalHost != nil && *input.Data.Attributes.AllowInternalHost
+	// Optional data.attributes.external_id and managed_by (TAS-49).
+	ref, err := bindExternalRef(c)
+	if err != nil {
+		a.writeExternalIDError(c, services.ExternalKindDatasource, "", err)
 		return
-	}
-
-	allowInternal, ok := allowInternalHostUpdate(c, false, input.Data.Attributes.AllowInternalHost)
-	if !ok {
-		return
-	}
-
-	// Creating a datasource already active is the publish action, and needs
-	// every "required to publish" metadata field.
-	if !a.requirePublishToCreateLiveIn(c, "datasources", workspaceID, input.Data.Attributes.Active) {
-		return
-	}
-	if input.Data.Attributes.Active && !a.publishGateOpen(c, models.GovernedObjectTypeDatasource, "", input.Data.Attributes.GovernedMetadata) {
-		return
-	}
-
-	// Namespace authorization: only admins can assign non-empty namespace
-	if input.Data.Attributes.Namespace != "" {
-		user, exists := c.Get("user")
-		if !exists {
-			c.JSON(http.StatusUnauthorized, ErrorResponse{Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Unauthorized", Detail: "User not found in context"}}})
-			return
-		}
-		if _, ok := user.(*models.User); !ok || !a.holdsIn(c, workspaceID, authz.Write("datasources")) {
-			c.JSON(http.StatusForbidden, ErrorResponse{Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Forbidden", Detail: "Assigning a namespace requires write access"}}})
-			return
-		}
 	}
 
 	// Created on a connection carrying the Workspace: the datasource, and an
 	// embedder made for it, land there (wsstamp.WithWorkspace).
-	datasource, err := a.service.CreateDatasourceWithDB(
-		a.service.DB.WithContext(wsstamp.WithWorkspace(c.Request.Context(), workspaceID)),
+	datasource, err := a.service.CreateDatasourceWithRef(
+		a.service.DB.WithContext(wsstamp.WithWorkspace(c.Request.Context(), workspaceID)), ref,
 		input.Data.Attributes.Name,
 		input.Data.Attributes.ShortDescription,
 		input.Data.Attributes.LongDescription,
@@ -127,6 +101,10 @@ func (a *API) createDatasource(c *gin.Context) {
 	}
 	if isWorkspaceNotFound(err) {
 		invalidWorkspace(c)
+		return
+	}
+	if err != nil && externalRefWriteError(err) {
+		a.writeExternalIDError(c, services.ExternalKindDatasource, ref.ExternalID, err)
 		return
 	}
 	if err != nil {
@@ -233,10 +211,6 @@ func (a *API) updateDatasource(c *gin.Context) {
 	if !validateTracingContentModeMax(c, input.Data.Attributes.TracingContentModeMax) {
 		return
 	}
-	if !a.validateGovernedMetadataInput(c, models.GovernedObjectTypeDatasource, input.Data.Attributes.GovernedMetadata, false) {
-		return
-	}
-
 	// Fetch existing datasource to check namespace change
 	existingDS, err := a.service.GetDatasourceByID(uint(id))
 	if err != nil {
@@ -285,48 +259,62 @@ func (a *API) updateDatasource(c *gin.Context) {
 	if moveTo != nil {
 		refsIn = *moveTo
 	}
-	existingEmbed := existingDS.EmbedFields(false)
-	newFields := datasourceCredentialFields(input.Data.Attributes.DBConnString, input.Data.Attributes.DBConnAPIKey,
-		input.Data.Attributes.EmbedUrl, input.Data.Attributes.EmbedAPIKey)
-	if !a.requireSecretRefsIn(c, refsIn,
-		datasourceCredentialFields(existingDS.DBConnString, existingDS.DBConnAPIKey, existingEmbed.URL, existingEmbed.APIKey),
-		newFields) {
-		return
-	}
-	if moveTo != nil && !a.requireSecretRefsStayIn(c, *moveTo, newFields) {
-		return
-	}
-
-	// Flipping the active switch is the publish action on datasources.
+	// An omitted active switch keeps its value.
 	if _, ok := present["active"]; !ok {
 		input.Data.Attributes.Active = existingDS.Active
 	}
-	if !a.requirePublishIfChangedIn(c, "datasources", existingDS.WorkspaceID, existingDS.Active, input.Data.Attributes.Active) {
+	// The write checks, shared with POST and PUT by external_id.
+	if _, ok := a.checkDatasourceWrite(c, datasourceWrite{
+		Stored: existingDS, Workspace: refsIn,
+		DBConnString: input.Data.Attributes.DBConnString, DBConnAPIKey: input.Data.Attributes.DBConnAPIKey,
+		EmbedURL: input.Data.Attributes.EmbedUrl, EmbedAPIKey: input.Data.Attributes.EmbedAPIKey,
+		EmbedderID:            input.Data.Attributes.EmbedderID,
+		TracingContentModeMax: input.Data.Attributes.TracingContentModeMax,
+		AllowInternalHost:     input.Data.Attributes.AllowInternalHost,
+		Active:                input.Data.Attributes.Active,
+		Namespace:             input.Data.Attributes.Namespace,
+		GovernedMetadata:      input.Data.Attributes.GovernedMetadata,
+	}); !ok {
 		return
 	}
-	if !existingDS.Active && input.Data.Attributes.Active &&
-		!a.publishGateOpen(c, models.GovernedObjectTypeDatasource, models.BuiltinObjectID(uint(id)), input.Data.Attributes.GovernedMetadata) {
+	newFields := datasourceCredentialFields(input.Data.Attributes.DBConnString, input.Data.Attributes.DBConnAPIKey,
+		input.Data.Attributes.EmbedUrl, input.Data.Attributes.EmbedAPIKey)
+	if moveTo != nil && !a.requireSecretRefsStayIn(c, *moveTo, newFields) {
 		return
 	}
-
-	// Any namespace change (including clearing to global) requires admin authorization
-	if input.Data.Attributes.Namespace != existingDS.Namespace {
-		_, exists := c.Get("user")
-		if !exists || !a.holdsIn(c, refsIn, authz.Write("datasources")) {
-			c.JSON(http.StatusForbidden, ErrorResponse{Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Forbidden", Detail: "Only administrators can change namespace"}}})
+	// A move that names no embedder_id keeps the stored embedder, which must
+	// be usable in the destination (a named one was checked above).
+	if moveTo != nil && input.Data.Attributes.EmbedderID == nil && !a.requireEmbedderStaysIn(c, *moveTo, existingDS.EmbedderID) {
+		return
+	}
+	allowInternal := existingDS.AllowInternalHost
+	if input.Data.Attributes.AllowInternalHost != nil {
+		allowInternal = *input.Data.Attributes.AllowInternalHost
+	}
+	// data.attributes.external_id can be set once, while the datasource has
+	// none (adoption, TAS-49); omitted, the stored one is kept.
+	c.Set(gin.BodyBytesKey, rawBody)
+	ref, err := bindExternalRef(c)
+	if err != nil {
+		a.writeExternalIDError(c, services.ExternalKindDatasource, "", err)
+		return
+	}
+	// A change of a set external_id, or one another datasource holds, is
+	// refused before anything is written.
+	if ref.ExternalID != "" && ref.ExternalID != existingDS.ExternalID {
+		if err := extref.CheckChange(existingDS.ExternalID, ref.ExternalID); err != nil {
+			a.writeExternalIDError(c, services.ExternalKindDatasource, ref.ExternalID, err)
 			return
 		}
-	}
-
-	if !a.requireTracingWrite(c, tracingCapChanged(input.Data.Attributes.TracingContentModeMax, existingDS.TracingContentModeMax)) {
-		return
-	}
-	allowInternal, ok := allowInternalHostUpdate(c, existingDS.AllowInternalHost, input.Data.Attributes.AllowInternalHost)
-	if !ok {
-		return
+		if holder, err := services.ResolveExternalID(a.service.DB, services.ExternalKindDatasource, ref.ExternalID); err == nil {
+			writeExternalIDErrorBody(c, http.StatusConflict, "Conflict",
+				fmt.Sprintf("a datasource with external_id %q already exists (id %d)", ref.ExternalID, holder),
+				map[string]interface{}{"existing_id": holder, "external_id": ref.ExternalID})
+			return
+		} else if !errors.Is(err, services.ErrExternalIDNotFound) {
+			a.writeExternalIDError(c, services.ExternalKindDatasource, ref.ExternalID, err)
+			return
+		}
 	}
 
 	// Written first: UpdateDatasource reloads and saves the row, so its
@@ -367,7 +355,8 @@ func (a *API) updateDatasource(c *gin.Context) {
 	}
 	updated := false
 	defer func() { finishMove(updated) }()
-	datasource, err := a.service.UpdateDatasource(
+	datasource, err := a.service.UpdateDatasourceWithRef(
+		ref,
 		uint(id),
 		input.Data.Attributes.Name,
 		input.Data.Attributes.ShortDescription,
@@ -385,6 +374,10 @@ func (a *API) updateDatasource(c *gin.Context) {
 		input.Data.Attributes.UserID,
 		input.Data.Attributes.Namespace,
 	)
+	if err != nil && externalRefWriteError(err) {
+		a.writeExternalIDError(c, services.ExternalKindDatasource, ref.ExternalID, err)
+		return
+	}
 	if err != nil {
 		status := datasourceWriteStatus(err)
 		c.JSON(status, ErrorResponse{
@@ -463,6 +456,14 @@ func (a *API) listDatasources(c *gin.Context) {
 
 	if opts.Filters, ok = a.listWorkspaceScopes(c, "datasources", ""); !ok {
 		return
+	}
+	// ?external_id= (TAS-49).
+	extFilter, ok := externalIDListFilter(c)
+	if !ok {
+		return
+	}
+	if extFilter != nil {
+		opts.Filters = append(opts.Filters, extFilter)
 	}
 	datasources, totalCount, totalPages, err := a.service.GetAllDatasources(pageSize, pageNumber, all, opts)
 	if err != nil {
@@ -868,6 +869,7 @@ func serializeDatasource(datasource *models.Datasource) DatasourceResponse {
 			// WorkspaceID is the Workspace that owns the datasource (admin
 			// responses).
 			WorkspaceID uint `json:"workspace_id,omitempty"`
+			ExternalRefAttributes
 		}{
 			Name:             datasource.Name,
 			ShortDescription: datasource.ShortDescription,
@@ -895,6 +897,7 @@ func serializeDatasource(datasource *models.Datasource) DatasourceResponse {
 			TracingContentModeMax: datasource.TracingContentModeMax,
 			AllowInternalHost:     datasource.AllowInternalHost,
 			WorkspaceID:           datasource.WorkspaceID,
+			ExternalRefAttributes: externalRefAttributes(datasource.ExternalRef, datasource.UpdatedAt),
 		},
 	}
 }

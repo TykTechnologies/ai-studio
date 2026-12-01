@@ -755,6 +755,8 @@ func (a *API) setupRoutes() error {
 	v1.InWorkspace().POST("/datasources/:id/activate", authz.Publish("datasources"), a.onObject(&models.Datasource{}, authz.Publish("datasources")), a.activateDatasource)
 	v1.InWorkspace().POST("/datasources/:id/deactivate", authz.Publish("datasources"), a.onObject(&models.Datasource{}, authz.Publish("datasources")), a.deactivateDatasource)
 	v1.InWorkspace().DELETE("/datasources/:id", authz.Delete("datasources"), a.onObject(&models.Datasource{}, authz.Delete("datasources")), a.deleteDatasource)
+	// PUT, GET and DELETE /datasources/by-external-id/{external_id} (TAS-49).
+	registerExternalIDRoutes(v1.InWorkspace(), a.datasourceExternalIDRoutes())
 	v1.InWorkspace().GET("/datasources", authz.Read("datasources"), a.listDatasources)
 	v1.InWorkspace().GET("/datasources/search", authz.Read("datasources"), a.searchDatasources)
 	v1.InWorkspace().GET("/datasources/by-tag", authz.Read("datasources"), a.getDatasourcesByTag)

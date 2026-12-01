@@ -106,3 +106,32 @@ func TestSnapshotChecksum_UnchangedByNoOpFilterApply(t *testing.T) {
 	assert.True(t, apply("log").Changed)
 	assert.NotEqual(t, before, checksum())
 }
+
+// The same for a datasource.
+func TestSnapshotChecksum_UnchangedByNoOpDatasourceApply(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	svc := services.NewService(db)
+	apply := func(desc string) services.ApplyResult[models.Datasource] {
+		t.Helper()
+		d := &models.Datasource{Name: "Snapshot DS", ShortDescription: desc, PrivacyScore: 10, DBSourceType: "pinecone",
+			DBConnString: "https://vec.example", DBName: "idx", Active: true,
+			Embedder: &models.Embedder{Vendor: models.OPENAI, Endpoint: "https://api.openai.com/v1", APIKey: "k", ModelName: "text-embedding-3-small"}}
+		res, err := services.Apply(context.Background(), db, svc.DatasourceApplyAdapter(), "datasources/snapshot", d,
+			services.ApplyOptions[models.Datasource]{ManagedBy: "tyk-operator"})
+		require.NoError(t, err)
+		return res
+	}
+	checksum := func() string {
+		t.Helper()
+		snapshot, err := server.getConfigurationSnapshot("")
+		require.NoError(t, err)
+		return snapshot.Checksum
+	}
+	require.True(t, apply("a").Created)
+	before := checksum()
+	for i := 0; i < 2; i++ {
+		assert.False(t, apply("a").Changed)
+		assert.Equal(t, before, checksum(), "no-op apply %d", i+1)
+	}
+	assert.True(t, apply("b").Changed)
+}
