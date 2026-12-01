@@ -74,3 +74,26 @@ func TestDocsLinksAreEmbedded(t *testing.T) {
 		t.Fatal("no documentation links without config/docs_links.json on disk")
 	}
 }
+
+// The standalone binary (Get) exports its env file, so OTEL_* variables
+// written there reach the OpenTelemetry SDK, which reads only the process
+// environment; a variable already set in the environment wins.
+func TestExportEnvFileExportsOTELVariables(t *testing.T) {
+	envFile := filepath.Join(t.TempDir(), "test.env")
+	content := "OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318\nOTEL_SERVICE_NAME=from-file\n"
+	if err := os.WriteFile(envFile, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	os.Unsetenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+	t.Setenv("OTEL_SERVICE_NAME", "from-env")
+
+	ExportEnvFile(envFile)
+
+	if got := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"); got != "http://collector:4318" {
+		t.Errorf("OTEL_EXPORTER_OTLP_ENDPOINT = %q, want the file's value", got)
+	}
+	if got := os.Getenv("OTEL_SERVICE_NAME"); got != "from-env" {
+		t.Errorf("OTEL_SERVICE_NAME = %q, want the environment's value to win", got)
+	}
+}

@@ -39,6 +39,7 @@ proxy via `pkg/aigateway`, so `metrics.Init` is called from both
 | Metric instruments and recording | `metrics/` |
 | GenAI convention instruments and mapping | `metrics/genai.go` |
 | Tracer provider, propagator, OTLP exporter | `pkg/tracing/` |
+| OTEL_* resolution, hardened OTLP exporter builders, shared resource | `pkg/otelsetup/` |
 | Span creation on the request path | `proxy/tracing.go` |
 | Streaming latency landmarks | `proxy/stream_timing.go` |
 | Metrics endpoint registration and auth | `pkg/middleware` |
@@ -193,6 +194,90 @@ Span export is off by default. With it off the global provider stays the no-op
 implementation, so span creation on the request path costs a couple of
 allocations and nothing leaves the process.
 
+### OTel export foundation (`pkg/otelsetup`)
+
+`pkg/otelsetup` is the one place OTLP export is set up. Core tracing, core
+metrics and the Enterprise agent-trace export all build on it. It is CE code
+and does not import the enterprise module. It does three things.
+
+**It decides, per signal, whether to export and over which protocol**
+(`ResolveTraces(LegacyTraceConfig)`, `ResolveMetrics()`). This follows the
+OpenTelemetry convention (epic design D2):
+
+| Setting | Traces | Metrics |
+|---|---|---|
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | on | **on** |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | on | — |
+| `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | — | on |
+| `ENABLE_TRACING=true` + `TRACING_ENDPOINT` | on (legacy endpoint) | — |
+| `OTEL_TRACES_EXPORTER=none` / `OTEL_METRICS_EXPORTER=none` | off | off |
+| `OTEL_SDK_DISABLED=true` | off | off |
+
+An operator who sets the generic endpoint for traces also starts pushing
+metrics. To send traces only, use the traces-specific endpoint or set
+`OTEL_METRICS_EXPORTER=none`.
+
+- An OTEL trace endpoint wins over `TRACING_ENDPOINT`, which is then ignored
+  with an info log. `ENABLE_TRACING=true` with no endpoint anywhere is still an
+  error.
+- The protocol comes from `OTEL_EXPORTER_OTLP_[TRACES_|METRICS_]PROTOCOL` and
+  defaults to `grpc`. `http/protobuf` is supported. Any other value (for
+  example `http/json`) is an error, and that signal stays off. So is an
+  `OTEL_*_EXPORTER` other than `otlp` or `none`.
+- Everything else the SDK already reads from the environment is left to it:
+  endpoint, headers, TLS certificates, timeout, compression, sampler, export
+  interval, `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`. Our code passes
+  explicit options only for the legacy `TRACING_ENDPOINT`. A bare `host:port`
+  there dials without TLS, as before. Over `http/protobuf`, a URL without a
+  path posts to `/v1/traces`.
+- The SDK reads the **process** environment. On the Studio binary the `-env`
+  file counts: `config.Get` exports it into the process environment without
+  overriding variables that are already set, as the microgateway's
+  `godotenv.Load` does. An embedding host (`config.LoadFrom`) sets real
+  environment variables, or injects its own providers (`tracing.Use`,
+  `metrics.InitWithProvider`).
+
+**The exporter hardening also covers the environment path.** The Enterprise
+exporters file has always refused credentials in endpoint URLs (user:pass or
+a token in the query string) and credential headers over cleartext. Before
+the SDK sees `OTEL_EXPORTER_OTLP_*` values, the resolver applies the same
+checks to them:
+- Credential headers in `OTEL_EXPORTER_OTLP_[SIGNAL_]HEADERS` (Authorization,
+  API keys, tokens, and similar) are refused over an `http://` endpoint or
+  with `OTEL_EXPORTER_OTLP_[SIGNAL_]INSECURE=true`. The check is resolved in
+  the SDK's order (generic, then signal-specific). The opt-out is
+  `TYK_OTEL_ALLOW_INSECURE_CREDENTIALS=true`.
+- Credentials in an endpoint URL are refused.
+- A malformed header entry is refused, because the SDK would log it verbatim.
+
+Errors never quote an endpoint or a header value.
+
+**It builds explicitly configured exporters**
+(`NewSpanExporter` / `NewMetricExporter(ctx, ExporterConfig)`, gRPC and
+`http/protobuf`). These builders moved from the Enterprise `otelexport`
+package. `ExporterConfig` keeps that exporters file's YAML keys. Header values
+may be `env:NAME` or `file:/path` and are resolved at build time. Defaults
+are gzip, a 10 s timeout and retry for up to 1 min.
+- Every transport setting is passed explicitly, so `OTEL_EXPORTER_OTLP_*`
+  (headers in particular) never leaks into an explicitly configured
+  destination. An `http/protobuf` `host:port` is sent as an `https://` URL, so
+  `OTEL_EXPORTER_OTLP_INSECURE` cannot downgrade it.
+- An `http://` OTLP/HTTP endpoint works without `tls.insecure`.
+
+**It builds the resource** (`Resource(ctx, Identity)`): `service.name`,
+`service.version`, `service.instance.id`, `tyk.edition` (`ce` | `ent`) and
+`tyk.plane` (`control` | `edge`). `OTEL_RESOURCE_ATTRIBUTES` and
+`OTEL_SERVICE_NAME` override these.
+- `service.name` defaults per plane: `tyk-ai-studio` on Studio,
+  `tyk-microgateway` on the edge. These are the names core traces already
+  used, so existing dashboards keep working. Nodes are told apart by
+  `tyk.plane` and `service.instance.id`.
+- The resource is schemaless on purpose. `resource.Merge` refuses two
+  different schema URLs, and the resources it meets carry different ones: the
+  SDK's `resource.Default()` and the Enterprise agent-trace resource
+  (semconv 1.41.0). semconv v1.37.0 is used only for the stable `service.*`
+  key names.
+
 ## Configuration
 
 | Variable | Default | Purpose |
@@ -297,6 +382,8 @@ Envoy AI Gateway and other inference gateways.
 | Streaming timing semantics, including under `-race` | `proxy/stream_timing_test.go` |
 | Span attributes, error status, trace joining, model fallback | `proxy/tracing_test.go` |
 | Exporter setup, endpoint parsing, propagation | `pkg/tracing/tracing_test.go` |
+| D2 enablement matrix, protocol errors, env and exporter hardening, OTLP delivery (gRPC, HTTP, TLS), resource and schema-URL merges | `pkg/otelsetup/*_test.go` |
+| OTEL_* in Studio's env file reach the process env | `config/load_test.go` |
 | End-to-end streaming metrics through an assembled gateway | `microgateway/tests/integration/streaming_metrics_test.go` |
 | Helm chart invariants | `tests/helm_chart_test.go` |
 | Server-Timing header, trailer, loopback merge, off by default | `proxy/server_timing_test.go` |
