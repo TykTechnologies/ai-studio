@@ -16831,6 +16831,108 @@ const docTemplate = `{
                 }
             }
         },
+        "/llms/{id}/rate-limit-rules": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Lists the LLM's rate-limit rules in evaluation order, with the rule set's version (send it back on PUT). Microgateways enforce the rules; Studio's embedded gateway does not.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "llms"
+                ],
+                "summary": "Get an LLM's rate-limit rules",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "LLM ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.RateLimitRulesResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Replaces the LLM's whole rule set; the order of rules is their evaluation order. A rule with an id updates that rule and keeps its counters (unless its limit type or window changes); rules left out are deleted. counter_group is read-only and ignored. version must be the version last read: a stale one answers 409. An invalid rule answers 400 naming the rule.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "llms"
+                ],
+                "summary": "Replace an LLM's rate-limit rules",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "LLM ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Rule set",
+                        "name": "rules",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.RateLimitRulesInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.RateLimitRulesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/llms/{id}/resource-signing-key": {
             "get": {
                 "security": [
@@ -21845,6 +21947,127 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/rate-limit-settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Lists the counter storage settings of every namespace that has them (namespace \"\" is the default, used by namespaces without their own) and the namespaces LLMs are in. Passwords are never returned in clear. Full administrators only.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "rate-limiting"
+                ],
+                "summary": "List rate-limit settings",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.RateLimitSettingsListResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/rate-limit-settings/{namespace}": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Creates or replaces the counter storage settings of a namespace (\"default\" is the default row). A $SECRET/ or $ENV/ reference in redis_password needs secrets read. Full administrators only.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "rate-limiting"
+                ],
+                "summary": "Save a namespace's rate-limit settings",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Namespace (default for the default row)",
+                        "name": "namespace",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Settings",
+                        "name": "settings",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.RateLimitSettingsInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.RateLimitSettingsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Deletes a namespace's settings; its edges then use the default row. The default row cannot be deleted (400). Full administrators only.",
+                "tags": [
+                    "rate-limiting"
+                ],
+                "summary": "Delete a namespace's rate-limit settings",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Namespace",
+                        "name": "namespace",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -33355,6 +33578,7 @@ const docTemplate = `{
                             "additionalProperties": true
                         },
                         "namespace": {
+                            "description": "Always \"default\" in CE",
                             "type": "string"
                         },
                         "owner_label": {
@@ -36038,6 +36262,212 @@ const docTemplate = `{
                 },
                 "workspace_id": {
                     "type": "integer"
+                }
+            }
+        },
+        "api.RateLimitRuleInput": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "description": "Action is enforce (default) or log.",
+                    "type": "string"
+                },
+                "dimensions": {
+                    "description": "Dimensions bucket the counters (app_id, user_id, api_key, global,\nllm_slug, model).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "limit_type": {
+                    "description": "LimitType is requests, tokens or concurrent.",
+                    "type": "string"
+                },
+                "limit_value": {
+                    "type": "integer"
+                },
+                "match": {
+                    "description": "Match conditions (app_id, user_id, api_key, llm_slug, model), all of\nwhich must hold.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "models": {
+                    "description": "Models the rule covers by requested model name; empty is every model.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "window_seconds": {
+                    "description": "WindowSeconds is 10..3600; 0 or absent is 60. Unused by concurrent.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.RateLimitRuleResponse": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string"
+                },
+                "counter_group": {
+                    "description": "CounterGroup names the rule's counters; read-only (the server keeps it\nacross edits, and gives a fresh one when the limit type or window\nchanges).",
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "dimensions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "limit_type": {
+                    "type": "string"
+                },
+                "limit_value": {
+                    "type": "integer"
+                },
+                "llm_id": {
+                    "type": "integer"
+                },
+                "match": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "position": {
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "window_seconds": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.RateLimitRulesInput": {
+            "type": "object",
+            "properties": {
+                "rules": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.RateLimitRuleInput"
+                    }
+                },
+                "version": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.RateLimitRulesResponse": {
+            "type": "object",
+            "properties": {
+                "llm_id": {
+                    "type": "integer"
+                },
+                "rules": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.RateLimitRuleResponse"
+                    }
+                },
+                "version": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.RateLimitSettingsInput": {
+            "type": "object",
+            "properties": {
+                "backend": {
+                    "description": "Backend is memory (each edge counts on its own) or redis (shared).",
+                    "type": "string"
+                },
+                "fail_open": {
+                    "description": "FailOpen allows requests when the store is unavailable (default\ntrue); false refuses them with 503.",
+                    "type": "boolean"
+                },
+                "redis_password": {
+                    "description": "RedisPassword is a literal, a $SECRET/name or $ENV/NAME reference\n(needs secrets read), or \"\" for none. Absent or \"[redacted]\" keeps\nthe stored password.",
+                    "type": "string"
+                },
+                "redis_url": {
+                    "description": "RedisURL as read back (its password \"[redacted]\") keeps the stored\npassword; with a changed host or user it is refused (400).",
+                    "type": "string"
+                }
+            }
+        },
+        "api.RateLimitSettingsListResponse": {
+            "type": "object",
+            "properties": {
+                "llm_namespaces": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "settings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.RateLimitSettingsResponse"
+                    }
+                }
+            }
+        },
+        "api.RateLimitSettingsResponse": {
+            "type": "object",
+            "properties": {
+                "backend": {
+                    "type": "string"
+                },
+                "fail_open": {
+                    "type": "boolean"
+                },
+                "namespace": {
+                    "description": "Namespace \"\" is the default row.",
+                    "type": "string"
+                },
+                "redis_password": {
+                    "type": "string"
+                },
+                "redis_password_set": {
+                    "type": "boolean"
+                },
+                "redis_url": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
                 }
             }
         },

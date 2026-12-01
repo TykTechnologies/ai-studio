@@ -1852,6 +1852,7 @@ definitions:
             additionalProperties: true
             type: object
           namespace:
+            description: Always "default" in CE
             type: string
           owner_label:
             description: |-
@@ -3744,6 +3745,160 @@ definitions:
         type: integer
       workspace_id:
         type: integer
+    type: object
+  api.RateLimitRuleInput:
+    properties:
+      action:
+        description: Action is enforce (default) or log.
+        type: string
+      dimensions:
+        description: |-
+          Dimensions bucket the counters (app_id, user_id, api_key, global,
+          llm_slug, model).
+        items:
+          type: string
+        type: array
+      enabled:
+        type: boolean
+      id:
+        type: integer
+      limit_type:
+        description: LimitType is requests, tokens or concurrent.
+        type: string
+      limit_value:
+        type: integer
+      match:
+        additionalProperties:
+          type: string
+        description: |-
+          Match conditions (app_id, user_id, api_key, llm_slug, model), all of
+          which must hold.
+        type: object
+      models:
+        description: Models the rule covers by requested model name; empty is every
+          model.
+        items:
+          type: string
+        type: array
+      name:
+        type: string
+      window_seconds:
+        description: WindowSeconds is 10..3600; 0 or absent is 60. Unused by concurrent.
+        type: integer
+    type: object
+  api.RateLimitRuleResponse:
+    properties:
+      action:
+        type: string
+      counter_group:
+        description: |-
+          CounterGroup names the rule's counters; read-only (the server keeps it
+          across edits, and gives a fresh one when the limit type or window
+          changes).
+        type: string
+      created_at:
+        type: string
+      dimensions:
+        items:
+          type: string
+        type: array
+      enabled:
+        type: boolean
+      id:
+        type: integer
+      limit_type:
+        type: string
+      limit_value:
+        type: integer
+      llm_id:
+        type: integer
+      match:
+        additionalProperties:
+          type: string
+        type: object
+      models:
+        items:
+          type: string
+        type: array
+      name:
+        type: string
+      position:
+        type: integer
+      updated_at:
+        type: string
+      window_seconds:
+        type: integer
+    type: object
+  api.RateLimitRulesInput:
+    properties:
+      rules:
+        items:
+          $ref: '#/definitions/api.RateLimitRuleInput'
+        type: array
+      version:
+        type: integer
+    type: object
+  api.RateLimitRulesResponse:
+    properties:
+      llm_id:
+        type: integer
+      rules:
+        items:
+          $ref: '#/definitions/api.RateLimitRuleResponse'
+        type: array
+      version:
+        type: integer
+    type: object
+  api.RateLimitSettingsInput:
+    properties:
+      backend:
+        description: Backend is memory (each edge counts on its own) or redis (shared).
+        type: string
+      fail_open:
+        description: |-
+          FailOpen allows requests when the store is unavailable (default
+          true); false refuses them with 503.
+        type: boolean
+      redis_password:
+        description: |-
+          RedisPassword is a literal, a $SECRET/name or $ENV/NAME reference
+          (needs secrets read), or "" for none. Absent or "[redacted]" keeps
+          the stored password.
+        type: string
+      redis_url:
+        description: |-
+          RedisURL as read back (its password "[redacted]") keeps the stored
+          password; with a changed host or user it is refused (400).
+        type: string
+    type: object
+  api.RateLimitSettingsListResponse:
+    properties:
+      llm_namespaces:
+        items:
+          type: string
+        type: array
+      settings:
+        items:
+          $ref: '#/definitions/api.RateLimitSettingsResponse'
+        type: array
+    type: object
+  api.RateLimitSettingsResponse:
+    properties:
+      backend:
+        type: string
+      fail_open:
+        type: boolean
+      namespace:
+        description: Namespace "" is the default row.
+        type: string
+      redis_password:
+        type: string
+      redis_password_set:
+        type: boolean
+      redis_url:
+        type: string
+      updated_at:
+        type: string
     type: object
   api.RegisterInput:
     description: Register input model
@@ -19831,6 +19986,77 @@ paths:
       summary: Update LLM plugin configuration
       tags:
       - llms
+  /llms/{id}/rate-limit-rules:
+    get:
+      description: Lists the LLM's rate-limit rules in evaluation order, with the
+        rule set's version (send it back on PUT). Microgateways enforce the rules;
+        Studio's embedded gateway does not.
+      parameters:
+      - description: LLM ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.RateLimitRulesResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get an LLM's rate-limit rules
+      tags:
+      - llms
+    put:
+      consumes:
+      - application/json
+      description: 'Replaces the LLM''s whole rule set; the order of rules is their
+        evaluation order. A rule with an id updates that rule and keeps its counters
+        (unless its limit type or window changes); rules left out are deleted. counter_group
+        is read-only and ignored. version must be the version last read: a stale one
+        answers 409. An invalid rule answers 400 naming the rule.'
+      parameters:
+      - description: LLM ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Rule set
+        in: body
+        name: rules
+        required: true
+        schema:
+          $ref: '#/definitions/api.RateLimitRulesInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.RateLimitRulesResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Replace an LLM's rate-limit rules
+      tags:
+      - llms
   /llms/{id}/resource-signing-key:
     get:
       description: The kid, source and rotation state of the key that signs the native
@@ -23426,6 +23652,88 @@ paths:
       summary: Get UI registry
       tags:
       - plugins
+  /rate-limit-settings:
+    get:
+      description: Lists the counter storage settings of every namespace that has
+        them (namespace "" is the default, used by namespaces without their own) and
+        the namespaces LLMs are in. Passwords are never returned in clear. Full administrators
+        only.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.RateLimitSettingsListResponse'
+      security:
+      - BearerAuth: []
+      summary: List rate-limit settings
+      tags:
+      - rate-limiting
+  /rate-limit-settings/{namespace}:
+    delete:
+      description: Deletes a namespace's settings; its edges then use the default
+        row. The default row cannot be deleted (400). Full administrators only.
+      parameters:
+      - description: Namespace
+        in: path
+        name: namespace
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a namespace's rate-limit settings
+      tags:
+      - rate-limiting
+    put:
+      consumes:
+      - application/json
+      description: Creates or replaces the counter storage settings of a namespace
+        ("default" is the default row). A $SECRET/ or $ENV/ reference in redis_password
+        needs secrets read. Full administrators only.
+      parameters:
+      - description: Namespace (default for the default row)
+        in: path
+        name: namespace
+        required: true
+        type: string
+      - description: Settings
+        in: body
+        name: settings
+        required: true
+        schema:
+          $ref: '#/definitions/api.RateLimitSettingsInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.RateLimitSettingsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Save a namespace's rate-limit settings
+      tags:
+      - rate-limiting
   /rbac/bindings:
     get:
       parameters:
