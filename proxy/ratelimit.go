@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 
@@ -102,11 +101,7 @@ func respondRateLimited(w http.ResponseWriter, r *http.Request, res *ratelimit.R
 		return
 	}
 	slog.Error("api client error", "message", msg, "status", http.StatusTooManyRequests)
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusTooManyRequests)
-	_ = json.NewEncoder(w).Encode(OAIErrorResponse{Error: &APIError{
-		Message: msg, Type: oaiErrorType(http.StatusTooManyRequests), Code: oaiErrorCode(http.StatusTooManyRequests),
-	}})
+	writeOAIError(w, http.StatusTooManyRequests, &APIError{Message: msg}) // rate_limit_error, rate_limit_exceeded
 }
 
 // rateLimitHeaderWriter sets the rate limit headers of an allowed request on

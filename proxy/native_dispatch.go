@@ -282,7 +282,7 @@ func (p *Proxy) handleNative(w http.ResponseWriter, r *http.Request) {
 		var rl *ratelimit.Result
 		var status int
 		if w, rl, status = p.checkRateLimit(w, c.r, nr.llm, c.app); status != 0 {
-			c.status = status
+			c.status, c.respBody = status, []byte(http.StatusText(status)) // the log row's reason, as checkBudget's
 			return
 		}
 		defer rl.Release() // every exit from here gives the concurrent slots back
