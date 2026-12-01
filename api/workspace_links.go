@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -182,7 +183,9 @@ func (a *API) requireVisibleObject(c *gin.Context, resource string, model interf
 	}
 	ws, found, err := a.storedWorkspaceID(model, id)
 	if err != nil {
-		simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		// The error may carry database detail: logged, not sent.
+		logger.Errorf("%s %d: reading the Workspace: %v", resource, id, err)
+		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request could not be completed")
 		c.Abort()
 		return false
 	}
