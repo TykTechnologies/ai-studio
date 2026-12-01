@@ -119,6 +119,8 @@ func TestIsRelayedLoopbackHeader(t *testing.T) {
 		"X-RateLimit-Remaining":          true,
 		"x-ratelimit-limit-requests":     true,
 		"X-RateLimiter":                  false,
+		"Retry-After":                    true,
+		"retry-after":                    true,
 		"X-Tyk-Failover-Token":           false,
 		"X-Tyk-Auth-App":                 false,
 		"X-Tyk-Internal-Timing":          false,

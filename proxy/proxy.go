@@ -154,6 +154,9 @@ type Proxy struct {
 	// routeResolver resolves router slugs on the /ai/ chain (see router.go);
 	// nil where the host serves no routers.
 	routeResolver RouteResolver
+	// rateLimiter checks the LLMs' rate limit rules on the /llm/ hop (see
+	// ratelimit.go); nil (Studio) checks nothing.
+	rateLimiter RateLimiter
 	mu                      sync.RWMutex
 	config                  *Config
 	credValidator              *CredentialValidator
@@ -1140,6 +1143,12 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		respondBudgetDenial(w, r, status, msg, err)
 		return
 	}
+	w, rl, rlStatus := p.checkRateLimit(w, r, llm, app)
+	if rlStatus != 0 {
+		respStatus = rlStatus
+		return
+	}
+	defer rl.Release() // every exit from here gives the concurrent slots back
 	if err := p.screenProxyRequestByVendor(llm, r, false); err != nil {
 		respStatus = http.StatusBadRequest
 		recordPolicyBlock(r.Context(), "request_filter", "firewall")
@@ -2048,6 +2057,12 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		respondBudgetDenial(w, r, status, msg, err)
 		return
 	}
+	w, rl, rlStatus := p.checkRateLimit(w, r, llm, app)
+	if rlStatus != 0 {
+		respStatus = rlStatus
+		return
+	}
+	defer rl.Release() // every exit from here gives the concurrent slots back
 	if err := p.screenProxyRequestByVendor(llm, r, true); err != nil {
 		respStatus = http.StatusBadRequest
 		recordPolicyBlock(r.Context(), "request_filter", "firewall")
