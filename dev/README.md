@@ -242,24 +242,18 @@ make dev-start-full    # then start the stack (or recreate studio/gateway, below
   e.g. `make dev-otel-dump | grep '^{' | jq ...`. `make dev-otel-reset` empties it.
 - Config: `dev/otel-collector.yaml`.
 
-> **Not yet:** nothing reads the `OTEL_*` variables until the TAS-41 tracing
-> config and TAS-42 OTLP metrics work lands, so `make dev-otel` with the
-> template exports nothing. Until then uncomment the legacy `ENABLE_TRACING` +
-> `TRACING_ENDPOINT` lines in `dev/.env.otel` (traces only).
-
 **Pointing the services at it.** Compose passes `dev/.env.otel` to `studio` and
-`gateway` as process environment; the file is optional, so without it nothing
+`gateway` as container environment; the file is optional, so without it nothing
 changes. One file switches export on for both planes without editing
 `dev/.env` or `dev/.env.gateway` (those work too: both binaries export their
 env file into the process environment, but a value already in the container
-environment, such as one from `dev/.env.otel`, wins). The template sets the generic
-`OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317`, which turns on
-**both** traces and metrics; use `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` or
-`..._METRICS_ENDPOINT` for one signal, or `OTEL_TRACES_EXPORTER=none` /
-`OTEL_METRICS_EXPORTER=none` to turn one off. The legacy
-`ENABLE_TRACING=true` + `TRACING_ENDPOINT=otel-collector:4317` (traces, gRPC
-only) is also in the template, commented out. Per-service values (for example `OTEL_SERVICE_NAME`) go in the
-service's `environment:` instead, since the file is shared.
+environment, such as one from `dev/.env.otel`, wins). The template sends
+**traces** over OTLP gRPC with `ENABLE_TRACING=true` and
+`TRACING_ENDPOINT=otel-collector:4317`. Its standard `OTEL_*` lines (generic
+endpoint for traces and metrics, OTLP/HTTP, metrics push interval) are
+commented out: they take effect once the OTel config work (TAS-41 tracing
+config, TAS-42 OTLP metrics) lands. Per-service values go in the service's
+`environment:` instead, since the file is shared.
 
 The environment is read when a container is **created**, so after creating or
 editing `dev/.env.otel` on a running stack, recreate the services (a `restart`
