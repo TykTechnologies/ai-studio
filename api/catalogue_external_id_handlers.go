@@ -188,7 +188,11 @@ func (t catalogueExternalID[T, P]) routes(a *API) externalIDRoutes[T] {
 					return nil, false
 				}
 				// Resolving reveals which references exist: the caller must
-				// be allowed to read the member type first.
+				// be allowed to read the member type first. Members are
+				// building blocks, read-global (Workspaces D4): a catalogue
+				// in any Workspace may hold any LLM, datasource or tool, as
+				// the add-member routes allow (requireMemberRead), so the
+				// lookup is not scoped to the catalogue's Workspace.
 				if len(ext) > 0 && !a.requireMemberRead(c, t.memberResource) {
 					return nil, false
 				}
