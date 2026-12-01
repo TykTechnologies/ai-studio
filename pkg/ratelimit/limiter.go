@@ -14,8 +14,8 @@ import (
 // slots a gateway that stopped mid-request never gave back to a shared Redis.
 const concurrentTTL = 5 * time.Minute
 
-// releaseTimeout bounds giving slots back, which runs after the request,
-// possibly with its context already cancelled.
+// releaseTimeout bounds giving slots back and adding tokens, which run after
+// the request, possibly with its context already cancelled.
 const releaseTimeout = 5 * time.Second
 
 // Decision is the outcome of Evaluate.
@@ -111,11 +111,14 @@ func releaseSlots(ctx context.Context, store Store, keys []string) {
 }
 
 // AddTokens adds a response's tokens (see TokenTotal) to the request's token
-// rule counters. It does nothing for a nil Result or no tokens.
+// rule counters. It does nothing for a nil Result or no tokens. It runs after
+// the response, so ctx being cancelled (the request's) does not stop it.
 func (r *Result) AddTokens(ctx context.Context, tokens int) error {
 	if r == nil || tokens <= 0 {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+	defer cancel()
 	var errs []error
 	now := time.Now().Unix()
 	for _, ref := range r.TokenRefs {
@@ -130,13 +133,11 @@ func (r *Result) AddTokens(ctx context.Context, tokens int) error {
 }
 
 // TokenTotal is what a response adds to token rules: the vendor's total,
-// else input plus output. Cache reads and writes are not added, as the
+// but never less than input plus output (requestformat.ParseUsage's total,
+// which the plugin counted). Cache reads and writes are not added, as the
 // plugin did not add them.
 func TokenTotal(input, output, total int) int {
-	if total > 0 {
-		return total
-	}
-	return input + output
+	return max(total, input+output)
 }
 
 // windowTTL keeps a bucket while it can still be the previous bucket.

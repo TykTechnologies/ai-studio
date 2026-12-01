@@ -265,12 +265,49 @@ func TestTokenTotal(t *testing.T) {
 	if got := TokenTotal(30, 70, 0); got != 100 {
 		t.Errorf("fallback to input+output: %d", got)
 	}
+	if got := TokenTotal(30, 70, 60); got != 100 {
+		t.Errorf("a total below input+output counts input+output: %d", got)
+	}
 	if got := TokenTotal(0, 0, 0); got != 0 {
 		t.Errorf("no usage: %d", got)
 	}
 	if TokensUsedHeader(0) != "" || TokensUsedHeader(42) != "42" {
 		t.Error("TokensUsedHeader")
 	}
+}
+
+// Tokens of a response that ends after the bucket boundary go to the bucket
+// that was current when the request was checked, as the plugin added them.
+func TestEvaluate_TokensAfterTheBucketBoundary(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		now := t0.Add(50 * time.Second)
+		l := newLimiter(b.store, true, &now)
+		rules := []Rule{rule("tpm", LimitTokens, 1000, DimGlobal)}
+
+		res := evaluate(t, l, rules, Request{})
+		if res.Decision != Allow {
+			t.Fatalf("got %+v", res)
+		}
+		// The response ends in the next bucket; cancelled request context
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := res.AddTokens(ctx, 600); err != nil {
+			t.Fatal(err)
+		}
+		// Read the buckets directly: the check-time bucket holds the 600, the
+		// next one nothing
+		if n, err := b.store.EvalSlidingWindow(context.Background(), windowKey("group-tpm", "global:_", t0.Unix()), "unused", 60, t0.Unix()+59, 0, time.Minute); err != nil || n != 600 {
+			t.Errorf("check-time bucket: %d, %v; want 600", n, err)
+		}
+		if n, err := b.store.EvalSlidingWindow(context.Background(), windowKey("group-tpm", "global:_", t0.Unix()+60), "unused2", 60, t0.Unix()+60, 0, time.Minute); err != nil || n != 0 {
+			t.Errorf("next bucket: %d, %v; want 0", n, err)
+		}
+		// Seen from the next bucket, the previous one weighs in
+		now = t0.Add(90 * time.Second) // weight (60-30)/60 = 0.5 → 300 counted
+		if res := evaluate(t, l, rules, Request{}); res.Headers[HeaderRemaining] != "700" {
+			t.Errorf("remaining %s, want 700", res.Headers[HeaderRemaining])
+		}
+	})
 }
 
 // Rules with the same counter group share a counter across LLMs.
