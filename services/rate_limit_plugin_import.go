@@ -312,11 +312,11 @@ func importRateLimiterSettings(db *gorm.DB, p *models.Plugin, cfg *pluginRateLim
 // counter group). It returns the number of copies made.
 func importRateLimiterRulesOnto(db *gorm.DB, llm *models.LLM, rules []pluginRateLimitRule, window int, active bool) (int, error) {
 	slug := models.LLMRouteSlug(llm.Name)
+	// The version the caller loaded with the LLM, read before the rules:
+	// a write in between fails the replace (ErrRateLimitRulesVersion),
+	// retried at the next start, instead of being overwritten.
+	version := llm.RateLimitRulesVersion
 	stored, err := models.ListLLMRateLimitRules(db, llm.ID)
-	if err != nil {
-		return 0, err
-	}
-	version, err := models.LLMRateLimitRulesVersion(db, llm.ID)
 	if err != nil {
 		return 0, err
 	}
