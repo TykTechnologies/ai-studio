@@ -203,9 +203,41 @@ func inAnalyzeSpan(ctx context.Context, fn func()) func() {
 	ctx = trace.ContextWithSpan(context.WithoutCancel(ctx), st.span)
 	return func() {
 		_, span := tracing.Tracer().Start(ctx, spanAnalyze, trace.WithSpanKind(trace.SpanKindInternal))
-		defer span.End()
+		st.mu.Lock()
+		st.analyze = span
+		st.mu.Unlock()
+		defer func() {
+			st.mu.Lock()
+			if st.analyze == span {
+				st.analyze = nil
+			}
+			st.mu.Unlock()
+			span.End()
+		}()
 		fn()
 	}
+}
+
+// noteAnalyzeUsage puts the response model and token usage the analysis
+// parsed on the request's running aistudio.analyze span (the client span
+// has ended by then, and the transport never parses a body). With two
+// analysis jobs of one request running at once, the later one gets them.
+func noteAnalyzeUsage(ctx context.Context, rec *models.LLMChatRecord) {
+	st := hopFrom(ctx)
+	if st == nil || rec == nil {
+		return
+	}
+	st.mu.Lock()
+	span := st.analyze
+	st.mu.Unlock()
+	if span == nil || !span.IsRecording() {
+		return
+	}
+	span.SetAttributes(
+		attribute.String("gen_ai.response.model", rec.Name),
+		attribute.Int("gen_ai.usage.input_tokens", rec.PromptTokens),
+		attribute.Int("gen_ai.usage.output_tokens", rec.ResponseTokens),
+	)
 }
 
 // markHopBlocked marks the request's live hop span blocked by a policy

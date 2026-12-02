@@ -128,6 +128,7 @@ func AnalyzeStreamingResponse(service services.ServiceInterface, llm *models.LLM
 // (analytics.RecordExchange), then runs the steps that follow a chat record.
 func analyzeExchange(service services.ServiceInterface, llm *models.LLM, app *models.App, response models.ITokenResponse, ctx context.Context, r *http.Request, l *models.ProxyLog, timestamp time.Time) *models.LLMChatRecord {
 	rec := buildChatRecord(service, llm, app, response, r, timestamp)
+	noteAnalyzeUsage(r.Context(), rec)
 	analytics.RecordExchange(ctx, l, rec)
 	afterChatRecord(service, llm, app, rec, ctx, r, timestamp)
 	return rec

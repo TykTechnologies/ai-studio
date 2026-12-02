@@ -63,7 +63,8 @@ func noContentIn(t *testing.T, spans []sdktrace.ReadOnlySpan) {
 // A buffered call: the vendor call is a CLIENT span under the hop span,
 // named and described by the GenAI client convention, the upstream's parent,
 // with its status and time to first byte; the analysis runs in an
-// aistudio.analyze span under the hop span, which ends.
+// aistudio.analyze span under the hop span, which ends carrying the
+// response model and token usage.
 func TestUpstreamSpans_ClientAndAnalyzeUnderTheHopSpan(t *testing.T) {
 	rec := withSpanRecorder(t)
 	h := phaseHarness(t, nil)
@@ -96,6 +97,11 @@ func TestUpstreamSpans_ClientAndAnalyzeUnderTheHopSpan(t *testing.T) {
 	analyze := spansNamed(spans, spanAnalyze, trace.SpanKindInternal)
 	require.Len(t, analyze, 1)
 	childOf(t, analyze[0], hop)
+	// The response's model and usage, parsed in analysis, are on its span.
+	assert.Equal(t, "gpt-4o", phaseAttr(analyze[0], "gen_ai.response.model"))
+	assert.Equal(t, "6", phaseAttr(analyze[0], "gen_ai.usage.input_tokens"))
+	assert.Equal(t, "5", phaseAttr(analyze[0], "gen_ai.usage.output_tokens"))
+	assert.Empty(t, phaseAttr(client, "gen_ai.usage.input_tokens"), "the transport parses no body")
 	assert.Empty(t, spansNamed(spans, spanTranslate, trace.SpanKindInternal), "nothing is translated on a pass-through")
 	noContentIn(t, spans)
 }

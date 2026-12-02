@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -46,6 +47,9 @@ type hopState struct {
 	// request's current span is the gateway span, not this one, and stays
 	// the parent the upstream sees.
 	linked bool
+
+	mu      sync.Mutex
+	analyze trace.Span // the running aistudio.analyze span, if any
 }
 
 type hopStateKey struct{}

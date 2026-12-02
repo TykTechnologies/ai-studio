@@ -260,7 +260,7 @@ Under the hop span, phase spans (`SpanKindInternal`, metadata only):
 | `aistudio.plugin.pre_auth`, `aistudio.plugin.post_auth` | One plugin hook point, under `aistudio.auth` |
 | `aistudio.filters` | The request filter and guardrail chain (`runRequestFiltersWith`, which every entry point calls), with `aistudio.filter.count` |
 | `aistudio.translate` | The request translation of one attempt on the `/ai/` and `/anthropic/` bridges: the langchaingo driver request (options and messages, Gemini included), or the Bedrock Converse input. With `aistudio.translate.source` (`openai`, `anthropic`) and `aistudio.translate.target` (the target's `gen_ai.provider.name`); a request that cannot be translated is Error with `error.type=invalid_request`. |
-| `aistudio.analyze` | One analysis job of the response (`goAnalyzeFor`: proxy log, chat record, budget, agent-trace capture). It runs after the response on its own goroutine, starts on a context the request's end does not cancel, ends however the job ends, and may end after the hop span. |
+| `aistudio.analyze` | One analysis job of the response (`goAnalyzeFor`: proxy log, chat record, budget, agent-trace capture). It runs after the response on its own goroutine, starts on a context the request's end does not cancel, ends however the job ends, and may end after the hop span. The job that parses the response puts `gen_ai.response.model`, `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` on it. |
 
 The vendor call itself is a `SpanKindClient` span under the hop span, named
 like it by the GenAI client convention (`{operation} {model}`,
@@ -277,7 +277,7 @@ read. A response >= 400 sets status Error with the status code as
 `error.type`; a send or read failure sets `timeout`, `canceled` or
 `transport_error`; a request that never reached the transport (a build or
 signing failure) is ended by its call site as `not_sent`. Response model and
-usage are not on it: the body is parsed only in analysis. On failover each
+usage are on `aistudio.analyze`, not here: the transport parses no body. On failover each
 rung is an inner `/llm/call/` hop, so there is one client span per attempt;
 the outer bridge hop calls the loopback and has none.
 
