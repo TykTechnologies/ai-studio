@@ -91,6 +91,25 @@ func TestDimensionKey_APIKey(t *testing.T) {
 	}
 }
 
+// The Authorization hash is computed once per request and gives the same
+// key as hashing on the spot.
+func TestWithAPIKeyHash(t *testing.T) {
+	r := Rule{Dimensions: []string{DimAPIKey}}
+	plain := Request{Authorization: "Bearer sk-1"}
+	prepared := plain.withAPIKeyHash()
+	if prepared.authHash == "" {
+		t.Fatal("hash not computed")
+	}
+	a, _ := dimensionKey(r, plain)
+	b, _ := dimensionKey(r, prepared)
+	if a != b {
+		t.Errorf("%q != %q", a, b)
+	}
+	if (Request{APIKeyID: "k", Authorization: "x"}).withAPIKeyHash().authHash != "" {
+		t.Error("a key id needs no hash")
+	}
+}
+
 func TestDimensionKey_LLMSlugAndModelAreDifferent(t *testing.T) {
 	req := Request{LLMSlug: "openai-prod", Model: "gpt-4o"}
 	slug, _ := dimensionKey(Rule{Dimensions: []string{DimLLMSlug}}, req)

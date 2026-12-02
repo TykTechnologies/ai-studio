@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"testing"
 	"time"
@@ -182,6 +183,56 @@ func TestEvaluate_StorageErrorFollowsFailOpen(t *testing.T) {
 
 // A shadow (log) rule signals only through X-RateLimit-Shadow-Breach: it
 // never sets the limit headers, which describe enforced limits.
+// With fail_open, the first storage error ends the evaluation: the rules
+// after it are not tried against the failing store (each would wait for
+// it). The slots taken before are released with the request.
+func TestEvaluate_FailOpenStopsAtTheFirstStorageError(t *testing.T) {
+	now := t0
+	mem := NewMemoryStore()
+	defer mem.Close()
+	store := &countingStore{Store: mem, failAfter: 1}
+	l := newLimiter(store, true, &now)
+	conc := rule("conc", LimitConcurrent, 1, DimGlobal)
+	rpm := rule("rpm", LimitRequests, 10, DimGlobal)
+	rpm.Position = 1
+	tpm := rule("tpm", LimitTokens, 10, DimGlobal)
+	tpm.Position = 2
+	res := evaluate(t, l, []Rule{conc, rpm, tpm}, Request{})
+	if res.Decision != Allow || res.Headers[HeaderError] != "storage_unavailable" {
+		t.Fatalf("got %+v", res)
+	}
+	if store.calls != 2 {
+		t.Errorf("%d store calls, want 2 (the slot, then the failing call; the token rule not tried)", store.calls)
+	}
+	res.Release()
+	if n, _, _ := mem.IncrementIfBelow(context.Background(), concurrentKey("group-conc", "global:_"), 1, time.Minute); n != 0 {
+		t.Errorf("the concurrent slot was not released: count %d", n)
+	}
+}
+
+// countingStore counts the counter operations and fails them after the
+// first failAfter (decrements, the release, always pass through).
+type countingStore struct {
+	Store
+	calls, failAfter int
+}
+
+func (c *countingStore) fail() bool { c.calls++; return c.calls > c.failAfter }
+
+func (c *countingStore) EvalSlidingWindow(ctx context.Context, cur, prev string, w int, now int64, d int, ttl time.Duration) (int, error) {
+	if c.fail() {
+		return 0, errors.New("store down")
+	}
+	return c.Store.EvalSlidingWindow(ctx, cur, prev, w, now, d, ttl)
+}
+
+func (c *countingStore) IncrementIfBelow(ctx context.Context, key string, limit int, ttl time.Duration) (int, bool, error) {
+	if c.fail() {
+		return 0, false, errors.New("store down")
+	}
+	return c.Store.IncrementIfBelow(ctx, key, limit, ttl)
+}
+
 func TestEvaluate_ShadowBreach(t *testing.T) {
 	now := t0
 	l := newLimiter(NewMemoryStore(), true, &now)

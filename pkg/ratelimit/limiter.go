@@ -152,7 +152,7 @@ func windowTTL(windowSeconds int) time.Duration {
 // header. The caller defers Result.Release for an allowed request.
 func (l *Limiter) Evaluate(ctx context.Context, rules []Rule, req Request) *Result {
 	res := &Result{Decision: Allow, store: l.store}
-	sel := selectRules(rules, req)
+	sel := selectRules(rules, req.withAPIKeyHash())
 	if len(sel) == 0 {
 		return res
 	}
@@ -198,8 +198,11 @@ func (l *Limiter) Evaluate(ctx context.Context, rules []Rule, req Request) *Resu
 		if err != nil {
 			log.Warn().Err(err).Str("rule", r.Name).Msg("rate limit: storage error")
 			if l.failOpen {
+				// The store is failing: the remaining rules would each wait
+				// for it too. The request goes on with the rules checked so
+				// far (their slots are released with the request).
 				headers[HeaderError] = storageUnavailable
-				continue
+				break
 			}
 			res.releaseWith(ctx) // no response follows: give back the slots taken so far
 			return &Result{Decision: StorageUnavailable}

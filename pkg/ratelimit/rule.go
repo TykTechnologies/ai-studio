@@ -173,6 +173,24 @@ type Request struct {
 	LLMSlug       string
 	// Model is the model name the caller asked for.
 	Model string
+
+	// authHash is Authorization's hash for the api_key dimension, computed
+	// once per request (withAPIKeyHash).
+	authHash string
+}
+
+// withAPIKeyHash returns q with the api_key dimension's Authorization hash
+// computed, so the rules that read it do not each hash it again.
+func (q Request) withAPIKeyHash() Request {
+	if q.APIKeyID == "" && q.Authorization != "" && q.authHash == "" {
+		q.authHash = hashAuthorization(q.Authorization)
+	}
+	return q
+}
+
+func hashAuthorization(auth string) string {
+	h := sha256.Sum256([]byte(auth))
+	return hex.EncodeToString(h[:])
 }
 
 // dimension resolves one dimension for the request.
@@ -195,9 +213,11 @@ func (q Request) dimension(dim string) (string, bool) {
 		// The limiter runs after authentication, so this is a credential
 		// the gateway accepted: one counter per valid key, never one per
 		// string an unauthenticated caller makes up.
+		if q.authHash != "" {
+			return q.authHash, true
+		}
 		if q.Authorization != "" {
-			h := sha256.Sum256([]byte(q.Authorization))
-			return hex.EncodeToString(h[:]), true
+			return hashAuthorization(q.Authorization), true
 		}
 		return "", false
 	case DimGlobal:
