@@ -29,6 +29,9 @@ const SecretPicker = ({ label, value = "", onChange, helperText, disabled = fals
   const [mode, setMode] = useState(secretNameOf(value) !== null ? "secret" : "value");
   const [secrets, setSecrets] = useState([]);
   const [loadError, setLoadError] = useState(false);
+  // A value stored when the picker opened: switching back to Value keeps it
+  // rather than clearing it.
+  const [initial] = useState(value);
 
   useEffect(() => {
     setMode(secretNameOf(value) !== null ? "secret" : "value");
@@ -61,7 +64,7 @@ const SecretPicker = ({ label, value = "", onChange, helperText, disabled = fals
         onChange={(_, next) => {
           if (!next || next === mode) return;
           setMode(next);
-          onChange(next === "secret" ? SECRET_REF_PREFIX : "");
+          onChange(next === "secret" ? SECRET_REF_PREFIX : initial === REDACTED ? REDACTED : "");
         }}
         sx={{ mb: 1 }}
       >

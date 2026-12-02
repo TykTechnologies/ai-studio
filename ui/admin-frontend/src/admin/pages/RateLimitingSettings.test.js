@@ -95,6 +95,19 @@ describe("RateLimitingSettings", () => {
     await waitFor(() => expect(apiClient.put).toHaveBeenCalledWith("/rate-limit-settings/default", expect.objectContaining({ redis_password: "[redacted]" })));
   });
 
+  it("keeps the stored password after toggling the picker back and forth, then saving", async () => {
+    renderPage();
+    const def = await screen.findByTestId("rate-limit-ns-default");
+    fireEvent.click(within(def).getByRole("button", { name: "Stored secret" }));
+    await within(def).findByRole("combobox", { name: "Secret" });
+    fireEvent.click(within(def).getByRole("button", { name: "Value" }));
+    expect(within(def).getByText("A value is set (hidden).")).toBeInTheDocument();
+    fireEvent.click(within(def).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(apiClient.put).toHaveBeenCalledWith("/rate-limit-settings/default", expect.objectContaining({ redis_password: "[redacted]" })),
+    );
+  });
+
   it("adds a namespace and deletes a namespace's row", async () => {
     apiClient.get.mockResolvedValue(settingsResponse([redisDefault, { namespace: "us", backend: "memory", fail_open: true }], []));
     apiClient.delete.mockResolvedValue({});
