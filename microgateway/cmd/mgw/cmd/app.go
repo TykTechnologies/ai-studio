@@ -58,6 +58,7 @@ var appCreateCmd = &cobra.Command{
 		description, _ := cmd.Flags().GetString("description")
 		email, _ := cmd.Flags().GetString("email")
 		budget, _ := cmd.Flags().GetFloat64("budget")
+		period, _ := cmd.Flags().GetString("period")
 		resetDay, _ := cmd.Flags().GetInt("reset-day")
 		allowedIPs, _ := cmd.Flags().GetString("allowed-ips")
 		llmIDs, _ := cmd.Flags().GetString("llm-ids")
@@ -74,6 +75,7 @@ var appCreateCmd = &cobra.Command{
 			Description:    description,
 			OwnerEmail:     email,
 			MonthlyBudget:  budget,
+			BudgetPeriod:   period,
 			BudgetResetDay: resetDay,
 		}
 
@@ -150,6 +152,10 @@ var appUpdateCmd = &cobra.Command{
 		if cmd.Flags().Changed("budget") {
 			val, _ := cmd.Flags().GetFloat64("budget")
 			req.MonthlyBudget = &val
+		}
+		if cmd.Flags().Changed("period") {
+			val, _ := cmd.Flags().GetString("period")
+			req.BudgetPeriod = &val
 		}
 		if cmd.Flags().Changed("reset-day") {
 			val, _ := cmd.Flags().GetInt("reset-day")
@@ -249,7 +255,8 @@ func init() {
 	appCreateCmd.Flags().String("name", "", "application name (required)")
 	appCreateCmd.Flags().String("description", "", "application description")
 	appCreateCmd.Flags().String("email", "", "owner email (required)")
-	appCreateCmd.Flags().Float64("budget", 0, "monthly budget limit")
+	appCreateCmd.Flags().Float64("budget", 0, "budget limit per period")
+	appCreateCmd.Flags().String("period", "", "budget period: monthly, weekly or daily (weekly and daily run in UTC)")
 	appCreateCmd.Flags().Int("reset-day", 1, "budget reset day of month (1-28)")
 	appCreateCmd.Flags().String("allowed-ips", "", "comma-separated list of allowed IP addresses")
 	appCreateCmd.Flags().String("llm-ids", "", "comma-separated list of LLM IDs to associate")
@@ -261,7 +268,8 @@ func init() {
 	appUpdateCmd.Flags().String("description", "", "application description")
 	appUpdateCmd.Flags().String("email", "", "owner email")
 	appUpdateCmd.Flags().Bool("active", true, "whether app is active")
-	appUpdateCmd.Flags().Float64("budget", 0, "monthly budget limit")
+	appUpdateCmd.Flags().Float64("budget", 0, "budget limit per period")
+	appUpdateCmd.Flags().String("period", "", "budget period: monthly, weekly or daily (weekly and daily run in UTC)")
 	appUpdateCmd.Flags().Int("reset-day", 0, "budget reset day of month (1-28)")
 	appUpdateCmd.Flags().String("allowed-ips", "", "comma-separated list of allowed IP addresses")
 

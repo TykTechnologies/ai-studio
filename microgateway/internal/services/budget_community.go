@@ -4,6 +4,7 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -26,6 +27,8 @@ type CommunityBudgetService struct {
 	// ledger keeps usage in memory and writes it through the analytics
 	// writer; see SetLedger. Nil writes budget_usage directly.
 	ledger *BudgetLedger
+	// periods caches each App's budget period, which keys its usage.
+	periods *database.GenCache[uint, budgetPeriodConfig]
 }
 
 // SetLedger moves usage recording to the ledger.
@@ -52,6 +55,7 @@ func NewDatabaseBudgetService(db *gorm.DB, repo *database.Repository, pluginMana
 		db:            db,
 		repo:          repo,
 		pluginManager: pluginManager,
+		periods:       database.NewGenCache[uint, budgetPeriodConfig](),
 	}
 }
 
@@ -70,8 +74,13 @@ func (s *CommunityBudgetService) CheckBudget(appID uint, llmID *uint, estimatedC
 // This provides analytics data even though enforcement is disabled.
 func (s *CommunityBudgetService) RecordUsage(appID uint, llmID *uint, tokens int64, cost float64, promptTokens, completionTokens int64) error {
 	now := time.Now()
-	periodStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
-	periodEnd := periodStart.AddDate(0, 1, 0).Add(-time.Second)
+	// The App's own budget period, as the hub's budget sync keys it; the
+	// calendar month for an App this gateway cannot read.
+	period, err := s.appPeriod(appID)
+	if err != nil {
+		log.Warn().Err(err).Uint("app_id", appID).Msg("App not readable for its budget period, using the calendar month")
+	}
+	periodStart, periodEnd := calculateBudgetPeriod(period.kind, period.start, now)
 
 	// Execute budget usage data collection plugins
 	if s.pluginManager != nil {
@@ -131,6 +140,19 @@ func (s *CommunityBudgetService) RecordUsage(appID uint, llmID *uint, tokens int
 		Msg("Budget usage recorded in Community Edition (enforcement disabled)")
 
 	return nil
+}
+
+// appPeriod returns an App's budget period from its config; an App this
+// gateway does not have is monthly from the 1st.
+func (s *CommunityBudgetService) appPeriod(appID uint) (budgetPeriodConfig, error) {
+	return s.periods.Load(appID, func() (budgetPeriodConfig, error) {
+		var app database.App
+		err := s.db.Select("id", "budget_period", "budget_start_date").Where("id = ?", appID).First(&app).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return budgetPeriodConfig{}, nil
+		}
+		return budgetPeriodConfig{kind: app.BudgetPeriod, start: app.BudgetStartDate}, err
+	})
 }
 
 // GetBudgetStatus returns nil in Community Edition.

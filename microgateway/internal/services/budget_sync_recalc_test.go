@@ -27,7 +27,7 @@ func TestBudgetSyncHandler_SpendRecalculatedLowers(t *testing.T) {
 	spent, err := handler.ledger.Spent(1, start, end)
 	require.NoError(t, err)
 	require.InDelta(t, 200000, spent, 1e-9)
-	handler.llmSpend.Record(7, 20) // recorded here at the old price
+	handler.llmSpend.Record(7, budgetPeriodConfig{}, 20) // recorded here at the old price
 
 	stored := func() float64 {
 		var u database.BudgetUsage
@@ -48,20 +48,20 @@ func TestBudgetSyncHandler_SpendRecalculatedLowers(t *testing.T) {
 
 	sync(1, 0.2, 0.2, false)
 	assert.InDelta(t, 200000, stored(), 1e-9, "an ordinary sync does not lower")
-	assert.InDelta(t, 20, handler.llmSpend.Spent(7), 1e-9)
+	assert.InDelta(t, 20, handler.llmSpend.Spent(7, budgetPeriodConfig{}), 1e-9)
 
 	sync(2, 0.2, 0.2, true)
 	assert.InDelta(t, 2000, stored(), 1e-9)
 	spent, err = handler.ledger.Spent(1, start, end)
 	require.NoError(t, err)
 	assert.InDelta(t, 2000, spent, 1e-9)
-	assert.InDelta(t, 0.2, handler.llmSpend.Spent(7), 1e-9)
+	assert.InDelta(t, 0.2, handler.llmSpend.Spent(7, budgetPeriodConfig{}), 1e-9)
 
 	sync(3, 0.1, 0.1, false)
 	assert.InDelta(t, 2000, stored(), 1e-9, "later syncs only raise again")
 	sync(4, 0.5, 0.5, false)
 	assert.InDelta(t, 5000, stored(), 1e-9)
-	assert.InDelta(t, 0.5, handler.llmSpend.Spent(7), 1e-9)
+	assert.InDelta(t, 0.5, handler.llmSpend.Spent(7, budgetPeriodConfig{}), 1e-9)
 
 	// An App that had no row and still spent nothing gets none.
 	sync(5, 0, 0, true)

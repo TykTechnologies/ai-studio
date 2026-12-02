@@ -312,6 +312,7 @@ func (s *MicrogatewayManagementServer) StoreApp(ctx context.Context, req *pb.Sto
 			UserID:       uint(req.UserId),
 			IsActive:     req.IsActive,
 			MonthlyBudget: req.MonthlyBudget,
+			BudgetPeriod: req.BudgetPeriod,
 			RateLimitRPM: int(req.RateLimitRpm),
 			Namespace:    req.Namespace,
 		}
@@ -349,6 +350,7 @@ func (s *MicrogatewayManagementServer) StoreApp(ctx context.Context, req *pb.Sto
 				"is_active":         app.IsActive,
 				"monthly_budget":    app.MonthlyBudget,
 				"budget_start_date": app.BudgetStartDate,
+				"budget_period":     app.BudgetPeriod,
 				"rate_limit_rpm":    app.RateLimitRPM,
 				"namespace":         app.Namespace,
 				"metadata":          app.Metadata,
