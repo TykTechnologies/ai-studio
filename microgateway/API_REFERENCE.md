@@ -733,18 +733,19 @@ Authorization: Bearer <app-token>
 
 ## Rate Limiting
 
-The microgateway does not enforce request or token rate limits itself. The
-`rate_limit_rpm` field that the App and LLM management API accepts is stored
-but never read; it is kept only for wire compatibility and will be removed.
+A microgateway managed by AI Studio enforces the rate-limit rules of each
+LLM itself (built in since 2.4): requests, tokens and concurrent requests,
+counted in memory or in a shared Redis as AI Studio's Settings > Rate
+limiting page sets for the gateway's namespace. Rules and settings arrive
+with the configuration snapshot; this management API neither shows nor
+changes them. See `docs/site/docs/rate-limiting.md` for the rules, the
+response headers and the 429 a refused request gets.
 
-Rate limiting is provided by plugins so that limits, counters and their
-dashboard live in one place:
+A standalone microgateway (no control plane) applies no rate limits.
 
-- `examples/plugins/studio/llm-rate-limiter-multiphase/` enforces requests
-  per minute, tokens per minute and concurrency per app, user and model, with
-  a Studio dashboard for configuring limits (PostAuth + Response + UI Provider)
-- `microgateway/plugins/examples/rate_limiter/` is a minimal pre-auth RPM
-  limiter for the microgateway
+The `rate_limit_rpm` field that the App and LLM management API accepts is
+stored but never read; it is kept only for wire compatibility and will be
+removed. It is not related to the built-in rules.
 
 ## Budget Enforcement
 

@@ -214,7 +214,7 @@ func (p *MyPlugin) OnStreamComplete(ctx plugin_sdk.Context, req *pb.StreamComple
 
 ## Building a Complete Plugin
 
-Here's a complete example of a rate limiter plugin that works in both contexts:
+Here's a complete example of a rate limiter plugin that works in both contexts. It shows the SDK; for rate limiting itself, Microgateways have built-in rate limiting since 2.4 (`docs/site/docs/rate-limiting.md`), which replaces the Rate Limiter plugin.
 
 ```go
 package main

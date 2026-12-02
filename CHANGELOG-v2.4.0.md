@@ -4,6 +4,12 @@
 
 ## What's new
 
+### Built-in rate limiting on Microgateways (Community Edition)
+
+Microgateways now limit requests, tokens and concurrent requests per LLM themselves, with no plugin and no license (TAS-50). Rules are set on each LLM, in the LLM Editor's new **Rate limits** drawer or with `GET` / `PUT /api/v1/llms/{id}/rate-limit-rules`, and can be limited to the models a caller asks for. Each rule counts per App, App owner, API key, LLM or requested model, or globally, over a sliding window of 10 to 3600 seconds, and either refuses a request over the limit with 429 or only logs it. Where the counters are kept is set per namespace on the new **Settings > Rate limiting** page (full administrators): in memory on each gateway, or in a Redis the gateways share, with the password from a stored secret. Responses carry `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`, on every endpoint (`/llm/`, `/ai/`, `/v1`, `/anthropic/`), buffered and streamed. A concurrent slot is given back however the request ends, which fixes the slots the Rate Limiter plugin kept until a 10 minute sweep after a request refused before the vendor. Refusals show in the proxy logs, in `aistudio_policy_blocks_total{block_type="rate_limit"}` and in agent call tracing. Rules apply on Microgateways managed by AI Studio only, not in AI Studio's embedded gateway. See [Rate Limiting](docs/site/docs/rate-limiting.md).
+
+The Rate Limiter plugin (`com.tyk.rate-limiter`) is deprecated: its rules and settings are imported once when AI Studio starts after the upgrade (see Upgrade notes).
+
 ### Choose among several Bedrock models from Claude Code
 
 An administrator can now offer several Bedrock models on one Bedrock LLM for the Anthropic endpoint (`/anthropic/{llmSlug}`) (TAS-35). Set **selectable models** on a Bedrock model provider, in the admin UI or as `selectable_models` in the API. Claude Code's `/model` picker lists each of them, and the model a user picks is the one Bedrock runs. Before, every request went to the default model whatever the user picked. A model that is not on the list is refused with 403, and every selectable model must be permitted by the LLM's allowed models. A request that names no model still goes to the default model, and an LLM without selectable models works as before. Edge gateways get the list with the LLM's configuration, so the picker works the same there. Set `ANTHROPIC_MODEL` and the `ANTHROPIC_DEFAULT_*_MODEL` variables in Claude Code to listed ids, because its built-in model names are refused on such an LLM. See [Anthropic Messages Endpoint](docs/site/docs/proxy.md#4-anthropic-messages-endpoint-anthropicllmslug).
@@ -31,8 +37,16 @@ LLMs, Apps, tools, datasources, model prices and Secrets, and on Enterprise also
 
 ## Upgrade notes
 
+### Rate limiting
+- **The Rate Limiter plugin's rules are imported once, and the plugin is deprecated.** At the first start after the upgrade, each install of `com.tyk.rate-limiter` 1.2.x has its rules copied onto the LLMs it is attached to (a rule that matched one LLM by `llm_id` or `model`, the LLM's slug, only onto that LLM; the plugin's `model` and `llm_id` dimensions become `llm_slug`; window and order kept; rules of an inactive plugin or attachment imported disabled), and its storage settings become its namespace's rate-limiting settings. The plugin's configuration is left in place. Upgraded Microgateways skip the plugin and log a deprecation warning, so nothing is counted twice; older Microgateways keep enforcing through it. Rate Limiter 1.3.0 is 1.2.2 with a deprecation warning and stays in the marketplace for one release: uninstall the plugin once every Microgateway is upgraded.
+- **During a rolling upgrade, a limit can be exceeded by up to twice.** Microgateways still on the plugin and upgraded ones keep separate counters, even on the same Redis, while both are live.
+- **`user_id` rules now apply on Microgateways.** The plugin never had the user on Microgateways and skipped `user_id` rules there. Imported, they are enforced, counting per App owner. Check them before upgrading the Microgateways.
+- **Embedded gateway and standalone Microgateways: soon to be deprecated.** Rate limits apply only on Microgateways managed by AI Studio. AI Studio's embedded gateway (Chat, direct portal calls) does not apply them (it never ran request-path plugins either), and standalone Microgateways without a control plane get no rules. Both modes will be deprecated in a later release.
+- The unused `rate_limit_rpm` fields of the App and LLM APIs (and the edge's management API) are unchanged and still not enforced; rate limits are the rules above.
+
 ### Schema
 - **Schema version 49 adds `external_id` and `managed_by`** (both default `''`) to the LLM, App, tool, datasource, filter, team, catalogue, model price and Secret tables, each with a partial unique index on `external_id`. The change is additive: older builds can still read the database (`MinReaderSchemaVersion` is unchanged), and existing objects have no `external_id` until a tool sets one.
+- **Schema version 52** adds the `llm_rate_limit_rules` and `rate_limit_settings` tables and `llms.rate_limit_rules_version` (default 0). The change is additive: older builds can still read the database. The edge database gains `llms.rate_limit_rules`.
 
 ### Network access
 - **Remove the 2.3.0 proxy workaround.** If you added your proxy's host to `LLM_UPSTREAM_ALLOWED_INTERNAL_HOSTS`, or set `LLM_UPSTREAM_BLOCK_INTERNAL=false`, to make 2.3.0 work behind an internal proxy, remove it on AI Studio and on every edge after upgrading: it is no longer needed. `LLM_UPSTREAM_BLOCK_INTERNAL=false` left in place keeps internal-address blocking off for every target. The proxy's host left in the allowlist no longer switches off the check of proxied targets, but still exempts that host itself.

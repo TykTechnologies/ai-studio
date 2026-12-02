@@ -82,6 +82,12 @@ Each feature specification below provides detailed documentation on the individu
 - Asynchronous processing for performance
 - Dashboard visualization for administrators and developers
 
+### [Rate Limiting](RateLimiting.md)
+- Per-LLM rules on requests, tokens and concurrent requests, enforced by Microgateways (not the embedded gateway)
+- Counters by App, App owner, API key, LLM or requested model, in memory or a shared Redis per namespace
+- Rules in the LLM Editor, storage on Settings > Rate limiting; delivered in the config snapshot
+- One-time import of the Rate Limiter plugin's rules on upgrade
+
 ### [Audit Trail](AuditTrail.md) (Enterprise)
 - Append-only record of every management API action: actor, IP, action, resource, status
 - Field-level diffs for updates, full final state for deletes, secret redaction
