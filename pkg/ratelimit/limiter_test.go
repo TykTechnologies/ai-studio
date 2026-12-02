@@ -180,15 +180,43 @@ func TestEvaluate_StorageErrorFollowsFailOpen(t *testing.T) {
 	})
 }
 
+// A shadow (log) rule signals only through X-RateLimit-Shadow-Breach: it
+// never sets the limit headers, which describe enforced limits.
 func TestEvaluate_ShadowBreach(t *testing.T) {
 	now := t0
 	l := newLimiter(NewMemoryStore(), true, &now)
 	r := rule("shadow", LimitRequests, 1, DimGlobal)
 	r.Action = ActionLog
-	evaluate(t, l, []Rule{r}, Request{})
 	res := evaluate(t, l, []Rule{r}, Request{})
-	if res.Decision != Allow || res.Headers[HeaderShadowBreach] != "shadow" || res.Headers[HeaderRemaining] != "0" {
-		t.Errorf("got %+v", res)
+	if res.Decision != Allow || res.Headers != nil {
+		t.Errorf("under the limit, only a shadow rule: %+v", res)
+	}
+	res = evaluate(t, l, []Rule{r}, Request{})
+	if res.Decision != Allow || res.Headers[HeaderShadowBreach] != "shadow" {
+		t.Fatalf("got %+v", res)
+	}
+	for _, h := range []string{HeaderLimit, HeaderRemaining, HeaderReset} {
+		if _, ok := res.Headers[h]; ok {
+			t.Errorf("a shadow rule set %s", h)
+		}
+	}
+}
+
+// With enforced and shadow rules, the limit headers come from the enforced
+// rules only, even when a shadow rule has less left.
+func TestEvaluate_LimitHeadersFromEnforcedRulesOnly(t *testing.T) {
+	now := t0
+	l := newLimiter(NewMemoryStore(), true, &now)
+	shadow := rule("shadow", LimitRequests, 1, DimGlobal)
+	shadow.Action = ActionLog
+	enforced := rule("enforced", LimitRequests, 10, DimGlobal)
+	evaluate(t, l, []Rule{shadow, enforced}, Request{})
+	res := evaluate(t, l, []Rule{shadow, enforced}, Request{})
+	if res.Headers[HeaderShadowBreach] != "shadow" {
+		t.Errorf("shadow breach header %v", res.Headers)
+	}
+	if res.Headers[HeaderLimit] != "10" || res.Headers[HeaderRemaining] != "8" {
+		t.Errorf("limit headers %v, want the enforced rule's 10 / 8", res.Headers)
 	}
 }
 

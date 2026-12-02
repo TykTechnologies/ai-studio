@@ -212,7 +212,11 @@ func (l *Limiter) Evaluate(ctx context.Context, rules []Rule, req Request) *Resu
 			// fully expire one window from now, not at the bucket boundary.
 			ResetAt: now.Add(time.Duration(w) * time.Second),
 		}
-		infos = append(infos, info)
+		if r.Action != ActionLog {
+			// Shadow rules signal only through X-RateLimit-Shadow-Breach:
+			// the limit headers describe the limits that are enforced.
+			infos = append(infos, info)
+		}
 
 		if count < r.LimitValue {
 			continue

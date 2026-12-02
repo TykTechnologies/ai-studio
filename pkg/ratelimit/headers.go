@@ -45,8 +45,9 @@ func (i Info) Remaining() int {
 	return 0
 }
 
-// mostRestrictiveHeaders sets the limit headers of the rule with the least
-// remaining. It sets nothing for no rules.
+// mostRestrictiveHeaders sets the limit headers of the enforced rule with
+// the least remaining. It sets nothing for no rules (only shadow rules
+// matched).
 func mostRestrictiveHeaders(h map[string]string, infos []Info) {
 	if len(infos) == 0 {
 		return
