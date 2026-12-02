@@ -171,7 +171,7 @@ func (cv *CredentialValidator) completeAuth(w http.ResponseWriter, r *http.Reque
 	r = r.WithContext(WithAuthIdentity(ctx, id))
 
 	if cv.authHooks != nil && cv.authHooks.PostAuth != nil {
-		if blocked := cv.authHooks.PostAuth(w, r, app.ID); blocked {
+		if blocked := runAuthHook(r, spanPostAuth, "post_auth", func() bool { return cv.authHooks.PostAuth(w, r, app.ID) }); blocked {
 			return
 		}
 	}

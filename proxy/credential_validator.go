@@ -298,7 +298,21 @@ func respondCredentialLookupError(w http.ResponseWriter, err error) bool {
 	return false
 }
 
+// Middleware authenticates a request and hands it to next. With the hop span
+// recording, the whole of it, from the pre-auth hooks on, is the hop's
+// aistudio.auth span, and credential resolution runs with that span current.
 func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
+	authenticate := cv.authenticate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(leaveAuthPhase(w, r))
+	}))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w, r, ph := enterAuthPhase(w, r)
+		authenticate.ServeHTTP(w, r)
+		ph.end()
+	})
+}
+
+func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		pathParts := strings.Split(r.URL.Path, "/")
 		if len(pathParts) < 2 {
@@ -318,7 +332,7 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 		// === HOOK POINT: PRE-AUTH ===
 		// Execute pre-auth hooks BEFORE any authentication logic (for LLM proxy requests)
 		if cv.authHooks != nil && cv.authHooks.PreAuth != nil {
-			if blocked := cv.authHooks.PreAuth(w, r); blocked {
+			if blocked := runAuthHook(r, spanPreAuth, "pre_auth", func() bool { return cv.authHooks.PreAuth(w, r) }); blocked {
 				return // Pre-auth hook blocked the request
 			}
 		}
@@ -497,7 +511,7 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 					if cv.authHooks != nil && cv.authHooks.PostAuth != nil {
 						log.Debug().Ctx(r.Context()).Uint("app_id", app.ID).
 							Msg("Bearer token auth: Calling post-auth hook")
-						if blocked := cv.authHooks.PostAuth(w, r, app.ID); blocked {
+						if blocked := runAuthHook(r, spanPostAuth, "post_auth", func() bool { return cv.authHooks.PostAuth(w, r, app.ID) }); blocked {
 							log.Debug().Ctx(r.Context()).
 								Msg("Bearer token auth: Post-auth hook blocked the request")
 							return // Post-auth hook blocked the request
@@ -655,7 +669,7 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 					appID := appWithID.GetID()
 					log.Debug().Ctx(r.Context()).Uint("app_id", appID).
 						Msg("Calling post-auth hook with authenticated app_id")
-					if blocked := cv.authHooks.PostAuth(w, r, appID); blocked {
+					if blocked := runAuthHook(r, spanPostAuth, "post_auth", func() bool { return cv.authHooks.PostAuth(w, r, appID) }); blocked {
 						log.Debug().Ctx(r.Context()).Msg("Post-auth hook blocked the request")
 						return // Post-auth hook blocked the request
 					}

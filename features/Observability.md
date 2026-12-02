@@ -238,6 +238,46 @@ Span export is off by default. With it off the global provider stays the no-op
 implementation, so span creation on the request path costs a couple of
 allocations and nothing leaves the process.
 
+### Hop and phase spans
+
+The hop span is opened by `requestStartMiddleware` (`proxy/phase_spans.go`,
+`beginHop`), before authentication, on the paths whose handler serves an LLM
+call: `/llm/`, `/ai/`, `/anthropic/` and the unified router. It starts as
+`aistudio.request`; the handler's `startProxySpan` adopts it and renames it
+`{operation} {model}`. A request no handler serves (refused by
+authentication, not found) keeps `aistudio.request` and is ended by the
+middleware with the response status. A caller that does not pass through the
+middleware (a handler called directly) gets a hop span from `startProxySpan`
+by the same rule (`openHopSpan`). On every other proxy path the middleware
+only extracts the inbound trace context, so authentication runs in the
+caller's trace there too.
+
+Under the hop span, phase spans (`SpanKindInternal`, metadata only):
+
+| Span | Covers |
+|---|---|
+| `aistudio.auth` | The credential middleware: pre-auth hooks, OAuth, app secret and API key lookup, auth plugins, hand-off auth, target checks, post-auth hooks. Credential resolution runs with this span current, so a hub RPC it makes is its child. The handler gets the hop span back as current: later phases are siblings of auth. |
+| `aistudio.plugin.pre_auth`, `aistudio.plugin.post_auth` | One plugin hook point, under `aistudio.auth` |
+| `aistudio.filters` | The request filter and guardrail chain (`runRequestFiltersWith`, which every entry point calls), with `aistudio.filter.count` |
+
+A phase that fails sets status Error and `error.type` (`unauthenticated`,
+`forbidden`, `unavailable`, `internal`, `filter_error`, or the HTTP status).
+A policy block (a filter, guardrail or plugin hook that blocks) is not an
+error: status stays Unset, with `aistudio.outcome=blocked` and
+`aistudio.block.reason` naming the filter or hook point, never the message.
+Attributes are built only when the span is recording; with nothing recording
+the phase helpers allocate nothing. Response filters run per chunk and are
+not a phase span here.
+
+How the modes decide (one rule, `openHopSpan`; see the epic design for the
+analysis):
+
+| Mode | Hop span | Phase spans |
+|---|---|---|
+| Export off, or agent-trace OTel export not running | Live, the request's current span | Children of the hop span |
+| Agent-trace export running, live span not kept (jyx.32) | None: the assembled span is exported under the gateway span id | None: the assembled trace describes the call (its filter, guardrail and policy events are zero-duration `gateway_event` spans). The request still carries the gateway span context, so a hub RPC joins the trace. |
+| Edge keeps its live span (`AGENT_TRACING_KEEP_LIVE_SPAN`, jyx.176) | Live, with its own id and a link to the gateway span; the gateway span stays current | Children of the live span (passed explicitly), in the edge's own collector |
+
 ### OTel export foundation (`pkg/otelsetup`)
 
 `pkg/otelsetup` is the one place OTLP export is set up. Core tracing, core
@@ -382,8 +422,9 @@ export off, `span_id` is then the caller's span.
   (`context.WithoutCancel(r.Context())`) instead of `context.Background()`, so
   hook-side lines join the request too.
 - **Not correlated:**
-  - Lines logged before the hop's span starts: authentication and request ID
-    lines. The caller's `traceparent` is extracted when the hop span starts.
+  - Lines logged before `requestStartMiddleware` extracts the caller's
+    `traceparent` and opens the hop span: request ID lines. Authentication
+    runs after it, under the hop (or gateway) span, so its lines correlate.
   - Helpers that have no request in scope, such as `respondWithError`.
   - Lines logged through the `logger` package on the microgateway, which drops
     them there (`logger.Log` is a zero value on the edge).
@@ -535,6 +576,7 @@ Envoy AI Gateway and other inference gateways.
 | Request-path log correlation on both planes | `proxy/log_correlation_test.go`, `microgateway/tests/integration/log_correlation_test.go` |
 | Streaming timing semantics, including under `-race` | `proxy/stream_timing_test.go` |
 | Span attributes, error status, trace joining, model fallback | `proxy/tracing_test.go` |
+| Hop and phase spans per mode, failed auth, plugin and filter blocks, streams, direct callers, off-path cost | `proxy/phase_spans_test.go`, `proxy/phase_spans_ent_test.go` |
 | Exporter setup, endpoint parsing, propagation | `pkg/tracing/tracing_test.go` |
 | OTEL_* trace export (gRPC, http/protobuf, headers), resource on both planes, sampler, off switches | `pkg/tracing/otel_env_test.go` |
 | D2 enablement matrix, protocol errors, env and exporter hardening, OTLP delivery (gRPC, HTTP, TLS), resource and schema-URL merges | `pkg/otelsetup/*_test.go` |
