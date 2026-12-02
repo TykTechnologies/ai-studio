@@ -188,6 +188,7 @@ func (s *EdgeSyncService) SyncConfigurationReport(raw *pb.ConfigurationSnapshot)
 	installPromptTemplates(config.PromptTemplates)
 	installGuardrailExceptions(config.GuardrailExceptions)
 	installGuardrailCapabilities(config.GuardrailCapabilities)
+	installRateLimitSettings(config.RateLimitSettings)
 	for _, line := range skipped {
 		log.Error().Str("version", config.Version).Str("namespace", s.namespace).
 			Msg("Configuration entry not applied: " + line)
@@ -506,6 +507,13 @@ func (s *EdgeSyncService) syncLLMs(tx *gorm.DB, llms []*pb.LLMConfig) error {
 		// column, so a list the hub cleared is stored as NULL here.
 		if pbLLM.SelectableModels != "" {
 			llm.SelectableModels = database.JSON(pbLLM.SelectableModels)
+		}
+		if len(pbLLM.RateLimitRules) > 0 {
+			rules, err := json.Marshal(rateLimitRulesFromSnapshot(pbLLM.RateLimitRules))
+			if err != nil {
+				return fmt.Errorf("failed to encode rate-limit rules of LLM %d: %w", pbLLM.Id, err)
+			}
+			llm.RateLimitRules = database.JSON(rules)
 		}
 		if pbLLM.AuthConfig != "" {
 			llm.AuthConfig = database.JSON(pbLLM.AuthConfig)
