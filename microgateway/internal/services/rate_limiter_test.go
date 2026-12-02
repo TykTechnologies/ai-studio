@@ -160,6 +160,11 @@ func TestEdgeRateLimiter_SettingsTakeEffectWhenInstalled(t *testing.T) {
 // the third is refused with 429 and never reaches it.
 func TestEdgeRateLimiter_EnforcesARuleSyncedFromTheHub(t *testing.T) {
 	resetRateLimitSettings(t)
+	// The hub's budget blocks are process-wide, and other tests in this
+	// package leave Apps blocked. The Enterprise budget check reads them
+	// before the limiter runs: start, as a new edge does, with none.
+	edgeBudgetBlocks.Replace(nil)
+	edgeLLMBudgetBlocks.Replace(nil)
 	var upstreamCalls int
 	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamCalls++
