@@ -20,6 +20,7 @@ type CreateLLMRequest struct {
 	RetryCount     int                    `json:"retry_count,omitempty" yaml:"retry_count,omitempty"`
 	IsActive       bool                   `json:"is_active" yaml:"is_active"`
 	MonthlyBudget  float64                `json:"monthly_budget,omitempty" yaml:"monthly_budget,omitempty"`
+	BudgetPeriod   string                 `json:"budget_period,omitempty" yaml:"budget_period,omitempty"`
 	RateLimitRPM   int                    `json:"rate_limit_rpm,omitempty" yaml:"rate_limit_rpm,omitempty"`
 	Metadata       map[string]interface{} `json:"metadata,omitempty" yaml:"metadata,omitempty"`
 	AllowedModels  []string               `json:"allowed_models,omitempty" yaml:"allowed_models,omitempty"`
@@ -36,6 +37,7 @@ type UpdateLLMRequest struct {
 	RetryCount     *int                    `json:"retry_count,omitempty" yaml:"retry_count,omitempty"`
 	IsActive       *bool                   `json:"is_active,omitempty" yaml:"is_active,omitempty"`
 	MonthlyBudget  *float64                `json:"monthly_budget,omitempty" yaml:"monthly_budget,omitempty"`
+	BudgetPeriod   *string                 `json:"budget_period,omitempty" yaml:"budget_period,omitempty"`
 	RateLimitRPM   *int                    `json:"rate_limit_rpm,omitempty" yaml:"rate_limit_rpm,omitempty"`
 	Metadata       map[string]interface{}  `json:"metadata,omitempty" yaml:"metadata,omitempty"`
 	AllowedModels  []string                `json:"allowed_models,omitempty" yaml:"allowed_models,omitempty"`
@@ -47,6 +49,7 @@ type CreateAppRequest struct {
 	Description    string   `json:"description,omitempty" yaml:"description,omitempty"`
 	OwnerEmail     string   `json:"owner_email" yaml:"owner_email"`
 	MonthlyBudget  float64  `json:"monthly_budget,omitempty" yaml:"monthly_budget,omitempty"`
+	BudgetPeriod   string   `json:"budget_period,omitempty" yaml:"budget_period,omitempty"`
 	BudgetResetDay int      `json:"budget_reset_day,omitempty" yaml:"budget_reset_day,omitempty"`
 	RateLimitRPM   int      `json:"rate_limit_rpm,omitempty" yaml:"rate_limit_rpm,omitempty"`
 	AllowedIPs     []string `json:"allowed_ips,omitempty" yaml:"allowed_ips,omitempty"`
@@ -60,6 +63,7 @@ type UpdateAppRequest struct {
 	OwnerEmail     *string  `json:"owner_email,omitempty" yaml:"owner_email,omitempty"`
 	IsActive       *bool    `json:"is_active,omitempty" yaml:"is_active,omitempty"`
 	MonthlyBudget  *float64 `json:"monthly_budget,omitempty" yaml:"monthly_budget,omitempty"`
+	BudgetPeriod   *string  `json:"budget_period,omitempty" yaml:"budget_period,omitempty"`
 	BudgetResetDay *int     `json:"budget_reset_day,omitempty" yaml:"budget_reset_day,omitempty"`
 	RateLimitRPM   *int     `json:"rate_limit_rpm,omitempty" yaml:"rate_limit_rpm,omitempty"`
 	AllowedIPs     []string `json:"allowed_ips,omitempty" yaml:"allowed_ips,omitempty"`
@@ -103,6 +107,7 @@ type LLM struct {
 	RetryCount     int                    `json:"retry_count" yaml:"retry_count"`
 	IsActive       bool                   `json:"is_active" yaml:"is_active"`
 	MonthlyBudget  float64                `json:"monthly_budget" yaml:"monthly_budget"`
+	BudgetPeriod   string                 `json:"budget_period" yaml:"budget_period"`
 	RateLimitRPM   int                    `json:"rate_limit_rpm" yaml:"rate_limit_rpm"`
 	Metadata       map[string]interface{} `json:"metadata,omitempty" yaml:"metadata,omitempty"`
 	AllowedModels  []string               `json:"allowed_models,omitempty" yaml:"allowed_models,omitempty"`
@@ -118,6 +123,7 @@ type App struct {
 	OwnerEmail     string    `json:"owner_email" yaml:"owner_email"`
 	IsActive       bool      `json:"is_active" yaml:"is_active"`
 	MonthlyBudget  float64   `json:"monthly_budget" yaml:"monthly_budget"`
+	BudgetPeriod   string    `json:"budget_period" yaml:"budget_period"`
 	BudgetResetDay int       `json:"budget_reset_day" yaml:"budget_reset_day"`
 	RateLimitRPM   int       `json:"rate_limit_rpm" yaml:"rate_limit_rpm"`
 	AllowedIPs     []string  `json:"allowed_ips,omitempty" yaml:"allowed_ips,omitempty"`

@@ -744,6 +744,7 @@ func (h *HybridGatewayService) storeAppFromPullOnMiss(pbApp *pb.AppConfig) error
 			UserID:        uint(pbApp.UserId),
 			IsActive:      pbApp.IsActive,
 			MonthlyBudget: pbApp.MonthlyBudget,
+			BudgetPeriod:  pbApp.BudgetPeriod,
 			RateLimitRPM:  int(pbApp.RateLimitRpm),
 			Namespace:     pbApp.Namespace,
 		}
@@ -772,6 +773,7 @@ func (h *HybridGatewayService) storeAppFromPullOnMiss(pbApp *pb.AppConfig) error
 				"is_active":         app.IsActive,
 				"monthly_budget":    app.MonthlyBudget,
 				"budget_start_date": app.BudgetStartDate,
+				"budget_period":     app.BudgetPeriod,
 				"rate_limit_rpm":    app.RateLimitRPM,
 				"namespace":         app.Namespace,
 				"metadata":          app.Metadata,

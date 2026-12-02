@@ -1,0 +1,167 @@
+//go:build enterprise
+// +build enterprise
+
+package services
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// budget_period on the edge (TAS-46): a weekly App synced from the hub is
+// refused once its spend in the current seven-day UTC window reaches the
+// budget, and allowed again in the next window.
+func TestEdgeBudget_WeeklyAppBlocksThenRenews(t *testing.T) {
+	db, repo := setupBudgetServiceTestDB(t)
+	svc := NewDatabaseBudgetService(db, repo, nil).(*DatabaseBudgetService)
+	svc.budgetBlocks = &BudgetBlocks{blocks: map[uint]string{}}
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC) // Wednesday
+	svc.now = func() time.Time { return now }
+
+	app := &database.App{Name: "weekly", IsActive: true, MonthlyBudget: 10, BudgetPeriod: "weekly"}
+	require.NoError(t, db.Create(app).Error)
+
+	require.NoError(t, svc.RecordUsage(app.ID, nil, 100, 60000, 50, 50)) // $6
+	_, _, err := svc.CheckBudgetStatus(app.ID, nil, 1)
+	require.NoError(t, err, "$6 + $1 of $10")
+	require.NoError(t, svc.RecordUsage(app.ID, nil, 100, 40000, 50, 50)) // $4: $10 spent
+	_, _, err = svc.CheckBudgetStatus(app.ID, nil, 0.01)
+	require.Error(t, err, "the week's budget is spent")
+
+	var row database.BudgetUsage
+	require.NoError(t, db.Where("app_id = ?", app.ID).First(&row).Error)
+	assert.True(t, row.PeriodStart.Equal(time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)), "keyed by the ISO week: %v", row.PeriodStart)
+	assert.True(t, row.PeriodEnd.Equal(time.Date(2026, 12, 6, 23, 59, 59, 0, time.UTC)), "%v", row.PeriodEnd)
+
+	// Sunday's last second is still this week; Monday 00:00 UTC is a new one.
+	now = time.Date(2026, 12, 6, 23, 59, 59, 0, time.UTC)
+	_, _, err = svc.CheckBudgetStatus(app.ID, nil, 0.01)
+	require.Error(t, err)
+	now = time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	spent, limit, err := svc.CheckBudgetStatus(app.ID, nil, 1)
+	require.NoError(t, err, "a new week")
+	assert.Zero(t, spent)
+	assert.Equal(t, 10.0, limit)
+
+	status, err := svc.GetBudgetStatus(app.ID, nil)
+	require.NoError(t, err)
+	assert.True(t, status.PeriodStart.Equal(now))
+}
+
+// The hub's budget sync and the edge's own recording key a weekly (and a
+// daily) App's usage by the same period: one row, the larger figure, then
+// the edge's spend added to it.
+func TestEdgeBudget_SyncAndRecordShareWeeklyAndDailyKeys(t *testing.T) {
+	for _, kind := range []budget.PeriodKind{budget.PeriodWeekly, budget.PeriodDaily} {
+		t.Run(string(kind), func(t *testing.T) {
+			db, repo := setupBudgetServiceTestDB(t)
+			svc := NewDatabaseBudgetService(db, repo, nil).(*DatabaseBudgetService)
+			svc.budgetBlocks = &BudgetBlocks{blocks: map[uint]string{}}
+			now := time.Now().UTC().Truncate(time.Second)
+			svc.now = func() time.Time { return now }
+			anchor := now.AddDate(0, 0, -10)
+			app := &database.App{Name: string(kind), IsActive: true, MonthlyBudget: 100, BudgetPeriod: string(kind), BudgetStartDate: &anchor}
+			require.NoError(t, db.Create(app).Error)
+
+			// The hub computes the period with the shared helper (grpc's
+			// calculateBudgetPeriod) and sends it in AppBudgets.
+			hubStart, hubEnd := budget.SyncPeriod(kind, &anchor, now)
+			handler := NewBudgetSyncHandler(db)
+			handler.HandleBudgetSync(createBudgetSyncEvent(BudgetSyncPayload{
+				AppBudgets:       map[uint32]AppBudgetData{uint32(app.ID): {Usage: 5, PeriodStart: hubStart, PeriodEnd: hubEnd}},
+				ControlTimestamp: now,
+				SequenceNumber:   1,
+			}))
+			require.NoError(t, svc.RecordUsage(app.ID, nil, 10, 20000, 5, 5)) // $2 on the edge
+
+			var rows []database.BudgetUsage
+			require.NoError(t, db.Where("app_id = ?", app.ID).Find(&rows).Error)
+			require.Len(t, rows, 1, "one period key for the hub's figure and the edge's spend")
+			assert.True(t, rows[0].PeriodStart.Equal(hubStart))
+			assert.True(t, rows[0].PeriodEnd.Equal(hubEnd))
+			assert.InDelta(t, 70000, rows[0].TotalCost, 1e-6, "$5 from the hub, then $2 here")
+			spent, _, err := svc.CheckBudgetStatus(app.ID, nil, 0)
+			require.NoError(t, err)
+			assert.InDelta(t, 7, spent, 1e-9)
+		})
+	}
+}
+
+// A weekly LLM budget anchored on a Thursday is enforced from its config
+// before the first budget sync names its period, and renews on the anchor
+// weekday.
+func TestEdgeBudget_WeeklyLLMBeforeFirstSync(t *testing.T) {
+	db, repo := setupBudgetServiceTestDB(t)
+	svc := NewDatabaseBudgetService(db, repo, nil).(*DatabaseBudgetService)
+	svc.budgetBlocks = &BudgetBlocks{blocks: map[uint]string{}}
+	svc.llmBlocks = &BudgetBlocks{blocks: map[uint]string{}}
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC) // Wednesday
+	clock := func() time.Time { return now }
+	svc.now = clock
+	svc.llmSpend = NewLLMBudgetSpend()
+	svc.llmSpend.now = clock
+
+	anchor := time.Date(2026, 11, 5, 15, 30, 0, 0, time.UTC) // a Thursday
+	llm := &database.LLM{Name: "weekly", Slug: "weekly", Vendor: "openai", IsActive: true, MonthlyBudget: 1, BudgetPeriod: "weekly", BudgetStartDate: &anchor}
+	require.NoError(t, db.Create(llm).Error)
+	app := &database.App{Name: "app", IsActive: true}
+	require.NoError(t, db.Create(app).Error)
+
+	require.NoError(t, svc.RecordUsage(app.ID, &llm.ID, 10, 10000, 5, 5)) // $1
+	_, _, err := svc.CheckBudgetStatus(app.ID, &llm.ID, 0)
+	require.Error(t, err, "the LLM's week (from Thursday Nov 26) is spent")
+
+	now = time.Date(2026, 12, 2, 23, 59, 59, 0, time.UTC) // still in the week
+	_, _, err = svc.CheckBudgetStatus(app.ID, &llm.ID, 0)
+	require.Error(t, err)
+	now = time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC) // Thursday: a new week
+	_, _, err = svc.CheckBudgetStatus(app.ID, &llm.ID, 0)
+	require.NoError(t, err, "renews on the anchor weekday, not on Monday or the 1st")
+}
+
+// An unset or unknown period is the monthly period, as before.
+func TestEdgeBudget_EmptyAndUnknownPeriodAreMonthly(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	anchor := time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)
+	wantStart, wantEnd := budget.SyncPeriod(budget.PeriodMonthly, &anchor, now)
+	for _, p := range []string{"", "monthly", "fortnightly"} {
+		start, end := calculateBudgetPeriod(p, &anchor, now)
+		assert.True(t, start.Equal(wantStart) && end.Equal(wantEnd), "%q: %v .. %v", p, start, end)
+	}
+}
+
+// The budget summary adds up each App's spend in its own current period.
+func TestEdgeBudgetSummary_UsesEachAppsPeriod(t *testing.T) {
+	db, repo := setupBudgetServiceTestDB(t)
+	svc := NewDatabaseBudgetService(db, repo, nil).(*DatabaseBudgetService)
+	svc.budgetBlocks = &BudgetBlocks{blocks: map[uint]string{}}
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return now }
+	weekly := &database.App{Name: "weekly", IsActive: true, MonthlyBudget: 5, BudgetPeriod: "weekly"}
+	monthly := &database.App{Name: "monthly", IsActive: true, MonthlyBudget: 100}
+	require.NoError(t, db.Create(weekly).Error)
+	require.NoError(t, db.Create(monthly).Error)
+	// Last week's spend: not this week's.
+	lastWeek, lastWeekEnd := budget.SyncPeriod(budget.PeriodWeekly, nil, now.AddDate(0, 0, -7))
+	require.NoError(t, db.Create(&database.BudgetUsage{AppID: weekly.ID, PeriodStart: lastWeek, PeriodEnd: lastWeekEnd, TotalCost: 500000}).Error)
+	require.NoError(t, svc.RecordUsage(weekly.ID, nil, 1, 60000, 1, 0))  // $6 this week: over $5
+	require.NoError(t, svc.RecordUsage(monthly.ID, nil, 1, 30000, 1, 0)) // $3
+
+	summary, err := svc.GetBudgetSummary()
+	require.NoError(t, err)
+	assert.InDelta(t, 9, summary["total_spent_current_periods"], 1e-9)
+	over := summary["apps_over_budget"]
+	require.NotNil(t, over)
+	b, err := json.Marshal(over)
+	require.NoError(t, err)
+	assert.Contains(t, string(b), fmt.Sprintf(`"app_id":%d`, weekly.ID))
+	assert.Contains(t, string(b), `"budget_period":"weekly"`)
+	assert.NotContains(t, string(b), `"app_name":"monthly"`)
+}

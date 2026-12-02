@@ -146,6 +146,7 @@ TABLE apps
   column `is_active` numeric DEFAULT true
   column `monthly_budget` real
   column `budget_start_date` datetime
+  column `budget_period` text NOT NULL DEFAULT ""
   column `budget_reset_day` integer DEFAULT 1
   column `rate_limit_rpm` integer
   column `allowed_ips` JSON
@@ -315,6 +316,8 @@ TABLE llms
   column `retry_count` integer DEFAULT 3
   column `is_active` numeric DEFAULT true
   column `monthly_budget` real
+  column `budget_period` text NOT NULL DEFAULT ""
+  column `budget_start_date` datetime
   column `rate_limit_rpm` integer
   column `metadata` JSON
   column `metadata_secrets_encrypted` JSON

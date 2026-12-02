@@ -49,6 +49,11 @@ type LLM struct {
 	RetryCount      int            `gorm:"default:3" json:"retry_count"`
 	IsActive        bool           `gorm:"default:true;index:idx_llm_active" json:"is_active"`
 	MonthlyBudget   float64        `json:"monthly_budget"`
+	// BudgetPeriod ("monthly", "weekly", "daily"; "" is monthly) and
+	// BudgetStartDate, its anchor, give the LLM's budget period before the
+	// first budget sync names it (TAS-46).
+	BudgetPeriod    string         `gorm:"size:16;not null;default:''" json:"budget_period"`
+	BudgetStartDate *time.Time     `json:"budget_start_date"`
 	RateLimitRPM    int            `json:"rate_limit_rpm"`
 	Metadata        JSON `gorm:"type:json" json:"metadata"`
 	// MetadataSecretsEncrypted holds the values of Metadata's credential keys
@@ -115,6 +120,9 @@ type App struct {
 	IsActive        bool           `gorm:"default:true;index" json:"is_active"`
 	MonthlyBudget   float64        `json:"monthly_budget"`
 	BudgetStartDate *time.Time     `json:"budget_start_date"`
+	// BudgetPeriod is how often the budget renews: "monthly", "weekly" or
+	// "daily"; "" (or an unknown value) is monthly (TAS-46).
+	BudgetPeriod    string         `gorm:"size:16;not null;default:''" json:"budget_period"`
 	BudgetResetDay  int            `gorm:"default:1" json:"budget_reset_day"`
 	RateLimitRPM    int            `json:"rate_limit_rpm"`
 	AllowedIPs           JSON `gorm:"type:json" json:"allowed_ips"`

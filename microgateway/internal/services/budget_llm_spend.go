@@ -36,32 +36,42 @@ func NewLLMBudgetSpend() *LLMBudgetSpend {
 	return &LLMBudgetSpend{llms: map[uint]*llmSpend{}, now: time.Now}
 }
 
+// budgetPeriodConfig is an App's or LLM's budget period as its config gives
+// it: the kind ("monthly", "weekly", "daily"; "" or unknown is monthly) and
+// its anchor.
+type budgetPeriodConfig struct {
+	kind  string
+	start *time.Time
+}
+
 // current returns the LLM's entry for the period at now. Until a sync names
-// an LLM's period, the calendar month stands in for it; an entry whose
-// period has ended starts again. s.mu is held.
-func (s *LLMBudgetSpend) current(llmID uint, now time.Time) *llmSpend {
+// an LLM's period, the period its config gives (p) stands in for it; an
+// entry whose period has ended starts again. s.mu is held.
+func (s *LLMBudgetSpend) current(llmID uint, p budgetPeriodConfig, now time.Time) *llmSpend {
 	e := s.llms[llmID]
 	if e == nil || now.After(e.end) {
-		start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
-		e = &llmSpend{start: start, end: start.AddDate(0, 1, 0).Add(-time.Second)}
+		start, end := calculateBudgetPeriod(p.kind, p.start, now)
+		e = &llmSpend{start: start, end: end}
 		s.llms[llmID] = e
 	}
 	return e
 }
 
-// Spent returns the LLM's spend in dollars in its current period.
-func (s *LLMBudgetSpend) Spent(llmID uint) float64 {
+// Spent returns the LLM's spend in dollars in its current period; p is the
+// LLM's configured period (see current).
+func (s *LLMBudgetSpend) Spent(llmID uint, p budgetPeriodConfig) float64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e := s.current(llmID, s.now())
+	e := s.current(llmID, p, s.now())
 	return max(e.control, e.local)
 }
 
-// Record adds a request's cost, in dollars, to the LLM's local spend.
-func (s *LLMBudgetSpend) Record(llmID uint, dollars float64) {
+// Record adds a request's cost, in dollars, to the LLM's local spend; p is
+// the LLM's configured period (see current).
+func (s *LLMBudgetSpend) Record(llmID uint, p budgetPeriodConfig, dollars float64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.current(llmID, s.now()).local += dollars
+	s.current(llmID, p, s.now()).local += dollars
 }
 
 // Limit returns an LLM's monthly budget as the last sync gave it (0: none,

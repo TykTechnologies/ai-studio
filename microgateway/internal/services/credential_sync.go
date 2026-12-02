@@ -816,6 +816,7 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 			"is_active":         app.IsActive,
 			"monthly_budget":    app.MonthlyBudget,
 			"budget_start_date": nil,
+			"budget_period":     app.BudgetPeriod,
 			"rate_limit_rpm":    app.RateLimitRpm,
 			"namespace":         app.Namespace,
 			"metadata":          nil,
@@ -841,7 +842,7 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 		if err := tx.Table("apps").Clauses(clause.OnConflict{
 			Columns: []clause.Column{{Name: "id"}},
 			DoUpdates: clause.AssignmentColumns([]string{"updated_at", "deleted_at", "name", "description", "owner_email",
-				"user_id", "is_active", "monthly_budget", "budget_start_date", "rate_limit_rpm", "namespace", "metadata"}),
+				"user_id", "is_active", "monthly_budget", "budget_start_date", "budget_period", "rate_limit_rpm", "namespace", "metadata"}),
 		}).Create(rows[i:min(i+appBatch, len(rows))]).Error; err != nil {
 			return fmt.Errorf("store apps: %w", err)
 		}
@@ -862,7 +863,7 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 	}).CreateInBatches(fps, credentialBatch).Error
 }
 
-// appBatch is how many Apps one statement of storeApps carries (15 columns
+// appBatch is how many Apps one statement of storeApps carries (16 columns
 // each): well under SQLite's limit on bound parameters.
 const appBatch = 100
 

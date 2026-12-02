@@ -127,15 +127,30 @@ func snapshotCutoff(config *pb.ConfigurationSnapshot) time.Time {
 // namespace and the global one.
 const namespaceScope = "(namespace = ? OR namespace = '')"
 
-// calculateBudgetPeriod determines the budget period for an app based on its budget_start_date.
-// If no budget_start_date is set, uses calendar month (1st to last day).
-// Anchor days past the end of a short month fall on its last day; hub and
-// edges share budget.SyncPeriod so they key spend by the same period.
+// calculateBudgetPeriod determines the budget period of an App or LLM from
+// its budget_period (unset or unknown is monthly) and budget_start_date.
+// Monthly without a budget_start_date is the calendar month (1st to last
+// day), and anchor days past the end of a short month fall on its last day;
+// weekly and daily periods are in UTC. Hub and edges share budget.SyncPeriod
+// so they key spend by the same period.
 // When a budget is reset on the same day, this preserves the exact reset time to ensure
 // usage from before the reset is not counted.
 // Note: Timestamps are truncated to second precision to ensure consistency across all components.
-func calculateBudgetPeriod(budgetStartDate *time.Time, now time.Time) (time.Time, time.Time) {
-	return budget.SyncPeriod(budget.PeriodMonthly, budgetStartDate, now)
+func calculateBudgetPeriod(period string, budgetStartDate *time.Time, now time.Time) (time.Time, time.Time) {
+	return budget.SyncPeriod(budget.PeriodKind(period), budgetStartDate, now)
+}
+
+// parseBudgetStartDate reads a synced budget_start_date (RFC3339); empty or
+// unreadable is none.
+func parseBudgetStartDate(s string) *time.Time {
+	if s == "" {
+		return nil
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return nil
+	}
+	return &t
 }
 
 // NewEdgeSyncService creates a new edge sync service
@@ -462,6 +477,8 @@ func (s *EdgeSyncService) syncLLMs(tx *gorm.DB, llms []*pb.LLMConfig) error {
 			RetryCount:      int(pbLLM.RetryCount),
 			IsActive:        pbLLM.IsActive,
 			MonthlyBudget:   pbLLM.MonthlyBudget,
+			BudgetPeriod:    pbLLM.BudgetPeriod,
+			BudgetStartDate: parseBudgetStartDate(pbLLM.BudgetStartDate),
 			RateLimitRPM:    int(pbLLM.RateLimitRpm),
 			Namespace:       pbLLM.Namespace,
 			DontLogBodies:   pbLLM.DontLogBodies,
@@ -609,6 +626,7 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 			UserID:          uint(pbApp.UserId), // Owner user ID (synced from control plane for analytics)
 			IsActive:        pbApp.IsActive,
 			MonthlyBudget:   pbApp.MonthlyBudget,
+			BudgetPeriod:    pbApp.BudgetPeriod,
 			BudgetResetDay:  int(pbApp.BudgetResetDay),
 			RateLimitRPM:    int(pbApp.RateLimitRpm),
 			Namespace:       pbApp.Namespace,
@@ -686,7 +704,7 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 			now := time.Now()
 			// Use app's BudgetStartDate to calculate the correct budget period
 			// This ensures budget resets are properly reflected on the edge
-			periodStart, periodEnd := calculateBudgetPeriod(app.BudgetStartDate, now)
+			periodStart, periodEnd := calculateBudgetPeriod(app.BudgetPeriod, app.BudgetStartDate, now)
 
 			// Convert from dollars (control server format) to dollars * 10000 (edge storage format)
 			storedCost := pbApp.CurrentPeriodUsage * 10000

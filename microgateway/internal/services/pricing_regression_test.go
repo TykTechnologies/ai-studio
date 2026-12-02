@@ -16,7 +16,13 @@ import (
 // the anchor day or the month's last day when the month is shorter, and
 // follows on from the previous period with no gap, as the hub computes it.
 func TestPricingRegression_EdgeSyncBudgetPeriodAnchors(t *testing.T) {
-	assertBudgetPeriodAnchors(t, calculateBudgetPeriod)
+	assertBudgetPeriodAnchors(t, monthlyBudgetPeriod)
+}
+
+// monthlyBudgetPeriod is calculateBudgetPeriod for an App or LLM with no
+// budget_period (monthly).
+func monthlyBudgetPeriod(anchor *time.Time, now time.Time) (time.Time, time.Time) {
+	return calculateBudgetPeriod("", anchor, now)
 }
 
 func assertBudgetPeriodAnchors(t *testing.T, period func(*time.Time, time.Time) (time.Time, time.Time)) {

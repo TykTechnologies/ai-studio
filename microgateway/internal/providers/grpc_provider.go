@@ -494,6 +494,8 @@ func (p *GRPCProvider) convertPBLLMToDatabase(pbLLM *pb.LLMConfig) *database.LLM
 		RetryCount:      int(pbLLM.RetryCount),
 		IsActive:        pbLLM.IsActive,
 		MonthlyBudget:   pbLLM.MonthlyBudget,
+		BudgetPeriod:    pbLLM.BudgetPeriod,
+		BudgetStartDate: rfc3339OrNil(pbLLM.BudgetStartDate),
 		RateLimitRPM:    int(pbLLM.RateLimitRpm),
 		Namespace:       pbLLM.Namespace,
 		GovernedMetadata: database.GovernedMetadataJSON(pbLLM.GovernedMetadata),
@@ -511,6 +513,18 @@ func (p *GRPCProvider) convertPBLLMToDatabase(pbLLM *pb.LLMConfig) *database.LLM
 		// Note: JSON fields (Metadata, AllowedModels, AuthConfig) would need proper JSON unmarshaling
 		// For now, we'll leave them empty or implement conversion if needed
 	}
+}
+
+// rfc3339OrNil reads a synced RFC3339 timestamp; empty or unreadable is nil.
+func rfc3339OrNil(s string) *time.Time {
+	if s == "" {
+		return nil
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return nil
+	}
+	return &t
 }
 
 func (p *GRPCProvider) convertPBAppToDatabase(pbApp *pb.AppConfig) *database.App {
@@ -533,6 +547,8 @@ func (p *GRPCProvider) convertPBAppToDatabase(pbApp *pb.AppConfig) *database.App
 		OwnerEmail:   pbApp.OwnerEmail,
 		IsActive:     pbApp.IsActive,
 		MonthlyBudget: pbApp.MonthlyBudget,
+		BudgetPeriod:  pbApp.BudgetPeriod,
+		BudgetStartDate: rfc3339OrNil(pbApp.BudgetStartDate),
 		BudgetResetDay: int(pbApp.BudgetResetDay),
 		RateLimitRPM: int(pbApp.RateLimitRpm),
 		Namespace:    pbApp.Namespace,

@@ -903,6 +903,14 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 }
 
 // getConfigurationSnapshot creates a configuration snapshot for a specific namespace
+// formatRFC3339OrEmpty formats t for the snapshot; nil is "".
+func formatRFC3339OrEmpty(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.Format(time.RFC3339)
+}
+
 func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.ConfigurationSnapshot, error) {
 	// Generate version based on timestamp for now (in production, use proper versioning)
 	version := fmt.Sprintf("v1.0.0-%d", time.Now().Unix())
@@ -1010,6 +1018,8 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			RetryCount:      int32(llm.RetryCount),
 			IsActive:        llm.IsActive,
 			MonthlyBudget:   llm.MonthlyBudget,
+			BudgetPeriod:    llm.BudgetPeriod,
+			BudgetStartDate: formatRFC3339OrEmpty(llm.BudgetStartDate),
 			RateLimitRpm:    int32(llm.RateLimitRPM),
 			Namespace:       llm.Namespace,
 			CreatedAt:       timestamppb.New(llm.CreatedAt),
@@ -1152,6 +1162,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			OwnerEmail:     app.OwnerEmail,
 			IsActive:       app.IsActive,
 			MonthlyBudget:  app.MonthlyBudget,
+			BudgetPeriod:   app.BudgetPeriod,
 			BudgetResetDay: int32(app.BudgetResetDay),
 			RateLimitRpm:   int32(app.RateLimitRPM),
 			Namespace:      app.Namespace,
