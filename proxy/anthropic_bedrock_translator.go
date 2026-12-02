@@ -269,7 +269,7 @@ func (p *Proxy) handleBedrockAnthropicMessagesStream(w http.ResponseWriter, r *h
 	if streamErr != nil {
 		// The stream broke: end it with an error event, never with the
 		// message_stop that would read as a complete answer.
-		log.Error().Err(streamErr).Msg("Bedrock Anthropic stream error")
+		log.Error().Ctx(r.Context()).Err(streamErr).Msg("Bedrock Anthropic stream error")
 		writeAnthropicSSEError(w, flusher, "api_error", "the Bedrock stream failed before it completed")
 		return
 	}

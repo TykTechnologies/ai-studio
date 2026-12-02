@@ -22,6 +22,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/switches"
 	bedrockVendor "github.com/TykTechnologies/midsommar/v2/vendors/bedrock"
 	"github.com/andybalholm/brotli"
+	zlog "github.com/rs/zerolog/log"
 )
 
 const maxBodySize = 65535 // Maximum size for TEXT column (64KB)
@@ -36,7 +37,7 @@ func truncateString(s string, maxSize int) string {
 func AnalyzeResponse(service services.ServiceInterface, llm *models.LLM, app *models.App, statusCode int, body []byte, reqBody []byte, r *http.Request) {
 	llm, app, response, err := switches.AnalyzeResponse(llm, app, statusCode, body, r)
 	if err != nil {
-		log.Printf("failed to analyze response: %v", err)
+		zlog.Log().Ctx(reqLogCtx(r)).Msgf("failed to analyze response: %v", err)
 		return
 	}
 	applyDecisionRequest(response, reqBody, r)
@@ -78,13 +79,13 @@ func AnalyzeResponse(service services.ServiceInterface, llm *models.LLM, app *mo
 func AnalyzeStreamingResponse(service services.ServiceInterface, llm *models.LLM, app *models.App, statusCode int, responses []byte, reqBody []byte, r *http.Request, chunks [][]byte, timestamp time.Time, contentEncoding string) {
 	decompressedResponses, err := decompressResponseBody(responses, contentEncoding)
 	if err != nil {
-		logger.Errorf("Failed to analyze streaming response: %v", err)
+		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("Failed to analyze streaming response: %v", err)
 		return
 	}
 
 	llm, app, response, err := switches.AnalyzeStreamingResponse(llm, app, statusCode, decompressedResponses, r, chunks)
 	if err != nil {
-		logger.Errorf("Failed to analyze streaming response: %v", err)
+		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("Failed to analyze streaming response: %v", err)
 		return
 	}
 	applyDecisionRequest(response, reqBody, r)

@@ -57,24 +57,24 @@ func (a *GRPCResponsePluginAdapter) HasHooksForLLM(llmID uint) bool {
 
 // OnBeforeWriteHeaders implements proxy.ResponseHook
 func (a *GRPCResponsePluginAdapter) OnBeforeWriteHeaders(ctx context.Context, req *proxy.HeadersRequest) (*proxy.HeadersResponse, error) {
-	log.Debug().Uint("llm_id", req.Context.LLMID).Msg("OnBeforeWriteHeaders called via adapter")
+	log.Debug().Ctx(ctx).Uint("llm_id", req.Context.LLMID).Msg("OnBeforeWriteHeaders called via adapter")
 	
 	// Get plugins for this LLM using the plugin manager directly
 	plugins, err := a.pluginManager.GetPluginsForLLM(req.Context.LLMID, interfaces.HookTypeOnResponse)
 	if err != nil {
-		log.Error().Err(err).Uint("llm_id", req.Context.LLMID).Msg("Failed to get response plugins for LLM")
+		log.Error().Ctx(ctx).Err(err).Uint("llm_id", req.Context.LLMID).Msg("Failed to get response plugins for LLM")
 		return &proxy.HeadersResponse{Modified: false, Headers: req.Headers}, nil
 	}
 	
 	if len(plugins) == 0 {
-		log.Debug().Uint("llm_id", req.Context.LLMID).Msg("ℹ️ No response plugins configured for LLM")
+		log.Debug().Ctx(ctx).Uint("llm_id", req.Context.LLMID).Msg("ℹ️ No response plugins configured for LLM")
 		return &proxy.HeadersResponse{
 			Modified: false,
 			Headers:  req.Headers,
 		}, nil
 	}
 
-	log.Debug().Uint("llm_id", req.Context.LLMID).Int("plugin_count", len(plugins)).Msg("📝 Executing response plugins (OnBeforeWriteHeaders)")
+	log.Debug().Ctx(ctx).Uint("llm_id", req.Context.LLMID).Int("plugin_count", len(plugins)).Msg("📝 Executing response plugins (OnBeforeWriteHeaders)")
 	
 	// Convert to protobuf and execute plugins
 	result := &proxy.HeadersResponse{
@@ -101,7 +101,7 @@ func (a *GRPCResponsePluginAdapter) OnBeforeWriteHeaders(ctx context.Context, re
 			// Response hooks fail open: the response goes on without this
 			// plugin. One on an older SDK refuses messages over 4 MiB.
 			err = pluginlimits.AsTooLarge(err, plugin.Name, "OnBeforeWriteHeaders", proto.Size(pbReq))
-			log.Error().Err(err).Str("plugin_name", plugin.Name).Msg("gRPC OnBeforeWriteHeaders failed")
+			log.Error().Ctx(ctx).Err(err).Str("plugin_name", plugin.Name).Msg("gRPC OnBeforeWriteHeaders failed")
 			continue // Continue with other plugins
 		}
 		
@@ -110,7 +110,7 @@ func (a *GRPCResponsePluginAdapter) OnBeforeWriteHeaders(ctx context.Context, re
 			result.Headers = pbResp.Headers
 		}
 		
-		log.Debug().Str("plugin_name", plugin.Name).Bool("modified", pbResp.Modified).Msg("OnBeforeWriteHeaders executed")
+		log.Debug().Ctx(ctx).Str("plugin_name", plugin.Name).Bool("modified", pbResp.Modified).Msg("OnBeforeWriteHeaders executed")
 	}
 	
 	return result, nil
@@ -118,17 +118,17 @@ func (a *GRPCResponsePluginAdapter) OnBeforeWriteHeaders(ctx context.Context, re
 
 // OnBeforeWrite implements proxy.ResponseHook
 func (a *GRPCResponsePluginAdapter) OnBeforeWrite(ctx context.Context, req *proxy.ResponseWriteRequest) (*proxy.ResponseWriteResponse, error) {
-	log.Debug().Uint("llm_id", req.Context.LLMID).Msg("OnBeforeWrite called via adapter")
+	log.Debug().Ctx(ctx).Uint("llm_id", req.Context.LLMID).Msg("OnBeforeWrite called via adapter")
 	
 	// Get plugins for this LLM using the plugin manager directly
 	plugins, err := a.pluginManager.GetPluginsForLLM(req.Context.LLMID, interfaces.HookTypeOnResponse)
 	if err != nil {
-		log.Error().Err(err).Uint("llm_id", req.Context.LLMID).Msg("Failed to get response plugins for LLM")
+		log.Error().Ctx(ctx).Err(err).Uint("llm_id", req.Context.LLMID).Msg("Failed to get response plugins for LLM")
 		return &proxy.ResponseWriteResponse{Modified: false, Body: req.Body, Headers: req.Headers}, nil
 	}
 	
 	if len(plugins) == 0 {
-		log.Debug().Uint("llm_id", req.Context.LLMID).Msg("ℹ️ No response plugins configured for LLM (OnBeforeWrite)")
+		log.Debug().Ctx(ctx).Uint("llm_id", req.Context.LLMID).Msg("ℹ️ No response plugins configured for LLM (OnBeforeWrite)")
 		return &proxy.ResponseWriteResponse{
 			Modified: false,
 			Body:     req.Body,
@@ -136,7 +136,7 @@ func (a *GRPCResponsePluginAdapter) OnBeforeWrite(ctx context.Context, req *prox
 		}, nil
 	}
 
-	log.Debug().Uint("llm_id", req.Context.LLMID).Int("plugin_count", len(plugins)).Msg("📝 Executing response plugins (OnBeforeWrite)")
+	log.Debug().Ctx(ctx).Uint("llm_id", req.Context.LLMID).Int("plugin_count", len(plugins)).Msg("📝 Executing response plugins (OnBeforeWrite)")
 	
 	// Convert to protobuf and execute plugins
 	result := &proxy.ResponseWriteResponse{
@@ -167,7 +167,7 @@ func (a *GRPCResponsePluginAdapter) OnBeforeWrite(ctx context.Context, req *prox
 			// Response hooks fail open: the response goes on without this
 			// plugin. One on an older SDK refuses messages over 4 MiB.
 			err = pluginlimits.AsTooLarge(err, plugin.Name, "OnBeforeWrite", proto.Size(pbReq))
-			log.Error().Err(err).Str("plugin_name", plugin.Name).Msg("gRPC OnBeforeWrite failed")
+			log.Error().Ctx(ctx).Err(err).Str("plugin_name", plugin.Name).Msg("gRPC OnBeforeWrite failed")
 			continue // Continue with other plugins
 		}
 		
@@ -177,7 +177,7 @@ func (a *GRPCResponsePluginAdapter) OnBeforeWrite(ctx context.Context, req *prox
 			result.Headers = pbResp.Headers
 		}
 		
-		log.Debug().Str("plugin_name", plugin.Name).Bool("modified", pbResp.Modified).Int("body_len", len(pbResp.Body)).Msg("OnBeforeWrite executed")
+		log.Debug().Ctx(ctx).Str("plugin_name", plugin.Name).Bool("modified", pbResp.Modified).Int("body_len", len(pbResp.Body)).Msg("OnBeforeWrite executed")
 	}
 
 	return result, nil
@@ -186,21 +186,21 @@ func (a *GRPCResponsePluginAdapter) OnBeforeWrite(ctx context.Context, req *prox
 // OnStreamComplete implements proxy.ResponseHook
 // This is called after a streaming response has finished, providing the accumulated response.
 func (a *GRPCResponsePluginAdapter) OnStreamComplete(ctx context.Context, req *proxy.StreamCompleteRequest) (*proxy.StreamCompleteResponse, error) {
-	log.Debug().Uint("llm_id", req.Context.LLMID).Int("chunk_count", req.ChunkCount).Msg("OnStreamComplete called via adapter")
+	log.Debug().Ctx(ctx).Uint("llm_id", req.Context.LLMID).Int("chunk_count", req.ChunkCount).Msg("OnStreamComplete called via adapter")
 
 	// Get plugins for this LLM using the plugin manager directly
 	plugins, err := a.pluginManager.GetPluginsForLLM(req.Context.LLMID, interfaces.HookTypeOnResponse)
 	if err != nil {
-		log.Error().Err(err).Uint("llm_id", req.Context.LLMID).Msg("Failed to get response plugins for LLM")
+		log.Error().Ctx(ctx).Err(err).Uint("llm_id", req.Context.LLMID).Msg("Failed to get response plugins for LLM")
 		return &proxy.StreamCompleteResponse{Handled: false}, nil
 	}
 
 	if len(plugins) == 0 {
-		log.Debug().Uint("llm_id", req.Context.LLMID).Msg("ℹ️ No response plugins configured for LLM (OnStreamComplete)")
+		log.Debug().Ctx(ctx).Uint("llm_id", req.Context.LLMID).Msg("ℹ️ No response plugins configured for LLM (OnStreamComplete)")
 		return &proxy.StreamCompleteResponse{Handled: false}, nil
 	}
 
-	log.Debug().Uint("llm_id", req.Context.LLMID).Int("plugin_count", len(plugins)).Int("response_size", len(req.AccumulatedResponse)).Msg("📝 Executing response plugins (OnStreamComplete)")
+	log.Debug().Ctx(ctx).Uint("llm_id", req.Context.LLMID).Int("plugin_count", len(plugins)).Int("response_size", len(req.AccumulatedResponse)).Msg("📝 Executing response plugins (OnStreamComplete)")
 
 	result := &proxy.StreamCompleteResponse{
 		Handled: false,
@@ -224,7 +224,7 @@ func (a *GRPCResponsePluginAdapter) OnStreamComplete(ctx context.Context, req *p
 			// Response hooks fail open: the response goes on without this
 			// plugin. One on an older SDK refuses messages over 4 MiB.
 			err = pluginlimits.AsTooLarge(err, plugin.Name, "OnStreamComplete", proto.Size(pbReq))
-			log.Error().Err(err).Str("plugin_name", plugin.Name).Msg("gRPC OnStreamComplete failed")
+			log.Error().Ctx(ctx).Err(err).Str("plugin_name", plugin.Name).Msg("gRPC OnStreamComplete failed")
 			continue // Continue with other plugins
 		}
 
@@ -238,7 +238,7 @@ func (a *GRPCResponsePluginAdapter) OnStreamComplete(ctx context.Context, req *p
 			result.ErrorMessage = pbResp.ErrorMessage
 		}
 
-		log.Debug().Str("plugin_name", plugin.Name).Bool("handled", pbResp.Handled).Bool("cached", pbResp.Cached).Msg("OnStreamComplete executed")
+		log.Debug().Ctx(ctx).Str("plugin_name", plugin.Name).Bool("handled", pbResp.Handled).Bool("cached", pbResp.Cached).Msg("OnStreamComplete executed")
 	}
 
 	return result, nil

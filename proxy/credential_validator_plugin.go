@@ -63,7 +63,7 @@ func (cv *CredentialValidator) pluginAuth(w http.ResponseWriter, r *http.Request
 
 	result, err := cv.authHooks.CustomAuth(r, target, credential, credType)
 	if pluginlimits.IsRequestTooLarge(err) {
-		log.Warn().Err(err).
+		log.Warn().Ctx(r.Context()).Err(err).
 			Str("target_kind", target.Kind).
 			Str("target_slug", target.Slug).
 			Msg("Request too large for the auth plugins; refusing the request")
@@ -71,7 +71,7 @@ func (cv *CredentialValidator) pluginAuth(w http.ResponseWriter, r *http.Request
 		return true
 	}
 	if err != nil {
-		log.Warn().Err(err).
+		log.Warn().Ctx(r.Context()).Err(err).
 			Str("target_kind", target.Kind).
 			Str("target_slug", target.Slug).
 			Msg("Auth plugins could not be asked; refusing the request")
@@ -84,7 +84,7 @@ func (cv *CredentialValidator) pluginAuth(w http.ResponseWriter, r *http.Request
 		return false
 	case AuthAccepted:
 	default:
-		log.Debug().
+		log.Debug().Ctx(r.Context()).
 			Str("target_kind", target.Kind).
 			Str("target_slug", target.Slug).
 			Str("reason", result.Reason).
@@ -97,7 +97,7 @@ func (cv *CredentialValidator) pluginAuth(w http.ResponseWriter, r *http.Request
 	// must exist, be active and hold what the path addresses.
 	app, err := cv.service.GetAppByID(result.AppID)
 	if err != nil {
-		log.Warn().Err(err).
+		log.Warn().Ctx(r.Context()).Err(err).
 			Uint("app_id", result.AppID).
 			Uint("plugin_id", result.PluginID).
 			Msg("Auth plugin named an app that could not be loaded")

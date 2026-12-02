@@ -99,7 +99,7 @@ func RequestIDMiddleware() gin.HandlerFunc {
 		c.Request = c.Request.WithContext(requestid.WithID(c.Request.Context(), requestID, clientID))
 		c.Header(requestid.Header, requestID)
 
-		log.Debug().Str("request_id", requestID).Str("path", c.Request.URL.Path).Msg("Request ID for request")
+		log.Debug().Ctx(c.Request.Context()).Str("request_id", requestID).Str("path", c.Request.URL.Path).Msg("Request ID for request")
 
 		// Continue processing
 		c.Next()

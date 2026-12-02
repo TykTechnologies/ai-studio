@@ -21,6 +21,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/providers"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/server"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/filterscript"
 	"github.com/TykTechnologies/midsommar/v2/pkg/fipsinfo"
@@ -645,7 +646,7 @@ func setupEarlyLogging() {
 		Out:        os.Stdout,
 		TimeFormat: "2006-01-02T15:04:05.000-0700",
 		NoColor:    false,
-	})
+	}).Hook(logger.TraceHook) // trace_id/span_id on lines logged with a traced context
 
 	// Apply log level early from environment variable
 	// This ensures logs during config.Load() respect the configured level

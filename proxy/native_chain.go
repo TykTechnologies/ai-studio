@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -18,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/nativeapi"
 	"github.com/TykTechnologies/midsommar/v2/switches"
+	"github.com/rs/zerolog/log"
 )
 
 // Native chain hooks (nativeapi.ChainHook): synchronous calls that stay on the
@@ -329,8 +329,9 @@ func (ch *nativeChain) track(raw, wrapped []byte) error {
 	c := ch.c
 	ctx := context.WithoutCancel(c.r.Context())
 	if c.store == nil {
-		slog.Error("native chain: tracked resource created on a gateway without a resource ledger; cancelling it",
-			"llm", c.nr.llm.Name, "type", ch.created.Name, "vendor_id", vendorID)
+		log.Error().Ctx(reqLogCtx(c.r)).
+			Fields([]any{"llm", c.nr.llm.Name, "type", ch.created.Name, "vendor_id", vendorID}).
+			Msg("native chain: tracked resource created on a gateway without a resource ledger; cancelling it")
 		c.cancelUpstream(ctx, ch.created, vendorID)
 		return &nativeRecordError{status: http.StatusNotImplemented,
 			msg: "this kind of request is not available on this gateway and was canceled"}

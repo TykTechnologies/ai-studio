@@ -97,7 +97,7 @@ func (cv *CredentialValidator) authorizeToolAccess(w http.ResponseWriter, r *htt
 	}
 
 	if !appHasTool(app, tool.ID) {
-		log.Debug().
+		log.Debug().Ctx(r.Context()).
 			Uint("app_id", app.GetID()).
 			Uint("tool_id", tool.ID).
 			Str("tool_slug", toolSlug).
@@ -245,7 +245,7 @@ func (cv *CredentialValidator) authorizeTarget(w http.ResponseWriter, r *http.Re
 	if cv.targetAllowed(r, app, t) {
 		return true
 	}
-	log.Debug().
+	log.Debug().Ctx(r.Context()).
 		Uint("app_id", app.GetID()).
 		Str("target_kind", t.kind).
 		Str("target_slug", t.slug).
@@ -347,13 +347,14 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 					// OAuth access tokens are issued for MCP. They authorise the tool
 					// endpoints and their MCP transports, nothing else: LLM, datasource
 					// and /ai/ traffic authenticates with an app secret or API key.
-					log.Debug().Str("path", r.URL.Path).Msg("OAuth token presented on a non-tool path")
+					log.Debug().Ctx(r.Context()).Str("path", r.URL.Path).
+						Msg("OAuth token presented on a non-tool path")
 					respondWithError(w, http.StatusUnauthorized, "Invalid or expired bearer token", nil, true)
 					return
 				}
 
 				if !oauthscope.Grants(accessToken.Scope, oauthscope.MCP) {
-					log.Debug().
+					log.Debug().Ctx(r.Context()).
 						Str("scope", accessToken.Scope).
 						Str("required", oauthscope.MCP).
 						Msg("OAuth token rejected: scope does not grant MCP access")
@@ -364,7 +365,7 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 				// Fail closed: a token with no app binding was never authorised against
 				// anything, so it grants nothing.
 				if accessToken.AppID == nil {
-					log.Warn().
+					log.Warn().Ctx(r.Context()).
 						Uint("token_id", accessToken.ID).
 						Uint("user_id", accessToken.UserID).
 						Msg("OAuth token rejected: no app binding")
@@ -378,7 +379,7 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 					return
 				}
 				if user.Disabled {
-					log.Warn().
+					log.Warn().Ctx(r.Context()).
 						Uint("token_id", accessToken.ID).
 						Uint("user_id", user.ID).
 						Msg("OAuth token rejected: user account is disabled")
@@ -394,7 +395,8 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 
 				app, err := cv.service.GetAppByID(*accessToken.AppID)
 				if err != nil {
-					log.Debug().Err(err).Uint("app_id", *accessToken.AppID).Msg("OAuth token references an app that could not be loaded")
+					log.Debug().Ctx(r.Context()).Err(err).Uint("app_id", *accessToken.AppID).
+						Msg("OAuth token references an app that could not be loaded")
 					respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
 					return
 				}
@@ -410,7 +412,7 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 				// ownership is a single scalar (models.App.UserID), and the edge syncs
 				// it, so the check is the same on both planes.
 				if app.UserID != accessToken.UserID {
-					log.Warn().
+					log.Warn().Ctx(r.Context()).
 						Uint("token_id", accessToken.ID).
 						Uint("token_user_id", accessToken.UserID).
 						Uint("app_id", app.ID).
@@ -493,12 +495,14 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 
 					// === HOOK POINT: POST-AUTH (Bearer Token with App Secret) ===
 					if cv.authHooks != nil && cv.authHooks.PostAuth != nil {
-						log.Debug().Uint("app_id", app.ID).Msg("Bearer token auth: Calling post-auth hook")
+						log.Debug().Ctx(r.Context()).Uint("app_id", app.ID).
+							Msg("Bearer token auth: Calling post-auth hook")
 						if blocked := cv.authHooks.PostAuth(w, r, app.ID); blocked {
-							log.Debug().Msg("Bearer token auth: Post-auth hook blocked the request")
+							log.Debug().Ctx(r.Context()).
+								Msg("Bearer token auth: Post-auth hook blocked the request")
 							return // Post-auth hook blocked the request
 						}
-						log.Debug().Msg("Bearer token auth: Post-auth hook completed")
+						log.Debug().Ctx(r.Context()).Msg("Bearer token auth: Post-auth hook completed")
 					}
 
 					next.ServeHTTP(w, r)
@@ -649,20 +653,22 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 				// Use interface to avoid circular import with models package
 				if appWithID, ok := app.(interface{ GetID() uint }); ok {
 					appID := appWithID.GetID()
-					log.Debug().Uint("app_id", appID).Msg("Calling post-auth hook with authenticated app_id")
+					log.Debug().Ctx(r.Context()).Uint("app_id", appID).
+						Msg("Calling post-auth hook with authenticated app_id")
 					if blocked := cv.authHooks.PostAuth(w, r, appID); blocked {
-						log.Debug().Msg("Post-auth hook blocked the request")
+						log.Debug().Ctx(r.Context()).Msg("Post-auth hook blocked the request")
 						return // Post-auth hook blocked the request
 					}
-					log.Debug().Msg("Post-auth hook completed successfully")
+					log.Debug().Ctx(r.Context()).Msg("Post-auth hook completed successfully")
 				} else {
-					log.Warn().Msg("App in context does not implement GetID() method - cannot extract app_id")
+					log.Warn().Ctx(r.Context()).
+						Msg("App in context does not implement GetID() method - cannot extract app_id")
 				}
 			} else {
-				log.Debug().Msg("No app in context for post-auth hook")
+				log.Debug().Ctx(r.Context()).Msg("No app in context for post-auth hook")
 			}
 		} else {
-			log.Debug().Msg("No post-auth hook registered")
+			log.Debug().Ctx(r.Context()).Msg("No post-auth hook registered")
 		}
 
 		next.ServeHTTP(w, r)
@@ -699,11 +705,13 @@ func apiKeyTargetDenied(t gatewayTarget) *apiKeyDenial {
 func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, routeID, toolSlug string, r *http.Request) (*apiKeyDenial, *http.Request) {
 	cred, err := cv.service.GetCredentialBySecret(apiKey) // API Key is the 'secret'
 	if err != nil {
-		log.Debug().Err(err).Str("api_key_prefix", apiKey[:min(len(apiKey), 8)]).Msg("CheckAPICredential: GetCredentialBySecret failed")
+		log.Debug().Ctx(reqLogCtx(r)).Err(err).Str("api_key_prefix", apiKey[:min(len(apiKey), 8)]).
+			Msg("CheckAPICredential: GetCredentialBySecret failed")
 		return &apiKeyDenial{status: apiKeyInvalid.status, message: apiKeyInvalid.message, err: err}, r
 	}
 	if !cred.Active {
-		log.Debug().Uint("cred_id", cred.ID).Msg("CheckAPICredential: Credential is inactive")
+		log.Debug().Ctx(reqLogCtx(r)).Uint("cred_id", cred.ID).
+			Msg("CheckAPICredential: Credential is inactive")
 		// Log inactive credential usage for compliance tracking
 		if app, appErr := cv.service.GetAppByCredentialID(cred.ID); appErr == nil {
 			analytics.RecordProxyLog(r.Context(), &models.ProxyLog{
@@ -718,7 +726,7 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 		return apiKeyInvalid, r
 	}
 
-	log.Debug().
+	log.Debug().Ctx(reqLogCtx(r)).
 		Uint("cred_id", cred.ID).
 		Int("cred_id_signed", int(cred.ID)).
 		Str("key_id", cred.KeyID).
@@ -726,7 +734,8 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 
 	app, err := cv.service.GetAppByCredentialID(cred.ID)
 	if err != nil {
-		log.Debug().Err(err).Uint("cred_id", cred.ID).Int("cred_id_signed", int(cred.ID)).Msg("CheckAPICredential: GetAppByCredentialID failed")
+		log.Debug().Ctx(reqLogCtx(r)).Err(err).Uint("cred_id", cred.ID).Int("cred_id_signed", int(cred.ID)).
+			Msg("CheckAPICredential: GetAppByCredentialID failed")
 		return &apiKeyDenial{status: apiKeyInvalid.status, message: apiKeyInvalid.message, err: err}, r
 	}
 
@@ -734,7 +743,7 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 		// The app's live switch (apps:publish) is off. The microgateway already
 		// refuses these; the embedded gateway has to agree or "deactivate" only
 		// takes effect at the edge.
-		log.Debug().Uint("app_id", app.ID).Msg("CheckAPICredential: App is inactive")
+		log.Debug().Ctx(reqLogCtx(r)).Uint("app_id", app.ID).Msg("CheckAPICredential: App is inactive")
 		analytics.RecordProxyLog(r.Context(), &models.ProxyLog{
 			AppID:        app.ID,
 			UserID:       app.UserID,
@@ -746,7 +755,7 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 		return &apiKeyDenial{status: http.StatusForbidden, message: services.AppInactiveMessage}, r
 	}
 
-	log.Debug().
+	log.Debug().Ctx(reqLogCtx(r)).
 		Uint("app_id", app.ID).
 		Str("app_name", app.Name).
 		Int("llm_count", len(app.LLMs)).
@@ -780,7 +789,7 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 	if llmSlug != "" {
 		// A failover rung is allowed through the inherited-access marker.
 		allowed := cv.targetAllowed(r, app, gatewayTarget{kind: targetLLM, slug: llmSlug})
-		log.Debug().
+		log.Debug().Ctx(reqLogCtx(r)).
 			Uint("app_id", app.ID).
 			Str("llm_slug", llmSlug).
 			Int("app_llm_count", len(app.LLMs)).

@@ -76,7 +76,7 @@ func newLoopbackTransport(serverTLS bool) *http.Transport {
 func (t *InternalRoutingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// DEBUG: Log the outgoing request details. Measuring the body means
 	// reading and re-buffering it, so do it only when the line is logged.
-	if ev := log.Debug(); ev.Enabled() {
+	if ev := log.Debug().Ctx(req.Context()); ev.Enabled() {
 		bodySize := int64(0)
 		if req.Body != nil {
 			// Read body to get size, then restore it

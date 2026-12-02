@@ -90,7 +90,8 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	// LLM's endpoint, as on /llm/rest/; SigV4 signs for the region it names.
 	base, err := bedrockVendor.RuntimeBaseURL(llm)
 	if override, ok := r.Context().Value("upstream_override").(string); ok && override != "" {
-		log.Debug().Str("override", override).Msg("Using upstream override from plugin for Bedrock streaming")
+		log.Debug().Ctx(r.Context()).Str("override", override).
+			Msg("Using upstream override from plugin for Bedrock streaming")
 		base, err = bedrockVendor.RuntimeBaseURLFor(override)
 	}
 	if err != nil {
@@ -104,7 +105,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	}
 	exempt := llmExemption(llm)
 	if err := exempt.ValidateURL(upstream); err != nil {
-		log.Error().Err(err).Msg("Bedrock streaming upstream URL blocked by SSRF policy")
+		log.Error().Ctx(r.Context()).Err(err).Msg("Bedrock streaming upstream URL blocked by SSRF policy")
 		respondWithError(w, http.StatusBadGateway, upstreamErrorMessage("upstream endpoint not permitted", err), err, false)
 		return
 	}
@@ -218,7 +219,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	completeBlocked := func() { sc.complete(http.StatusBadRequest, resp.Header, full.Bytes(), chunkIndex) }
 	block := func(msg string) {
 		recordPolicyBlock(r.Context(), "response_filter", "filter")
-		log.Warn().Str("reason", msg).Msg("Bedrock stream blocked by filter")
+		log.Warn().Ctx(r.Context()).Str("reason", msg).Msg("Bedrock stream blocked by filter")
 		markStreamBlocked(w, r, msg)
 		_, _ = w.Write(dialect.blockEvent(framer, msg))
 		flush()
@@ -259,7 +260,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 				held, calls, overflow := hold.take()
 				blocked, msg, ferr := classifyHeldCalls(llm, p.gatewayService, calls, overflow, body, "bedrock", http.StatusOK, r)
 				if ferr != nil {
-					log.Error().Err(ferr).Msg("Tool call filter error on a Bedrock stream")
+					log.Error().Ctx(r.Context()).Err(ferr).Msg("Tool call filter error on a Bedrock stream")
 				}
 				if blocked {
 					_, _ = w.Write(release)
@@ -272,7 +273,8 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 			if hasResponseFilters && len(events) > 0 {
 				blocked, msg, ferr := ExecuteStreamTextFilters(llm, p.gatewayService, delta.String(), http.StatusOK, chunkIndex, textBuffer.String(), r)
 				if ferr != nil {
-					log.Error().Err(ferr).Int("chunk", chunkIndex).Msg("Response filter error on Bedrock stream chunk")
+					log.Error().Ctx(r.Context()).Err(ferr).Int("chunk", chunkIndex).
+						Msg("Response filter error on Bedrock stream chunk")
 				} else if blocked {
 					block(msg)
 					return
@@ -298,7 +300,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 			if r.Context().Err() != nil {
 				clientGone = true
 			} else {
-				log.Error().Err(readErr).Msg("Bedrock stream error")
+				log.Error().Ctx(r.Context()).Err(readErr).Msg("Bedrock stream error")
 				isErr = true
 			}
 			break
@@ -317,7 +319,8 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 			if !isErr {
 				blocked, msg, ferr := classifyHeldCalls(llm, p.gatewayService, calls, overflow, body, "bedrock", http.StatusOK, r)
 				if ferr != nil {
-					log.Error().Err(ferr).Msg("Tool call filter error at the end of a Bedrock stream")
+					log.Error().Ctx(r.Context()).Err(ferr).
+						Msg("Tool call filter error at the end of a Bedrock stream")
 				}
 				if blocked {
 					if !clientGone {
@@ -332,7 +335,8 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		if !isErr {
 			blocked, msg, ferr := ExecuteFinalResponseFilters(llm, p.gatewayService, http.StatusOK, chunkIndex, textBuffer.String(), r)
 			if ferr != nil {
-				log.Error().Err(ferr).Msg("Response filter error at the end of a Bedrock stream")
+				log.Error().Ctx(r.Context()).Err(ferr).
+					Msg("Response filter error at the end of a Bedrock stream")
 			} else if blocked {
 				if !clientGone {
 					block(msg)

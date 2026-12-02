@@ -104,7 +104,7 @@ func (p *Proxy) runDriverAttempt(ctx context.Context, r *http.Request, a llmAtte
 	internalConf.APIKey = "internal-routing-dummy-key"
 
 	// DEBUG: Log the internal routing setup
-	log.Debug().
+	log.Debug().Ctx(ctx).
 		Str("llmSlug", a.slug).
 		Str("internalEndpoint", internalConf.APIEndpoint).
 		Str("vendor", string(internalConf.Vendor)).
@@ -149,7 +149,7 @@ func (p *Proxy) runDriverAttempt(ctx context.Context, r *http.Request, a llmAtte
 // noteFailover records one hop down the waterfall: a warning naming both
 // rungs and the reason, the failover counter, and span attributes.
 func (p *Proxy) noteFailover(r *http.Request, from, to llmAttempt, reason string, fail attemptFailure) {
-	log.Warn().
+	log.Warn().Ctx(r.Context()).
 		Str("from_llm", from.slug).
 		Str("from_model", from.model).
 		Str("to_llm", to.slug).
@@ -222,7 +222,8 @@ func (p *Proxy) CreateCompletionHandler(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// 3. call the LLM
-	log.Warn().Msg("completions API is deprecated, use the /v1/chat/completions API instead (no analytics stored)")
+	log.Warn().Ctx(r.Context()).
+		Msg("completions API is deprecated, use the /v1/chat/completions API instead (no analytics stored)")
 	resp, err := llm.Call(ctx, req.Prompt, opts...)
 
 	// convert the response to OpenAI format
@@ -686,7 +687,7 @@ func (p *Proxy) handleChatCompletionStream(
 				toolCallDelta(i, call),
 			}}
 			if err := send(newChunk(delta)); err != nil {
-				log.Error().Err(err).Msg("failed to send tool call chunk")
+				log.Error().Ctx(r.Context()).Err(err).Msg("failed to send tool call chunk")
 				break
 			}
 		}
@@ -715,7 +716,7 @@ func (p *Proxy) handleChatCompletionStream(
 	fmt.Fprintf(w, "data: [DONE]\n\n")
 	flusher.Flush()
 
-	log.Debug().
+	log.Debug().Ctx(r.Context()).
 		Str("vendor", string(conf.Vendor)).
 		Int("tool_calls", toolCalls).
 		Int("frames", framesSent).

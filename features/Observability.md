@@ -339,6 +339,38 @@ are gzip, a 10 s timeout and retry for up to 1 min.
   (semconv 1.41.0). semconv v1.37.0 is used only for the stable `service.*`
   key names.
 
+### Log correlation
+
+Request-path log lines carry the request's trace as `trace_id` and `span_id`
+(32 and 16 lowercase hex characters). They let a log line be joined to its
+trace. `logger.TraceHook` (`logger/trace_hook.go`) adds them to any zerolog
+event logged with `.Ctx(ctx)` whose context holds a valid span context. Without
+one it adds nothing, so no empty fields appear. That costs one context lookup
+per line. The fields appear whenever the request has a span context: the hop's
+span when export is on, or the caller's `traceparent` when it is off. With
+export off, `span_id` is then the caller's span.
+
+- **Where the hook is installed:** Studio's `logger.Init` adds it to Studio's
+  logger and zerolog's global logger. The microgateway's `setupEarlyLogging`
+  adds it to the global logger. A host that embeds Studio and passes its own
+  logger to `logger.Use` keeps that logger unchanged; it can add
+  `logger.TraceHook` itself.
+- **Scope (D4):** request path only. That means `proxy/` and the microgateway's
+  request handling: the auth hooks (`internal/api/auth_hooks.go`), the
+  response-hook adapter, the request ID middleware and `internal/auth`. Request
+  path log calls in `proxy/` that used `log/slog` or the standard `log` package
+  now log through zerolog with the request context. Levels map one to one, and
+  `log.Printf` becomes a no-level line, so it still prints at every level.
+- **Response hooks:** they receive the request's values
+  (`context.WithoutCancel(r.Context())`) instead of `context.Background()`, so
+  hook-side lines join the request too.
+- **Not correlated:**
+  - Lines logged before the hop's span starts: authentication and request ID
+    lines. The caller's `traceparent` is extracted when the hop span starts.
+  - Helpers that have no request in scope, such as `respondWithError`.
+  - Lines logged through the `logger` package on the microgateway, which drops
+    them there (`logger.Log` is a zero value on the edge).
+
 ## Configuration
 
 | Variable | Default | Purpose |
@@ -450,6 +482,8 @@ Envoy AI Gateway and other inference gateways.
 |---|---|
 | Instrument names, attributes, mappings, legacy toggle | `metrics/genai_test.go` |
 | Refused instruments are no-ops, exporter error does not panic | `metrics/failsoft_test.go` |
+| trace_id/span_id log fields, hook installation | `logger/trace_hook_test.go`, `microgateway/cmd/microgateway/logging_trace_test.go` |
+| Request-path log correlation on both planes | `proxy/log_correlation_test.go`, `microgateway/tests/integration/log_correlation_test.go` |
 | Streaming timing semantics, including under `-race` | `proxy/stream_timing_test.go` |
 | Span attributes, error status, trace joining, model fallback | `proxy/tracing_test.go` |
 | Exporter setup, endpoint parsing, propagation | `pkg/tracing/tracing_test.go` |

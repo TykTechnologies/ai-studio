@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/nativeapi"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/rs/zerolog/log"
 )
 
 // Child resources (nativeapi.BodyRef.Child): resources an async resource
@@ -50,7 +50,9 @@ func (p *Proxy) recordNativeChildren(ctx context.Context, store services.NativeR
 		if _, err := store.GetByOwner(ctx, parent.LLMID, parent.AppID, rt.Name, vendorID); err == nil {
 			continue
 		} else if !errors.Is(err, services.ErrNativeResourceNotFound) {
-			slog.Warn("native child resource not recorded", "parent", parent.ID, "type", rt.Name, "error", err)
+			log.Warn().Ctx(ctx).
+				Fields([]any{"parent", parent.ID, "type", rt.Name, "error", err}).
+				Msg("native child resource not recorded")
 			continue
 		}
 		parentID := parent.ID
@@ -62,7 +64,9 @@ func (p *Proxy) recordNativeChildren(ctx context.Context, store services.NativeR
 			AccountingState: models.NativeAccountingNone,
 		}
 		if err := store.Create(ctx, row); err != nil && !errors.Is(err, services.ErrNativeResourceExists) {
-			slog.Warn("native child resource not recorded", "parent", parent.ID, "type", rt.Name, "vendor_id", vendorID, "error", err)
+			log.Warn().Ctx(ctx).
+				Fields([]any{"parent", parent.ID, "type", rt.Name, "vendor_id", vendorID, "error", err}).
+				Msg("native child resource not recorded")
 		}
 	}
 }
