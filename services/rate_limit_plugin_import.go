@@ -229,14 +229,23 @@ func rateLimiterKVRules(db *gorm.DB, pluginID uint) ([]pluginRateLimitRule, erro
 
 // rateLimiterRedisRules reads the rule set 1.2.x kept in Redis on the redis
 // backend before its own reconcile moved it to the KV. An unreachable Redis
-// is an error: the install is tried again at the next start.
+// is an error: the install is tried again at the next start. A password that
+// did not resolve is never sent: no rules are read from Redis (logged).
 func rateLimiterRedisRules(cfg *pluginRateLimitConfig) ([]pluginRateLimitRule, error) {
 	opt, err := redis.ParseURL(cfg.RedisURL)
 	if err != nil {
 		return nil, errors.New("the plugin's redis_url does not parse") // the URL may carry a password
 	}
-	if pw := secrets.ResolveRef(cfg.RedisPassword); pw != "" && !secrets.IsReference(pw) {
+	if pw := secrets.ResolveRef(cfg.RedisPassword); pw != "" {
 		opt.Password = pw
+	}
+	// The password actually used, the setting's or the URL's own (decoded,
+	// so a percent-encoded reference is caught too), must have resolved: a
+	// reference or refused marker is never sent to Redis. The rules are then
+	// imported from the plugin's configuration only (none).
+	if err := secrets.CheckCredential(opt.Password); err != nil {
+		logger.Errorf("Rate Limiter plugin: the Redis password is unusable (%v); the rules a 1.2.x plugin kept in Redis are not imported", err)
+		return nil, nil
 	}
 	client := redis.NewClient(opt)
 	defer client.Close()

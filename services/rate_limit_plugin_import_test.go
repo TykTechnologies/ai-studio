@@ -248,6 +248,29 @@ func mustVersion(t *testing.T, db *gorm.DB, llmID uint) int64 {
 	return v
 }
 
+// A Redis password that did not resolve (a reference, percent-encoded in the
+// URL included, or the refused marker) is never sent to Redis: the import
+// goes on from the plugin's configuration only, and completes. Port 1
+// refuses connections, so a dial would fail the install instead.
+func TestImportRateLimiterPlugin_UnresolvedRedisPassword_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		for i, cfg := range []map[string]any{
+			{"redis_url": "redis://:%24SECRET%2FNO_SUCH_SECRET@127.0.0.1:1/0"},
+			{"redis_url": "redis://:%24ENV%2FNOT_LISTED@127.0.0.1:1/0"},
+			{"redis_url": "redis://127.0.0.1:1/0", "redis_password": "$SECRET/NO_SUCH_SECRET"},
+			{"redis_url": "redis://:refused-credential-reference@127.0.0.1:1/0"},
+		} {
+			cfg["storage_backend"] = "redis"
+			llm := rlLLM(t, db, fmt.Sprintf("Unresolved %d %s", i, e), "")
+			p := installRateLimiter(t, db, fmt.Sprintf("Rate Limiter unresolved %d %s", i, e), fmt.Sprintf("ns-%d", i), cfg, llm)
+			require.NoError(t, services.ImportRateLimiterPlugin(db))
+			var marker models.PluginData
+			require.NoError(t, marker.GetByKey(db, p.ID, "tas50_builtin_import"), "case %d: the import completed without dialing", i)
+			assert.Empty(t, rulesByName(t, db, llm.ID), "case %d", i)
+		}
+	})
+}
+
 // A 1.2.x install on the Redis backend whose rules are only in Redis (its
 // own reconcile never ran) is imported from there. It needs a Redis
 // container: skipped with -short, unless RATELIMIT_E2E_REQUIRED is set (the
