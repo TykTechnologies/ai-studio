@@ -355,7 +355,7 @@ func afterChatRecord(service services.ServiceInterface, llm *models.LLM, app *mo
 	}
 	// time.Sleep(200 * time.Millisecond) // Removed: Unreliable fixed sleep. Test should handle waiting.
 
-	analyzeBudget(budgetServiceOf(service), llm, app, rec)
+	analyzeBudget(r.Context(), budgetServiceOf(service), llm, app, rec)
 }
 
 // budgetServiceOf returns the budget service behind service, or nil.
@@ -374,10 +374,13 @@ func budgetServiceOf(service services.ServiceInterface) services.BudgetServiceIn
 }
 
 // analyzeBudget runs what follows a recorded chat record on the budget side:
-// the request's cost goes into the budget service's running totals (so the
-// next CheckBudget counts it without waiting for the analytics write to reach
-// the database), then the threshold analysis runs. rec may be nil.
-func analyzeBudget(bs services.BudgetServiceInterface, llm *models.LLM, app *models.App, rec *models.LLMChatRecord) {
+// the request's tokens go to the rate limit token rules it was checked
+// against (ctx is the request's), its cost into the budget service's running
+// totals (so the next CheckBudget counts it without waiting for the analytics
+// write to reach the database), then the threshold analysis runs. rec may be
+// nil.
+func analyzeBudget(ctx context.Context, bs services.BudgetServiceInterface, llm *models.LLM, app *models.App, rec *models.LLMChatRecord) {
+	countRateLimitTokens(ctx, rec)
 	if bs == nil {
 		return
 	}

@@ -18,8 +18,9 @@ const maxEventDetail = 256
 
 // recordPolicyBlock counts a policy block (aistudio_policy_block_total) and,
 // while agent tracing is on, records it on the request's capture as a
-// gateway event (spec §3.2): budget denials as budget, request and response
-// filters and tool filters as filter. detail is the block's reason.
+// gateway event (spec §3.2): budget denials as budget, rate limit refusals
+// as rate_limit (named after the rule), request and response filters and
+// tool filters as filter. detail is the block's reason.
 func recordPolicyBlock(ctx context.Context, rule, blockType string, detail ...string) {
 	metrics.RecordPolicyBlock(ctx, rule, blockType)
 	rec := agenttrace.From(ctx)
@@ -27,8 +28,11 @@ func recordPolicyBlock(ctx context.Context, rule, blockType string, detail ...st
 		return
 	}
 	typ := agenttrace.GatewayEventFilter
-	if rule == "budget" {
+	switch {
+	case rule == "budget":
 		typ = agenttrace.GatewayEventBudget
+	case blockType == rateLimitBlockType:
+		typ = agenttrace.GatewayEventRateLimit // rule is the rate limit rule's name
 	}
 	ge := agenttrace.GatewayEvent{Type: typ, Outcome: agenttrace.OutcomeBlock, Name: rule, At: time.Now()}
 	if len(detail) > 0 {
