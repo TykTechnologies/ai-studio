@@ -250,9 +250,7 @@ func TestNewRedisStore_RefusedCredentialNeverConnects(t *testing.T) {
 }
 
 func TestRedisStore_Password(t *testing.T) {
-	if testing.Short() {
-		t.Skip("needs a Redis container")
-	}
+	requireRedis(t)
 	ctx := context.Background()
 	rc, err := newRedisWithPassword(ctx, "s3cret")
 	if err != nil {

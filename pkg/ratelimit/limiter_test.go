@@ -156,7 +156,7 @@ func TestEvaluate_StorageErrorFollowsFailOpen(t *testing.T) {
 		rpm.Position = 1
 		rules := []Rule{conc, rpm}
 		for _, epoch := range []int64{t0.Unix(), t0.Unix() - 60} {
-			b.corrupt(t, windowKey(rpm.CounterGroup, "global:_", epoch))
+			b.corrupt(t, windowKey(rpm.CounterGroup, LimitRequests, 60, "global:_", epoch))
 		}
 
 		open := newLimiter(b.store, true, &now).Evaluate(context.Background(), rules, Request{})
@@ -296,10 +296,10 @@ func TestEvaluate_TokensAfterTheBucketBoundary(t *testing.T) {
 		}
 		// Read the buckets directly: the check-time bucket holds the 600, the
 		// next one nothing
-		if n, err := b.store.EvalSlidingWindow(context.Background(), windowKey("group-tpm", "global:_", t0.Unix()), "unused", 60, t0.Unix()+59, 0, time.Minute); err != nil || n != 600 {
+		if n, err := b.store.EvalSlidingWindow(context.Background(), windowKey("group-tpm", LimitTokens, 60, "global:_", t0.Unix()), "unused", 60, t0.Unix()+59, 0, time.Minute); err != nil || n != 600 {
 			t.Errorf("check-time bucket: %d, %v; want 600", n, err)
 		}
-		if n, err := b.store.EvalSlidingWindow(context.Background(), windowKey("group-tpm", "global:_", t0.Unix()+60), "unused2", 60, t0.Unix()+60, 0, time.Minute); err != nil || n != 0 {
+		if n, err := b.store.EvalSlidingWindow(context.Background(), windowKey("group-tpm", LimitTokens, 60, "global:_", t0.Unix()+60), "unused2", 60, t0.Unix()+60, 0, time.Minute); err != nil || n != 0 {
 			t.Errorf("next bucket: %d, %v; want 0", n, err)
 		}
 		// Seen from the next bucket, the previous one weighs in
@@ -326,6 +326,37 @@ func TestEvaluate_CounterGroupSharing(t *testing.T) {
 		}
 		if evaluate(t, l, []Rule{other}, Request{AppID: 1, LLMSlug: "llm-b"}).Decision != Allow {
 			t.Error("a different counter group shares the counter")
+		}
+	})
+}
+
+// One counter group on two LLMs shares a counter only between rules that
+// count the same thing over the same window: tokens are not requests, and a
+// 10 s bucket is not a 60 s one, though their epochs coincide.
+func TestEvaluate_CounterGroupKeyedByTypeAndWindow(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		now := t0.Add(5 * time.Second)
+		l := newLimiter(b.store, true, &now)
+
+		requests := rule("x", LimitRequests, 5, DimGlobal)
+		tokens := rule("x", LimitTokens, 100000, DimGlobal) // same group
+		res := evaluate(t, l, []Rule{tokens}, Request{LLMSlug: "b"})
+		if err := res.AddTokens(context.Background(), 600); err != nil {
+			t.Fatal(err)
+		}
+		if res := evaluate(t, l, []Rule{requests}, Request{LLMSlug: "a"}); res.Decision != Allow || res.Headers[HeaderRemaining] != "4" {
+			t.Errorf("tokens counted as requests: %+v", res)
+		}
+
+		long := rule("y", LimitRequests, 3, DimGlobal)
+		short := long // same group
+		short.WindowSeconds = 10
+		short.LimitValue = 1000
+		for i := 0; i < 3; i++ {
+			evaluate(t, l, []Rule{short}, Request{LLMSlug: "b"})
+		}
+		if res := evaluate(t, l, []Rule{long}, Request{LLMSlug: "a"}); res.Decision != Allow || res.Headers[HeaderRemaining] != "2" {
+			t.Errorf("a 10 s window shares the 60 s bucket: %+v", res)
 		}
 	})
 }

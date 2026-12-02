@@ -208,7 +208,7 @@ func TestValidateRulesNamesTheRule(t *testing.T) {
 }
 
 func TestCounterKeys(t *testing.T) {
-	if k := windowKey("g1", "app_id:42|model:gpt-4o", 1711900800); k != "rl:w:g1:app_id:42|model:gpt-4o:1711900800" {
+	if k := windowKey("g1", LimitTokens, 60, "app_id:42|model:gpt-4o", 1711900800); k != "rl:w:g1:tokens:60:app_id:42|model:gpt-4o:1711900800" {
 		t.Errorf("window key %s", k)
 	}
 	if k := concurrentKey("g1", "app_id:42"); k != "rl:c:g1:app_id:42" {

@@ -123,8 +123,8 @@ func (r *Result) AddTokens(ctx context.Context, tokens int) error {
 	now := time.Now().Unix()
 	for _, ref := range r.TokenRefs {
 		w := ref.WindowSeconds
-		cur := windowKey(ref.CounterGroup, ref.DimensionKey, ref.BucketEpoch)
-		prev := windowKey(ref.CounterGroup, ref.DimensionKey, ref.BucketEpoch-int64(w))
+		cur := windowKey(ref.CounterGroup, LimitTokens, w, ref.DimensionKey, ref.BucketEpoch)
+		prev := windowKey(ref.CounterGroup, LimitTokens, w, ref.DimensionKey, ref.BucketEpoch-int64(w))
 		if _, err := r.store.EvalSlidingWindow(ctx, cur, prev, w, now, tokens, windowTTL(w)); err != nil {
 			errs = append(errs, err)
 		}
@@ -174,8 +174,8 @@ func (l *Limiter) Evaluate(ctx context.Context, rules []Rule, req Request) *Resu
 		switch r.LimitType {
 		case LimitRequests, LimitTokens:
 			epoch := bucketEpoch(now.Unix(), w)
-			cur := windowKey(r.CounterGroup, s.dimKey, epoch)
-			prev := windowKey(r.CounterGroup, s.dimKey, epoch-int64(w))
+			cur := windowKey(r.CounterGroup, r.LimitType, w, s.dimKey, epoch)
+			prev := windowKey(r.CounterGroup, r.LimitType, w, s.dimKey, epoch-int64(w))
 			if r.LimitType == LimitRequests {
 				counted = 1
 			}

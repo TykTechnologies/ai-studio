@@ -284,9 +284,11 @@ func selectRules(rules []Rule, q Request) []selected {
 	return out
 }
 
-// windowKey is the key of a window bucket's counter.
-func windowKey(group, dimKey string, bucketEpoch int64) string {
-	return fmt.Sprintf("rl:w:%s:%s:%d", group, dimKey, bucketEpoch)
+// windowKey is the key of a window bucket's counter. The limit type and the
+// window are part of it, so rules sharing a counter group on different LLMs
+// share a bucket only when they count the same thing over the same window.
+func windowKey(group string, typ LimitType, windowSeconds int, dimKey string, bucketEpoch int64) string {
+	return fmt.Sprintf("rl:w:%s:%s:%d:%s:%d", group, typ, windowSeconds, dimKey, bucketEpoch)
 }
 
 // concurrentKey is the key of a concurrent counter.

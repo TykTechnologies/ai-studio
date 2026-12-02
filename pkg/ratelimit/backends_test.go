@@ -13,7 +13,10 @@ import (
 )
 
 // The Redis tests share one testinfra Redis container, started by the first
-// test that needs it. They are skipped in -short mode.
+// test that needs it. They are skipped in -short mode, unless
+// RATELIMIT_E2E_REQUIRED is set (the Go Postgres Tests job): there a skip
+// would pass for a test that never ran, and a missing Docker or container
+// fails them.
 var (
 	redisOnce      sync.Once
 	redisContainer *containers.RedisContainer
@@ -30,13 +33,24 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// requireRedis skips a test that needs a Redis container in -short mode,
+// or fails it when RATELIMIT_E2E_REQUIRED is set.
+func requireRedis(t *testing.T) {
+	t.Helper()
+	if !testing.Short() {
+		return
+	}
+	if os.Getenv("RATELIMIT_E2E_REQUIRED") != "" {
+		t.Fatal("RATELIMIT_E2E_REQUIRED is set: the Redis tests must not run with -short")
+	}
+	t.Skip("Redis tests need a container; skipped in -short mode")
+}
+
 // redisURL returns the URL of the next of the container's 16 databases,
 // flushed. The tests do not run in parallel.
 func redisURL(t *testing.T) string {
 	t.Helper()
-	if testing.Short() {
-		t.Skip("Redis tests need a container; skipped in -short mode")
-	}
+	requireRedis(t)
 	redisOnce.Do(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
