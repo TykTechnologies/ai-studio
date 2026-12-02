@@ -7,11 +7,6 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/TykTechnologies/midsommar/microgateway/internal/api"
-	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
-	"github.com/TykTechnologies/midsommar/microgateway/internal/overload"
-	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
-	"github.com/TykTechnologies/midsommar/microgateway/plugins"
 	aiconfig "github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/pkg/aigateway"
@@ -19,6 +14,11 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tracing"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 	aiservices "github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/microgateway/internal/api"
+	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
+	"github.com/TykTechnologies/midsommar/microgateway/internal/overload"
+	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	"github.com/TykTechnologies/midsommar/microgateway/plugins"
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
 )
@@ -138,7 +138,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 	proxyPlugins := pluginManager.GetGlobalPluginsForHookType("proxy_log")
 	analyticsPlugins := pluginManager.GetGlobalPluginsForHookType("analytics")
 	budgetPlugins := pluginManager.GetGlobalPluginsForHookType("budget")
-
+	
 	log.Debug().
 		Int("proxy_plugins", len(proxyPlugins)).
 		Int("analytics_plugins", len(analyticsPlugins)).
@@ -177,7 +177,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 			NativePollMaxBackoff:    cfg.Gateway.NativePollMaxBackoff,
 		},
 	)
-
+	
 	// Manually trigger resource loading since we're mounting, not calling Start()
 	log.Debug().Msg("Loading AI Gateway resources...")
 	if err := gateway.Reload(); err != nil {
@@ -249,7 +249,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 		Services:                    serviceContainer,
 		Gateway:                     gateway, // Mount gateway back in router
 		PluginManager:               api.NewPluginManagerAdapter(pluginManager),
-		ReloadCoordinator:           nil,                                 // Will be set for control instances
+		ReloadCoordinator:           nil, // Will be set for control instances
 		ModelRouterService:          serviceContainer.ModelRouterService, // Enterprise: Model router
 		DisableManagementAPI:        cfg.IsEdge(),
 		EnableSwagger:               cfg.IsDevelopment(),
@@ -301,7 +301,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 func (s *Server) SetReloadCoordinator(reloadCoordinator *services.ReloadCoordinator) {
 	// Since router is already created, we need to recreate it with the reload coordinator
 	log.Debug().Msg("Recreating router with reload coordinator for hub-and-spoke endpoints")
-
+	
 	// Update router config with reload coordinator
 	routerConfig := &api.RouterConfig{
 		AuthProvider:                s.services.AuthProvider,
@@ -328,7 +328,7 @@ func (s *Server) SetReloadCoordinator(reloadCoordinator *services.ReloadCoordina
 	// Recreate router with reload coordinator
 	s.router = api.SetupRouter(routerConfig)
 	s.server.Handler = s.router
-
+	
 	log.Debug().Msg("Router recreated with reload coordinator - hub-and-spoke endpoints now available")
 }
 
@@ -422,12 +422,12 @@ func (s *Server) Health() error {
 // Reload reloads the AI Gateway configuration
 func (s *Server) Reload() error {
 	log.Debug().Msg("Reloading AI Gateway configuration...")
-
+	
 	if err := s.gateway.Reload(); err != nil {
 		log.Error().Err(err).Msg("Failed to reload AI Gateway configuration")
 		return fmt.Errorf("failed to reload AI Gateway: %w", err)
 	}
-
+	
 	log.Debug().Msg("AI Gateway configuration reloaded successfully")
 	return nil
 }
