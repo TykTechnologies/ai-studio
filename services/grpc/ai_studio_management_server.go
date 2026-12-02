@@ -15,6 +15,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/ai_studio_management"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/entitlements"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/google/uuid"
@@ -308,6 +309,11 @@ func (s *AIStudioManagementServer) CreateApp(ctx context.Context, req *pb.Create
 		}
 	}
 
+	period, err := budgetPeriodArg(req.GetBudgetPeriod())
+	if err != nil {
+		return nil, err
+	}
+
 	// Call existing service method
 	app, err := s.service.CreateApp(
 		req.GetName(),
@@ -320,6 +326,7 @@ func (s *AIStudioManagementServer) CreateApp(ctx context.Context, req *pb.Create
 		nil, // BudgetStartDate
 		metadata,
 		services.WithSelfService(),
+		services.WithAppBudgetPeriod(period),
 	)
 	if err != nil {
 		log.Error().Err(err).
@@ -372,6 +379,16 @@ func (s *AIStudioManagementServer) UpdateApp(ctx context.Context, req *pb.Update
 		}
 	}
 
+	// An absent budget_period keeps the stored one.
+	var appOpts []services.AppOption
+	if req.BudgetPeriod != nil {
+		period, err := budgetPeriodArg(req.GetBudgetPeriod())
+		if err != nil {
+			return nil, err
+		}
+		appOpts = append(appOpts, services.WithAppBudgetPeriod(period))
+	}
+
 	// Get existing app to preserve user_id
 	existingApp, err := s.service.GetAppByID(uint(appID))
 	if err != nil {
@@ -390,6 +407,7 @@ func (s *AIStudioManagementServer) UpdateApp(ctx context.Context, req *pb.Update
 		req.MonthlyBudget,
 		nil, // budgetStartDate
 		metadata,
+		appOpts...,
 	)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -792,6 +810,16 @@ func (s *AIStudioManagementServer) DeletePluginKV(ctx context.Context, req *pb.D
 	return s.pluginKVServer.DeletePluginKV(ctx, req)
 }
 
+// budgetPeriodArg validates a budget_period sent to the management API:
+// "monthly", "weekly", "daily" or "" (unset).
+func budgetPeriodArg(p string) (budget.PeriodKind, error) {
+	kind, err := budget.ParsePeriodKind(p)
+	if err != nil {
+		return "", status.Errorf(codes.InvalidArgument, "budget_period: %v", err)
+	}
+	return kind, nil
+}
+
 // convertAppToPB converts a models.App to protobuf AppInfo
 func convertAppToPB(app *models.App) *pb.AppInfo {
 	// Handle optional monthly budget
@@ -837,6 +865,7 @@ func convertAppToPB(app *models.App) *pb.AppInfo {
 		IsActive:      app.IsActive,
 		Namespace:     app.Namespace,
 		MonthlyBudget: monthlyBudget,
+		BudgetPeriod:  app.BudgetPeriod,
 		LlmIds:        llmIDs,
 		ToolIds:       toolIDs,
 		DatasourceIds: datasourceIDs,
