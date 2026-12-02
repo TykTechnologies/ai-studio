@@ -14,6 +14,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/ratelimit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
 	"github.com/gorilla/mux"
+	"github.com/rs/zerolog/log"
 )
 
 // RateLimiter checks an LLM's rate limit rules for a request (TAS-50). The
@@ -124,7 +125,7 @@ func countRateLimitTokens(ctx context.Context, rec *models.LLMChatRecord) {
 		return
 	}
 	if err := res.AddTokens(ctx, rateLimitTokens(rec)); err != nil {
-		slog.Warn("rate limit: failed to count tokens", "error", err)
+		log.Warn().Ctx(ctx).Err(err).Msg("rate limit: failed to count tokens")
 	}
 }
 
