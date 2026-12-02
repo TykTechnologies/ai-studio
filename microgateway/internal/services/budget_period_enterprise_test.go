@@ -5,6 +5,7 @@ package services
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -249,7 +250,8 @@ func TestEdgeBudgetSummary_OverBudgetNonUTCLocal(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `[]`, string(b), "the periods that ended are not counted")
 
-	// Back in the evening of Nov 30 local, both are over budget once.
+	// Back in the evening of Nov 30 local (18:30 UTC, the Monday), monthly is
+	// over budget in November; weekly's new week has only $1.
 	now = time.Date(2026, 11, 30, 23, 30, 0, 0, time.Local)
 	summary, err = svc.GetBudgetSummary()
 	require.NoError(t, err)
@@ -264,4 +266,69 @@ func TestEdgeBudgetSummary_OverBudgetNonUTCLocal(t *testing.T) {
 		names = append(names, o.AppName)
 	}
 	assert.ElementsMatch(t, []string{"monthly"}, names, "weekly's week Nov 23-29 UTC has ended at Nov 30 18:30 UTC")
+}
+
+// apps_over_budget reads every budgeted App's current period, across the
+// batches of overBudgetKeysPerQuery keys (TAS-46, .39): Apps on both sides of
+// a batch boundary are listed when over budget in their current period, and
+// a row for an ended period is not.
+func TestEdgeBudgetSummary_OverBudgetAcrossBatches(t *testing.T) {
+	db, repo := setupBudgetServiceTestDB(t)
+	svc := NewDatabaseBudgetService(db, repo, nil).(*DatabaseBudgetService)
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC) // the week began Mon Nov 30
+	svc.now = func() time.Time { return now }
+
+	n := overBudgetKeysPerQuery + 2
+	want := map[string]float64{}
+	for i := 0; i < n; i++ {
+		app := &database.App{Name: fmt.Sprintf("app-%03d", i), IsActive: true, MonthlyBudget: 5}
+		kind := budget.PeriodMonthly
+		if i%2 == 1 {
+			app.BudgetPeriod, kind = "weekly", budget.PeriodWeekly
+		}
+		require.NoError(t, db.Create(app).Error)
+		// Every App spent $9 in its previous period, which does not count.
+		prevStart, prevEnd := budget.SyncPeriod(kind, nil, now.AddDate(0, -1, 0))
+		require.NoError(t, db.Create(&database.BudgetUsage{AppID: app.ID, PeriodStart: prevStart, PeriodEnd: prevEnd, TotalCost: 9 * 10000}).Error)
+		start, end := budget.SyncPeriod(kind, nil, now)
+		dollars := 1.0
+		// Over budget now: the first App, both sides of the batch boundary
+		// and the last.
+		if i == 0 || i == overBudgetKeysPerQuery-1 || i == overBudgetKeysPerQuery || i == n-1 {
+			dollars = 6 + float64(i)/1000
+			want[app.Name] = dollars
+		}
+		require.NoError(t, db.Create(&database.BudgetUsage{AppID: app.ID, PeriodStart: start, PeriodEnd: end, TotalCost: dollars * 10000}).Error)
+	}
+
+	summary, err := svc.GetBudgetSummary()
+	require.NoError(t, err)
+	b, err := json.Marshal(summary["apps_over_budget"])
+	require.NoError(t, err)
+	var over []struct {
+		AppName      string  `json:"app_name"`
+		CurrentSpent float64 `json:"current_spent"`
+	}
+	require.NoError(t, json.Unmarshal(b, &over))
+	got := map[string]float64{}
+	for _, o := range over {
+		got[o.AppName] = o.CurrentSpent
+	}
+	require.Len(t, over, len(want), "each App listed once")
+	assert.InDeltaMapValues(t, want, got, 1e-9)
+}
+
+// A synced LLM with no budget is allowed without reading its config (.39):
+// the check stays on the in-memory sets.
+func TestCheckLLMBudget_SyncedNoBudgetSkipsConfig(t *testing.T) {
+	svc, h, _ := newLLMBudgetTestService(t)
+	llm := &database.LLM{Name: "none", Slug: "none", Vendor: "openai", MonthlyBudget: 3, IsActive: true}
+	require.NoError(t, svc.db.Create(llm).Error)
+	// The sync does not name the LLM: it has no budget in Studio, whatever
+	// the gateway's config still says.
+	llmBudgetSync(t, h, 1, BudgetSyncPayload{LLMBudgets: map[uint32]AppBudgetData{}})
+
+	require.NoError(t, svc.CheckLLMBudget(llm.ID))
+	_, loaded := svc.llmBudgets.Get(llm.ID)
+	assert.False(t, loaded, "the LLM config was not read")
 }
