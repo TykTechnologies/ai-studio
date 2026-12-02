@@ -252,10 +252,15 @@ environment, such as one from `dev/.env.otel`, wins). The template sends
 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://otel-collector:4317` (an `OTEL_*`
 endpoint must be a URL). Commented alternatives: OTLP/HTTP on 4318, a
 `parentbased_traceidratio` sampler, and the legacy `ENABLE_TRACING` /
-`TRACING_ENDPOINT` pair, which an `OTEL_*` trace endpoint overrides. The
-generic `OTEL_EXPORTER_OTLP_ENDPOINT` would turn on metrics too, so it stays
-commented out with the metrics lines. Per-service values go in the service's
-`environment:` instead, since the file is shared.
+`TRACING_ENDPOINT` pair, which an `OTEL_*` trace endpoint overrides. It sends
+**metrics** over OTLP gRPC with
+`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=http://otel-collector:4317` every 10
+seconds (`OTEL_METRIC_EXPORT_INTERVAL=10000`). Commented alternatives:
+OTLP/HTTP on 4318, and push without the `/metrics` scrape on both planes
+(`ENABLE_METRICS=false`). Each per-signal endpoint turns on its own signal
+only. The generic `OTEL_EXPORTER_OTLP_ENDPOINT` would turn on traces and
+metrics together, so it stays commented out. Per-service values go in the
+service's `environment:` instead, since the file is shared.
 
 The environment is read when a container is **created**, so after creating or
 editing `dev/.env.otel` on a running stack, recreate the services (a `restart`
