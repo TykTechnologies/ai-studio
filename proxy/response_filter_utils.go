@@ -234,7 +234,7 @@ func runResponseFilters(
 			continue
 		}
 		log.Debug().Ctx(reqLogCtx(r)).
-			Fields([]any{"filter_name", filter.Name, "is_chunk", isChunk, "is_final", isFinal, "chunk_index", chunkIndex}).
+			Str("filter_name", filter.Name).Bool("is_chunk", isChunk).Bool("is_final", isFinal).Int("chunk_index", chunkIndex).
 			Msg("executing response filter")
 
 		runner := scripting.NewFilterRunner(filter)

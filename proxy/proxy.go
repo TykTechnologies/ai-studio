@@ -2532,14 +2532,14 @@ func (p *Proxy) handleUnifiedLLMRequest(w http.ResponseWriter, r *http.Request) 
 		// Rewrite path from /llm/call/{slug}/... to /llm/stream/{slug}/...
 		rewriteLLMPathPrefix(r.URL, fmt.Sprintf("/llm/call/%s", llmSlug), fmt.Sprintf("/llm/stream/%s", llmSlug))
 		log.Debug().Ctx(r.Context()).
-			Fields([]any{"original_path", originalPath, "rewritten_path", r.URL.Path, "llm_slug", llmSlug}).
+			Str("original_path", originalPath).Str("rewritten_path", r.URL.Path).Str("llm_slug", llmSlug).
 			Msg("Unified handler routing to streaming")
 		p.handleStreamingLLMRequest(w, r)
 	} else {
 		// Rewrite path from /llm/call/{slug}/... to /llm/rest/{slug}/...
 		rewriteLLMPathPrefix(r.URL, fmt.Sprintf("/llm/call/%s", llmSlug), fmt.Sprintf("/llm/rest/%s", llmSlug))
 		log.Debug().Ctx(r.Context()).
-			Fields([]any{"original_path", originalPath, "rewritten_path", r.URL.Path, "llm_slug", llmSlug}).
+			Str("original_path", originalPath).Str("rewritten_path", r.URL.Path).Str("llm_slug", llmSlug).
 			Msg("Unified handler routing to REST")
 		p.handleLLMRequest(w, r)
 	}
