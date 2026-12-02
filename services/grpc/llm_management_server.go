@@ -180,6 +180,11 @@ func (s *LLMManagementServer) CreateLLM(ctx context.Context, req *pb.CreateLLMRe
 		return nil, err
 	}
 
+	period, err := budgetPeriodArg(req.GetBudgetPeriod())
+	if err != nil {
+		return nil, err
+	}
+
 	// Convert vendor string to models.Vendor
 	vendor := models.Vendor(req.GetVendor())
 
@@ -203,6 +208,7 @@ func (s *LLMManagementServer) CreateLLM(ctx context.Context, req *pb.CreateLLMRe
 		req.GetDontLogBodies(),
 		nil,
 		nil, // Failover is managed through the admin API
+		services.WithLLMBudgetPeriod(string(period)),
 	)
 	if err != nil {
 		log.Error().Err(err).
@@ -254,6 +260,16 @@ func (s *LLMManagementServer) UpdateLLM(ctx context.Context, req *pb.UpdateLLMRe
 		namespace = existingLLM.Namespace
 	}
 
+	// An absent budget_period keeps the stored one.
+	var llmOpts []services.LLMOption
+	if req.BudgetPeriod != nil {
+		period, err := budgetPeriodArg(req.GetBudgetPeriod())
+		if err != nil {
+			return nil, err
+		}
+		llmOpts = append(llmOpts, services.WithLLMBudgetPeriod(string(period)))
+	}
+
 	// Call existing service method with preserved vendor
 	llm, err := s.service.UpdateLLM(
 		uint(llmID),
@@ -275,6 +291,7 @@ func (s *LLMManagementServer) UpdateLLM(ctx context.Context, req *pb.UpdateLLMRe
 		req.GetDontLogBodies(),
 		nil,
 		&existingLLM.Failover, // Preserve the waterfall; nil would clear it
+		llmOpts...,
 	)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -438,6 +455,7 @@ func convertLLMToPB(llm *models.LLM) *pb.LLMInfo {
 		Active:           llm.Active,
 		Namespace:        llm.Namespace,
 		MonthlyBudget:    monthlyBudget,
+		BudgetPeriod:     llm.BudgetPeriod,
 		CreatedAt:        timestamppb.New(llm.CreatedAt),
 		UpdatedAt:        timestamppb.New(llm.UpdatedAt),
 		// The gateway routes and names the LLM by this slug

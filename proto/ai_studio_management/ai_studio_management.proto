@@ -617,6 +617,9 @@ message LLMInfo {
     // storage too. Always set by hosts that know it: absent means an older
     // host, which a plugin treats as not stored.
     optional bool stores_request_bodies = 18;
+    // budget_period is how often monthly_budget renews: "monthly", "weekly"
+    // or "daily"; "" is unset (monthly).
+    string budget_period = 19;
 }
 
 // LLM CRUD Messages
@@ -637,6 +640,7 @@ message CreateLLMRequest {
     optional double monthly_budget = 13;
     string namespace = 14;
     bool dont_log_bodies = 15;
+    string budget_period = 16; // "monthly", "weekly", "daily" or "" (unset: monthly)
 }
 
 message CreateLLMResponse {
@@ -659,6 +663,7 @@ message UpdateLLMRequest {
     optional double monthly_budget = 13;
     string namespace = 14; // Enterprise: Multi-tenant namespace support
     bool dont_log_bodies = 15;
+    optional string budget_period = 16; // absent keeps the stored period
 }
 
 message UpdateLLMResponse {
@@ -811,6 +816,9 @@ message AppInfo {
     repeated uint32 model_router_ids = 16;
     repeated uint32 semantic_router_ids = 17;
     repeated AppPluginResourceRef plugin_resources = 18;
+    // budget_period is how often monthly_budget renews: "monthly", "weekly"
+    // or "daily"; "" is unset (monthly; a new App in a team takes the team's).
+    string budget_period = 19;
 }
 
 message AppPluginResourceRef {
@@ -832,6 +840,7 @@ message CreateAppRequest {
     optional double monthly_budget = 8;
     string namespace = 9;
     string metadata = 10; // JSON string
+    string budget_period = 11; // "monthly", "weekly", "daily" or "" (unset)
 }
 
 message CreateAppResponse {
@@ -849,6 +858,7 @@ message UpdateAppRequest {
     optional double monthly_budget = 8;
     string metadata = 9; // JSON string
     repeated uint32 datasource_ids = 10;
+    optional string budget_period = 11; // absent keeps the stored period
 }
 
 message UpdateAppResponse {
