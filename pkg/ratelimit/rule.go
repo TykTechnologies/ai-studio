@@ -213,6 +213,10 @@ func (q Request) dimension(dim string) (string, bool) {
 // dimensionKey builds the counter bucket key from the rule's dimensions. It
 // reports false if the request lacks one of them: the rule is skipped.
 func dimensionKey(r Rule, q Request) (string, bool) {
+	if len(r.Dimensions) == 1 { // the usual case: nothing to sort or join
+		val, ok := q.dimension(r.Dimensions[0])
+		return r.Dimensions[0] + ":" + val, ok
+	}
 	parts := make([]string, 0, len(r.Dimensions))
 	for _, dim := range r.Dimensions {
 		val, ok := q.dimension(dim)

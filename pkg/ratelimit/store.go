@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"slices"
 	"sync"
 	"time"
@@ -102,10 +101,15 @@ func NewMemoryStore() *MemoryStore {
 	return s
 }
 
+// shard is the FNV-1a hash of key modulo the shard count, computed without
+// allocating (it runs several times per counter operation).
 func (s *MemoryStore) shard(key string) int {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(key))
-	return int(h.Sum32() % memoryShards)
+	h := uint32(2166136261)
+	for i := 0; i < len(key); i++ {
+		h ^= uint32(key[i])
+		h *= 16777619
+	}
+	return int(h % memoryShards)
 }
 
 // lock locks the shards of keys in index order, so two operations on the

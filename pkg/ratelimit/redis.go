@@ -111,10 +111,10 @@ return effective
 `
 
 // redisOptions parses redisURL and applies password, which overrides any
-// password in the URL. The password arrives resolved: the hub resolves
-// $SECRET/ and allowed $ENV/ references into the snapshot, so one still a
-// reference, or the hub's refused-credential marker, is refused and never
-// sent to Redis. Errors never include the URL, as it may carry credentials.
+// password in the URL. The password, from the setting or the URL, arrives
+// resolved: the hub resolves $SECRET/ and allowed $ENV/ references into the
+// snapshot, so one still a reference, or the hub's refused-credential marker,
+// is refused and never sent to Redis. Errors never include the URL, as it may carry credentials.
 func redisOptions(redisURL, password string) (*redis.Options, error) {
 	opt, err := redis.ParseURL(redisURL)
 	if err != nil {
@@ -125,11 +125,13 @@ func redisOptions(redisURL, password string) (*redis.Options, error) {
 		}
 		return nil, fmt.Errorf("invalid redis URL: %w", err)
 	}
-	if err := secrets.CheckCredential(password); err != nil {
-		return nil, fmt.Errorf("redis_password: %w", err)
-	}
 	if password != "" {
 		opt.Password = password
+	}
+	// Checked after the override, so a reference or refused marker in the
+	// URL's own password is refused as well.
+	if err := secrets.CheckCredential(opt.Password); err != nil {
+		return nil, fmt.Errorf("redis_password: %w", err)
 	}
 	return opt, nil
 }

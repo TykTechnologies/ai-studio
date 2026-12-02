@@ -218,6 +218,10 @@ func TestRedisOptions(t *testing.T) {
 	if err != nil || opt.Password != "setting" {
 		t.Errorf("the setting overrides the URL's password: %v, %v", opt, err)
 	}
+	// A reference or refused marker as the URL's own password is refused too
+	if _, err := redisOptions("redis://:refused-credential-reference@localhost:6379/0", ""); err == nil {
+		t.Error("the URL's refused password must not be sent to Redis")
+	}
 	for _, ref := range []string{"$SECRET/redis", "$ENV/REDIS_PASSWORD", "refused-credential-reference", "$ENC/abc"} {
 		if _, err := redisOptions("redis://localhost:6379", ref); err == nil {
 			t.Errorf("%s: an unresolved reference must not be sent to Redis", ref)
