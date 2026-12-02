@@ -234,3 +234,48 @@ func TestBudgetSyncService_LLMBudgetFailureKeepsAppBlocks(t *testing.T) {
 		t.Fatal("no budget sync published")
 	}
 }
+
+// The LLM blocks sent to edges name the LLM's budget period (TAS-46);
+// monthly and unset keep the text edges and clients have always seen.
+func TestBudgetSyncService_LLMBlocksNameThePeriod(t *testing.T) {
+	db := setupBudgetSyncTestDB(t)
+	bus := eventbridge.NewBus()
+	got := make(chan BudgetSyncPayload, 4)
+	bus.Subscribe(BudgetSyncTopic, func(event eventbridge.Event) {
+		var p BudgetSyncPayload
+		require.NoError(t, json.Unmarshal(event.Payload, &p))
+		got <- p
+	})
+	svc := NewBudgetSyncService(db, bus)
+	svc.SetEdgeBudgetSource(&fakeEdgeBudget{blocks: map[uint]string{}})
+
+	amount := func(v float64) *float64 { return &v }
+	now := time.Now()
+	llms := []models.LLM{
+		{ID: 1, Name: "weekly", MonthlyBudget: amount(0.001), BudgetPeriod: "weekly"},
+		{ID: 2, Name: "daily-zero", MonthlyBudget: amount(0), BudgetPeriod: "daily"},
+		{ID: 3, Name: "monthly", MonthlyBudget: amount(0.001), BudgetPeriod: "monthly"},
+		{ID: 4, Name: "unset-zero", MonthlyBudget: amount(0)},
+	}
+	for i := range llms {
+		require.NoError(t, db.Create(&llms[i]).Error)
+	}
+	for _, id := range []uint{1, 3} {
+		r := models.LLMChatRecord{AppID: 1, LLMID: id, Cost: 100, TimeStamp: now} // $0.01
+		require.NoError(t, db.Create(&r).Error)
+	}
+
+	svc.aggregateAndPublish()
+	var p BudgetSyncPayload
+	select {
+	case p = <-got:
+	case <-time.After(time.Second):
+		t.Fatal("no budget sync published")
+	}
+	assert.Equal(t, map[uint32]string{
+		1: "LLM weekly budget exceeded",
+		2: "LLM daily budget exceeded (budget is 0)",
+		3: "LLM monthly budget exceeded",
+		4: "LLM monthly budget exceeded (budget is 0)",
+	}, p.LLMBlocks)
+}
