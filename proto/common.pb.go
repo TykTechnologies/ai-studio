@@ -260,8 +260,14 @@ type LLMConfig struct {
 	// evaluation order. Edges released before it ignore the field (and keep
 	// enforcing through the Rate Limiter plugin, if installed).
 	RateLimitRules []*RateLimitRule `protobuf:"bytes,37,rep,name=rate_limit_rules,json=rateLimitRules,proto3" json:"rate_limit_rules,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// How often the budget renews: "monthly", "weekly", "daily", or "" (unset,
+	// monthly), with its anchor (ISO timestamp; empty when none), so an edge
+	// can compute the LLM's budget period before the first budget sync
+	// (TAS-46). Edges released before 2.4 ignore them and use monthly.
+	BudgetPeriod    string `protobuf:"bytes,38,opt,name=budget_period,json=budgetPeriod,proto3" json:"budget_period,omitempty"`
+	BudgetStartDate string `protobuf:"bytes,39,opt,name=budget_start_date,json=budgetStartDate,proto3" json:"budget_start_date,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *LLMConfig) Reset() {
@@ -553,6 +559,20 @@ func (x *LLMConfig) GetRateLimitRules() []*RateLimitRule {
 	return nil
 }
 
+func (x *LLMConfig) GetBudgetPeriod() string {
+	if x != nil {
+		return x.BudgetPeriod
+	}
+	return ""
+}
+
+func (x *LLMConfig) GetBudgetStartDate() string {
+	if x != nil {
+		return x.BudgetStartDate
+	}
+	return ""
+}
+
 // RateLimitRule is one rate-limit rule of an LLM (pkg/ratelimit.Rule).
 type RateLimitRule struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -802,8 +822,12 @@ type AppConfig struct {
 	// Apps are outside the checksum, so each GuardrailExceptionConfig carries
 	// the capability that bounds it.
 	GuardrailCapability string `protobuf:"bytes,26,opt,name=guardrail_capability,json=guardrailCapability,proto3" json:"guardrail_capability,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// How often the App's budget renews: "monthly", "weekly", "daily", or ""
+	// (unset, monthly), anchored on budget_start_date (TAS-46). Edges
+	// released before 2.4 ignore it and use monthly.
+	BudgetPeriod  string `protobuf:"bytes,27,opt,name=budget_period,json=budgetPeriod,proto3" json:"budget_period,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AppConfig) Reset() {
@@ -1014,6 +1038,13 @@ func (x *AppConfig) GetTracing() string {
 func (x *AppConfig) GetGuardrailCapability() string {
 	if x != nil {
 		return x.GuardrailCapability
+	}
+	return ""
+}
+
+func (x *AppConfig) GetBudgetPeriod() string {
+	if x != nil {
+		return x.BudgetPeriod
 	}
 	return ""
 }
@@ -3811,7 +3842,7 @@ var File_proto_common_proto protoreflect.FileDescriptor
 
 const file_proto_common_proto_rawDesc = "" +
 	"\n" +
-	"\x12proto/common.proto\x12\fmicrogateway\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc0\r\n" +
+	"\x12proto/common.proto\x12\fmicrogateway\x1a\x1fgoogle/protobuf/timestamp.proto\"\x91\x0e\n" +
 	"\tLLMConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -3857,7 +3888,9 @@ const file_proto_common_proto_rawDesc = "" +
 	"\x1ametadata_secrets_encrypted\x18\" \x03(\v25.microgateway.LLMConfig.MetadataSecretsEncryptedEntryR\x18metadataSecretsEncrypted\x12.\n" +
 	"\x13allow_internal_host\x18# \x01(\bR\x11allowInternalHost\x12+\n" +
 	"\x11selectable_models\x18$ \x01(\tR\x10selectableModels\x12E\n" +
-	"\x10rate_limit_rules\x18% \x03(\v2\x1b.microgateway.RateLimitRuleR\x0erateLimitRules\x1aK\n" +
+	"\x10rate_limit_rules\x18% \x03(\v2\x1b.microgateway.RateLimitRuleR\x0erateLimitRules\x12#\n" +
+	"\rbudget_period\x18& \x01(\tR\fbudgetPeriod\x12*\n" +
+	"\x11budget_start_date\x18' \x01(\tR\x0fbudgetStartDate\x1aK\n" +
 	"\x1dMetadataSecretsEncryptedEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xad\x03\n" +
@@ -3887,7 +3920,7 @@ const file_proto_common_proto_rawDesc = "" +
 	"\abackend\x18\x02 \x01(\tR\abackend\x12.\n" +
 	"\x13redis_url_encrypted\x18\x03 \x01(\tR\x11redisUrlEncrypted\x128\n" +
 	"\x18redis_password_encrypted\x18\x04 \x01(\tR\x16redisPasswordEncrypted\x12\x1b\n" +
-	"\tfail_open\x18\x05 \x01(\bR\bfailOpen\"\xe8\a\n" +
+	"\tfail_open\x18\x05 \x01(\bR\bfailOpen\"\x8d\b\n" +
 	"\tAppConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -3919,7 +3952,8 @@ const file_proto_common_proto_rawDesc = "" +
 	"\x10model_router_ids\x18\x17 \x03(\rR\x0emodelRouterIds\x12.\n" +
 	"\x13semantic_router_ids\x18\x18 \x03(\rR\x11semanticRouterIds\x12\x18\n" +
 	"\atracing\x18\x19 \x01(\tR\atracing\x121\n" +
-	"\x14guardrail_capability\x18\x1a \x01(\tR\x13guardrailCapability\"\xe8\x02\n" +
+	"\x14guardrail_capability\x18\x1a \x01(\tR\x13guardrailCapability\x12#\n" +
+	"\rbudget_period\x18\x1b \x01(\tR\fbudgetPeriod\"\xe8\x02\n" +
 	"\vTokenConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12\x12\n" +

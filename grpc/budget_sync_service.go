@@ -248,16 +248,18 @@ func (s *BudgetSyncService) Stop() {
 	}
 }
 
-// calculateBudgetPeriod determines the budget period for an app based on its budget_start_date.
-// If no budget_start_date is set, uses calendar month (1st to last day).
-// Anchor days past the end of a short month fall on its last day; hub and
-// edges share budget.SyncPeriod so they key spend by the same period.
+// calculateBudgetPeriod determines the budget period of kind (the App's or
+// LLM's budget_period; unset is monthly) anchored on its budget_start_date.
+// Monthly without a budget_start_date is the calendar month (1st to last
+// day), and anchor days past the end of a short month fall on its last day;
+// weekly and daily periods are in UTC (budget.Period). Hub and edges share
+// budget.SyncPeriod so they key spend by the same period.
 // When a budget is reset on the same day, this preserves the exact reset time to ensure
 // usage from before the reset is not counted.
 // This is a package-level function so it can be shared by BudgetSyncService and ControlServer.
 // Note: Timestamps are truncated to second precision to ensure consistency across all components.
-func calculateBudgetPeriod(budgetStartDate *time.Time, now time.Time) (time.Time, time.Time) {
-	return budget.SyncPeriod(budget.PeriodMonthly, budgetStartDate, now)
+func calculateBudgetPeriod(kind budget.PeriodKind, budgetStartDate *time.Time, now time.Time) (time.Time, time.Time) {
+	return budget.SyncPeriod(kind, budgetStartDate, now)
 }
 
 // aggregateAndPublish queries the database for budget usage
@@ -272,9 +274,9 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 	calendarPeriodStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 	calendarPeriodEnd := calendarPeriodStart.AddDate(0, 1, 0).Add(-time.Second)
 
-	// Get all apps with their budget_start_date
+	// Get all apps with their budget period and budget_start_date
 	var apps []models.App
-	if err := s.db.Select("id", "budget_start_date", "monthly_budget").Find(&apps).Error; err != nil {
+	if err := s.db.Select("id", "budget_start_date", "budget_period", "monthly_budget").Find(&apps).Error; err != nil {
 		logger.Log.Error().Err(err).Msg("Failed to fetch apps for budget sync")
 		return
 	}
@@ -446,7 +448,7 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 // check does: a budget of 0 allows nothing, and a spent one refuses (ap6).
 func (s *BudgetSyncService) llmBudgets(now time.Time) (map[uint32]AppBudgetData, map[uint32]string, error) {
 	var llms []models.LLM
-	if err := s.db.Select("id", "monthly_budget", "budget_start_date").
+	if err := s.db.Select("id", "monthly_budget", "budget_start_date", "budget_period").
 		Where("monthly_budget IS NOT NULL").Find(&llms).Error; err != nil {
 		return nil, nil, err
 	}

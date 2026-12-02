@@ -33,6 +33,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/edge_management"
 	"github.com/TykTechnologies/midsommar/v2/services/entitlements"
 	"github.com/TykTechnologies/midsommar/v2/services/governed_metadata"
@@ -1933,6 +1934,13 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			}
 		}
 
+		// The budget anchor, so an edge can compute the LLM's period before
+		// the first budget sync.
+		var llmBudgetStartDate string
+		if llm.BudgetStartDate != nil {
+			llmBudgetStartDate = llm.BudgetStartDate.Format(time.RFC3339)
+		}
+
 		pbLLM := &pb.LLMConfig{
 			Id:               uint32(llm.ID),
 			Name:             llm.Name,
@@ -1946,6 +1954,8 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			RetryCount:       3,    // Default value
 			IsActive:         llm.Active,
 			MonthlyBudget:    monthlyBudget,
+			BudgetPeriod:     llm.BudgetPeriod,
+			BudgetStartDate:  llmBudgetStartDate,
 			RateLimitRpm:     0, // AI Studio doesn't have this field yet
 			Metadata:         metadataJSON,
 			GovernedMetadata: s.governedMetadataJSON(models.GovernedObjectTypeLLM, governedLLMs[models.BuiltinObjectID(llm.ID)]),
@@ -2037,7 +2047,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 		if monthlyBudget > 0 {
 			// Calculate budget period using app's BudgetStartDate (handles mid-period resets)
 			now := time.Now()
-			periodStart, periodEnd := calculateBudgetPeriod(app.BudgetStartDate, now)
+			periodStart, periodEnd := calculateBudgetPeriod(budget.PeriodKind(app.BudgetPeriod), app.BudgetStartDate, now)
 
 			// The budget sync's latest figure when it has one: summing the
 			// whole period here, for every budgeted App on every snapshot,
@@ -2076,6 +2086,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			IsActive:            app.IsActive,
 			MonthlyBudget:       monthlyBudget,
 			BudgetStartDate:     budgetStartDate,
+			BudgetPeriod:        app.BudgetPeriod,
 			Metadata:            metadataJSON,
 			Namespace:           app.Namespace,
 			UserId:              uint32(app.UserID), // Owner user ID for analytics tracking
@@ -3526,6 +3537,7 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		IsActive:           app.IsActive,
 		MonthlyBudget:      monthlyBudget,
 		BudgetStartDate:    budgetStartDate,
+		BudgetPeriod:       app.BudgetPeriod,
 		Metadata:           metadataJSON,
 		Namespace:          app.Namespace,
 		UserId:             uint32(app.UserID), // Owner user ID for analytics tracking

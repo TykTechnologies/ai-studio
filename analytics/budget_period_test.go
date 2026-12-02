@@ -99,3 +99,43 @@ func TestGetBudgetUsage_ImpliedCurrency(t *testing.T) {
 	assert.InDelta(t, 18.74, m.MixedCurrencySpend["USD"], 1e-9)
 	assert.InDelta(t, 58.32, m.MixedCurrencySpend["EUR"], 1e-9)
 }
+
+// Weekly and daily owners (TAS-46): the figure is the spend in the owner's
+// own week or UTC day.
+func TestGetBudgetUsage_WeeklyAndDailyPeriods(t *testing.T) {
+	db := setupStatsTest(t)
+	now := time.Now()
+	limit := 100.0
+	for _, kind := range []budget.PeriodKind{budget.PeriodWeekly, budget.PeriodDaily} {
+		start, next := budget.Period(kind, nil, now)
+		app := models.App{Name: "app " + string(kind), MonthlyBudget: &limit, BudgetPeriod: string(kind)}
+		require.NoError(t, db.Create(&app).Error)
+		llm := models.LLM{Name: "llm " + string(kind), Vendor: models.OPENAI, MonthlyBudget: &limit, BudgetPeriod: string(kind)}
+		require.NoError(t, db.Create(&llm).Error)
+		for _, r := range []struct {
+			at   time.Time
+			cost float64
+		}{
+			{start.Add(-time.Hour), 70000}, // $7, the previous period
+			{now, 30000},                   // $3, this period
+		} {
+			require.NoError(t, db.Create(&models.LLMChatRecord{AppID: app.ID, LLMID: llm.ID, Cost: r.cost, TimeStamp: r.at}).Error)
+		}
+
+		from, to := now.AddDate(0, 0, -60), now
+		usages, err := GetBudgetUsage(db, &from, &to, nil)
+		require.NoError(t, err)
+		seen := 0
+		for _, u := range usages {
+			if (u.EntityType == "App" && u.EntityID == app.ID) || (u.EntityType == "LLM" && u.EntityID == llm.ID) {
+				seen++
+				assert.InDelta(t, 3, u.Spent, 1e-9, "%s %s spent", kind, u.EntityType)
+				require.NotNil(t, u.PeriodStart)
+				require.NotNil(t, u.PeriodEnd)
+				assert.True(t, start.Equal(*u.PeriodStart), "%s %s period start %v", kind, u.EntityType, *u.PeriodStart)
+				assert.True(t, next.Equal(*u.PeriodEnd), "%s %s period end %v", kind, u.EntityType, *u.PeriodEnd)
+			}
+		}
+		assert.Equal(t, 2, seen, kind)
+	}
+}

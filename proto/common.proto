@@ -72,6 +72,12 @@ message LLMConfig {
   // evaluation order. Edges released before it ignore the field (and keep
   // enforcing through the Rate Limiter plugin, if installed).
   repeated RateLimitRule rate_limit_rules = 37;
+  // How often the budget renews: "monthly", "weekly", "daily", or "" (unset,
+  // monthly), with its anchor (ISO timestamp; empty when none), so an edge
+  // can compute the LLM's budget period before the first budget sync
+  // (TAS-46). Edges released before 2.4 ignore them and use monthly.
+  string budget_period = 38;
+  string budget_start_date = 39;
 }
 
 // RateLimitRule is one rate-limit rule of an LLM (pkg/ratelimit.Rule).
@@ -151,6 +157,11 @@ message AppConfig {
   // Apps are outside the checksum, so each GuardrailExceptionConfig carries
   // the capability that bounds it.
   string guardrail_capability = 26;
+
+  // How often the App's budget renews: "monthly", "weekly", "daily", or ""
+  // (unset, monthly), anchored on budget_start_date (TAS-46). Edges
+  // released before 2.4 ignore it and use monthly.
+  string budget_period = 27;
 }
 
 // TokenConfig represents an API token configuration
