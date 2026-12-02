@@ -35,6 +35,9 @@ const (
 	// without its response hooks running (a later plugin or a filter
 	// answered it, or the stream ended early): they are then given back.
 	heldMaxAge = 10 * time.Minute
+
+	// sweepInterval is how often HandlePostAuth looks for such requests.
+	sweepInterval = time.Minute
 )
 
 // config is the plugin config: the rules, applied to every LLM the plugin
@@ -57,8 +60,9 @@ type RateLimiterPlugin struct {
 	lim   *ratelimit.Limiter
 	rules []ratelimit.Rule
 
-	mu   sync.Mutex
-	held map[string]held // by request id
+	mu        sync.Mutex
+	held      map[string]held // by request id
+	lastSweep time.Time
 }
 
 // Initialize reads the rules from the plugin config ("config" holds its
@@ -116,7 +120,7 @@ func (p *RateLimiterPlugin) HandlePostAuth(_ plugin_sdk.Context, req *pb.Enriche
 		APIKeyID:      req.GetAuthClaims()["api_key_id"],
 		Authorization: req.GetRequest().GetHeaders()["Authorization"],
 		LLMSlug:       pc.GetLlmSlug(),
-		Model:         pc.GetMetadata()["model"],
+		Model:         requestModel(pc, req.GetRequest()),
 	}
 	res := p.lim.Evaluate(context.Background(), p.rules, r)
 	switch res.Decision {
@@ -172,6 +176,15 @@ func (p *RateLimiterPlugin) OnStreamComplete(_ plugin_sdk.Context, req *pb.Strea
 	return &pb.StreamCompleteResponse{}, nil
 }
 
+// requestModel is the model the request names: AI Studio 2.3 and later put
+// it in the context metadata; for older hosts it is read from the request.
+func requestModel(pc *pb.PluginContext, r *pb.PluginRequest) string {
+	if m := pc.GetMetadata()["model"]; m != "" {
+		return m
+	}
+	return plugin_sdk.RequestModel(pc.GetVendor(), r.GetPath(), r.GetBody())
+}
+
 func (p *RateLimiterPlugin) release(requestID string) {
 	p.mu.Lock()
 	h, ok := p.held[requestID]
@@ -183,10 +196,16 @@ func (p *RateLimiterPlugin) release(requestID string) {
 }
 
 // releaseStale gives back the slots of requests whose response hooks never
-// ran: a request answered before the upstream runs none.
+// ran (a request answered before the upstream runs none), at most once per
+// sweepInterval.
 func (p *RateLimiterPlugin) releaseStale(now time.Time) {
 	var stale []held
 	p.mu.Lock()
+	if now.Sub(p.lastSweep) < sweepInterval {
+		p.mu.Unlock()
+		return
+	}
+	p.lastSweep = now
 	for id, h := range p.held {
 		if now.Sub(h.started) > heldMaxAge {
 			stale = append(stale, h)
