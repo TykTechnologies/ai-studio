@@ -1581,8 +1581,11 @@ type App struct {
 	RateLimit       int32                           `protobuf:"varint,7,opt,name=rate_limit,json=rateLimit,proto3" json:"rate_limit,omitempty"`
 	Metadata        map[string]string               `protobuf:"bytes,8,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	PluginResources []*AppPluginResourceAssociation `protobuf:"bytes,9,rep,name=plugin_resources,json=pluginResources,proto3" json:"plugin_resources,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// budget_period is how often monthly_budget renews: "monthly", "weekly"
+	// or "daily"; "" is unset (monthly). Gateways fill it from the synced App.
+	BudgetPeriod  string `protobuf:"bytes,10,opt,name=budget_period,json=budgetPeriod,proto3" json:"budget_period,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *App) Reset() {
@@ -1676,6 +1679,13 @@ func (x *App) GetPluginResources() []*AppPluginResourceAssociation {
 		return x.PluginResources
 	}
 	return nil
+}
+
+func (x *App) GetBudgetPeriod() string {
+	if x != nil {
+		return x.BudgetPeriod
+	}
+	return ""
 }
 
 // AppPluginResourceAssociation carries plugin resource bindings on the App proto.
@@ -6178,7 +6188,7 @@ const file_proto_plugin_proto_rawDesc = "" +
 	"\x0fGetUserResponse\x12\x18\n" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12#\n" +
 	"\rerror_message\x18\x02 \x01(\tR\ferrorMessage\x12 \n" +
-	"\x04user\x18\x03 \x01(\v2\f.plugin.UserR\x04user\"\x94\x03\n" +
+	"\x04user\x18\x03 \x01(\v2\f.plugin.UserR\x04user\"\xb9\x03\n" +
 	"\x03App\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -6190,7 +6200,9 @@ const file_proto_plugin_proto_rawDesc = "" +
 	"\n" +
 	"rate_limit\x18\a \x01(\x05R\trateLimit\x125\n" +
 	"\bmetadata\x18\b \x03(\v2\x19.plugin.App.MetadataEntryR\bmetadata\x12O\n" +
-	"\x10plugin_resources\x18\t \x03(\v2$.plugin.AppPluginResourceAssociationR\x0fpluginResources\x1a;\n" +
+	"\x10plugin_resources\x18\t \x03(\v2$.plugin.AppPluginResourceAssociationR\x0fpluginResources\x12#\n" +
+	"\rbudget_period\x18\n" +
+	" \x01(\tR\fbudgetPeriod\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xcd\x01\n" +
