@@ -399,8 +399,11 @@ func TestRateLimitTokenRules(t *testing.T) {
 					if hv := resp.header.Get(ratelimit.HeaderTokensUsed); hv != "" {
 						row.header, _ = strconv.Atoi(hv)
 					}
-					if resp.bucket != next.bucket {
-						row.note = "window bucket changed; not compared"
+					// Once the window has moved on, the previous bucket's weight
+					// shrinks between any two responses, so no later pair is
+					// exact either.
+					if resp.bucket != resps[0].bucket || next.bucket != resps[0].bucket {
+						row.note = "window bucket changed during the run; not compared"
 						t.Skip(row.note)
 					}
 					if row.analytics != row.counted {
