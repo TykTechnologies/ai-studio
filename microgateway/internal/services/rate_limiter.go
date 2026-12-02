@@ -7,15 +7,17 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ratelimit"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/rs/zerolog/log"
 )
 
 // EdgeRateLimiter is the Microgateway's built-in rate limiter (TAS-50), the
 // proxy's RateLimiter. Each LLM's rules come from its stored row, cached
 // until the configuration changes. The counters are kept in the store the
-// installed settings name (InstalledRateLimitStorage), checked again when
-// the configuration changes: other settings rebuild the store at runtime
-// (ratelimit.Switch).
+// installed settings name, looked up again whenever other settings are
+// installed (not on the configuration generation: an apply bumps that
+// before it installs the settings); other storage rebuilds the store at
+// runtime (ratelimit.Switch).
 type EdgeRateLimiter struct {
 	loadLLM func(id uint) (*database.LLM, error)
 	decrypt func(string) (string, error)
@@ -24,9 +26,9 @@ type EdgeRateLimiter struct {
 	current atomic.Pointer[edgeLimiter]
 }
 
-// edgeLimiter is the limiter for a configuration generation.
+// edgeLimiter is the limiter for the installed settings it records.
 type edgeLimiter struct {
-	gen      uint64
+	settings *pb.RateLimitSettings
 	failOpen bool
 	lim      *ratelimit.Limiter
 }
@@ -68,15 +70,15 @@ func (e *EdgeRateLimiter) Evaluate(ctx context.Context, llm *models.LLM, req rat
 	return cur.lim.Evaluate(ctx, rules, req)
 }
 
-// limiter is the limiter for the installed settings, looked up again when
-// the configuration generation moves.
+// limiter is the limiter for the installed settings. Every install stores
+// a new settings value, so comparing the pointer catches each one.
 func (e *EdgeRateLimiter) limiter() *edgeLimiter {
-	gen := database.ConfigGeneration()
-	if cur := e.current.Load(); cur != nil && cur.gen == gen {
+	settings := installedRateLimitSettings.Load()
+	if cur := e.current.Load(); cur != nil && cur.settings == settings {
 		return cur
 	}
-	s := InstalledRateLimitStorage(e.decrypt)
-	cur := &edgeLimiter{gen: gen, failOpen: s.FailOpen, lim: e.sw.Limiter(ratelimit.Storage{
+	s := rateLimitStorageOf(settings, e.decrypt)
+	cur := &edgeLimiter{settings: settings, failOpen: s.FailOpen, lim: e.sw.Limiter(ratelimit.Storage{
 		Backend: s.Backend, RedisURL: s.RedisURL, RedisPassword: s.RedisPassword, FailOpen: s.FailOpen,
 	})}
 	e.current.Store(cur)

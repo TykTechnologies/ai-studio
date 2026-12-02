@@ -67,7 +67,11 @@ type RateLimitStorage struct {
 // (secrets.RefusedCredential), is never used: the edge counts in memory and
 // logs why (the settings' fail_open still applies).
 func InstalledRateLimitStorage(decrypt func(string) (string, error)) RateLimitStorage {
-	s := installedRateLimitSettings.Load()
+	return rateLimitStorageOf(installedRateLimitSettings.Load(), decrypt)
+}
+
+// rateLimitStorageOf is InstalledRateLimitStorage for settings s.
+func rateLimitStorageOf(s *pb.RateLimitSettings, decrypt func(string) (string, error)) RateLimitStorage {
 	if s == nil {
 		return RateLimitStorage{Backend: "memory", FailOpen: true}
 	}

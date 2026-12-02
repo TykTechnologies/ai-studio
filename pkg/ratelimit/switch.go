@@ -17,10 +17,11 @@ type Storage struct {
 	FailOpen      bool
 }
 
-// Switch keeps one limiter for the storage a gateway is configured with and
-// rebuilds it when the storage changes, at runtime: the new store starts
-// empty, and the old one is closed once requests checked against it can no
-// longer need it.
+// Switch keeps one limiter for the storage a gateway is configured with. A
+// change of fail_open alone gives a new limiter on the same store. A change
+// of backend, URL or password rebuilds the store at runtime: the new store
+// starts empty, and the old one is closed once requests checked against it
+// can no longer need it.
 type Switch struct {
 	// closeAfter is how long a replaced store stays open: requests checked
 	// against it still give their concurrent slots back and add their
@@ -50,8 +51,15 @@ func (s *Switch) Limiter(storage Storage) *Limiter {
 	if s.lim != nil && s.storage == storage {
 		return s.lim
 	}
+	sameStore := s.store != nil && s.storage.Backend == storage.Backend &&
+		s.storage.RedisURL == storage.RedisURL && s.storage.RedisPassword == storage.RedisPassword
+	s.storage = storage
+	if sameStore {
+		s.lim = New(s.store, storage.FailOpen)
+		return s.lim
+	}
 	old := s.store
-	s.storage, s.store = storage, openStore(storage)
+	s.store = openStore(storage)
 	s.lim = New(s.store, storage.FailOpen)
 	if old != nil {
 		log.Info().Str("backend", storage.Backend).Msg("rate limit: storage settings changed; counting in the new store")

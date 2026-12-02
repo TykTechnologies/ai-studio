@@ -63,6 +63,27 @@ func waitClosed(t *testing.T, op func() error, want string) {
 	}
 }
 
+// A change of fail_open alone keeps the store (a Redis pool, and the slots
+// in flight in it) and gives a limiter with the new setting.
+func TestSwitch_FailOpenAloneKeepsTheStore(t *testing.T) {
+	url := redisURL(t)
+	sw := NewSwitch()
+	sw.closeAfter = 0
+	t.Cleanup(func() { _ = sw.Close() })
+	open := sw.Limiter(Storage{Backend: "redis", RedisURL: url, FailOpen: true})
+	closed := sw.Limiter(Storage{Backend: "redis", RedisURL: url, FailOpen: false})
+	if closed == open || closed.failOpen || !open.failOpen {
+		t.Fatal("fail_open must change the limiter")
+	}
+	if closed.store != open.store {
+		t.Fatal("fail_open alone must keep the store")
+	}
+	time.Sleep(20 * time.Millisecond) // a close would have run (closeAfter 0)
+	if _, _, err := closed.store.IncrementIfBelow(context.Background(), "probe", 1, time.Minute); err != nil {
+		t.Errorf("the store was closed: %v", err)
+	}
+}
+
 // A Redis that cannot be used falls back to memory; requests are served.
 func TestSwitch_UnusableRedisFallsBackToMemory(t *testing.T) {
 	sw := NewSwitch()

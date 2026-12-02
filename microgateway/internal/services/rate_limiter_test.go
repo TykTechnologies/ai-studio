@@ -109,9 +109,9 @@ func TestEdgeRateLimiter_UnreachableRedisFallsBackToMemory(t *testing.T) {
 	assert.Equal(t, "4", res.Headers[ratelimit.HeaderRemaining])
 }
 
-// The settings are read again when the configuration changes: a switch to
-// a storage the edge cannot use is a storage error under fail_open false.
-// (Rebuilding and closing stores is ratelimit.Switch's, tested there.)
+// The settings are read again when other settings are installed; the same
+// storage keeps its counters. (Rebuilding and closing stores is
+// ratelimit.Switch's, tested there.)
 func TestEdgeRateLimiter_SettingsFollowTheConfiguration(t *testing.T) {
 	resetRateLimitSettings(t)
 	e := NewEdgeRateLimiter(rowsWith(map[uint][]ratelimit.Rule{1: {edgeRule("rpm", 1)}}), identity)
@@ -122,14 +122,37 @@ func TestEdgeRateLimiter_SettingsFollowTheConfiguration(t *testing.T) {
 	require.Equal(t, ratelimit.Allow, check())
 	require.Equal(t, ratelimit.Refuse, check())
 
-	// Same settings, new generation: the same counters
+	// The same settings installed again (another apply): the same counters
+	installRateLimitSettings(nil)
 	database.BumpConfigGeneration()
 	assert.Equal(t, ratelimit.Refuse, check())
 
-	// New settings: a new store with its own counters
+	// fail_open alone changes: the same store and counters
 	installRateLimitSettings(&pb.RateLimitSettings{Backend: "memory", FailOpen: false})
+	assert.Equal(t, ratelimit.Refuse, check())
+}
+
+// An apply bumps the configuration generation before it installs the
+// settings. A request in between must not keep the old settings for the new
+// generation: the settings take effect as soon as they are installed.
+func TestEdgeRateLimiter_SettingsTakeEffectWhenInstalled(t *testing.T) {
+	resetRateLimitSettings(t)
+	broken := func(uint) (*database.LLM, error) { return nil, errors.New("disk I/O error") }
+	installRateLimitSettings(&pb.RateLimitSettings{Backend: "memory", FailOpen: true})
 	database.BumpConfigGeneration()
-	assert.Equal(t, ratelimit.Allow, check())
+	e := NewEdgeRateLimiter(broken, identity)
+	t.Cleanup(func() { _ = e.Close() })
+	evaluate := func() *ratelimit.Result {
+		return e.Evaluate(context.Background(), &models.LLM{ID: 1}, ratelimit.Request{AppID: 1})
+	}
+	require.Nil(t, evaluate(), "fail_open: unreadable rules allow")
+
+	database.BumpConfigGeneration() // the apply's bump, then a request
+	require.Nil(t, evaluate())
+	installRateLimitSettings(&pb.RateLimitSettings{Backend: "memory", FailOpen: false}) // then the install
+	res := evaluate()
+	require.NotNil(t, res, "the new settings apply without another configuration change")
+	assert.Equal(t, ratelimit.StorageUnavailable, res.Decision)
 }
 
 // An edge built like the Microgateway, with no plugins installed, enforces
