@@ -164,7 +164,10 @@ func (p *Proxy) recordAsyncUsage(row *models.NativeResource, llm *models.LLM, ap
 			"tier", t.usage.Tier, "requests", t.requests, "cost", rec.Cost)
 		p.goAnalyze(func() {
 			analytics.RecordExchange(p.asyncUsageContext(), l, rec)
-			analyzeBudget(budgetServiceOf(p.gatewayService), llm, app, rec)
+			// No request is in flight, so no rate limit token rule is
+			// counted: the create was checked, and its bucket has long
+			// passed (as with the Rate Limiter plugin).
+			analyzeBudget(p.asyncUsageContext(), budgetServiceOf(p.gatewayService), llm, app, rec)
 		})
 	}
 }

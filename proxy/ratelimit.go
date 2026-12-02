@@ -1,12 +1,17 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ratelimit"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
 	"github.com/gorilla/mux"
 )
 
@@ -57,32 +62,102 @@ func rateLimitRequest(r *http.Request, app *models.App) ratelimit.Request {
 	return req
 }
 
-// checkRateLimit runs the rate limiter right after the budget check. When it
-// allows the request, it returns the writer the handler goes on with, which
-// puts the rate limit headers on the client response, and the result, whose
-// Release the handler defers so every exit gives the concurrent slots back.
-// Otherwise it has answered the request and returns the status it wrote.
-func (p *Proxy) checkRateLimit(w http.ResponseWriter, r *http.Request, llm *models.LLM, app *models.App) (http.ResponseWriter, *ratelimit.Result, int) {
+// rateLimitCheck is what checkRateLimit decided.
+type rateLimitCheck struct {
+	// w and r are what the handler goes on with when the request is allowed:
+	// w puts the rate limit headers on the client response, r carries res
+	// for the token count (analyzeBudget).
+	w   http.ResponseWriter
+	r   *http.Request
+	res *ratelimit.Result
+	// status is non-zero when the request was answered (429 or 503); body
+	// is then the reason for its ProxyLog row.
+	status int
+	body   []byte
+}
+
+// checkRateLimit runs the rate limiter right after the budget check. The
+// handler defers res.Release, so every exit gives the concurrent slots back,
+// and logs a refusal (status != 0) as it logs a budget denial.
+func (p *Proxy) checkRateLimit(w http.ResponseWriter, r *http.Request, llm *models.LLM, app *models.App) rateLimitCheck {
 	rl := p.limiter()
 	if rl == nil {
-		return w, nil, 0
+		return rateLimitCheck{w: w, r: r}
 	}
 	res := rl.Evaluate(r.Context(), llm, rateLimitRequest(r, app))
 	if res == nil {
-		return w, nil, 0
+		return rateLimitCheck{w: w, r: r}
 	}
 	switch res.Decision {
 	case ratelimit.Refuse:
+		msg := "Rate limit exceeded: " + res.RefusedBy.RuleName
+		recordPolicyBlock(r.Context(), res.RefusedBy.RuleName, rateLimitBlockType, msg)
 		respondRateLimited(w, r, res)
-		return w, nil, http.StatusTooManyRequests
+		body, _ := json.Marshal(map[string]string{"error": msg})
+		return rateLimitCheck{status: http.StatusTooManyRequests, body: body}
 	case ratelimit.StorageUnavailable:
 		respondRateLimitStorageUnavailable(w, r)
-		return w, nil, http.StatusServiceUnavailable
+		return rateLimitCheck{status: http.StatusServiceUnavailable, body: []byte(ratelimit.StorageUnavailableBody)}
 	}
-	if len(res.Headers) == 0 {
-		return w, res, 0
+	if len(res.TokenRefs) > 0 {
+		r = r.WithContext(context.WithValue(r.Context(), rateLimitResultKey{}, res))
 	}
-	return &rateLimitHeaderWriter{ResponseWriter: w, headers: res.Headers}, res, 0
+	if len(res.Headers) > 0 {
+		w = &rateLimitHeaderWriter{ResponseWriter: w, headers: res.Headers}
+	}
+	return rateLimitCheck{w: w, r: r, res: res}
+}
+
+// rateLimitBlockType is the block_type of a rate limit refusal
+// (aistudio_policy_block_total, recordPolicyBlock).
+const rateLimitBlockType = "rate_limit"
+
+type rateLimitResultKey struct{}
+
+// countRateLimitTokens adds a recorded exchange's tokens to the token rules
+// the request was checked against, when it was. It runs on the /llm/ hop's
+// record only (the check is there), so a loopback request counts once. A
+// record's prompt tokens exclude cache reads and writes for every vendor
+// (buildChatRecordFor), and those are not counted, as the plugin did not.
+func countRateLimitTokens(ctx context.Context, rec *models.LLMChatRecord) {
+	res, _ := ctx.Value(rateLimitResultKey{}).(*ratelimit.Result)
+	if res == nil || rec == nil {
+		return
+	}
+	if err := res.AddTokens(ctx, rec.PromptTokens+rec.ResponseTokens); err != nil {
+		slog.Warn("rate limit: failed to count tokens", "error", err)
+	}
+}
+
+// setTokensUsedHeader puts X-RateLimit-Tokens-Used on a buffered (non-stream)
+// successful response of a request checked against token rules, as the
+// plugin did: it reads the body, which is then sent as read. A streamed
+// response's usage is known only after its headers went out.
+func setTokensUsedHeader(resp *http.Response, vendor string) error {
+	res, _ := resp.Request.Context().Value(rateLimitResultKey{}).(*ratelimit.Result)
+	if res == nil || resp.StatusCode < 200 || resp.StatusCode >= 300 ||
+		strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		return nil
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	plain, err := decompressResponseBody(body, resp.Header.Get("Content-Encoding"))
+	if err != nil {
+		return nil // the client gets the body as sent; the header is a hint
+	}
+	// What countRateLimitTokens will count: the tokens without cache reads
+	// and writes, whichever way the vendor reports them.
+	u := requestformat.ParseUsage(vendor, plain)
+	cache := u.CacheReadTokens + u.CacheWriteTokens
+	input := models.PromptTokensExcludingCache(vendor, u.InputTokens, u.CacheWriteTokens, u.CacheReadTokens)
+	if v := ratelimit.TokensUsedHeader(ratelimit.TokenTotal(input, u.OutputTokens, u.TotalTokens-cache)); v != "" {
+		resp.Header.Set(ratelimit.HeaderTokensUsed, v)
+	}
+	return nil
 }
 
 // respondRateLimited answers a request an enforced rule refused: 429 with
