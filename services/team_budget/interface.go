@@ -44,6 +44,7 @@ const (
 type BudgetInput struct {
 	MonthlyBudget        *float64   `json:"monthly_budget"`
 	BudgetStartDate      *time.Time `json:"budget_start_date"`
+	BudgetPeriod         string     `json:"budget_period"` // "monthly", "weekly", "daily" or "" (monthly)
 	DefaultAppAllocation *float64   `json:"default_app_allocation"`
 	Enforcement          string     `json:"enforcement"`
 }
@@ -76,6 +77,7 @@ type Report struct {
 	DefaultAppAllocation *float64   `json:"default_app_allocation"`
 	Enforcement          string     `json:"enforcement"`
 	BudgetStartDate      *time.Time `json:"budget_start_date"`
+	BudgetPeriod         string     `json:"budget_period"` // stored value; "" is monthly
 	PeriodStart          time.Time  `json:"period_start"`
 	PeriodEnd            time.Time  `json:"period_end"`
 	// Spent is all spend attributed to the team this period: its Apps

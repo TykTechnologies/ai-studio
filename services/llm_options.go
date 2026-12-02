@@ -6,6 +6,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/modelmatch"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
 )
 
 // LLMOption sets an LLM attribute that CreateLLM, CreateLLMWithNamespace and
@@ -22,6 +23,19 @@ func WithVendorWorkspaceID(id string) LLMOption {
 			return &LLMValidationError{Err: err}
 		}
 		l.VendorWorkspaceID = id
+		return nil
+	}
+}
+
+// WithLLMBudgetPeriod sets the LLM's budget period (budget.PeriodKind; ""
+// unsets it, which is monthly).
+func WithLLMBudgetPeriod(period string) LLMOption {
+	return func(l *models.LLM) error {
+		kind, err := budget.ParsePeriodKind(period)
+		if err != nil {
+			return &LLMValidationError{Err: err}
+		}
+		l.BudgetPeriod = string(kind)
 		return nil
 	}
 }

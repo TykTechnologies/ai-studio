@@ -493,6 +493,11 @@ func (a *API) createUserApp(c *gin.Context) {
 		return
 	}
 	routerOpts := append(appRouterOptions(modelRouterIDs, semanticRouterIDs), services.WithSelfService())
+	periodOpt, ok := appBudgetPeriodOption(c, req.BudgetPeriod)
+	if !ok {
+		return
+	}
+	routerOpts = append(routerOpts, periodOpt)
 	// Portal Apps land in the Default workspace (Workspaces B4c); the
 	// portal itself shows no Workspaces. Without a Default row the App keeps
 	// 0, which reads as the Default.
@@ -581,6 +586,9 @@ type CreateAppRequest struct {
 	ToolIDs         []uint     `json:"tool_ids" binding:"required"`
 	MonthlyBudget   *float64   `json:"monthly_budget"`
 	BudgetStartDate *time.Time `json:"budget_start_date"`
+	// BudgetPeriod is "monthly", "weekly", "daily" or "" (unset: the
+	// team's period, else monthly).
+	BudgetPeriod    *string    `json:"budget_period,omitempty"`
 	PluginResources []PluginResourceInput `json:"plugin_resources,omitempty"`
 	// MCPServerIDs binds Tyk-managed MCP servers the user's teams can see.
 	MCPServerIDs []uint `json:"mcp_server_ids,omitempty"`
@@ -806,6 +814,7 @@ func (a *API) getUserAppDetails(c *gin.Context) {
 			ToolIDs         []uint           `json:"tool_ids"`
 			MonthlyBudget   *float64         `json:"monthly_budget"`
 			BudgetStartDate *time.Time       `json:"budget_start_date"`
+			BudgetPeriod    string           `json:"budget_period"`
 			TeamID          *uint            `json:"team_id"`
 			// BudgetSource tells the portal where the budget came from: "team"
 			// when the App's team hands out budgets from a pool, else empty.
@@ -855,6 +864,7 @@ func (a *API) getUserAppDetails(c *gin.Context) {
 			},
 			MonthlyBudget:   app.MonthlyBudget,
 			BudgetStartDate: app.BudgetStartDate,
+			BudgetPeriod:    app.BudgetPeriod,
 			TeamID:          app.TeamID,
 			BudgetSource:    a.portalBudgetSource(app),
 			IsOrphaned:      app.IsOrphaned,

@@ -37,6 +37,9 @@ type LLM struct {
 	// Budget
 	MonthlyBudget   *float64   `json:"monthly_budget" gorm:"column:monthly_budget"`
 	BudgetStartDate *time.Time `json:"budget_start_date" gorm:"column:budget_start_date"`
+	// BudgetPeriod is how often the budget renews (budget.PeriodKind):
+	// "monthly", "weekly" or "daily"; "" is unset, which is monthly.
+	BudgetPeriod string `json:"budget_period" gorm:"size:16;not null;default:''"`
 	// Hub-and-Spoke Configuration
 	Namespace string `json:"namespace" gorm:"default:'';index:idx_llm_namespace"`
 	// Body logging control - when true, request/response bodies are NOT stored in proxy logs

@@ -184,6 +184,9 @@ func (a *API) decodeAppApply(c *gin.Context) (*models.App, bool) {
 		BudgetStartDate: attrs.BudgetStartDate,
 		Metadata:        attrs.Metadata,
 	}
+	if attrs.BudgetPeriod != nil {
+		desired.BudgetPeriod = *attrs.BudgetPeriod
+	}
 	if attrs.IsActive != nil {
 		desired.IsActive = *attrs.IsActive
 	}
@@ -264,6 +267,7 @@ type appSpec struct {
 	Metadata        map[string]interface{} `json:"metadata"`
 	MonthlyBudget   *float64               `json:"monthly_budget,omitempty"`
 	BudgetStartDate *string                `json:"budget_start_date,omitempty"`
+	BudgetPeriod    *string                `json:"budget_period,omitempty"`
 	IsActive        *bool                  `json:"is_active,omitempty"`
 	// Compared only when the body sends them (as PATCH writes them).
 	TeamID            *uint                      `json:"team_id,omitempty"`
@@ -317,6 +321,10 @@ func (a *API) appOwned(req *appApplyRequest) func(*models.App) any {
 		if has("budget_start_date") && app.BudgetStartDate != nil {
 			s := app.BudgetStartDate.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
 			spec.BudgetStartDate = &s
+		}
+		if has("budget_period") {
+			period := app.BudgetPeriod
+			spec.BudgetPeriod = &period
 		}
 		if has("is_active") {
 			active := app.IsActive

@@ -195,7 +195,13 @@ const (
 	//     minute writes (midsommar-clean-gkwm.5, TAS-47). Older code ignores
 	//     the columns and prices every cache write at cache_write_pt, as
 	//     before; a price recalculation it runs reprices 1 hour writes so.
-	SchemaVersion          = 51
+	// 52: apps.budget_period, llms.budget_period and
+	//     team_budgets.budget_period (defaulted '', so existing budgets stay
+	//     monthly; additive): weekly and daily budget periods (TAS-46,
+	//     midsommar-clean-9bda.2). Older code ignores the columns and
+	//     treats every budget as monthly; rows it writes keep the stored
+	//     period.
+	SchemaVersion          = 52
 	MinReaderSchemaVersion = 42
 )
 
