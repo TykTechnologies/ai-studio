@@ -188,8 +188,16 @@ func (q Request) withAPIKeyHash() Request {
 	return q
 }
 
+// hashAuthorization hashes the credential of an Authorization header: the
+// text after the scheme ("Bearer k" -> "k"), or the whole value without
+// one. Every spelling of one key the gateway accepts ("Bearer k", and what
+// a lenient validator takes, such as "xBearer k") then counts as one key.
 func hashAuthorization(auth string) string {
-	h := sha256.Sum256([]byte(auth))
+	cred := strings.TrimSpace(auth)
+	if _, after, ok := strings.Cut(cred, " "); ok {
+		cred = strings.TrimSpace(after)
+	}
+	h := sha256.Sum256([]byte(cred))
 	return hex.EncodeToString(h[:])
 }
 

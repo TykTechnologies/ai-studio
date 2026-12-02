@@ -80,14 +80,29 @@ func TestDimensionKey_APIKey(t *testing.T) {
 		t.Errorf("claims: got %q, %v; want api_key:key-abc", key, ok)
 	}
 
-	// Without the claim, the full SHA-256 of the Authorization header
+	// Without the claim, the SHA-256 of the header's credential
 	key, ok = dimensionKey(r, Request{Authorization: "Bearer sk-test-123"})
-	sum := sha256.Sum256([]byte("Bearer sk-test-123"))
+	sum := sha256.Sum256([]byte("sk-test-123"))
 	if !ok || key != "api_key:"+hex.EncodeToString(sum[:]) {
 		t.Errorf("header: got %q, %v", key, ok)
 	}
 	if strings.Contains(key, "sk-test") {
 		t.Error("the key must not contain the credential")
+	}
+}
+
+// Every spelling of one key the gateway accepts counts as one key; two keys
+// count apart.
+func TestDimensionKey_APIKeyIgnoresTheScheme(t *testing.T) {
+	r := Rule{Dimensions: []string{DimAPIKey}}
+	want, _ := dimensionKey(r, Request{Authorization: "Bearer k"})
+	for _, auth := range []string{"xBearer k", "Bearer  k ", "k", " k"} {
+		if got, _ := dimensionKey(r, Request{Authorization: auth}); got != want {
+			t.Errorf("%q: key %q, want %q (the key of \"Bearer k\")", auth, got, want)
+		}
+	}
+	if other, _ := dimensionKey(r, Request{Authorization: "Bearer k2"}); other == want {
+		t.Error("two keys share a counter")
 	}
 }
 

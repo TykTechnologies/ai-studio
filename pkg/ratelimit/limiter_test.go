@@ -210,6 +210,29 @@ func TestEvaluate_FailOpenStopsAtTheFirstStorageError(t *testing.T) {
 	}
 }
 
+// A corrupt counter is one key's problem: with fail_open, the later rules
+// are still checked, and an enforced one still refuses.
+func TestEvaluate_CorruptCounterDoesNotSkipLaterRules(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		now := t0
+		l := newLimiter(b.store, true, &now)
+		broken := rule("broken", LimitRequests, 10, DimGlobal)
+		limit := rule("limit", LimitRequests, 1, DimGlobal)
+		limit.Position = 1
+		for _, epoch := range []int64{t0.Unix(), t0.Unix() - 60} {
+			b.corrupt(t, windowKey(broken.CounterGroup, LimitRequests, 60, "global:_", epoch))
+		}
+		rules := []Rule{broken, limit}
+		first := evaluate(t, l, rules, Request{})
+		if first.Decision != Allow || first.Headers[HeaderError] != "storage_unavailable" {
+			t.Fatalf("first: %+v", first)
+		}
+		if res := evaluate(t, l, rules, Request{}); res.Decision != Refuse || res.RefusedBy.RuleName != "limit" {
+			t.Errorf("the later enforced rule was skipped: %+v", res)
+		}
+	})
+}
+
 // countingStore counts the counter operations and fails them after the
 // first failAfter (decrements, the release, always pass through).
 type countingStore struct {

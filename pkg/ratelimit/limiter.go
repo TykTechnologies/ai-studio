@@ -198,10 +198,13 @@ func (l *Limiter) Evaluate(ctx context.Context, rules []Rule, req Request) *Resu
 		if err != nil {
 			log.Warn().Err(err).Str("rule", r.Name).Msg("rate limit: storage error")
 			if l.failOpen {
+				headers[HeaderError] = storageUnavailable
+				if errors.Is(err, ErrCorruptCounter) {
+					continue // one key's counter: the other rules' keys are fine
+				}
 				// The store is failing: the remaining rules would each wait
 				// for it too. The request goes on with the rules checked so
 				// far (their slots are released with the request).
-				headers[HeaderError] = storageUnavailable
 				break
 			}
 			res.releaseWith(ctx) // no response follows: give back the slots taken so far
