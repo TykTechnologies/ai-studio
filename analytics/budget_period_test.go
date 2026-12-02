@@ -18,7 +18,7 @@ func TestGetBudgetUsage_MonthlyUsageIsTheBudgetPeriod(t *testing.T) {
 	db := setupStatsTest(t)
 	now := time.Now()
 	anchor := now.AddDate(0, 0, -5)
-	start := budget.PeriodStart(&anchor, now)
+	start := budget.PeriodStart(budget.PeriodMonthly, &anchor, now)
 	require.True(t, start.After(now.AddDate(0, 0, -6)), "the period starts on the anchor day, 5 days ago")
 
 	limit := 100.0
@@ -48,7 +48,7 @@ func TestGetBudgetUsage_MonthlyUsageIsTheBudgetPeriod(t *testing.T) {
 			assert.InDelta(t, 10, u.TotalCost, 1e-9, "%s total cost", u.EntityType)
 			// The period itself, for the dashboard to show rather than
 			// recompute.
-			_, next := budget.Period(&anchor, now)
+			_, next := budget.Period(budget.PeriodMonthly, &anchor, now)
 			require.NotNil(t, u.PeriodStart)
 			require.NotNil(t, u.PeriodEnd)
 			assert.True(t, start.Equal(*u.PeriodStart), "%s period start %v", u.EntityType, *u.PeriodStart)

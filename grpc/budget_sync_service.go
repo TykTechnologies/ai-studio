@@ -257,7 +257,7 @@ func (s *BudgetSyncService) Stop() {
 // This is a package-level function so it can be shared by BudgetSyncService and ControlServer.
 // Note: Timestamps are truncated to second precision to ensure consistency across all components.
 func calculateBudgetPeriod(budgetStartDate *time.Time, now time.Time) (time.Time, time.Time) {
-	return budget.SyncPeriod(budgetStartDate, now)
+	return budget.SyncPeriod(budget.PeriodMonthly, budgetStartDate, now)
 }
 
 // aggregateAndPublish queries the database for budget usage

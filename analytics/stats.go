@@ -1274,7 +1274,7 @@ func periodUsage(db *gorm.DB, column string, owner interface{}, stats []budgetSt
 	groups := map[time.Time][]uint{}
 	periods := make(map[uint][2]time.Time, len(ids))
 	for _, id := range ids {
-		start, next := budget.Period(anchors[id], now)
+		start, next := budget.Period(budget.PeriodMonthly, anchors[id], now)
 		groups[start] = append(groups[start], id)
 		periods[id] = [2]time.Time{start, next}
 	}

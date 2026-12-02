@@ -29,7 +29,7 @@ func TestPeriodClampsAnchorToMonthEnd(t *testing.T) {
 		{"no anchor", nil, at(2026, 2, 14, 1), d(2026, 2, 1), d(2026, 3, 1)},
 	}
 	for _, c := range cases {
-		start, next := Period(c.ref, c.now)
+		start, next := Period(PeriodMonthly, c.ref, c.now)
 		if !start.Equal(c.wantStart) || !next.Equal(c.want) {
 			t.Errorf("%s: Period = %v .. %v, want %v .. %v", c.name, start, next, c.wantStart, c.want)
 		}
@@ -45,13 +45,13 @@ func TestPeriodsAreContiguous(t *testing.T) {
 	for day := 1; day <= 31; day++ {
 		ref := time.Date(2026, 1, day, 9, 30, 0, 0, time.UTC)
 		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-		_, next := Period(&ref, now)
+		_, next := Period(PeriodMonthly, &ref, now)
 		for i := 0; i < 30; i++ {
-			start, following := Period(&ref, next)
+			start, following := Period(PeriodMonthly, &ref, next)
 			if !start.Equal(next) {
 				t.Fatalf("anchor %d: period after %v starts at %v", day, next, start)
 			}
-			if prevStart, _ := Period(&ref, next.Add(-time.Nanosecond)); !prevStart.Before(start) {
+			if prevStart, _ := Period(PeriodMonthly, &ref, next.Add(-time.Nanosecond)); !prevStart.Before(start) {
 				t.Fatalf("anchor %d: instant before %v is in period %v", day, next, prevStart)
 			}
 			next = following
@@ -61,7 +61,7 @@ func TestPeriodsAreContiguous(t *testing.T) {
 
 func TestSyncPeriod(t *testing.T) {
 	jan31 := time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC)
-	start, end := SyncPeriod(&jan31, time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC))
+	start, end := SyncPeriod(PeriodMonthly, &jan31, time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC))
 	if want := time.Date(2026, 2, 28, 0, 0, 0, 0, time.UTC); !start.Equal(want) {
 		t.Errorf("start = %v, want %v", start, want)
 	}
@@ -71,7 +71,7 @@ func TestSyncPeriod(t *testing.T) {
 
 	// A reset part way through the period starts it at the reset.
 	reset := time.Date(2026, 3, 10, 14, 5, 7, 500, time.UTC)
-	start, end = SyncPeriod(&reset, time.Date(2026, 3, 20, 0, 0, 0, 0, time.UTC))
+	start, end = SyncPeriod(PeriodMonthly, &reset, time.Date(2026, 3, 20, 0, 0, 0, 0, time.UTC))
 	if want := time.Date(2026, 3, 10, 14, 5, 7, 0, time.UTC); !start.Equal(want) {
 		t.Errorf("reset start = %v, want %v", start, want)
 	}
