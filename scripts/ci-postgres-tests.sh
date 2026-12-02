@@ -27,7 +27,8 @@
 # enterprise files of core packages linked in (scripts/enterprise-link-tests.sh).
 #
 # Docker is needed as well as the server: the failover tests start a
-# Postgres pair of their own (PGPAIR_REQUIRED is set below).
+# Postgres pair of their own (PGPAIR_REQUIRED is set below), and the rate
+# limiter's tests a Redis (RATELIMIT_E2E_REQUIRED).
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -45,6 +46,9 @@ export PGPAIR_REQUIRED=1
 # The same for the SQLite-and-Postgres cases of pkg/testinfra/pgtest
 # (ForEachEngine): without a working DATABASE_URL they fail, not skip.
 export PGTEST_REQUIRED=1
+# The same for the rate limiter's Redis tests (pkg/testinfra/containers):
+# without Docker or a container they fail, not skip.
+export RATELIMIT_E2E_REQUIRED=1
 
 # Suites: label | module dir | build tags | -run regexp | DSN variables | packages
 #
@@ -106,6 +110,9 @@ ent-failover|.|enterprise|TestFailover_PushInFlight||./pkg/studio/
 # (the license is validated before the first write; its enterprise test is
 # linked into pkg/studio). The unit job runs it on SQLite only.
 ent-license-before-write|.|enterprise|TestRefusedLicenseLeavesTheDatabaseUntouched_Postgres||./pkg/studio/
+# The rate limiter's counters on a real Redis (a container of its own, not
+# the job's database): Lua scripts, corrupt counters, shared counter groups.
+ratelimit|.||||./pkg/ratelimit/
 # Agent Call Tracing: the store and capture staging in core, and the
 # enterprise assembler, correlation goldens, JSON v1 and content API
 # (purge). Their gates read DATABASE_URL or AGENT_TRACE_TEST_POSTGRES_DSN,
