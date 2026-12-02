@@ -1,0 +1,149 @@
+import React from "react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import "@testing-library/jest-dom";
+import { ThemeProvider } from "@mui/material/styles";
+import testTheme from "../utils/testTheme";
+import apiClient from "../utils/apiClient";
+import RateLimitingSettings, { namespaceRows, fallbackWarning } from "./RateLimitingSettings";
+import SecretPicker from "../components/common/SecretPicker";
+
+jest.mock("../utils/apiClient", () => ({
+  __esModule: true,
+  default: { get: jest.fn(), put: jest.fn(), delete: jest.fn() },
+}));
+
+const settingsResponse = (settings, llmNamespaces) => ({ data: { data: { settings, llm_namespaces: llmNamespaces } } });
+const secretsResponse = { data: { data: [{ id: 1, attributes: { var_name: "REDIS_PW" } }, { id: 2, attributes: { var_name: "OTHER" } }] }, headers: {} };
+
+const renderPage = () =>
+  render(
+    <ThemeProvider theme={testTheme}>
+      <RateLimitingSettings />
+    </ThemeProvider>,
+  );
+
+const redisDefault = { namespace: "", backend: "redis", redis_url: "redis://r:6379/0", redis_password: "[redacted]", redis_password_set: true, fail_open: true };
+
+describe("namespace detection and the fallback warning", () => {
+  it("shows Default first, then every namespace with a row or an LLM", () => {
+    const rows = namespaceRows([{ ...redisDefault }, { namespace: "us", backend: "memory", fail_open: true }], ["eu", "us"], ["apac"]);
+    expect(rows.map((r) => [r.namespace, r.saved])).toEqual([
+      ["", true],
+      ["apac", false],
+      ["eu", false],
+      ["us", true],
+    ]);
+    expect(namespaceRows([], [])[0]).toMatchObject({ namespace: "", backend: "memory", saved: false });
+  });
+
+  it("warns about an LLM namespace without its own row", () => {
+    const [def, eu] = namespaceRows([redisDefault], ["eu"]);
+    expect(fallbackWarning(eu, def, ["eu"])).toMatch(/use the Default settings/);
+    const [memDef, eu2] = namespaceRows([], ["eu"]);
+    expect(fallbackWarning(eu2, memDef, ["eu"])).toMatch(/each edge in it counts in memory/);
+    expect(fallbackWarning(def, def, ["eu"])).toBeNull();
+    const [, apac] = namespaceRows([], [], ["apac"]);
+    expect(fallbackWarning(apac, memDef, [])).toBeNull();
+  });
+});
+
+describe("RateLimitingSettings", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    apiClient.get.mockImplementation((url) =>
+      url === "/secrets" ? Promise.resolve(secretsResponse) : Promise.resolve(settingsResponse([redisDefault], ["eu"])),
+    );
+    apiClient.put.mockImplementation((url, body) => Promise.resolve({ data: { data: { ...body } } }));
+  });
+
+  it("shows a fieldset per namespace with the fallback warning, and never the stored password", async () => {
+    renderPage();
+    const def = await screen.findByTestId("rate-limit-ns-default");
+    const eu = screen.getByTestId("rate-limit-ns-eu");
+    expect(within(eu).getByText(/use the Default settings/)).toBeInTheDocument();
+    expect(within(def).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(def).getByText("A value is set (hidden).")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("[redacted]")).not.toBeInTheDocument();
+  });
+
+  it("saves a secret chosen from the picker as $SECRET/<name>", async () => {
+    renderPage();
+    const def = await screen.findByTestId("rate-limit-ns-default");
+    fireEvent.click(within(def).getByRole("button", { name: "Stored secret" }));
+    const input = await within(def).findByRole("combobox", { name: "Secret" });
+    fireEvent.mouseDown(input);
+    fireEvent.click(await screen.findByRole("option", { name: "REDIS_PW" }));
+    fireEvent.click(within(def).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(apiClient.put).toHaveBeenCalled());
+    expect(apiClient.put).toHaveBeenCalledWith("/rate-limit-settings/default", {
+      backend: "redis", redis_url: "redis://r:6379/0", fail_open: true, redis_password: "$SECRET/REDIS_PW",
+    });
+  });
+
+  it("keeps the stored password when it is left alone, and requires a URL for Redis", async () => {
+    renderPage();
+    const eu = await screen.findByTestId("rate-limit-ns-eu");
+    fireEvent.mouseDown(within(eu).getByRole("combobox", { name: /Counter storage/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /Redis \(shared/ }));
+    fireEvent.click(within(eu).getByRole("button", { name: "Save" }));
+    expect(await within(eu).findByText("A Redis URL is required for the Redis backend")).toBeInTheDocument();
+    expect(apiClient.put).not.toHaveBeenCalled();
+
+    const def = screen.getByTestId("rate-limit-ns-default");
+    fireEvent.click(within(def).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(apiClient.put).toHaveBeenCalledWith("/rate-limit-settings/default", expect.objectContaining({ redis_password: "[redacted]" })));
+  });
+
+  it("adds a namespace and deletes a namespace's row", async () => {
+    apiClient.get.mockResolvedValue(settingsResponse([redisDefault, { namespace: "us", backend: "memory", fail_open: true }], []));
+    apiClient.delete.mockResolvedValue({});
+    renderPage();
+    await screen.findByTestId("rate-limit-ns-us");
+    fireEvent.change(screen.getByLabelText("Namespace"), { target: { value: "apac" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add namespace" }));
+    expect(screen.getByTestId("rate-limit-ns-apac")).toBeInTheDocument();
+    expect(within(screen.getByTestId("rate-limit-ns-default")).queryByRole("button", { name: "Delete settings" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(screen.getByTestId("rate-limit-ns-us")).getByRole("button", { name: "Delete settings" }));
+    await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith("/rate-limit-settings/us"));
+  });
+});
+
+describe("SecretPicker", () => {
+  const renderPicker = (value, onChange = jest.fn()) => {
+    render(
+      <ThemeProvider theme={testTheme}>
+        <SecretPicker label="Password" value={value} onChange={onChange} />
+      </ThemeProvider>,
+    );
+    return onChange;
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    apiClient.get.mockResolvedValue(secretsResponse);
+  });
+
+  it("shows a reference as the chosen secret", async () => {
+    renderPicker("$SECRET/OTHER");
+    expect(await screen.findByDisplayValue("OTHER")).toBeInTheDocument();
+    expect(apiClient.get).toHaveBeenCalledWith("/secrets", expect.anything());
+  });
+
+  it("masks a typed value and never shows a stored one", () => {
+    const onChange = renderPicker("");
+    const field = screen.getByLabelText("Value");
+    expect(field).toHaveAttribute("type", "password");
+    fireEvent.change(field, { target: { value: "hunter2" } });
+    expect(onChange).toHaveBeenCalledWith("hunter2");
+  });
+
+  it("offers to replace a stored value without revealing it", () => {
+    const onChange = renderPicker("[redacted]");
+    expect(screen.getByText("A value is set (hidden).")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("[redacted]")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Replace or clear" }));
+    expect(onChange).toHaveBeenCalledWith("");
+  });
+});
