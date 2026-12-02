@@ -160,14 +160,17 @@ func TestRateLimitTokens_CountedOnce(t *testing.T) {
 			assert.Equal(t, "100", resp.Header.Get("X-RateLimit-Remaining"))
 			assert.Equal(t, tc.tokensUsed, resp.Header.Get("X-RateLimit-Tokens-Used"))
 
-			// The analysis runs after the response
-			var remaining string
-			require.Eventually(t, func() bool {
-				resp, _ := h.post(tc.path, tc.body)
-				remaining = resp.Header.Get("X-RateLimit-Remaining")
-				return remaining != "100"
-			}, 5*time.Second, 50*time.Millisecond, "no tokens counted")
-			assert.Equal(t, "89", remaining, "11 tokens counted once")
+			// The analysis runs after the response. Read the counter through
+			// the limiter: a token rule's check adds nothing, so polling it
+			// cannot change what it reads (a request through the gateway
+			// would add its own tokens).
+			remaining := func() string {
+				return rl.lim.Evaluate(context.Background(), []ratelimit.Rule{rlRule("tpm", ratelimit.LimitTokens, 100)},
+					ratelimit.Request{}).Headers["X-RateLimit-Remaining"]
+			}
+			require.Eventually(t, func() bool { return remaining() != "100" }, 5*time.Second, 20*time.Millisecond, "no tokens counted")
+			h.proxy.waitForAnalyzers() // every hop's analysis is done
+			assert.Equal(t, "89", remaining(), "11 tokens counted once")
 		})
 	}
 }

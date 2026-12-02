@@ -91,8 +91,8 @@ func (p *Proxy) checkRateLimit(w http.ResponseWriter, r *http.Request, llm *mode
 	}
 	switch res.Decision {
 	case ratelimit.Refuse:
-		msg := "Rate limit exceeded: " + res.RefusedBy.RuleName
-		recordPolicyBlock(r.Context(), res.RefusedBy.RuleName, rateLimitBlockType, msg)
+		msg, rule := refusalMessage(res)
+		recordPolicyBlock(r.Context(), rule, rateLimitBlockType, msg)
 		respondRateLimited(w, r, res)
 		body, _ := json.Marshal(map[string]string{"error": msg})
 		return rateLimitCheck{status: http.StatusTooManyRequests, body: body}
@@ -211,17 +211,23 @@ func respondRateLimited(w http.ResponseWriter, r *http.Request, res *ratelimit.R
 	for k, v := range res.Headers {
 		w.Header().Set(k, v)
 	}
-	msg, rule := "Rate limit exceeded", ""
-	if res.RefusedBy != nil { // set by ratelimit.Limiter; another RateLimiter may not
-		rule = res.RefusedBy.RuleName
-		msg += ": " + rule
-	}
+	msg, rule := refusalMessage(res)
 	if r.Header.Get(hdrInternalHop) == "" {
 		respondWithError(w, http.StatusTooManyRequests, msg, nil, false)
 		return
 	}
 	slog.Error("api client error", "message", "rate limit exceeded", "rule", rule, "status", http.StatusTooManyRequests)
 	writeOAIError(w, http.StatusTooManyRequests, &APIError{Message: msg}) // rate_limit_error, rate_limit_exceeded
+}
+
+// refusalMessage is a refusal's message and the rule that refused, "" when
+// the result names none (ratelimit.Limiter always does; another RateLimiter
+// may not).
+func refusalMessage(res *ratelimit.Result) (msg, rule string) {
+	if res.RefusedBy == nil {
+		return "Rate limit exceeded", ""
+	}
+	return "Rate limit exceeded: " + res.RefusedBy.RuleName, res.RefusedBy.RuleName
 }
 
 // respondRateLimitStorageUnavailable answers a request the limiter could not
