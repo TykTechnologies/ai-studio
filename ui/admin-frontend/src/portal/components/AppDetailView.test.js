@@ -150,7 +150,7 @@ describe("AppDetailView budget origin", () => {
     renderView();
 
     await waitFor(() => {
-      expect(screen.getByText("Monthly budget (platform default):")).toBeInTheDocument();
+      expect(screen.getByText("Budget (monthly, platform default):")).toBeInTheDocument();
     });
     expect(screen.getByText("$100")).toBeInTheDocument();
     expect(screen.getByText(/default app budget/)).toBeInTheDocument();
@@ -168,9 +168,25 @@ describe("AppDetailView budget origin", () => {
     renderView();
 
     await waitFor(() => {
-      expect(screen.getByText("Monthly Budget:")).toBeInTheDocument();
+      expect(screen.getByText("Budget (monthly):")).toBeInTheDocument();
     });
     expect(screen.queryByText(/platform default/)).not.toBeInTheDocument();
+  });
+
+  it("names a weekly budget's period", async () => {
+    pubClient.get.mockImplementation((url) => {
+      if (url === "/common/apps/1")
+        return Promise.resolve(
+          appFixture(true, [], { monthly_budget: 25, budget_source: "custom", budget_period: "weekly" })
+        );
+      return Promise.resolve({ data: [] });
+    });
+
+    renderView();
+
+    await waitFor(() => {
+      expect(screen.getByText("Budget (weekly):")).toBeInTheDocument();
+    });
   });
 
   it("says there is no limit when no budget is set", async () => {
@@ -184,7 +200,7 @@ describe("AppDetailView budget origin", () => {
     await waitFor(() => {
       expect(screen.getByText("No budget limit")).toBeInTheDocument();
     });
-    expect(screen.getByText("Monthly Budget:")).toBeInTheDocument();
+    expect(screen.getByText("Budget (monthly):")).toBeInTheDocument();
   });
 });
 

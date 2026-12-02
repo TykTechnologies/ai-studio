@@ -23,6 +23,7 @@ import { relativeTime } from "../../admin/components/notifications/notificationP
 import AppStatusChip, { getAppStatus } from "../components/AppStatusChip";
 import AssetCard from "../components/catalog/AssetCard";
 import usePortalCatalog from "../hooks/usePortalCatalog";
+import { effectivePeriod, periodUnit } from "../../admin/utils/budgetFormatter";
 import {
   CATALOG_TYPES,
   browsePath,
@@ -75,6 +76,7 @@ export const BudgetCell = ({ summary, spendTracked }) => {
     );
   }
   const budget = summary.monthly_budget;
+  const period = summary.budget_period;
   const spent = summary.current_spend || 0;
   const currency = summary.currency;
   const mixed = summary.mixed_currency_spend;
@@ -89,7 +91,7 @@ export const BudgetCell = ({ summary, spendTracked }) => {
   if (!spendTracked) {
     return (
       <Typography variant="bodySmallDefault" color="text.defaultSubdued" data-testid="budget-cell">
-        {typeof budget === "number" ? `${formatMoney(budget)} / month` : "No limit"}
+        {typeof budget === "number" ? `${formatMoney(budget)} / ${periodUnit(period)}` : "No limit"}
       </Typography>
     );
   }
@@ -118,7 +120,7 @@ export const BudgetCell = ({ summary, spendTracked }) => {
         variant="determinate"
         value={pct}
         color={color}
-        aria-label={`${Math.round(pct)}% of monthly budget used`}
+        aria-label={`${Math.round(pct)}% of ${effectivePeriod(period)} budget used`}
         sx={{ height: 6, borderRadius: 3, mt: 0.5 }}
       />
     </Box>

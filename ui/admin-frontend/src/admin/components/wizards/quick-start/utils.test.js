@@ -110,6 +110,11 @@ describe('Quick Start Wizard Utils', () => {
       expect(getBudgetLimitText(appData)).toBe('$0 per month');
     });
 
+    test('names a weekly or daily period', () => {
+      expect(getBudgetLimitText({ setBudget: true, monthlyBudget: 10, budgetPeriod: 'weekly' })).toBe('$10 per week');
+      expect(getBudgetLimitText({ setBudget: true, monthlyBudget: 10, budgetPeriod: 'daily' })).toBe('$10 per day');
+    });
+
     test('handles decimal budget values', () => {
       const appData = { setBudget: true, monthlyBudget: 99.99 };
       expect(getBudgetLimitText(appData)).toBe('$99.99 per month');

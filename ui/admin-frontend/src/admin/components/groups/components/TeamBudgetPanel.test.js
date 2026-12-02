@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import TeamBudgetPanel from "./TeamBudgetPanel";
 import { teamBudgetsService } from "../../../services/teamBudgetsService";
 
@@ -107,6 +107,7 @@ describe("TeamBudgetPanel", () => {
         default_app_allocation: null,
         enforcement: "hard_block",
         budget_start_date: null,
+        budget_period: "monthly",
       }),
     );
     await waitFor(() => expect(screen.getByTestId("team-budget-amount")).toHaveTextContent("$200.00"));
@@ -128,5 +129,38 @@ describe("TeamBudgetPanel", () => {
     fireEvent.click(await screen.findByTestId("team-budget-reset"));
     await waitFor(() => expect(teamBudgetsService.resetBudget).toHaveBeenCalledWith(3));
     await waitFor(() => expect(teamBudgetsService.getReport).toHaveBeenCalledTimes(2));
+  });
+
+  it("shows a weekly team's label and seven-day period", async () => {
+    teamBudgetsService.getReport.mockResolvedValue({
+      ...managedReport,
+      budget_period: "weekly",
+      period_start: "2026-11-30T00:00:00Z",
+      period_end: "2026-12-07T00:00:00Z",
+    });
+    render(<TeamBudgetPanel teamId={3} />);
+
+    expect(await screen.findByTestId("team-budget-amount")).toHaveTextContent("Budget (weekly)");
+    expect(screen.getByTestId("team-budget-period")).toHaveTextContent("Nov 30 - Dec 6");
+  });
+
+  it("shows a monthly team's period up to its last day", async () => {
+    render(<TeamBudgetPanel teamId={3} />);
+    expect(await screen.findByTestId("team-budget-amount")).toHaveTextContent("Budget (monthly)");
+    expect(screen.getByTestId("team-budget-period")).toHaveTextContent("Sep 1 - Sep 30");
+  });
+
+  it("saves the period chosen in the editor", async () => {
+    render(<TeamBudgetPanel teamId={3} />);
+    fireEvent.click(await screen.findByTestId("team-budget-edit"));
+
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /^Period/ }));
+    fireEvent.click(within(screen.getByRole("listbox")).getByText("Daily"));
+    expect(screen.getByText(/Daily periods start at 00:00 UTC/)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("team-budget-save"));
+
+    await waitFor(() =>
+      expect(teamBudgetsService.setBudget).toHaveBeenCalledWith(3, expect.objectContaining({ budget_period: "daily" })),
+    );
   });
 });

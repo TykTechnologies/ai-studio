@@ -43,6 +43,7 @@ import { Line } from "react-chartjs-2";
 import DateRangePicker from "../../admin/components/common/DateRangePicker";
 import AppMCPUsage from "../../admin/components/mcp-analytics/AppMCPUsage";
 import { portalAppPath } from "../../admin/components/mcp-analytics/mcpAnalytics";
+import { effectivePeriod } from "../../admin/utils/budgetFormatter";
 
 import {
   Chart as ChartJS,
@@ -337,6 +338,8 @@ const AppDetailView = () => {
   // null is "no limit"; 0 is a budget of zero (requests are refused).
   const budget = app.attributes.monthly_budget;
   const hasBudget = budget !== null && budget !== undefined;
+  // The period the budget renews over; an App in a team has its team's.
+  const budgetPeriod = effectivePeriod(app.attributes.budget_period);
 
   const appLLMs = accessibleLLMs.filter((llm) =>
     (app.attributes.llm_ids || []).includes(Number(llm.id))
@@ -697,10 +700,10 @@ const AppDetailView = () => {
                 presenting "$100" as something the developer decided. */}
             <FieldLabel>
               {hasBudget && budgetFromTeam
-                ? "Monthly budget (from your team):"
+                ? `Budget (${budgetPeriod}, from your team):`
                 : hasBudget && Number(budget) > 0 && budgetIsPlatformDefault
-                  ? "Monthly budget (platform default):"
-                  : "Monthly Budget:"}
+                  ? `Budget (${budgetPeriod}, platform default):`
+                  : `Budget (${budgetPeriod}):`}
             </FieldLabel>
           </Grid>
           <Grid item xs={9}>

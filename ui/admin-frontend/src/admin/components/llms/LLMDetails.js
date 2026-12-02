@@ -69,7 +69,7 @@ import {
 import { getVendorName, getVendorLogo } from "../../utils/vendorLogos";
 import Chip from "@mui/material/Chip";
 import { useTheme } from "@mui/material/styles";
-import { formatBudgetDisplay } from "../../utils/budgetFormatter";
+import { budgetLabel, formatBudgetDisplay } from "../../utils/budgetFormatter";
 import {
   tokenChartOptions,
   costChartOptions,
@@ -625,12 +625,13 @@ const LLMDetails = () => {
               <PrivacyLevelChip score={llm.attributes.privacy_score} />
             </Grid>
             <Grid item xs={3}>
-              <FieldLabel>Monthly Budget:</FieldLabel>
+              <FieldLabel>{budgetLabel(llm.attributes.budget_period)}:</FieldLabel>
             </Grid>
             <Grid item xs={9}>
               <FieldValue>
                 {formatBudgetDisplay({
                   monthlyBudget: llm.attributes.monthly_budget,
+                  budgetPeriod: llm.attributes.budget_period,
                   currentUsage: budgetUsageData?.current_usage,
                   percentage: budgetUsageData?.percentage,
                   budgetStartDate: llm.attributes.budget_start_date || budgetUsageData?.start_date

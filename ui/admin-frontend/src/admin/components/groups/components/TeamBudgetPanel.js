@@ -29,9 +29,18 @@ import {
   errorDetail,
   formatMoney,
 } from "../../../services/teamBudgetsService";
+import { budgetLabel, formatApiPeriod } from "../../../utils/budgetFormatter";
+import { PERIOD_OPTIONS } from "../../common/BudgetField";
 
-const formatDate = (value) =>
-  value ? new Date(value).toLocaleDateString(undefined, { dateStyle: "medium" }) : "—";
+// The team's period from its first to its last day (period_end is the next
+// period's start), as dated by the server, whatever the browser's time zone.
+const formatPeriodDates = (start, end) => (start && end ? formatApiPeriod(start, end) : "—");
+
+const startDateHelp = {
+  monthly: "Periods start on this day of each month; empty means the 1st.",
+  weekly: "Weeks start on this date's weekday (00:00 UTC); empty means Monday.",
+  daily: "Daily periods start at 00:00 UTC.",
+};
 
 const Stat = ({ label, value, testId }) => (
   <Box sx={{ minWidth: 140 }} data-testid={testId}>
@@ -56,6 +65,7 @@ const emptyForm = {
   default_app_allocation: "",
   enforcement: "alert_only",
   budget_start_date: "",
+  budget_period: "monthly",
 };
 
 const toNumberOrNull = (v) => (v === "" || v === null || v === undefined ? null : Number(v));
@@ -93,6 +103,7 @@ const TeamBudgetPanel = ({ teamId }) => {
       default_app_allocation: report?.default_app_allocation ?? "",
       enforcement: report?.enforcement || "alert_only",
       budget_start_date: report?.budget_start_date ? report.budget_start_date.split("T")[0] : "",
+      budget_period: report?.budget_period || "monthly",
     });
     setFormError("");
     setEditing(true);
@@ -101,7 +112,7 @@ const TeamBudgetPanel = ({ teamId }) => {
   const save = async () => {
     const budget = toNumberOrNull(form.monthly_budget);
     if (budget === null) {
-      setFormError("Enter a monthly budget (0 is an empty pool), or remove the budget instead.");
+      setFormError("Enter a budget (0 is an empty pool), or remove the budget instead.");
       return;
     }
     setSaving(true);
@@ -111,6 +122,7 @@ const TeamBudgetPanel = ({ teamId }) => {
         default_app_allocation: toNumberOrNull(form.default_app_allocation),
         enforcement: form.enforcement,
         budget_start_date: form.budget_start_date ? new Date(form.budget_start_date).toISOString() : null,
+        budget_period: form.budget_period,
       });
       setReport(next);
       setEditing(false);
@@ -184,13 +196,13 @@ const TeamBudgetPanel = ({ teamId }) => {
         ) : (
           <>
             <Box sx={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
-              <Stat label="Monthly budget" value={formatMoney(budget)} testId="team-budget-amount" />
+              <Stat label={budgetLabel(report.budget_period)} value={formatMoney(budget)} testId="team-budget-amount" />
               <Stat label="Spent this period" value={`${formatMoney(report.spent)}${budget > 0 ? ` (${report.usage.toFixed(0)}%)` : ""}`} testId="team-budget-spent" />
               <Stat label="Allocated to Apps" value={formatMoney(report.allocated)} testId="team-budget-allocated" />
               <Stat label="Unallocated" value={formatMoney(report.unallocated)} testId="team-budget-unallocated" />
               <Stat label="Default per new App" value={formatMoney(report.default_app_allocation ?? 0)} />
               <Stat label="When exceeded" value={report.enforcement === "hard_block" ? "Block the team's Apps" : "Alert only"} />
-              <Stat label="Period" value={`${formatDate(report.period_start)} – ${formatDate(report.period_end)}`} />
+              <Stat label="Period" value={formatPeriodDates(report.period_start, report.period_end)} testId="team-budget-period" />
             </Box>
             {hasCeiling && (
               <Box>
@@ -255,8 +267,22 @@ const TeamBudgetPanel = ({ teamId }) => {
         <DialogTitle>Team budget</DialogTitle>
         <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 2, pt: "8px !important" }}>
           {formError && <Alert severity="error">{formError}</Alert>}
+          <FormControl fullWidth>
+            <InputLabel id="team-budget-period">Period</InputLabel>
+            <Select
+              labelId="team-budget-period"
+              label="Period"
+              value={form.budget_period}
+              onChange={(e) => setForm({ ...form, budget_period: e.target.value })}
+              inputProps={{ "data-testid": "team-period-input" }}
+            >
+              {PERIOD_OPTIONS.map((o) => (
+                <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>
+              ))}
+            </Select>
+          </FormControl>
           <TextField
-            label="Monthly budget"
+            label="Budget"
             type="number"
             inputProps={{ step: "0.01", min: "0", "data-testid": "team-budget-input" }}
             value={form.monthly_budget}
@@ -292,7 +318,7 @@ const TeamBudgetPanel = ({ teamId }) => {
             value={form.budget_start_date}
             onChange={(e) => setForm({ ...form, budget_start_date: e.target.value })}
             InputLabelProps={{ shrink: true }}
-            helperText="Periods start on this day of each month; empty means the 1st."
+            helperText={startDateHelp[form.budget_period] || startDateHelp.monthly}
           />
         </DialogContent>
         <DialogActions>

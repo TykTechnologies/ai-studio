@@ -10,14 +10,29 @@ import {
   TextField,
 } from "@mui/material";
 
-// BudgetField edits a monthly budget where "not set" and 0 are different
-// things: null is the empty choice (no limit, or on a new App the default
-// that applies), and a number is a limit. 0 is a real limit: nothing may be
-// spent and requests are refused.
+// The budget period kinds (budget_period) the period selector offers.
+export const PERIOD_OPTIONS = [
+  { value: "monthly", label: "Monthly" },
+  { value: "weekly", label: "Weekly" },
+  { value: "daily", label: "Daily" },
+];
+
+// BudgetField edits a budget where "not set" and 0 are different things:
+// null is the empty choice (no limit, or on a new App the default that
+// applies), and a number is a limit. 0 is a real limit: nothing may be spent
+// and requests are refused.
+//
+// With onPeriodChange it also edits the budget's period (budget_period:
+// "monthly", "weekly" or "daily"). "" is unset: it shows as Monthly, or as
+// periodEmptyLabel when that is given (a new App, whose unset period is its
+// team's).
 const BudgetField = ({
-  label = "Monthly budget",
+  label = "Budget",
   value,
   onChange,
+  period = "",
+  onPeriodChange,
+  periodEmptyLabel,
   disabled = false,
   emptyLabel = "No limit",
   emptyHelp = "Spending is not capped.",
@@ -59,6 +74,24 @@ const BudgetField = ({
         </Select>
         <FormHelperText data-testid={`${testIdPrefix}-help`}>{help}</FormHelperText>
       </FormControl>
+      {hasLimit && onPeriodChange && (
+        <FormControl sx={{ minWidth: 140 }} disabled={disabled}>
+          <InputLabel id={`${testIdPrefix}-period-label`}>Period</InputLabel>
+          <Select
+            labelId={`${testIdPrefix}-period-label`}
+            label="Period"
+            value={period || (periodEmptyLabel ? "" : "monthly")}
+            onChange={(e) => onPeriodChange(e.target.value)}
+            displayEmpty={Boolean(periodEmptyLabel)}
+            inputProps={{ "data-testid": `${testIdPrefix}-period` }}
+          >
+            {periodEmptyLabel && <MenuItem value="">{periodEmptyLabel}</MenuItem>}
+            {PERIOD_OPTIONS.map((o) => (
+              <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>
+            ))}
+          </Select>
+        </FormControl>
+      )}
       {hasLimit && (
         <TextField
           label="Amount"
