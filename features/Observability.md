@@ -177,9 +177,9 @@ below for the full enablement rule). The legacy `ENABLE_TRACING` and
   an info log.
 - **Exporter:** OTLP over gRPC (default) or `http/protobuf`
   (`OTEL_EXPORTER_OTLP_[TRACES_]PROTOCOL`). Endpoint, headers, TLS, timeout
-  and compression come from `OTEL_EXPORTER_OTLP_*`. With the legacy endpoint,
-  only that endpoint and its transport security are passed, so it dials
-  exactly as before.
+  and compression come from `OTEL_EXPORTER_OTLP_*`. The legacy endpoint is
+  always gRPC, and only that endpoint and its transport security are passed,
+  so it dials exactly as before.
 - **Sampler:** `OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG`, read by the
   SDK. With neither set, the default is unchanged: parent-based always-on. For
   example, `parentbased_traceidratio` with `0.1` keeps about a tenth of the
