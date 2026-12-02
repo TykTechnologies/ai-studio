@@ -39,7 +39,9 @@ A rule needs at least one dimension or one match condition. A rule whose dimensi
 
 The enabled rules are checked in order, and only those whose models cover the requested model and whose match conditions hold. A `requests` rule counts the request; a `concurrent` rule takes a slot, given back when the request ends however it ends (a response, an error, a filter block, a client that went away); a `tokens` rule checks the tokens counted so far, and the request's own tokens are added once its response is known. A request at or over a limit (count ≥ limit) breaches the rule. The first `enforce` rule breached refuses the request, and the slots earlier rules took are given back.
 
-Rules are checked on the gateway's inner call to the LLM, beside the budget check, so they apply the same way on every endpoint: `/llm/`, `/ai/`, `/v1`, `/anthropic/`, model routers and decision models. A request that fails over to another LLM is checked again for each attempt, against that LLM's rules, and counts once per attempt.
+Plugins run first: a request a plugin answers in its `post_auth` phase (a response cache hit, an LLM Firewall block) is never counted against any rule. With the Rate Limiter plugin, whether such a request counted depended on the order of the plugins.
+
+Rules are checked on the gateway's inner call to the LLM, beside the budget check, after every plugin's `post_auth` phase, so they apply the same way on every endpoint: `/llm/`, `/ai/`, `/v1`, `/anthropic/`, model routers and decision models. A request that fails over to another LLM is checked again for each attempt, against that LLM's rules, and counts once per attempt.
 
 ### Setting rules
 
