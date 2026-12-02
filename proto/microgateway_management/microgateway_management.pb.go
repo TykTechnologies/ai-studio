@@ -868,6 +868,9 @@ type StoreAppRequest struct {
 	LlmIds        []uint32 `protobuf:"varint,20,rep,packed,name=llm_ids,json=llmIds,proto3" json:"llm_ids,omitempty"`                      // LLMs this app can access
 	ToolIds       []uint32 `protobuf:"varint,21,rep,packed,name=tool_ids,json=toolIds,proto3" json:"tool_ids,omitempty"`                   // Tools this app can use
 	DatasourceIds []uint32 `protobuf:"varint,22,rep,packed,name=datasource_ids,json=datasourceIds,proto3" json:"datasource_ids,omitempty"` // Datasources this app can access
+	// "monthly", "weekly", "daily", or "" (unset, monthly); anchored on
+	// budget_start_date (TAS-46).
+	BudgetPeriod  string `protobuf:"bytes,23,opt,name=budget_period,json=budgetPeriod,proto3" json:"budget_period,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1019,6 +1022,13 @@ func (x *StoreAppRequest) GetDatasourceIds() []uint32 {
 		return x.DatasourceIds
 	}
 	return nil
+}
+
+func (x *StoreAppRequest) GetBudgetPeriod() string {
+	if x != nil {
+		return x.BudgetPeriod
+	}
+	return ""
 }
 
 type StoreAppResponse struct {
@@ -2350,7 +2360,7 @@ const file_proto_microgateway_management_proto_rawDesc = "" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
 	"updated_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12\x1a\n" +
-	"\bmetadata\x18\f \x01(\tR\bmetadata\"\xfb\x04\n" +
+	"\bmetadata\x18\f \x01(\tR\bmetadata\"\xa0\x05\n" +
 	"\x0fStoreAppRequest\x12@\n" +
 	"\acontext\x18\x01 \x01(\v2&.microgateway_management.PluginContextR\acontext\x12\x15\n" +
 	"\x06app_id\x18\x02 \x01(\rR\x05appId\x12\x12\n" +
@@ -2372,7 +2382,8 @@ const file_proto_microgateway_management_proto_rawDesc = "" +
 	"updated_at\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12\x17\n" +
 	"\allm_ids\x18\x14 \x03(\rR\x06llmIds\x12\x19\n" +
 	"\btool_ids\x18\x15 \x03(\rR\atoolIds\x12%\n" +
-	"\x0edatasource_ids\x18\x16 \x03(\rR\rdatasourceIds\"F\n" +
+	"\x0edatasource_ids\x18\x16 \x03(\rR\rdatasourceIds\x12#\n" +
+	"\rbudget_period\x18\x17 \x01(\tR\fbudgetPeriod\"F\n" +
 	"\x10StoreAppResponse\x12\x18\n" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\"\x98\x01\n" +

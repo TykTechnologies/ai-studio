@@ -1245,11 +1245,11 @@ func GetBudgetUsage(db *gorm.DB, startDate, endDate *time.Time, llmID *uint) ([]
 // spend in its current budget period and its currency, as budget enforcement
 // counts it; a period that mixes currencies (which enforcement refuses) gets
 // MixedCurrency, the spend by currency, and a MonthlyUsage of 0. The period
-// runs from
-// budget.PeriodStart of its budget_start_date (the 1st of the month when
-// unset or the entity is gone) at now, in server-local time, with no upper
-// bound. column is the llm_chat_records column the stats are grouped by;
-// owner (an App or LLM) names the table budget_start_date is read from.
+// is budget.Period of the entity's budget_period and budget_start_date at
+// now (monthly from the 1st, in server-local time, when unset or the entity
+// is gone), with no upper bound. column is the llm_chat_records column the
+// stats are grouped by; owner (an App or LLM) names the table the period
+// is read from.
 func periodUsage(db *gorm.DB, column string, owner interface{}, stats []budgetStats, now time.Time) error {
 	if len(stats) == 0 {
 		return nil
@@ -1260,13 +1260,16 @@ func periodUsage(db *gorm.DB, column string, owner interface{}, stats []budgetSt
 	}
 	var owners []struct {
 		ID              uint
+		BudgetPeriod    string
 		BudgetStartDate *time.Time
 	}
-	if err := db.Model(owner).Select("id", "budget_start_date").Where("id IN ?", ids).Scan(&owners).Error; err != nil {
+	if err := db.Model(owner).Select("id", "budget_period", "budget_start_date").Where("id IN ?", ids).Scan(&owners).Error; err != nil {
 		return err
 	}
+	kinds := make(map[uint]budget.PeriodKind, len(owners))
 	anchors := make(map[uint]*time.Time, len(owners))
 	for _, o := range owners {
+		kinds[o.ID] = budget.PeriodKind(o.BudgetPeriod)
 		anchors[o.ID] = o.BudgetStartDate
 	}
 
@@ -1274,7 +1277,7 @@ func periodUsage(db *gorm.DB, column string, owner interface{}, stats []budgetSt
 	groups := map[time.Time][]uint{}
 	periods := make(map[uint][2]time.Time, len(ids))
 	for _, id := range ids {
-		start, next := budget.Period(budget.PeriodMonthly, anchors[id], now)
+		start, next := budget.Period(kinds[id], anchors[id], now)
 		groups[start] = append(groups[start], id)
 		periods[id] = [2]time.Time{start, next}
 	}

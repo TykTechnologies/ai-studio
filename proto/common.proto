@@ -68,6 +68,12 @@ message LLMConfig {
   // (JSON array; TAS-35); empty when none, so the bridge uses default_model.
   // Edges released before it ignore the field and use default_model.
   string selectable_models = 36;
+  // How often the budget renews: "monthly", "weekly", "daily", or "" (unset,
+  // monthly), with its anchor (ISO timestamp; empty when none), so an edge
+  // can compute the LLM's budget period before the first budget sync
+  // (TAS-46). Edges released before 2.4 ignore them and use monthly.
+  string budget_period = 37;
+  string budget_start_date = 38;
 }
 
 // AppConfig represents an application configuration with embedded relationships
@@ -120,6 +126,11 @@ message AppConfig {
   // Apps are outside the checksum, so each GuardrailExceptionConfig carries
   // the capability that bounds it.
   string guardrail_capability = 26;
+
+  // How often the App's budget renews: "monthly", "weekly", "daily", or ""
+  // (unset, monthly), anchored on budget_start_date (TAS-46). Edges
+  // released before 2.4 ignore it and use monthly.
+  string budget_period = 27;
 }
 
 // TokenConfig represents an API token configuration

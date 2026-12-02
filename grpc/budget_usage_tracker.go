@@ -72,6 +72,7 @@ func newLLMBudgetUsageTracker() *budgetUsageTracker {
 // budgetOwner is what the tracker needs of an App or LLM.
 type budgetOwner struct {
 	ID              uint
+	BudgetPeriod    budget.PeriodKind
 	BudgetStartDate *time.Time
 }
 
@@ -79,7 +80,7 @@ type budgetOwner struct {
 func (t *budgetUsageTracker) usage(db *gorm.DB, apps []models.App, now time.Time) (map[uint]appPeriodUsage, error) {
 	owners := make([]budgetOwner, len(apps))
 	for i, app := range apps {
-		owners[i] = budgetOwner{ID: app.ID, BudgetStartDate: app.BudgetStartDate}
+		owners[i] = budgetOwner{ID: app.ID, BudgetPeriod: budget.PeriodKind(app.BudgetPeriod), BudgetStartDate: app.BudgetStartDate}
 	}
 	return t.usageOf(db, owners, now)
 }
@@ -88,7 +89,7 @@ func (t *budgetUsageTracker) usage(db *gorm.DB, apps []models.App, now time.Time
 func (t *budgetUsageTracker) llmUsage(db *gorm.DB, llms []models.LLM, now time.Time) (map[uint]appPeriodUsage, error) {
 	owners := make([]budgetOwner, len(llms))
 	for i, llm := range llms {
-		owners[i] = budgetOwner{ID: llm.ID, BudgetStartDate: llm.BudgetStartDate}
+		owners[i] = budgetOwner{ID: llm.ID, BudgetPeriod: budget.PeriodKind(llm.BudgetPeriod), BudgetStartDate: llm.BudgetStartDate}
 	}
 	return t.usageOf(db, owners, now)
 }
@@ -111,7 +112,7 @@ func (t *budgetUsageTracker) usageOf(db *gorm.DB, apps []budgetOwner, now time.T
 	groups := map[periodKey]*group{}
 	present := make(map[uint]bool, len(apps))
 	for _, app := range apps {
-		start, end := calculateBudgetPeriod(app.BudgetStartDate, now)
+		start, end := calculateBudgetPeriod(app.BudgetPeriod, app.BudgetStartDate, now)
 		k := periodKey{start.UnixNano(), end.UnixNano()}
 		g := groups[k]
 		if g == nil {
