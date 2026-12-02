@@ -362,7 +362,10 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 			for _, app := range apps {
 				if bc := spend[app.ID].byCurrency; budget.MixedCurrency(bc) && app.MonthlyBudget != nil && *app.MonthlyBudget > 0 {
 					if _, ok := blocks[uint32(app.ID)]; !ok {
-						blocks[uint32(app.ID)] = budget.MixedCurrencyError("app monthly budget", bc).Error()
+						// Named by the App's period, as Studio names it;
+						// monthly (and unset) keeps the text it had.
+						scope := "app " + string(budget.PeriodKind(app.BudgetPeriod).Effective()) + " budget"
+						blocks[uint32(app.ID)] = budget.MixedCurrencyError(scope, bc).Error()
 					}
 				}
 			}
