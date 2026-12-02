@@ -101,6 +101,17 @@ func TestLLMRateLimitRules_ReplaceReorderAndVersion_Postgres(t *testing.T) {
 		assert.NotEqual(t, a.CounterGroup, set.Rules[2].CounterGroup)
 		assert.NotEmpty(t, set.Rules[2].CounterGroup)
 
+		// What the write returns is what a read returns.
+		read, err := svc.GetLLMRateLimitRules(llm.ID)
+		require.NoError(t, err)
+		require.Len(t, read.Rules, len(set.Rules))
+		assert.Equal(t, read.Version, set.Version)
+		for i := range read.Rules {
+			assert.Equal(t, read.Rules[i].ID, set.Rules[i].ID)
+			assert.Equal(t, read.Rules[i].CounterGroup, set.Rules[i].CounterGroup)
+			assert.Equal(t, read.Rules[i].Position, set.Rules[i].Position)
+		}
+
 		// Stale version: 409 material, nothing written.
 		_, err = svc.ReplaceLLMRateLimitRules(llm.ID, 1, nil, 1)
 		assert.ErrorIs(t, err, models.ErrRateLimitRulesVersion)
@@ -193,8 +204,8 @@ func TestRateLimitSettings_Postgres(t *testing.T) {
 		rlLLM(t, db, "RL ns "+string(e), ns)
 		rlLLM(t, db, "RL default "+string(e), "")
 
-		pw := "s3cret"
-		row, err := svc.UpsertRateLimitSettings("default", services.RateLimitSettingsInput{Backend: "redis", RedisURL: "redis://:urlpass@r:6379", RedisPassword: &pw, FailOpen: false})
+		pw, no := "s3cret", false
+		row, err := svc.UpsertRateLimitSettings("default", services.RateLimitSettingsInput{Backend: "redis", RedisURL: "redis://:urlpass@r:6379", RedisPassword: &pw, FailOpen: &no})
 		require.NoError(t, err)
 		requireEvent(t, changed, "a settings change")
 		assert.Equal(t, "", row.Namespace)
@@ -211,14 +222,14 @@ func TestRateLimitSettings_Postgres(t *testing.T) {
 		assert.Equal(t, "redis://:urlpass@r:6379", got.RedisURL)
 
 		// nil keeps the password; the namespace has a row of its own.
-		_, err = svc.UpsertRateLimitSettings("global", services.RateLimitSettingsInput{Backend: "redis", RedisURL: "redis://r2:6379", FailOpen: true})
+		_, err = svc.UpsertRateLimitSettings("global", services.RateLimitSettingsInput{Backend: "redis", RedisURL: "redis://r2:6379"})
 		require.NoError(t, err)
 		got, err = svc.GetRateLimitSettings("")
 		require.NoError(t, err)
 		assert.Equal(t, pw, got.RedisPassword)
 		assert.Equal(t, "redis://r2:6379", got.RedisURL)
 		ref := "$SECRET/REDIS_PW"
-		_, err = svc.UpsertRateLimitSettings(ns, services.RateLimitSettingsInput{Backend: "memory", RedisPassword: &ref, FailOpen: true})
+		_, err = svc.UpsertRateLimitSettings(ns, services.RateLimitSettingsInput{Backend: "memory", RedisPassword: &ref})
 		require.NoError(t, err)
 
 		ov, err := svc.GetRateLimitSettingsOverview()
@@ -241,5 +252,26 @@ func TestRateLimitSettings_Postgres(t *testing.T) {
 		require.NoError(t, svc.DeleteRateLimitSettings(ns))
 		requireEvent(t, changed, "a settings delete")
 		assert.ErrorIs(t, svc.DeleteRateLimitSettings(ns), gorm.ErrRecordNotFound)
+	})
+}
+
+// A window sent on a concurrent rule is dropped, so it never reads as a
+// change of shape that would reset the rule's counters.
+func TestLLMRateLimitRules_ConcurrentHasNoWindow_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		svc := services.NewService(db)
+		llm := rlLLM(t, db, "RL concurrent "+string(e), "")
+		conc := rlRule("in flight")
+		conc.LimitType, conc.LimitValue, conc.WindowSeconds = "concurrent", 2, 30
+		set, err := svc.ReplaceLLMRateLimitRules(llm.ID, 0, []models.LLMRateLimitRule{conc}, 1)
+		require.NoError(t, err)
+		assert.Equal(t, 0, set.Rules[0].WindowSeconds)
+
+		edit := set.Rules[0]
+		edit.WindowSeconds, edit.LimitValue = 45, 3
+		again, err := svc.ReplaceLLMRateLimitRules(llm.ID, set.Version, []models.LLMRateLimitRule{edit}, 1)
+		require.NoError(t, err)
+		assert.Equal(t, 0, again.Rules[0].WindowSeconds)
+		assert.Equal(t, set.Rules[0].CounterGroup, again.Rules[0].CounterGroup, "the counters are kept")
 	})
 }

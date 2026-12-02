@@ -295,12 +295,8 @@ func (a *API) upsertRateLimitSettings(c *gin.Context) {
 		map[string]string{"redis_password": storedPW}, map[string]string{"redis_password": *in.RedisPassword}) {
 		return
 	}
-	failOpen := true
-	if in.FailOpen != nil {
-		failOpen = *in.FailOpen
-	}
 	row, err := a.service.UpsertRateLimitSettings(ns, services.RateLimitSettingsInput{
-		Backend: in.Backend, RedisURL: redisURL, RedisPassword: in.RedisPassword, FailOpen: failOpen,
+		Backend: in.Backend, RedisURL: redisURL, RedisPassword: in.RedisPassword, FailOpen: in.FailOpen,
 	})
 	if err != nil {
 		rateLimitError(c, err)

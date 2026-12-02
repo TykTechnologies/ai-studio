@@ -172,7 +172,8 @@ func ReplaceLLMRateLimitRules(db *gorm.DB, llmID uint, version int64, rules []LL
 	if err != nil {
 		return 0, err
 	}
-	return LLMRateLimitRulesVersion(db, llmID)
+	// The version was version and the update above raised it by one.
+	return version + 1, nil
 }
 
 // Rate-limit counter storage backends.

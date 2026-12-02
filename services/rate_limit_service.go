@@ -81,7 +81,11 @@ func (s *Service) ReplaceLLMRateLimitRules(llmID uint, version int64, rules []mo
 		if r.Action == "" {
 			r.Action = models.RateLimitActionEnforce
 		}
-		if r.WindowSeconds == 0 && r.LimitType != string(ratelimit.LimitConcurrent) {
+		switch {
+		case r.LimitType == string(ratelimit.LimitConcurrent):
+			// No window: a stray one must not count as a change of shape.
+			r.WindowSeconds = 0
+		case r.WindowSeconds == 0:
 			r.WindowSeconds = models.DefaultRateLimitWindowSeconds
 		}
 		r.CounterGroup = uuid.NewString()
@@ -117,15 +121,9 @@ func (s *Service) ReplaceLLMRateLimitRules(llmID uint, version int64, rules []mo
 			s.SystemEvents.EmitLLMUpdated(llm, llmID, userID)
 		}
 	}
-	return s.getLLMRateLimitRulesAt(llmID, newVersion)
-}
-
-func (s *Service) getLLMRateLimitRulesAt(llmID uint, version int64) (*LLMRateLimitRules, error) {
-	rules, err := models.ListLLMRateLimitRules(s.DB, llmID)
-	if err != nil {
-		return nil, err
-	}
-	return &LLMRateLimitRules{Version: version, Rules: rules}, nil
+	// rules now hold what was written: ids, positions, counter groups and
+	// timestamps.
+	return &LLMRateLimitRules{Version: newVersion, Rules: rules}, nil
 }
 
 // RateLimitSettingsOverview is every settings row and the namespaces LLMs
@@ -156,12 +154,12 @@ func (s *Service) GetRateLimitSettings(namespace string) (*models.RateLimitSetti
 }
 
 // RateLimitSettingsInput is a settings row to store. RedisPassword nil
-// keeps the stored password; "" clears it.
+// keeps the stored password; "" clears it. FailOpen nil is true.
 type RateLimitSettingsInput struct {
 	Backend       string
 	RedisURL      string
 	RedisPassword *string
-	FailOpen      bool
+	FailOpen      *bool
 }
 
 // UpsertRateLimitSettings creates or replaces the settings row of a
@@ -191,7 +189,7 @@ func (s *Service) UpsertRateLimitSettings(namespace string, in RateLimitSettings
 	if row == nil {
 		row = &models.RateLimitSettings{Namespace: ns}
 	}
-	row.Backend, row.RedisURL, row.FailOpen = backend, url, in.FailOpen
+	row.Backend, row.RedisURL, row.FailOpen = backend, url, in.FailOpen == nil || *in.FailOpen
 	if in.RedisPassword != nil {
 		row.RedisPassword = strings.TrimSpace(*in.RedisPassword)
 	}

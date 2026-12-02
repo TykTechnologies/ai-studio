@@ -33,7 +33,7 @@ func TestRateLimitChangesRecomputeSnapshots(t *testing.T) {
 	}
 
 	reset()
-	_, err := service.UpsertRateLimitSettings("default", services.RateLimitSettingsInput{Backend: "memory", FailOpen: true})
+	_, err := service.UpsertRateLimitSettings("default", services.RateLimitSettingsInput{Backend: "memory"})
 	require.NoError(t, err)
 	require.Eventually(t, recomputed, 3*time.Second, 50*time.Millisecond, "settings change")
 

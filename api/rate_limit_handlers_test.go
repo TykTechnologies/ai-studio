@@ -106,7 +106,7 @@ func TestRateLimitSettingsHandlers(t *testing.T) {
 	// lacks (TestRateLimitSettings_SecretReferenceNeedsSecretsRead); stored
 	// directly, it is listed as written.
 	ref := "$SECRET/EU_REDIS"
-	_, err = api.service.UpsertRateLimitSettings("eu", services.RateLimitSettingsInput{Backend: "redis", RedisURL: "redis://eu:6379", RedisPassword: &ref, FailOpen: true})
+	_, err = api.service.UpsertRateLimitSettings("eu", services.RateLimitSettingsInput{Backend: "redis", RedisURL: "redis://eu:6379", RedisPassword: &ref})
 	require.NoError(t, err)
 
 	w = performRequest(api.router, http.MethodGet, "/api/v1/rate-limit-settings", nil)
