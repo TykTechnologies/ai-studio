@@ -154,6 +154,18 @@ so existing dashboards keep working:
 | `aistudio_llm_tokens_total` | `gen_ai_client_token_usage` |
 | `aistudio_tool_execution_duration_seconds` | `gen_ai_client_operation_duration_seconds` |
 
+### Failure handling
+
+Metrics never stop the process. Every instrument is created through a
+fail-soft meter (`metrics/failsoft.go`): an instrument the meter refuses is
+logged as a warning (`metrics: instrument not created`, with its name) and
+left a no-op, so its `Record*` calls do nothing and every other instrument
+keeps recording. If the Prometheus exporter itself cannot be created,
+`metrics.InitE` returns the error (`metrics.Init` logs it at error level) and
+metrics stay off: no handler, no `/metrics` route, every recorder a no-op.
+Studio and the Microgateway log `Prometheus metrics disabled` and keep
+serving. The happy path is unchanged.
+
 ### Endpoint
 
 `/metrics` is **secure by default**: the route is not registered at all unless
@@ -294,6 +306,7 @@ Envoy AI Gateway and other inference gateways.
 | Area | Location |
 |---|---|
 | Instrument names, attributes, mappings, legacy toggle | `metrics/genai_test.go` |
+| Refused instruments are no-ops, exporter error does not panic | `metrics/failsoft_test.go` |
 | Streaming timing semantics, including under `-race` | `proxy/stream_timing_test.go` |
 | Span attributes, error status, trace joining, model fallback | `proxy/tracing_test.go` |
 | Exporter setup, endpoint parsing, propagation | `pkg/tracing/tracing_test.go` |

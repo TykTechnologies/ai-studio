@@ -97,11 +97,9 @@ func AddAgentMetricsMeter(meter otelmetric.Meter) error {
 	return nil
 }
 
-func initAgentMetrics(meter otelmetric.Meter) {
-	set, err := newAgentInstruments(meter)
-	if err != nil {
-		panic("failed to create agent tracing metrics: " + err.Error())
-	}
+func initAgentMetrics(meter failSoftMeter) {
+	// meter is fail-soft, so this cannot fail: a refused instrument is a no-op.
+	set, _ := newAgentInstruments(meter)
 	agentSetsMu.Lock()
 	// Init may run again (tests): it replaces its own set and leaves the
 	// added meters alone, whether they were added before or after it.

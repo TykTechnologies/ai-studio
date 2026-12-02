@@ -3,6 +3,7 @@ package metrics
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync/atomic"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/rs/zerolog/log"
 )
 
 var (
@@ -49,33 +51,59 @@ var (
 	inflightRequests otelmetric.Int64UpDownCounter
 )
 
+// newPrometheusExporter builds the Prometheus reader; tests replace it to
+// force the exporter error.
+var newPrometheusExporter = otelprometheus.New
+
 // Init creates the OTEL-to-Prometheus bridge, registers all instruments,
-// and returns an http.Handler that serves the /metrics endpoint.
+// and returns an http.Handler that serves the /metrics endpoint. If the
+// Prometheus exporter cannot be created it logs the error and returns nil,
+// with metrics off (see InitE).
 func Init() http.Handler {
-	registry = prometheus.NewRegistry()
+	h, err := InitE()
+	if err != nil {
+		log.Error().Err(err).Msg("metrics: Prometheus metrics disabled")
+	}
+	return h
+}
+
+// InitE is Init returning the error instead of logging it. On error nothing
+// is recorded, Handler returns nil and the caller continues without /metrics.
+// An instrument that cannot be created is not an error: it is logged and left
+// a no-op (failSoftMeter).
+func InitE() (http.Handler, error) {
+	reg := prometheus.NewRegistry()
 	// Standard Go runtime and process metrics (goroutines, heap, RSS, open
 	// FDs, CPU), so capacity and soak runs can watch for leaks.
-	registry.MustRegister(
+	for _, c := range []prometheus.Collector{
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
-	)
+	} {
+		if err := reg.Register(c); err != nil {
+			log.Warn().Err(err).Msg("metrics: runtime collector not registered")
+		}
+	}
 
-	exporter, err := otelprometheus.New(
-		otelprometheus.WithRegisterer(registry),
+	exporter, err := newPrometheusExporter(
+		otelprometheus.WithRegisterer(reg),
 	)
 	if err != nil {
-		panic("failed to create prometheus exporter: " + err.Error())
+		// Leave no half-initialised state behind: recorders become no-ops.
+		initialized.Store(false)
+		registry, handler = nil, nil
+		return nil, fmt.Errorf("create Prometheus exporter: %w", err)
 	}
 
 	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(exporter))
 	otel.SetMeterProvider(provider)
 
+	registry = reg
 	registerInstruments(provider.Meter("aistudio"))
 
 	handler = promhttp.HandlerFor(registry, promhttp.HandlerOpts{})
 	initialized.Store(true)
 
-	return handler
+	return handler, nil
 }
 
 // InitWithProvider registers Studio's instruments on provider, which an
@@ -88,9 +116,10 @@ func InitWithProvider(provider otelmetric.MeterProvider) {
 	initialized.Store(true)
 }
 
-// registerInstruments creates every instrument on meter.
-func registerInstruments(meter otelmetric.Meter) {
-	var err error
+// registerInstruments creates every instrument on meter. It never fails: an
+// instrument the meter refuses is logged and left a no-op.
+func registerInstruments(m otelmetric.Meter) {
+	meter := failSoftMeter{m}
 
 	// Register the OpenTelemetry GenAI semantic convention instruments (genai.go)
 	// before the aistudio_* ones, so legacyNames is set for every recorder below.
@@ -102,151 +131,91 @@ func registerInstruments(meter otelmetric.Meter) {
 	initDatabase(meter)
 
 	// Register counters
-	requestsTotal, err = meter.Int64Counter("aistudio_llm_requests_total",
+	requestsTotal, _ = meter.Int64Counter("aistudio_llm_requests_total",
 		otelmetric.WithDescription("Total LLM proxy requests"),
 	)
-	if err != nil {
-		panic("failed to create requestsTotal counter: " + err.Error())
-	}
 
-	tokensTotal, err = meter.Int64Counter("aistudio_llm_tokens_total",
+	tokensTotal, _ = meter.Int64Counter("aistudio_llm_tokens_total",
 		otelmetric.WithDescription("Tokens consumed"),
 	)
-	if err != nil {
-		panic("failed to create tokensTotal counter: " + err.Error())
-	}
 
-	costTotal, err = meter.Float64Counter("aistudio_llm_cost_total",
+	costTotal, _ = meter.Float64Counter("aistudio_llm_cost_total",
 		otelmetric.WithDescription("Cumulative LLM cost"),
 	)
-	if err != nil {
-		panic("failed to create costTotal counter: " + err.Error())
-	}
 
-	toolCallsTotal, err = meter.Int64Counter("aistudio_tool_calls_total",
+	toolCallsTotal, _ = meter.Int64Counter("aistudio_tool_calls_total",
 		otelmetric.WithDescription("MCP / tool invocations"),
 	)
-	if err != nil {
-		panic("failed to create toolCallsTotal counter: " + err.Error())
-	}
 
-	policyBlockTotal, err = meter.Int64Counter("aistudio_policy_blocks_total",
+	policyBlockTotal, _ = meter.Int64Counter("aistudio_policy_blocks_total",
 		otelmetric.WithDescription("Requests blocked by policy"),
 	)
-	if err != nil {
-		panic("failed to create policyBlockTotal counter: " + err.Error())
-	}
 
-	complianceEventsTotal, err = meter.Int64Counter("aistudio_compliance_events_total",
+	complianceEventsTotal, _ = meter.Int64Counter("aistudio_compliance_events_total",
 		otelmetric.WithDescription("Compliance events reported by filter scripts"),
 	)
-	if err != nil {
-		panic("failed to create complianceEventsTotal counter: " + err.Error())
-	}
 
-	failoverTotal, err = meter.Int64Counter("aistudio_llm_failover_total",
+	failoverTotal, _ = meter.Int64Counter("aistudio_llm_failover_total",
 		otelmetric.WithDescription("LLM requests re-routed to a failover target"),
 	)
-	if err != nil {
-		panic("failed to create failoverTotal counter: " + err.Error())
-	}
 
-	guardrailErrorsTotal, err = meter.Int64Counter("aistudio_guardrail_errors_total",
+	guardrailErrorsTotal, _ = meter.Int64Counter("aistudio_guardrail_errors_total",
 		otelmetric.WithDescription("Guardrail provider calls that failed or timed out, by provider and the fail mode applied"),
 	)
-	if err != nil {
-		panic("failed to create guardrailErrorsTotal counter: " + err.Error())
-	}
 
-	guardrailSegmentsTotal, err = meter.Int64Counter("aistudio_guardrail_segments_total",
+	guardrailSegmentsTotal, _ = meter.Int64Counter("aistudio_guardrail_segments_total",
 		otelmetric.WithDescription("Request segments a guardrail screened, by provider, segment kind and result (scanned, cached, unscanned)"),
 	)
-	if err != nil {
-		panic("failed to create guardrailSegmentsTotal counter: " + err.Error())
-	}
 
-	guardrailCacheTotal, err = meter.Int64Counter("aistudio_guardrail_cache_total",
+	guardrailCacheTotal, _ = meter.Int64Counter("aistudio_guardrail_cache_total",
 		otelmetric.WithDescription("Guardrail verdict cache lookups, by provider and outcome (hit or miss)"),
 	)
-	if err != nil {
-		panic("failed to create guardrailCacheTotal counter: " + err.Error())
-	}
 
-	guardrailAbandonedTotal, err = meter.Int64Counter("aistudio_guardrail_calls_abandoned_total",
+	guardrailAbandonedTotal, _ = meter.Int64Counter("aistudio_guardrail_calls_abandoned_total",
 		otelmetric.WithDescription("Guardrail provider calls given up on after their timeout because the provider did not return, by provider"),
 	)
-	if err != nil {
-		panic("failed to create guardrailAbandonedTotal counter: " + err.Error())
-	}
 
-	guardrailShadowDropped, err = meter.Int64Counter("aistudio_guardrail_shadow_dropped_total",
+	guardrailShadowDropped, _ = meter.Int64Counter("aistudio_guardrail_shadow_dropped_total",
 		otelmetric.WithDescription("Shadow guardrail evaluations dropped instead of queued, by provider and reason (queue_full, tenant_share, shutdown)"),
 	)
-	if err != nil {
-		panic("failed to create guardrailShadowDropped counter: " + err.Error())
-	}
 
-	guardrailTemplatesTotal, err = meter.Int64Counter("aistudio_guardrail_templates_total",
+	guardrailTemplatesTotal, _ = meter.Int64Counter("aistudio_guardrail_templates_total",
 		otelmetric.WithDescription("Request messages a guardrail tried against the app's trusted prompt templates, by provider and result (hit, miss, mimicry, over_cap, backstop_only)"),
 	)
-	if err != nil {
-		panic("failed to create guardrailTemplatesTotal counter: " + err.Error())
-	}
 
-	guardrailTemplateExempt, err = meter.Float64Histogram("aistudio_guardrail_template_exempt_share",
+	guardrailTemplateExempt, _ = meter.Float64Histogram("aistudio_guardrail_template_exempt_share",
 		otelmetric.WithDescription("Share of a matched message's characters a trusted prompt template left unscored"),
 		otelmetric.WithExplicitBucketBoundaries(0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8),
 	)
-	if err != nil {
-		panic("failed to create guardrailTemplateExempt histogram: " + err.Error())
-	}
 
-	goroutinePanicsTotal, err = meter.Int64Counter("aistudio_goroutine_panics_total",
+	goroutinePanicsTotal, _ = meter.Int64Counter("aistudio_goroutine_panics_total",
 		otelmetric.WithDescription("Panics recovered in Studio's background work and gRPC handlers, by goroutine"),
 	)
-	if err != nil {
-		panic("failed to create goroutinePanicsTotal counter: " + err.Error())
-	}
 
-	decisionQuestionsTotal, err = meter.Int64Counter("aistudio_decision_questions_total",
+	decisionQuestionsTotal, _ = meter.Int64Counter("aistudio_decision_questions_total",
 		otelmetric.WithDescription("Questions put to decision models, by vendor, model and outcome (answered or refused)"),
 	)
-	if err != nil {
-		panic("failed to create decisionQuestionsTotal counter: " + err.Error())
-	}
 
-	guardrailLatency, err = meter.Float64Histogram("aistudio_guardrail_latency_seconds",
+	guardrailLatency, _ = meter.Float64Histogram("aistudio_guardrail_latency_seconds",
 		otelmetric.WithDescription("Guardrail provider call latency"),
 		otelmetric.WithExplicitBucketBoundaries(0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5),
 	)
-	if err != nil {
-		panic("failed to create guardrailLatency histogram: " + err.Error())
-	}
 
 	// Register histograms
-	requestDuration, err = meter.Float64Histogram("aistudio_llm_request_duration_seconds",
+	requestDuration, _ = meter.Float64Histogram("aistudio_llm_request_duration_seconds",
 		otelmetric.WithDescription("End-to-end LLM request latency"),
 		otelmetric.WithExplicitBucketBoundaries(0.1, 0.5, 1, 2, 5, 10, 30, 60, 120),
 	)
-	if err != nil {
-		panic("failed to create requestDuration histogram: " + err.Error())
-	}
 
-	toolExecDuration, err = meter.Float64Histogram("aistudio_tool_execution_duration_seconds",
+	toolExecDuration, _ = meter.Float64Histogram("aistudio_tool_execution_duration_seconds",
 		otelmetric.WithDescription("Tool call latency"),
 		otelmetric.WithExplicitBucketBoundaries(0.01, 0.05, 0.1, 0.5, 1, 5, 10),
 	)
-	if err != nil {
-		panic("failed to create toolExecDuration histogram: " + err.Error())
-	}
 
 	// Register gauges (UpDownCounter)
-	inflightRequests, err = meter.Int64UpDownCounter("aistudio_llm_inflight_requests",
+	inflightRequests, _ = meter.Int64UpDownCounter("aistudio_llm_inflight_requests",
 		otelmetric.WithDescription("Currently in-flight LLM requests"),
 	)
-	if err != nil {
-		panic("failed to create inflightRequests gauge: " + err.Error())
-	}
 }
 
 // Register adds collectors to the registry Init created, for metrics that

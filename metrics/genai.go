@@ -67,59 +67,42 @@ func SetLegacyNames(on bool) {
 }
 
 // initGenAI registers the gen_ai.* instruments. Called from Init.
-func initGenAI(meter otelmetric.Meter) {
+func initGenAI(meter failSoftMeter) {
 	if v := legacyNamesSetting.Load(); v != nil {
 		legacyNames = *v
 	} else {
 		legacyNames = os.Getenv(EnvLegacyNames) != "false"
 	}
 
-	var err error
-
-	genaiRequestDuration, err = meter.Float64Histogram("gen_ai.server.request.duration",
+	genaiRequestDuration, _ = meter.Float64Histogram("gen_ai.server.request.duration",
 		otelmetric.WithDescription("Generative AI server request duration"),
 		otelmetric.WithUnit("s"),
 		otelmetric.WithExplicitBucketBoundaries(genaiDurationBuckets...),
 	)
-	if err != nil {
-		panic("failed to create gen_ai.server.request.duration histogram: " + err.Error())
-	}
 
-	genaiTimeToFirstToken, err = meter.Float64Histogram("gen_ai.server.time_to_first_token",
+	genaiTimeToFirstToken, _ = meter.Float64Histogram("gen_ai.server.time_to_first_token",
 		otelmetric.WithDescription("Time to generate the first token for successful streaming responses"),
 		otelmetric.WithUnit("s"),
 		otelmetric.WithExplicitBucketBoundaries(genaiDurationBuckets...),
 	)
-	if err != nil {
-		panic("failed to create gen_ai.server.time_to_first_token histogram: " + err.Error())
-	}
 
-	genaiTimePerOutputTok, err = meter.Float64Histogram("gen_ai.server.time_per_output_token",
+	genaiTimePerOutputTok, _ = meter.Float64Histogram("gen_ai.server.time_per_output_token",
 		otelmetric.WithDescription("Time per output token generated after the first token"),
 		otelmetric.WithUnit("s"),
 		otelmetric.WithExplicitBucketBoundaries(genaiTPOTBuckets...),
 	)
-	if err != nil {
-		panic("failed to create gen_ai.server.time_per_output_token histogram: " + err.Error())
-	}
 
-	genaiTokenUsage, err = meter.Int64Histogram("gen_ai.client.token.usage",
+	genaiTokenUsage, _ = meter.Int64Histogram("gen_ai.client.token.usage",
 		otelmetric.WithDescription("Number of input and output tokens used"),
 		otelmetric.WithUnit("{token}"),
 		otelmetric.WithExplicitBucketBoundaries(genaiTokenBuckets...),
 	)
-	if err != nil {
-		panic("failed to create gen_ai.client.token.usage histogram: " + err.Error())
-	}
 
-	genaiOperationDuration, err = meter.Float64Histogram("gen_ai.client.operation.duration",
+	genaiOperationDuration, _ = meter.Float64Histogram("gen_ai.client.operation.duration",
 		otelmetric.WithDescription("Generative AI operation duration"),
 		otelmetric.WithUnit("s"),
 		otelmetric.WithExplicitBucketBoundaries(genaiDurationBuckets...),
 	)
-	if err != nil {
-		panic("failed to create gen_ai.client.operation.duration histogram: " + err.Error())
-	}
 }
 
 // GenAIProviderName maps an AI Studio vendor identifier to the well-known

@@ -19,21 +19,14 @@ var (
 	tracingExportAttrsDropped otelmetric.Int64Counter
 )
 
-func initAgentTracing(meter otelmetric.Meter) {
-	var err error
-	tracingCaptureDropped, err = meter.Int64Counter("tyk_tracing_capture_dropped",
+func initAgentTracing(meter failSoftMeter) {
+	tracingCaptureDropped, _ = meter.Int64Counter("tyk_tracing_capture_dropped",
 		otelmetric.WithDescription("Agent tracing capture data dropped, by reason (payload, gateway_event_detail, span, no_sealer, write_error)"),
 	)
-	if err != nil {
-		panic("failed to create tracingCaptureDropped counter: " + err.Error())
-	}
-	tracingExportAttrsDropped, err = meter.Int64Counter("tyk_tracing_export_attributes_dropped",
+	tracingExportAttrsDropped, _ = meter.Int64Counter("tyk_tracing_export_attributes_dropped",
 		otelmetric.WithDescription("Stored span attributes the agent tracing OTel export refused, by reason (unregistered_tyk)"),
 	)
-	if err != nil {
-		panic("failed to create tracingExportAttrsDropped counter: " + err.Error())
-	}
-	_, err = meter.Int64ObservableGauge("tyk_tracing_queue_depth",
+	_, _ = meter.Int64ObservableGauge("tyk_tracing_queue_depth",
 		otelmetric.WithDescription("Agent tracing capture events waiting to be written on this node"),
 		otelmetric.WithInt64Callback(func(_ context.Context, o otelmetric.Int64Observer) error {
 			if fn := tracingQueueDepthFn.Load(); fn != nil {
@@ -42,9 +35,6 @@ func initAgentTracing(meter otelmetric.Meter) {
 			return nil
 		}),
 	)
-	if err != nil {
-		panic("failed to create tracingQueueDepth gauge: " + err.Error())
-	}
 }
 
 // RecordTracingCaptureDropped counts n drops for reason.
