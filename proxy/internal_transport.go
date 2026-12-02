@@ -228,12 +228,13 @@ func loopbackRelayFrom(ctx context.Context) *loopbackRelay {
 // inner hop to the /ai/ client, each name alone and as a "name-" prefix: the
 // cache plugins' X-Cache, the Prompt Compressor's X-Tyk-Compression, the load
 // balancer's X-LB (X-LB-Upstream, -Pool, -Latency-Ms) and the rate limiter's
-// X-RateLimit (-Limit, -Remaining, -Reset, -Tokens-Used, ...), which a vendor
-// may send as well: it describes the same caller's quota. Other vendor and
+// X-RateLimit (-Limit, -Remaining, -Reset, -Tokens-Used, ...) with the
+// Retry-After of its 429, which a vendor may send as well: they describe the
+// same caller's quota. Other vendor and
 // transport headers describe the loopback response, not the translated one,
 // and other X-Tyk- headers are internal (the failover token is a per-process
 // secret), so the list stays exact.
-var relayedLoopbackHeaders = []string{"X-Cache", "X-Tyk-Compression", "X-LB", "X-RateLimit"}
+var relayedLoopbackHeaders = []string{"X-Cache", "X-Tyk-Compression", "X-LB", "X-RateLimit", "Retry-After"}
 
 // isRelayedLoopbackHeader reports whether an inner-hop response header is
 // passed on to the /ai/ client.

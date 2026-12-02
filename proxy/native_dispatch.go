@@ -275,8 +275,17 @@ func (p *Proxy) handleNative(w http.ResponseWriter, r *http.Request) {
 		c.fail(w, http.StatusNotImplemented, nativeErrAPI, "operation not supported by this gateway")
 		return
 	}
-	if c.op.Budget && !c.checkBudget(w) {
-		return
+	if c.op.Budget {
+		if !c.checkBudget(w) {
+			return
+		}
+		rlw, rl, status := p.checkRateLimit(w, c.r, nr.llm, c.app)
+		if status != 0 {
+			c.status, c.respBody = status, []byte(http.StatusText(status)) // the log row's reason, as checkBudget's
+			return
+		}
+		w = rlw
+		defer rl.Release() // every exit from here gives the concurrent slots back
 	}
 	if c.op.Ledger == nativeapi.LedgerCreate && !c.checkInProgressCap(w) {
 		return
