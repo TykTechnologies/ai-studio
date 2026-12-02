@@ -74,7 +74,7 @@ With the switch on, the Default team's budget of 0 means:
 
 ## Allocation
 
-**Period inheritance (D4, TAS-46).** When an App is created in a managed team, or allocated to one, and has no `budget_period` of its own, it copies the team's, next to the existing copy of the team's `budget_start_date`. The copy is stored on the App row, so it reaches edges through the normal App sync. An App's own period wins. A later change to the team's period does not change Apps already in the team.
+**Period inheritance (D4, TAS-46).** When an App is created in a managed team (`AllocateForNewApp`) and has no `budget_period` of its own, it copies the team's, next to the existing copy of the team's `budget_start_date`. The copy is stored on the App row, so it reaches edges through the normal App sync. An App's own period wins. A later change to the team's period does not change Apps already in the team.
 
 Allocation applies only while the switch is on and the App's team is managed.
 
