@@ -491,7 +491,7 @@ Entry keys:
 | `name` | required | Unique name, used in the metrics |
 | `preset` | `generic` | `langfuse` or `datadog_llmobs` set protocol, path, headers and auth |
 | `protocol` | `grpc` | `grpc` or `http/protobuf` |
-| `endpoint` | required | `host:port` for gRPC, a URL for HTTP; never with `user:pass@` |
+| `endpoint` | required | `host:port` or an `http(s)://` URL for gRPC, a URL for HTTP; never with `user:pass@` |
 | `tls` | system roots | `ca_file`, `cert_file`, `key_file`, `insecure` |
 | `headers`, `auth` | none | Values may be `env:NAME` or `file:/path` |
 | `compression`, `timeout` | `gzip`, `10s` | |
@@ -511,6 +511,8 @@ What each preset sets:
 **Credentials never go in clear.** An entry with credentials and an `http://` endpoint or `tls.insecure` is refused unless `allow_insecure_credentials: true` is set. Credentials here means `auth` values, or headers such as `Authorization`, `x-api-key`, `dd-api-key` or any name containing token or secret. Keep secrets out of the file itself by using `env:` or `file:` references.
 
 A bad exporters file turns export off, not tracing.
+
+**Resource.** Exported spans and agent metrics carry `service.name` (`tyk-ai-studio`), `service.version`, `service.instance.id` (the exporting Studio node), `tyk.edition` (`ent`) and `tyk.plane` (`control`). These are the same resource attributes as Studio's own traces. As for those, `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` override or extend them.
 
 **How export runs:**
 

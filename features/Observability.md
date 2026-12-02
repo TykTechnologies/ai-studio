@@ -327,8 +327,11 @@ timeout and retry for up to 1 min.
   with any other path is the full signal endpoint and is used exactly as
   given (the semantics of `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`).
 - A gRPC endpoint may be `host:port` or an `http(s)://` URL; the scheme sets
-  the transport security, as it does for `OTEL_EXPORTER_OTLP_ENDPOINT`. A
-  `host:port` must not carry a path or query string (use a URL).
+  the transport security, as it does for `OTEL_EXPORTER_OTLP_ENDPOINT`. One
+  exception: a gRPC `http://` URL with `tls.*_file` set still dials with TLS,
+  because the SDK prefers TLS credentials. OTLP/HTTP refuses that
+  combination. A `host:port` must not carry a path or query string (use a
+  URL).
 - Credential headers from `AuthHeaders` replace a configured header of the
   same name, in any case.
 
@@ -342,8 +345,10 @@ timeout and retry for up to 1 min.
   `tyk.plane` and `service.instance.id`.
 - Enterprise agent traces and agent metrics use the same resource:
   `service.name` stays `tyk-ai-studio`, and `tyk.edition=ent` and
-  `tyk.plane=control` are added. The agent traces keep their mapping's
-  schema URL (semconv 1.41.0), merged onto the schemaless resource.
+  `tyk.plane=control` are added. `OTEL_SERVICE_NAME` and
+  `OTEL_RESOURCE_ATTRIBUTES` now apply to the agent export too. The agent
+  traces keep their mapping's schema URL (semconv 1.41.0), merged onto the
+  schemaless resource.
   `tyk.edition` and `tyk.plane` are registered in the Enterprise Weaver model.
 - The resource is schemaless on purpose. `resource.Merge` refuses two
   different schema URLs, and the resources it meets carry different ones: the
