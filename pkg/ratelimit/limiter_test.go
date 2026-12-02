@@ -72,7 +72,10 @@ func TestEvaluate_RequestsRule(t *testing.T) {
 		}
 
 		// Still refused while the previous bucket weighs in, admitted once a
-		// full window has passed
+		// full window has passed. The previous bucket holds 4: the refused
+		// 4th request was counted too (the plugin counts every request it
+		// checks), so 5 s into the next window the count is
+		// floor(4 * 55/60) = 3, which is the limit.
 		now = t0.Add(65 * time.Second)
 		if evaluate(t, l, rules, req).Decision != Refuse {
 			t.Error("admitted while the sliding window still holds the requests")
