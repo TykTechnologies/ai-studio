@@ -217,8 +217,13 @@ func dimensionKey(r Rule, q Request) (string, bool) {
 		val, ok := q.dimension(r.Dimensions[0])
 		return r.Dimensions[0] + ":" + val, ok
 	}
-	parts := make([]string, 0, len(r.Dimensions))
-	for _, dim := range r.Dimensions {
+	return sortedDimensionKey(r.Dimensions, q)
+}
+
+// sortedDimensionKey is dimensionKey's general path.
+func sortedDimensionKey(dims []string, q Request) (string, bool) {
+	parts := make([]string, 0, len(dims))
+	for _, dim := range dims {
 		val, ok := q.dimension(dim)
 		if !ok {
 			return "", false

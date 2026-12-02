@@ -22,6 +22,21 @@ func TestDimensionKey_SingleDimension(t *testing.T) {
 	}
 }
 
+// The single-dimension fast path builds the same key, byte for byte, as the
+// general path, so counters do not move between the two.
+func TestDimensionKey_FastPathMatchesTheGeneralPath(t *testing.T) {
+	full := Request{AppID: 42, UserID: 7, APIKeyID: "key-1", LLMSlug: "openai", Model: "gpt-4o"}
+	for dim := range ValidDimensions {
+		for _, req := range []Request{full, {Authorization: "Bearer x"}, {}} {
+			fast, fastOK := dimensionKey(Rule{Dimensions: []string{dim}}, req)
+			general, generalOK := sortedDimensionKey([]string{dim}, req)
+			if fastOK != generalOK || (fastOK && fast != general) {
+				t.Errorf("%s %+v: fast %q %v, general %q %v", dim, req, fast, fastOK, general, generalOK)
+			}
+		}
+	}
+}
+
 func TestDimensionKey_CompositeIsSorted(t *testing.T) {
 	r := Rule{Dimensions: []string{DimLLMSlug, DimAppID}}
 	key, ok := dimensionKey(r, Request{AppID: 42, LLMSlug: "gpt-4o"})
