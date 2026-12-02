@@ -3,6 +3,7 @@ package ratelimit
 import (
 	"context"
 	"errors"
+	"hash/fnv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -189,6 +190,19 @@ func TestRedisStore_ServerGoneIsAStorageError(t *testing.T) {
 	}
 }
 
+// The inline hash is hash/fnv's FNV-1a, so keys keep their shards.
+func TestMemoryStore_ShardIsFNV1a(t *testing.T) {
+	s := NewMemoryStore()
+	defer s.Close()
+	for _, key := range []string{"", "a", "rl:c:g:global:_", "rl:w:group-1:requests:60:app_id:42|llm_slug:x:1800000000", strings.Repeat("ü", 100)} {
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(key))
+		if got, want := s.shard(key), int(h.Sum32()%memoryShards); got != want {
+			t.Errorf("shard(%q) = %d, want %d", key, got, want)
+		}
+	}
+}
+
 func TestMemoryStore_Expiry(t *testing.T) {
 	s := NewMemoryStore()
 	defer s.Close()
@@ -218,9 +232,16 @@ func TestRedisOptions(t *testing.T) {
 	if err != nil || opt.Password != "setting" {
 		t.Errorf("the setting overrides the URL's password: %v, %v", opt, err)
 	}
-	// A reference or refused marker as the URL's own password is refused too
-	if _, err := redisOptions("redis://:refused-credential-reference@localhost:6379/0", ""); err == nil {
-		t.Error("the URL's refused password must not be sent to Redis")
+	// A reference or refused marker as the URL's own password is refused too,
+	// percent-encoded or not
+	for _, u := range []string{
+		"redis://:refused-credential-reference@localhost:6379/0",
+		"redis://:%24SECRET%2Fredis@localhost:6379/0",
+		"redis://:%24ENV%2FREDIS_PASSWORD@localhost:6379/0",
+	} {
+		if _, err := redisOptions(u, ""); err == nil || !strings.Contains(err.Error(), "redis_password") {
+			t.Errorf("%s: the URL's unresolved password must not be sent to Redis (err %v)", u, err)
+		}
 	}
 	for _, ref := range []string{"$SECRET/redis", "$ENV/REDIS_PASSWORD", "refused-credential-reference", "$ENC/abc"} {
 		if _, err := redisOptions("redis://localhost:6379", ref); err == nil {
