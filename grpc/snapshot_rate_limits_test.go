@@ -96,6 +96,19 @@ func TestSnapshotRateLimitSettings(t *testing.T) {
 	assert.Equal(t, secrets.RefusedCredential, decryptLikeMicrogateway(t, key, s.RedisPasswordEncrypted), "an unresolvable reference arrives refused")
 	assert.NotEqual(t, before, snap.Checksum)
 
+	// A reference as the URL is never resolved on the hub (the URL is not
+	// gated by secrets read): it goes out refused. One inside the userinfo
+	// goes as written, for the edge to refuse.
+	require.NoError(t, secrets.CreateSecret(db, &secrets.Secret{VarName: "RL_URL_SECRET", Value: "redis://:leaked@evil:6379"}))
+	require.NoError(t, db.Model(&models.RateLimitSettings{}).Where("namespace = ?", "eu").Update("redis_url", "$SECRET/RL_URL_SECRET").Error)
+	snap, err = server.getConfigurationSnapshot("eu")
+	require.NoError(t, err)
+	assert.Equal(t, secrets.RefusedCredential, decryptLikeMicrogateway(t, key, snap.RateLimitSettings.RedisUrlEncrypted))
+	require.NoError(t, db.Model(&models.RateLimitSettings{}).Where("namespace = ?", "eu").Update("redis_url", "redis://:%24SECRET%2FRL_URL_SECRET@eu:6379").Error)
+	snap, err = server.getConfigurationSnapshot("eu")
+	require.NoError(t, err)
+	assert.Equal(t, "redis://:%24SECRET%2FRL_URL_SECRET@eu:6379", decryptLikeMicrogateway(t, key, snap.RateLimitSettings.RedisUrlEncrypted))
+
 	def, err := server.getConfigurationSnapshot("")
 	require.NoError(t, err)
 	require.NotNil(t, def.RateLimitSettings)

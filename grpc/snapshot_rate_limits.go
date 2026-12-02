@@ -51,9 +51,9 @@ func snapshotRateLimitRules(db *gorm.DB, llms []models.LLM) (map[uint][]*pb.Rate
 
 // snapshotRateLimitSettings returns the settings for a (canonical) namespace:
 // its own row, else the default row, else nil (edges count in memory). The
-// URL and password are resolved like an LLM key (secrets.CredentialRefForEdge:
-// a reference the hub cannot resolve goes as refused-credential-reference,
-// which edges never use) and encrypted. Settings that cannot be read or
+// password is resolved like an LLM key (secrets.CredentialRefForEdge: a
+// reference the hub cannot resolve goes as refused-credential-reference,
+// which edges never use); the URL is never resolved. Both are encrypted. Settings that cannot be read or
 // encrypted are left out, and logged: edges then count in memory.
 func (s *ControlServer) snapshotRateLimitSettings(namespace string) *pb.RateLimitSettings {
 	row, err := models.GetRateLimitSettings(s.db, namespace)
@@ -67,7 +67,16 @@ func (s *ControlServer) snapshotRateLimitSettings(namespace string) *pb.RateLimi
 		logger.Log.Error().Err(err).Str("namespace", namespace).Msg("Failed to read rate-limit settings - edges count in memory")
 		return nil
 	}
-	url, err := s.encryptForMicrogateway(secrets.CredentialRefForEdge(row.RedisURL))
+	// The URL is not a reference field: saving one needs no secrets read,
+	// so a reference in it is never resolved here. A whole-URL reference
+	// goes out refused (the edge counts in memory and logs it); one inside
+	// the URL's userinfo goes as written, and the edge refuses it before
+	// dialing.
+	redisURL := row.RedisURL
+	if secrets.IsReference(redisURL) {
+		redisURL = secrets.RefusedCredential
+	}
+	url, err := s.encryptForMicrogateway(redisURL)
 	if err != nil {
 		logger.Log.Error().Err(err).Str("namespace", namespace).Msg("Failed to encrypt the rate-limit Redis URL - edges count in memory")
 		return nil
