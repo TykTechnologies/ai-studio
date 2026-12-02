@@ -539,7 +539,7 @@ func recordBedrockStreamAnalytics(p *Proxy, llm *models.LLM, app *models.App, mo
 // record (nil when there was no usage), then triggers the budget analysis.
 func recordBedrockExchange(p *Proxy, llm *models.LLM, app *models.App, proxyLog *models.ProxyLog, record *models.LLMChatRecord, r *http.Request) {
 	ctx := context.WithoutCancel(r.Context())
-	noteAnalyzeUsage(ctx, record)
+	noteAnalyzeUsage(ctx, "", record) // Converse names no model
 	analytics.RecordExchange(ctx, proxyLog, record)
 	if record != nil {
 		// Count the spend and trigger budget analysis

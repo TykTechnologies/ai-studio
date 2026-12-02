@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -50,6 +51,9 @@ type hopState struct {
 
 	mu      sync.Mutex
 	analyze trace.Span // the running aistudio.analyze span, if any
+	// responded is set when a vendor answered this hop (clientSpan.response),
+	// so a request refused before the vendor reports no usage.
+	responded atomic.Bool
 }
 
 type hopStateKey struct{}

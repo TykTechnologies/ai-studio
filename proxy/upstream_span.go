@@ -44,6 +44,7 @@ const (
 // it with abandon.
 type clientSpan struct {
 	span  trace.Span
+	hop   *hopState
 	start time.Time
 	sent  atomic.Bool // timedTransport took it over
 	once  sync.Once
@@ -70,7 +71,7 @@ func startClientSpan(req *http.Request, llm *models.LLM) (_ *http.Request, cs *c
 	model := requestModelName(req, llm)
 	spanCtx, span := tracing.Tracer().Start(trace.ContextWithSpan(ctx, st.span),
 		metrics.OperationChat+" "+model, trace.WithSpanKind(trace.SpanKindClient))
-	cs = &clientSpan{span: span, start: time.Now()}
+	cs = &clientSpan{span: span, hop: st, start: time.Now()}
 	if span.IsRecording() {
 		attrs := []attribute.KeyValue{
 			attribute.String("gen_ai.operation.name", metrics.OperationChat),
@@ -131,6 +132,7 @@ func (cs *clientSpan) abandon() {
 
 // response records the upstream's status as its headers arrive.
 func (cs *clientSpan) response(status int) {
+	cs.hop.responded.Store(true)
 	if !cs.span.IsRecording() {
 		return
 	}
@@ -220,11 +222,15 @@ func inAnalyzeSpan(ctx context.Context, fn func()) func() {
 
 // noteAnalyzeUsage puts the response model and token usage the analysis
 // parsed on the request's running aistudio.analyze span (the client span
-// has ended by then, and the transport never parses a body). With two
-// analysis jobs of one request running at once, the later one gets them.
-func noteAnalyzeUsage(ctx context.Context, rec *models.LLMChatRecord) {
+// has ended by then, and the transport never parses a body). model is the
+// model the response named, "" when it named none (a stream whose analysis
+// reports no model, Bedrock): the chat record's name falls back to the
+// requested model, which is not gen_ai.response.model. A hop no vendor
+// answered (a blocked request) gets nothing. With two analysis jobs of one
+// request running at once, the later one gets them.
+func noteAnalyzeUsage(ctx context.Context, model string, rec *models.LLMChatRecord) {
 	st := hopFrom(ctx)
-	if st == nil || rec == nil {
+	if st == nil || rec == nil || !st.responded.Load() {
 		return
 	}
 	st.mu.Lock()
@@ -233,8 +239,10 @@ func noteAnalyzeUsage(ctx context.Context, rec *models.LLMChatRecord) {
 	if span == nil || !span.IsRecording() {
 		return
 	}
+	if model != "" {
+		span.SetAttributes(attribute.String("gen_ai.response.model", model))
+	}
 	span.SetAttributes(
-		attribute.String("gen_ai.response.model", rec.Name),
 		attribute.Int("gen_ai.usage.input_tokens", rec.PromptTokens),
 		attribute.Int("gen_ai.usage.output_tokens", rec.ResponseTokens),
 	)

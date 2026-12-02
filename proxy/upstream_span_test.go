@@ -282,6 +282,48 @@ func TestUpstreamSpans_HopSpanMarksBudgetBlock(t *testing.T) {
 	assert.Equal(t, "budget", phaseAttr(hop, attrBlockReason))
 	assert.Equal(t, codes.Error, hop.Status().Code)
 	assert.Empty(t, h.primaryVendor.calls())
+
+	// No vendor answered, so the analysis of the refusal reports no response
+	// model and no usage (midsommar-clean-d2hm.51).
+	h.proxy.waitForAnalyzers()
+	analyze := spansNamed(traceSpans(t, rec, has(1, spanAnalyze, trace.SpanKindInternal)), spanAnalyze, trace.SpanKindInternal)
+	for _, a := range analyze {
+		for _, key := range []string{"gen_ai.response.model", "gen_ai.usage.input_tokens", "gen_ai.usage.output_tokens"} {
+			assert.Empty(t, phaseAttr(a, key), key)
+		}
+	}
+}
+
+// A stream's analysis reports the model the response named, never the
+// requested model it falls back to for the chat record
+// (midsommar-clean-d2hm.51), with the stream's usage.
+func TestUpstreamSpans_StreamResponseModelIsNotTheRequestedModel(t *testing.T) {
+	rec := withSpanRecorder(t)
+	h := newFailoverHarness(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o-mock","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}`+"\n\n")
+		fmt.Fprint(w, `data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o-mock","choices":[],"usage":{"prompt_tokens":6,"completion_tokens":5,"total_tokens":11}}`+"\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}, serveOpenAIText("never"), func(primary, _ *models.LLM) { primary.Failover = models.LLMFailover{} })
+
+	resp, body := h.post("/llm/stream/primary/v1/chat/completions",
+		`{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`, "traceparent", phaseInbound)
+	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", body)
+
+	var analyze sdktrace.ReadOnlySpan
+	traceSpans(t, rec, func(spans []sdktrace.ReadOnlySpan) bool {
+		for _, s := range spansNamed(spans, spanAnalyze, trace.SpanKindInternal) {
+			if phaseAttr(s, "gen_ai.usage.output_tokens") != "" {
+				analyze = s
+			}
+		}
+		return analyze != nil
+	})
+	if model := phaseAttr(analyze, "gen_ai.response.model"); model != "" {
+		assert.Equal(t, "gpt-4o-mock", model, "only a model the response named")
+	}
+	assert.Equal(t, "6", phaseAttr(analyze, "gen_ai.usage.input_tokens"))
+	assert.Equal(t, "5", phaseAttr(analyze, "gen_ai.usage.output_tokens"))
 }
 
 func TestUpstreamSpans_HopSpanMarksRateLimitBlock(t *testing.T) {
