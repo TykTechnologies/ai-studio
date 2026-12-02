@@ -100,9 +100,15 @@ func ImportRateLimiterPlugin(db *gorm.DB) error {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return fmt.Errorf("plugin %d: read import marker: %w", p.ID, err)
 		}
-		n, err := importRateLimiterInstall(db, p)
+		n, redisErr, err := importRateLimiterInstall(db, p)
 		if err != nil {
 			logger.Errorf("Rate Limiter plugin %d (%q): rules not imported into built-in rate limiting, tried again at the next start: %v", p.ID, p.Name, err)
+			continue
+		}
+		if redisErr != nil {
+			// What else the install had is imported; the rules only Redis
+			// holds are tried again at every start until it answers.
+			logger.Warnf("Rate Limiter plugin %d (%q): the rules a 1.2.x plugin kept in Redis could not be read (%v); its other settings are imported, and its rules are tried again at the next start", p.ID, p.Name, redisErr)
 			continue
 		}
 		mark := &models.PluginData{PluginID: p.ID, PluginName: p.Name, DataKey: rateLimiterImportedKey,
@@ -116,28 +122,28 @@ func ImportRateLimiterPlugin(db *gorm.DB) error {
 }
 
 // importRateLimiterInstall imports one install and returns the number of
-// rule copies made.
-func importRateLimiterInstall(db *gorm.DB, p *models.Plugin) (int, error) {
+// rule copies made. redisErr reports rules that are only in Redis and could
+// not be read from there: the rest is imported, and the install is not
+// marked, so they are tried again.
+func importRateLimiterInstall(db *gorm.DB, p *models.Plugin) (copies int, redisErr, err error) {
 	cfg, err := rateLimiterConfig(p)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	rules := cfg.Rules
 	if len(rules) == 0 {
 		if rules, err = rateLimiterKVRules(db, p.ID); err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 	}
 	if len(rules) == 0 && cfg.StorageBackend == models.RateLimitBackendRedis && cfg.RedisURL != "" {
-		if rules, err = rateLimiterRedisRules(cfg); err != nil {
-			return 0, err
-		}
+		rules, redisErr = rateLimiterRedisRules(cfg)
 	}
 	if err := importRateLimiterSettings(db, p, cfg); err != nil {
-		return 0, err
+		return 0, redisErr, err
 	}
 	if len(rules) == 0 {
-		return 0, nil
+		return 0, redisErr, nil
 	}
 	for i := range rules {
 		rules[i].group = rateLimiterCounterGroup(p, i, rules[i])
@@ -156,20 +162,19 @@ func importRateLimiterInstall(db *gorm.DB, p *models.Plugin) (int, error) {
 
 	var attachments []models.LLMPlugin
 	if err := db.Preload("LLM").Where("plugin_id = ?", p.ID).Order("llm_id").Find(&attachments).Error; err != nil {
-		return 0, fmt.Errorf("list attached LLMs: %w", err)
+		return 0, redisErr, fmt.Errorf("list attached LLMs: %w", err)
 	}
-	copies := 0
 	for _, a := range attachments {
 		if a.LLM == nil || a.LLM.ID == 0 {
 			continue // a deleted LLM keeps its attachment row
 		}
 		n, err := importRateLimiterRulesOnto(db, a.LLM, rules, window, p.IsActive && a.IsActive)
 		if err != nil {
-			return copies, fmt.Errorf("LLM %d: %w", a.LLM.ID, err)
+			return copies, redisErr, fmt.Errorf("LLM %d: %w", a.LLM.ID, err)
 		}
 		copies += n
 	}
-	return copies, nil
+	return copies, redisErr, nil
 }
 
 // rateLimiterCounterGroup is the counter group of a plugin rule's copies:
@@ -228,24 +233,25 @@ func rateLimiterKVRules(db *gorm.DB, pluginID uint) ([]pluginRateLimitRule, erro
 }
 
 // rateLimiterRedisRules reads the rule set 1.2.x kept in Redis on the redis
-// backend before its own reconcile moved it to the KV. An unreachable Redis
-// is an error: the install is tried again at the next start. A password that
-// did not resolve is never sent: no rules are read from Redis (logged).
+// backend before its own reconcile moved it to the KV. The password used,
+// the setting's or the URL's own, is resolved as the hub resolves every
+// reference; one that stays unresolved (or the refused marker) is never sent
+// to Redis. A refusal or a failed read is an error: the caller imports the
+// rest and tries these rules again at the next start. Errors never carry the
+// URL, which may hold a password.
 func rateLimiterRedisRules(cfg *pluginRateLimitConfig) ([]pluginRateLimitRule, error) {
 	opt, err := redis.ParseURL(cfg.RedisURL)
 	if err != nil {
-		return nil, errors.New("the plugin's redis_url does not parse") // the URL may carry a password
+		return nil, errors.New("the plugin's redis_url does not parse")
 	}
-	if pw := secrets.ResolveRef(cfg.RedisPassword); pw != "" {
-		opt.Password = pw
+	if cfg.RedisPassword != "" {
+		opt.Password = cfg.RedisPassword
 	}
-	// The password actually used, the setting's or the URL's own (decoded,
-	// so a percent-encoded reference is caught too), must have resolved: a
-	// reference or refused marker is never sent to Redis. The rules are then
-	// imported from the plugin's configuration only (none).
+	// The URL's own password is decoded here, so a percent-encoded
+	// reference is resolved (or refused) too.
+	opt.Password = secrets.ResolveRef(opt.Password)
 	if err := secrets.CheckCredential(opt.Password); err != nil {
-		logger.Errorf("Rate Limiter plugin: the Redis password is unusable (%v); the rules a 1.2.x plugin kept in Redis are not imported", err)
-		return nil, nil
+		return nil, fmt.Errorf("the Redis password is unusable: %w", err)
 	}
 	client := redis.NewClient(opt)
 	defer client.Close()

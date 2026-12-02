@@ -16,6 +16,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/ratelimit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/containers"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/redis/go-redis/v9"
@@ -248,10 +249,12 @@ func mustVersion(t *testing.T, db *gorm.DB, llmID uint) int64 {
 	return v
 }
 
-// A Redis password that did not resolve (a reference, percent-encoded in the
-// URL included, or the refused marker) is never sent to Redis: the import
-// goes on from the plugin's configuration only, and completes. Port 1
-// refuses connections, so a dial would fail the install instead.
+// A Redis password that stays unresolved on the hub (a reference to no
+// secret or to an unlisted variable, percent-encoded in the URL included, or
+// the refused marker) is never sent to Redis. The rest of the install is
+// imported, but it is not marked: the rules only Redis holds are tried again
+// at the next start, and a re-run duplicates nothing. Port 1 refuses
+// connections, so nothing here could have read from Redis anyway.
 func TestImportRateLimiterPlugin_UnresolvedRedisPassword_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
 		for i, cfg := range []map[string]any{
@@ -259,20 +262,29 @@ func TestImportRateLimiterPlugin_UnresolvedRedisPassword_Postgres(t *testing.T) 
 			{"redis_url": "redis://:%24ENV%2FNOT_LISTED@127.0.0.1:1/0"},
 			{"redis_url": "redis://127.0.0.1:1/0", "redis_password": "$SECRET/NO_SUCH_SECRET"},
 			{"redis_url": "redis://:refused-credential-reference@127.0.0.1:1/0"},
+			{"redis_url": "redis://127.0.0.1:1/0"}, // resolves, does not answer
 		} {
 			cfg["storage_backend"] = "redis"
-			llm := rlLLM(t, db, fmt.Sprintf("Unresolved %d %s", i, e), "")
-			p := installRateLimiter(t, db, fmt.Sprintf("Rate Limiter unresolved %d %s", i, e), fmt.Sprintf("ns-%d", i), cfg, llm)
-			require.NoError(t, services.ImportRateLimiterPlugin(db))
-			var marker models.PluginData
-			require.NoError(t, marker.GetByKey(db, p.ID, "tas50_builtin_import"), "case %d: the import completed without dialing", i)
-			assert.Empty(t, rulesByName(t, db, llm.ID), "case %d", i)
+			cfg["rules"] = []any{}
+			ns := fmt.Sprintf("ns-%d", i)
+			llm := rlLLM(t, db, fmt.Sprintf("Unresolved %d %s", i, e), ns)
+			p := installRateLimiter(t, db, fmt.Sprintf("Rate Limiter unresolved %d %s", i, e), ns, cfg, llm)
+			for run := 0; run < 2; run++ {
+				require.NoError(t, services.ImportRateLimiterPlugin(db))
+				var marker models.PluginData
+				assert.ErrorIs(t, marker.GetByKey(db, p.ID, "tas50_builtin_import"), gorm.ErrRecordNotFound, "case %d: not marked, retried at the next start", i)
+				var n int64
+				require.NoError(t, db.Model(&models.RateLimitSettings{}).Where("namespace = ?", ns).Count(&n).Error)
+				assert.EqualValues(t, 1, n, "case %d: the settings are imported once", i)
+				assert.Empty(t, rulesByName(t, db, llm.ID), "case %d", i)
+			}
 		}
 	})
 }
 
 // A 1.2.x install on the Redis backend whose rules are only in Redis (its
-// own reconcile never ran) is imported from there. It needs a Redis
+// own reconcile never ran) is imported from there, with the password the
+// hub resolves from its $SECRET/ reference. It needs a Redis
 // container: skipped with -short, unless RATELIMIT_E2E_REQUIRED is set (the
 // Go Postgres Tests job).
 func TestImportRateLimiterPlugin_RedisCopy_Postgres(t *testing.T) {
@@ -284,17 +296,22 @@ func TestImportRateLimiterPlugin_RedisCopy_Postgres(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	rc, err := containers.NewRedisContainer(ctx, nil)
+	rc, err := containers.NewRedisContainer(ctx, &containers.RedisConfig{Password: "rl-redis-pw"})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = rc.Close(context.Background()) })
 
 	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		// The password is a $SECRET/ reference the hub resolves.
+		t.Setenv("TYK_AI_SECRET_KEY", "rate-limit-import-test")
+		secrets.SetDBRef(db)
+		require.NoError(t, secrets.CreateSecret(db, &secrets.Secret{VarName: "RL_REDIS_PW_" + strings.ToUpper(string(e)), Value: "rl-redis-pw"}))
 		url := "redis://" + rc.Addr() + "/0"
 		if e != pgtest.SQLite {
 			url = "redis://" + rc.Addr() + "/1"
 		}
 		opt, err := redis.ParseURL(url)
 		require.NoError(t, err)
+		opt.Password = "rl-redis-pw"
 		c := redis.NewClient(opt)
 		defer c.Close()
 		rs, err := json.Marshal(map[string]any{"version": 1, "rules": []any{
@@ -303,8 +320,11 @@ func TestImportRateLimiterPlugin_RedisCopy_Postgres(t *testing.T) {
 		require.NoError(t, c.Set(context.Background(), "rules", rs, 0).Err())
 
 		llm := rlLLM(t, db, "Redis copy "+string(e), "")
-		installRateLimiter(t, db, "Rate Limiter Redis "+string(e), "", map[string]any{"storage_backend": "redis", "redis_url": url}, llm)
+		p := installRateLimiter(t, db, "Rate Limiter Redis "+string(e), "", map[string]any{"storage_backend": "redis", "redis_url": url,
+			"redis_password": "$SECRET/RL_REDIS_PW_" + strings.ToUpper(string(e))}, llm)
 		require.NoError(t, services.ImportRateLimiterPlugin(db))
+		var marker models.PluginData
+		require.NoError(t, marker.GetByKey(db, p.ID, "tas50_builtin_import"), "read from Redis: marked")
 		got := rulesByName(t, db, llm.ID)
 		require.Contains(t, got, "from redis")
 		assert.Equal(t, "redis-1", got["from redis"].CounterGroup)
