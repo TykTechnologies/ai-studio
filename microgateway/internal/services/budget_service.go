@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -527,38 +528,37 @@ func (s *DatabaseBudgetService) GetBudgetSummary() (map[string]interface{}, erro
 	totalSpent := totalSpentStored / 10000.0
 
 	// Get apps over budget: each App's spend in its current budget period,
-	// the usage row whose period contains now (a weekly App's current week
-	// may have begun last month; its earlier weeks are over).
-	// Note: monthly_budget is in dollars, total_cost is in dollars * 10000
-	// We need to compare (total_cost / 10000) > monthly_budget, which is equivalent to total_cost > monthly_budget * 10000
-	var appsOverBudget []struct {
+	// read by the period's key as the budget check reads it, so a weekly
+	// App's ended weeks do not count and its current week may have begun
+	// last month. Matching the key, not comparing timestamps, keeps SQLite
+	// (which compares them as text) right whatever the gateway's timezone.
+	type overBudget struct {
 		AppID         uint    `json:"app_id"`
 		AppName       string  `json:"app_name"`
 		MonthlyBudget float64 `json:"monthly_budget"`
 		CurrentSpent  float64 `json:"current_spent"`
 		OverByAmount  float64 `json:"over_by_amount"`
 	}
-
-	err = s.db.Raw(`
-		SELECT
-			a.id as app_id,
-			a.name as app_name,
-			a.monthly_budget,
-			COALESCE(bu.total_cost, 0) / 10000.0 as current_spent,
-			(COALESCE(bu.total_cost, 0) / 10000.0) - a.monthly_budget as over_by_amount
-		FROM apps a
-		LEFT JOIN budget_usage bu ON a.id = bu.app_id
-			AND bu.period_start <= ? AND bu.period_end >= ?
-		WHERE a.is_active = true
-			AND a.deleted_at IS NULL
-			AND a.monthly_budget > 0
-			AND COALESCE(bu.total_cost, 0) > a.monthly_budget * 10000
-		ORDER BY over_by_amount DESC
-	`, now, now).Scan(&appsOverBudget).Error
-
-	if err != nil {
+	var budgeted []database.App
+	if err := s.db.Where("is_active = ? AND monthly_budget > 0", true).Find(&budgeted).Error; err != nil {
 		return nil, fmt.Errorf("failed to get apps over budget: %w", err)
 	}
+	appsOverBudget := []overBudget{}
+	for _, app := range budgeted {
+		start, end := calculateBudgetPeriod(app.BudgetPeriod, app.BudgetStartDate, now)
+		usage, err := s.repo.GetBudgetUsage(app.ID, nil, start, end)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed to get apps over budget: %w", err)
+		}
+		if spent := usage.TotalCost / 10000.0; spent > app.MonthlyBudget {
+			appsOverBudget = append(appsOverBudget, overBudget{AppID: app.ID, AppName: app.Name, MonthlyBudget: app.MonthlyBudget,
+				CurrentSpent: spent, OverByAmount: spent - app.MonthlyBudget})
+		}
+	}
+	sort.Slice(appsOverBudget, func(i, j int) bool { return appsOverBudget[i].OverByAmount > appsOverBudget[j].OverByAmount })
 
 	return map[string]interface{}{
 		"apps_with_budgets":     appsWithBudgets,
