@@ -164,8 +164,40 @@ refuses to render a ServiceMonitor unless one of the two is configured.
 
 ## Tracing
 
-`ENABLE_TRACING` and `TRACING_ENDPOINT` had been parsed into the gateway config
-for some time with nothing behind them. They now drive an OTLP/gRPC exporter.
+Span export is configured with the standard OpenTelemetry variables, resolved
+by `pkg/otelsetup` (see [OTel export foundation](#otel-export-foundation-pkgotelsetup)
+below for the full enablement rule). The legacy `ENABLE_TRACING` and
+`TRACING_ENDPOINT` still work unchanged when no `OTEL_*` variable is set.
+`tracing.Init` (`pkg/tracing/tracing.go`) does the following:
+
+- **Enablement:** export is on when `ENABLE_TRACING=true` or an OTEL trace
+  endpoint (`OTEL_EXPORTER_OTLP_ENDPOINT` or `..._TRACES_ENDPOINT`) is set.
+  It is off with `OTEL_TRACES_EXPORTER=none` or `OTEL_SDK_DISABLED=true`.
+  An OTEL endpoint wins over `TRACING_ENDPOINT`, which is then ignored with
+  an info log.
+- **Exporter:** OTLP over gRPC (default) or `http/protobuf`
+  (`OTEL_EXPORTER_OTLP_[TRACES_]PROTOCOL`). Endpoint, headers, TLS, timeout
+  and compression come from `OTEL_EXPORTER_OTLP_*`. The legacy endpoint is
+  always gRPC, and only that endpoint and its transport security are passed,
+  so it dials exactly as before.
+- **Sampler:** `OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG`, read by the
+  SDK. With neither set, the default is unchanged: parent-based always-on. For
+  example, `parentbased_traceidratio` with `0.1` keeps about a tenth of the
+  traces that start at the gateway, and always follows an inbound
+  `traceparent`'s sampled flag.
+- **Resource:** every span carries `service.name` (`tyk-ai-studio` on Studio,
+  `tyk-microgateway` on the edge), `service.version`, `service.instance.id`,
+  `tyk.edition` (`ce` | `ent`) and `tyk.plane` (`control` | `edge`).
+  `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` override them. The
+  instance ID is the Studio node ID (`pkg/studio/studio.go`) or the
+  microgateway's `EDGE_ID` (`microgateway/internal/server/server.go`; it is
+  empty, and the attribute is left out, on a standalone gateway).
+- **Startup log:** one info line, `OpenTelemetry trace export enabled`, with
+  the protocol. The endpoint is not logged, because it may carry an ingest
+  token. A configuration error is logged as `Tracing disabled`, and the
+  process runs without export.
+- **Embedders:** a host that passes its own `TracerProvider` (`tracing.Use`)
+  bypasses all of this.
 
 One span covers each proxy hop, carrying the same `gen_ai.*` attributes as the
 metrics, named `{operation} {model}` per the conventions, with `codes.Error` and
@@ -304,8 +336,17 @@ are gzip, a 10 s timeout and retry for up to 1 min.
 | `METRICS_AUTH_TOKEN` | — | Requires `Authorization: Bearer <token>` |
 | `METRICS_ALLOW_UNAUTHENTICATED` | `false` | Opt-out for in-cluster scraping |
 | `METRICS_LEGACY_NAMES` | `true` | Also emit the pre-conventions `aistudio_*` series |
-| `ENABLE_TRACING` | `false` | Export spans over OTLP |
-| `TRACING_ENDPOINT` | — | Collector address; `host:port` is dialled insecurely, an `https://` URL uses TLS |
+| `ENABLE_TRACING` | `false` | Export spans over OTLP (legacy; an OTEL trace endpoint also turns export on) |
+| `TRACING_ENDPOINT` | — | Legacy collector address; `host:port` is dialled insecurely, an `https://` URL uses TLS. Ignored when an OTEL endpoint is set |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | — | Collector for traces **and** metrics |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | — | Collector for traces only |
+| `OTEL_EXPORTER_OTLP_[TRACES_]PROTOCOL` | `grpc` | `grpc` or `http/protobuf` |
+| `OTEL_EXPORTER_OTLP_[TRACES_]HEADERS`, `..._INSECURE`, `..._CERTIFICATE`, `..._TIMEOUT`, `..._COMPRESSION` | — | Read by the OpenTelemetry SDK; credential headers over cleartext are refused |
+| `OTEL_TRACES_EXPORTER` | `otlp` | `none` turns trace export off |
+| `OTEL_SDK_DISABLED` | `false` | `true` turns all OTel export off |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | parent-based always-on | Sampler, read by the SDK |
+| `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | — | Override the resource |
+| `TYK_OTEL_ALLOW_INSECURE_CREDENTIALS` | `false` | Let `OTEL_*` credential headers go over cleartext (logged as a warning) |
 | `GATEWAY_SERVER_TIMING` | `false` | Add a `Server-Timing` header and trailer splitting each LLM request into gateway and upstream time |
 
 The Prometheus registry also carries the standard Go runtime and process
@@ -399,6 +440,7 @@ Envoy AI Gateway and other inference gateways.
 | Streaming timing semantics, including under `-race` | `proxy/stream_timing_test.go` |
 | Span attributes, error status, trace joining, model fallback | `proxy/tracing_test.go` |
 | Exporter setup, endpoint parsing, propagation | `pkg/tracing/tracing_test.go` |
+| OTEL_* trace export (gRPC, http/protobuf, headers), resource on both planes, sampler, off switches | `pkg/tracing/otel_env_test.go` |
 | D2 enablement matrix, protocol errors, env and exporter hardening, OTLP delivery (gRPC, HTTP, TLS), resource and schema-URL merges | `pkg/otelsetup/*_test.go` |
 | OTEL_* in Studio's env file reach the process env | `config/load_test.go` |
 | End-to-end streaming metrics through an assembled gateway | `microgateway/tests/integration/streaming_metrics_test.go` |

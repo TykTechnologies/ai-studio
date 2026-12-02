@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"sync"
 
+	aiconfig "github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/pkg/aigateway"
+	"github.com/TykTechnologies/midsommar/v2/pkg/otelsetup"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tracing"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 	aiservices "github.com/TykTechnologies/midsommar/v2/services"
@@ -228,13 +230,14 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 	traceShutdown, err := tracing.Init(context.Background(), tracing.Config{
 		Enabled:        cfg.Observability.EnableTracing,
 		Endpoint:       cfg.Observability.TracingEndpoint,
-		ServiceName:    "tyk-microgateway",
+		ServiceName:    otelsetup.ServiceNameMicrogateway,
 		ServiceVersion: version,
+		InstanceID:     cfg.HubSpoke.EdgeID,
+		Edition:        otelsetup.Edition(aiconfig.IsEnterprise()),
+		Plane:          otelsetup.PlaneEdge,
 	})
 	if err != nil {
 		log.Error().Err(err).Msg("Tracing disabled")
-	} else if cfg.Observability.EnableTracing {
-		log.Info().Str("endpoint", cfg.Observability.TracingEndpoint).Msg("OpenTelemetry tracing enabled")
 	}
 
 	// Refuse new proxy requests while overloaded rather than run out of memory.

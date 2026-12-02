@@ -342,3 +342,40 @@ func TestResolveEndpointNeedsScheme(t *testing.T) {
 		t.Errorf("HTTPS:// refused: %+v, %v", c, err)
 	}
 }
+
+// TRACING_ENDPOINT keeps its pre-OTEL_* meaning on gRPC (moved from
+// pkg/tracing's TestParseEndpoint).
+func TestLegacyGRPCEndpoint(t *testing.T) {
+	cases := []struct {
+		raw          string
+		wantEndpoint string
+		wantInsecure bool
+		wantErr      bool
+	}{
+		{raw: "localhost:4317", wantEndpoint: "localhost:4317", wantInsecure: true},
+		{raw: "http://collector.observability:4317", wantEndpoint: "collector.observability:4317", wantInsecure: true},
+		{raw: "https://collector.example.com:4317", wantEndpoint: "collector.example.com:4317", wantInsecure: false},
+		{raw: "https://", wantErr: true},
+	}
+	for _, tc := range cases {
+		endpoint, insecure, err := legacyGRPCEndpoint(tc.raw)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("legacyGRPCEndpoint(%q) expected an error, got %q", tc.raw, endpoint)
+			}
+			continue
+		}
+		if err != nil || endpoint != tc.wantEndpoint || insecure != tc.wantInsecure {
+			t.Errorf("legacyGRPCEndpoint(%q) = %q, %v, %v; want %q, %v", tc.raw, endpoint, insecure, err, tc.wantEndpoint, tc.wantInsecure)
+		}
+	}
+	// Surrounding spaces are trimmed before the endpoint is used.
+	clearOTELEnv(t)
+	c, err := ResolveTraces(LegacyTraceConfig{Enabled: true, Endpoint: "  otel-collector:4317  "})
+	if err != nil || c.Endpoint != "otel-collector:4317" {
+		t.Errorf("ResolveTraces trimmed endpoint = %+v, %v", c, err)
+	}
+	if _, err := ResolveTraces(LegacyTraceConfig{Enabled: true, Endpoint: "https://"}); err == nil {
+		t.Error("TRACING_ENDPOINT without a host accepted")
+	}
+}

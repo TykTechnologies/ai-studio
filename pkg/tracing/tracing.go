@@ -1,25 +1,22 @@
 // Package tracing wires OpenTelemetry distributed tracing for the LLM proxy.
 //
-// ENABLE_TRACING and TRACING_ENDPOINT have been parsed into the gateway config
-// for some time without anything behind them; this package is what they now
-// drive. When tracing is disabled the global provider stays OpenTelemetry's
-// no-op implementation, so span creation on the request path costs nothing and
-// callers never need to branch on whether it is on.
+// Export is configured by the standard OTEL_* variables and the legacy
+// ENABLE_TRACING / TRACING_ENDPOINT, resolved by pkg/otelsetup. When tracing
+// is disabled the global provider stays OpenTelemetry's no-op implementation,
+// so span creation on the request path costs nothing and callers never need
+// to branch on whether it is on.
 package tracing
 
 import (
 	"context"
 	"fmt"
-	"net/url"
-	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/otelsetup"
+	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/propagation"
-	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -28,8 +25,11 @@ import (
 // create.
 const TracerName = "aistudio/proxy"
 
-// Config describes how to export spans. It mirrors the existing
-// ObservabilityConfig fields rather than introducing new ones.
+// Config describes how to export spans. Enabled and Endpoint are the legacy
+// ENABLE_TRACING and TRACING_ENDPOINT; the standard OTEL_* variables are read
+// from the environment on top of them (otelsetup.ResolveTraces): an OTEL
+// trace endpoint turns export on and wins over Endpoint, and
+// OTEL_TRACES_EXPORTER=none or OTEL_SDK_DISABLED=true turn it off.
 type Config struct {
 	Enabled bool
 	// Endpoint is the OTLP collector address. A bare "host:port" is assumed to
@@ -38,6 +38,11 @@ type Config struct {
 	Endpoint       string
 	ServiceName    string
 	ServiceVersion string
+	// InstanceID is service.instance.id: the Studio node ID or the
+	// microgateway's edge ID.
+	InstanceID string
+	Edition    string // otelsetup.EditionCE or EditionEnt
+	Plane      string // otelsetup.PlaneControl or PlaneEdge
 }
 
 // Shutdown flushes and stops the exporter. It is always non-nil, so callers can
@@ -51,44 +56,44 @@ func noopShutdown(context.Context) error { return nil }
 // The propagator is installed even when tracing is disabled: it costs nothing,
 // and it means an incoming traceparent is still carried through to the upstream
 // provider so a caller's own tracing stays connected across the gateway.
+//
+// The sampler comes from OTEL_TRACES_SAMPLER / OTEL_TRACES_SAMPLER_ARG (read
+// by the SDK); unset, it is parent-based always-on, as before.
 func Init(ctx context.Context, cfg Config) (Shutdown, error) {
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
 		propagation.TraceContext{},
 		propagation.Baggage{},
 	))
 
-	if !cfg.Enabled {
-		return noopShutdown, nil
-	}
-	if strings.TrimSpace(cfg.Endpoint) == "" {
-		return noopShutdown, fmt.Errorf("tracing is enabled but no endpoint is configured")
-	}
-
-	endpoint, insecure, err := parseEndpoint(cfg.Endpoint)
-	if err != nil {
+	signal, err := otelsetup.ResolveTraces(otelsetup.LegacyTraceConfig{Enabled: cfg.Enabled, Endpoint: cfg.Endpoint})
+	if err != nil || !signal.Enabled {
 		return noopShutdown, err
 	}
 
-	opts := []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(endpoint)}
-	if insecure {
-		opts = append(opts, otlptracegrpc.WithInsecure())
-	}
-
-	exporter, err := otlptracegrpc.New(ctx, opts...)
+	exporter, err := signal.SpanExporter(ctx)
 	if err != nil {
 		return noopShutdown, fmt.Errorf("creating OTLP trace exporter: %w", err)
 	}
-
-	attrs := []attribute.KeyValue{attribute.String("service.name", cfg.ServiceName)}
-	if cfg.ServiceVersion != "" {
-		attrs = append(attrs, attribute.String("service.version", cfg.ServiceVersion))
+	res, err := otelsetup.Resource(ctx, otelsetup.Identity{
+		ServiceName: cfg.ServiceName,
+		Version:     cfg.ServiceVersion,
+		InstanceID:  cfg.InstanceID,
+		Edition:     cfg.Edition,
+		Plane:       cfg.Plane,
+	})
+	if err != nil {
+		_ = exporter.Shutdown(ctx)
+		return noopShutdown, fmt.Errorf("building the trace resource: %w", err)
 	}
 
 	provider := sdktrace.NewTracerProvider(
 		sdktrace.WithBatcher(exporter),
-		sdktrace.WithResource(resource.NewSchemaless(attrs...)),
+		sdktrace.WithResource(res),
 	)
 	otel.SetTracerProvider(provider)
+	// The endpoint is not logged: it may carry an ingest token.
+	log.Info().Str("protocol", signal.Protocol).Bool("tracing_endpoint", signal.Endpoint != "").
+		Msg("OpenTelemetry trace export enabled")
 
 	return func(ctx context.Context) error {
 		// Bound the flush so a wedged collector cannot hold up shutdown past the
@@ -97,24 +102,6 @@ func Init(ctx context.Context, cfg Config) (Shutdown, error) {
 		defer cancel()
 		return provider.Shutdown(ctx)
 	}, nil
-}
-
-// parseEndpoint normalises the configured endpoint to the host:port form the
-// OTLP gRPC exporter expects, and reports whether to dial without TLS.
-func parseEndpoint(raw string) (endpoint string, insecure bool, err error) {
-	raw = strings.TrimSpace(raw)
-	if !strings.Contains(raw, "://") {
-		return raw, true, nil
-	}
-
-	u, err := url.Parse(raw)
-	if err != nil {
-		return "", false, fmt.Errorf("invalid tracing endpoint %q: %w", raw, err)
-	}
-	if u.Host == "" {
-		return "", false, fmt.Errorf("tracing endpoint %q has no host", raw)
-	}
-	return u.Host, u.Scheme != "https", nil
 }
 
 // injected holds the provider and propagator installed with Use.
