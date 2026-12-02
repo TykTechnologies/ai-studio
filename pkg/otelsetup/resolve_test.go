@@ -298,3 +298,45 @@ func TestAllowInsecureCredentialsWarns(t *testing.T) {
 		t.Errorf("logged over TLS: %s", buf.String())
 	}
 }
+
+// An OTEL_* endpoint without an http(s):// scheme fails closed: the SDK would
+// log a parse error and export to localhost:4317 instead. The error names the
+// variable, not the value; traces return it, metrics stay off.
+func TestResolveEndpointNeedsScheme(t *testing.T) {
+	for _, name := range []string{"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"} {
+		for _, v := range []string{"10.0.0.7:4317", "collector:4317", "grpc://collector:4317", "http://"} {
+			t.Run(name+"="+v, func(t *testing.T) {
+				setEnv(t, map[string]string{name: v})
+				tr, trErr := ResolveTraces(LegacyTraceConfig{})
+				m, mErr := ResolveMetrics()
+				appliesTo := map[string][2]bool{ // traces, metrics
+					"OTEL_EXPORTER_OTLP_ENDPOINT":         {true, true},
+					"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT":  {true, false},
+					"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": {false, true},
+				}[name]
+				for i, r := range []struct {
+					c   SignalConfig
+					err error
+				}{{tr, trErr}, {m, mErr}} {
+					if !appliesTo[i] {
+						if r.err != nil || r.c.Enabled {
+							t.Errorf("signal %d: %+v, %v; want untouched", i, r.c, r.err)
+						}
+						continue
+					}
+					if r.err == nil || r.c.Enabled {
+						t.Fatalf("signal %d: %+v, %v; want refused", i, r.c, r.err)
+					}
+					if !strings.Contains(r.err.Error(), name) || strings.Contains(r.err.Error(), "4317") {
+						t.Errorf("signal %d: error %q must name %s and not quote the value", i, r.err, name)
+					}
+				}
+			})
+		}
+	}
+	// Mixed case schemes are URLs too.
+	setEnv(t, map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "HTTPS://collector:4317"})
+	if c, err := ResolveTraces(LegacyTraceConfig{}); err != nil || !c.Enabled {
+		t.Errorf("HTTPS:// refused: %+v, %v", c, err)
+	}
+}

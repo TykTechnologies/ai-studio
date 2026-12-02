@@ -402,36 +402,29 @@ func NewMetricExporter(ctx context.Context, c ExporterConfig) (sdkmetric.Exporte
 
 // SpanExporter builds the span exporter for a resolved trace config. With no
 // legacy endpoint the SDK reads everything from the OTEL_EXPORTER_OTLP_*
-// environment; with TRACING_ENDPOINT only the endpoint and its transport
-// security are passed, so the exporter dials it exactly as before the
-// OTEL_* support (other OTEL_EXPORTER_OTLP_* settings still apply).
+// environment. With TRACING_ENDPOINT the exporter is gRPC and only the
+// endpoint and its transport security are passed, so it dials exactly as
+// before the OTEL_* support (other OTEL_EXPORTER_OTLP_* settings, such as
+// headers, still apply).
 func (s SignalConfig) SpanExporter(ctx context.Context) (sdktrace.SpanExporter, error) {
 	if !s.Enabled {
 		return nil, fmt.Errorf("trace export is not enabled")
 	}
-	if s.Protocol == ProtocolHTTPProtobuf {
-		var opts []otlptracehttp.Option
-		if s.Endpoint != "" {
-			if strings.Contains(s.Endpoint, "://") {
-				opts = append(opts, otlptracehttp.WithEndpointURL(withDefaultPath(s.Endpoint, tracesPath)))
-			} else {
-				opts = append(opts, otlptracehttp.WithEndpoint(s.Endpoint), otlptracehttp.WithInsecure())
-			}
-		}
-		return otlptracehttp.New(ctx, opts...)
-	}
-	var opts []otlptracegrpc.Option
 	if s.Endpoint != "" {
 		endpoint, insecure, err := legacyGRPCEndpoint(s.Endpoint)
 		if err != nil {
 			return nil, err
 		}
-		opts = append(opts, otlptracegrpc.WithEndpoint(endpoint))
+		opts := []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(endpoint)}
 		if insecure {
 			opts = append(opts, otlptracegrpc.WithInsecure())
 		}
+		return otlptracegrpc.New(ctx, opts...)
 	}
-	return otlptracegrpc.New(ctx, opts...)
+	if s.Protocol == ProtocolHTTPProtobuf {
+		return otlptracehttp.New(ctx)
+	}
+	return otlptracegrpc.New(ctx)
 }
 
 // MetricExporter builds the metric exporter for a resolved metrics config;
@@ -444,15 +437,4 @@ func (s SignalConfig) MetricExporter(ctx context.Context) (sdkmetric.Exporter, e
 		return otlpmetrichttp.New(ctx)
 	}
 	return otlpmetricgrpc.New(ctx)
-}
-
-// withDefaultPath gives a URL without a path the default signal path (the
-// SDK would otherwise post to "/").
-func withDefaultPath(raw, path string) string {
-	u, err := url.Parse(raw)
-	if err != nil || (u.Path != "" && u.Path != "/") {
-		return raw
-	}
-	u.Path = path
-	return u.String()
 }

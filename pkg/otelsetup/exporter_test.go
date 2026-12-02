@@ -332,8 +332,8 @@ func TestEnvExportersDeliver(t *testing.T) {
 	})
 }
 
-// The legacy TRACING_ENDPOINT: a bare host:port dials without TLS, as before;
-// over OTLP/HTTP a URL without a path posts to /v1/traces.
+// The legacy TRACING_ENDPOINT: gRPC, a bare host:port dialled without TLS,
+// exactly as before the OTEL_* support.
 func TestLegacyEndpointDelivers(t *testing.T) {
 	t.Run("grpc host:port", func(t *testing.T) {
 		g := newGRPCReceiver(t)
@@ -365,25 +365,23 @@ func TestLegacyEndpointDelivers(t *testing.T) {
 		exportSpan(t, exp)
 		wantOne(t, &g.receiver, "traces")
 	})
-	for name, endpoint := range map[string]func(*httpReceiver) string{
-		"http URL without path": func(h *httpReceiver) string { return h.srv.URL },
-		"http host:port":        func(h *httpReceiver) string { return strings.TrimPrefix(h.srv.URL, "http://") },
-	} {
-		t.Run(name, func(t *testing.T) {
-			h := newHTTPReceiver(t, false)
-			setEnv(t, map[string]string{"OTEL_EXPORTER_OTLP_TRACES_PROTOCOL": "http/protobuf"})
-			tr, err := ResolveTraces(LegacyTraceConfig{Enabled: true, Endpoint: endpoint(h)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			exp, err := tr.SpanExporter(context.Background())
-			if err != nil {
-				t.Fatal(err)
-			}
-			exportSpan(t, exp)
-			if got := wantOne(t, &h.receiver, "traces"); got.Path != "/v1/traces" {
-				t.Errorf("path = %q", got.Path)
-			}
-		})
-	}
+	// OTEL_EXPORTER_OTLP_[TRACES_]PROTOCOL applies to OTEL_* endpoints only:
+	// TRACING_ENDPOINT stays gRPC, as it always was.
+	t.Run("protocol env does not apply", func(t *testing.T) {
+		g := newGRPCReceiver(t)
+		setEnv(t, map[string]string{"OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf", "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL": "http/json"})
+		tr, err := ResolveTraces(LegacyTraceConfig{Enabled: true, Endpoint: g.addr})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tr.Protocol != ProtocolGRPC {
+			t.Fatalf("legacy protocol = %q, want grpc", tr.Protocol)
+		}
+		exp, err := tr.SpanExporter(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		exportSpan(t, exp)
+		wantOne(t, &g.receiver, "traces")
+	})
 }

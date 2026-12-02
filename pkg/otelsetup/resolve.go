@@ -88,12 +88,15 @@ func ResolveTraces(legacy LegacyTraceConfig) (SignalConfig, error) {
 		return SignalConfig{}, fmt.Errorf("tracing is enabled but no endpoint is configured")
 	}
 
-	cfg := SignalConfig{Endpoint: legacyEndpoint}
-	var err error
-	if cfg.Protocol, err = signalProtocol(signalTraces); err != nil {
-		return SignalConfig{}, err
-	}
-	if legacyEndpoint != "" {
+	// TRACING_ENDPOINT keeps its pre-OTEL_* meaning exactly: always gRPC.
+	// OTEL_EXPORTER_OTLP_[TRACES_]PROTOCOL applies to OTEL_* endpoints only.
+	cfg := SignalConfig{Endpoint: legacyEndpoint, Protocol: ProtocolGRPC}
+	if legacyEndpoint == "" {
+		var err error
+		if cfg.Protocol, err = signalProtocol(signalTraces); err != nil {
+			return SignalConfig{}, err
+		}
+	} else {
 		if err := CheckEndpoint("TRACING_ENDPOINT", legacyEndpoint); err != nil {
 			return SignalConfig{}, err
 		}
@@ -101,7 +104,7 @@ func ResolveTraces(legacy LegacyTraceConfig) (SignalConfig, error) {
 			return SignalConfig{}, err
 		}
 	}
-	if err := checkEnvTransport(signalTraces, legacyEndpoint, cfg.Protocol); err != nil {
+	if err := checkEnvTransport(signalTraces, legacyEndpoint); err != nil {
 		return SignalConfig{}, err
 	}
 	cfg.Enabled = true
@@ -124,7 +127,7 @@ func ResolveMetrics() (SignalConfig, error) {
 	if err != nil {
 		return SignalConfig{}, err
 	}
-	if err := checkEnvTransport(signalMetrics, "", protocol); err != nil {
+	if err := checkEnvTransport(signalMetrics, ""); err != nil {
 		return SignalConfig{}, err
 	}
 	return SignalConfig{Enabled: true, Protocol: protocol}, nil
@@ -183,7 +186,7 @@ func signalProtocol(s signal) (string, error) {
 // one verbatim), and credential headers must not go over cleartext unless
 // EnvAllowInsecureCredentials is set. legacyEndpoint, when set, is the
 // endpoint actually used.
-func checkEnvTransport(s signal, legacyEndpoint, protocol string) error {
+func checkEnvTransport(s signal, legacyEndpoint string) error {
 	insecure := false
 	// The SDK applies the generic variable, then the signal-specific one.
 	for _, name := range []string{"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_" + string(s) + "_ENDPOINT"} {
@@ -194,13 +197,20 @@ func checkEnvTransport(s signal, legacyEndpoint, protocol string) error {
 		if err := CheckEndpoint(name, v); err != nil {
 			return err
 		}
-		if u, err := url.Parse(v); err == nil {
-			switch strings.ToLower(u.Scheme) {
-			case "http":
-				insecure = true
-			case "https":
-				insecure = false
-			}
+		// The SDK reads these as URLs. Without a scheme ("collector:4317",
+		// the TRACING_ENDPOINT habit) it fails to parse the value, logs it,
+		// and silently exports to its default localhost endpoint instead.
+		u, err := url.Parse(v)
+		if err != nil || u.Host == "" {
+			return fmt.Errorf("%s must be an http:// or https:// URL", name)
+		}
+		switch strings.ToLower(u.Scheme) {
+		case "http":
+			insecure = true
+		case "https":
+			insecure = false
+		default:
+			return fmt.Errorf("%s must be an http:// or https:// URL", name)
 		}
 	}
 	for _, name := range []string{"OTEL_EXPORTER_OTLP_INSECURE", "OTEL_EXPORTER_OTLP_" + string(s) + "_INSECURE"} {
@@ -208,8 +218,10 @@ func checkEnvTransport(s signal, legacyEndpoint, protocol string) error {
 			insecure = strings.EqualFold(v, "true")
 		}
 	}
-	if legacyEndpoint != "" && legacyInsecure(legacyEndpoint, protocol) {
-		insecure = true
+	if legacyEndpoint != "" {
+		if _, legacyInsecure, _ := legacyGRPCEndpoint(legacyEndpoint); legacyInsecure {
+			insecure = true
+		}
 	}
 
 	headersVar := ""
@@ -282,14 +294,4 @@ func legacyGRPCEndpoint(raw string) (endpoint string, insecure bool, err error) 
 		return "", false, fmt.Errorf("TRACING_ENDPOINT has no host")
 	}
 	return u.Host, u.Scheme != "https", nil
-}
-
-// legacyInsecure reports whether TRACING_ENDPOINT is used without TLS: a bare
-// host:port, or an http:// URL.
-func legacyInsecure(raw, protocol string) bool {
-	if protocol == ProtocolGRPC {
-		_, insecure, _ := legacyGRPCEndpoint(raw)
-		return insecure
-	}
-	return !strings.HasPrefix(strings.ToLower(raw), "https://")
 }

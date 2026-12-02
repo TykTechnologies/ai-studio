@@ -227,9 +227,14 @@ metrics. To send traces only, use the traces-specific endpoint or set
 - Everything else the SDK already reads from the environment is left to it:
   endpoint, headers, TLS certificates, timeout, compression, sampler, export
   interval, `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`. Our code passes
-  explicit options only for the legacy `TRACING_ENDPOINT`. A bare `host:port`
-  there dials without TLS, as before. Over `http/protobuf`, a URL without a
-  path posts to `/v1/traces`.
+  explicit options only for the legacy `TRACING_ENDPOINT`. It keeps its old
+  meaning exactly: always gRPC, whatever `OTEL_EXPORTER_OTLP_PROTOCOL` says
+  (the protocol variables apply to `OTEL_*` endpoints only). A bare
+  `host:port` dials without TLS, and an `https://` URL uses TLS.
+- An `OTEL_EXPORTER_OTLP_[TRACES_|METRICS_]ENDPOINT` must be an `http://` or
+  `https://` URL. A bare `host:port` (the `TRACING_ENDPOINT` habit) is an
+  error naming the variable, and that signal stays off. Otherwise the SDK
+  would fail to parse it and silently export to `localhost:4317`.
 - The SDK reads the **process** environment. On the Studio binary the `-env`
   file counts: `config.Get` exports it into the process environment without
   overriding variables that are already set, as the microgateway's
