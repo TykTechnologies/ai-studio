@@ -1,6 +1,6 @@
 Subject: Team Budget Alert: {{.Name}} at {{.Threshold}}% Usage
 
-The team {{.Name}} has {{if eq .Threshold 100}}exceeded{{else}}reached {{.Threshold}}% of{{end}} its monthly budget.
+The team {{.Name}} has {{if eq .Threshold 100}}exceeded{{else}}reached {{.Threshold}}% of{{end}} its {{or .Period "monthly"}} budget.
 {{if eq .Threshold 100}}{{if .HardBlock}}
 Requests from the team's Apps are now refused until the next budget period, or until the team budget is raised or reset.
 {{else}}
