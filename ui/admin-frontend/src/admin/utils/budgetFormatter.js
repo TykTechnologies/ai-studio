@@ -12,6 +12,13 @@ const anchorIn = (year, month, day) => {
 // monthly, as in services/budget.PeriodKind.Effective.
 export const effectivePeriod = (kind) => (kind === "weekly" || kind === "daily" ? kind : "monthly");
 
+// The budget period kinds (budget_period) a period selector offers.
+export const PERIOD_OPTIONS = [
+	{ value: "monthly", label: "Monthly" },
+	{ value: "weekly", label: "Weekly" },
+	{ value: "daily", label: "Daily" },
+];
+
 // "Monthly", "Weekly" or "Daily".
 export const periodLabel = (kind) => {
 	const k = effectivePeriod(kind);

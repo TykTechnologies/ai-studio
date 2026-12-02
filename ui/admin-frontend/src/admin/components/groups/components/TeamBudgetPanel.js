@@ -29,8 +29,7 @@ import {
   errorDetail,
   formatMoney,
 } from "../../../services/teamBudgetsService";
-import { budgetLabel, formatApiPeriod } from "../../../utils/budgetFormatter";
-import { PERIOD_OPTIONS } from "../../common/BudgetField";
+import { PERIOD_OPTIONS, budgetLabel, formatApiPeriod } from "../../../utils/budgetFormatter";
 
 // The team's period from its first to its last day (period_end is the next
 // period's start), as dated by the server, whatever the browser's time zone.

@@ -9,13 +9,7 @@ import {
   Select,
   TextField,
 } from "@mui/material";
-
-// The budget period kinds (budget_period) the period selector offers.
-export const PERIOD_OPTIONS = [
-  { value: "monthly", label: "Monthly" },
-  { value: "weekly", label: "Weekly" },
-  { value: "daily", label: "Daily" },
-];
+import { PERIOD_OPTIONS } from "../../utils/budgetFormatter";
 
 // BudgetField edits a budget where "not set" and 0 are different things:
 // null is the empty choice (no limit, or on a new App the default that

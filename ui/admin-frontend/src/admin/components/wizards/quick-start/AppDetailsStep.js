@@ -18,7 +18,7 @@ import { createApp, updateApp, activateCredential, getCredential } from '../../.
 import { ActionsContainer } from './styles';
 import { PrimaryButton, SecondaryLinkButton } from '../../../styles/sharedStyles';
 import CustomNote from '../../common/CustomNote';
-import { PERIOD_OPTIONS } from '../../common/BudgetField';
+import { PERIOD_OPTIONS } from '../../../utils/budgetFormatter';
 import Icon from '../../../../components/common/Icon';
 
 const AppDetailsStep = () => {
