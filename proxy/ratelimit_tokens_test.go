@@ -133,8 +133,9 @@ func serveOpenAIWithUsage(w http.ResponseWriter, r *http.Request) {
 
 // The tokens are counted once, on the /llm/ hop that was checked, also when
 // /ai/ analyses the response on its own hop as well. A buffered response
-// says how many it used; a streamed one cannot (its headers went out first),
-// and /ai/'s inner hop streams.
+// says how many it used, through /ai/ too: its inner hop streams and sends
+// the count as a trailer, which the bridge sets on its buffered answer. A
+// streamed response cannot (its headers went out first).
 func TestRateLimitTokens_CountedOnce(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -143,7 +144,8 @@ func TestRateLimitTokens_CountedOnce(t *testing.T) {
 	}{
 		{"llm rest", "/llm/rest/primary/v1/chat/completions", failoverChatBody, "11"},
 		{"llm stream", "/llm/stream/primary/v1/chat/completions", failoverStreamBody, ""},
-		{"ai", "/ai/primary/v1/chat/completions", failoverChatBody, ""},
+		{"ai", "/ai/primary/v1/chat/completions", failoverChatBody, "11"},
+		{"unified v1", "/v1/chat/completions", `{"model":"primary/gpt-4o","messages":[{"role":"user","content":"hi"}]}`, "11"},
 		{"ai stream", "/ai/primary/v1/chat/completions", failoverStreamBody, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -168,6 +170,24 @@ func TestRateLimitTokens_CountedOnce(t *testing.T) {
 			assert.Equal(t, "89", remaining, "11 tokens counted once")
 		})
 	}
+}
+
+// Through a Model Router, a buffered answer carries the routed LLM's count.
+func TestRateLimitTokens_TokensUsedThroughARouter(t *testing.T) {
+	t.Parallel()
+	usage := newFakeVendor(t, serveOpenAIWithUsage)
+	h := newRouterHarness(t, routerHarnessOpts{grantRouter: true, mutate: func(h *routerHarness) {
+		h.big.APIEndpoint = usage.server.URL
+		require.NoError(t, h.db.Save(h.big).Error)
+	}})
+	rl := newTestLimiter(t, true, nil)
+	rl.set(h.big.ID, rlRule("tpm", ratelimit.LimitTokens, 100))
+	h.proxy.SetRateLimiter(rl)
+
+	resp, body := h.do(http.MethodPost, "/v1/chat/completions", chatBody("smart/big", false))
+	require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", body)
+	assert.Equal(t, "11", resp.Header.Get("X-RateLimit-Tokens-Used"))
+	assert.Equal(t, "100", resp.Header.Get("X-RateLimit-Remaining"))
 }
 
 // A refusal is recorded as a gateway decision: a ProxyLog row with the 429,
