@@ -147,6 +147,34 @@ func rateLimitTokens(rec *models.LLMChatRecord) int {
 	return input + rec.ResponseTokens
 }
 
+// markStreamTokensUsed sets X-RateLimit-Tokens-Used as a trailer on a
+// stream answered to the gateway's own loopback hop for a request under
+// token rules. The /ai/ bridge streams from the inner hop even for a
+// buffered client request, and a stream's usage is known only at its end;
+// the bridge, which writes its buffered answer after the stream, passes the
+// trailer on (loopbackRelay.streamTrailer).
+func markStreamTokensUsed(w http.ResponseWriter, r *http.Request, vendor, contentEncoding string, body []byte) {
+	if !sendsStreamTokensUsed(r) {
+		return
+	}
+	plain, err := decompressResponseBody(body, contentEncoding)
+	if err != nil {
+		return
+	}
+	u := requestformat.ParseUsage(vendor, plain)
+	if v := ratelimit.TokensUsedHeader(ratelimit.TokenTotal(u.InputTokens, u.OutputTokens, u.TotalTokens)); v != "" {
+		w.Header().Set(http.TrailerPrefix+ratelimit.HeaderTokensUsed, v)
+	}
+}
+
+// sendsStreamTokensUsed reports whether a stream answered to r ends with the
+// token count's trailer (markStreamTokensUsed): it is the loopback hop of a
+// request under token rules.
+func sendsStreamTokensUsed(r *http.Request) bool {
+	res, _ := r.Context().Value(rateLimitResultKey{}).(*ratelimit.Result)
+	return res != nil && IsInternalHop(r)
+}
+
 // setTokensUsedHeader puts X-RateLimit-Tokens-Used on a buffered (non-stream)
 // successful response of a request checked against token rules, as the
 // plugin did: it reads the body, which is then sent as read. A streamed

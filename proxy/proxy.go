@@ -2205,9 +2205,10 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		w.Header()[k] = v
 	}
 	hasResponseFilters := p.hasResponseFilters(llm)
-	if hasResponseFilters {
+	if hasResponseFilters || sendsStreamTokensUsed(r) {
 		// A block holds or ends the stream early and adds an error event,
-		// so the upstream's length is not the client's.
+		// so the upstream's length is not the client's; and a response
+		// with a length cannot carry the token count's trailer.
 		w.Header().Del("Content-Length")
 	}
 	if p.responseHookManager != nil && p.hasResponseHooks() {
@@ -2440,6 +2441,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		}
 	}
 	if !isErr {
+		markStreamTokensUsed(w, r, string(llm.Vendor), resp.Header.Get("Content-Encoding"), fullResponse.Bytes())
 		p.goAnalyzeFor(r, func() {
 			p.analyzeStreamingResponse(llm, app, withUpstreamContentType(upstreamReq, resp), resp.StatusCode, fullResponse.Bytes(), reqBody, responses, time.Now(), resp.Header.Get("Content-Encoding"))
 		})

@@ -185,6 +185,13 @@ func (l *loopbackRelay) watchStream(resp *http.Response) {
 // streamBlocked is the block message the inner hop sent in its trailer, or
 // "". Read it once the driver is done with the response.
 func (l *loopbackRelay) streamBlocked() string {
+	return l.streamTrailer(hdrStreamBlocked)
+}
+
+// streamTrailer is a trailer of the latest successful loopback stream, or
+// "". Read it once the driver is done with the response: the trailer
+// arrives after the body.
+func (l *loopbackRelay) streamTrailer(key string) string {
 	if l == nil {
 		return ""
 	}
@@ -196,7 +203,7 @@ func (l *loopbackRelay) streamBlocked() string {
 	}
 	// A driver may return without reading or closing the body.
 	_ = resp.Body.Close()
-	return resp.Trailer.Get(hdrStreamBlocked)
+	return resp.Trailer.Get(key)
 }
 
 type drainOnClose struct {
