@@ -69,3 +69,16 @@ func (w *warnOnFailure) Export(ctx context.Context, rm *metricdata.ResourceMetri
 	log.Warn().Err(err).Int("failed_exports", failed).Msg("metrics: OTLP metrics export failed; retrying at the next interval")
 	return nil
 }
+
+// Shutdown reports failures not yet warned about (such as the final flush,
+// which the reader exports just before this), then shuts the exporter down.
+func (w *warnOnFailure) Shutdown(ctx context.Context) error {
+	w.mu.Lock()
+	failed := w.failed
+	w.failed = 0
+	w.mu.Unlock()
+	if failed > 0 {
+		log.Warn().Int("failed_exports", failed).Msg("metrics: OTLP metrics export failed; the last interval was not delivered")
+	}
+	return w.Exporter.Shutdown(ctx)
+}

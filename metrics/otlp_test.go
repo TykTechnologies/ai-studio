@@ -292,7 +292,13 @@ func TestOTLPFailuresLeaveMetricsRunning(t *testing.T) {
 		if !strings.Contains(scrape(t, h), "aistudio_llm_requests_total") {
 			t.Error("/metrics lost its series")
 		}
+		// The final flush fails within the minute after the first warning:
+		// Shutdown still reports it.
+		logs.Reset()
 		_ = shutdown(context.Background())
+		if !strings.Contains(logs.String(), "the last interval was not delivered") {
+			t.Errorf("a failed final flush went unreported: %s", logs.String())
+		}
 	})
 }
 

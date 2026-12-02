@@ -25,11 +25,11 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// Server represents the HTTP server
 // metricsFlushTimeout bounds the flush of the last OTLP metrics interval on
 // shutdown.
 const metricsFlushTimeout = 5 * time.Second
 
+// Server represents the HTTP server
 type Server struct {
 	config        *config.Config
 	services      *services.ServiceContainer
@@ -323,21 +323,21 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 	}
 
 	srv := &Server{
-		config:        cfg,
-		services:      serviceContainer,
-		gateway:       gateway,
-		pluginManager: pluginManager,
-		router:        router,
-		server:        server,
-		traceShutdown: traceShutdown,
+		config:          cfg,
+		services:        serviceContainer,
+		gateway:         gateway,
+		pluginManager:   pluginManager,
+		router:          router,
+		server:          server,
+		traceShutdown:   traceShutdown,
 		metricsShutdown: metricsShutdown,
-		overload:      overloadManager,
-		stopOverload:  stopOverload,
-		pluginAuth:    authHooks.CustomAuth,
-		rateLimiter:   rateLimiter,
-		version:       version,
-		buildHash:     buildHash,
-		buildTime:     buildTime,
+		overload:        overloadManager,
+		stopOverload:    stopOverload,
+		pluginAuth:      authHooks.CustomAuth,
+		rateLimiter:     rateLimiter,
+		version:         version,
+		buildHash:       buildHash,
+		buildTime:       buildTime,
 	}
 
 	return srv, nil
