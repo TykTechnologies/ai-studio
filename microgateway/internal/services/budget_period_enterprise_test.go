@@ -4,6 +4,7 @@
 package services
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -132,5 +133,82 @@ func TestEdgeBudget_EmptyAndUnknownPeriodAreMonthly(t *testing.T) {
 	for _, p := range []string{"", "monthly", "fortnightly"} {
 		start, end := calculateBudgetPeriod(p, &anchor, now)
 		assert.True(t, start.Equal(wantStart) && end.Equal(wantEnd), "%q: %v .. %v", p, start, end)
+	}
+}
+
+// The budget summary's apps_over_budget is each App's spend in its current
+// period (TAS-46): a weekly App over budget only in an earlier week of this
+// month is not listed, one over budget in a current week that began last
+// month is listed once, and a monthly App as before.
+func TestEdgeBudgetSummary_OverBudgetIsTheCurrentPeriod(t *testing.T) {
+	type spend struct {
+		kind    budget.PeriodKind
+		at      time.Time
+		dollars float64
+	}
+	cases := []struct {
+		name string
+		now  time.Time
+		apps map[string][]spend // name: weekly unless it starts with "monthly"
+		want map[string]float64
+	}{
+		{
+			name: "earlier week this month",
+			now:  time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC), // the week began Mon Dec 14
+			apps: map[string][]spend{
+				"ended":   {{budget.PeriodWeekly, time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC), 9}, {budget.PeriodWeekly, time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC), 8}, {budget.PeriodWeekly, time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC), 1}},
+				"monthly": {{budget.PeriodMonthly, time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), 7}},
+			},
+			want: map[string]float64{"monthly": 7},
+		},
+		{
+			name: "current week began last month",
+			now:  time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC), // the week began Mon Nov 30
+			apps: map[string][]spend{
+				"current": {{budget.PeriodWeekly, time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC), 9}, {budget.PeriodWeekly, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), 6}},
+				"monthly": {{budget.PeriodMonthly, time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), 9}, {budget.PeriodMonthly, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), 2}},
+			},
+			want: map[string]float64{"current": 6},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			db, repo := setupBudgetServiceTestDB(t)
+			svc := NewDatabaseBudgetService(db, repo, nil).(*DatabaseBudgetService)
+			svc.now = func() time.Time { return c.now }
+			names := map[uint]string{}
+			for name, rows := range c.apps {
+				app := &database.App{Name: name, IsActive: true, MonthlyBudget: 5}
+				if rows[0].kind == budget.PeriodWeekly {
+					app.BudgetPeriod = "weekly"
+				}
+				require.NoError(t, db.Create(app).Error)
+				names[app.ID] = name
+				for _, r := range rows {
+					start, end := budget.SyncPeriod(r.kind, nil, r.at)
+					require.NoError(t, db.Create(&database.BudgetUsage{AppID: app.ID, PeriodStart: start, PeriodEnd: end, TotalCost: r.dollars * 10000}).Error)
+				}
+			}
+
+			summary, err := svc.GetBudgetSummary()
+			require.NoError(t, err)
+			b, err := json.Marshal(summary["apps_over_budget"])
+			require.NoError(t, err)
+			var over []struct {
+				AppID        uint    `json:"app_id"`
+				CurrentSpent float64 `json:"current_spent"`
+			}
+			require.NoError(t, json.Unmarshal(b, &over))
+			got := map[string]float64{}
+			for _, o := range over {
+				_, dup := got[names[o.AppID]]
+				assert.False(t, dup, "%s listed twice", names[o.AppID])
+				got[names[o.AppID]] = o.CurrentSpent
+			}
+			assert.Equal(t, c.want, got)
+			for _, key := range []string{"apps_with_budgets", "total_budget_allocated", "total_spent_this_month", "apps_over_budget", "period_start", "period_end"} {
+				assert.Contains(t, summary, key, "keys unchanged")
+			}
+		})
 	}
 }

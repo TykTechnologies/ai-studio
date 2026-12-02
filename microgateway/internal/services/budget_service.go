@@ -511,7 +511,7 @@ func (s *DatabaseBudgetService) GetBudgetSummary() (map[string]interface{}, erro
 	// that fall inside it, whatever each App's budget period (monthly, weekly
 	// or daily). It is not any App's budget figure; the budget check and
 	// GetBudgetStatus use each App's own period.
-	now := time.Now()
+	now := s.clock()
 	periodStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 	periodEnd := periodStart.AddDate(0, 1, 0).Add(-time.Second)
 
@@ -526,7 +526,9 @@ func (s *DatabaseBudgetService) GetBudgetSummary() (map[string]interface{}, erro
 	// Convert from stored format (dollars * 10000) to dollars for display
 	totalSpent := totalSpentStored / 10000.0
 
-	// Get apps over budget
+	// Get apps over budget: each App's spend in its current budget period,
+	// the usage row whose period contains now (a weekly App's current week
+	// may have begun last month; its earlier weeks are over).
 	// Note: monthly_budget is in dollars, total_cost is in dollars * 10000
 	// We need to compare (total_cost / 10000) > monthly_budget, which is equivalent to total_cost > monthly_budget * 10000
 	var appsOverBudget []struct {
@@ -546,13 +548,13 @@ func (s *DatabaseBudgetService) GetBudgetSummary() (map[string]interface{}, erro
 			(COALESCE(bu.total_cost, 0) / 10000.0) - a.monthly_budget as over_by_amount
 		FROM apps a
 		LEFT JOIN budget_usage bu ON a.id = bu.app_id
-			AND bu.period_start >= ? AND bu.period_end <= ?
+			AND bu.period_start <= ? AND bu.period_end >= ?
 		WHERE a.is_active = true
 			AND a.deleted_at IS NULL
 			AND a.monthly_budget > 0
 			AND COALESCE(bu.total_cost, 0) > a.monthly_budget * 10000
 		ORDER BY over_by_amount DESC
-	`, periodStart, periodEnd).Scan(&appsOverBudget).Error
+	`, now, now).Scan(&appsOverBudget).Error
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to get apps over budget: %w", err)
