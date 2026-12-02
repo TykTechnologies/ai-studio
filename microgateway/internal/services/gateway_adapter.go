@@ -214,17 +214,24 @@ func (a *GatewayServiceAdapter) GetDatasourceByID(id uint) (*models.Datasource, 
 // plugins are not consulted here: the gateway asks them first, through its
 // CustomAuth hook, for endpoints that have any.
 func (a *GatewayServiceAdapter) GetCredentialBySecret(secret string) (*models.Credential, error) {
+	return a.GetCredentialBySecretContext(context.Background(), secret)
+}
+
+// GetCredentialBySecretContext is GetCredentialBySecret with the request's
+// context (coresvc.CredentialBySecretContext), which the proxy passes: an
+// on-demand validation with the hub then joins the request's trace.
+func (a *GatewayServiceAdapter) GetCredentialBySecretContext(ctx context.Context, secret string) (*models.Credential, error) {
 	secretPrefix := secret
 	if len(secret) > 8 {
 		secretPrefix = secret[:8]
 	}
 	log.Debug().Str("secret_prefix", secretPrefix).Str("gateway_type", fmt.Sprintf("%T", a.gatewayService)).Msg("GatewayServiceAdapter.GetCredentialBySecret() called by AI Gateway")
 	
-	return a.tryRegularTokenValidation(secret)
+	return a.tryRegularTokenValidation(ctx, secret)
 }
 
 // tryRegularTokenValidation performs standard microgateway token validation
-func (a *GatewayServiceAdapter) tryRegularTokenValidation(secret string) (*models.Credential, error) {
+func (a *GatewayServiceAdapter) tryRegularTokenValidation(ctx context.Context, secret string) (*models.Credential, error) {
 	// Handle DatabaseGatewayService (standalone/control mode)
 	if gatewayService, ok := a.gatewayService.(*DatabaseGatewayService); ok {
 		log.Debug().Msg("Using DatabaseGatewayService for regular token validation")
@@ -250,7 +257,7 @@ func (a *GatewayServiceAdapter) tryRegularTokenValidation(secret string) (*model
 	if hybridService, ok := a.gatewayService.(*HybridGatewayService); ok {
 		log.Debug().Msg("Using HybridGatewayService for on-demand token validation")
 		
-		tokenResult, err := hybridService.ValidateAPIToken(secret)
+		tokenResult, err := hybridService.ValidateAPITokenContext(ctx, secret)
 		if err == nil {
 			// On-demand token validation succeeded
 			log.Debug().Uint("token_id", tokenResult.TokenID).Str("token_name", tokenResult.TokenName).Uint("app_id", tokenResult.AppID).Msg("On-demand token validated successfully")

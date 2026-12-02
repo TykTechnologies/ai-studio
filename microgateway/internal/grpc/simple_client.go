@@ -486,6 +486,13 @@ func (c *SimpleEdgeClient) GetEventBus() eventbridge.Bus {
 const tokenValidationTimeout = 5 * time.Second
 
 func (c *SimpleEdgeClient) ValidateTokenOnDemand(token string) (*pb.TokenValidationResponse, error) {
+	return c.ValidateTokenOnDemandContext(context.Background(), token)
+}
+
+// ValidateTokenOnDemandContext is ValidateTokenOnDemand for a request: the
+// RPC carries ctx's values (its trace context, so the hub span joins the
+// request's trace) but not its cancellation, and keeps its own timeout.
+func (c *SimpleEdgeClient) ValidateTokenOnDemandContext(ctx context.Context, token string) (*pb.TokenValidationResponse, error) {
 	conn, client := c.connection()
 	if conn == nil || client == nil {
 		return nil, fmt.Errorf("not connected to control instance")
@@ -500,7 +507,7 @@ func (c *SimpleEdgeClient) ValidateTokenOnDemand(token string) (*pb.TokenValidat
 
 	// Requests wait for this call, so it must not hang on a slow or stuck
 	// control instance.
-	ctx, cancel := context.WithTimeout(context.Background(), tokenValidationTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tokenValidationTimeout)
 	defer cancel()
 
 	// Create token validation request

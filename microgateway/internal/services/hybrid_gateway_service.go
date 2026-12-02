@@ -2,6 +2,7 @@
 package services
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -138,6 +139,14 @@ func (h *HybridGatewayService) SetEdgeClient(edgeClient interface{}) {
 // for about a second every five minutes under load and, with a slow hub,
 // refused valid requests.
 func (h *HybridGatewayService) ValidateAPIToken(token string) (*TokenValidationResult, error) {
+	return h.ValidateAPITokenContext(context.Background(), token)
+}
+
+// ValidateAPITokenContext is ValidateAPIToken for a request: ctx (the
+// request's) goes to the control instance on a cache miss, so that call joins
+// the request's trace. Its cancellation does not: the call keeps its own
+// timeout, and requests waiting on the same validation share its answer.
+func (h *HybridGatewayService) ValidateAPITokenContext(ctx context.Context, token string) (*TokenValidationResult, error) {
 	key := h.cacheKey(token)
 	if h.credentials != nil {
 		if res, err, answered := h.validateFromSyncedList(key); answered {
@@ -154,7 +163,7 @@ func (h *HybridGatewayService) ValidateAPIToken(token string) (*TokenValidationR
 	}
 
 	v, err, _ := h.validations.Do(key, func() (interface{}, error) {
-		return h.validateWithControl(token, key)
+		return h.validateWithControl(ctx, token, key)
 	})
 	if err != nil {
 		return nil, err
@@ -239,7 +248,7 @@ func (h *HybridGatewayService) validateFromSyncedList(key string) (res *TokenVal
 // any other failure leaves it to expire at its TTL as before.
 func (h *HybridGatewayService) refreshAhead(token, key string) {
 	_, _, _ = h.validations.Do(key, func() (interface{}, error) {
-		return h.validateWithControl(token, key)
+		return h.validateWithControl(context.Background(), token, key)
 	})
 }
 
@@ -252,7 +261,7 @@ func (h *HybridGatewayService) cacheKey(token string) string {
 // validateWithControl validates a token with the control instance, caches the
 // result under key (the token's cacheKey) and makes sure its App is in local
 // SQLite.
-func (h *HybridGatewayService) validateWithControl(token, key string) (*TokenValidationResult, error) {
+func (h *HybridGatewayService) validateWithControl(ctx context.Context, token, key string) (*TokenValidationResult, error) {
 	started := time.Now()
 	tokenPrefix := token
 	if len(token) > 8 {
@@ -288,7 +297,15 @@ func (h *HybridGatewayService) validateWithControl(token, key string) (*TokenVal
 
 	// Cast to edge client and make validation call
 	if edgeClient, ok := h.edgeClient.(interface{ ValidateTokenOnDemand(string) (*pb.TokenValidationResponse, error) }); ok {
-		resp, err := edgeClient.ValidateTokenOnDemand(token)
+		var resp *pb.TokenValidationResponse
+		var err error
+		if c, ok := edgeClient.(interface {
+			ValidateTokenOnDemandContext(context.Context, string) (*pb.TokenValidationResponse, error)
+		}); ok {
+			resp, err = c.ValidateTokenOnDemandContext(ctx, token)
+		} else {
+			resp, err = edgeClient.ValidateTokenOnDemand(token)
+		}
 		if err != nil {
 			if h.warnings.allow("control-call") {
 				log.Warn().Err(err).Msg("Token validation: call to the control instance failed")

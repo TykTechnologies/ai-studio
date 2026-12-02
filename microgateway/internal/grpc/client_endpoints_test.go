@@ -647,3 +647,25 @@ func TestControlEndpoints_SilentEndpointIsBounded(t *testing.T) {
 	waitLink(t, client, addrB)
 	assert.Less(t, time.Since(start), controlConnectTimeout+3*time.Second)
 }
+
+// A request's token validation carries the request's context but not its
+// cancellation: a client that goes away does not cut a validation other
+// requests may be waiting on, which keeps its own timeout.
+func TestValidateTokenOnDemandContext_IgnoresRequestCancellation(t *testing.T) {
+	a := newSiteControl("a", nil)
+	addrA, _ := a.serve(t, "127.0.0.1:0")
+	client := endpointsClient(t, time.Second, nil, addrA)
+	require.NoError(t, client.Start())
+	waitLink(t, client, addrA)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-a.validating
+		cancel() // the request goes away while the hub is answering
+		time.Sleep(50 * time.Millisecond)
+		close(a.release)
+	}()
+	resp, err := client.ValidateTokenOnDemandContext(ctx, "tok")
+	require.NoError(t, err)
+	assert.Equal(t, "a", resp.AppName)
+}
