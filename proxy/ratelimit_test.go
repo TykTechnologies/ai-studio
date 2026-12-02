@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
@@ -387,6 +388,35 @@ func TestRateLimit_FailoverCountsOncePerAttempt(t *testing.T) {
 	assert.Equal(t, []string{"Primary", "Fallback"}, llms, "one check per attempt")
 	// The client sees the attempt that answered
 	assertLimitHeaders(t, resp.Header, "10", "9")
+}
+
+// A request with no App (none on the context) has no app or user id: rules
+// on those dimensions are skipped, nothing panics.
+func TestRateLimitRequest_NoApp(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/llm/rest/x/v1/chat/completions", nil)
+	r.Header.Set("Authorization", "Bearer k")
+	got := rateLimitRequest(r, nil)
+	assert.Zero(t, got.AppID)
+	assert.Zero(t, got.UserID)
+	assert.Equal(t, "Bearer k", got.Authorization)
+}
+
+// A RateLimiter other than ratelimit.Limiter may refuse without naming the
+// rule: the 429 still goes out, direct and on the loopback hop.
+func TestRespondRateLimited_WithoutARule(t *testing.T) {
+	res := &ratelimit.Result{Decision: ratelimit.Refuse, Headers: map[string]string{"Retry-After": "30"}}
+	direct := httptest.NewRecorder()
+	respondRateLimited(direct, httptest.NewRequest(http.MethodPost, "/llm/rest/x", nil), res)
+	assert.Equal(t, http.StatusTooManyRequests, direct.Code)
+	assert.Equal(t, "30", direct.Header().Get("Retry-After"))
+	assert.Contains(t, direct.Body.String(), "Rate limit exceeded")
+
+	loop := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/llm/call/x", nil)
+	req.Header.Set(hdrInternalHop, "token")
+	respondRateLimited(loop, req, res)
+	assert.Equal(t, http.StatusTooManyRequests, loop.Code)
+	assert.Equal(t, "Rate limit exceeded", decodeOAIError(t, loop.Body.Bytes()).Message)
 }
 
 // The model dimension gets the model the allowed-models check passed. A

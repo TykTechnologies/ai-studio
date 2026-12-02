@@ -44,10 +44,11 @@ func rateLimitUserID(app *models.App) uint {
 // claim, else the Authorization header, which the limiter hashes.
 func rateLimitRequest(r *http.Request, app *models.App) ratelimit.Request {
 	req := ratelimit.Request{
-		AppID:         app.ID,
-		UserID:        rateLimitUserID(app),
 		Authorization: r.Header.Get("Authorization"),
 		LLMSlug:       mux.Vars(r)["llmSlug"],
+	}
+	if app != nil { // without one, app_id and user_id rules are skipped
+		req.AppID, req.UserID = app.ID, rateLimitUserID(app)
 	}
 	req.Model, _ = r.Context().Value("model_name").(string)
 	if ident := AuthIdentityFromContext(r.Context()); ident != nil {
@@ -93,12 +94,16 @@ func respondRateLimited(w http.ResponseWriter, r *http.Request, res *ratelimit.R
 	for k, v := range res.Headers {
 		w.Header().Set(k, v)
 	}
-	msg := "Rate limit exceeded: " + res.RefusedBy.RuleName
+	msg, rule := "Rate limit exceeded", ""
+	if res.RefusedBy != nil { // set by ratelimit.Limiter; another RateLimiter may not
+		rule = res.RefusedBy.RuleName
+		msg += ": " + rule
+	}
 	if r.Header.Get(hdrInternalHop) == "" {
 		respondWithError(w, http.StatusTooManyRequests, msg, nil, false)
 		return
 	}
-	slog.Error("api client error", "message", "rate limit exceeded", "rule", res.RefusedBy.RuleName, "status", http.StatusTooManyRequests)
+	slog.Error("api client error", "message", "rate limit exceeded", "rule", rule, "status", http.StatusTooManyRequests)
 	writeOAIError(w, http.StatusTooManyRequests, &APIError{Message: msg}) // rate_limit_error, rate_limit_exceeded
 }
 
