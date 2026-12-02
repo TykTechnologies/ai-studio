@@ -3,7 +3,7 @@
 Team budgets add two things on top of the per-App and per-LLM budgets described in [Budgeting.md](Budgeting.md):
 
 1. **Team cost reporting**: spend per team (`models.Group`, shown as "Teams" in the UI) over any date range, for every team, whether or not it has a budget.
-2. **Team budget setting**: a monthly budget per team that works as both
+2. **Team budget setting**: a budget per team, for each monthly, weekly or daily period, that works as both
    - a **ceiling** on the combined spend of the team's Apps, and
    - an **allocation pool** that new Apps draw their App budget from.
 
@@ -65,13 +65,16 @@ The first boot after the upgrade backfills `apps.team_id` and `llm_chat_records.
 | Monthly budget | `team_budgets.monthly_budget` | `null`: the team is **unmanaged** (no pool, no ceiling). `0`: an empty pool and a zero ceiling. `> 0`: the pool and the ceiling. |
 | Default App allocation | `team_budgets.default_app_allocation` | What a new App draws from the pool when it is created with no budget. It is capped at what is left unallocated, so it can be 0. |
 | Enforcement | `team_budgets.enforcement` | `alert_only` (default): notify only. `hard_block`: refuse every App of the team once its spend reaches the budget. For a budget of 0 that is immediately. |
-| Budget start date | `team_budgets.budget_start_date` | Periods run monthly from this day of the month (the 1st when empty). Anchor days past the end of a short month fall on its last day. A reset starts the period at the reset itself. |
+| Budget period | `team_budgets.budget_period` | `monthly`, `weekly` or `daily`; `''` (unset) is monthly (TAS-46). The period rules are those of App and LLM budgets (`budget.Period`; see Budget Period in `Budgeting.md`): monthly in the server's time zone as before, weekly and daily in UTC. |
+| Budget start date | `team_budgets.budget_start_date` | The period's anchor: monthly periods run from this day of the month (the 1st when empty; anchor days past the end of a short month fall on its last day), weekly ones from this day's UTC date (Mondays when empty). A reset starts the period at the reset itself. |
 
 With the switch on, the Default team's budget of 0 means:
 - Apps created for users in no other team get 0 and are refused until an administrator allocates to them.
 - An alert-only Default team also raises its 100% alert as soon as Apps it holds that have no limit spend anything.
 
 ## Allocation
+
+**Period inheritance (D4, TAS-46).** When an App is created in a managed team, or allocated to one, and has no `budget_period` of its own, it copies the team's, next to the existing copy of the team's `budget_start_date`. The copy is stored on the App row, so it reaches edges through the normal App sync. An App's own period wins. A later change to the team's period does not change Apps already in the team.
 
 Allocation applies only while the switch is on and the App's team is managed.
 
@@ -162,7 +165,7 @@ Studio's alerts used to run only after embedded-gateway requests, so microgatewa
 | `GET /api/v1/team-budgets/settings` | groups read | Global switch |
 | `PUT /api/v1/team-budgets/settings` | groups write | `{"enabled": bool}` |
 | `GET /api/v1/groups/:id/budget` | groups read | Report: budget, period, spent, chat spent, allocated/unallocated, flags, per-App rows (including deleted Apps that spent this period) |
-| `PUT /api/v1/groups/:id/budget` | groups write | `{monthly_budget, default_app_allocation, enforcement, budget_start_date}` |
+| `PUT /api/v1/groups/:id/budget` | groups write | `{monthly_budget, default_app_allocation, enforcement, budget_start_date, budget_period}`. The body sets the whole budget: an omitted `budget_period` is `''` (monthly). An unknown period is 400. |
 | `DELETE /api/v1/groups/:id/budget` | groups delete | Make the team unmanaged |
 | `POST /api/v1/groups/:id/budget/reset` | groups write | Start a new period now |
 | `GET /api/v1/analytics/team-costs?start_date&end_date` | analytics read | Cost, tokens and requests per team (every live team, plus deleted teams that spent), plus unattributed spend |

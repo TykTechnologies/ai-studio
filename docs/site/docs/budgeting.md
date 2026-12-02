@@ -8,7 +8,7 @@ The primary goals of the Budget Control system are:
 
 *   **Prevent Overspending:** Set hard limits on costs associated with LLM API calls.
 *   **Cost Allocation:** Track and enforce spending limits at different granularities (e.g., per organization, per specific LLM configuration).
-*   **Predictability:** Provide better predictability for monthly AI operational costs.
+*   **Predictability:** Provide better predictability for AI operational costs, month by month, week by week or day by day.
 
 ## Scope & Configuration
 
@@ -22,7 +22,7 @@ Budgets are typically configured by administrators and applied at specific level
 
 *   **Limit Amount:** The maximum monetary value allowed (e.g., $500).
 *   **Currency:** The currency the budget is defined in (e.g., USD).
-*   **Time Period:** The reset interval for the budget, typically monthly (e.g., resets on the 1st of each month).
+*   **Time Period:** How often the budget renews: monthly (the default), weekly or daily. See [Budget Periods](#budget-periods).
 *   **Scope:** Which entity the budget applies to (Organization, specific LLM Configuration ID, etc.).
 
 Administrators configure these budgets via the Tyk AI Studio UI or API.
@@ -38,6 +38,24 @@ A budget can be empty or a number, and the two mean different things:
 In the UI the budget field is an explicit choice between "No limit" and "Fixed amount". On a new App the first choice is "Default": the App's team's allocation when the team has a budget pool, otherwise the platform default (`DEFAULT_APP_BUDGET`), otherwise no limit.
 
 > **Upgrading from earlier versions:** a budget of 0 used to mean "no limit". When the new version first starts, stored App and LLM budgets of 0 are changed to "no limit" automatically, so nothing starts blocking. Scripts and integrations that send `monthly_budget: 0` to mean "no limit" must send `null` (or leave the field out) instead.
+
+## Budget Periods
+
+App, LLM and team budgets each have a **budget period**: how often the money renews. Set it with the budget, in the UI or as `budget_period` in the API (`"monthly"`, `"weekly"` or `"daily"`). The amount keeps its API name, `monthly_budget`, whatever the period; it is the limit for one period.
+
+| Period | When it renews |
+|---|---|
+| Monthly (the default; `budget_period` empty) | On the day of the month of the budget start date, at midnight in the server's time zone, or on the 1st when there is no start date. A start date on the 29th to 31st renews on the last day of shorter months. This is unchanged from earlier versions. |
+| Weekly | Every seven days at 00:00 **UTC**, from the budget start date's day, or on Mondays (ISO weeks) when there is no start date. |
+| Daily | Every day at 00:00 **UTC**. |
+
+Weekly and daily periods are computed in UTC on AI Studio and on every gateway, so they all agree on when a period starts, and the UI shows the same dates.
+
+**Resetting a budget.** **Reset budget** on an App (`POST /api/v1/apps/{id}/reset-budget`) sets its budget start date to the moment of the reset, so the spend before it no longer counts. For a weekly budget the reset day becomes the day its weeks start: a weekly App reset on a Wednesday renews every Wednesday at 00:00 UTC from then on. Gateways count from the moment of the reset, AI Studio's own gateway from 00:00 UTC of the reset day (as for monthly budgets, where it counts from midnight of the reset day in the server's time zone).
+
+**Teams.** A team budget has a period too (Enterprise). An App takes its team's period when it is created in the team, or allocated to it, unless the App has a period of its own, in the same way as it takes the team's start date: the period is copied onto the App. Changing a team's period later does not change its existing Apps; set theirs if they should follow.
+
+> **Upgrading:** weekly and daily periods need **AI Studio 2.4 on every replica and 2.4 on every gateway**. Upgrade them all before switching any budget to weekly or daily. Until then, older replicas and gateways enforce those budgets as monthly.
 
 ## Enforcement
 
@@ -66,7 +84,7 @@ When running multiple Microgateways in a hub-and-spoke architecture, budget trac
 
 4. **Blocks:** the same pulse lists the Apps every gateway must refuse regardless of its local numbers: Apps with a budget of $0, and Apps whose [team](#team-budgets-enterprise) has spent a blocking team budget. Gateways keep this list across restarts.
 
-5. **LLM budgets (Enterprise):** the pulse also carries the total spend of every LLM with a monthly budget, in that LLM's own budget period, and the LLMs every gateway must refuse: those with a budget of $0 and those whose budget is spent. A gateway refuses a request to an LLM whose budget is spent (spend at or over the budget) (by AI Studio's figure, or by its own spend since that figure if higher) with the same 403 as an App budget refusal, for example `Budget limit exceeded: LLM monthly budget exceeded: current=0.010992, estimated=0.00, limit=0.0005`. A change to an LLM's budget in AI Studio (raised, lowered, set to $0 or removed) reaches the gateways with the next pulse, without a configuration push. Gateways keep the list of refused LLMs across restarts; a restarted gateway re-learns the spend of LLMs still under budget at the next pulse (30 seconds by default). LLM budgets on gateways are Enterprise only, as on AI Studio; Community Edition is unchanged. AI Studio and the gateways must both be on 2.3: an older AI Studio sends no LLM budgets, and the gateway then enforces only what it has learned before.
+5. **LLM budgets (Enterprise):** the pulse also carries the total spend of every LLM with a budget, in that LLM's own budget period, and the LLMs every gateway must refuse: those with a budget of $0 and those whose budget is spent. A gateway refuses a request to an LLM whose budget is spent (spend at or over the budget) (by AI Studio's figure, or by its own spend since that figure if higher) with the same 403 as an App budget refusal, for example `Budget limit exceeded: LLM monthly budget exceeded: current=0.010992, estimated=0.00, limit=0.0005`. A change to an LLM's budget in AI Studio (raised, lowered, set to $0 or removed) reaches the gateways with the next pulse, without a configuration push. Gateways keep the list of refused LLMs across restarts; a restarted gateway re-learns the spend of LLMs still under budget at the next pulse (30 seconds by default). LLM budgets on gateways are Enterprise only, as on AI Studio; Community Edition is unchanged. AI Studio and the gateways must both be on 2.3: an older AI Studio sends no LLM budgets, and the gateway then enforces only what it has learned before. Before its first pulse, a gateway uses the LLM's budget period from its configuration.
 
 6. **Alerts:** each pulse also has AI Studio check the Apps whose spend moved at the gateways against their App, LLM and team budgets, so the 80% and 100% alerts fire for gateway traffic too.
 
@@ -78,8 +96,8 @@ This provides **eventually-accurate** budget control. There may be a slight over
 
 Budgets can also be set per **team**. A team budget is both:
 
-*   **A ceiling:** the most all of the team's Apps may spend together in a month. It can alert only, or also block the team's Apps once it is reached.
-*   **An allocation pool:** when an App is created for a member of the team, it gets a default allocation from the pool, capped at what is left. When the pool is empty, the App gets nothing and its requests are refused until an administrator allocates to it. Deleting an App returns its allocation to the pool; the money it already spent this month still counts towards the team.
+*   **A ceiling:** the most all of the team's Apps may spend together in a budget period (a month unless the team's budget has a weekly or daily [period](#budget-periods)). It can alert only, or also block the team's Apps once it is reached.
+*   **An allocation pool:** when an App is created for a member of the team, it gets a default allocation from the pool, capped at what is left. When the pool is empty, the App gets nothing and its requests are refused until an administrator allocates to it. Deleting an App returns its allocation to the pool; the money it already spent this period still counts towards the team.
 
 **Which team an App belongs to.** Users can belong to several teams, so each App is attributed to one team when it is created:
 
