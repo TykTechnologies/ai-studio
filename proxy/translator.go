@@ -130,13 +130,8 @@ func (p *Proxy) runDriverAttempt(ctx context.Context, r *http.Request, a llmAtte
 	}
 	messages := attemptReq.DriverMessages(internalConf.Vendor)
 
-	// The attempt context is detached from the request's, so carry the
-	// Server-Timing recorder (if any) across for the loopback transport.
-	if rt := timingFrom(r.Context()); rt != nil {
-		ctx = withRequestTiming(ctx, rt)
-	}
-	// And the request ids, so the inner hop logs under the client's id.
-	ctx = withRequestIDsFrom(ctx, r)
+	// ctx derives from the request's, so the Server-Timing recorder and the
+	// request ids (the inner hop logs under the client's id) come with it.
 	if relay != nil {
 		ctx = withLoopbackRelay(ctx, relay)
 	}
@@ -294,7 +289,7 @@ func (p *Proxy) CreateChatCompletionHandler(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// The outer hop's own span. The loopback attempts run on a detached
+	// The outer hop's own span. The loopback transport injects no trace
 	// context, so loopbackHeaders carries this span's context across the hop
 	// and the inner hop (and the vendor call) join the caller's trace.
 	r, outerSpan := startProxySpan(r, conf)
@@ -328,8 +323,12 @@ func (p *Proxy) CreateChatCompletionHandler(w http.ResponseWriter, r *http.Reque
 	// Walk the failover waterfall: the primary first, then each rung in turn
 	// while the failure is one the primary's triggers say to fail over on.
 	// With no waterfall this is exactly one attempt, as before.
+	//
+	// The attempts run on the request's context: a client that leaves cancels
+	// the inner /llm/ hop (which releases its rate-limit slots and stops the
+	// vendor generating), and no further rung is started for it.
 	plan := chatPlan(p.planFailover(conf, req.Model, r))
-	overall, cancelAll := context.WithTimeout(context.Background(), p.config.llmTimeout())
+	overall, cancelAll := context.WithTimeout(r.Context(), p.config.llmTimeout())
 	defer cancelAll()
 
 	var (
@@ -564,6 +563,13 @@ func (p *Proxy) handleChatCompletionStream(
 		}
 	}
 
+	// The attempts run on the request's context, as on the buffered path: a
+	// client that leaves cancels the inner /llm/ hop (which releases its
+	// rate-limit slots and stops the vendor generating), and no further rung
+	// is started for it.
+	overall, cancelAll := context.WithTimeout(r.Context(), p.config.llmTimeout())
+	defer cancelAll()
+
 	// relay holds the cache headers of the attempt in flight; they go out
 	// with the first frame, when the header map is committed.
 	var relay *loopbackRelay
@@ -575,7 +581,12 @@ func (p *Proxy) handleChatCompletionStream(
 		if framesSent == 0 {
 			relay.applyTo(w.Header())
 		}
-		fmt.Fprintf(w, "data: %s\n\n", jsonBytes)
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", jsonBytes); err != nil {
+			// The client is gone: end the attempt (and the waterfall) now,
+			// even if the server has not yet cancelled the request.
+			cancelAll()
+			return fmt.Errorf("failed to write chunk to client: %w", err)
+		}
 		flusher.Flush()
 		framesSent++
 		return nil
@@ -585,8 +596,6 @@ func (p *Proxy) handleChatCompletionStream(
 	// has been written: once the first frame is out the response is committed
 	// to this attempt, and a later failure is reported in-band as before.
 	plan := chatPlan(p.planFailover(conf, req.Model, r))
-	overall, cancelAll := context.WithTimeout(context.Background(), p.config.llmTimeout())
-	defer cancelAll()
 
 	var (
 		resp   *llms.ContentResponse
