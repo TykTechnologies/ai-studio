@@ -137,9 +137,13 @@ func (s *DatabaseBudgetService) checkLLMBudget(llmID *uint, estimatedCost float6
 	}
 	// The budget the last sync carried, which follows a change in Studio at
 	// once; the LLM config only after the next config push. The config also
-	// gives the period until a sync names one.
-	cfg, cfgErr := s.llmBudgetConfig(*llmID)
+	// gives the period until a sync names one. A synced LLM with no budget
+	// returns before the config is read, keeping the hot path to the cache.
 	limit, synced := s.llmBudgetSpend().Limit(*llmID)
+	if synced && limit <= 0 {
+		return 0, 0, nil
+	}
+	cfg, cfgErr := s.llmBudgetConfig(*llmID)
 	if !synced {
 		if cfgErr != nil {
 			return 0, 0, fmt.Errorf("%w: reading LLM %d: %v", services.ErrBudgetCheckUnavailable, *llmID, cfgErr)
@@ -540,20 +544,17 @@ func (s *DatabaseBudgetService) GetBudgetSummary() (map[string]interface{}, erro
 		OverByAmount  float64 `json:"over_by_amount"`
 	}
 	var budgeted []database.App
-	if err := s.db.Where("is_active = ? AND monthly_budget > 0", true).Find(&budgeted).Error; err != nil {
+	if err := s.db.Select("id", "name", "monthly_budget", "budget_period", "budget_start_date").
+		Where("is_active = ? AND monthly_budget > 0", true).Find(&budgeted).Error; err != nil {
+		return nil, fmt.Errorf("failed to get apps over budget: %w", err)
+	}
+	spentByApp, err := s.currentPeriodSpend(budgeted, now)
+	if err != nil {
 		return nil, fmt.Errorf("failed to get apps over budget: %w", err)
 	}
 	appsOverBudget := []overBudget{}
 	for _, app := range budgeted {
-		start, end := calculateBudgetPeriod(app.BudgetPeriod, app.BudgetStartDate, now)
-		usage, err := s.repo.GetBudgetUsage(app.ID, nil, start, end)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("failed to get apps over budget: %w", err)
-		}
-		if spent := usage.TotalCost / 10000.0; spent > app.MonthlyBudget {
+		if spent, ok := spentByApp[app.ID]; ok && spent > app.MonthlyBudget {
 			appsOverBudget = append(appsOverBudget, overBudget{AppID: app.ID, AppName: app.Name, MonthlyBudget: app.MonthlyBudget,
 				CurrentSpent: spent, OverByAmount: spent - app.MonthlyBudget})
 		}
@@ -568,4 +569,36 @@ func (s *DatabaseBudgetService) GetBudgetSummary() (map[string]interface{}, erro
 		"period_start":          periodStart,
 		"period_end":            periodEnd,
 	}, nil
+}
+
+// overBudgetKeysPerQuery bounds the (app, period) keys in one query: three
+// bind variables each, under SQLite's oldest limit of 999.
+const overBudgetKeysPerQuery = 300
+
+// currentPeriodSpend returns each App's spend in dollars in its current
+// budget period, read by the period's exact key (app_id, period_start,
+// period_end) as GetBudgetUsage reads it, in one query per
+// overBudgetKeysPerQuery Apps. An App with no usage row is absent.
+func (s *DatabaseBudgetService) currentPeriodSpend(apps []database.App, now time.Time) (map[uint]float64, error) {
+	spent := make(map[uint]float64, len(apps))
+	for lo := 0; lo < len(apps); lo += overBudgetKeysPerQuery {
+		chunk := apps[lo:min(lo+overBudgetKeysPerQuery, len(apps))]
+		keys := make([]string, len(chunk))
+		args := make([]interface{}, 0, 3*len(chunk))
+		for i, app := range chunk {
+			start, end := calculateBudgetPeriod(app.BudgetPeriod, app.BudgetStartDate, now)
+			keys[i] = "(app_id = ? AND period_start = ? AND period_end = ?)"
+			args = append(args, app.ID, start, end)
+		}
+		var rows []database.BudgetUsage
+		if err := s.db.Select("app_id", "total_cost").Where(strings.Join(keys, " OR "), args...).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		// The key is unique (idx_budget_app_period) and each App asks for one
+		// period, so there is at most one row per App.
+		for _, row := range rows {
+			spent[row.AppID] = row.TotalCost / 10000.0
+		}
+	}
+	return spent, nil
 }
