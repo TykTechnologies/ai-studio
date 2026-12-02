@@ -307,9 +307,16 @@ Errors never quote an endpoint or a header value.
 **It builds explicitly configured exporters**
 (`NewSpanExporter` / `NewMetricExporter(ctx, ExporterConfig)`, gRPC and
 `http/protobuf`). These builders moved from the Enterprise `otelexport`
-package. `ExporterConfig` keeps that exporters file's YAML keys. Header values
-may be `env:NAME` or `file:/path` and are resolved at build time. A `file:` path or `tls.*_file` path that still contains `..` after cleaning is refused (defence in depth). Defaults
-are gzip, a 10 s timeout and retry for up to 1 min.
+package, which now calls them. `ExporterConfig` keeps that exporters file's
+YAML keys. Header values may be `env:NAME` or `file:/path` and are resolved at
+build time. A `file:` path or `tls.*_file` path that still contains `..`
+after cleaning is refused (defence in depth). Defaults are gzip, a 10 s
+timeout and retry for up to 1 min.
+- The Enterprise exporters file keeps its presets, signals, sampling and
+  batching. Each entry's transport (and, for `signals: [metrics]`, its
+  metrics endpoint) is validated by `ExporterConfig.Validate`. Preset
+  credentials (Langfuse Basic auth, the Datadog API key) are passed as
+  `AuthHeaders`.
 - Every transport setting is passed explicitly, so `OTEL_EXPORTER_OTLP_*`
   (headers in particular) never leaks into an explicitly configured
   destination. An `http/protobuf` `host:port` is sent as an `https://` URL, so
@@ -333,6 +340,11 @@ are gzip, a 10 s timeout and retry for up to 1 min.
   `tyk-microgateway` on the edge. These are the names core traces already
   used, so existing dashboards keep working. Nodes are told apart by
   `tyk.plane` and `service.instance.id`.
+- Enterprise agent traces and agent metrics use the same resource:
+  `service.name` stays `tyk-ai-studio`, and `tyk.edition=ent` and
+  `tyk.plane=control` are added. The agent traces keep their mapping's
+  schema URL (semconv 1.41.0), merged onto the schemaless resource.
+  `tyk.edition` and `tyk.plane` are registered in the Enterprise Weaver model.
 - The resource is schemaless on purpose. `resource.Merge` refuses two
   different schema URLs, and the resources it meets carry different ones: the
   SDK's `resource.Default()` and the Enterprise agent-trace resource

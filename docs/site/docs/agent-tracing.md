@@ -671,6 +671,7 @@ From the Tyk Weaver registry the exporter is checked against:
 | `tyk.credential.id` | string | Opaque id of the credential that made the call. |
 | `tyk.datasource.id` | string | Studio catalogue id of the datasource. |
 | `tyk.duration.upper_bound` | string | "true" when the duration is an upper bound (an inferred client-side tool). |
+| `tyk.edition` | string | Resource: Tyk AI Studio edition of the exporting node: ce or ent. |
 | `tyk.event.name` | string | Name of the policy, filter or target of the event. |
 | `tyk.event.outcome` | string | Outcome of the gateway event: allow, block, skip, ... |
 | `tyk.event.reason` | string | Reason given for the gateway event. |
@@ -683,6 +684,7 @@ From the Tyk Weaver registry the exporter is checked against:
 | `tyk.llm.id` | string | Studio catalogue id of the LLM. |
 | `tyk.mcp.server` | string | MCP server the tool belongs to. |
 | `tyk.openai.previous_response_id` | string | OpenAI Responses previous_response_id the request chained to. |
+| `tyk.plane` | string | Resource: plane of the exporting node: control (AI Studio) or edge (microgateway). |
 | `tyk.policy.id` | string | Policy of a policy event. |
 | `tyk.request.id` | string | The gateway's request id (X-Tyk-AI-Request-ID) on an LLM span where a guardrail or filter acted: the id its compliance events record as metadata.request_id. |
 | `tyk.rollup.cost_micros` | int | Cost under an agent span, in micro-units. |
