@@ -164,8 +164,57 @@ left a no-op, so its `Record*` calls do nothing and every other instrument
 keeps recording. If the Prometheus exporter itself cannot be created,
 `metrics.InitE` returns the error (`metrics.Init` logs it at error level) and
 metrics stay off: no handler, no `/metrics` route, every recorder a no-op.
-Studio and the Microgateway log `Prometheus metrics disabled` and keep
-serving. The happy path is unchanged.
+With OTLP push on, the Prometheus reader is left out with a warning and push
+continues. Studio and the Microgateway log the error and keep serving. The
+happy path is unchanged.
+
+### OTLP push
+
+The core metrics can also be pushed to an OpenTelemetry collector over OTLP
+(gRPC or HTTP/protobuf), next to or instead of the Prometheus scrape.
+
+- **How it is built (epic design D1):** `metrics.OTLPOptions` adds a periodic
+  reader over the OTLP exporter as a **second reader on the same
+  MeterProvider** as the Prometheus reader. No instrument or `Record*`
+  function changes, and scrape and push read the same aggregation, so they
+  agree by construction. Every core instrument is pushed: the `aistudio_*`
+  series, the `gen_ai.*` instruments, the legacy-name series while
+  `METRICS_LEGACY_NAMES=true`, and the agent tracing instruments.
+- **Not pushed (Prometheus only):** the Go runtime and process collectors, and
+  the microgateway's own `microgateway_*` collectors (database pools, SQLite
+  size, control link, config source, pulse drops, credential sync). These are
+  Prometheus collectors, not OpenTelemetry instruments.
+- **When push is on (D2, standard OTel rules, resolved by
+  `otelsetup.ResolveMetrics`):**
+  - `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` is
+    set. **The generic endpoint turns on traces and metrics alike**: an
+    operator who sets it for traces starts pushing metrics too, unless they
+    also set `OTEL_METRICS_EXPORTER=none`.
+  - `OTEL_METRICS_EXPORTER=none` or `OTEL_SDK_DISABLED=true` turns push off.
+  - The protocol comes from `OTEL_EXPORTER_OTLP_[METRICS_]PROTOCOL` (`grpc`,
+    the default, or `http/protobuf`). Headers, TLS, timeout, compression and
+    temporality come from the standard `OTEL_EXPORTER_OTLP_*` variables, and
+    the interval from `OTEL_METRIC_EXPORT_INTERVAL` (default 60s).
+- **Resource:** the node's identity, as on its traces: `service.name`
+  (`tyk-ai-studio` on Studio, `tyk-microgateway` on the edge),
+  `service.version`, `service.instance.id` (the Studio node ID or the edge ID),
+  `tyk.edition` (`ce` or `ent`) and `tyk.plane` (`control` or `edge`).
+  `OTEL_RESOURCE_ATTRIBUTES` and `OTEL_SERVICE_NAME` override it. The resource
+  is set only when push is on, so with push off `/metrics` (`target_info`
+  included) is exactly what it was.
+- **Push without scrape:** set `ENABLE_METRICS=false` (or
+  `METRICS_ENABLED=false` on Studio) together with the OTEL endpoint. There is
+  no Prometheus reader and no `/metrics` route, and push continues.
+- **Failures never stop the process:**
+  - An invalid OTEL setting (for example `http/json`, an exporter other than
+    `otlp`, or credentials over cleartext) is logged as `OTLP metrics push
+    disabled`, and metrics run without push.
+  - A collector that cannot be reached is logged as a warning (`OTLP metrics
+    export failed`), at most once a minute, with the count of failed exports.
+- **Shutdown:** on graceful shutdown (Studio `Stop`, microgateway `Shutdown`)
+  the last interval is flushed, bounded by 5 seconds.
+- **Embedders:** a host that passes its own MeterProvider
+  (`InitWithProvider`) exports however it likes; nothing changes for it.
 
 ### Endpoint
 
@@ -465,7 +514,10 @@ gRPC method (`microgateway.ConfigurationSyncService/ValidateToken`).
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `ENABLE_METRICS` | `true` | Serve Prometheus metrics |
+| `ENABLE_METRICS` | `true` | Serve Prometheus metrics (Studio also accepts it as an alias for its `METRICS_ENABLED`; `METRICS_ENABLED` wins if both are set) |
+| `OTEL_EXPORTER_OTLP_[METRICS_]ENDPOINT` | — | Push metrics over OTLP (see [OTLP push](#otlp-push)); the generic endpoint also turns on traces |
+| `OTEL_METRICS_EXPORTER` | `otlp` | `none` turns metrics push off |
+| `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | Push interval in milliseconds |
 | `METRICS_PATH` | `/metrics` | Endpoint path |
 | `METRICS_AUTH_TOKEN` | — | Requires `Authorization: Bearer <token>` |
 | `METRICS_ALLOW_UNAUTHENTICATED` | `false` | Opt-out for in-cluster scraping |
@@ -574,6 +626,9 @@ Envoy AI Gateway and other inference gateways.
 | Refused instruments are no-ops, exporter error does not panic | `metrics/failsoft_test.go` |
 | trace_id/span_id log fields, hook installation | `logger/trace_hook_test.go`, `microgateway/cmd/microgateway/logging_trace_test.go` |
 | Request-path log correlation on both planes | `proxy/log_correlation_test.go`, `microgateway/tests/integration/log_correlation_test.go` |
+| OTLP push: every instrument, types, attributes, scrape = push, resource, flush, failures | `metrics/otlp_test.go` |
+| Studio push wiring, push only, `ENABLE_METRICS` alias | `pkg/studio/metrics_test.go`, `config/metrics_enabled_test.go` |
+| Microgateway push with `ENABLE_METRICS=false`, no `/metrics` | `microgateway/tests/integration/otlp_metrics_test.go` |
 | Streaming timing semantics, including under `-race` | `proxy/stream_timing_test.go` |
 | Span attributes, error status, trace joining, model fallback | `proxy/tracing_test.go` |
 | Hop and phase spans per mode, failed auth, plugin and filter blocks, streams, direct callers, off-path cost | `proxy/phase_spans_test.go`, `proxy/phase_spans_ent_test.go` |

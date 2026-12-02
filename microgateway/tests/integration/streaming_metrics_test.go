@@ -92,8 +92,9 @@ func newSSEUpstream(t *testing.T, firstTokenDelay time.Duration, seen *upstreamH
 }
 
 // setupStreamingMetricsTest boots the gateway with metrics enabled and one LLM
-// pointing at the SSE upstream.
-func setupStreamingMetricsTest(t *testing.T, upstreamURL string) string {
+// pointing at the SSE upstream; configure, when given, changes the
+// configuration first.
+func setupStreamingMetricsTest(t *testing.T, upstreamURL string, configure ...func(*config.Config)) string {
 	t.Helper()
 
 	dsn := fmt.Sprintf("file:streammetrics_%d?mode=memory&cache=shared", time.Now().UnixNano())
@@ -131,6 +132,10 @@ func setupStreamingMetricsTest(t *testing.T, upstreamURL string) string {
 			MetricsPath:                 "/metrics",
 			MetricsAllowUnauthenticated: true,
 		},
+	}
+
+	for _, fn := range configure {
+		fn(cfg)
 	}
 
 	serviceContainer, err := services.NewServiceContainer(db, cfg)
