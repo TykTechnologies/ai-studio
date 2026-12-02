@@ -718,8 +718,15 @@ func New(opts Options) (_ *Studio, err error) {
 
 	if opts.MeterProvider != nil {
 		metrics.InitWithProvider(opts.MeterProvider)
-		if len(coreMetricReaders(service.AgentTracing)) > 0 {
+		if readers := coreMetricReaders(service.AgentTracing); len(readers) > 0 {
 			logger.Warn("Agent tracing exporters with core_metrics are ignored: the host's MeterProvider exports the core metrics")
+			// Nothing will register or flush them: stop their goroutines
+			// and exporters now.
+			shutdownCtx, cancel := context.WithTimeout(backgroundCtx, metricsFlushTimeout)
+			for _, r := range readers {
+				_ = r.Shutdown(shutdownCtx)
+			}
+			cancel()
 		}
 	} else {
 		// After InitAgentTracing: its Start builds the core_metrics readers.

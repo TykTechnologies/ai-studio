@@ -24,6 +24,7 @@ type readerService struct {
 	agenttracing.Service // queries are not called here
 	reader               sdkmetric.Reader
 	started, stopped     bool
+	studio               *Studio
 }
 
 func (s *readerService) Start(context.Context) error {
@@ -54,6 +55,39 @@ func (validLicense) IsValid() bool     { return true }
 // shuts them down. A reorder of New that set up metrics first would leave
 // them out and fail here.
 func TestCoreMetricReadersJoinTheCoreProvider(t *testing.T) {
+	svc := startWithReaderService(t, nil)
+	s := svc.studio
+
+	metrics.RecordRequest(context.Background(), "app", "openai", "gpt-4o", 200)
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, svc.reader.Collect(context.Background(), &rm), "the reader is registered on the core provider")
+	var names []string
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			names = append(names, m.Name)
+		}
+	}
+	assert.Contains(t, names, "aistudio_llm_requests_total")
+
+	stopStudio(t, s)
+	err := svc.reader.Collect(context.Background(), &rm)
+	assert.True(t, errors.Is(err, sdkmetric.ErrReaderShutdown), "Stop shut the reader down through the core provider, got %v", err)
+}
+
+// With a host's own MeterProvider the core_metrics readers are not used, so
+// New shuts them down at once instead of leaving them running unregistered.
+func TestCoreMetricReadersShutWithAHostMeterProvider(t *testing.T) {
+	svc := startWithReaderService(t, sdkmetric.NewMeterProvider())
+	defer stopStudio(t, svc.studio)
+	var rm metricdata.ResourceMetrics
+	err := svc.reader.Collect(context.Background(), &rm)
+	assert.True(t, errors.Is(err, sdkmetric.ErrReaderShutdown), "got %v", err)
+}
+
+// startWithReaderService starts a Studio whose agent tracing service builds
+// a core_metrics reader in Start, with the host MeterProvider mp (nil: none).
+func startWithReaderService(t *testing.T, mp *sdkmetric.MeterProvider) *readerService {
+	t.Helper()
 	prevLicense := newLicensingService
 	t.Cleanup(func() {
 		newLicensingService = prevLicense
@@ -68,23 +102,13 @@ func TestCoreMetricReadersJoinTheCoreProvider(t *testing.T) {
 
 	opts := newTestOptions(t)
 	opts.Config.AgentTracing.Enabled = true
+	if mp != nil {
+		opts.MeterProvider = mp
+	}
 	s, err := New(opts)
 	require.NoError(t, err)
 	require.True(t, svc.started, "the agent tracing service started")
 	require.NotNil(t, svc.reader)
-
-	metrics.RecordRequest(context.Background(), "app", "openai", "gpt-4o", 200)
-	var rm metricdata.ResourceMetrics
-	require.NoError(t, svc.reader.Collect(context.Background(), &rm), "the reader is registered on the core provider")
-	var names []string
-	for _, sm := range rm.ScopeMetrics {
-		for _, m := range sm.Metrics {
-			names = append(names, m.Name)
-		}
-	}
-	assert.Contains(t, names, "aistudio_llm_requests_total")
-
-	stopStudio(t, s)
-	err = svc.reader.Collect(context.Background(), &rm)
-	assert.True(t, errors.Is(err, sdkmetric.ErrReaderShutdown), "Stop shut the reader down through the core provider, got %v", err)
+	svc.studio = s
+	return svc
 }
