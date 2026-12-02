@@ -1235,6 +1235,10 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 	logger.Log.Debug().Ctx(r.Context()).
 		Msgf("LLM proxy upstream host: %s (llm=%s)", upstreamURL.Host, llm.Name)
 
+	// The vendor call's client span, opened by the director. One the
+	// transport never took (a signing failure) ends here as not sent.
+	var upstreamCall *clientSpan
+	defer func() { upstreamCall.abandon() }()
 	proxyDirector := func(req *http.Request) {
 		req.URL.Scheme = upstreamURL.Scheme
 		req.URL.Host = upstreamURL.Host
@@ -1253,8 +1257,12 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		logger.Log.Debug().Ctx(r.Context()).
 			Msgf("REST proxy path: upstreamPath=%s + remainingPath=%s = %s", upstreamURL.Path, remainingPath, req.URL.Path)
 		req.Host = upstreamURL.Host
-		// Continue the trace into the upstream. Done before the vendor auth
-		// header so a vendor that rewrites headers wholesale cannot drop it.
+		// Continue the trace into the upstream, under the call's client
+		// span. Done before the vendor auth header so a vendor that rewrites
+		// headers wholesale cannot drop it.
+		if out, cs := startClientSpan(req, llm); cs != nil {
+			*req, upstreamCall = *out, cs
+		}
 		injectUpstreamTrace(req.Context(), req.Header, llm)
 		// Clear the Auth header, some vendors don't use it for auth and return error if its present(e.g Google AI)
 		req.Header.Del("Authorization")
@@ -2176,7 +2184,10 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		upstreamReq.Header.Del("Accept-Encoding") // see the REST director
 	}
 	upstreamReq.Host = upstreamURL.Host
-	// Continue the trace into the upstream, as the non-streaming director does.
+	// Continue the trace into the upstream under the call's client span, as
+	// the non-streaming director does.
+	upstreamReq, upstreamCall := startClientSpan(upstreamReq, llm)
+	defer upstreamCall.abandon()
 	injectUpstreamTrace(upstreamReq.Context(), upstreamReq.Header, llm)
 	if err := p.setVendorAuthHeader(upstreamReq, llm); err != nil {
 		status, msg := http.StatusInternalServerError, "failed to set vendor auth header for streaming"

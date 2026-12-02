@@ -71,7 +71,9 @@ func (p *Proxy) handleAnthropicMessagesEntry(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
+	translate := startTranslate(r.Context(), translateFromAnthropic, conf)
 	input, err := p.buildConverseInputFromAnthropic(modelID, &req)
+	endTranslate(translate, err != nil)
 	if err != nil {
 		respondWithAnthropicError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
 		return

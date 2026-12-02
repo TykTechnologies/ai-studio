@@ -20,9 +20,11 @@ const maxEventDetail = 256
 // while agent tracing is on, records it on the request's capture as a
 // gateway event (spec §3.2): budget denials as budget, rate limit refusals
 // as rate_limit (named after the rule), request and response filters and
-// tool filters as filter. detail is the block's reason.
+// tool filters as filter. detail is the block's reason. It also marks the
+// request's live hop span blocked, with rule as the reason.
 func recordPolicyBlock(ctx context.Context, rule, blockType string, detail ...string) {
 	metrics.RecordPolicyBlock(ctx, rule, blockType)
+	markHopBlocked(ctx, rule)
 	rec := agenttrace.From(ctx)
 	if rec == nil {
 		return

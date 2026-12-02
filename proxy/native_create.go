@@ -137,6 +137,7 @@ func (c *nativeCall) checkInProgressCap(w http.ResponseWriter) bool {
 			}
 		}
 		if count >= limit {
+			markHopBlocked(ctx, "rate_limit")
 			c.fail(w, http.StatusTooManyRequests, "rate_limit_error",
 				fmt.Sprintf("at most %d batches may be in progress per app; wait for one to end", limit))
 			return false

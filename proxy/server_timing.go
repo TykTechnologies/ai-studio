@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -376,33 +377,64 @@ func (tw *timingWriter) Unwrap() http.ResponseWriter {
 	return tw.ResponseWriter
 }
 
-// timedTransport records upstream timings on the request's requestTiming.
-// With no recorder on the context (timing off) it is a plain passthrough.
+// timedTransport records upstream timings on the request's requestTiming,
+// and takes over the request's upstream client span (startClientSpan),
+// which it ends at the end of the response body. With neither on the
+// context it is a plain passthrough.
 type timedTransport struct {
 	base http.RoundTripper
 }
 
 func (t *timedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	rt := timingFrom(req.Context())
-	if rt == nil {
+	cs := clientSpanFrom(req.Context())
+	if rt == nil && cs == nil {
 		return t.base.RoundTrip(req)
 	}
-
-	trace := &httptrace.ClientTrace{
-		GotConn:              func(info httptrace.GotConnInfo) { rt.setConn(info.Reused) },
-		GotFirstResponseByte: func() { rt.setUpstreamHeaders(time.Now()) },
+	if cs != nil {
+		cs.sent.Store(true)
 	}
-	req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
-	rt.beginUpstream(time.Now())
+
+	if rt != nil {
+		trace := &httptrace.ClientTrace{
+			GotConn:              func(info httptrace.GotConnInfo) { rt.setConn(info.Reused) },
+			GotFirstResponseByte: func() { rt.setUpstreamHeaders(time.Now()) },
+		}
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
+		rt.beginUpstream(time.Now())
+	}
 	resp, err := t.base.RoundTrip(req)
 	if err != nil {
-		rt.setUpstreamEnd(time.Now())
+		if rt != nil {
+			rt.setUpstreamEnd(time.Now())
+		}
+		cs.end(transportErrorType(err))
 		return nil, err
+	}
+	errType := ""
+	if cs != nil {
+		cs.response(resp.StatusCode)
+		errType = statusErrorType(resp.StatusCode)
 	}
 	resp.Body = &timedBody{
 		ReadCloser: resp.Body,
-		onFirst:    func() { rt.setUpstreamFirstBody(time.Now()) },
-		onDone:     func() { rt.setUpstreamEnd(time.Now()) },
+		onFirst: func() {
+			if rt != nil {
+				rt.setUpstreamFirstBody(time.Now())
+			}
+			if cs != nil {
+				cs.firstByte()
+			}
+		},
+		onDone: func(readErr error) {
+			if rt != nil {
+				rt.setUpstreamEnd(time.Now())
+			}
+			if readErr != nil && errType == "" {
+				errType = transportErrorType(readErr)
+			}
+			cs.end(errType)
+		},
 	}
 	return resp, nil
 }
@@ -427,7 +459,7 @@ func loopbackRoundTrip(base http.RoundTripper, req *http.Request) (*http.Respons
 	resp.Header.Del(internalTimingHeader)
 	resp.Body = &timedBody{
 		ReadCloser: resp.Body,
-		onDone: func() {
+		onDone: func(error) {
 			// The inner hop's trailer, present on chunked responses, has
 			// the vendor's end time. Without it the loopback's own end is
 			// the closest bound (slightly late, so gw is under-reported).
@@ -441,11 +473,12 @@ func loopbackRoundTrip(base http.RoundTripper, req *http.Request) (*http.Respons
 }
 
 // timedBody reports the first non-empty read and the end of the body (EOF,
-// error or Close, whichever comes first).
+// error or Close, whichever comes first). onDone gets the read error that
+// ended the body, nil for EOF or Close.
 type timedBody struct {
 	io.ReadCloser
 	onFirst func()
-	onDone  func()
+	onDone  func(error)
 	first   sync.Once
 	done    sync.Once
 }
@@ -456,12 +489,16 @@ func (b *timedBody) Read(p []byte) (int, error) {
 		b.first.Do(b.onFirst)
 	}
 	if err != nil {
-		b.done.Do(b.onDone)
+		readErr := err
+		if errors.Is(err, io.EOF) {
+			readErr = nil
+		}
+		b.done.Do(func() { b.onDone(readErr) })
 	}
 	return n, err
 }
 
 func (b *timedBody) Close() error {
-	b.done.Do(b.onDone)
+	b.done.Do(func() { b.onDone(nil) })
 	return b.ReadCloser.Close()
 }

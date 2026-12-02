@@ -1,0 +1,342 @@
+package proxy
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+)
+
+// traceSpans returns the test trace's ended spans once want(spans) holds.
+func traceSpans(t *testing.T, rec *tracetest.SpanRecorder, want func([]sdktrace.ReadOnlySpan) bool) []sdktrace.ReadOnlySpan {
+	t.Helper()
+	var out []sdktrace.ReadOnlySpan
+	require.Eventually(t, func() bool {
+		out = out[:0]
+		for _, s := range rec.Ended() {
+			if s.SpanContext().TraceID().String() == phaseTraceID {
+				out = append(out, s)
+			}
+		}
+		return want(out)
+	}, 5*time.Second, 10*time.Millisecond)
+	return out
+}
+
+func spansNamed(spans []sdktrace.ReadOnlySpan, name string, kind trace.SpanKind) []sdktrace.ReadOnlySpan {
+	var out []sdktrace.ReadOnlySpan
+	for _, s := range spans {
+		if s.Name() == name && s.SpanKind() == kind {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// has reports whether spans holds at least n spans of name and kind.
+func has(n int, name string, kind trace.SpanKind) func([]sdktrace.ReadOnlySpan) bool {
+	return func(spans []sdktrace.ReadOnlySpan) bool { return len(spansNamed(spans, name, kind)) >= n }
+}
+
+func noContentIn(t *testing.T, spans []sdktrace.ReadOnlySpan) {
+	t.Helper()
+	m := map[string]sdktrace.ReadOnlySpan{}
+	for i, s := range spans {
+		m[fmt.Sprintf("%s#%d", s.Name(), i)] = s
+	}
+	noContent(t, m)
+}
+
+// A buffered call: the vendor call is a CLIENT span under the hop span,
+// named and described by the GenAI client convention, the upstream's parent,
+// with its status and time to first byte; the analysis runs in an
+// aistudio.analyze span under the hop span, which ends.
+func TestUpstreamSpans_ClientAndAnalyzeUnderTheHopSpan(t *testing.T) {
+	rec := withSpanRecorder(t)
+	h := phaseHarness(t, nil)
+
+	resp, body := h.post("/llm/rest/primary/v1/chat/completions", phaseBody, "traceparent", phaseInbound)
+	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", body)
+
+	spans := traceSpans(t, rec, func(s []sdktrace.ReadOnlySpan) bool {
+		return has(1, spanAnalyze, trace.SpanKindInternal)(s) && has(1, "chat gpt-4o", trace.SpanKindServer)(s)
+	})
+	hop := spansNamed(spans, "chat gpt-4o", trace.SpanKindServer)[0]
+	clients := spansNamed(spans, "chat gpt-4o", trace.SpanKindClient)
+	require.Len(t, clients, 1)
+	client := clients[0]
+	childOf(t, client, hop)
+	assert.Equal(t, codes.Unset, client.Status().Code)
+	assert.Equal(t, "chat", phaseAttr(client, "gen_ai.operation.name"))
+	assert.Equal(t, "openai", phaseAttr(client, "gen_ai.provider.name"))
+	assert.Equal(t, "gpt-4o", phaseAttr(client, "gen_ai.request.model"))
+	assert.Equal(t, "127.0.0.1", phaseAttr(client, "server.address"))
+	assert.NotEmpty(t, phaseAttr(client, "server.port"))
+	assert.Equal(t, "200", phaseAttr(client, "http.response.status_code"))
+	assert.NotEmpty(t, phaseAttr(client, attrUpstreamTTFB))
+	assert.False(t, client.EndTime().After(hop.EndTime()), "the client span ends within the hop")
+
+	calls := h.primaryVendor.calls()
+	require.Len(t, calls, 1)
+	assert.Contains(t, calls[0].Headers.Get("traceparent"), client.SpanContext().SpanID().String(), "the vendor's parent is the client span")
+
+	analyze := spansNamed(spans, spanAnalyze, trace.SpanKindInternal)
+	require.Len(t, analyze, 1)
+	childOf(t, analyze[0], hop)
+	assert.Empty(t, spansNamed(spans, spanTranslate, trace.SpanKindInternal), "nothing is translated on a pass-through")
+	noContentIn(t, spans)
+}
+
+// A streamed call's client span covers the whole upstream read: its time to
+// first byte is the first chunk's, and it ends after the last chunk.
+func TestUpstreamSpans_StreamClientSpanCoversTheRead(t *testing.T) {
+	rec := withSpanRecorder(t)
+	const pause = 150 * time.Millisecond
+	h := newFailoverHarness(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: %s\n\n", openAIChunk("hel", nil))
+		w.(http.Flusher).Flush()
+		time.Sleep(pause)
+		stop := "stop"
+		fmt.Fprintf(w, "data: %s\n\n", openAIChunk("lo", &stop))
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}, serveOpenAIText("never"), func(primary, _ *models.LLM) { primary.Failover = models.LLMFailover{} })
+
+	resp, body := h.post("/llm/stream/primary/v1/chat/completions",
+		`{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`, "traceparent", phaseInbound)
+	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", body)
+
+	spans := traceSpans(t, rec, func(s []sdktrace.ReadOnlySpan) bool {
+		return has(1, "chat gpt-4o", trace.SpanKindServer)(s) && has(1, spanAnalyze, trace.SpanKindInternal)(s)
+	})
+	hop := spansNamed(spans, "chat gpt-4o", trace.SpanKindServer)[0]
+	client := spansNamed(spans, "chat gpt-4o", trace.SpanKindClient)[0]
+	childOf(t, client, hop)
+	assert.GreaterOrEqual(t, client.EndTime().Sub(client.StartTime()), pause, "the client span ended before the last chunk")
+	var ttfb float64
+	_, err := fmt.Sscan(phaseAttr(client, attrUpstreamTTFB), &ttfb)
+	require.NoError(t, err)
+	assert.Less(t, ttfb, pause.Seconds(), "time to first byte is the first chunk's")
+	assert.Equal(t, codes.Unset, client.Status().Code)
+}
+
+// /ai/ failover: the outer hop translates the request once per attempt, and
+// each attempt's inner hop makes one client span; the failed attempt's is
+// an error with the vendor's status as error.type.
+func TestUpstreamSpans_OneClientSpanPerFailoverAttempt(t *testing.T) {
+	rec := withSpanRecorder(t)
+	h := newFailoverHarness(t, serveStatus(http.StatusInternalServerError), serveOpenAIText("hello"), nil)
+
+	resp, body := h.post("/ai/primary/v1/chat/completions", phaseBody, "traceparent", phaseInbound)
+	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", body)
+
+	spans := traceSpans(t, rec, func(s []sdktrace.ReadOnlySpan) bool {
+		return has(3, "chat gpt-4o", trace.SpanKindServer)(s) && has(2, "chat gpt-4o", trace.SpanKindClient)(s)
+	})
+	var outer sdktrace.ReadOnlySpan
+	for _, s := range spansNamed(spans, "chat gpt-4o", trace.SpanKindServer) {
+		if s.Parent().SpanID().String() == phaseCallerID {
+			outer = s
+		}
+	}
+	require.NotNil(t, outer)
+	translates := spansNamed(spans, spanTranslate, trace.SpanKindInternal)
+	require.Len(t, translates, 2, "one translation per attempt")
+	for _, tr := range translates {
+		childOf(t, tr, outer)
+		assert.Equal(t, "openai", phaseAttr(tr, attrTranslateSource))
+		assert.Equal(t, "openai", phaseAttr(tr, attrTranslateTarget))
+		assert.Equal(t, codes.Unset, tr.Status().Code)
+	}
+
+	byStatus := map[string]sdktrace.ReadOnlySpan{}
+	for _, c := range spansNamed(spans, "chat gpt-4o", trace.SpanKindClient) {
+		assert.NotEqual(t, outer.SpanContext().SpanID(), c.Parent().SpanID(), "the outer hop calls the loopback, not a vendor")
+		byStatus[phaseAttr(c, "http.response.status_code")] = c
+	}
+	require.Contains(t, byStatus, "500")
+	require.Contains(t, byStatus, "200")
+	assert.Equal(t, codes.Error, byStatus["500"].Status().Code)
+	assert.Equal(t, "500", phaseAttr(byStatus["500"], attrErrorType))
+	assert.Equal(t, codes.Unset, byStatus["200"].Status().Code)
+	noContentIn(t, spans)
+}
+
+// A request that never reaches the transport (here SigV4 signing fails)
+// ends its client span as not sent; once the transport took a span,
+// abandoning it changes nothing.
+func TestUpstreamSpans_NotSentEndsTheClientSpan(t *testing.T) {
+	rec := withSpanRecorder(t)
+	llm := &models.LLM{Name: "Bedrock", Vendor: models.BEDROCK, DefaultModel: "claude"}
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "{}") }))
+	t.Cleanup(vendor.Close)
+	in := httptest.NewRequest(http.MethodPost, "/llm/rest/bedrock/model/claude/converse", nil)
+	in.Header.Set("traceparent", phaseInbound)
+	in, hop := startProxySpan(in, llm)
+
+	send := func(sign func(*http.Request) error) (*clientSpan, error) {
+		out, err := http.NewRequestWithContext(in.Context(), http.MethodPost, vendor.URL, nil)
+		require.NoError(t, err)
+		out, cs := startClientSpan(out, llm)
+		require.NotNil(t, cs)
+		defer cs.abandon()
+		resp, err := (&sigV4Transport{base: &timedTransport{base: http.DefaultTransport}, sign: sign}).RoundTrip(out)
+		if err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+		}
+		return cs, err
+	}
+	_, err := send(func(*http.Request) error { return errors.New("no credentials") })
+	require.Error(t, err)
+	_, err = send(func(*http.Request) error { return nil })
+	require.NoError(t, err)
+	endProxySpan(hop, http.StatusOK)
+
+	spans := traceSpans(t, rec, has(2, "chat claude", trace.SpanKindClient))
+	clients := spansNamed(spans, "chat claude", trace.SpanKindClient)
+	require.Len(t, clients, 2)
+	failed, sent := clients[0], clients[1]
+	assert.Equal(t, codes.Error, failed.Status().Code)
+	assert.Equal(t, errTypeNotSent, phaseAttr(failed, attrErrorType))
+	assert.Equal(t, codes.Unset, sent.Status().Code)
+	assert.Equal(t, "200", phaseAttr(sent, "http.response.status_code"))
+}
+
+// A transport failure ends the client span at once, failed.
+func TestUpstreamSpans_TransportErrorFailsTheClientSpan(t *testing.T) {
+	rec := withSpanRecorder(t)
+	llm := &models.LLM{Name: "OpenAI", Vendor: models.OPENAI, DefaultModel: "gpt-4o"}
+	in := httptest.NewRequest(http.MethodPost, "/llm/rest/openai/v1/chat/completions", nil)
+	in.Header.Set("traceparent", phaseInbound)
+	in, hop := startProxySpan(in, llm)
+	ctx, cancel := context.WithCancel(in.Context())
+	cancel()
+	out, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1:1/", nil)
+	require.NoError(t, err)
+	out, cs := startClientSpan(out, llm)
+	_, err = (&timedTransport{base: http.DefaultTransport}).RoundTrip(out)
+	require.Error(t, err)
+	cs.abandon()
+	endProxySpan(hop, http.StatusBadGateway)
+
+	client := spansNamed(traceSpans(t, rec, has(1, "chat gpt-4o", trace.SpanKindClient)), "chat gpt-4o", trace.SpanKindClient)[0]
+	assert.Equal(t, codes.Error, client.Status().Code)
+	assert.Equal(t, "canceled", phaseAttr(client, attrErrorType))
+}
+
+// The analyze span ends however the analysis ends, a panic included, and
+// after the request's context is cancelled.
+func TestUpstreamSpans_AnalyzeSpanAlwaysEnds(t *testing.T) {
+	rec := withSpanRecorder(t)
+	llm := &models.LLM{Name: "OpenAI", Vendor: models.OPENAI, DefaultModel: "gpt-4o"}
+	in := httptest.NewRequest(http.MethodPost, "/llm/rest/openai/v1/chat/completions", nil)
+	in.Header.Set("traceparent", phaseInbound)
+	in, hop := startProxySpan(in, llm)
+	ctx, cancel := context.WithCancel(in.Context())
+	job := inAnalyzeSpan(ctx, func() { panic("analysis failed") })
+	cancel()
+	endProxySpan(hop, http.StatusOK)
+	func() {
+		defer func() { _ = recover() }()
+		job()
+	}()
+
+	spans := traceSpans(t, rec, has(1, spanAnalyze, trace.SpanKindInternal))
+	analyze := spansNamed(spans, spanAnalyze, trace.SpanKindInternal)[0]
+	assert.Equal(t, hop.SpanContext().SpanID(), analyze.Parent().SpanID())
+	assert.True(t, analyze.StartTime().After(hop.(sdktrace.ReadOnlySpan).EndTime()), "it may outlive the hop span")
+}
+
+// Budget and rate-limit blocks happen outside any phase: the hop span says
+// so, while its status stays Error for the 4xx.
+func TestUpstreamSpans_HopSpanMarksBudgetBlock(t *testing.T) {
+	rec := withSpanRecorder(t)
+	h := phaseHarness(t, nil)
+	h.proxy.budgetService = denyBudget{err: fmt.Errorf("budget exceeded: app monthly budget is 0")}
+
+	resp, _ := h.post("/llm/rest/primary/v1/chat/completions", phaseBody, "traceparent", phaseInbound)
+	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+
+	hop := spansNamed(traceSpans(t, rec, has(1, "chat gpt-4o", trace.SpanKindServer)), "chat gpt-4o", trace.SpanKindServer)[0]
+	assert.Equal(t, outcomeBlocked, phaseAttr(hop, attrOutcome))
+	assert.Equal(t, "budget", phaseAttr(hop, attrBlockReason))
+	assert.Equal(t, codes.Error, hop.Status().Code)
+	assert.Empty(t, h.primaryVendor.calls())
+}
+
+func TestUpstreamSpans_HopSpanMarksRateLimitBlock(t *testing.T) {
+	rec := withSpanRecorder(t)
+	h := newNativeHarness(t, nativeHarnessOpts{config: &Config{NativeMaxInProgressPerApp: 1}})
+	resp, out := h.do(h.keyA, http.MethodPost, batchesPath, batchCreateBody("claude-luna"))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(out))
+	resp, out = h.do(h.keyA, http.MethodPost, batchesPath, batchCreateBody("claude-luna"), "traceparent", phaseInbound)
+	require.Equal(t, http.StatusTooManyRequests, resp.StatusCode, string(out))
+
+	var hop sdktrace.ReadOnlySpan
+	traceSpans(t, rec, func(spans []sdktrace.ReadOnlySpan) bool {
+		for _, s := range spans {
+			if s.SpanKind() == trace.SpanKindServer {
+				hop = s
+			}
+		}
+		return hop != nil
+	})
+	assert.Equal(t, outcomeBlocked, phaseAttr(hop, attrOutcome))
+	assert.Equal(t, "rate_limit", phaseAttr(hop, attrBlockReason))
+	assert.Equal(t, codes.Error, hop.Status().Code)
+}
+
+// A post-auth plugin hook that blocks (where plugin rate limiters run)
+// marks its span, the auth span and the hop span blocked, not failed.
+func TestUpstreamSpans_PostAuthHookBlocks(t *testing.T) {
+	rec := withSpanRecorder(t)
+	h := phaseHarness(t, &AuthHooks{PostAuth: func(w http.ResponseWriter, _ *http.Request, _ uint) bool {
+		w.WriteHeader(http.StatusTooManyRequests)
+		return true
+	}})
+
+	resp, _ := h.post("/llm/rest/primary/v1/chat/completions", phaseBody, "traceparent", phaseInbound)
+	require.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
+
+	spans := phaseSpans(t, rec, spanRequest)
+	for _, name := range []string{spanAuth, spanPostAuth, spanRequest} {
+		s := spans[name]
+		require.NotNil(t, s, "spans: %v", spanNames(spans))
+		assert.Equal(t, outcomeBlocked, phaseAttr(s, attrOutcome), name)
+		assert.Equal(t, "post_auth", phaseAttr(s, attrBlockReason), name)
+	}
+	assert.Equal(t, codes.Unset, spans[spanPostAuth].Status().Code)
+	assert.Equal(t, codes.Unset, spans[spanAuth].Status().Code)
+	childOf(t, spans[spanPostAuth], spans[spanAuth])
+	assert.Empty(t, h.primaryVendor.calls())
+}
+
+// With nothing recording, the part 2 helpers build nothing.
+func TestUpstreamSpans_OffPathAllocatesNothing(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/llm/rest/openai/v1/chat/completions", nil)
+	llm := &models.LLM{Vendor: models.OPENAI}
+	fn := func() {}
+	allocs := testing.AllocsPerRun(100, func() {
+		out, cs := startClientSpan(r, llm)
+		cs.abandon()
+		_ = out
+		endTranslate(startTranslate(r.Context(), translateFromOpenAI, llm), false)
+		_ = inAnalyzeSpan(r.Context(), fn)
+		markHopBlocked(r.Context(), "budget")
+	})
+	assert.Zero(t, allocs)
+}

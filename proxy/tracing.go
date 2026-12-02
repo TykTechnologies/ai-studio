@@ -39,9 +39,10 @@ func startProxySpan(r *http.Request, llm *models.LLM) (*http.Request, trace.Span
 		}
 		return r, st.span
 	}
-	r, span, ok := openHopSpan(r, name(), attrs)
-	if ok && span.IsRecording() { // the phases' parent
-		r = r.WithContext(context.WithValue(r.Context(), hopStateKey{}, &hopState{span: span, adopted: true}))
+	r, span, st := openHopSpan(r, name(), attrs)
+	if st != nil && span.IsRecording() { // the phases' parent
+		st.adopted = true
+		r = r.WithContext(context.WithValue(r.Context(), hopStateKey{}, st))
 	}
 	return r, span
 }

@@ -42,6 +42,10 @@ const (
 type hopState struct {
 	span    trace.Span
 	adopted bool // a handler's startProxySpan took it over and ends it
+	// linked is set on an edge that keeps its live span (jyx.176): the
+	// request's current span is the gateway span, not this one, and stays
+	// the parent the upstream sees.
+	linked bool
 }
 
 type hopStateKey struct{}
@@ -56,7 +60,7 @@ func hopFrom(ctx context.Context) *hopState {
 //   - agent-trace OTel export running and the live span not kept (jyx.32):
 //     no live span, since the assembled span is exported under the gateway
 //     span id the upstream already sees as its parent; the returned span is
-//     the request's current one and ok is false;
+//     the request's current one and st is nil;
 //   - an edge that keeps its live span (jyx.176, its own collector): a span
 //     with its own id and a link to the gateway span, while the request
 //     keeps the gateway span as current, so the upstream's parent stays the
@@ -64,19 +68,20 @@ func hopFrom(ctx context.Context) *hopState {
 //   - otherwise a span that is the request's current span, a child of the
 //     caller's trace context.
 //
-// attrs is only called for a recording span.
-func openHopSpan(r *http.Request, name string, attrs func() []attribute.KeyValue) (_ *http.Request, _ trace.Span, ok bool) {
+// attrs is only called for a recording span. st describes the live span
+// (nil when there is none); the caller puts it on the context.
+func openHopSpan(r *http.Request, name string, attrs func() []attribute.KeyValue) (_ *http.Request, _ trace.Span, st *hopState) {
 	ctx := r.Context()
 	if agenttrace.ExportActive() && agenttrace.From(ctx) != nil {
 		if !agenttrace.KeepLiveSpan() {
-			return r, trace.SpanFromContext(ctx), false
+			return r, trace.SpanFromContext(ctx), nil
 		}
 		gateway := trace.SpanContextFromContext(ctx)
 		_, span := tracing.Tracer().Start(ctx, name,
 			trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithLinks(trace.Link{SpanContext: gateway}))
 		setHopAttributes(span, attrs)
-		return r, span, true
+		return r, span, &hopState{span: span, linked: true}
 	}
 	// With agent tracing on, the request already carries the gateway span
 	// context (beginRequestCapture), itself a child of the caller's.
@@ -85,7 +90,7 @@ func openHopSpan(r *http.Request, name string, attrs func() []attribute.KeyValue
 	}
 	ctx, span := tracing.Tracer().Start(ctx, name, trace.WithSpanKind(trace.SpanKindServer))
 	setHopAttributes(span, attrs)
-	return r.WithContext(ctx), span, true
+	return r.WithContext(ctx), span, &hopState{span: span}
 }
 
 func setHopAttributes(span trace.Span, attrs func() []attribute.KeyValue) {
@@ -115,11 +120,10 @@ func beginHop(r *http.Request, unifiedPrefix string) (_ *http.Request, st *hopSt
 		}
 		return r, nil
 	}
-	r, span, ok := openHopSpan(r, spanRequest, nil)
-	if !ok || !span.IsRecording() {
+	r, span, st := openHopSpan(r, spanRequest, nil)
+	if st == nil || !span.IsRecording() {
 		return r, nil // nothing to adopt or end: a no-op span (tracing off)
 	}
-	st = &hopState{span: span}
 	return r.WithContext(context.WithValue(r.Context(), hopStateKey{}, st)), st
 }
 
@@ -255,6 +259,7 @@ func runAuthHook(r *http.Request, name, reason string, hook func() bool) bool {
 	if blocked {
 		markBlocked(span, reason)
 		markBlocked(ph.span, reason)
+		markHopBlocked(r.Context(), reason)
 		ph.blocked = true
 	}
 	span.End()
