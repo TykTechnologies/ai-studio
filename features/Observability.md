@@ -271,6 +271,10 @@ are gzip, a 10 s timeout and retry for up to 1 min.
   destination. An `http/protobuf` `host:port` is sent as an `https://` URL, so
   `OTEL_EXPORTER_OTLP_INSECURE` cannot downgrade it.
 - An `http://` OTLP/HTTP endpoint works without `tls.insecure`.
+- An OTLP/HTTP URL without a path (or with just `/`) gets the signal's
+  default path, `/v1/traces` or `/v1/metrics`, as a `host:port` does. A URL
+  with any other path is the full signal endpoint and is used exactly as
+  given (the semantics of `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`).
 - A gRPC endpoint may be `host:port` or an `http(s)://` URL; the scheme sets
   the transport security, as it does for `OTEL_EXPORTER_OTLP_ENDPOINT`. A
   `host:port` must not carry a path or query string (use a URL).

@@ -292,13 +292,21 @@ func prepare(c ExporterConfig) (prepared, error) {
 	return prepared{ExporterConfig: c, headers: headers, tls: tlsCfg}, nil
 }
 
-// httpEndpoint is the URL an OTLP/HTTP exporter posts to: the endpoint as
-// given when it is a URL, else https://host:port/<default path> (or http://
-// with tls.insecure). It is always passed as a URL so the scheme, and with
-// it TLS, is explicit and OTEL_EXPORTER_OTLP_INSECURE cannot turn it off.
+// httpEndpoint is the URL an OTLP/HTTP exporter posts to. A URL with a path
+// other than "/" is taken exactly as given (a signal-specific endpoint, as
+// for OTEL_EXPORTER_OTLP_TRACES_ENDPOINT); a URL without one gets the
+// signal's default path; a host:port becomes https://host:port/<default
+// path> (or http:// with tls.insecure). It is always passed as a URL so the
+// scheme, and with it TLS, is explicit and OTEL_EXPORTER_OTLP_INSECURE cannot
+// turn it off.
 func (p prepared) httpEndpoint(defaultPath string) string {
 	if strings.Contains(p.Endpoint, "://") {
-		return p.Endpoint
+		u, err := url.Parse(p.Endpoint)
+		if err != nil || (u.Path != "" && u.Path != "/") {
+			return p.Endpoint // Validate has already parsed it
+		}
+		u.Path, u.RawPath = defaultPath, ""
+		return u.String()
 	}
 	scheme := "https://"
 	if p.TLS.Insecure {

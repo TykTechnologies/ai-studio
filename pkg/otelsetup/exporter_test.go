@@ -420,3 +420,61 @@ func TestLegacyEndpointDelivers(t *testing.T) {
 		wantOne(t, &g.receiver, "traces")
 	})
 }
+
+// An OTLP/HTTP URL without a path gets the signal's default path; any other
+// path is the full signal endpoint and is kept exactly as given.
+func TestHTTPEndpointPath(t *testing.T) {
+	cases := []struct {
+		name, endpoint     string
+		insecure           bool
+		wantTraces, wantMx string
+	}{
+		{name: "URL without path", endpoint: "https://c:4318", wantTraces: "https://c:4318/v1/traces", wantMx: "https://c:4318/v1/metrics"},
+		{name: "URL with /", endpoint: "http://c:4318/", wantTraces: "http://c:4318/v1/traces", wantMx: "http://c:4318/v1/metrics"},
+		{name: "custom path", endpoint: "https://c/api/public/otel/v1/traces", wantTraces: "https://c/api/public/otel/v1/traces", wantMx: "https://c/api/public/otel/v1/traces"},
+		{name: "custom path with query", endpoint: "https://c/ingest?x=1", wantTraces: "https://c/ingest?x=1", wantMx: "https://c/ingest?x=1"},
+		{name: "host:port", endpoint: "c:4318", wantTraces: "https://c:4318/v1/traces", wantMx: "https://c:4318/v1/metrics"},
+		{name: "host:port insecure", endpoint: "c:4318", insecure: true, wantTraces: "http://c:4318/v1/traces", wantMx: "http://c:4318/v1/metrics"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := prepared{ExporterConfig: ExporterConfig{Protocol: ProtocolHTTPProtobuf, Endpoint: tc.endpoint, TLS: TLSConfig{Insecure: tc.insecure}}}
+			if got := p.httpEndpoint(tracesPath); got != tc.wantTraces {
+				t.Errorf("traces: got %q, want %q", got, tc.wantTraces)
+			}
+			if got := p.httpEndpoint(metricsPath); got != tc.wantMx {
+				t.Errorf("metrics: got %q, want %q", got, tc.wantMx)
+			}
+		})
+	}
+}
+
+// The same over the wire: a collector URL without a path receives each
+// signal on its standard path.
+func TestHTTPEndpointWithoutPathDelivers(t *testing.T) {
+	var mu sync.Mutex
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/x-protobuf")
+	}))
+	defer srv.Close()
+	c := ExporterConfig{Protocol: ProtocolHTTPProtobuf, Compression: "none", Endpoint: srv.URL}
+	exp, err := NewSpanExporter(context.Background(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exportSpan(t, exp)
+	mexp, err := NewMetricExporter(context.Background(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exportMetric(t, mexp)
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(paths, ",") != "/v1/traces,/v1/metrics" {
+		t.Fatalf("collector got POSTs on %v, want /v1/traces then /v1/metrics", paths)
+	}
+}
