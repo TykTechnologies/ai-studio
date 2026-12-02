@@ -44,6 +44,11 @@ type Gateway interface {
 	// SetRouteResolver installs the router implementation for the /ai/ chain
 	// and the unified ingress (Model Routers). Nil disables routers.
 	SetRouteResolver(resolver proxy.RouteResolver)
+
+	// SetRateLimiter installs the built-in rate limiter (TAS-50), checked
+	// beside the budget on the /llm/ hop. The Microgateway sets one; nil
+	// disables rate limiting.
+	SetRateLimiter(rl proxy.RateLimiter)
 }
 
 // gateway wraps the existing proxy.Proxy to provide a cleaner API
@@ -243,6 +248,11 @@ func (g *gateway) SetAuthHooks(hooks *proxy.AuthHooks) {
 // SetRouteResolver installs the router implementation
 func (g *gateway) SetRouteResolver(resolver proxy.RouteResolver) {
 	g.proxy.SetRouteResolver(resolver)
+}
+
+// SetRateLimiter installs the built-in rate limiter
+func (g *gateway) SetRateLimiter(rl proxy.RateLimiter) {
+	g.proxy.SetRateLimiter(rl)
 }
 
 // SetPostAuthCallback is deprecated, use SetAuthHooks instead
