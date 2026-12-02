@@ -186,6 +186,8 @@ func TestResolveEnvTransportHardening(t *testing.T) {
 		{name: "api key header over http, signal endpoint",
 			env:   map[string]string{"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "http://c:4318/v1/traces", "OTEL_EXPORTER_OTLP_TRACES_HEADERS": "x-api-key=hunter2"},
 			metOK: true},
+		{name: "http:// endpoint stays cleartext with INSECURE=false",
+			env: map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "http://c:4318", "OTEL_EXPORTER_OTLP_INSECURE": "false", "OTEL_EXPORTER_OTLP_TRACES_INSECURE": "false", "OTEL_EXPORTER_OTLP_HEADERS": "authorization=hunter2"}},
 		{name: "credential header with INSECURE",
 			env: map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "https://c:4317", "OTEL_EXPORTER_OTLP_INSECURE": "true", "OTEL_EXPORTER_OTLP_HEADERS": "x-honeycomb-team=hunter2"}},
 		{name: "signal INSECURE=false overrides generic",

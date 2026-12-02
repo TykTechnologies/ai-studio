@@ -187,7 +187,9 @@ func signalProtocol(s signal) (string, error) {
 // EnvAllowInsecureCredentials is set. legacyEndpoint, when set, is the
 // endpoint actually used.
 func checkEnvTransport(s signal, legacyEndpoint string) error {
-	insecure := false
+	// An http:// endpoint is cleartext whatever OTEL_EXPORTER_OTLP_INSECURE
+	// says; INSECURE=true makes any endpoint cleartext.
+	httpEndpoint, insecure := false, false
 	// The SDK applies the generic variable, then the signal-specific one.
 	for _, name := range []string{"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_" + string(s) + "_ENDPOINT"} {
 		v := env(name)
@@ -206,9 +208,9 @@ func checkEnvTransport(s signal, legacyEndpoint string) error {
 		}
 		switch strings.ToLower(u.Scheme) {
 		case "http":
-			insecure = true
+			httpEndpoint = true
 		case "https":
-			insecure = false
+			httpEndpoint = false
 		default:
 			return fmt.Errorf("%s must be an http:// or https:// URL", name)
 		}
@@ -223,6 +225,7 @@ func checkEnvTransport(s signal, legacyEndpoint string) error {
 			insecure = true
 		}
 	}
+	insecure = insecure || httpEndpoint
 
 	headersVar := ""
 	for _, name := range []string{"OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_" + string(s) + "_HEADERS"} {

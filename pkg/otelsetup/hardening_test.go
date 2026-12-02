@@ -28,6 +28,9 @@ func TestExporterCredentialTransport(t *testing.T) {
 		"query api_key":           {Protocol: ProtocolHTTPProtobuf, Endpoint: "https://c:4318/v1/traces?api_key=hunter2"},
 		"query token":             {Protocol: ProtocolHTTPProtobuf, Endpoint: "https://m/v1/metrics?token=hunter2"},
 		"query key":               {Protocol: ProtocolHTTPProtobuf, Endpoint: "https://m/v1/metrics?KEY=hunter2"},
+		"query on host:port":      {Endpoint: "c:4317?api_key=hunter2"},
+		"path on host:port":       {Protocol: ProtocolHTTPProtobuf, Endpoint: "c:4318/ingest/hunter2"},
+		"grpc URL over http":      {Endpoint: "http://c:4317", Headers: map[string]string{"x-api-key": "env:X"}},
 		"bearer header http":      {Protocol: ProtocolHTTPProtobuf, Endpoint: "http://c:4318", Headers: map[string]string{"Authorization": "env:X"}},
 		"api key header insecure": {Endpoint: "c:4317", TLS: TLSConfig{Insecure: true}, Headers: map[string]string{"x-api-key": "env:X"}},
 		"honeycomb header http":   {Protocol: ProtocolHTTPProtobuf, Endpoint: "HTTP://c:4318", Headers: map[string]string{"X-Honeycomb-Team": "env:X"}},
@@ -187,5 +190,22 @@ func TestConfiguredPathsRefuseDotDot(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A credential header (AuthHeaders) replaces a configured header of the same
+// name in any case, so only one value is sent.
+func TestAuthHeadersReplaceHeadersCaseInsensitively(t *testing.T) {
+	c := ExporterConfig{
+		Endpoint:    "c:4317",
+		Headers:     map[string]string{"authorization": "Bearer configured", "x-scope-orgid": "t1"},
+		AuthHeaders: map[string]string{"Authorization": "Basic preset"},
+	}
+	h, err := c.headers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h) != 2 || h["Authorization"] != "Basic preset" || h["x-scope-orgid"] != "t1" {
+		t.Fatalf("headers = %v", h)
 	}
 }

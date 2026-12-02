@@ -244,6 +244,41 @@ func TestExplicitExportersDeliver(t *testing.T) {
 		}
 	})
 
+	// A gRPC endpoint may be a URL: the scheme sets transport security, as
+	// for OTEL_EXPORTER_OTLP_ENDPOINT.
+	t.Run("grpc http:// URL", func(t *testing.T) {
+		g := newGRPCReceiver(t)
+		c := ExporterConfig{Endpoint: "http://" + g.addr}
+		exp, err := NewSpanExporter(context.Background(), c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exportSpan(t, exp)
+		mexp, err := NewMetricExporter(context.Background(), c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exportMetric(t, mexp)
+		wantOne(t, &g.receiver, "traces")
+		wantOne(t, &g.receiver, "metrics")
+	})
+	t.Run("grpc https:// URL uses TLS", func(t *testing.T) {
+		g := newGRPCReceiver(t) // plaintext: a TLS handshake fails
+		exp, err := NewSpanExporter(context.Background(), ExporterConfig{Endpoint: "https://" + g.addr, Timeout: time.Second, Retry: RetryConfig{MaxElapsed: time.Second}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := exp.ExportSpans(ctx, tracetest.SpanStubs{{Name: "hop"}}.Snapshots()); err == nil {
+			t.Fatal("an https:// gRPC endpoint was dialled without TLS")
+		}
+		_ = exp.Shutdown(ctx)
+		if n := len(g.all()); n != 0 {
+			t.Fatalf("receiver got %d requests over cleartext", n)
+		}
+	})
+
 	t.Run("unresolvable secret", func(t *testing.T) {
 		c := ExporterConfig{Endpoint: "c:4317", Headers: map[string]string{"x-team": "env:OTELSETUP_NOT_SET"}}
 		if _, err := NewSpanExporter(context.Background(), c); err == nil || !strings.Contains(err.Error(), "OTELSETUP_NOT_SET") {

@@ -37,7 +37,7 @@ const (
 // the exporter is built) so the configuration holds no secret.
 type ExporterConfig struct {
 	Protocol    string            `yaml:"protocol"` // grpc (default) | http/protobuf
-	Endpoint    string            `yaml:"endpoint"` // host:port, or a URL
+	Endpoint    string            `yaml:"endpoint"` // host:port, or an http(s):// URL (both protocols)
 	TLS         TLSConfig         `yaml:"tls"`
 	Headers     map[string]string `yaml:"headers"`
 	Compression string            `yaml:"compression"` // gzip (default) | none
@@ -48,7 +48,7 @@ type ExporterConfig struct {
 	AllowInsecureCredentials bool `yaml:"allow_insecure_credentials"`
 	// AuthHeaders are credential headers the caller has already resolved
 	// (e.g. a vendor preset's Authorization). They are always treated as
-	// credentials and take precedence over Headers.
+	// credentials and replace a header of the same name (in any case).
 	AuthHeaders map[string]string `yaml:"-"`
 }
 
@@ -139,6 +139,11 @@ func CheckEndpoint(field, v string) error {
 		if strings.Contains(v, "@") {
 			return fmt.Errorf("%s must not carry credentials; use auth or headers", field)
 		}
+		// A host:port has no query, which could carry a token past the
+		// checks below.
+		if strings.ContainsAny(v, "?#/") {
+			return fmt.Errorf("%s without a scheme must be host:port; use an http(s):// URL for a path or query", field)
+		}
 		return nil
 	}
 	u, err := url.Parse(v)
@@ -212,6 +217,13 @@ func (c ExporterConfig) headers() (map[string]string, error) {
 		out[k] = r
 	}
 	for k, v := range c.AuthHeaders {
+		// A credential header replaces a configured one of the same name in
+		// any case: HTTP header names are case-insensitive.
+		for h := range out {
+			if strings.EqualFold(h, k) {
+				delete(out, h)
+			}
+		}
 		out[k] = v
 	}
 	return out, nil
@@ -295,6 +307,23 @@ func (p prepared) httpEndpoint(defaultPath string) string {
 	return scheme + p.Endpoint + defaultPath
 }
 
+// grpcEndpointTrace and grpcEndpointMetric take a host:port as is and a
+// URL by its host, with the scheme setting transport security (http://
+// cleartext, https:// TLS), as OTEL_EXPORTER_OTLP_ENDPOINT does.
+func (p prepared) grpcEndpointTrace() otlptracegrpc.Option {
+	if strings.Contains(p.Endpoint, "://") {
+		return otlptracegrpc.WithEndpointURL(p.Endpoint)
+	}
+	return otlptracegrpc.WithEndpoint(p.Endpoint)
+}
+
+func (p prepared) grpcEndpointMetric() otlpmetricgrpc.Option {
+	if strings.Contains(p.Endpoint, "://") {
+		return otlpmetricgrpc.WithEndpointURL(p.Endpoint)
+	}
+	return otlpmetricgrpc.WithEndpoint(p.Endpoint)
+}
+
 func (p prepared) retry() (initial, max, elapsed time.Duration) {
 	return time.Second, 30 * time.Second, p.Retry.MaxElapsed
 }
@@ -308,16 +337,19 @@ func NewSpanExporter(ctx context.Context, c ExporterConfig) (sdktrace.SpanExport
 	initial, maxInterval, elapsed := p.retry()
 	if p.Protocol == ProtocolGRPC {
 		opts := []otlptracegrpc.Option{
-			otlptracegrpc.WithEndpoint(p.Endpoint),
+			p.grpcEndpointTrace(),
 			otlptracegrpc.WithHeaders(p.headers),
 			otlptracegrpc.WithTimeout(p.Timeout),
 			otlptracegrpc.WithRetry(otlptracegrpc.RetryConfig{
 				Enabled: true, InitialInterval: initial, MaxInterval: maxInterval, MaxElapsedTime: elapsed,
 			}),
 		}
-		if p.TLS.Insecure {
+		switch {
+		case p.TLS.Insecure:
 			opts = append(opts, otlptracegrpc.WithInsecure())
-		} else {
+		case p.plainHTTP():
+			// WithEndpointURL already made an http:// URL cleartext.
+		default:
 			opts = append(opts, otlptracegrpc.WithTLSCredentials(credentials.NewTLS(p.tls)))
 		}
 		if p.Compression == "gzip" {
@@ -359,16 +391,19 @@ func NewMetricExporter(ctx context.Context, c ExporterConfig) (sdkmetric.Exporte
 	initial, maxInterval, elapsed := p.retry()
 	if p.Protocol == ProtocolGRPC {
 		opts := []otlpmetricgrpc.Option{
-			otlpmetricgrpc.WithEndpoint(p.Endpoint),
+			p.grpcEndpointMetric(),
 			otlpmetricgrpc.WithHeaders(p.headers),
 			otlpmetricgrpc.WithTimeout(p.Timeout),
 			otlpmetricgrpc.WithRetry(otlpmetricgrpc.RetryConfig{
 				Enabled: true, InitialInterval: initial, MaxInterval: maxInterval, MaxElapsedTime: elapsed,
 			}),
 		}
-		if p.TLS.Insecure {
+		switch {
+		case p.TLS.Insecure:
 			opts = append(opts, otlpmetricgrpc.WithInsecure())
-		} else {
+		case p.plainHTTP():
+			// WithEndpointURL already made an http:// URL cleartext.
+		default:
 			opts = append(opts, otlpmetricgrpc.WithTLSCredentials(credentials.NewTLS(p.tls)))
 		}
 		if p.Compression == "gzip" {

@@ -250,7 +250,8 @@ checks to them:
 - Credential headers in `OTEL_EXPORTER_OTLP_[SIGNAL_]HEADERS` (Authorization,
   API keys, tokens, and similar) are refused over an `http://` endpoint or
   with `OTEL_EXPORTER_OTLP_[SIGNAL_]INSECURE=true`. The check is resolved in
-  the SDK's order (generic, then signal-specific). The opt-out is
+  the SDK's order (generic, then signal-specific). An `http://` endpoint
+  counts as cleartext even with `INSECURE=false`. The opt-out is
   `TYK_OTEL_ALLOW_INSECURE_CREDENTIALS=true`. When it is what lets the
   headers through, a warning per signal names the headers variable and the
   opt-out, never a value.
@@ -270,6 +271,11 @@ are gzip, a 10 s timeout and retry for up to 1 min.
   destination. An `http/protobuf` `host:port` is sent as an `https://` URL, so
   `OTEL_EXPORTER_OTLP_INSECURE` cannot downgrade it.
 - An `http://` OTLP/HTTP endpoint works without `tls.insecure`.
+- A gRPC endpoint may be `host:port` or an `http(s)://` URL; the scheme sets
+  the transport security, as it does for `OTEL_EXPORTER_OTLP_ENDPOINT`. A
+  `host:port` must not carry a path or query string (use a URL).
+- Credential headers from `AuthHeaders` replace a configured header of the
+  same name, in any case.
 
 **It builds the resource** (`Resource(ctx, Identity)`): `service.name`,
 `service.version`, `service.instance.id`, `tyk.edition` (`ce` | `ent`) and
