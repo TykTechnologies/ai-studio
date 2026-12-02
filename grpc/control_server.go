@@ -3321,6 +3321,10 @@ const (
 	// Guardrail exceptions: an App's approved exceptions are in the
 	// snapshot and its checksum.
 	topicGuardrailExceptionsChanged = "system.app.guardrail_exceptions.changed"
+
+	// Rate-limit settings: a namespace's counter storage settings are in
+	// the snapshot (LLM rate-limit rules change with system.llm.updated).
+	topicRateLimitSettingsChanged = "system.rate_limit_settings.changed"
 )
 
 // subscribeToConfigChanges sets up event subscriptions for configuration changes.
@@ -3345,6 +3349,7 @@ func (s *ControlServer) subscribeToConfigChanges() {
 		topicSecretCreated, topicSecretUpdated, topicSecretDeleted,
 		topicPromptTemplatesChanged,
 		topicGuardrailExceptionsChanged,
+		topicRateLimitSettingsChanged,
 	}
 
 	for _, topic := range configTopics {

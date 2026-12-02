@@ -33,6 +33,11 @@ const (
 	// approved ones travel in the edge snapshot, so edges become pending.
 	// Payload object: nil; object_id is the App.
 	TopicAppGuardrailExceptionsChanged = "system.app.guardrail_exceptions.changed"
+	// TopicRateLimitSettingsChanged: a namespace's rate-limit settings
+	// were saved or deleted. They travel in the edge snapshot, so edges
+	// become pending. Payload object: {"namespace": ns} ("" is the
+	// default row); object_id is 0.
+	TopicRateLimitSettingsChanged = "system.rate_limit_settings.changed"
 
 	// Datasource events
 	TopicDatasourceCreated = "system.datasource.created"
@@ -287,6 +292,12 @@ func (e *SystemEventEmitter) EmitAppPromptTemplatesChanged(appID uint) {
 // exceptions change.
 func (e *SystemEventEmitter) EmitAppGuardrailExceptionsChanged(appID uint) {
 	e.EmitObjectEvent(TopicAppGuardrailExceptionsChanged, "app", "guardrail_exceptions_changed", appID, 0, nil)
+}
+
+// EmitRateLimitSettingsChanged emits an event when a namespace's
+// rate-limit settings change.
+func (e *SystemEventEmitter) EmitRateLimitSettingsChanged(namespace string) {
+	e.EmitObjectEvent(TopicRateLimitSettingsChanged, "rate_limit_settings", "changed", 0, 0, map[string]string{"namespace": namespace})
 }
 
 // EmitAppPluginResourcesChanged emits an event when plugin resources on an App change.

@@ -1030,6 +1030,24 @@ TABLE llm_plugins
   autoindex origin=pk unique=1 (llm_id, plugin_id)
   index CREATE INDEX `idx_llm_plugins_llm_id` ON `llm_plugins`(`llm_id`)
   index CREATE INDEX `idx_llm_plugins_order` ON `llm_plugins`(`order_index`)
+TABLE llm_rate_limit_rules
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `created_at` datetime
+  column `updated_at` datetime
+  column `llm_id` integer NOT NULL
+  column `position` integer NOT NULL DEFAULT 0
+  column `name` text NOT NULL
+  column `enabled` numeric NOT NULL
+  column `action` text NOT NULL DEFAULT "enforce"
+  column `limit_type` text NOT NULL
+  column `limit_value` integer NOT NULL
+  column `window_seconds` integer NOT NULL
+  column `models` text
+  column `match` text
+  column `dimensions` text
+  column `counter_group` text NOT NULL DEFAULT ""
+  constraint CONSTRAINT `fk_llm_rate_limit_rules_llm` FOREIGN KEY (`llm_id`) REFERENCES `llms`(`id`) ON DELETE CASCADE
+  index CREATE INDEX `idx_llm_rate_limit_rules_llm_position` ON `llm_rate_limit_rules`(`llm_id`,`position`)
 TABLE llm_settings
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -1083,6 +1101,7 @@ TABLE llms
   column `resource_signing_prev_expires_at` datetime
   column `resource_signing_rotated_at` datetime
   column `allow_internal_host` numeric NOT NULL DEFAULT false
+  column `rate_limit_rules_version` integer NOT NULL DEFAULT 0
   index CREATE INDEX `idx_llm_namespace` ON `llms`(`namespace`)
   index CREATE INDEX `idx_llms_deleted_at` ON `llms`(`deleted_at`)
   index CREATE INDEX `idx_llms_workspace_id` ON `llms`(`workspace_id`)
@@ -1827,6 +1846,16 @@ TABLE quota_locks
   column `marked_at` datetime
   constraint PRIMARY KEY (`name`)
   autoindex origin=pk unique=1 (name)
+TABLE rate_limit_settings
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `created_at` datetime
+  column `updated_at` datetime
+  column `namespace` text NOT NULL DEFAULT ""
+  column `backend` text NOT NULL DEFAULT "memory"
+  column `redis_url` text
+  column `redis_password` text
+  column `fail_open` numeric NOT NULL
+  index CREATE UNIQUE INDEX `idx_rate_limit_settings_namespace` ON `rate_limit_settings`(`namespace`)
 TABLE registered_plugins
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime

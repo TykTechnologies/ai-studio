@@ -1058,6 +1058,14 @@ func (a *API) setupRoutes() error {
 	v1.GET("/plugins/:id/auth-plugins", authz.Read("plugins"), a.getEndpointAuthPlugins(models.EndpointTypePlugin))
 	v1.PUT("/plugins/:id/auth-plugins", authz.Write("plugins"), a.updateEndpointAuthPlugins(models.EndpointTypePlugin))
 
+	// Built-in rate limiting (TAS-50): an LLM's rules, and the per-namespace
+	// counter storage settings (full administrators).
+	v1.InWorkspace().GET("/llms/:id/rate-limit-rules", authz.Read("llms"), a.onObject(&models.LLM{}, authz.Read("llms")), a.getLLMRateLimitRules)
+	v1.InWorkspace().PUT("/llms/:id/rate-limit-rules", authz.Write("llms"), a.onObject(&models.LLM{}, authz.Write("llms")), a.replaceLLMRateLimitRules)
+	v1.GET("/rate-limit-settings", authz.FullAdmin, a.listRateLimitSettings)
+	v1.PUT("/rate-limit-settings/:namespace", authz.FullAdmin, a.upsertRateLimitSettings)
+	v1.DELETE("/rate-limit-settings/:namespace", authz.FullAdmin, a.deleteRateLimitSettings)
+
 	// LLM-Plugin configuration routes
 	// Raw plugin config (config_override) may hold secrets: write in the
 	// LLM's Workspace, not read-global llms:read (.46).

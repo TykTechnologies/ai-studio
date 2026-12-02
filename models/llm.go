@@ -91,6 +91,11 @@ type LLM struct {
 	// everything else (netguard.ExemptionFor). Off by default; never set
 	// from a community submission.
 	AllowInternalHost bool `json:"allow_internal_host" gorm:"not null;default:false"`
+
+	// RateLimitRulesVersion versions the LLM's rate-limit rule set
+	// (LLMRateLimitRule) for optimistic concurrency; written only by
+	// ReplaceLLMRateLimitRules (LLM.Update leaves it alone).
+	RateLimitRulesVersion int64 `json:"-" gorm:"not null;default:0"`
 }
 
 const (
@@ -168,11 +173,15 @@ func (l *LLM) Create(db *gorm.DB) error {
 	})
 }
 
+// llmUpdateOmitted are the columns LLM.Update never writes: the signing
+// keys and the rate-limit rule set's version.
+var llmUpdateOmitted = append(append([]string{}, resourceSigningColumns...), "rate_limit_rules_version")
+
 func (l *LLM) Update(db *gorm.DB) error {
-	// The signing keys are omitted: a struct rebuilt from JSON (an object
+	// The signing keys (and the rule set version) are omitted: a struct rebuilt from JSON (an object
 	// hook's result) carries none, and a concurrent rotation must not be
 	// overwritten by an edit that loaded the previous key.
-	if err := db.Omit(resourceSigningColumns...).Save(l).Error; err != nil {
+	if err := db.Omit(llmUpdateOmitted...).Save(l).Error; err != nil {
 		return err
 	}
 	if err := db.Model(l).Association("Filters").Replace(l.Filters); err != nil {
@@ -181,8 +190,15 @@ func (l *LLM) Update(db *gorm.DB) error {
 	return writeLLMFilterOrder(db, l)
 }
 
+// Delete soft-deletes the LLM and deletes its rate-limit rules (the
+// foreign key's cascade covers only a hard delete).
 func (l *LLM) Delete(db *gorm.DB) error {
-	return db.Delete(l).Error
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("llm_id = ?", l.ID).Delete(&LLMRateLimitRule{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(l).Error
+	})
 }
 
 func (l *LLM) GetByName(db *gorm.DB, name string) error {
