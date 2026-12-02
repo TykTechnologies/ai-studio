@@ -248,11 +248,13 @@ changes. One file switches export on for both planes without editing
 `dev/.env` or `dev/.env.gateway` (those work too: both binaries export their
 env file into the process environment, but a value already in the container
 environment, such as one from `dev/.env.otel`, wins). The template sends
-**traces** over OTLP gRPC with `ENABLE_TRACING=true` and
-`TRACING_ENDPOINT=otel-collector:4317`. Its standard `OTEL_*` lines (generic
-endpoint for traces and metrics, OTLP/HTTP, metrics push interval) are
-commented out: they take effect once the OTel config work (TAS-41 tracing
-config, TAS-42 OTLP metrics) lands. Per-service values go in the service's
+**traces** over OTLP gRPC with
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://otel-collector:4317` (an `OTEL_*`
+endpoint must be a URL). Commented alternatives: OTLP/HTTP on 4318, a
+`parentbased_traceidratio` sampler, and the legacy `ENABLE_TRACING` /
+`TRACING_ENDPOINT` pair, which an `OTEL_*` trace endpoint overrides. The
+generic `OTEL_EXPORTER_OTLP_ENDPOINT` would turn on metrics too, so it stays
+commented out with the metrics lines. Per-service values go in the service's
 `environment:` instead, since the file is shared.
 
 The environment is read when a container is **created**, so after creating or
