@@ -34,9 +34,51 @@ const labelOf = (list, value) => list.find((o) => o.value === value)?.label || v
 export const limitTypeLabel = (v) => labelOf(LIMIT_TYPES, v);
 export const dimensionLabel = (v) => labelOf(DIMENSIONS, v);
 
-/** The models picker's suggestions: the LLM's default and allowed models. */
+const REGEX_META = "*+?()[]{}|^$";
+
+/**
+ * The model name an allowed_models pattern stands for, or null when it is a
+ * real regex. allowed_models are regexes ("^gpt-4o$"), but a rule's models
+ * are compared to the requested name exactly, so only a pattern that matches
+ * one literal name can be offered: optionally anchored, with escaped
+ * punctuation unescaped ("^gpt-4o\.1$" is "gpt-4o.1"), and no other regex
+ * syntax. A bare "." counts as itself unless a quantifier follows it.
+ */
+export const literalModelName = (pattern) => {
+  if (typeof pattern !== "string") return null;
+  let p = pattern;
+  if (p.startsWith("^")) p = p.slice(1);
+  if (p.endsWith("$") && !p.endsWith("\\$")) p = p.slice(0, -1);
+  let out = "";
+  for (let i = 0; i < p.length; i += 1) {
+    const c = p[i];
+    if (c === "\\") {
+      const next = p[i + 1];
+      if (next === undefined || /[A-Za-z0-9]/.test(next)) return null; // \d, \w, ...
+      out += next;
+      i += 1;
+    } else if (REGEX_META.includes(c)) {
+      return null;
+    } else if (c === "." && "*+?{".includes(p[i + 1] ?? "")) {
+      return null;
+    } else {
+      out += c;
+    }
+  }
+  return out || null;
+};
+
+/**
+ * The models picker's suggestions: the LLM's default and selectable models,
+ * and the allowed_models patterns that name one model (literalModelName).
+ * Never a raw regex; any other name can still be typed.
+ */
 export const rateLimitModelOptions = (llm) =>
-  [...new Set([llm?.default_model, ...(llm?.allowed_models || [])].filter(Boolean))];
+  [
+    ...new Set(
+      [llm?.default_model, ...(llm?.selectable_models || []), ...(llm?.allowed_models || []).map(literalModelName)].filter(Boolean),
+    ),
+  ];
 
 /** An empty rule for the add form. */
 export const newRule = () => ({

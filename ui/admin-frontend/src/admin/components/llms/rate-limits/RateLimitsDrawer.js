@@ -5,6 +5,11 @@ import {
   Button,
   Chip,
   CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
   Drawer,
   IconButton,
   List,
@@ -45,6 +50,15 @@ const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], re
   const [conflict, setConflict] = useState(false);
   const [editing, setEditing] = useState(null); // form rule being edited
   const [dragFrom, setDragFrom] = useState(null);
+  const [confirmClose, setConfirmClose] = useState(false);
+
+  // Closing with unsaved edits asks first: they would be lost.
+  const requestClose = () => (dirty ? setConfirmClose(true) : onClose());
+  const discardAndClose = () => {
+    setConfirmClose(false);
+    setDirty(false);
+    onClose();
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -107,7 +121,7 @@ const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], re
   };
 
   return (
-    <Drawer anchor="right" open={open} onClose={onClose} PaperProps={{ sx: { width: { xs: "100%", sm: 560 } } }}>
+    <Drawer anchor="right" open={open} onClose={requestClose} PaperProps={{ sx: { width: { xs: "100%", sm: 560 } } }}>
       <Box sx={{ p: 2, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <Box>
           <Typography variant="h6" component="h2">
@@ -119,7 +133,7 @@ const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], re
             </Typography>
           )}
         </Box>
-        <IconButton aria-label="Close rate limits" onClick={onClose}>
+        <IconButton aria-label="Close rate limits" onClick={requestClose}>
           <CloseIcon />
         </IconButton>
       </Box>
@@ -231,6 +245,18 @@ const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], re
           </Button>
         </Box>
       )}
+      <Dialog open={confirmClose} onClose={() => setConfirmClose(false)} aria-labelledby="rate-limits-discard-title">
+        <DialogTitle id="rate-limits-discard-title">Discard unsaved changes?</DialogTitle>
+        <DialogContent>
+          <DialogContentText>Your changes to these rate limits have not been saved.</DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmClose(false)}>Keep editing</Button>
+          <Button color="error" onClick={discardAndClose}>
+            Discard
+          </Button>
+        </DialogActions>
+      </Dialog>
       <RateLimitRuleForm
         open={!!editing}
         rule={editing}

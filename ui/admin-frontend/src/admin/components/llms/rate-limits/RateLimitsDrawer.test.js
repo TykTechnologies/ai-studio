@@ -9,7 +9,7 @@ import RateLimitsSection from "./RateLimitsSection";
 import RateLimitRuleForm from "./RateLimitRuleForm";
 import { PermissionsProvider } from "../../../context/PermissionsContext";
 import { clearIdentity } from "../../../utils/identityStore";
-import { validateRule, newRule, fromFormRule, toFormRule } from "./rateLimitRules";
+import { validateRule, newRule, fromFormRule, toFormRule, literalModelName, rateLimitModelOptions } from "./rateLimitRules";
 
 jest.mock("../../../utils/apiClient", () => ({
   __esModule: true,
@@ -154,6 +154,26 @@ describe("RateLimitsDrawer", () => {
     expect(rows()).toHaveLength(3);
   });
 
+  it("asks before closing with unsaved edits", async () => {
+    const onClose = jest.fn();
+    renderDrawer({ onClose });
+    await screen.findByText("Per app");
+    fireEvent.click(screen.getByRole("button", { name: "Close rate limits" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Per app" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close rate limits" }));
+    const dialog = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Discard unsaved changes?" })).not.toBeInTheDocument());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(rows()).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Close rate limits" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Discard unsaved changes?" })).getByRole("button", { name: "Discard" }));
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
   it("is read-only without LLM write", async () => {
     renderDrawer({ readOnly: true });
     await screen.findByText("Per app");
@@ -216,5 +236,27 @@ describe("validateRule", () => {
     expect(validateRule({ ...valid, limit_value: "1.5" })).toHaveProperty("limit_value");
     expect(validateRule({ ...valid, limit_type: "concurrent", window_seconds: 0 })).toEqual({});
     expect(fromFormRule({ ...valid, limit_type: "concurrent" }).window_seconds).toBe(0);
+  });
+});
+
+describe("model suggestions", () => {
+  it("offers literal names only, never a regex", () => {
+    expect(literalModelName("^gpt-4o$")).toBe("gpt-4o");
+    expect(literalModelName("gpt-4o-mini")).toBe("gpt-4o-mini");
+    expect(literalModelName("^gpt-3.5-turbo$")).toBe("gpt-3.5-turbo");
+    expect(literalModelName("^claude-3\\.5-sonnet$")).toBe("claude-3.5-sonnet");
+    expect(literalModelName("^gpt-4.*$")).toBeNull();
+    expect(literalModelName("gpt-4o|gpt-4o-mini")).toBeNull();
+    expect(literalModelName("^claude-[0-9]$")).toBeNull();
+    expect(literalModelName("^o\\d$")).toBeNull();
+    expect(literalModelName("^$")).toBeNull();
+
+    expect(
+      rateLimitModelOptions({
+        default_model: "gpt-4o",
+        selectable_models: ["us.anthropic.claude-sonnet-4"],
+        allowed_models: ["^gpt-4o$", "^gpt-4o-mini$", "^gpt-4.*$"],
+      }),
+    ).toEqual(["gpt-4o", "us.anthropic.claude-sonnet-4", "gpt-4o-mini"]);
   });
 });
