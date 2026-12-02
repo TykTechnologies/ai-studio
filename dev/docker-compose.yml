@@ -13,6 +13,8 @@
 #   - postgres:  PostgreSQL 17 database (host port 55432 → container 5432)
 #   - studio:    AI Studio backend (host port STUDIO_PORT, default 8080; 9090, 50051)
 #   - frontend:  React development server (host port FRONTEND_PORT, default 3000)
+#   - otel-collector: OpenTelemetry Collector, opt-in ("otel" profile, make
+#                dev-otel); OTLP gRPC 4317 + HTTP 4318. See dev/README.md.
 #
 # Ports 3000 / 8080 already taken? Set FRONTEND_PORT / STUDIO_PORT (in dev/.env
 # or the shell):
@@ -66,6 +68,11 @@ services:
         echo "Starting AI Studio...";
         exec /app/tmp/studio -env=/app/dev/.env
       '
+    # OTEL_* settings for the opt-in collector (make dev-otel), shared with
+    # the gateway. Container environment wins over the same key in dev/.env.
+    env_file:
+      - path: .env.otel
+        required: false
     volumes:
       # Mount source code
       - ..:/app
@@ -154,7 +161,39 @@ services:
     networks:
       - midsommar-dev
 
+  # OpenTelemetry Collector - opt-in ("otel" profile; make dev-otel).
+  # Debug exporter to the container log, file exporter to the
+  # midsommar-otel-data volume. Config: dev/otel-collector.yaml.
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.110.0
+    container_name: midsommar-otel-collector
+    profiles: ["otel"]
+    command: ["--config=/etc/otelcol/config.yaml"]
+    depends_on:
+      otel-data-init:
+        condition: service_completed_successfully
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
+      - otel_data:/data
+    ports:
+      - "127.0.0.1:${OTEL_GRPC_PORT:-4317}:4317"   # OTLP gRPC (host loopback only)
+      - "127.0.0.1:${OTEL_HTTP_PORT:-4318}:4318"   # OTLP HTTP (host loopback only)
+    networks:
+      - midsommar-dev
+
+  # One-shot: a fresh named volume is root-owned; hand /data to the
+  # collector image's user (uid 10001) so the file exporter can write.
+  otel-data-init:
+    image: alpine:3.20
+    container_name: midsommar-otel-data-init
+    profiles: ["otel"]
+    command: ["chown", "10001:10001", "/data"]
+    volumes:
+      - otel_data:/data
+
 volumes:
+  otel_data:
+    name: midsommar-otel-data
   postgres_data:
     name: midsommar-postgres-data
   studio_tmp:

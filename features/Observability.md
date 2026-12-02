@@ -303,6 +303,14 @@ Envoy AI Gateway and other inference gateways.
 | Startup path statuses, permissions, SQLite DSNs, log levels | `pkg/pathcheck/pathcheck_test.go` |
 | Which paths each binary reports per mode | `microgateway/internal/config/startup_paths_test.go`, `startup/paths_test.go` |
 
+For checks against a real collector, the dev stack has an opt-in OpenTelemetry
+Collector (`make dev-otel`, compose profile `otel`, config
+`dev/otel-collector.yaml`): OTLP gRPC 4317 and HTTP 4318, a debug exporter to
+its log and a file exporter writing OTLP/JSON that `make dev-otel-dump` prints.
+Studio and the microgateway get their `OTEL_*` settings from the optional
+`dev/.env.otel` as container environment, which wins over the same key in
+their own env files. See `dev/README.md`.
+
 Two assertions are worth preserving deliberately, because both were arrived at
 after a weaker version failed to catch a seeded regression:
 

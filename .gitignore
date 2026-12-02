@@ -3,6 +3,7 @@
 dev/.env
 dev/.env.gateway
 dev/.env.secrets
+dev/.env.otel
 .aider*
 *.db
 midsommar
