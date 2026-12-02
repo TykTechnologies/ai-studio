@@ -212,3 +212,56 @@ func TestEdgeBudgetSummary_OverBudgetIsTheCurrentPeriod(t *testing.T) {
 		})
 	}
 }
+
+// On a gateway whose time.Local is not UTC, apps_over_budget still reads each
+// App's current period (TAS-46): around midnight on the 1st local time (the
+// previous day in UTC), the monthly App's new local month counts, not the
+// month that just ended, and the weekly App's current UTC week.
+func TestEdgeBudgetSummary_OverBudgetNonUTCLocal(t *testing.T) {
+	saved := time.Local
+	time.Local = time.FixedZone("+05", 5*3600)
+	t.Cleanup(func() { time.Local = saved })
+
+	db, repo := setupBudgetServiceTestDB(t)
+	svc := NewDatabaseBudgetService(db, repo, nil).(*DatabaseBudgetService)
+	svc.budgetBlocks = &BudgetBlocks{blocks: map[uint]string{}}
+	monthly := &database.App{Name: "monthly", IsActive: true, MonthlyBudget: 5}
+	weekly := &database.App{Name: "weekly", IsActive: true, MonthlyBudget: 5, BudgetPeriod: "weekly"}
+	require.NoError(t, db.Create(monthly).Error)
+	require.NoError(t, db.Create(weekly).Error)
+
+	// The last evening of November, local time: monthly over budget in
+	// November; weekly over budget in the UTC week Nov 23-29.
+	now := time.Date(2026, 11, 30, 23, 0, 0, 0, time.Local) // Nov 30 18:00 UTC
+	svc.now = func() time.Time { return now }
+	require.NoError(t, svc.RecordUsage(monthly.ID, nil, 1, 90000, 1, 0))
+	now = time.Date(2026, 11, 30, 3, 0, 0, 0, time.Local) // Nov 29 22:00 UTC: Sunday
+	require.NoError(t, svc.RecordUsage(weekly.ID, nil, 1, 90000, 1, 0))
+
+	// 02:00 on Dec 1 local (Nov 30 21:00 UTC, a Monday): a new local month,
+	// and a new UTC week; both are under budget.
+	now = time.Date(2026, 12, 1, 2, 0, 0, 0, time.Local)
+	require.NoError(t, svc.RecordUsage(monthly.ID, nil, 1, 10000, 1, 0))
+	require.NoError(t, svc.RecordUsage(weekly.ID, nil, 1, 10000, 1, 0))
+	summary, err := svc.GetBudgetSummary()
+	require.NoError(t, err)
+	b, err := json.Marshal(summary["apps_over_budget"])
+	require.NoError(t, err)
+	assert.JSONEq(t, `[]`, string(b), "the periods that ended are not counted")
+
+	// Back in the evening of Nov 30 local, both are over budget once.
+	now = time.Date(2026, 11, 30, 23, 30, 0, 0, time.Local)
+	summary, err = svc.GetBudgetSummary()
+	require.NoError(t, err)
+	b, err = json.Marshal(summary["apps_over_budget"])
+	require.NoError(t, err)
+	var over []struct {
+		AppName string `json:"app_name"`
+	}
+	require.NoError(t, json.Unmarshal(b, &over))
+	names := []string{}
+	for _, o := range over {
+		names = append(names, o.AppName)
+	}
+	assert.ElementsMatch(t, []string{"monthly"}, names, "weekly's week Nov 23-29 UTC has ended at Nov 30 18:30 UTC")
+}
