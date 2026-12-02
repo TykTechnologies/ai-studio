@@ -31,6 +31,7 @@ type TeamBudget struct {
 	GroupID              uint       `json:"group_id" gorm:"not null;uniqueIndex"`
 	MonthlyBudget        *float64   `json:"monthly_budget"`
 	BudgetStartDate      *time.Time `json:"budget_start_date"`
+	BudgetPeriod         string     `json:"budget_period" gorm:"size:16;not null;default:''"` // budget.PeriodKind; "" is monthly
 	DefaultAppAllocation *float64   `json:"default_app_allocation"`
 	Enforcement          string     `json:"enforcement" gorm:"size:16;not null;default:'alert_only'"`
 	CreatedAt            time.Time  `json:"created_at"`

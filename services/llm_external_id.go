@@ -32,6 +32,7 @@ type llmSpec struct {
 	SelectableModels         []string                   `json:"selectable_models"`
 	MonthlyBudget            *float64                   `json:"monthly_budget"`
 	BudgetStartDate          string                     `json:"budget_start_date"`
+	BudgetPeriod             string                     `json:"budget_period"`
 	Namespace                string                     `json:"namespace"`
 	DontLogBodies            bool                       `json:"dont_log_bodies"`
 	Metadata                 models.JSONMap             `json:"metadata"`
@@ -55,7 +56,7 @@ func llmSpecOf(l *models.LLM) llmSpec {
 		Name: l.Name, APIKeyDigest: digestOf(l.APIKey), APIEndpoint: l.APIEndpoint, PrivacyScore: l.PrivacyScore,
 		ShortDescription: l.ShortDescription, LongDescription: l.LongDescription, LogoURL: l.LogoURL,
 		Vendor: l.Vendor, Active: l.Active, DefaultModel: l.DefaultModel, AllowedModels: l.AllowedModels,
-		MonthlyBudget: l.MonthlyBudget, Namespace: l.Namespace, DontLogBodies: l.DontLogBodies,
+		MonthlyBudget: l.MonthlyBudget, BudgetPeriod: l.BudgetPeriod, Namespace: l.Namespace, DontLogBodies: l.DontLogBodies,
 		Metadata: l.Metadata, Failover: l.Failover, VendorWorkspaceID: l.VendorWorkspaceID,
 		PriceMultipliers: l.PriceMultipliers, TracingContentModeMax: l.TracingContentModeMax,
 		TracingPropagationOptOut: l.TracingPropagationOptOut, AllowInternalHost: l.AllowInternalHost,
@@ -91,6 +92,7 @@ func llmSpecOf(l *models.LLM) llmSpec {
 func llmOptionsOf(desired *models.LLM) []LLMOption {
 	return []LLMOption{
 		WithVendorWorkspaceID(desired.VendorWorkspaceID),
+		WithLLMBudgetPeriod(desired.BudgetPeriod),
 		WithPriceMultipliers(desired.PriceMultipliers),
 		WithLLMTracing(desired.TracingContentModeMax, desired.TracingPropagationOptOut),
 		WithAllowInternalHost(desired.AllowInternalHost),

@@ -210,6 +210,7 @@ func (a *API) decodeLLMApply(c *gin.Context) (*models.LLM, bool) {
 		SelectableModels:         attrs.SelectableModels,
 		MonthlyBudget:            attrs.MonthlyBudget,
 		BudgetStartDate:          parseBudgetStartDate(attrs.BudgetStartDate),
+		BudgetPeriod:             attrs.BudgetPeriod,
 		Namespace:                attrs.Namespace,
 		DontLogBodies:            attrs.DontLogBodies,
 		Metadata:                 models.JSONMap(attrs.Metadata),

@@ -358,6 +358,7 @@ TABLE apps
   column `credential_id` integer
   column `monthly_budget` real
   column `budget_start_date` datetime
+  column `budget_period` text NOT NULL DEFAULT ""
   column `is_orphaned` numeric DEFAULT false
   column `is_active` numeric DEFAULT true
   column `team_id` integer
@@ -1086,6 +1087,7 @@ TABLE llms
   column `active` numeric
   column `monthly_budget` real
   column `budget_start_date` datetime
+  column `budget_period` text NOT NULL DEFAULT ""
   column `namespace` text DEFAULT ""
   column `dont_log_bodies` numeric DEFAULT false
   column `allowed_models` text
@@ -2084,6 +2086,7 @@ TABLE team_budgets
   column `group_id` integer NOT NULL
   column `monthly_budget` real
   column `budget_start_date` datetime
+  column `budget_period` text NOT NULL DEFAULT ""
   column `default_app_allocation` real
   column `enforcement` text NOT NULL DEFAULT "alert_only"
   column `created_at` datetime

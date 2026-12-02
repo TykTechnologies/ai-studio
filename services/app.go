@@ -50,6 +50,11 @@ func (s *Service) CreateApp(name, description string, userID uint, datasourceIDs
 		ExternalRef:     o.externalRef,
 	}
 
+	// The requested period goes first, so the team attribution sees it.
+	if err := applyAppBudgetPeriod(app, o); err != nil {
+		return nil, err
+	}
+
 	// Attribute the App to its team; a managed team pool supplies (or
 	// validates) its budget.
 	fromTeam, err := s.attributeNewApp(app, o)
@@ -196,6 +201,11 @@ func (s *Service) CreateAppWithNamespace(name, description string, userID uint, 
 		ExternalRef:     o.externalRef,
 	}
 
+	// The requested period goes first, so the team attribution sees it.
+	if err := applyAppBudgetPeriod(app, o); err != nil {
+		return nil, err
+	}
+
 	// Attribute the App to its team; a managed team pool supplies (or
 	// validates) its budget.
 	fromTeam, err := s.attributeNewApp(app, o)
@@ -317,6 +327,9 @@ func (s *Service) UpdateApp(id uint, name, description string, userID uint, data
 		app.TeamID = o.teamID
 	}
 	if err := applyAppTracing(app, o); err != nil {
+		return nil, err
+	}
+	if err := applyAppBudgetPeriod(app, o); err != nil {
 		return nil, err
 	}
 

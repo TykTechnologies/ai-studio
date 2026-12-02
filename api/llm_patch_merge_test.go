@@ -34,6 +34,7 @@ func existingLLM() *models.LLM {
 		Namespace:        "default",
 		DontLogBodies:    true,
 		MonthlyBudget:    &budget,
+		BudgetPeriod:     "weekly",
 		Filters:          []*models.Filter{{ID: 7}},
 		Failover: models.LLMFailover{
 			Targets: []models.LLMFailoverTarget{{LLMID: 9, Model: "claude-sonnet-4"}},
@@ -91,6 +92,7 @@ func TestMergeLLMPatch_OmittedFieldsAreRetained(t *testing.T) {
 	assert.True(t, attrs.DontLogBodies)
 	assert.Equal(t, "default", attrs.Namespace)
 	assert.NotNil(t, attrs.MonthlyBudget)
+	assert.Equal(t, "weekly", attrs.BudgetPeriod)
 
 	// The one field that was supplied is the one that changes.
 	assert.Equal(t, []uint{3}, attrs.Filters)

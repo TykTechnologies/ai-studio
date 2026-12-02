@@ -26,6 +26,10 @@ type App struct {
 	Credential      Credential
 	MonthlyBudget   *float64               `json:"monthly_budget" gorm:"column:monthly_budget"`
 	BudgetStartDate *time.Time             `json:"budget_start_date" gorm:"column:budget_start_date"`
+	// BudgetPeriod is how often the budget renews (budget.PeriodKind):
+	// "monthly", "weekly" or "daily"; "" is unset, which is the team's
+	// period for an App in a managed team and otherwise monthly.
+	BudgetPeriod string `json:"budget_period" gorm:"size:16;not null;default:''"`
 	IsOrphaned      bool                   `json:"is_orphaned" gorm:"default:false"`
 	IsActive        bool                   `json:"is_active" gorm:"default:true"`
 	// TeamID is the team (Group) the App's spend is attributed to, stamped

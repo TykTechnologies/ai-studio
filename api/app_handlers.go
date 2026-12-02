@@ -10,6 +10,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
@@ -146,6 +147,11 @@ func (a *API) createAppCore(c *gin.Context, input *AppInput, ref models.External
 		return nil, false
 	}
 	appOpts = append(appOpts, tracingOpt)
+	periodOpt, ok := appBudgetPeriodOption(c, input.Data.Attributes.BudgetPeriod)
+	if !ok {
+		return nil, false
+	}
+	appOpts = append(appOpts, periodOpt)
 
 	// Every referenced id exists before anything is written; checked
 	// after the permission gates, so a refused caller learns nothing.
@@ -471,6 +477,11 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 	// A change to the App's resources by anyone but a full administrator
 	// clears its attested guardrail capability.
 	appOpts = append(appOpts, capabilityActorOption(c))
+	periodOpt, ok := appBudgetPeriodOption(c, input.Data.Attributes.BudgetPeriod)
+	if !ok {
+		return nil, false
+	}
+	appOpts = append(appOpts, periodOpt)
 
 	// Every referenced id exists before anything is written; checked
 	// after the permission gates, so a refused caller learns nothing.
@@ -747,6 +758,7 @@ func serializeApp(app *models.App) AppResponse {
 	resp.Attributes.SemanticRouterIDs, resp.Attributes.SemanticRouters = appSemanticRouterOutputs(app.SemanticRouters)
 	resp.Attributes.MonthlyBudget = app.MonthlyBudget
 	resp.Attributes.BudgetStartDate = app.BudgetStartDate
+	resp.Attributes.BudgetPeriod = app.BudgetPeriod
 	resp.Attributes.TeamID = app.TeamID
 	resp.Attributes.IsActive = app.IsActive
 	resp.Attributes.IsOrphaned = app.IsOrphaned
@@ -1432,4 +1444,19 @@ func (a *API) requireAppMemberRead(c *gin.Context, llmIDs, toolIDs, datasourceID
 		}
 	}
 	return true
+}
+
+// appBudgetPeriodOption is the App option for a requested budget_period, or
+// nil when the request leaves it out (an update keeps the stored period).
+// An unknown period is refused with 400.
+func appBudgetPeriodOption(c *gin.Context, period *string) (services.AppOption, bool) {
+	if period == nil {
+		return nil, true
+	}
+	kind, err := budget.ParsePeriodKind(*period)
+	if err != nil {
+		simpleError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return nil, false
+	}
+	return services.WithAppBudgetPeriod(kind), true
 }

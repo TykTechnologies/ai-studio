@@ -31436,6 +31436,9 @@ const docTemplate = `{
                 "attributes": {
                     "type": "object",
                     "properties": {
+                        "budget_period": {
+                            "type": "string"
+                        },
                         "budget_source": {
                             "description": "BudgetSource tells the portal where the budget came from: \"team\"\nwhen the App's team hands out budgets from a pool, else empty.",
                             "type": "string"
@@ -31589,6 +31592,10 @@ const docTemplate = `{
                         "attributes": {
                             "type": "object",
                             "properties": {
+                                "budget_period": {
+                                    "description": "\"monthly\", \"weekly\", \"daily\" or \"\" (unset: the team's period, else monthly); omitted keeps the stored value",
+                                    "type": "string"
+                                },
                                 "budget_start_date": {
                                     "type": "string"
                                 },
@@ -31850,6 +31857,9 @@ const docTemplate = `{
                 "attributes": {
                     "type": "object",
                     "properties": {
+                        "budget_period": {
+                            "type": "string"
+                        },
                         "budget_start_date": {
                             "type": "string"
                         },
@@ -32016,6 +32026,10 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "app_id": {
+                    "type": "string"
+                },
+                "budget_period": {
+                    "description": "stored value; \"\" is monthly",
                     "type": "string"
                 },
                 "budget_start_date": {
@@ -33020,6 +33034,10 @@ const docTemplate = `{
                 "tool_ids"
             ],
             "properties": {
+                "budget_period": {
+                    "description": "BudgetPeriod is \"monthly\", \"weekly\", \"daily\" or \"\" (unset: the\nteam's period, else monthly).",
+                    "type": "string"
+                },
                 "budget_start_date": {
                     "type": "string"
                 },
@@ -34523,6 +34541,10 @@ const docTemplate = `{
                                 "api_key": {
                                     "type": "string"
                                 },
+                                "budget_period": {
+                                    "description": "\"monthly\", \"weekly\", \"daily\" or \"\" (monthly); PATCH: absent keeps the stored value",
+                                    "type": "string"
+                                },
                                 "budget_start_date": {
                                     "type": "string"
                                 },
@@ -34638,6 +34660,9 @@ const docTemplate = `{
                             "type": "string"
                         },
                         "api_key": {
+                            "type": "string"
+                        },
+                        "budget_period": {
                             "type": "string"
                         },
                         "budget_start_date": {
@@ -42333,6 +42358,10 @@ const docTemplate = `{
         "team_budget.BudgetInput": {
             "type": "object",
             "properties": {
+                "budget_period": {
+                    "description": "\"monthly\", \"weekly\", \"daily\" or \"\" (monthly)",
+                    "type": "string"
+                },
                 "budget_start_date": {
                     "type": "string"
                 },
@@ -42362,6 +42391,10 @@ const docTemplate = `{
                 "blocking": {
                     "description": "Blocking: the team hard-blocks and its Apps are being refused.",
                     "type": "boolean"
+                },
+                "budget_period": {
+                    "description": "stored value; \"\" is monthly",
+                    "type": "string"
                 },
                 "budget_start_date": {
                     "type": "string"

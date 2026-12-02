@@ -79,6 +79,7 @@ func (a *API) createLLM(c *gin.Context) {
 	}
 	llmOpts := []services.LLMOption{
 		services.WithVendorWorkspaceID(input.Data.Attributes.VendorWorkspaceID),
+		services.WithLLMBudgetPeriod(input.Data.Attributes.BudgetPeriod),
 		services.WithPriceMultipliers(input.Data.Attributes.PriceMultipliers),
 		services.WithLLMTracing(input.Data.Attributes.TracingContentModeMax, input.Data.Attributes.TracingPropagationOptOut),
 		services.WithSelectableModels(input.Data.Attributes.SelectableModels),
@@ -315,6 +316,7 @@ func (a *API) updateLLM(c *gin.Context) {
 	}
 	llmOpts := []services.LLMOption{
 		services.WithVendorWorkspaceID(input.Data.Attributes.VendorWorkspaceID),
+		services.WithLLMBudgetPeriod(input.Data.Attributes.BudgetPeriod),
 		services.WithPriceMultipliers(input.Data.Attributes.PriceMultipliers),
 		services.WithLLMTracing(input.Data.Attributes.TracingContentModeMax, input.Data.Attributes.TracingPropagationOptOut),
 		services.WithSelectableModels(input.Data.Attributes.SelectableModels),
@@ -829,6 +831,7 @@ func (a *API) serializeLLM(llm *models.LLM) LLMResponse {
 			SelectableModels         []string                   `json:"selectable_models"`
 			MonthlyBudget            *float64                   `json:"monthly_budget"`
 			BudgetStartDate          *time.Time                 `json:"budget_start_date"`
+			BudgetPeriod             string                     `json:"budget_period"`
 			Namespace                string                     `json:"namespace"`
 			DontLogBodies            bool                       `json:"dont_log_bodies"`
 			Plugins                  []PluginResponse           `json:"plugins"`
@@ -861,6 +864,7 @@ func (a *API) serializeLLM(llm *models.LLM) LLMResponse {
 			SelectableModels:         llm.SelectableModels,
 			MonthlyBudget:            llm.MonthlyBudget,
 			BudgetStartDate:          llm.BudgetStartDate,
+			BudgetPeriod:             llm.BudgetPeriod,
 			Namespace:                llm.Namespace,
 			DontLogBodies:            llm.DontLogBodies,
 			Plugins:                  plugins,
@@ -974,6 +978,7 @@ func (a *API) serializeLLMs(llms models.LLMs) []LLMResponse {
 				SelectableModels         []string                   `json:"selectable_models"`
 				MonthlyBudget            *float64                   `json:"monthly_budget"`
 				BudgetStartDate          *time.Time                 `json:"budget_start_date"`
+				BudgetPeriod             string                     `json:"budget_period"`
 				Namespace                string                     `json:"namespace"`
 				DontLogBodies            bool                       `json:"dont_log_bodies"`
 				Plugins                  []PluginResponse           `json:"plugins"`
@@ -1006,6 +1011,7 @@ func (a *API) serializeLLMs(llms models.LLMs) []LLMResponse {
 				SelectableModels:         llm.SelectableModels,
 				MonthlyBudget:            llm.MonthlyBudget,
 				BudgetStartDate:          llm.BudgetStartDate,
+				BudgetPeriod:             llm.BudgetPeriod,
 				Namespace:                llm.Namespace,
 				DontLogBodies:            llm.DontLogBodies,
 				Plugins:                  plugins,

@@ -323,6 +323,8 @@ definitions:
     properties:
       attributes:
         properties:
+          budget_period:
+            type: string
           budget_source:
             description: |-
               BudgetSource tells the portal where the budget came from: "team"
@@ -442,6 +444,10 @@ definitions:
         properties:
           attributes:
             properties:
+              budget_period:
+                description: '"monthly", "weekly", "daily" or "" (unset: the team''s
+                  period, else monthly); omitted keeps the stored value'
+                type: string
               budget_start_date:
                 type: string
               datasource_ids:
@@ -636,6 +642,8 @@ definitions:
     properties:
       attributes:
         properties:
+          budget_period:
+            type: string
           budget_start_date:
             type: string
           credential_active:
@@ -758,6 +766,9 @@ definitions:
   api.AppUsageSummary:
     properties:
       app_id:
+        type: string
+      budget_period:
+        description: stored value; "" is monthly
         type: string
       budget_start_date:
         description: |-
@@ -1453,6 +1464,11 @@ definitions:
     type: object
   api.CreateAppRequest:
     properties:
+      budget_period:
+        description: |-
+          BudgetPeriod is "monthly", "weekly", "daily" or "" (unset: the
+          team's period, else monthly).
+        type: string
       budget_start_date:
         type: string
       data_source_ids:
@@ -2534,6 +2550,10 @@ definitions:
                 type: string
               api_key:
                 type: string
+              budget_period:
+                description: '"monthly", "weekly", "daily" or "" (monthly); PATCH:
+                  absent keeps the stored value'
+                type: string
               budget_start_date:
                 type: string
               default_model:
@@ -2628,6 +2648,8 @@ definitions:
           api_endpoint:
             type: string
           api_key:
+            type: string
+          budget_period:
             type: string
           budget_start_date:
             type: string
@@ -8080,6 +8102,9 @@ definitions:
     type: object
   team_budget.BudgetInput:
     properties:
+      budget_period:
+        description: '"monthly", "weekly", "daily" or "" (monthly)'
+        type: string
       budget_start_date:
         type: string
       default_app_allocation:
@@ -8100,6 +8125,9 @@ definitions:
       blocking:
         description: 'Blocking: the team hard-blocks and its Apps are being refused.'
         type: boolean
+      budget_period:
+        description: stored value; "" is monthly
+        type: string
       budget_start_date:
         type: string
       chat_spent:

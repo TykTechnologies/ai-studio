@@ -381,6 +381,7 @@ TABLE apps
   column credential_id bigint(int8) nullable=YES precision=64 scale=0
   column monthly_budget numeric(numeric) nullable=YES
   column budget_start_date timestamp with time zone(timestamptz) nullable=YES
+  column budget_period character varying(varchar) nullable=NO len=16 default=''::character varying
   column is_orphaned boolean(bool) nullable=YES default=false
   column is_active boolean(bool) nullable=YES default=true
   column team_id bigint(int8) nullable=YES precision=64 scale=0
@@ -1163,6 +1164,7 @@ TABLE llms
   column active boolean(bool) nullable=YES
   column monthly_budget numeric(numeric) nullable=YES
   column budget_start_date timestamp with time zone(timestamptz) nullable=YES
+  column budget_period character varying(varchar) nullable=NO len=16 default=''::character varying
   column namespace text(text) nullable=YES default=''::text
   column dont_log_bodies boolean(bool) nullable=YES default=false
   column allowed_models text(text) nullable=YES
@@ -2259,6 +2261,7 @@ TABLE team_budgets
   column group_id bigint(int8) nullable=NO precision=64 scale=0
   column monthly_budget numeric(numeric) nullable=YES
   column budget_start_date timestamp with time zone(timestamptz) nullable=YES
+  column budget_period character varying(varchar) nullable=NO len=16 default=''::character varying
   column default_app_allocation numeric(numeric) nullable=YES
   column enforcement character varying(varchar) nullable=NO len=16 default='alert_only'::character varying
   column created_at timestamp with time zone(timestamptz) nullable=YES

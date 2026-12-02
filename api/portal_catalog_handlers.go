@@ -972,6 +972,7 @@ type AppUsageSummary struct {
 	AppID         string   `json:"app_id"`
 	CurrentSpend  float64  `json:"current_spend"`
 	MonthlyBudget *float64 `json:"monthly_budget"`
+	BudgetPeriod  string   `json:"budget_period"` // stored value; "" is monthly
 	Percentage    *float64 `json:"percentage"`
 	// BudgetStartDate is the start of the current budget period, which
 	// CurrentSpend covers.
@@ -1019,7 +1020,7 @@ func (a *API) getUserAppsUsageSummary(c *gin.Context) {
 	starts := make(map[uint]time.Time, len(apps))
 	for _, app := range apps {
 		// The current budget period, as enforcement counts it.
-		start := budget.PeriodStart(budget.PeriodMonthly, app.BudgetStartDate, now)
+		start := budget.PeriodStart(budget.PeriodKind(app.BudgetPeriod), app.BudgetStartDate, now)
 		appIDs = append(appIDs, app.ID)
 		windows = append(windows, analytics.AppSpendWindow{AppID: app.ID, Start: start})
 		starts[app.ID] = start
@@ -1052,6 +1053,7 @@ func (a *API) getUserAppsUsageSummary(c *gin.Context) {
 			AppID:              uintID(app.ID),
 			CurrentSpend:       spent,
 			MonthlyBudget:      app.MonthlyBudget,
+			BudgetPeriod:       app.BudgetPeriod,
 			BudgetStartDate:    starts[app.ID],
 			Currency:           currency,
 			MixedCurrencySpend: mixed,
