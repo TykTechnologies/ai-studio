@@ -718,13 +718,17 @@ func New(opts Options) (_ *Studio, err error) {
 
 	if opts.MeterProvider != nil {
 		metrics.InitWithProvider(opts.MeterProvider)
+		if len(coreMetricReaders(service.AgentTracing)) > 0 {
+			logger.Warn("Agent tracing exporters with core_metrics are ignored: the host's MeterProvider exports the core metrics")
+		}
 	} else {
+		// After InitAgentTracing: its Start builds the core_metrics readers.
 		s.metricsShutdown = initMetrics(backgroundCtx, conf, otelsetup.Identity{
 			Version:    opts.Version,
 			InstanceID: nodeID,
 			Edition:    otelsetup.Edition(config.IsEnterprise()),
 			Plane:      otelsetup.PlaneControl,
-		})
+		}, coreMetricReaders(service.AgentTracing))
 	}
 
 	if opts.TracerProvider != nil {

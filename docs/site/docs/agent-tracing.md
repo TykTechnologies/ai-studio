@@ -499,6 +499,7 @@ Entry keys:
 | `batch`, `retry` | SDK defaults, `1m` | `max_export_batch_size`, `max_queue_size`, `schedule_delay`; `retry.max_elapsed` |
 | `signals` | `[traces]` | Add `metrics` to push the agent metrics; generic preset only |
 | `metrics_endpoint` | derived | Defaults to the endpoint, with `/v1/traces` swapped for `/v1/metrics` |
+| `core_metrics` | `false` | With `signals: [metrics]`: push Studio's core metric set too (see below) |
 | `allow_insecure_credentials` | `false` | See below |
 
 What each preset sets:
@@ -509,6 +510,8 @@ What each preset sets:
 | `datadog_llmobs` | OTLP/HTTP | as given | `api_key`, sent as `dd-api-key` | `dd-otlp-source: llmobs` | |
 
 **Credentials never go in clear.** An entry with credentials and an `http://` endpoint or `tls.insecure` is refused unless `allow_insecure_credentials: true` is set. Credentials here means `auth` values, or headers such as `Authorization`, `x-api-key`, `dd-api-key` or any name containing token or secret. Keep secrets out of the file itself by using `env:` or `file:` references.
+
+**Core metrics through an entry.** With `core_metrics: true` (and `metrics` in `signals`), the entry receives all of Studio's core metrics (`aistudio_*`, the `gen_ai.*` instruments and the agent metrics), the same set the standard `OTEL_EXPORTER_OTLP_*` variables push. The agent metrics then come through the core metric set, so the entry gets each metric once. Entries without the key get the agent metrics only. It applies to Studio: edge gateways push their core metrics through the `OTEL_*` variables. Do not point an entry with `core_metrics` at the same collector as `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`: both push, and the collector receives every metric twice. With an embedding host's own MeterProvider the key is ignored, with a warning.
 
 A bad exporters file turns export off, not tracing.
 

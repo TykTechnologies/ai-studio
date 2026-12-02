@@ -12,6 +12,8 @@ package agenttracing
 import (
 	"context"
 	"errors"
+
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 )
 
 // ErrEnterpriseFeature is returned by the Community stub for every query.
@@ -21,6 +23,17 @@ var ErrEnterpriseFeature = errors.New("agent call tracing is an Enterprise Editi
 // tracing is not running (AGENT_TRACING_ENABLED is off or the licence is not
 // valid).
 var ErrDisabled = errors.New("agent call tracing is disabled (set AGENT_TRACING_ENABLED=true with a valid Enterprise licence)")
+
+// CoreMetricReaders is implemented by a Service whose exporters file opts
+// entries into the core metric set (Enterprise: core_metrics: true). Start
+// builds their readers; Studio's metrics init, which runs after Start, adds
+// them to the core MeterProvider, which then owns them: it flushes and shuts
+// them down on Stop, and the Service must not. Studio only: the
+// microgateway does not run this service. A Service that does not implement
+// it, or returns none, changes nothing.
+type CoreMetricReaders interface {
+	CoreMetricReaders() []sdkmetric.Reader
+}
 
 // Service is Agent Call Tracing on the hub: the assembler, retention and
 // export workers, and (added by the API beads) the query and export methods.
