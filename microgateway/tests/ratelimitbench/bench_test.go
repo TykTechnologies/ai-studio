@@ -50,9 +50,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/server"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -189,13 +187,25 @@ type edge struct {
 // plugin, when used, is attached to the LLM in the edge's database.
 func startEdge(t *testing.T, name, upstreamURL, pluginBin, redisURL string) *edge {
 	t.Helper()
-	// Shared-cache in-memory SQLite, as the integration tests use. The
-	// gateway writes an analytics row per request; at this rate some of
-	// those writes find the table locked and are dropped (logged), in every
-	// configuration alike. A file database serializes them and the queue,
-	// not the limiter, would be measured.
-	dsn := fmt.Sprintf("file:rlbench_%s_%d?mode=memory&cache=shared", strings.ReplaceAll(name, "-", "_"), time.Now().UnixNano())
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	// The configuration and database a deployed microgateway starts with
+	// (the environment's defaults, cmd/microgateway's order): a SQLite file
+	// with the default pool, and a writer of its own that batches the
+	// analytics rows.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := ln.Addr().(*net.TCPAddr).Port
+	require.NoError(t, ln.Close())
+	t.Setenv("ENCRYPTION_KEY", benchKey)
+	t.Setenv("JWT_SECRET", "rlbench-secret-rlbench-secret-0123")
+	cfg, err := config.Load("")
+	require.NoError(t, err)
+	cfg.Server.Host, cfg.Server.Port = "127.0.0.1", port
+	cfg.Database.Type, cfg.Database.DSN = "sqlite", "file:"+filepath.Join(t.TempDir(), "edge.db")+"?mode=rwc"
+	cfg.Security.EncryptionKey, cfg.Security.JWTSecret = benchKey, "rlbench-secret"
+	cfg.Observability.LogLevel = "warn"
+	dbCfg := mgwdb.DatabaseConfig{Type: cfg.Database.Type, DSN: cfg.Database.DSN, MaxOpenConns: cfg.Database.MaxOpenConns,
+		MaxIdleConns: cfg.Database.MaxIdleConns, ConnMaxLifetime: cfg.Database.ConnMaxLifetime, LogLevel: "silent"}
+	db, err := mgwdb.Connect(dbCfg)
 	require.NoError(t, err)
 	require.NoError(t, mgwdb.Migrate(db))
 
@@ -237,18 +247,6 @@ func startEdge(t *testing.T, name, upstreamURL, pluginBin, redisURL string) *edg
 		require.NoError(t, db.Create(&mgwdb.LLMPlugin{LLMID: llmID, PluginID: p.ID, IsActive: true}).Error)
 	}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	port := ln.Addr().(*net.TCPAddr).Port
-	require.NoError(t, ln.Close())
-	cfg := &config.Config{
-		Server:        config.ServerConfig{Host: "127.0.0.1", Port: port, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second},
-		Database:      config.DatabaseConfig{Type: "sqlite"},
-		Cache:         config.CacheConfig{Enabled: true, MaxSize: 1000, TTL: 5 * time.Minute},
-		Security:      config.SecurityConfig{EncryptionKey: benchKey, JWTSecret: "rlbench-secret"},
-		Analytics:     config.AnalyticsConfig{Enabled: false},
-		Observability: config.ObservabilityConfig{LogLevel: "error", LogFormat: "json"},
-	}
 	container, err := services.NewServiceContainer(db, cfg)
 	require.NoError(t, err)
 	// As cmd/microgateway does: plugins start only once the licensing
@@ -262,6 +260,10 @@ func startEdge(t *testing.T, name, upstreamURL, pluginBin, redisURL string) *edg
 	ms.SetLicensingService(lic)
 	// After the container: it sets up API token hashing.
 	require.NoError(t, db.Create(&mgwdb.APIToken{Token: benchToken, Name: "bench", AppID: appID, IsActive: true}).Error)
+	writer, err := mgwdb.OpenWriter(dbCfg, db)
+	require.NoError(t, err)
+	container.SetWriteDB(writer)
+	container.StartAnalyticsWriter(&cfg.Analytics)
 	srv, err := server.New(cfg, container, "bench", "bench", "bench")
 	require.NoError(t, err)
 	go func() {
@@ -273,6 +275,8 @@ func startEdge(t *testing.T, name, upstreamURL, pluginBin, redisURL string) *edg
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
+		_ = mgwdb.Close(writer)
+		_ = mgwdb.Close(db)
 	}}
 	waitReady(t, e)
 	return e
@@ -395,6 +399,11 @@ func TestRateLimiterLatency(t *testing.T) {
 	// Plugins learn their runtime from the gateway's environment, which a
 	// deployed microgateway sets (GATEWAY_MODE) and this test does not.
 	t.Setenv("PLUGIN_RUNTIME", "gateway")
+	// cmd/microgateway applies the configured log level; this test does
+	// not, and debug logging of every request would be measured too.
+	level := zerolog.GlobalLevel()
+	zerolog.SetGlobalLevel(zerolog.WarnLevel)
+	t.Cleanup(func() { zerolog.SetGlobalLevel(level) })
 	upstreamURL := upstream(t, s.upstreamDelay)
 
 	var pluginBin, redisURL string
