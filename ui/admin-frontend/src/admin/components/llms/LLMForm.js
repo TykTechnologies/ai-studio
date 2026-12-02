@@ -74,6 +74,8 @@ import { useTheme } from "@mui/material/styles";
 import Stack from "@mui/material/Stack";
 import SettingsIcon from "@mui/icons-material/Settings";
 import LLMFailoverSection, { validateFailover } from "./LLMFailoverSection";
+import RateLimitsSection from "./rate-limits/RateLimitsSection";
+import { rateLimitModelOptions } from "./rate-limits/rateLimitRules";
 import { listAll } from "../../utils/listAll";
 import BudgetField from "../common/BudgetField";
 import { ResourceTracingSection } from "../common/TracingSettingsSection";
@@ -991,6 +993,16 @@ const LLMForm = () => {
                 errors={failoverErrors}
               />
             </Grid>
+            {id && (
+              <Grid item xs={12}>
+                <RateLimitsSection
+                  llmId={id}
+                  llmName={llm.name}
+                  workspaceId={originalWorkspaceId}
+                  modelOptions={rateLimitModelOptions(llm)}
+                />
+              </Grid>
+            )}
           </Grid>
 
           <StyledAccordion>
