@@ -353,17 +353,22 @@ const LLMDetails = () => {
 
       setVendorUsageData(usageResponse.data);
 
-      // Find the budget usage data for this LLM
-      const llmBudgetData = budgetResponse.data.find(item =>
-        item.type === "LLM" && item.entity_id === llm.id
+      // Find the budget usage data for this LLM: its spend and percentage
+      // over the period enforcement uses (period_end is the next period's
+      // start).
+      const llmBudgetData = (budgetResponse.data || []).find(item =>
+        item.entity_type === "LLM" && String(item.entity_id) === String(llm.id)
       );
 
       if (llmBudgetData) {
         setBudgetUsageData({
-          current_usage: llmBudgetData.currentUsage,
-          percentage: llmBudgetData.usagePercent,
+          current_usage: llmBudgetData.spent,
+          percentage: llmBudgetData.usage,
           total_cost: llmBudgetData.totalCost,
           start_date: llmBudgetData.budgetStartDate || llm.attributes.budget_start_date || startDate,
+          period_start: llmBudgetData.period_start,
+          period_end: llmBudgetData.period_end,
+          currency: llmBudgetData.currency,
         });
       } else if (llm.attributes.monthly_budget > 0) {
         // Fallback to calculating from vendor usage if budget data is not found
@@ -634,7 +639,10 @@ const LLMDetails = () => {
                   budgetPeriod: llm.attributes.budget_period,
                   currentUsage: budgetUsageData?.current_usage,
                   percentage: budgetUsageData?.percentage,
-                  budgetStartDate: llm.attributes.budget_start_date || budgetUsageData?.start_date
+                  budgetStartDate: llm.attributes.budget_start_date || budgetUsageData?.start_date,
+                  periodStart: budgetUsageData?.period_start,
+                  periodEnd: budgetUsageData?.period_end,
+                  currency: budgetUsageData?.currency
                 })}
               </FieldValue>
             </Grid>
