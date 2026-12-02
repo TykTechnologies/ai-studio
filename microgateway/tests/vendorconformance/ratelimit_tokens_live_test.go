@@ -54,6 +54,10 @@ const (
 	rlPrompt = "Reply with one short sentence about rivers."
 )
 
+// rlPace is the least time between two calls to a vendor whose quota is
+// counted per minute: Google AI's free tier allows 5 requests a minute.
+var rlPace = map[models.Vendor]time.Duration{models.GOOGLEAI: 13 * time.Second}
+
 // rateLimitedRoute is a vendor's rate-limited route and Model Router.
 type rateLimitedRoute struct {
 	vendor     vc.VendorConfig // a copy keyed "<key>-rl": Slug() is the route
@@ -371,10 +375,11 @@ func TestRateLimitTokenRules(t *testing.T) {
 			events := make([]int, len(runnable))
 			for i, ep := range runnable {
 				resps[i] = h.rlPost(t, ep, testAPIToken)
-				time.Sleep(rlSettle)
+				time.Sleep(max(rlSettle, rlPace[v.Vendor]))
 				events[i], lastEvent = analyticsTokensSince(t, h.db, r.llm.ID, lastEvent)
 			}
 			// One more request reads the last case's count.
+			time.Sleep(rlPace[v.Vendor])
 			closing := h.rlPost(t, runnable[0], testAPIToken)
 
 			for i, ep := range runnable {
@@ -429,6 +434,7 @@ func TestRateLimitTokenRules(t *testing.T) {
 			// Refusals: the second App's first request passes (nothing
 			// counted yet) and its tokens exceed the one-token rule, so the
 			// next request on every endpoint is refused before the vendor.
+			time.Sleep(rlPace[v.Vendor])
 			first := h.rlPost(t, runnable[0], rlRefusedToken)
 			require.Equal(t, http.StatusOK, first.status, "first request of the one-token App: %s", bodyExcerpt(first.body))
 			time.Sleep(rlSettle)
