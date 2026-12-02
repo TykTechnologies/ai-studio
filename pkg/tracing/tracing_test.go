@@ -10,41 +10,6 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
-func TestParseEndpoint(t *testing.T) {
-	cases := []struct {
-		raw          string
-		wantEndpoint string
-		wantInsecure bool
-		wantErr      bool
-	}{
-		{raw: "localhost:4317", wantEndpoint: "localhost:4317", wantInsecure: true},
-		{raw: "  otel-collector:4317  ", wantEndpoint: "otel-collector:4317", wantInsecure: true},
-		{raw: "http://collector.observability:4317", wantEndpoint: "collector.observability:4317", wantInsecure: true},
-		{raw: "https://collector.example.com:4317", wantEndpoint: "collector.example.com:4317", wantInsecure: false},
-		{raw: "https://", wantErr: true},
-	}
-
-	for _, tc := range cases {
-		endpoint, insecure, err := parseEndpoint(tc.raw)
-		if tc.wantErr {
-			if err == nil {
-				t.Errorf("parseEndpoint(%q) expected an error, got %q", tc.raw, endpoint)
-			}
-			continue
-		}
-		if err != nil {
-			t.Errorf("parseEndpoint(%q) unexpected error: %v", tc.raw, err)
-			continue
-		}
-		if endpoint != tc.wantEndpoint {
-			t.Errorf("parseEndpoint(%q) endpoint = %q, want %q", tc.raw, endpoint, tc.wantEndpoint)
-		}
-		if insecure != tc.wantInsecure {
-			t.Errorf("parseEndpoint(%q) insecure = %v, want %v", tc.raw, insecure, tc.wantInsecure)
-		}
-	}
-}
-
 func TestInitDisabledIsNoOpButInstallsPropagator(t *testing.T) {
 	shutdown, err := Init(context.Background(), Config{Enabled: false})
 	if err != nil {
