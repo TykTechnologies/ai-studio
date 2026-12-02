@@ -4,8 +4,6 @@
 package services
 
 import (
-	"encoding/json"
-	"fmt"
 	"testing"
 	"time"
 
@@ -135,33 +133,4 @@ func TestEdgeBudget_EmptyAndUnknownPeriodAreMonthly(t *testing.T) {
 		start, end := calculateBudgetPeriod(p, &anchor, now)
 		assert.True(t, start.Equal(wantStart) && end.Equal(wantEnd), "%q: %v .. %v", p, start, end)
 	}
-}
-
-// The budget summary adds up each App's spend in its own current period.
-func TestEdgeBudgetSummary_UsesEachAppsPeriod(t *testing.T) {
-	db, repo := setupBudgetServiceTestDB(t)
-	svc := NewDatabaseBudgetService(db, repo, nil).(*DatabaseBudgetService)
-	svc.budgetBlocks = &BudgetBlocks{blocks: map[uint]string{}}
-	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-	svc.now = func() time.Time { return now }
-	weekly := &database.App{Name: "weekly", IsActive: true, MonthlyBudget: 5, BudgetPeriod: "weekly"}
-	monthly := &database.App{Name: "monthly", IsActive: true, MonthlyBudget: 100}
-	require.NoError(t, db.Create(weekly).Error)
-	require.NoError(t, db.Create(monthly).Error)
-	// Last week's spend: not this week's.
-	lastWeek, lastWeekEnd := budget.SyncPeriod(budget.PeriodWeekly, nil, now.AddDate(0, 0, -7))
-	require.NoError(t, db.Create(&database.BudgetUsage{AppID: weekly.ID, PeriodStart: lastWeek, PeriodEnd: lastWeekEnd, TotalCost: 500000}).Error)
-	require.NoError(t, svc.RecordUsage(weekly.ID, nil, 1, 60000, 1, 0))  // $6 this week: over $5
-	require.NoError(t, svc.RecordUsage(monthly.ID, nil, 1, 30000, 1, 0)) // $3
-
-	summary, err := svc.GetBudgetSummary()
-	require.NoError(t, err)
-	assert.InDelta(t, 9, summary["total_spent_current_periods"], 1e-9)
-	over := summary["apps_over_budget"]
-	require.NotNil(t, over)
-	b, err := json.Marshal(over)
-	require.NoError(t, err)
-	assert.Contains(t, string(b), fmt.Sprintf(`"app_id":%d`, weekly.ID))
-	assert.Contains(t, string(b), `"budget_period":"weekly"`)
-	assert.NotContains(t, string(b), `"app_name":"monthly"`)
 }
