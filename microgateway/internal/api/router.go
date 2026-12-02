@@ -602,6 +602,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 							OwnerEmail:    dbApp.OwnerEmail,
 							IsActive:      dbApp.IsActive,
 							MonthlyBudget: dbApp.MonthlyBudget,
+							BudgetPeriod:  dbApp.BudgetPeriod,
 							RateLimit:     int32(dbApp.RateLimitRPM),
 							Metadata:      metadataMap,
 						}
