@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,7 +30,7 @@ import (
 // that and is dropped from the copy); the model and llm_id dimensions
 // become llm_slug; the plugin's window, order (priority) and enabled state
 // are kept; and every copy of a rule has the plugin rule's id as its
-// counter group, so the copies count together as the plugin's one rule
+// counter group (rateLimiterCounterGroup for a rule without a usable id), so the copies count together as the plugin's one rule
 // did. A rule of a plugin, or on an attachment, that is not active is
 // imported disabled: it did not count before either.
 //
@@ -61,6 +63,10 @@ type pluginRateLimitRule struct {
 	Action   string `json:"action"`
 	Enabled  bool   `json:"enabled"`
 	Priority int    `json:"priority"`
+
+	// group is the counter group of the rule's copies
+	// (rateLimiterCounterGroup).
+	group string
 }
 
 // pluginRateLimitConfig is the plugin's configuration.
@@ -133,6 +139,9 @@ func importRateLimiterInstall(db *gorm.DB, p *models.Plugin) (int, error) {
 	if len(rules) == 0 {
 		return 0, nil
 	}
+	for i := range rules {
+		rules[i].group = rateLimiterCounterGroup(p, i, rules[i])
+	}
 	sort.SliceStable(rules, func(i, j int) bool { return rules[i].Priority < rules[j].Priority })
 
 	window := cfg.WindowSizeSeconds
@@ -161,6 +170,27 @@ func importRateLimiterInstall(db *gorm.DB, p *models.Plugin) (int, error) {
 		copies += n
 	}
 	return copies, nil
+}
+
+// rateLimiterCounterGroup is the counter group of a plugin rule's copies:
+// its id, shared by every copy. Plugin 1.2.2 enforced a hand-written rule
+// without an id, and one with an id too long for a counter group, so they
+// are imported too, logged, with a group of their own: the same on every
+// run (a retry finds the copies it made), different for every rule (the
+// plugin's accidental sharing of one counter by rules without an id is not
+// kept).
+func rateLimiterCounterGroup(p *models.Plugin, index int, r pluginRateLimitRule) string {
+	switch {
+	case r.ID == "":
+		sum := sha256.Sum256([]byte(fmt.Sprintf("plugin:%d:rule:%d:%s", p.ID, index, r.Name)))
+		logger.Warnf("Rate Limiter plugin %d: rule %q has no id; imported with a counter group of its own", p.ID, r.Name)
+		return "plg-" + hex.EncodeToString(sum[:16])
+	case len(r.ID) > 64:
+		sum := sha256.Sum256([]byte(r.ID))
+		logger.Warnf("Rate Limiter plugin %d: rule %q has an id longer than 64 characters; imported with a counter group derived from it", p.ID, r.Name)
+		return "plg-" + hex.EncodeToString(sum[:16])
+	}
+	return r.ID
 }
 
 // rateLimiterConfig reads the plugin's stored configuration (an object, or
@@ -286,10 +316,6 @@ func importRateLimiterRulesOnto(db *gorm.DB, llm *models.LLM, rules []pluginRate
 		if !ok || have[c.CounterGroup] {
 			continue
 		}
-		if len(c.CounterGroup) > 64 {
-			logger.Errorf("Rate Limiter rule %q (id %q): not imported onto LLM %d, its id is longer than 64 characters", pr.Name, pr.ID, llm.ID)
-			continue
-		}
 		c.Position = len(set)
 		if err := RateLimitRuleToEngine(&c).Validate(); err != nil {
 			logger.Errorf("Rate Limiter rule %q (id %q): not imported onto LLM %d: %v", pr.Name, pr.ID, llm.ID, err)
@@ -352,6 +378,6 @@ func rateLimiterRuleCopy(pr pluginRateLimitRule, llmID uint, slug string, window
 	return models.LLMRateLimitRule{
 		Name: pr.Name, Enabled: pr.Enabled && active, Action: action,
 		LimitType: pr.Limit.Type, LimitValue: pr.Limit.Value, WindowSeconds: w,
-		Match: match, Dimensions: dims, CounterGroup: pr.ID,
+		Match: match, Dimensions: dims, CounterGroup: pr.group,
 	}, true
 }

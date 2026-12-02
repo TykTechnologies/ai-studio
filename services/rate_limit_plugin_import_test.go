@@ -84,11 +84,13 @@ func TestImportRateLimiterPlugin_Postgres(t *testing.T) {
 		require.NoError(t, services.ImportRateLimiterPlugin(db))
 
 		onA, onB := rulesByName(t, db, a.ID), rulesByName(t, db, b.ID)
-		assert.Len(t, onA, 6, "every rule but B's own and the too-long id")
-		assert.Len(t, onB, 6, "every rule but A's own and the too-long id")
+		assert.Len(t, onA, 7, "every rule but B's own")
+		assert.Len(t, onB, 7, "every rule but A's own")
 		assert.NotContains(t, onA, "only B by id")
 		assert.NotContains(t, onB, "only A by slug")
-		assert.NotContains(t, onA, "long id")
+		long := onA["long id"]
+		assert.Regexp(t, "^plg-[0-9a-f]{32}$", long.CounterGroup, "an id over 64 characters gets a group derived from it")
+		assert.Equal(t, long.CounterGroup, onB["long id"].CounterGroup)
 
 		app := onA["per app"]
 		assert.Equal(t, "r-app", app.CounterGroup)
@@ -157,7 +159,7 @@ func TestImportRateLimiterPlugin_Postgres(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, services.ImportRateLimiterPlugin(db))
 		assert.Empty(t, rulesByName(t, db, a.ID))
-		assert.Len(t, rulesByName(t, db, b.ID), 6)
+		assert.Len(t, rulesByName(t, db, b.ID), 7)
 	})
 }
 
@@ -198,6 +200,52 @@ func TestImportRateLimiterPlugin_RetryKVAndNamespaces_Postgres(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "memory", s.Backend, "existing settings are kept")
 	})
+}
+
+// Plugin 1.2.2 enforced hand-written rules without an id, so they are
+// imported, each with a group of its own (not one counter shared by every
+// id-less rule, as the plugin's keys did by accident) that all its copies
+// share and that a retry after a partial failure finds again.
+func TestImportRateLimiterPlugin_RulesWithoutID_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		a := rlLLM(t, db, "NoID A "+string(e), "")
+		b := rlLLM(t, db, "NoID B "+string(e), "")
+		p := installRateLimiter(t, db, "Rate Limiter NoID "+string(e), "", map[string]any{"rules": []any{
+			pluginRule("", "first", 1, "requests", 3, []string{"app_id"}, nil),
+			pluginRule("", "second", 2, "requests", 3, []string{"app_id"}, nil),
+		}}, a, b)
+
+		require.NoError(t, services.ImportRateLimiterPlugin(db))
+		onA, onB := rulesByName(t, db, a.ID), rulesByName(t, db, b.ID)
+		require.Len(t, onA, 2)
+		require.Len(t, onB, 2)
+		first, second := onA["first"].CounterGroup, onA["second"].CounterGroup
+		assert.Regexp(t, "^plg-[0-9a-f]{32}$", first)
+		assert.NotEqual(t, first, second, "each id-less rule counts on its own")
+		assert.Equal(t, first, onB["first"].CounterGroup, "copies of one rule share its group")
+
+		// A run that failed part way: B's copies and the marker never made it.
+		_, err := models.ReplaceLLMRateLimitRules(db, b.ID, mustVersion(t, db, b.ID), nil)
+		require.NoError(t, err)
+		require.NoError(t, db.Unscoped().Where("plugin_id = ? AND data_key = ?", p.ID, "tas50_builtin_import").Delete(&models.PluginData{}).Error)
+
+		require.NoError(t, services.ImportRateLimiterPlugin(db))
+		onA, onB = rulesByName(t, db, a.ID), rulesByName(t, db, b.ID)
+		assert.Len(t, onA, 2, "no duplicates on retry")
+		require.Len(t, onB, 2)
+		assert.Equal(t, first, onB["first"].CounterGroup, "the retry gives the same groups")
+		assert.Equal(t, second, onB["second"].CounterGroup)
+		rules, err := models.ListLLMRateLimitRules(db, a.ID)
+		require.NoError(t, err)
+		assert.Len(t, rules, 2)
+	})
+}
+
+func mustVersion(t *testing.T, db *gorm.DB, llmID uint) int64 {
+	t.Helper()
+	v, err := models.LLMRateLimitRulesVersion(db, llmID)
+	require.NoError(t, err)
+	return v
 }
 
 // A 1.2.x install on the Redis backend whose rules are only in Redis (its
