@@ -217,6 +217,21 @@ describe("RateLimitsSection", () => {
     expect(await screen.findByText("Per app")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add rate limit" })).not.toBeInTheDocument();
   });
+
+  it("takes the count from the drawer's save, with no fetch on close", async () => {
+    apiClient.put.mockImplementation((url, body) => Promise.resolve(ruleSet(body.rules, body.version + 1)));
+    renderSection(["llms:read", "llms:write"]);
+    expect(await screen.findByText("2 rate limits.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Manage rate limits" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Per app" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("1 rate limit.")).toBeInTheDocument();
+    const fetches = apiClient.get.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Close rate limits" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument());
+    expect(apiClient.get).toHaveBeenCalledTimes(fetches);
+    expect(screen.getByText("1 rate limit.")).toBeInTheDocument();
+  });
 });
 
 describe("validateRule", () => {

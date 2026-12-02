@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -38,9 +38,12 @@ const withKey = (rule) => ({ ...rule, key: rule.id ? `id-${rule.id}` : `new-${++
  * the drawer until Save, which replaces the whole set with the version it
  * was loaded at: when someone else saved in between, the API answers 409
  * and the drawer keeps the edits on screen and offers a reload. readOnly
- * (no LLM write) shows the rules without edit controls.
+ * (no LLM write) shows the rules without edit controls. onRules gets the
+ * stored rules after each load and save.
  */
-const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], readOnly = false, onSaved }) => {
+const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], readOnly = false, onRules }) => {
+  const onRulesRef = useRef(onRules);
+  onRulesRef.current = onRules;
   const [rules, setRules] = useState([]);
   const [version, setVersion] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -70,6 +73,7 @@ const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], re
       setRules((data.rules || []).map(withKey));
       setVersion(data.version || 0);
       setDirty(false);
+      onRulesRef.current?.(data.rules || []);
     } catch (err) {
       setError(err?.response?.data?.errors?.[0]?.detail || "Failed to load the rate limits.");
     } finally {
@@ -103,7 +107,7 @@ const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], re
       setRules((data.rules || []).map(withKey));
       setVersion(data.version || 0);
       setDirty(false);
-      onSaved && onSaved(data.rules || []);
+      onRulesRef.current?.(data.rules || []);
     } catch (err) {
       if (err?.response?.status === 409) {
         setConflict(true);

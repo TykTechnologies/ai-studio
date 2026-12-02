@@ -49,10 +49,8 @@ const RateLimitsSection = ({ llmId, llmName, workspaceId, modelOptions = [] }) =
       </Typography>
       <RateLimitsDrawer
         open={open}
-        onClose={() => {
-          setOpen(false);
-          loadCount();
-        }}
+        onClose={() => setOpen(false)}
+        onRules={(rules) => setCount(rules.length)}
         llmId={llmId}
         llmName={llmName}
         modelOptions={modelOptions}
