@@ -108,6 +108,39 @@ describe("RateLimitingSettings", () => {
     );
   });
 
+  it("keeps a password saved in this session after a later toggle and save", async () => {
+    const euSaved = { namespace: "eu", backend: "redis", redis_url: "redis://eu:6379/0", redis_password: "[redacted]", redis_password_set: true, fail_open: true, updated_at: "2026-12-02T10:00:00Z" };
+    let saved = false;
+    apiClient.get.mockImplementation((url) =>
+      url === "/secrets"
+        ? Promise.resolve(secretsResponse)
+        : Promise.resolve(settingsResponse(saved ? [redisDefault, euSaved] : [redisDefault], ["eu"])),
+    );
+    apiClient.put.mockImplementation((url, body) => {
+      saved = true;
+      return Promise.resolve({ data: { data: { ...euSaved } } });
+    });
+    renderPage();
+    let eu = await screen.findByTestId("rate-limit-ns-eu");
+    fireEvent.mouseDown(within(eu).getByRole("combobox", { name: /Counter storage/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /Redis \(shared/ }));
+    fireEvent.change(within(eu).getByLabelText("Redis URL"), { target: { value: "redis://eu:6379/0" } });
+    fireEvent.change(within(eu).getByLabelText("Value"), { target: { value: "first-pw" } });
+    fireEvent.click(within(eu).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(apiClient.put).toHaveBeenCalledTimes(1));
+    expect(apiClient.put.mock.calls[0][1].redis_password).toBe("first-pw");
+
+    eu = screen.getByTestId("rate-limit-ns-eu");
+    await within(eu).findByText("A value is set (hidden).");
+    expect(within(eu).getByText(/Saved\. Edges get it/)).toBeInTheDocument();
+    fireEvent.click(within(eu).getByRole("button", { name: "Stored secret" }));
+    await within(eu).findByRole("combobox", { name: "Secret" });
+    fireEvent.click(within(eu).getByRole("button", { name: "Value" }));
+    fireEvent.click(within(eu).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(apiClient.put).toHaveBeenCalledTimes(2));
+    expect(apiClient.put.mock.calls[1][1].redis_password).toBe("[redacted]");
+  });
+
   it("adds a namespace and deletes a namespace's row", async () => {
     apiClient.get.mockResolvedValue(settingsResponse([redisDefault, { namespace: "us", backend: "memory", fail_open: true }], []));
     apiClient.delete.mockResolvedValue({});

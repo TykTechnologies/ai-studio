@@ -49,10 +49,14 @@ const validate = (row) => {
   return errors;
 };
 
-const NamespaceFieldset = ({ row, warning, onSaved, onDeleted }) => {
+const SAVED_TEXT = "Saved. Edges get it on their next configuration push.";
+
+const NamespaceFieldset = ({ row, warning, justSaved, onSaved, onDeleted }) => {
   const [draft, setDraft] = useState(row);
   const [errors, setErrors] = useState({});
-  const [message, setMessage] = useState(null);
+  // The fieldset is remounted after a save (see the key below), so the
+  // confirmation comes from the page.
+  const [message, setMessage] = useState(justSaved ? { severity: "success", text: SAVED_TEXT } : null);
   const [busy, setBusy] = useState(false);
   const pathNs = encodeURIComponent(row.namespace === "" ? "default" : row.namespace);
   const title = row.namespace === "" ? "Default" : `Namespace: ${row.namespace}`;
@@ -70,9 +74,9 @@ const NamespaceFieldset = ({ row, warning, onSaved, onDeleted }) => {
     try {
       const body = { backend: draft.backend, redis_url: draft.redis_url, fail_open: draft.fail_open };
       if (draft.backend === "redis") body.redis_password = draft.redis_password;
-      const res = await apiClient.put(`/rate-limit-settings/${pathNs}`, body);
-      setMessage({ severity: "success", text: "Saved. Edges get it on their next configuration push." });
-      onSaved(res.data?.data);
+      await apiClient.put(`/rate-limit-settings/${pathNs}`, body);
+      setMessage({ severity: "success", text: SAVED_TEXT });
+      onSaved(row.namespace);
     } catch (err) {
       setMessage({ severity: "error", text: err?.response?.data?.errors?.[0]?.detail || "Failed to save the settings." });
     } finally {
@@ -151,6 +155,7 @@ const RateLimitingSettings = () => {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [added, setAdded] = useState([]);
+  const [justSaved, setJustSaved] = useState(null);
   const [newNs, setNewNs] = useState("");
 
   const load = useCallback(async () => {
@@ -192,10 +197,17 @@ const RateLimitingSettings = () => {
         </Typography>
         {rows.map((row) => (
           <NamespaceFieldset
-            key={row.namespace || "default"}
+            // Remounted when the row is saved, so the form (and the stored
+            // password the picker keeps across a mode toggle) starts from
+            // the saved state.
+            key={`${row.namespace || "default"}@${row.updated_at || ""}`}
             row={row}
             warning={fallbackWarning(row, defaultRow, llmNamespaces)}
-            onSaved={load}
+            justSaved={justSaved === row.namespace}
+            onSaved={(ns) => {
+              setJustSaved(ns);
+              load();
+            }}
             onDeleted={(ns) => {
               setAdded(added.filter((a) => a !== ns));
               load();
