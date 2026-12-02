@@ -21,8 +21,10 @@ import (
 )
 
 // Recorded response bodies per vendor shape, buffered and streamed, with the
-// tokens a token rule counts for them (TokenTotal: the vendor total, never
-// less than input+output; cache tokens not added).
+// tokens a token rule counts for them, as the Rate Limiter plugin counted
+// them: the vendor's input as reported (OpenAI's and Google's include their
+// cached prompt tokens) plus output; cache reads and writes reported beside
+// the input (Anthropic, Bedrock) are not added.
 var tokenShapes = []struct {
 	name   string
 	vendor models.Vendor
@@ -34,6 +36,9 @@ var tokenShapes = []struct {
 	{"openai", models.OPENAI, "/llm/rest/x/v1/chat/completions",
 		`{"id":"c","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":30,"completion_tokens":12,"total_tokens":42}}`,
 		false, 42},
+	{"openai cached", models.OPENAI, "/llm/rest/x/v1/chat/completions",
+		`{"id":"c","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":120,"prompt_tokens_details":{"cached_tokens":80}}}`,
+		false, 120},
 	{"openai stream", models.OPENAI, "/llm/stream/x/v1/chat/completions",
 		`{"id":"c","object":"chat.completion","model":"gpt-4o","choices":[{"message":{"content":"hi"}}],"usage":{"prompt_tokens":5,"completion_tokens":10,"total_tokens":15}}`,
 		true, 15},
@@ -47,12 +52,18 @@ var tokenShapes = []struct {
 	{"google", models.GOOGLEAI, "/llm/rest/x/v1beta/models/gemini-2.5-flash:generateContent",
 		`{"candidates":[{"content":{"parts":[{"text":"Hello"}]}}],"usageMetadata":{"promptTokenCount":40,"candidatesTokenCount":10,"totalTokenCount":50},"modelVersion":"gemini-2.5-flash"}`,
 		false, 50},
+	{"google cached", models.GOOGLEAI, "/llm/rest/x/v1beta/models/gemini-2.5-flash:generateContent",
+		`{"candidates":[{"content":{"parts":[{"text":"Hello"}]}}],"usageMetadata":{"promptTokenCount":100,"cachedContentTokenCount":60,"candidatesTokenCount":10,"totalTokenCount":110},"modelVersion":"gemini-2.5-flash"}`,
+		false, 110},
 	{"google stream", models.GOOGLEAI, "/llm/stream/x/v1beta/models/gemini-2.5-flash:streamGenerateContent",
 		`[{"candidates":[{"content":{"parts":[{"text":"hi"}]}}]},{"candidates":[{"content":{"parts":[{"text":"!"}]}}],"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":3,"totalTokenCount":10},"modelVersion":"gemini-2.5-flash"}]`,
 		true, 10},
 	{"vertex", models.VERTEX, "/llm/rest/x/v1/projects/p/locations/l/publishers/google/models/gemini-2.5-flash:generateContent",
 		`{"candidates":[{"content":{"parts":[{"text":"Hello"}]}}],"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":8,"totalTokenCount":20}}`,
 		false, 20},
+	{"vertex cached", models.VERTEX, "/llm/rest/x/v1/projects/p/locations/l/publishers/google/models/gemini-2.5-flash:generateContent",
+		`{"candidates":[{"content":{"parts":[{"text":"Hello"}]}}],"usageMetadata":{"promptTokenCount":100,"cachedContentTokenCount":60,"candidatesTokenCount":10,"totalTokenCount":110}}`,
+		false, 110},
 	{"vertex stream", models.VERTEX, "/llm/stream/x/v1/projects/p/locations/l/publishers/google/models/gemini-2.5-flash:streamGenerateContent",
 		"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]}}]}\r\n\r\n" +
 			"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"!\"}]}}],\"usageMetadata\":{\"promptTokenCount\":5,\"candidatesTokenCount\":2,\"thoughtsTokenCount\":1}}\r\n\r\n",
@@ -160,12 +171,21 @@ func TestRateLimitTokens_CountedOnce(t *testing.T) {
 }
 
 // A refusal is recorded as a gateway decision: a ProxyLog row with the 429,
-// and an agent-trace rate_limit block event naming the rule.
+// and an agent-trace rate_limit block event naming the rule, whatever the
+// rule is called (one named "budget" is still a rate limit).
 func TestRateLimitRefusal_LoggedAndTraced(t *testing.T) {
+	for _, name := range []string{"rpm", "budget"} {
+		t.Run(name, func(t *testing.T) { testRateLimitRefusalLoggedAndTraced(t, name) })
+	}
+}
+
+func testRateLimitRefusalLoggedAndTraced(t *testing.T, name string) {
 	sink := withCapture(t)
 	h := newFailoverHarness(t, serveOpenAIText("answer"), serveOpenAIText("never"), noFailover)
 	rl := newTestLimiter(t, true, nil)
-	rl.set(h.primary.ID, rlRule("rpm", ratelimit.LimitRequests, 1))
+	rule := rlRule("rpm", ratelimit.LimitRequests, 1)
+	rule.Name = name
+	rl.set(h.primary.ID, rule)
 	h.proxy.SetRateLimiter(rl)
 
 	resp, body := h.post("/llm/rest/primary/v1/chat/completions", failoverChatBody)
@@ -184,9 +204,10 @@ func TestRateLimitRefusal_LoggedAndTraced(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond, "the refusal's event")
 	blocks := gatewayEvents(ev, agenttrace.GatewayEventRateLimit)
 	require.Len(t, blocks, 1)
+	assert.Empty(t, gatewayEvents(ev, agenttrace.GatewayEventBudget))
 	assert.Equal(t, agenttrace.OutcomeBlock, blocks[0].Outcome)
-	assert.Equal(t, "rpm", blocks[0].Name)
-	assert.Equal(t, "Rate limit exceeded: rpm", blocks[0].Detail)
+	assert.Equal(t, name, blocks[0].Name)
+	assert.Equal(t, "Rate limit exceeded: "+name, blocks[0].Detail)
 	assert.Equal(t, agenttrace.StatusError, ev.Status)
 	assert.Equal(t, "policy_rate_limit", ev.ErrorType)
 
@@ -197,7 +218,7 @@ func TestRateLimitRefusal_LoggedAndTraced(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond, "a ProxyLog row for the 429")
 	var row models.ProxyLog
 	require.NoError(t, h.db.Where("app_id = ? AND response_code = ?", h.app.ID, http.StatusTooManyRequests).First(&row).Error)
-	assert.Contains(t, row.ResponseBody, "Rate limit exceeded: rpm")
+	assert.Contains(t, row.ResponseBody, "Rate limit exceeded: "+name)
 }
 
 // The refusal metric: aistudio_policy_blocks_total{rule_name=<rule>,

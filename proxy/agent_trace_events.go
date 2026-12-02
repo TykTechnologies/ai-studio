@@ -29,10 +29,10 @@ func recordPolicyBlock(ctx context.Context, rule, blockType string, detail ...st
 	}
 	typ := agenttrace.GatewayEventFilter
 	switch {
+	case blockType == rateLimitBlockType: // first: a rate limit rule may be named "budget"
+		typ = agenttrace.GatewayEventRateLimit // rule is the rate limit rule's name
 	case rule == "budget":
 		typ = agenttrace.GatewayEventBudget
-	case blockType == rateLimitBlockType:
-		typ = agenttrace.GatewayEventRateLimit // rule is the rate limit rule's name
 	}
 	ge := agenttrace.GatewayEvent{Type: typ, Outcome: agenttrace.OutcomeBlock, Name: rule, At: time.Now()}
 	if len(detail) > 0 {
