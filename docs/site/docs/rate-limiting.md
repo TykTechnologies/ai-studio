@@ -90,7 +90,7 @@ Through the API (full administrators): `GET /api/v1/rate-limit-settings` lists t
 
 ## What callers see
 
-Every response to a request that rules were checked against carries the most restrictive rule's state, on buffered and streamed responses:
+Every response to a request that `enforce` rules were checked against carries the state of the most restrictive of them, on buffered and streamed responses. `log` rules never set the limit headers; a breached one only sets `X-RateLimit-Shadow-Breach`.
 
 | Header | Meaning |
 |---|---|
