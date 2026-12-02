@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -116,17 +117,34 @@ type rateLimitResultKey struct{}
 
 // countRateLimitTokens adds a recorded exchange's tokens to the token rules
 // the request was checked against, when it was. It runs on the /llm/ hop's
-// record only (the check is there), so a loopback request counts once. A
-// record's prompt tokens exclude cache reads and writes for every vendor
-// (buildChatRecordFor), and those are not counted, as the plugin did not.
+// record only (the check is there), so a loopback request counts once.
 func countRateLimitTokens(ctx context.Context, rec *models.LLMChatRecord) {
 	res, _ := ctx.Value(rateLimitResultKey{}).(*ratelimit.Result)
 	if res == nil || rec == nil {
 		return
 	}
-	if err := res.AddTokens(ctx, rec.PromptTokens+rec.ResponseTokens); err != nil {
+	if err := res.AddTokens(ctx, rateLimitTokens(rec)); err != nil {
 		slog.Warn("rate limit: failed to count tokens", "error", err)
 	}
+}
+
+// rateLimitTokens is what a token rule counts for a record, as the Rate
+// Limiter plugin counted it (max of the vendor total and input+output, which
+// for every vendor is the input as the vendor reports it plus the output):
+//   - OpenAI and Google AI: their input includes the cached prompt tokens (as
+//     their own token limits count them); the record keeps those apart
+//     (models.PromptTokensExcludingCache), so they are added back.
+//   - Vertex: the record keeps Gemini's input as reported, cached included.
+//   - Anthropic and Bedrock: cache reads and writes are reported beside the
+//     input and are never added.
+//
+// The output includes reasoning and thinking tokens.
+func rateLimitTokens(rec *models.LLMChatRecord) int {
+	input := rec.PromptTokens
+	if slices.Contains(models.CacheFallbackVendors, rec.Vendor) {
+		input += rec.CacheReadPromptTokens + rec.CacheWritePromptTokens
+	}
+	return input + rec.ResponseTokens
 }
 
 // setTokensUsedHeader puts X-RateLimit-Tokens-Used on a buffered (non-stream)
@@ -149,12 +167,8 @@ func setTokensUsedHeader(resp *http.Response, vendor string) error {
 	if err != nil {
 		return nil // the client gets the body as sent; the header is a hint
 	}
-	// What countRateLimitTokens will count: the tokens without cache reads
-	// and writes, whichever way the vendor reports them.
 	u := requestformat.ParseUsage(vendor, plain)
-	cache := u.CacheReadTokens + u.CacheWriteTokens
-	input := models.PromptTokensExcludingCache(vendor, u.InputTokens, u.CacheWriteTokens, u.CacheReadTokens)
-	if v := ratelimit.TokensUsedHeader(ratelimit.TokenTotal(input, u.OutputTokens, u.TotalTokens-cache)); v != "" {
+	if v := ratelimit.TokensUsedHeader(ratelimit.TokenTotal(u.InputTokens, u.OutputTokens, u.TotalTokens)); v != "" {
 		resp.Header.Set(ratelimit.HeaderTokensUsed, v)
 	}
 	return nil
