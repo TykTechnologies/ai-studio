@@ -79,6 +79,7 @@ Jira: TAS-50 (https://tyktech.atlassian.net/browse/TAS-50). Source plugin: `comm
 - A Redis that cannot be reached when the store is built, or a URL or password that is unusable (refused, undecryptable or an unresolved reference), makes the edge count in memory and log why; it never sends such a password.
 - A change of backend, URL or password rebuilds the store at runtime (`ratelimit.Switch`): counts in the old store are not carried over (a new memory store starts empty; a Redis has the counters already in it), and the replaced one stays open until requests checked against it can no longer need it (their slots would have expired), then its pool is closed. A change of `fail_open` alone keeps the store and its counters. Shutdown closes the pool.
 - Concurrent slots carry a TTL in the store, so a gateway that dies holding slots does not hold them for ever.
+- Two edges on one Redis count `requests` and `concurrent` rules exactly (midsommar-clean-46hb.12). A `tokens` rule can be exceeded by at most the requests in flight, since tokens are added after the response. Refused requests count toward a `requests` window, as with the plugin.
 - One Redis endpoint per namespace: a standalone Redis, or a Sentinel or managed primary reached at one URL. Redis Cluster is not supported, because the sliding-window script touches two keys that can map to different slots (as with plugin 1.2.2).
 
 ## Differences from plugin 1.2.2 (accepted)
@@ -92,14 +93,14 @@ Jira: TAS-50 (https://tyktech.atlassian.net/browse/TAS-50). Source plugin: `comm
 
 ## Benchmark
 
-**Provisional** (midsommar-clean-46hb.14, run on the pre-merge branch at 3571a259; the final numbers come from a rerun on merged main on an idle machine). `scripts/ratelimit-bench.sh` defaults: 1,000 req/s open loop, 20 s warm-up + 60 s measured, 3 interleaved runs, median of runs, mock upstream delay 20 ms, rules requests + tokens + concurrent by App. Intel Xeon Platinum 8280, 16 CPUs, go1.26.10, Redis 7.2 on the same host; a shared machine, so p99 is noisy.
+Added latency of the Rate Limiter plugin against the built-in limiter (midsommar-clean-46hb.14, run on merged main a3cb11ed). `scripts/ratelimit-bench.sh` defaults: 1,000 req/s open loop, 20 s warm-up + 60 s measured, 3 interleaved runs, median of runs, mock upstream delay 20 ms, rules requests + tokens + concurrent by App. Intel Xeon Platinum 8280, 16 CPUs, go1.26.10, Redis 7.2 on the same host; the machine was idle (1-minute load about 2.1).
 
 | Config | p50 | p99 | Added p50 | Added p99 | Failed |
 |---|---|---|---|---|---|
-| baseline (no limiter) | 22.07 ms | 54.72 ms | | | 0 / 180,000 |
-| plugin, KV store | 28.98 s | 30.27 s | +28.95 s | +30.22 s | 176,981 / 180,000 |
-| plugin, Redis | 27.60 ms | 1.668 s | +5.52 ms | +1.613 s | 0 / 180,000 |
-| built-in, memory | 22.14 ms | 59.07 ms | +0.07 ms | +4.35 ms | 0 / 180,000 |
-| built-in, Redis | 23.28 ms | 62.05 ms | +1.21 ms | +7.33 ms | 0 / 180,000 |
+| baseline (no limiter) | 21.84 ms | 30.37 ms | | | 0 / 180,000 |
+| plugin, KV store | 28.32 s | 29.97 s | +28.30 s | +29.94 s | 173,305 / 180,000 |
+| plugin, Redis | 23.76 ms | 45.83 ms | +1.92 ms | +15.46 ms | 0 / 180,000 |
+| built-in, memory | 21.91 ms | 30.89 ms | +70 µs | +510 µs | 0 / 180,000 |
+| built-in, Redis | 21.90 ms | 34.73 ms | +60 µs | +4.35 ms | 0 / 180,000 |
 
-Percentiles exclude failed requests, so the plugin-on-KV figures cover only the ~2% that succeeded: its counters go through the gateway's KV over gRPC to SQLite, and at 1,000 req/s requests time out at 30 s. The plugin-on-Redis p99 varied from 171 ms to 3.05 s across runs. The built-in limiter was not slower than the plugin in any configuration.
+Percentiles exclude failed requests, so the plugin-on-KV figures cover only the ~4% that succeeded: its counters go through the gateway's KV over gRPC to SQLite, and at 1,000 req/s requests time out at 30 s. The built-in limiter is faster than the plugin with either storage.
