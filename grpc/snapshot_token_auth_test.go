@@ -7,12 +7,23 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
+
+// tokenAuthServer is setupTestServer on db (a pgtest database).
+func tokenAuthServer(t *testing.T, db *gorm.DB) *ControlServer {
+	t.Helper()
+	t.Setenv("MICROGATEWAY_ENCRYPTION_KEY", testEncryptionKey)
+	server, err := NewControlServer(&Config{GRPCHost: "localhost", AuthToken: testAuthToken, MaxConcurrentStreams: 100}, db)
+	require.NoError(t, err)
+	return server
+}
 
 // Enabled issuers travel with their URLs resolved and header values
 // encrypted; a reference the hub cannot resolve arrives refused, and a
@@ -73,14 +84,31 @@ func TestSnapshotTokenIssuers(t *testing.T) {
 	snap, err = server.getConfigurationSnapshot("")
 	require.NoError(t, err)
 	assert.Equal(t, secrets.EnvRefPrefix, snap.TokenIssuers[1].IssuerUrl)
+
+	// Headers that cannot be encrypted: the issuer is still sent, without
+	// them and with a bare "$ENV/" URL, so the edge refuses its tokens as
+	// issuer_unusable rather than unknown_issuer.
+	server.encryptionKey = "too-short"
+	snap, err = server.getConfigurationSnapshot("")
+	require.NoError(t, err)
+	require.Len(t, snap.TokenIssuers, 2)
+	assert.Equal(t, secrets.EnvRefPrefix, snap.TokenIssuers[0].IssuerUrl)
+	assert.Empty(t, snap.TokenIssuers[0].RequestHeadersEncrypted)
 }
 
 // Issuers, settings and endpoint token auth count in the checksum; the
 // binding table does not.
-func TestSnapshotTokenAuthChecksum(t *testing.T) {
-	server, db := setupTestServer(t, nil)
+func TestSnapshotTokenAuthChecksum_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		testSnapshotTokenAuthChecksum(t, tokenAuthServer(t, db), db)
+	})
+}
+
+func testSnapshotTokenAuthChecksum(t *testing.T, server *ControlServer, db *gorm.DB) {
 	llms := createTestLLMs(db, "")
-	apps := createTestApps(db, "", llms)
+	require.NotEmpty(t, llms)
+	app := &models.App{Name: "Bound", IsActive: true}
+	require.NoError(t, app.Create(db))
 	checksum := func() string {
 		t.Helper()
 		snap, err := server.getConfigurationSnapshot("")
@@ -120,7 +148,7 @@ func TestSnapshotTokenAuthChecksum(t *testing.T) {
 	settingsChanged := snap.Checksum
 
 	// A binding is not in the snapshot.
-	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: apps[0].ID, IssuerID: issuer.ID, ClientID: "c", ApprovalStatus: models.TokenBindingApproved}).Error)
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: app.ID, IssuerID: issuer.ID, ClientID: "c", ApprovalStatus: models.TokenBindingApproved}).Error)
 	assert.Equal(t, settingsChanged, checksum(), "a binding does not move the checksum")
 
 	require.NoError(t, models.SaveEndpointTokenAuth(db, &models.EndpointTokenAuth{ObjectType: models.EndpointTypeLLM, ObjectID: llms[0].ID, Enabled: true, IssuerIDs: []uint{issuer.ID}}))
@@ -209,15 +237,20 @@ func tokenBindingMessages(stream *fakeEdgeStream) []*pb.TokenBindingTable {
 // The binding table of the edge's namespace: in full when the stream
 // opens and on request, as a delta from what was sent on a change, its
 // hash on every heartbeat.
-func TestTokenBindingTableOnTheStream(t *testing.T) {
-	server, db := setupTestServer(t, nil)
+func TestTokenBindingTableOnTheStream_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		testTokenBindingTableOnTheStream(t, tokenAuthServer(t, db), db)
+	})
+}
+
+func testTokenBindingTableOnTheStream(t *testing.T, server *ControlServer, db *gorm.DB) {
 	t.Cleanup(server.Stop)
 	server.pushReadyGrace = 0
 	require.NoError(t, db.Create(&models.EdgeInstance{EdgeID: "edge-1", Namespace: "default", Status: models.EdgeStatusRegistered}).Error)
 
 	app := func(name, ns string, active bool) *models.App {
 		a := &models.App{Name: name, Namespace: ns, IsActive: true}
-		require.NoError(t, db.Create(a).Error)
+		require.NoError(t, a.Create(db))
 		if !active {
 			require.NoError(t, db.Model(a).Update("is_active", false).Error)
 		}
@@ -297,4 +330,30 @@ func TestTokenBindingTableOnTheStream(t *testing.T) {
 	assert.True(t, again.Full)
 	assert.Equal(t, delta.Hash, again.Hash)
 	assert.Equal(t, applied, tokenbinding.FromProto(again.Bindings))
+}
+
+// A binding change while an edge is disconnected (its Stream nil until the
+// stale sweep removes it) or its stream has ended skips that edge; it gets
+// the full table when it registers again. It used to dereference the nil
+// Stream in the debounce goroutine and take Studio down.
+func TestPushTokenBindingsSkipsDisconnectedEdges(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	t.Cleanup(server.Stop)
+	a := &models.App{Name: "a", IsActive: true}
+	require.NoError(t, a.Create(db))
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: a.ID, IssuerID: 1, ClientID: "c", ApprovalStatus: models.TokenBindingApproved}).Error)
+
+	ended := newFakeEdgeStream()
+	ended.cancel()
+	live := newFakeEdgeStream()
+	server.edgeMutex.Lock()
+	server.edgeConnections["gone"] = &EdgeInstanceConnection{EdgeID: "gone", Namespace: "default", Status: "disconnected"}
+	server.edgeConnections["ended"] = &EdgeInstanceConnection{EdgeID: "ended", Namespace: "default", Stream: ended, LastHeartbeat: time.Now()}
+	server.edgeConnections["live"] = &EdgeInstanceConnection{EdgeID: "live", Namespace: "default", Stream: live, LastHeartbeat: time.Now()}
+	server.edgeMutex.Unlock()
+
+	assert.NotPanics(t, server.pushTokenBindings)
+	assert.Empty(t, tokenBindingMessages(ended))
+	require.Len(t, tokenBindingMessages(live), 1)
+	assert.True(t, tokenBindingMessages(live)[0].Full, "nothing sent before: the full table")
 }

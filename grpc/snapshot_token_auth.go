@@ -25,8 +25,11 @@ import (
 // "$ENV/"); header values like an LLM key (secrets.CredentialRefForEdge:
 // one that does not resolve goes as secrets.RefusedCredential) and
 // encrypted. The edge refuses the tokens of an issuer with an unresolved
-// value (issuer_unusable). An issuer whose headers cannot be encrypted is
-// left out, and logged: its tokens are refused as unknown_issuer.
+// value (issuer_unusable). An issuer whose headers cannot be encrypted goes
+// without them and with a bare "$ENV/" issuer URL, and is logged: the edge
+// marks it unusable, so its tokens are refused as issuer_unusable. URLs
+// and headers resolve as the hub's Test connection does (secrets.ResolveRef,
+// no workspace).
 func (s *ControlServer) snapshotTokenIssuers() ([]*pb.TokenIssuerConfig, error) {
 	var issuers []models.TokenIssuer
 	if err := s.db.Where("enabled = ?", true).Order("id").Find(&issuers).Error; err != nil {
@@ -34,16 +37,17 @@ func (s *ControlServer) snapshotTokenIssuers() ([]*pb.TokenIssuerConfig, error) 
 	}
 	out := make([]*pb.TokenIssuerConfig, 0, len(issuers))
 	for _, i := range issuers {
+		issuerURL := secrets.ForEdge(secrets.ResolveRef(i.IssuerURL))
 		headers, err := s.tokenIssuerHeadersForEdge(i.RequestHeaders)
 		if err != nil {
-			logger.Log.Error().Err(err).Str("issuer", i.Slug).Msg("Failed to encrypt token issuer request headers - issuer left out of the snapshot; its tokens are refused")
-			continue
+			logger.Log.Error().Err(err).Str("issuer", i.Slug).Msg("Failed to encrypt token issuer request headers - the issuer is sent unusable; its tokens are refused (issuer_unusable)")
+			headers, issuerURL = nil, secrets.EnvRefPrefix
 		}
 		out = append(out, &pb.TokenIssuerConfig{
 			Id:                      uint32(i.ID),
 			Slug:                    i.Slug,
 			Name:                    i.Name,
-			IssuerUrl:               secrets.ForEdge(secrets.ResolveRef(i.IssuerURL)),
+			IssuerUrl:               issuerURL,
 			JwksUri:                 secrets.ForEdge(secrets.ResolveRef(i.JWKSURI)),
 			Audience:                i.Audience,
 			TenantClaim:             i.TenantClaim,

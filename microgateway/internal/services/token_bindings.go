@@ -19,7 +19,10 @@ import (
 type TokenBindingStore struct {
 	db *gorm.DB
 
-	mu    sync.RWMutex
+	// applyMu serialises Apply; mu guards the table, held only to read it
+	// or swap it, so lookups never wait on the database.
+	applyMu sync.Mutex
+	mu      sync.RWMutex
 	table tokenbinding.Table
 	hash  string
 }
@@ -58,12 +61,19 @@ func (s *TokenBindingStore) Lookup(issuerID uint32, tenantID, clientID string) (
 // cannot be stored is used anyway (a revocation must not wait for disk
 // space) and the error returned; the next table stored replaces it whole.
 func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.applyMu.Lock()
+	defer s.applyMu.Unlock()
+	// Only Apply changes the table, so it is safe to read unlocked here.
 	next, err := tokenbinding.Apply(s.table, s.hash, msg)
 	if err != nil {
 		return err
 	}
+	// In use at once (a revocation must not wait on the disk), then stored.
+	hash := next.Hash()
+	s.mu.Lock()
+	s.table, s.hash = next, hash
+	s.mu.Unlock()
+
 	rows := make([]database.TokenBinding, 0, len(next))
 	for k, app := range next {
 		rows = append(rows, database.TokenBinding{IssuerID: k.IssuerID, TenantID: k.TenantID, ClientID: k.ClientID, AppID: app})
@@ -77,7 +87,6 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 		}
 		return tx.CreateInBatches(rows, 100).Error
 	})
-	s.table, s.hash = next, next.Hash()
 	if err = database.NoteWrite(database.WriteConfiguration, err); err != nil {
 		return fmt.Errorf("store the token binding table (it is used, but a restart before the next change loads the previous one): %w", err)
 	}

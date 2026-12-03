@@ -38,19 +38,17 @@ type edgeTokenBindings struct {
 	hash string
 }
 
-// liveTokenBindings reads the table of a (canonical) namespace: the
-// approved bindings of the active Apps the namespace's edges may serve
-// (global Apps and the namespace's own).
+// liveTokenBindings reads the table of a canonical namespace
+// (models.CanonicalNamespace, never ""): the approved bindings of the active
+// Apps the namespace's edges may serve, global Apps and the namespace's own.
+// As in snapshot_guardrail_exceptions, the default namespace also matches
+// Apps whose namespace is 'default'.
 func liveTokenBindings(db *gorm.DB, namespace string) (tokenbinding.Table, error) {
 	var rows []models.AppTokenBinding
 	q := db.Model(&models.AppTokenBinding{}).
 		Joins("JOIN apps ON apps.id = app_token_bindings.app_id AND apps.deleted_at IS NULL").
 		Where("app_token_bindings.approval_status = ? AND apps.is_active = ?", models.TokenBindingApproved, true)
-	if namespace == "" {
-		q = q.Where("apps.namespace = ''")
-	} else {
-		q = q.Where("(apps.namespace = '' OR apps.namespace = ?)", namespace)
-	}
+	q = q.Where("(apps.namespace = '' OR apps.namespace = ?)", namespace)
 	if err := q.Select("app_token_bindings.issuer_id", "app_token_bindings.tenant_id", "app_token_bindings.client_id", "app_token_bindings.app_id").
 		Find(&rows).Error; err != nil {
 		return nil, err
@@ -62,12 +60,16 @@ func liveTokenBindings(db *gorm.DB, namespace string) (tokenbinding.Table, error
 	return out, nil
 }
 
-// sendTokenBindings sends edge its namespace's table: in full when full is
-// set or nothing was sent yet, else the delta from what was sent, and
-// nothing when that is unchanged. The table is read under the edge's lock,
-// so a full table and a delta sent at the same time leave in the order
-// they were read.
-func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, full bool) error {
+// sendTokenBindings sends edge, on stream (the edge's current stream, read
+// by the caller: a disconnected edge's Stream is nil), its namespace's
+// table: in full when full is set or nothing was sent yet, else the delta
+// from what was sent, and nothing when that is unchanged. The table is read
+// under the edge's lock, so a full table and a delta sent at the same time
+// leave in the order they were read.
+func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream pb.ConfigurationSyncService_SubscribeToChangesServer, full bool) error {
+	if stream == nil {
+		return fmt.Errorf("edge %s has no stream", edge.EdgeID)
+	}
 	tb := &edge.tokenBindings
 	tb.mu.Lock()
 	defer tb.mu.Unlock()
@@ -85,7 +87,7 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, full boo
 	default:
 		msg = tokenbinding.Delta(tb.sent, tb.hash, table)
 	}
-	if err := edge.Stream.Send(&pb.ControlMessage{Message: &pb.ControlMessage_TokenBindings{TokenBindings: msg}}); err != nil {
+	if err := stream.Send(&pb.ControlMessage{Message: &pb.ControlMessage_TokenBindings{TokenBindings: msg}}); err != nil {
 		// Unknown to us now: the next send is in full.
 		tb.sent, tb.hash = nil, ""
 		return err
@@ -121,18 +123,27 @@ func (s *ControlServer) tokenBindingsChanged() {
 	})
 }
 
-// pushTokenBindings sends each edge on this replica what changed in its
-// namespace's table.
+// pushTokenBindings sends each edge connected to this replica what changed
+// in its namespace's table. A disconnected edge (its Stream nil until the
+// stale sweep removes it) is skipped: it gets the full table when it
+// registers again.
 func (s *ControlServer) pushTokenBindings() {
+	type target struct {
+		edge   *EdgeInstanceConnection
+		stream pb.ConfigurationSyncService_SubscribeToChangesServer
+	}
 	s.edgeMutex.RLock()
-	edges := make([]*EdgeInstanceConnection, 0, len(s.edgeConnections))
+	targets := make([]target, 0, len(s.edgeConnections))
 	for _, e := range s.edgeConnections {
-		edges = append(edges, e)
+		if s.isEdgeStreamActive(e) {
+			targets = append(targets, target{e, e.Stream})
+		}
 	}
 	s.edgeMutex.RUnlock()
 
-	for _, edge := range edges {
-		if err := s.sendTokenBindings(edge, false); err != nil {
+	for _, t := range targets {
+		edge := t.edge
+		if err := s.sendTokenBindings(edge, t.stream, false); err != nil {
 			// The edge catches up from the heartbeat hash.
 			logger.Log.Warn().Err(err).Str("edge_id", edge.EdgeID).Msg("Failed to send the token binding table; the edge catches up at its next heartbeat")
 		}

@@ -874,14 +874,14 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 					}
 					stream.Send(response)
 
-					if err := s.sendTokenBindings(edgeConnection, true); err != nil {
+					if err := s.sendTokenBindings(edgeConnection, stream, true); err != nil {
 						logger.Log.Warn().Err(err).Str("edge_id", edgeID).Msg("Failed to send the token binding table; the edge asks again at its next heartbeat")
 					}
 				}
 
 			case *pb.EdgeMessage_TokenBindingRequest:
 				if edgeConnection != nil {
-					if err := s.sendTokenBindings(edgeConnection, true); err != nil {
+					if err := s.sendTokenBindings(edgeConnection, stream, true); err != nil {
 						logger.Log.Warn().Err(err).Str("edge_id", edgeID).Msg("Failed to send the token binding table the edge asked for")
 					}
 				}
