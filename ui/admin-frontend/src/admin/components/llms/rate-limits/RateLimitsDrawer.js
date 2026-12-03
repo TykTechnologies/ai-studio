@@ -32,6 +32,7 @@ import { describeLimit, fromFormRule, move, newRule, toFormRule, toPayload } fro
 let draftKeys = 0;
 // Rules not saved yet have no id; key keeps them apart in the list.
 const withKey = (rule) => ({ ...rule, key: rule.id ? `id-${rule.id}` : `new-${++draftKeys}` });
+const blankRule = () => ({ ...newRule(), key: undefined });
 
 /**
  * The rate limits of one LLM (TAS-50), in evaluation order. Edits stay in
@@ -40,9 +41,20 @@ const withKey = (rule) => ({ ...rule, key: rule.id ? `id-${rule.id}` : `new-${++
  * and the drawer keeps the edits on screen and offers a reload. readOnly
  * (no LLM write) shows the rules without edit controls. onRules gets the
  * stored rules after each load and save. hasAllowedModels (whether the LLM
- * has an allowed-models list) feeds the rule form's warnings.
+ * has an allowed-models list) feeds the rule form's warnings. startAdding
+ * opens the drawer straight into the add-rule form (ignored when readOnly).
  */
-const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], hasAllowedModels, readOnly = false, onRules }) => {
+const RateLimitsDrawer = ({
+  open,
+  onClose,
+  llmId,
+  llmName,
+  modelOptions = [],
+  hasAllowedModels,
+  readOnly = false,
+  startAdding = false,
+  onRules,
+}) => {
   const onRulesRef = useRef(onRules);
   onRulesRef.current = onRules;
   const [rules, setRules] = useState([]);
@@ -85,6 +97,10 @@ const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], ha
   useEffect(() => {
     if (open && llmId) load();
   }, [open, llmId, load]);
+
+  useEffect(() => {
+    if (open && startAdding && !readOnly) setEditing(blankRule());
+  }, [open, startAdding, readOnly]);
 
   const change = (next) => {
     setRules(next);
@@ -242,7 +258,7 @@ const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], ha
       </Box>
       {!readOnly && (
         <Box sx={{ p: 2, display: "flex", gap: 1, justifyContent: "space-between", borderTop: 1, borderColor: "divider" }}>
-          <Button onClick={() => setEditing({ ...newRule(), key: undefined })} disabled={loading}>
+          <Button onClick={() => setEditing(blankRule())} disabled={loading}>
             Add rate limit
           </Button>
           <Button variant="contained" onClick={save} disabled={!dirty || saving || loading}>
