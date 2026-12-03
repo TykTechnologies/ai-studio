@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -80,8 +81,14 @@ var (
 	redisErr  error
 )
 
+// edgeLogs is what the process logged through zerolog's global logger,
+// besides stderr. The logger is set once, before any edge starts: edges
+// and their plugin managers read it from goroutines of their own.
+var edgeLogs = &logBuffer{}
+
 func TestMain(m *testing.M) {
 	zerolog.SetGlobalLevel(zerolog.WarnLevel)
+	log.Logger = zerolog.New(io.MultiWriter(os.Stderr, edgeLogs)).With().Timestamp().Logger()
 	code := m.Run()
 	if redisID != "" {
 		_ = exec.Command("docker", "rm", "-f", redisID).Run()
@@ -269,6 +276,7 @@ type edgePlugin struct {
 type edge struct {
 	t       *testing.T
 	baseURL string
+	token   string
 	db      *gorm.DB
 	srv     *server.Server
 	stopped bool
@@ -338,14 +346,9 @@ func startEdge(t *testing.T, up *upstream, o edgeOptions) *edge {
 
 	container, err := services.NewServiceContainer(db, cfg)
 	require.NoError(t, err)
-	// As cmd/microgateway does: plugins start once licensing is wired.
-	lic := licensing.NewService(licensing.Config{})
-	require.NoError(t, lic.Start())
-	ms, ok := container.PluginManager.GetManagementServer().(interface {
-		SetLicensingService(services.LicensingServiceInterface)
-	})
-	require.True(t, ok)
-	ms.SetLicensingService(lic)
+	if len(o.plugins) > 0 {
+		wirePluginLicensing(t, container)
+	}
 	var tokens int64
 	require.NoError(t, db.Model(&mgwdb.APIToken{}).Where("app_id = ?", appID).Count(&tokens).Error)
 	if tokens == 0 {
@@ -377,7 +380,7 @@ func startEdge(t *testing.T, up *upstream, o edgeOptions) *edge {
 			t.Logf("edge exited: %v", err)
 		}
 	}()
-	e := &edge{t: t, baseURL: fmt.Sprintf("http://127.0.0.1:%d", port), db: db, srv: srv}
+	e := &edge{t: t, baseURL: fmt.Sprintf("http://127.0.0.1:%d", port), token: appToken, db: db, srv: srv}
 	t.Cleanup(e.stop)
 	require.Eventually(t, func() bool {
 		resp, err := http.Get(e.baseURL + "/health")
@@ -457,7 +460,7 @@ type result struct {
 
 func (e *edge) post(path, body string) result {
 	e.t.Helper()
-	return postTo(e.t, e.baseURL, path, body, appToken)
+	return postTo(e.t, e.baseURL, path, body, e.token)
 }
 
 func postTo(t *testing.T, base, path, body, token string) result {
@@ -483,7 +486,7 @@ func (e *edge) openHeld(up *upstream, path string, stream bool) (cancel func()) 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.baseURL+path, strings.NewReader(chat(path, "HOLD", stream)))
 	require.NoError(e.t, err)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+appToken)
+	req.Header.Set("Authorization", "Bearer "+e.token)
 	done := make(chan *http.Response, 1)
 	go func() {
 		resp, err := http.DefaultClient.Do(req)
@@ -515,6 +518,31 @@ func (e *edge) openHeld(up *upstream, path string, stream bool) (cancel func()) 
 	}
 }
 
+// wirePluginLicensing wires the licensing service into the plugin manager,
+// as cmd/microgateway does: plugins start only once it is. The Enterprise
+// edition validates a license at start (TYK_AI_LICENSE): without one, a
+// test that runs plugins is skipped there.
+func wirePluginLicensing(t *testing.T, container *services.ServiceContainer) {
+	t.Helper()
+	requirePluginLicense(t)
+	lic := licensing.NewService(licensing.Config{LicenseKey: os.Getenv("TYK_AI_LICENSE")})
+	require.NoError(t, lic.Start())
+	ms, ok := container.PluginManager.GetManagementServer().(interface {
+		SetLicensingService(services.LicensingServiceInterface)
+	})
+	require.True(t, ok)
+	ms.SetLicensingService(lic)
+}
+
+// requirePluginLicense skips a test that runs plugins in the Enterprise
+// edition when no license is set.
+func requirePluginLicense(t *testing.T) {
+	t.Helper()
+	if enterpriseBuild && os.Getenv("TYK_AI_LICENSE") == "" {
+		t.Skip("enterprise build: plugins need a license (TYK_AI_LICENSE)")
+	}
+}
+
 // --- Plugins -----------------------------------------------------------------
 
 // buildCommunityPlugin builds community/plugins/<name> against this
@@ -523,6 +551,7 @@ func (e *edge) openHeld(up *upstream, path string, stream bool) (cancel func()) 
 func buildCommunityPlugin(t *testing.T, name, newID string) string {
 	t.Helper()
 	requireFull(t, "building the community plugins")
+	requirePluginLicense(t)
 	root, err := filepath.Abs("../../..")
 	require.NoError(t, err)
 	dir := filepath.Join(root, "community", "plugins", name)

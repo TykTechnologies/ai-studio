@@ -113,6 +113,12 @@ ent-license-before-write|.|enterprise|TestRefusedLicenseLeavesTheDatabaseUntouch
 # The rate limiter's counters on a real Redis (a container of its own, not
 # the job's database): Lua scripts, corrupt counters, shared counter groups.
 ratelimit|.||||./pkg/ratelimit/
+# Built-in rate limiting end to end (TAS-50): assembled edges, two of them
+# on one Redis (a container of its own, started with the docker CLI), an
+# edge connected to Studio on this database, and the upgrade from the Rate
+# Limiter plugin 1.2.2, which the tests build from the community submodule
+# (not checked out on forks: the suite is skipped there).
+ratelimit-e2e|microgateway||||./tests/ratelimite2e/
 # Agent Call Tracing: the store and capture staging in core, and the
 # enterprise assembler, correlation goldens, JSON v1 and content API
 # (purge). Their gates read DATABASE_URL or AGENT_TRACE_TEST_POSTGRES_DSN,
@@ -163,6 +169,10 @@ while IFS= read -r line; do
 	parse "$line"
 	if ent_suite "$S_DIR" "$S_TAGS" && [ "${FORK_PR:-false}" = true ]; then
 		echo "Skipping $S_LABEL: fork pull request (enterprise stub)."
+		continue
+	fi
+	if [ "$S_LABEL" = ratelimit-e2e ] && [ "${FORK_PR:-false}" = true ]; then
+		echo "Skipping $S_LABEL: fork pull request (no community submodule)."
 		continue
 	fi
 	tagflag=() work=()

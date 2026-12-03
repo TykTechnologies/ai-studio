@@ -22,6 +22,7 @@ import (
 // requests again. The rule has the shortest window (10 s), so a request
 // soon after the next bucket starts is admitted.
 func TestNoPluginEdge_RequestsRuleRefusesThenAdmitsInTheNextWindow(t *testing.T) {
+	requireFull(t, "waiting for the next window takes up to 15 s")
 	up := newUpstream(t)
 	r := rule("rpm", "requests", 3, "app_id")
 	r.WindowSeconds = 10

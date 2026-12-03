@@ -21,7 +21,6 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
 	mgwdb "github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	edgegrpc "github.com/TykTechnologies/midsommar/microgateway/internal/grpc"
-	"github.com/TykTechnologies/midsommar/microgateway/internal/licensing"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/server"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	studiogrpc "github.com/TykTechnologies/midsommar/v2/grpc"
@@ -197,6 +196,8 @@ type hubEdgeOptions struct {
 	lastKnownGood bool
 	// control, when set, answers key checks in place of the control plane.
 	control interface{}
+	// plugins: the edge runs the plugins the control plane sends.
+	plugins bool
 }
 
 func startHubEdge(t *testing.T, id, dbPath, controlAddr string, o hubEdgeOptions) *hubEdge {
@@ -206,11 +207,11 @@ func startHubEdge(t *testing.T, id, dbPath, controlAddr string, o hubEdgeOptions
 	port := ln.Addr().(*net.TCPAddr).Port
 	require.NoError(t, ln.Close())
 	cfg := &config.Config{
-		Server:    config.ServerConfig{Host: "127.0.0.1", Port: port, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second},
-		Database:  config.DatabaseConfig{Type: "sqlite"},
-		Cache:     config.CacheConfig{Enabled: true, MaxSize: 100, TTL: 5 * time.Minute},
-		Security:  config.SecurityConfig{EncryptionKey: encryptionKey, JWTSecret: "ratelimit-e2e-secret"},
-		Analytics: config.AnalyticsConfig{Enabled: true, BufferSize: 1, FlushInterval: 100 * time.Millisecond},
+		Server:        config.ServerConfig{Host: "127.0.0.1", Port: port, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second},
+		Database:      config.DatabaseConfig{Type: "sqlite"},
+		Cache:         config.CacheConfig{Enabled: true, MaxSize: 100, TTL: 5 * time.Minute},
+		Security:      config.SecurityConfig{EncryptionKey: encryptionKey, JWTSecret: "ratelimit-e2e-secret"},
+		Analytics:     config.AnalyticsConfig{Enabled: true, BufferSize: 1, FlushInterval: 100 * time.Millisecond},
 		Observability: config.ObservabilityConfig{LogLevel: "error", LogFormat: "json"},
 		HubSpoke: config.HubSpokeConfig{
 			Mode: "edge", EdgeID: id, ControlEndpoint: controlAddr, ClientToken: hubAuthToken, AllowInsecure: true,
@@ -232,12 +233,8 @@ func startHubEdge(t *testing.T, id, dbPath, controlAddr string, o hubEdgeOptions
 	hub, err := services.NewHubSpokeServiceContainer(db, cfg)
 	require.NoError(t, err)
 	sc := hub.ServiceContainer
-	lic := licensing.NewService(licensing.Config{})
-	require.NoError(t, lic.Start())
-	if ms, ok := sc.PluginManager.GetManagementServer().(interface {
-		SetLicensingService(services.LicensingServiceInterface)
-	}); ok {
-		ms.SetLicensingService(lic)
+	if o.plugins {
+		wirePluginLicensing(t, sc)
 	}
 	syncer := services.NewEdgeSyncService(db, "")
 	var srv *server.Server

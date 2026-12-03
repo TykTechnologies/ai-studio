@@ -107,7 +107,7 @@ func TestConcurrentSlot_CacheHitTakesNoSlot(t *testing.T) {
 func TestConcurrentSlot_FreedAfterAFilterBlock(t *testing.T) {
 	up := newUpstream(t)
 	e := startEdge(t, up, edgeOptions{
-		rules: []*pb.RateLimitRule{rule("conc", "concurrent", 1, "app_id")},
+		rules:   []*pb.RateLimitRule{rule("conc", "concurrent", 1, "app_id")},
 		filters: []*pb.FilterConfig{forbiddenGuardrail()},
 	})
 	for i := 0; i < 3; i++ {
