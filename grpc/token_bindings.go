@@ -12,7 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
-// The token binding table (TAS-51, features/TokenAuth.md): which issuer
+// The token binding table (TAS-51): which issuer
 // client (issuer, tenant, client) authenticates as which App, per edge
 // namespace. Like Apps it is outside the snapshot and its checksum; it
 // travels on the SubscribeToChanges stream:

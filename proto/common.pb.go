@@ -2912,7 +2912,7 @@ type ConfigurationSnapshot struct {
 	// snapshot's namespace: its own row, else the default row, else absent
 	// (edges count in memory). Edges released before it ignore the field.
 	RateLimitSettings *RateLimitSettings `protobuf:"bytes,22,opt,name=rate_limit_settings,json=rateLimitSettings,proto3" json:"rate_limit_settings,omitempty"`
-	// Token authentication (TAS-51, features/TokenAuth.md): every token
+	// Token authentication (TAS-51): every token
 	// issuer, and the validation settings when they have been saved (absent:
 	// edges use the defaults). Both count in the checksum. Which clients map
 	// to which Apps is not here: the binding table travels on the stream

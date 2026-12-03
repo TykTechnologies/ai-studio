@@ -11,7 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
-// Token authentication on edge gateways (TAS-51, features/TokenAuth.md).
+// Token authentication on edge gateways (TAS-51).
 //
 // The enabled token issuers, the settings (when saved) and each endpoint's
 // token auth travel in the snapshot and count in the checksum, so a change

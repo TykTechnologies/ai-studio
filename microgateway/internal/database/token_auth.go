@@ -1,6 +1,6 @@
 package database
 
-// Token authentication (TAS-51, features/TokenAuth.md). Token issuers and
+// Token authentication (TAS-51). Token issuers and
 // the settings are held in memory from the snapshot
 // (services.InstalledTokenAuth); these tables keep what the request path
 // reads.

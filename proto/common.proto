@@ -486,7 +486,7 @@ message ConfigurationSnapshot {
   // (edges count in memory). Edges released before it ignore the field.
   RateLimitSettings rate_limit_settings = 22;
 
-  // Token authentication (TAS-51, features/TokenAuth.md): every token
+  // Token authentication (TAS-51): every token
   // issuer, and the validation settings when they have been saved (absent:
   // edges use the defaults). Both count in the checksum. Which clients map
   // to which Apps is not here: the binding table travels on the stream

@@ -14,7 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// Token authentication on the edge (TAS-51, features/TokenAuth.md). The
+// Token authentication on the edge (TAS-51). The
 // token issuers and settings of the snapshot are held in memory, installed
 // after each apply (an edge restarted without a control plane applies its
 // stored snapshot again, which installs them again); their request header

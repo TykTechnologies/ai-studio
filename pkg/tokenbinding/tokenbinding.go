@@ -1,5 +1,5 @@
 // Package tokenbinding is the token binding table of native token
-// authentication (TAS-51, features/TokenAuth.md): which issuer client
+// authentication (TAS-51): which issuer client
 // (issuer, tenant, client) authenticates as which App. The hub computes it
 // per edge namespace and sends it on the SubscribeToChanges stream, in full
 // or as deltas (pb.TokenBindingTable); the edge applies them. Both sides
