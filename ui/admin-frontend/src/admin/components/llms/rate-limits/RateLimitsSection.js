@@ -12,7 +12,7 @@ import RateLimitsDrawer from "./RateLimitsDrawer";
  * page): how many rules it has, and a button opening the drawer. Users
  * without LLM write in the LLM's Workspace get the drawer read-only.
  */
-const RateLimitsSection = ({ llmId, llmName, workspaceId, modelOptions = [] }) => {
+const RateLimitsSection = ({ llmId, llmName, workspaceId, modelOptions = [], hasAllowedModels }) => {
   const { can, canIn } = usePermissions();
   const canWrite = canIn && workspaceId !== undefined && workspaceId !== null ? canIn(workspaceId, P.LLMS_WRITE) : can(P.LLMS_WRITE);
   const [open, setOpen] = useState(false);
@@ -54,6 +54,7 @@ const RateLimitsSection = ({ llmId, llmName, workspaceId, modelOptions = [] }) =
         llmId={llmId}
         llmName={llmName}
         modelOptions={modelOptions}
+        hasAllowedModels={hasAllowedModels}
         readOnly={!canWrite}
       />
     </Section>

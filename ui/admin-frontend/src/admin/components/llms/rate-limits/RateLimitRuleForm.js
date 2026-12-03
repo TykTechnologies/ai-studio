@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  Alert,
   Autocomplete,
   Box,
   Button,
@@ -26,15 +27,18 @@ import {
   DIMENSIONS,
   LIMIT_TYPES,
   MATCH_KEYS,
+  ruleWarnings,
+  toggleDimension,
   validateRule,
 } from "./rateLimitRules";
 
 /**
  * Add or edit one rate-limit rule (form shape: rateLimitRules.toFormRule).
  * onSave gets the rule back once it passes validateRule; the drawer keeps it
- * until the whole set is saved.
+ * until the whole set is saved. llm ({ name, hasAllowedModels }) feeds the
+ * warnings about rules that never apply or count without bound.
  */
-const RateLimitRuleForm = ({ open, rule, modelOptions = [], onSave, onCancel }) => {
+const RateLimitRuleForm = ({ open, rule, modelOptions = [], llm, onSave, onCancel }) => {
   const [draft, setDraft] = useState(rule);
   const [errors, setErrors] = useState({});
 
@@ -46,8 +50,10 @@ const RateLimitRuleForm = ({ open, rule, modelOptions = [], onSave, onCancel }) 
   if (!draft) return null;
 
   const set = (field, value) => setDraft((d) => ({ ...d, [field]: value }));
-  const toggleDimension = (dim) =>
-    set("dimensions", draft.dimensions.includes(dim) ? draft.dimensions.filter((d) => d !== dim) : [...draft.dimensions, dim]);
+  // Rules live on one LLM, so counting by LLM changes nothing: offered only
+  // on rules that already have it (imported from the plugin).
+  const dimensions = DIMENSIONS.filter((d) => d.value !== "llm_slug" || rule?.dimensions?.includes("llm_slug"));
+  const warnings = ruleWarnings(draft, llm);
   const setMatch = (i, field, value) =>
     set("match", draft.match.map((m, j) => (j === i ? { ...m, [field]: value } : m)));
 
@@ -123,20 +129,34 @@ const RateLimitRuleForm = ({ open, rule, modelOptions = [], onSave, onCancel }) 
             value={draft.models}
             onChange={(_, value) => set("models", value.map((v) => v.trim()).filter(Boolean))}
             renderInput={(params) => (
-              <TextField {...params} label="Models" helperText="Requested model names the rule covers; empty covers every model" />
+              <TextField
+                {...params}
+                label="Models"
+                helperText="Which requested models the rule applies to (a filter). Empty applies it to every model."
+              />
             )}
           />
           <FormControl error={!!errors.dimensions} component="fieldset">
             <FormLabel component="legend">Count separately for each</FormLabel>
             <FormGroup row>
-              {DIMENSIONS.map((d) => (
+              {dimensions.map((d) => (
                 <FormControlLabel
                   key={d.value}
-                  control={<Checkbox checked={draft.dimensions.includes(d.value)} onChange={() => toggleDimension(d.value)} />}
+                  control={
+                    <Checkbox
+                      checked={draft.dimensions.includes(d.value)}
+                      onChange={() => set("dimensions", toggleDimension(draft.dimensions, d.value))}
+                    />
+                  }
                   label={d.label}
                 />
               ))}
             </FormGroup>
+            <FormHelperText error={false}>
+              How the limit is split: one counter for each value of what is ticked. Nothing ticked, with a match
+              condition, is one shared counter. Tick Requested model for a separate limit per model; otherwise the
+              listed models share one limit.
+            </FormHelperText>
             {errors.dimensions && <FormHelperText>{errors.dimensions}</FormHelperText>}
           </FormControl>
           <Box>
@@ -164,6 +184,11 @@ const RateLimitRuleForm = ({ open, rule, modelOptions = [], onSave, onCancel }) 
                   value={m.value}
                   onChange={(e) => setMatch(i, "value", e.target.value)}
                   inputProps={{ "aria-label": `Condition ${i + 1} value` }}
+                  helperText={
+                    m.key === "api_key"
+                      ? "The SHA-256 hex of the credential (the text after Bearer), or the api_key_id an auth plugin sets; never the key itself"
+                      : undefined
+                  }
                   sx={{ flex: 1 }}
                 />
                 <IconButton aria-label={`Remove condition ${i + 1}`} onClick={() => set("match", draft.match.filter((_, j) => j !== i))}>
@@ -176,6 +201,11 @@ const RateLimitRuleForm = ({ open, rule, modelOptions = [], onSave, onCancel }) 
               Add condition
             </Button>
           </Box>
+          {warnings.map((w) => (
+            <Alert severity="warning" key={w}>
+              {w}
+            </Alert>
+          ))}
           <FormControlLabel
             control={<Switch checked={draft.enabled} onChange={(e) => set("enabled", e.target.checked)} />}
             label="Enabled"

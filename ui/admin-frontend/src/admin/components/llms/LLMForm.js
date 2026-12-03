@@ -1003,6 +1003,7 @@ const LLMForm = () => {
                   llmName={llm.name}
                   workspaceId={originalWorkspaceId}
                   modelOptions={rateLimitModelOptions(llm)}
+                  hasAllowedModels={(llm.allowed_models || []).length > 0}
                 />
               </Grid>
             )}
