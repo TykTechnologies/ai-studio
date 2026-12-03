@@ -49,7 +49,7 @@ func assertVendorHygiene(t *testing.T, call vendorCall) {
 	t.Helper()
 	assert.Equal(t, clientTraceID, traceIDOf(call.Headers.Get("Traceparent")), "the vendor call continues the caller's trace")
 	assert.Equal(t, "session.id=s1", call.Headers.Get("Baggage"), "only allowlisted baggage reaches the vendor")
-	for _, hdr := range []string{hdrInternalHop, hdrInternalSpan, hdrFailoverOrigin, hdrFailoverAttempt, hdrFailoverToken} {
+	for _, hdr := range []string{hdrInternalHop, hdrInternalSpan, hdrInternalDeadline, hdrFailoverOrigin, hdrFailoverAttempt, hdrFailoverToken} {
 		assert.Empty(t, call.Headers.Get(hdr), "leaked %s to the vendor", hdr)
 	}
 }

@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // internalHopToken is the value InternalRoutingTransport puts in
@@ -44,6 +46,30 @@ func markStreamBlocked(w http.ResponseWriter, r *http.Request, msg string) {
 		msg = "blocked by policy"
 	}
 	w.Header().Set(http.TrailerPrefix+hdrStreamBlocked, msg)
+}
+
+// hdrInternalDeadline carries the outer attempt's deadline (Unix
+// milliseconds) across the loopback hop, so the inner hop can tell that
+// deadline from the outer client leaving (loopbackAwareTransportStatus). It is
+// trusted only with the hop token and never leaves for a vendor
+// (stripLoopbackMarkers).
+const hdrInternalDeadline = "X-Tyk-Internal-Deadline"
+
+// setInternalDeadline puts the loopback request's deadline, if any, in
+// hdrInternalDeadline.
+func setInternalDeadline(req *http.Request) {
+	req.Header.Del(hdrInternalDeadline)
+	if dl, ok := req.Context().Deadline(); ok {
+		req.Header.Set(hdrInternalDeadline, strconv.FormatInt(dl.UnixMilli(), 10))
+	}
+}
+
+// outerDeadlinePassed reports whether the outer attempt's deadline carried
+// in hdrInternalDeadline has passed. Without one, only the client can have
+// ended the attempt.
+func outerDeadlinePassed(r *http.Request) bool {
+	ms, err := strconv.ParseInt(r.Header.Get(hdrInternalDeadline), 10, 64)
+	return err == nil && !time.Now().Before(time.UnixMilli(ms))
 }
 
 // IsInternalHop reports whether r is the gateway calling itself on its

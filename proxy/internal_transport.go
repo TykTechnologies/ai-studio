@@ -118,6 +118,7 @@ func (t *InternalRoutingTransport) RoundTrip(req *http.Request) (*http.Response,
 	// respondPolicyBlock). The marker changes only the error body's shape,
 	// never what is enforced, so it needs no trust.
 	req.Header.Set(hdrInternalHop, internalHopToken)
+	setInternalDeadline(req)
 	setLoopbackRequestIDs(req)
 	if t.thoughtSignatures {
 		if err := withThoughtSignaturesRestored(req); err != nil {

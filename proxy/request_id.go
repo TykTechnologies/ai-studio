@@ -43,8 +43,9 @@ func RequestIDs(r *http.Request) (id, client string) {
 	return requestid.New(), requestid.SanitizeClient(r.Header.Get(requestid.ClientHeader))
 }
 
-// withRequestIDsFrom carries r's request ids onto ctx: the bridges run their
-// loopback attempts on a context detached from the request's.
+// withRequestIDsFrom carries r's request ids onto ctx, for a loopback call
+// made on a context that does not derive from r's. The bridges' attempt
+// contexts derive from it and already carry them.
 func withRequestIDsFrom(ctx context.Context, r *http.Request) context.Context {
 	if id := requestid.FromContext(r.Context()); id != "" {
 		return requestid.WithID(ctx, id, requestid.ClientFromContext(r.Context()))

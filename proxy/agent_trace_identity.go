@@ -207,9 +207,9 @@ func (p *Proxy) callToolOperation(ctx context.Context, toolID uint, operationID 
 }
 
 // traceLoopbackHeaders adds the outer request's trace context to the
-// headers of an /ai/ loopback attempt. The attempt runs on a context detached
-// from the request's, so the SDK's call would otherwise carry no traceparent
-// and the inner hop would start a trace of its own. With agent tracing on it
+// headers of an /ai/ loopback attempt. The loopback transport injects no trace
+// context, so the SDK's call would otherwise carry no traceparent and the
+// inner hop would start a trace of its own. With agent tracing on it
 // also passes the outer call's gateway span id (hdrInternalSpan). With no
 // trace context and tracing off it changes nothing.
 func traceLoopbackHeaders(ctx context.Context, h http.Header) http.Header {
