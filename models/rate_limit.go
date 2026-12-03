@@ -221,14 +221,15 @@ func RateLimitSettingsNamespace(ns string) string {
 // userinfo) and a literal password encrypted, as LLM keys are (plaintext
 // without TYK_AI_SECRET_KEY); password references are stored as written.
 func (s *RateLimitSettings) BeforeSave(*gorm.DB) error {
-	s.RedisURL = encryptRateLimitValue(s.RedisURL)
+	s.RedisURL = encryptAtRest(s.RedisURL)
 	if !secrets.IsReference(s.RedisPassword) {
-		s.RedisPassword = encryptRateLimitValue(s.RedisPassword)
+		s.RedisPassword = encryptAtRest(s.RedisPassword)
 	}
 	return nil
 }
 
-func encryptRateLimitValue(v string) string {
+// encryptAtRest encrypts a credential for storage (TYK_AI_SECRET_KEY), once.
+func encryptAtRest(v string) string {
 	if v == "" || strings.HasPrefix(v, encryptedPrefix) {
 		return v
 	}

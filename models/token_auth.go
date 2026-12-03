@@ -3,6 +3,7 @@ package models
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -89,7 +90,7 @@ var tokenIssuerSlugRE = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 // Validate checks the issuer as written (after ApplyDefaults): name, slug
 // and issuer URL are required; literal URLs are https (a reference is
 // checked once resolved, ValidateTokenIssuerURL); claim names are not
-// blank; header names are valid HTTP field names.
+// blank; header names are valid HTTP field names, each given once.
 func (i *TokenIssuer) Validate() error {
 	if strings.TrimSpace(i.Name) == "" {
 		return errors.New("name is required")
@@ -121,10 +122,16 @@ func (i *TokenIssuer) Validate() error {
 			return errors.New("additional claim names must not be blank")
 		}
 	}
+	seen := make(map[string]bool, len(i.RequestHeaders))
 	for k := range i.RequestHeaders {
 		if !httpguts.ValidHeaderFieldName(k) {
 			return fmt.Errorf("request header name %q is not a valid HTTP header name", k)
 		}
+		canon := http.CanonicalHeaderKey(k)
+		if seen[canon] {
+			return fmt.Errorf("request header %q is given twice (names are case-insensitive)", canon)
+		}
+		seen[canon] = true
 	}
 	return nil
 }
@@ -153,7 +160,7 @@ func (i *TokenIssuer) BeforeSave(*gorm.DB) error {
 	enc := make(map[string]string, len(i.RequestHeaders))
 	for k, v := range i.RequestHeaders {
 		if !secrets.IsReference(v) {
-			v = encryptRateLimitValue(v)
+			v = encryptAtRest(v)
 		}
 		enc[k] = v
 	}
@@ -261,7 +268,7 @@ type TokenAuthSettings struct {
 	ProvisionTimeoutSeconds int   `json:"provision_timeout_seconds" gorm:"not null"`
 }
 
-// TableName keeps the table name singular in meaning: it holds one row.
+// TableName is the table's name; it holds one row.
 func (TokenAuthSettings) TableName() string { return "token_auth_settings" }
 
 // DefaultTokenAuthSettings are the settings before any are saved.

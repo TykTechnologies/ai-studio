@@ -84,18 +84,21 @@ func TestTokenIssuerValidate(t *testing.T) {
 		mut func(*models.TokenIssuer)
 		err string
 	}{
-		"valid":                {func(*models.TokenIssuer) {}, ""},
-		"no name":              {func(i *models.TokenIssuer) { i.Name = " " }, "name"},
-		"bad slug":             {func(i *models.TokenIssuer) { i.Slug = "Bad Slug" }, "slug"},
-		"no issuer":            {func(i *models.TokenIssuer) { i.IssuerURL = "" }, "issuer URL is required"},
-		"http issuer":          {func(i *models.TokenIssuer) { i.IssuerURL = "http://idp.example.com" }, "https"},
-		"relative issuer":      {func(i *models.TokenIssuer) { i.IssuerURL = "idp.example.com" }, "absolute"},
-		"http jwks":            {func(i *models.TokenIssuer) { i.JWKSURI = "http://idp.example.com/keys" }, "JWKS URI"},
-		"reference issuer":     {func(i *models.TokenIssuer) { i.IssuerURL = "$SECRET/IDP_URL" }, ""},
-		"reference jwks":       {func(i *models.TokenIssuer) { i.JWKSURI = "$SECRET/IDP_JWKS" }, ""},
-		"blank claim":          {func(i *models.TokenIssuer) { i.ClientIDClaim = " " }, "client id claim"},
-		"blank extra claim":    {func(i *models.TokenIssuer) { i.AdditionalClaims = map[string]string{"": "x"} }, "additional claim"},
-		"bad header name":      {func(i *models.TokenIssuer) { i.RequestHeaders = map[string]string{"Bad Header": "x"} }, "header name"},
+		"valid":             {func(*models.TokenIssuer) {}, ""},
+		"no name":           {func(i *models.TokenIssuer) { i.Name = " " }, "name"},
+		"bad slug":          {func(i *models.TokenIssuer) { i.Slug = "Bad Slug" }, "slug"},
+		"no issuer":         {func(i *models.TokenIssuer) { i.IssuerURL = "" }, "issuer URL is required"},
+		"http issuer":       {func(i *models.TokenIssuer) { i.IssuerURL = "http://idp.example.com" }, "https"},
+		"relative issuer":   {func(i *models.TokenIssuer) { i.IssuerURL = "idp.example.com" }, "absolute"},
+		"http jwks":         {func(i *models.TokenIssuer) { i.JWKSURI = "http://idp.example.com/keys" }, "JWKS URI"},
+		"reference issuer":  {func(i *models.TokenIssuer) { i.IssuerURL = "$SECRET/IDP_URL" }, ""},
+		"reference jwks":    {func(i *models.TokenIssuer) { i.JWKSURI = "$SECRET/IDP_JWKS" }, ""},
+		"blank claim":       {func(i *models.TokenIssuer) { i.ClientIDClaim = " " }, "client id claim"},
+		"blank extra claim": {func(i *models.TokenIssuer) { i.AdditionalClaims = map[string]string{"": "x"} }, "additional claim"},
+		"bad header name":   {func(i *models.TokenIssuer) { i.RequestHeaders = map[string]string{"Bad Header": "x"} }, "header name"},
+		"duplicate header": {func(i *models.TokenIssuer) {
+			i.RequestHeaders = map[string]string{"authorization": "a", "Authorization": "b"}
+		}, "given twice"},
 		"good header":          {func(i *models.TokenIssuer) { i.RequestHeaders = map[string]string{"Authorization": "Bearer x"} }, ""},
 		"dot path extra claim": {func(i *models.TokenIssuer) { i.AdditionalClaims = map[string]string{"ext.org": "tyk"} }, ""},
 	} {
