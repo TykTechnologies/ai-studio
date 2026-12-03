@@ -141,6 +141,43 @@ describe("RateLimitingSettings", () => {
     expect(apiClient.put.mock.calls[1][1].redis_password).toBe("[redacted]");
   });
 
+  it("keeps unsaved edits while a namespace name is typed", async () => {
+    renderPage();
+    let def = await screen.findByTestId("rate-limit-ns-default");
+    fireEvent.change(within(def).getByLabelText("Redis URL"), { target: { value: "redis://edited:6379/0" } });
+    fireEvent.change(screen.getByLabelText("Namespace"), { target: { value: "ap" } });
+    def = screen.getByTestId("rate-limit-ns-default");
+    expect(within(def).getByLabelText("Redis URL")).toHaveValue("redis://edited:6379/0");
+  });
+
+  it("saves a memory row whose hidden password picker was left without a secret", async () => {
+    renderPage();
+    const def = await screen.findByTestId("rate-limit-ns-default");
+    fireEvent.click(within(def).getByRole("button", { name: "Stored secret" }));
+    await within(def).findByRole("combobox", { name: "Secret" });
+    fireEvent.mouseDown(within(def).getByRole("combobox", { name: /Counter storage/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /Memory/ }));
+    fireEvent.click(within(def).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(apiClient.put).toHaveBeenCalledWith("/rate-limit-settings/default", { backend: "memory", redis_url: "redis://r:6379/0", fail_open: true }),
+    );
+  });
+
+  it("requires a secret to be chosen, and shows a save failure from the API", async () => {
+    apiClient.put.mockRejectedValue({ response: { data: { errors: [{ detail: "redis_url: bad scheme" }] } } });
+    renderPage();
+    const def = await screen.findByTestId("rate-limit-ns-default");
+    fireEvent.click(within(def).getByRole("button", { name: "Stored secret" }));
+    await within(def).findByRole("combobox", { name: "Secret" });
+    fireEvent.click(within(def).getByRole("button", { name: "Save" }));
+    expect(await within(def).findByText("Choose a secret")).toBeInTheDocument();
+    expect(apiClient.put).not.toHaveBeenCalled();
+
+    fireEvent.click(within(def).getByRole("button", { name: "Value" }));
+    fireEvent.click(within(def).getByRole("button", { name: "Save" }));
+    expect(await within(def).findByText("redis_url: bad scheme")).toBeInTheDocument();
+  });
+
   it("adds a namespace and deletes a namespace's row", async () => {
     apiClient.get.mockResolvedValue(settingsResponse([redisDefault, { namespace: "us", backend: "memory", fail_open: true }], []));
     apiClient.delete.mockResolvedValue({});
@@ -183,6 +220,13 @@ describe("SecretPicker", () => {
     expect(field).toHaveAttribute("type", "password");
     fireEvent.change(field, { target: { value: "hunter2" } });
     expect(onChange).toHaveBeenCalledWith("hunter2");
+  });
+
+  it("stays on Stored secret, with none chosen, when the choice is cleared", async () => {
+    const onChange = renderPicker("$SECRET/OTHER");
+    await screen.findByDisplayValue("OTHER");
+    fireEvent.click(screen.getByTitle("Clear"));
+    expect(onChange).toHaveBeenCalledWith("$SECRET/");
   });
 
   it("offers to replace a stored value without revealing it", () => {

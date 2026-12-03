@@ -76,7 +76,8 @@ const SecretPicker = ({ label, value = "", onChange, helperText, disabled = fals
           options={secrets}
           value={secretNameOf(value) || null}
           disabled={disabled}
-          onChange={(_, name) => onChange(name ? SECRET_REF_PREFIX + name : "")}
+          // Clearing keeps the picker on Stored secret, with no secret chosen.
+          onChange={(_, name) => onChange(SECRET_REF_PREFIX + (name || ""))}
           renderInput={(params) => (
             <TextField
               {...params}

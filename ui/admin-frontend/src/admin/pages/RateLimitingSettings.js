@@ -44,7 +44,8 @@ export const fallbackWarning = (row, defaultRow, llmNamespaces) => {
 
 const validate = (row) => {
   const errors = {};
-  if (row.backend === "redis" && !row.redis_url.trim()) errors.redis_url = "A Redis URL is required for the Redis backend";
+  if (row.backend !== "redis") return errors;
+  if (!row.redis_url.trim()) errors.redis_url = "A Redis URL is required for the Redis backend";
   if (row.redis_password === SECRET_REF_PREFIX) errors.redis_password = "Choose a secret";
   return errors;
 };
@@ -52,6 +53,9 @@ const validate = (row) => {
 const SAVED_TEXT = "Saved. Edges get it on their next configuration push.";
 
 const NamespaceFieldset = ({ row, warning, justSaved, onSaved, onDeleted }) => {
+  // The draft starts from row once: the page re-creates its rows on every
+  // render, and the key below remounts the fieldset when the row is saved
+  // or deleted.
   const [draft, setDraft] = useState(row);
   const [errors, setErrors] = useState({});
   // The fieldset is remounted after a save (see the key below), so the
@@ -60,8 +64,6 @@ const NamespaceFieldset = ({ row, warning, justSaved, onSaved, onDeleted }) => {
   const [busy, setBusy] = useState(false);
   const pathNs = encodeURIComponent(row.namespace === "" ? "default" : row.namespace);
   const title = row.namespace === "" ? "Default" : `Namespace: ${row.namespace}`;
-
-  useEffect(() => setDraft(row), [row]);
 
   const set = (field, value) => setDraft((d) => ({ ...d, [field]: value }));
 
