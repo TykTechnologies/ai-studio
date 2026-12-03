@@ -116,8 +116,10 @@ func TestTwoEdgesShareOneRedis(t *testing.T) {
 			switch res.status {
 			case http.StatusOK:
 				admitted++
-				require.Eventually(t, func() bool { return redisWindowTotal(t) == 10*admitted }, 5*time.Second, 10*time.Millisecond,
-					"the tokens of response %d were not counted in Redis (total %d)", admitted, redisWindowTotal(t))
+				total := 0
+				require.Eventually(t, func() bool { total = redisWindowTotal(t); return total == 10*admitted }, 5*time.Second, 100*time.Millisecond,
+					"the tokens of response %d were not counted in Redis", admitted)
+				require.Equal(t, 10*admitted, total)
 			case http.StatusTooManyRequests:
 			default:
 				t.Fatalf("unexpected %d: %s", res.status, res.body)

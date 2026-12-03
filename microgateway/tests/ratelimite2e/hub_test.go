@@ -186,6 +186,7 @@ type hubEdge struct {
 	db      *gorm.DB
 	client  *edgegrpc.SimpleEdgeClient
 	srv     *server.Server
+	sc      *services.ServiceContainer
 	lkg     *services.LastKnownGood
 	stopped bool
 }
@@ -286,7 +287,7 @@ func startHubEdge(t *testing.T, id, dbPath, controlAddr string, o hubEdgeOptions
 			t.Logf("edge %s exited: %v", id, err)
 		}
 	}()
-	e := &hubEdge{t: t, id: id, baseURL: fmt.Sprintf("http://127.0.0.1:%d", port), db: db, client: client, srv: s, lkg: lkg}
+	e := &hubEdge{t: t, id: id, baseURL: fmt.Sprintf("http://127.0.0.1:%d", port), db: db, client: client, srv: s, sc: sc, lkg: lkg}
 	t.Cleanup(func() {
 		e.stop()
 		if writer != db {
@@ -312,6 +313,7 @@ func (e *hubEdge) stop() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = e.srv.Shutdown(ctx)
+	e.sc.Cleanup() // the analytics writer: a restarted edge on this database starts its own
 	_ = e.client.Stop()
 	_ = mgwdb.Close(e.db)
 }
