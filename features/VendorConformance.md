@@ -271,6 +271,7 @@ make test-vendors SCENARIOS=tools,tools_streaming   # subset
 make test-vendors-update-golden                     # refresh snapshots
 make test-vendors-drift                             # pre-flight + drift only, no assertions
 make test-vendors-filters                           # request filters on the Bedrock direct paths (see 7.10)
+make test-vendors-ratelimit                         # token rules of the built-in rate limiter, every vendor and endpoint (see 11)
 make test-guardrails                                # guardrail providers, direct and through the data plane (see 9)
 make test-guardrails-preflight                      # one benign probe per configured guardrail provider
 ```
@@ -696,6 +697,43 @@ now falls back to the requested model's price when the reported model has
 none (the same applies to chat models that answer with a dated snapshot).
 
 ---
+
+## 11. Rate limiter token rules (TAS-50)
+
+`ratelimit_tokens_live_test.go` (`TestRateLimitTokenRules`, tag `vendorlive`)
+checks the built-in rate limiter's token rules (`features/RateLimiting.md`)
+against every configured vendor. The harness seeds, per vendor, a second
+route (`vt-<vendor>-rl`) with two token rules and a Model Router
+(`vt-<vendor>-rlr`) whose one pool sends every model to it: a measuring rule
+for the conformance App that never refuses, and a one-token rule for a second
+App. Each vendor is called on `/llm/call/` with its native body, `/ai/`,
+`/v1`, the Model Router and (Bedrock only) `/anthropic/`, buffered and
+streamed, plus a tool-calling request on `/ai/`.
+
+A token rule's `X-RateLimit-Remaining` is its limit less the tokens counted
+so far, so the drop from one response to the next is what a response counted.
+For each response the test checks that the count:
+
+- equals the analytics record's tokens;
+- equals the Rate Limiter plugin's count of the same body
+  (`requestformat.ParseUsage`: the vendor's total, never less than input plus
+  output) where the client receives the vendor's own response (`/llm/call/`);
+  on the translated endpoints it equals the client-visible usage, except that
+  Google AI and Vertex leave thinking tokens out of the OpenAI-shaped usage
+  (`midsommar-clean-a2i`): the rule counts the native total, as the plugin did
+  on the inner hop;
+- equals `X-RateLimit-Tokens-Used` on a buffered response (the header is not
+  sent on a stream, whose usage is known only at its end).
+
+Then the second App's first request uses up its one token and its next
+request on every endpoint is refused with 429, `X-RateLimit-Remaining: 0`,
+`X-RateLimit-Limit`, `X-RateLimit-Reset` and `Retry-After`, before reaching
+the vendor. OpenAI streams carry usage only with
+`stream_options.include_usage`; the test sets it, as clients must for OpenAI
+streams to be counted (documented in `features/RateLimiting.md`). A model that
+refuses tools (OpenAI reasoning models on `/v1/chat/completions`) is retried
+with the vendor's previous model. Upstream throttling is waited out, as in the
+rest of the suite.
 
 ## 8. Related
 

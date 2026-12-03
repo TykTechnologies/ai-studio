@@ -75,6 +75,9 @@ type harness struct {
 	// chat matrix cannot send them a request.
 	decisions      *vc.DecisionsConfig
 	decisionRoutes map[string]*mgwdb.LLM
+	// rateLimited is each vendor's rate-limited route and Model Router, by
+	// vendor key (see seedRateLimited).
+	rateLimited map[string]*rateLimitedRoute
 }
 
 // filteredBedrockSlug is the route slug of the filter-bearing Bedrock LLM.
@@ -381,6 +384,12 @@ func (h *harness) boot() error {
 			return err
 		}
 	}
+
+	rateLimited, err := seedRateLimited(db, container, h.cfg.Vendors, app.ID, h.cfg.MaxTokens)
+	if err != nil {
+		return fmt.Errorf("seeding rate-limited routes: %w", err)
+	}
+	h.rateLimited = rateLimited
 
 	if bedrock, ok := h.cfg.Vendor("bedrock"); ok {
 		llm, err := seedFilteredBedrock(db, container, bedrock, h.cfg.MaxTokens)
