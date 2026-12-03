@@ -147,6 +147,12 @@ Each feature specification below provides detailed documentation on the individu
 - Budget team per user, attribution stamped on Apps and spend
 - Threshold alerts, webhook events and audit records; edge enforcement via the budget sync
 
+### [Rate Limiting](RateLimiting.md)
+- Per-LLM rules on requests, tokens and concurrent requests, enforced by Microgateways (not the embedded gateway)
+- Counters by App, App owner, API key, LLM or requested model, in memory or a shared Redis per namespace
+- Rules in the LLM Editor, storage on Settings > Rate limiting; delivered in the config snapshot
+- One-time import of the Rate Limiter plugin's rules on upgrade
+
 ### [Chat Session System](Chat.md)
 - Stateful conversation management with LLMs
 - Real-time streaming responses via Server-Sent Events
