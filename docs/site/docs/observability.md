@@ -433,7 +433,7 @@ One request, with the span names you will see in your backend:
 ```text
 chat gpt-4o                       SERVER    hop span: the whole request on this gateway
 ├── aistudio.auth                 INTERNAL  credential check
-│   ├── aistudio.plugin.pre_auth  INTERNAL  plugin hooks, when the LLM has any
+│   ├── aistudio.plugin.pre_auth  INTERNAL  plugin hook points (every Microgateway request)
 │   ├── aistudio.plugin.post_auth INTERNAL
 │   └── microgateway.ConfigurationSyncService/ValidateToken  CLIENT  edge only, on a token cache miss
 │       └── microgateway.ConfigurationSyncService/ValidateToken  SERVER  on AI Studio (hub)
@@ -454,14 +454,21 @@ chat gpt-4o                       SERVER    hop span: the whole request on this 
   `server.address`, `server.port`, `http.response.status_code` and
   `aistudio.upstream.time_to_first_byte` (seconds). For a stream it covers the
   whole upstream read. With failover there is one per attempt.
-- **`aistudio.analyze`**: `gen_ai.usage.input_tokens`,
-  `gen_ai.usage.output_tokens` and `gen_ai.response.model`. It runs after the
+- **`aistudio.analyze`**: `gen_ai.usage.input_tokens` and
+  `gen_ai.usage.output_tokens`, plus `gen_ai.response.model` when the vendor's
+  response named a model (streams and Bedrock Converse get none). A request no
+  vendor answered (a blocked request) gets none of them. It runs after the
   response is sent, so it may end after the hop span.
-- **Policy blocks** are not errors: the span that blocked (and the hop span)
-  carry `aistudio.outcome=blocked` and `aistudio.block.reason` (the filter or
-  hook that blocked, or `budget`, `request_filter`, `response_filter`,
-  `rate_limit`), and the status stays unset. A blocked request has no vendor
-  call span.
+- **Plugin hook spans** (`aistudio.plugin.pre_auth`, `aistudio.plugin.post_auth`)
+  appear wherever authentication hooks are installed: on every Microgateway
+  request, and on AI Studio only when an embedding host adds hooks.
+- **Policy blocks** are not errors on the phase span that blocked: it carries
+  `aistudio.outcome=blocked` and `aistudio.block.reason` (the filter or hook
+  that blocked), and its status stays unset. The hop span carries
+  `aistudio.outcome=blocked` and `aistudio.block.reason` too (`budget`,
+  `request_filter`, `response_filter`, `rate_limit`, `pre_auth` or
+  `post_auth`), but keeps its usual status rule: Error for a response >= 400.
+  A blocked request has no vendor call span.
 - **Hub RPCs:** the only call from an edge to AI Studio made while serving a
   request is the token validation on a cache miss, and it joins the request's
   trace, so an edge request and its hub lookup appear as one trace. Background
