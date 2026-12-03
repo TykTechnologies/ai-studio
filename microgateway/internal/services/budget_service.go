@@ -18,6 +18,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/rs/zerolog/log"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -157,8 +158,10 @@ func (s *DatabaseBudgetService) checkLLMBudget(llmID *uint, estimatedCost float6
 	spent := s.llmBudgetSpend().Spent(*llmID, cfg.period)
 	// Spent once the spend reaches the budget, as Studio's check has it.
 	if spent+estimatedCost >= limit {
-		return spent, limit, fmt.Errorf("budget exceeded: LLM monthly budget exceeded: current=%s, estimated=%s, limit=%s",
-			formatBudgetAmount(spent), formatBudgetAmount(estimatedCost), formatBudgetAmount(limit))
+		// The period the spend is counted over; monthly (and unset) keeps
+		// the text clients have always seen.
+		return spent, limit, fmt.Errorf("budget exceeded: LLM %s budget exceeded: current=%s, estimated=%s, limit=%s",
+			budget.PeriodKind(cfg.period.kind).Effective(), formatBudgetAmount(spent), formatBudgetAmount(estimatedCost), formatBudgetAmount(limit))
 	}
 	return spent, limit, nil
 }

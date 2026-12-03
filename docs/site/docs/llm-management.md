@@ -125,10 +125,10 @@ The data behind these views is available via the API: `GET /api/v1/analytics/tot
 
 ## Budget Control
 
-Tyk AI Studio allows setting monthly spending limits to control AI costs.
+Tyk AI Studio allows setting spending limits to control AI costs, per monthly, weekly or daily [budget period](./budgeting.md#budget-periods).
 
-*   **LLM Budget:** A global monthly budget can be set directly on an LLM configuration. This limits the total spending across *all* applications using that specific LLM configuration.
-*   **Application Budget:** A monthly budget can be set on an Application (`Apps` section). This limits the spending *for that specific application*, potentially across multiple LLM configurations it might use.
+*   **LLM Budget:** A global budget can be set directly on an LLM configuration. This limits the total spending across *all* applications using that specific LLM configuration.
+*   **Application Budget:** A budget can be set on an Application (`Apps` section). This limits the spending *for that specific application*, potentially across multiple LLM configurations it might use.
 
 **How it Works:**
 

@@ -50,7 +50,7 @@ The Apps feature in Midsommar provides a way to create, configure, and manage AI
   * This validation occurs during app creation and updates.
 
 * **Budget Management:**
-  * Apps can have optional monthly budgets to control spending.
+  * Apps can have optional budgets to control spending, per monthly, weekly or daily period (`budget_period`).
   * Budget start dates determine when the budget cycle begins.
   * Usage is tracked and monitored against the budget.
 

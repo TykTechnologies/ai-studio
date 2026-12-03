@@ -185,6 +185,10 @@ On the edge:
 - **Older or Community AI Studio.** It answers that it does not offer the sync: the edge logs that once and validates on demand.
 - **Metrics.** `microgateway_credential_sync_last_success_timestamp` (when the last sync completed), `microgateway_credentials_synced` (usable keys on the list), and `microgateway_credential_validations_total{source}`: `local` (the list answered), `control` (AI Studio or its cached answer did) and `stale` (the list was past its max age). `microgateway_credential_sync_calls_total{trigger}` counts the syncs the edge asked for: `registration` (AI Studio accepted it), `heartbeat` (one acknowledged: one sync per heartbeat interval) and `event` (a change to a key on its list). A key change in another namespace adds nothing to `event`.
 
+### Budget periods on edges
+
+From 2.4 an edge enforces each App's and LLM's [budget period](./budgeting.md#budget-periods) (monthly, weekly or daily) as AI Studio does: the period arrives with the App and LLM configuration, and the budget pulse carries each one's current period. Weekly and daily periods are in UTC on every edge. An edge before 2.4 ignores the period and enforces those budgets as monthly, so upgrade every edge before switching a budget to weekly or daily. On an edge, `mgw app` and `mgw llm` `create` and `update` take `--period`. After the hub is upgraded, an LLM that has a budget start date is sent with it, which changes the configuration checksum once: its edges show **Pending** until the next push.
+
 ### Sync Status Values
 
 | Status | Description | UI Indicator |

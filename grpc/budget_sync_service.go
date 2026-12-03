@@ -362,7 +362,10 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 			for _, app := range apps {
 				if bc := spend[app.ID].byCurrency; budget.MixedCurrency(bc) && app.MonthlyBudget != nil && *app.MonthlyBudget > 0 {
 					if _, ok := blocks[uint32(app.ID)]; !ok {
-						blocks[uint32(app.ID)] = budget.MixedCurrencyError("app monthly budget", bc).Error()
+						// Named by the App's period, as Studio names it;
+						// monthly (and unset) keeps the text it had.
+						scope := "app " + string(budget.PeriodKind(app.BudgetPeriod).Effective()) + " budget"
+						blocks[uint32(app.ID)] = budget.MixedCurrencyError(scope, bc).Error()
 					}
 				}
 			}
@@ -465,13 +468,16 @@ func (s *BudgetSyncService) llmBudgets(now time.Time) (map[uint32]AppBudgetData,
 		// when it starts again (a new month, a budget reset).
 		limit := *llm.MonthlyBudget
 		usages[uint32(llm.ID)] = AppBudgetData{Usage: dollars, PeriodStart: u.start, PeriodEnd: u.end, Limit: &limit}
+		// The reason names the LLM's period; monthly (and unset) keeps
+		// the text edges and clients have always seen.
+		scope := "LLM " + string(budget.PeriodKind(llm.BudgetPeriod).Effective()) + " budget"
 		switch limit := *llm.MonthlyBudget; {
 		case limit <= 0:
-			blocks[uint32(llm.ID)] = "LLM monthly budget exceeded (budget is 0)"
+			blocks[uint32(llm.ID)] = scope + " exceeded (budget is 0)"
 		case budget.MixedCurrency(u.byCurrency):
-			blocks[uint32(llm.ID)] = budget.MixedCurrencyError("LLM monthly budget", u.byCurrency).Error()
+			blocks[uint32(llm.ID)] = budget.MixedCurrencyError(scope, u.byCurrency).Error()
 		case dollars >= limit:
-			blocks[uint32(llm.ID)] = "LLM monthly budget exceeded"
+			blocks[uint32(llm.ID)] = scope + " exceeded"
 		}
 	}
 	return usages, blocks, nil

@@ -295,3 +295,22 @@ func TestCheckLLMBudget_ForTheGuardrailJudge(t *testing.T) {
 	assert.Error(t, adapter.CheckLLMBudget(&models.LLM{ID: over.ID}))
 	assert.NoError(t, adapter.CheckLLMBudget(&models.LLM{ID: under.ID}))
 }
+
+// The gateway's refusal of a spent LLM names the LLM's budget period
+// (TAS-46); monthly keeps the text clients have always seen.
+func TestCheckBudgetStatus_LLMRefusalNamesThePeriod(t *testing.T) {
+	for period, want := range map[string]string{
+		"weekly":  "budget exceeded: LLM weekly budget exceeded: current=1.00, estimated=0.00, limit=1.00",
+		"daily":   "budget exceeded: LLM daily budget exceeded: current=1.00, estimated=0.00, limit=1.00",
+		"monthly": "budget exceeded: LLM monthly budget exceeded: current=1.00, estimated=0.00, limit=1.00",
+		"":        "budget exceeded: LLM monthly budget exceeded: current=1.00, estimated=0.00, limit=1.00",
+	} {
+		svc, h, app := newLLMBudgetTestService(t)
+		llm := &database.LLM{Name: "l", Slug: "l", Vendor: "openai", MonthlyBudget: 1, BudgetPeriod: period, IsActive: true}
+		require.NoError(t, svc.db.Create(llm).Error)
+		llmBudgetSync(t, h, 1, BudgetSyncPayload{LLMBudgets: map[uint32]AppBudgetData{uint32(llm.ID): {Limit: limitOf(1)}}})
+		require.NoError(t, svc.RecordUsage(app.ID, &llm.ID, 10, 1*10000, 5, 5))
+		_, _, err := svc.CheckBudgetStatus(app.ID, &llm.ID, 0)
+		assert.EqualError(t, err, want, "period %q", period)
+	}
+}

@@ -64,7 +64,7 @@ var budgetUsageCmd = &cobra.Command{
 var budgetUpdateCmd = &cobra.Command{
 	Use:   "update <app-id>",
 	Short: "Update budget settings for an application",
-	Long:  "Update monthly budget limits and reset day for an application.",
+	Long:  "Update the budget limit (for the App's configured period, monthly by default) and reset day for an application.",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		appID := args[0]
@@ -147,7 +147,7 @@ func init() {
 	budgetUsageCmd.Flags().String("llm-id", "", "filter by specific LLM ID")
 
 	// budget update flags
-	budgetUpdateCmd.Flags().Float64("budget", 0, "monthly budget limit (required)")
+	budgetUpdateCmd.Flags().Float64("budget", 0, "budget limit for the App's configured period, monthly by default (required)")
 	budgetUpdateCmd.Flags().Int("reset-day", 1, "budget reset day of month (1-28)")
 	budgetUpdateCmd.MarkFlagRequired("budget")
 
