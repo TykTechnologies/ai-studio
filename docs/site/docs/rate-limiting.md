@@ -28,7 +28,7 @@ Dimensions, usable to split counters and, except `global`, in match conditions:
 |---|---|
 | `app_id` | The App making the request. |
 | `user_id` | The App's owner. |
-| `api_key` | The App credential used (its id when known, else a hash of the `Authorization` header). |
+| `api_key` | The App credential used: its id when known, else a hash of the credential in the `Authorization` header (the text after `Bearer`). |
 | `global` | One counter for every request the rule covers. |
 | `llm_slug` | The LLM. |
 | `model` | The model the caller asked for. |
@@ -37,7 +37,7 @@ A rule needs at least one dimension or one match condition. A rule whose dimensi
 
 ### How a request is checked
 
-The enabled rules are checked in order, and only those whose models cover the requested model and whose match conditions hold. A `requests` rule counts the request; a `concurrent` rule takes a slot, given back when the request ends however it ends (a response, an error, a filter block, a client that went away); a `tokens` rule checks the tokens counted so far, and the request's own tokens are added once its response is known. A request at or over a limit (count ≥ limit) breaches the rule. The first `enforce` rule breached refuses the request, and the slots earlier rules took are given back.
+The enabled rules are checked in order, and only those whose models cover the requested model and whose match conditions hold. A `requests` rule counts the request; a `concurrent` rule takes a slot, given back when the request ends however it ends (a response, an error, a filter block, a client that went away, on any endpoint; when a client leaves, the call to the vendor is cancelled too); a `tokens` rule checks the tokens counted so far, and the request's own tokens are added once its response is known. A request at or over a limit (count ≥ limit) breaches the rule. The first `enforce` rule breached refuses the request, and the slots earlier rules took are given back.
 
 Plugins run first: a request a plugin answers in its `post_auth` phase (a response cache hit, an LLM Firewall block) is never counted against any rule. With the Rate Limiter plugin, whether such a request counted depended on the order of the plugins.
 
@@ -83,6 +83,8 @@ Full administrators set where Microgateways keep the counters, per namespace, on
 | Fail open | When the counters cannot be read or written (Redis down): on, requests are let through with `X-RateLimit-Error: storage_unavailable`; off, they are refused with 503. On by default. |
 
 The **Default** settings apply to every namespace without settings of its own. The page shows a fieldset for Default and for each namespace the LLMs use, and warns about a namespace without settings of its own: its gateways use the Default, or, when the Default is not Redis, count in memory each. With no settings at all, gateways count in memory and fail open.
+
+Use one Redis endpoint per namespace: a standalone Redis, or a Sentinel or managed primary reached at one URL. Redis Cluster is not supported (as with the Rate Limiter plugin): the limiter's sliding-window script uses two keys that can be on different cluster slots.
 
 A Redis URL or password that a gateway cannot use (a secret reference AI Studio cannot resolve, or a value that does not decrypt) is never sent to Redis: the gateway counts in memory and logs why. When the settings change, gateways switch to the new storage on the next configuration push without a restart; the counters start again from zero.
 
@@ -138,7 +140,11 @@ When AI Studio is upgraded, each install of the Rate Limiter plugin (`com.tyk.ra
 
 New Microgateways skip the plugin's hooks and log a deprecation warning, so requests are not counted twice. Microgateways older than this release ignore the new configuration and keep enforcing through the plugin. Rate Limiter 1.3.0 is 1.2.2 with a deprecation warning, and stays in the marketplace for one release; uninstall it once every Microgateway is upgraded.
 
-Two things change:
+What changes from the plugin:
 
 - **During a rolling upgrade, counters are not shared** between Microgateways still enforcing through the plugin and upgraded ones, even with the same Redis: each kind counts on its own, so a limit can be exceeded by up to twice while both are live.
 - **`user_id` rules now apply on Microgateways.** The plugin never had the user on Microgateways, so it skipped `user_id` rules there. Imported, they are enforced, counting per App owner.
+- **`log` rules no longer set the limit headers.** Only `X-RateLimit-Shadow-Breach` (see [What callers see](#what-callers-see)).
+- **`api_key` hashes only the credential.** The plugin hashed the whole `Authorization` header (`Bearer ...`). A rule whose match condition names an `api_key` hash from the plugin no longer matches: re-enter it with the new hash, or match on the key's id.
+- **A window of 0 becomes 60 seconds.** A plugin configuration edited by hand to `window_size_seconds: 0` imports with the default 60-second window; the plugin used 10.
+- **Requests a plugin answers are never counted** (see [How a request is checked](#how-a-request-is-checked)).
