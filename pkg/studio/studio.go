@@ -420,6 +420,12 @@ func New(opts Options) (_ *Studio, err error) {
 	} else if n > 0 {
 		logger.Infof("Encrypted the stored credentials of %d LLM(s)", n)
 	}
+	// Rate Limiter plugin installs become built-in rate limiting rules and
+	// settings, once per install (TAS-50). Under the migration lock, so
+	// replicas never import twice; a failure is retried at the next start.
+	if err := services.ImportRateLimiterPlugin(s.db); err != nil {
+		logger.Errorf("Rate Limiter plugin import into built-in rate limiting failed, tried again at the next start: %v", err)
+	}
 	// App credentials written before they were hashed and encrypted at rest
 	// (or before TYK_AI_SECRET_KEY was set) are migrated now, under the
 	// migration lock: until a row has its lookup hash its key validates
