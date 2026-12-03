@@ -12,7 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Native token authentication (TAS-51, features/TokenAuth.md): token
+// Native token authentication (TAS-51; the service is services/tokenauth): token
 // issuers, settings and template mappings (full administrators), the
 // token-auth attachment of gateway endpoints (the endpoint's permissions)
 // and App client bindings (apps permissions). Enterprise: without the

@@ -1,5 +1,5 @@
 // Package tokenauth is Studio's service for native token authentication
-// (TAS-51, features/TokenAuth.md): token issuers, the validation and
+// (TAS-51; models in models/token_auth.go): token issuers, the validation and
 // auto-provisioning settings, template mappings, the token-auth attachment
 // of gateway endpoints and the client bindings of Apps. The API handlers
 // are core; the service is Enterprise, registered from the enterprise
