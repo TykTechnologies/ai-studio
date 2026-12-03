@@ -257,6 +257,12 @@
           "permission": "branding:write"
         },
         {
+          "id": "rate-limiting",
+          "text": "Rate limiting",
+          "path": "/admin/rate-limiting",
+          "permission": "*"
+        },
+        {
           "id": "tyk-connections",
           "text": "Tyk Connections",
           "path": "/admin/tyk-connections",

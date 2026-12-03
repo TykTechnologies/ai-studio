@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
 
@@ -144,6 +145,15 @@ func TestFilterNavByPermission(t *testing.T) {
 	assert.Equal(t, []string{"Overview", "Model management", "Portal administration"}, labels(nav))
 	assert.Equal(t, []string{"Model providers"}, labels(find(nav, "llm-management").Items))
 	assert.Equal(t, []string{"Edge Gateways"}, labels(find(nav, "ai-portal").Items))
+
+	// Rate limiting is for full administrators only: no resource permission
+	// shows it.
+	assert.Nil(t, find(nav, "rate-limiting"))
+	full := filterNav(adminNav(navInputs{features: features(allFeatures())}), func(it NavItem) bool {
+		return it.Permission == "" || it.Permission == string(authz.FullAdmin)
+	})
+	require.NotNil(t, find(full, "rate-limiting"))
+	assert.Equal(t, "/admin/rate-limiting", find(full, "rate-limiting").Path)
 
 	// A plugin section's own permission gates the whole section.
 	plugins := []services.SidebarMenuItem{{ID: "p", Label: "P", RequiredPermission: "p:read", SubItems: []services.SidebarSubItem{{ID: "p1", Text: "One", Path: "/admin/p", RequiredPermission: "x:read"}}}}

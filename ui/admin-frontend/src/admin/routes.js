@@ -81,6 +81,7 @@ import AgentForm from "./components/agents/AgentForm";
 import Marketplace from "./components/marketplace/Marketplace";
 import MarketplaceSettings from "./pages/MarketplaceSettings";
 import BrandingSettings from "./pages/BrandingSettings";
+import RateLimitingSettings from "./pages/RateLimitingSettings";
 import License from "./pages/License";
 import RequireOwner from "./components/rbac/RequireOwner";
 
@@ -118,7 +119,7 @@ import WorkspaceForm from "./pages/workspaces/WorkspaceForm";
 import RoleDetail from "./components/roles/RoleDetail";
 import RoleForm from "./components/roles/RoleForm";
 
-import { P, hasPluginGrant } from "./rbac/permissions";
+import { P, FULL_ADMIN, hasPluginGrant } from "./rbac/permissions";
 
 /**
  * Edit forms live at "<resource>/edit/:id", but "<resource>/:id/edit" is the
@@ -141,6 +142,8 @@ const mainAdminRoutes = [
   { path: "dash", element: <Dashboard />, permission: P.ANALYTICS_READ },
   { path: "dashboard", element: <Dashboard />, permission: P.ANALYTICS_READ },
   { path: "branding", element: <BrandingSettings />, permission: P.BRANDING_WRITE },
+  // Full administrators only, as the rate-limit settings API.
+  { path: "rate-limiting", element: <RateLimitingSettings />, permission: FULL_ADMIN },
   // Owner only: ownership is a role, not a permission.
   { path: "license", element: <RequireOwner><License /></RequireOwner> },
   { path: "users", element: <Users />, permission: P.USERS_READ },
