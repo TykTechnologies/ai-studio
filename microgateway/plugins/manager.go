@@ -123,6 +123,10 @@ type LoadedPlugin struct {
 	IsHealthy         bool
 	IsGlobal          bool                            // True for global plugins (vs per-LLM plugins)
 	BuiltinPlugin     interfaces.DataCollectionPlugin // For built-in plugins
+	// SupersededByBuiltin marks a plugin whose function the gateway now
+	// has built in (the Rate Limiter, see supersededPluginIDs): it stays
+	// loaded, but GetPluginsForLLM never returns it, so its hooks never run.
+	SupersededByBuiltin bool
 }
 
 // GlobalPlugin represents a global data collection plugin instance
@@ -657,6 +661,8 @@ func (pm *PluginManager) loadPlugin(pluginID uint) (*LoadedPlugin, error) {
 
 	// Create loaded plugin instance
 	loadedPlugin := &LoadedPlugin{
+		SupersededByBuiltin: supersededByBuiltin(grpcClient, pluginData.ID, pluginData.Name),
+
 		ID:         pluginData.ID,
 		Name:       pluginData.Name,
 		HookType:   interfaces.HookType(pluginData.HookType),
@@ -858,7 +864,14 @@ func (pm *PluginManager) GetPluginsForLLM(llmID uint, hookType interfaces.HookTy
 		// Check if plugin is healthy
 		pm.mu.RLock()
 		isHealthy := loadedPlugin.IsHealthy
+		superseded := loadedPlugin.SupersededByBuiltin
 		pm.mu.RUnlock()
+
+		if superseded {
+			// The gateway does this itself; running the plugin as well
+			// would count every request twice (logged at load).
+			continue
+		}
 
 		if !isHealthy {
 			log.Warn().
