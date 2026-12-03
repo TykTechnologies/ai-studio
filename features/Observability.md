@@ -582,8 +582,8 @@ gRPC method (`microgateway.ConfigurationSyncService/ValidateToken`).
 | `TRACING_ENDPOINT` | — | Legacy collector address; `host:port` is dialled insecurely, an `https://` URL uses TLS. Ignored when an OTEL endpoint is set |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | — | Collector for traces **and** metrics |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | — | Collector for traces only |
-| `OTEL_EXPORTER_OTLP_[TRACES_]PROTOCOL` | `grpc` | `grpc` or `http/protobuf` |
-| `OTEL_EXPORTER_OTLP_[TRACES_]HEADERS`, `..._INSECURE`, `..._CERTIFICATE`, `..._TIMEOUT`, `..._COMPRESSION` | — | Read by the OpenTelemetry SDK; credential headers over cleartext are refused |
+| `OTEL_EXPORTER_OTLP_[TRACES_\|METRICS_]PROTOCOL` | `grpc` | `grpc` or `http/protobuf` |
+| `OTEL_EXPORTER_OTLP_[TRACES_\|METRICS_]HEADERS`, `..._INSECURE`, `..._CERTIFICATE`, `..._TIMEOUT`, `..._COMPRESSION` | — | Read by the OpenTelemetry SDK; credential headers over cleartext are refused |
 | `OTEL_TRACES_EXPORTER` | `otlp` | `none` turns trace export off |
 | `OTEL_SDK_DISABLED` | `false` | `true` turns all OTel export off |
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | parent-based always-on | Sampler, read by the SDK |
