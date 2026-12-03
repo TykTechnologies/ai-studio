@@ -279,7 +279,9 @@ func TestEndpointTokenAuthRoundTrip(t *testing.T) {
 	assert.ElementsMatch(t, []string{"llm", "datasource", "tool", "model_router", "semantic_router", "plugin"}, models.TokenAuthEndpointTypes)
 }
 
-// Deleting an endpoint deletes its token auth row, and only its own.
+// Deleting an endpoint deletes its token auth row, and only its own. Model
+// and semantic routers follow with the enterprise pin that migrates the
+// table in their tests (TAS-51 1c).
 func TestEndpointDeleteDeletesTokenAuth(t *testing.T) {
 	db := pgtest.OpenSQLite(t)
 
@@ -289,10 +291,6 @@ func TestEndpointDeleteDeletesTokenAuth(t *testing.T) {
 	require.NoError(t, db.Create(tool).Error)
 	ds := &models.Datasource{Name: "ds"}
 	require.NoError(t, db.Create(ds).Error)
-	mr := &models.ModelRouter{Name: "mr", Slug: "mr"}
-	require.NoError(t, db.Create(mr).Error)
-	sr := &models.SemanticRouter{Name: "sr", Slug: "sr"}
-	require.NoError(t, db.Create(sr).Error)
 
 	cases := []struct {
 		typ string
@@ -302,8 +300,6 @@ func TestEndpointDeleteDeletesTokenAuth(t *testing.T) {
 		{models.EndpointTypeLLM, llm.ID, func() error { return llm.Delete(db) }},
 		{models.EndpointTypeTool, tool.ID, func() error { return tool.Delete(db) }},
 		{models.EndpointTypeDatasource, ds.ID, func() error { return ds.Delete(db) }},
-		{models.EndpointTypeModelRouter, mr.ID, func() error { return mr.Delete(db) }},
-		{models.EndpointTypeSemanticRouter, sr.ID, func() error { return sr.Delete(db) }},
 	}
 	for _, c := range cases {
 		require.NoError(t, models.SaveEndpointTokenAuth(db, &models.EndpointTokenAuth{ObjectType: c.typ, ObjectID: c.id, Enabled: true}))

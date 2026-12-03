@@ -248,9 +248,6 @@ func (r *SemanticRouter) Delete(db *gorm.DB) error {
 		if err := DeleteEndpointAuthPlugins(tx, EndpointTypeSemanticRouter, r.ID); err != nil {
 			return err
 		}
-		if err := DeleteEndpointTokenAuth(tx, EndpointTypeSemanticRouter, r.ID); err != nil {
-			return err
-		}
 		return tx.Unscoped().Delete(&SemanticRouter{}, r.ID).Error
 	})
 }
