@@ -241,6 +241,9 @@ message App {
     int32 rate_limit = 7;
     map<string, string> metadata = 8;
     repeated AppPluginResourceAssociation plugin_resources = 9;
+    // budget_period is how often monthly_budget renews: "monthly", "weekly"
+    // or "daily"; "" is unset (monthly). Gateways fill it from the synced App.
+    string budget_period = 10;
 }
 
 // AppPluginResourceAssociation carries plugin resource bindings on the App proto.

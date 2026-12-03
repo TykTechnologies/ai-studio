@@ -3641,8 +3641,11 @@ type LLMInfo struct {
 	// storage too. Always set by hosts that know it: absent means an older
 	// host, which a plugin treats as not stored.
 	StoresRequestBodies *bool `protobuf:"varint,18,opt,name=stores_request_bodies,json=storesRequestBodies,proto3,oneof" json:"stores_request_bodies,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// budget_period is how often monthly_budget renews: "monthly", "weekly"
+	// or "daily"; "" is unset (monthly).
+	BudgetPeriod  string `protobuf:"bytes,19,opt,name=budget_period,json=budgetPeriod,proto3" json:"budget_period,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LLMInfo) Reset() {
@@ -3801,6 +3804,13 @@ func (x *LLMInfo) GetStoresRequestBodies() bool {
 	return false
 }
 
+func (x *LLMInfo) GetBudgetPeriod() string {
+	if x != nil {
+		return x.BudgetPeriod
+	}
+	return ""
+}
+
 type CreateLLMRequest struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	Context          *PluginContext         `protobuf:"bytes,1,opt,name=context,proto3" json:"context,omitempty"`
@@ -3818,6 +3828,7 @@ type CreateLLMRequest struct {
 	MonthlyBudget    *float64               `protobuf:"fixed64,13,opt,name=monthly_budget,json=monthlyBudget,proto3,oneof" json:"monthly_budget,omitempty"`
 	Namespace        string                 `protobuf:"bytes,14,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	DontLogBodies    bool                   `protobuf:"varint,15,opt,name=dont_log_bodies,json=dontLogBodies,proto3" json:"dont_log_bodies,omitempty"`
+	BudgetPeriod     string                 `protobuf:"bytes,16,opt,name=budget_period,json=budgetPeriod,proto3" json:"budget_period,omitempty"` // "monthly", "weekly", "daily" or "" (unset: monthly)
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -3957,6 +3968,13 @@ func (x *CreateLLMRequest) GetDontLogBodies() bool {
 	return false
 }
 
+func (x *CreateLLMRequest) GetBudgetPeriod() string {
+	if x != nil {
+		return x.BudgetPeriod
+	}
+	return ""
+}
+
 type CreateLLMResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Llm           *LLMInfo               `protobuf:"bytes,1,opt,name=llm,proto3" json:"llm,omitempty"`
@@ -4018,6 +4036,7 @@ type UpdateLLMRequest struct {
 	MonthlyBudget    *float64               `protobuf:"fixed64,13,opt,name=monthly_budget,json=monthlyBudget,proto3,oneof" json:"monthly_budget,omitempty"`
 	Namespace        string                 `protobuf:"bytes,14,opt,name=namespace,proto3" json:"namespace,omitempty"` // Enterprise: Multi-tenant namespace support
 	DontLogBodies    bool                   `protobuf:"varint,15,opt,name=dont_log_bodies,json=dontLogBodies,proto3" json:"dont_log_bodies,omitempty"`
+	BudgetPeriod     *string                `protobuf:"bytes,16,opt,name=budget_period,json=budgetPeriod,proto3,oneof" json:"budget_period,omitempty"` // absent keeps the stored period
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -4155,6 +4174,13 @@ func (x *UpdateLLMRequest) GetDontLogBodies() bool {
 		return x.DontLogBodies
 	}
 	return false
+}
+
+func (x *UpdateLLMRequest) GetBudgetPeriod() string {
+	if x != nil && x.BudgetPeriod != nil {
+		return *x.BudgetPeriod
+	}
+	return ""
 }
 
 type UpdateLLMResponse struct {
@@ -5369,8 +5395,11 @@ type AppInfo struct {
 	ModelRouterIds    []uint32                `protobuf:"varint,16,rep,packed,name=model_router_ids,json=modelRouterIds,proto3" json:"model_router_ids,omitempty"`
 	SemanticRouterIds []uint32                `protobuf:"varint,17,rep,packed,name=semantic_router_ids,json=semanticRouterIds,proto3" json:"semantic_router_ids,omitempty"`
 	PluginResources   []*AppPluginResourceRef `protobuf:"bytes,18,rep,name=plugin_resources,json=pluginResources,proto3" json:"plugin_resources,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// budget_period is how often monthly_budget renews: "monthly", "weekly"
+	// or "daily"; "" is unset (monthly; a new App in a team takes the team's).
+	BudgetPeriod  string `protobuf:"bytes,19,opt,name=budget_period,json=budgetPeriod,proto3" json:"budget_period,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AppInfo) Reset() {
@@ -5529,6 +5558,13 @@ func (x *AppInfo) GetPluginResources() []*AppPluginResourceRef {
 	return nil
 }
 
+func (x *AppInfo) GetBudgetPeriod() string {
+	if x != nil {
+		return x.BudgetPeriod
+	}
+	return ""
+}
+
 type AppPluginResourceRef struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	PluginId         uint32                 `protobuf:"varint,1,opt,name=plugin_id,json=pluginId,proto3" json:"plugin_id,omitempty"`
@@ -5600,7 +5636,8 @@ type CreateAppRequest struct {
 	ToolIds       []uint32               `protobuf:"varint,7,rep,packed,name=tool_ids,json=toolIds,proto3" json:"tool_ids,omitempty"`
 	MonthlyBudget *float64               `protobuf:"fixed64,8,opt,name=monthly_budget,json=monthlyBudget,proto3,oneof" json:"monthly_budget,omitempty"`
 	Namespace     string                 `protobuf:"bytes,9,opt,name=namespace,proto3" json:"namespace,omitempty"`
-	Metadata      string                 `protobuf:"bytes,10,opt,name=metadata,proto3" json:"metadata,omitempty"` // JSON string
+	Metadata      string                 `protobuf:"bytes,10,opt,name=metadata,proto3" json:"metadata,omitempty"`                             // JSON string
+	BudgetPeriod  string                 `protobuf:"bytes,11,opt,name=budget_period,json=budgetPeriod,proto3" json:"budget_period,omitempty"` // "monthly", "weekly", "daily" or "" (unset)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5705,6 +5742,13 @@ func (x *CreateAppRequest) GetMetadata() string {
 	return ""
 }
 
+func (x *CreateAppRequest) GetBudgetPeriod() string {
+	if x != nil {
+		return x.BudgetPeriod
+	}
+	return ""
+}
+
 type CreateAppResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	App           *AppInfo               `protobuf:"bytes,1,opt,name=app,proto3" json:"app,omitempty"`
@@ -5761,6 +5805,7 @@ type UpdateAppRequest struct {
 	MonthlyBudget *float64               `protobuf:"fixed64,8,opt,name=monthly_budget,json=monthlyBudget,proto3,oneof" json:"monthly_budget,omitempty"`
 	Metadata      string                 `protobuf:"bytes,9,opt,name=metadata,proto3" json:"metadata,omitempty"` // JSON string
 	DatasourceIds []uint32               `protobuf:"varint,10,rep,packed,name=datasource_ids,json=datasourceIds,proto3" json:"datasource_ids,omitempty"`
+	BudgetPeriod  *string                `protobuf:"bytes,11,opt,name=budget_period,json=budgetPeriod,proto3,oneof" json:"budget_period,omitempty"` // absent keeps the stored period
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5863,6 +5908,13 @@ func (x *UpdateAppRequest) GetDatasourceIds() []uint32 {
 		return x.DatasourceIds
 	}
 	return nil
+}
+
+func (x *UpdateAppRequest) GetBudgetPeriod() string {
+	if x != nil && x.BudgetPeriod != nil {
+		return *x.BudgetPeriod
+	}
+	return ""
 }
 
 type UpdateAppResponse struct {
@@ -17206,7 +17258,7 @@ const file_proto_ai_studio_management_ai_studio_management_proto_rawDesc = "" +
 	"\acontext\x18\x01 \x01(\v2#.ai_studio_management.PluginContextR\acontext\x12\x15\n" +
 	"\x06llm_id\x18\x02 \x01(\rR\x05llmId\"S\n" +
 	"\x15GetLLMPluginsResponse\x12:\n" +
-	"\aplugins\x18\x01 \x03(\v2 .ai_studio_management.PluginInfoR\aplugins\"\xcb\x06\n" +
+	"\aplugins\x18\x01 \x03(\v2 .ai_studio_management.PluginInfoR\aplugins\"\xf0\x06\n" +
 	"\aLLMInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
@@ -17228,13 +17280,14 @@ const file_proto_ai_studio_management_ai_studio_management_proto_rawDesc = "" +
 	"\bmetadata\x18\x0f \x03(\v2+.ai_studio_management.LLMInfo.MetadataEntryR\bmetadata\x12\x12\n" +
 	"\x04slug\x18\x10 \x01(\tR\x04slug\x123\n" +
 	"\x13has_request_filters\x18\x11 \x01(\bH\x01R\x11hasRequestFilters\x88\x01\x01\x127\n" +
-	"\x15stores_request_bodies\x18\x12 \x01(\bH\x02R\x13storesRequestBodies\x88\x01\x01\x1a;\n" +
+	"\x15stores_request_bodies\x18\x12 \x01(\bH\x02R\x13storesRequestBodies\x88\x01\x01\x12#\n" +
+	"\rbudget_period\x18\x13 \x01(\tR\fbudgetPeriod\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x11\n" +
 	"\x0f_monthly_budgetB\x16\n" +
 	"\x14_has_request_filtersB\x18\n" +
-	"\x16_stores_request_bodies\"\xba\x04\n" +
+	"\x16_stores_request_bodies\"\xdf\x04\n" +
 	"\x10CreateLLMRequest\x12=\n" +
 	"\acontext\x18\x01 \x01(\v2#.ai_studio_management.PluginContextR\acontext\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x17\n" +
@@ -17251,10 +17304,11 @@ const file_proto_ai_studio_management_ai_studio_management_proto_rawDesc = "" +
 	"\x0eallowed_models\x18\f \x03(\tR\rallowedModels\x12*\n" +
 	"\x0emonthly_budget\x18\r \x01(\x01H\x00R\rmonthlyBudget\x88\x01\x01\x12\x1c\n" +
 	"\tnamespace\x18\x0e \x01(\tR\tnamespace\x12&\n" +
-	"\x0fdont_log_bodies\x18\x0f \x01(\bR\rdontLogBodiesB\x11\n" +
+	"\x0fdont_log_bodies\x18\x0f \x01(\bR\rdontLogBodies\x12#\n" +
+	"\rbudget_period\x18\x10 \x01(\tR\fbudgetPeriodB\x11\n" +
 	"\x0f_monthly_budget\"D\n" +
 	"\x11CreateLLMResponse\x12/\n" +
-	"\x03llm\x18\x01 \x01(\v2\x1d.ai_studio_management.LLMInfoR\x03llm\"\xb9\x04\n" +
+	"\x03llm\x18\x01 \x01(\v2\x1d.ai_studio_management.LLMInfoR\x03llm\"\xf5\x04\n" +
 	"\x10UpdateLLMRequest\x12=\n" +
 	"\acontext\x18\x01 \x01(\v2#.ai_studio_management.PluginContextR\acontext\x12\x15\n" +
 	"\x06llm_id\x18\x02 \x01(\rR\x05llmId\x12\x12\n" +
@@ -17271,8 +17325,10 @@ const file_proto_ai_studio_management_ai_studio_management_proto_rawDesc = "" +
 	"\x0eallowed_models\x18\f \x03(\tR\rallowedModels\x12*\n" +
 	"\x0emonthly_budget\x18\r \x01(\x01H\x00R\rmonthlyBudget\x88\x01\x01\x12\x1c\n" +
 	"\tnamespace\x18\x0e \x01(\tR\tnamespace\x12&\n" +
-	"\x0fdont_log_bodies\x18\x0f \x01(\bR\rdontLogBodiesB\x11\n" +
-	"\x0f_monthly_budget\"D\n" +
+	"\x0fdont_log_bodies\x18\x0f \x01(\bR\rdontLogBodies\x12(\n" +
+	"\rbudget_period\x18\x10 \x01(\tH\x01R\fbudgetPeriod\x88\x01\x01B\x11\n" +
+	"\x0f_monthly_budgetB\x10\n" +
+	"\x0e_budget_period\"D\n" +
 	"\x11UpdateLLMResponse\x12/\n" +
 	"\x03llm\x18\x01 \x01(\v2\x1d.ai_studio_management.LLMInfoR\x03llm\"h\n" +
 	"\x10DeleteLLMRequest\x12=\n" +
@@ -17377,7 +17433,7 @@ const file_proto_ai_studio_management_ai_studio_management_proto_rawDesc = "" +
 	"\acontext\x18\x01 \x01(\v2#.ai_studio_management.PluginContextR\acontext\x12\x15\n" +
 	"\x06app_id\x18\x02 \x01(\rR\x05appId\"A\n" +
 	"\x0eGetAppResponse\x12/\n" +
-	"\x03app\x18\x01 \x01(\v2\x1d.ai_studio_management.AppInfoR\x03app\"\xc7\x05\n" +
+	"\x03app\x18\x01 \x01(\v2\x1d.ai_studio_management.AppInfoR\x03app\"\xec\x05\n" +
 	"\aAppInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -17400,13 +17456,14 @@ const file_proto_ai_studio_management_ai_studio_management_proto_rawDesc = "" +
 	"\x0emcp_server_ids\x18\x0f \x03(\rR\fmcpServerIds\x12(\n" +
 	"\x10model_router_ids\x18\x10 \x03(\rR\x0emodelRouterIds\x12.\n" +
 	"\x13semantic_router_ids\x18\x11 \x03(\rR\x11semanticRouterIds\x12U\n" +
-	"\x10plugin_resources\x18\x12 \x03(\v2*.ai_studio_management.AppPluginResourceRefR\x0fpluginResourcesB\x11\n" +
+	"\x10plugin_resources\x18\x12 \x03(\v2*.ai_studio_management.AppPluginResourceRefR\x0fpluginResources\x12#\n" +
+	"\rbudget_period\x18\x13 \x01(\tR\fbudgetPeriodB\x11\n" +
 	"\x0f_monthly_budget\"\x82\x01\n" +
 	"\x14AppPluginResourceRef\x12\x1b\n" +
 	"\tplugin_id\x18\x01 \x01(\rR\bpluginId\x12,\n" +
 	"\x12resource_type_slug\x18\x02 \x01(\tR\x10resourceTypeSlug\x12\x1f\n" +
 	"\vinstance_id\x18\x03 \x01(\tR\n" +
-	"instanceId\"\xf4\x02\n" +
+	"instanceId\"\x99\x03\n" +
 	"\x10CreateAppRequest\x12=\n" +
 	"\acontext\x18\x01 \x01(\v2#.ai_studio_management.PluginContextR\acontext\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -17418,10 +17475,11 @@ const file_proto_ai_studio_management_ai_studio_management_proto_rawDesc = "" +
 	"\x0emonthly_budget\x18\b \x01(\x01H\x00R\rmonthlyBudget\x88\x01\x01\x12\x1c\n" +
 	"\tnamespace\x18\t \x01(\tR\tnamespace\x12\x1a\n" +
 	"\bmetadata\x18\n" +
-	" \x01(\tR\bmetadataB\x11\n" +
+	" \x01(\tR\bmetadata\x12#\n" +
+	"\rbudget_period\x18\v \x01(\tR\fbudgetPeriodB\x11\n" +
 	"\x0f_monthly_budget\"D\n" +
 	"\x11CreateAppResponse\x12/\n" +
-	"\x03app\x18\x01 \x01(\v2\x1d.ai_studio_management.AppInfoR\x03app\"\xf1\x02\n" +
+	"\x03app\x18\x01 \x01(\v2\x1d.ai_studio_management.AppInfoR\x03app\"\xad\x03\n" +
 	"\x10UpdateAppRequest\x12=\n" +
 	"\acontext\x18\x01 \x01(\v2#.ai_studio_management.PluginContextR\acontext\x12\x15\n" +
 	"\x06app_id\x18\x02 \x01(\rR\x05appId\x12\x12\n" +
@@ -17433,8 +17491,10 @@ const file_proto_ai_studio_management_ai_studio_management_proto_rawDesc = "" +
 	"\x0emonthly_budget\x18\b \x01(\x01H\x00R\rmonthlyBudget\x88\x01\x01\x12\x1a\n" +
 	"\bmetadata\x18\t \x01(\tR\bmetadata\x12%\n" +
 	"\x0edatasource_ids\x18\n" +
-	" \x03(\rR\rdatasourceIdsB\x11\n" +
-	"\x0f_monthly_budget\"D\n" +
+	" \x03(\rR\rdatasourceIds\x12(\n" +
+	"\rbudget_period\x18\v \x01(\tH\x01R\fbudgetPeriod\x88\x01\x01B\x11\n" +
+	"\x0f_monthly_budgetB\x10\n" +
+	"\x0e_budget_period\"D\n" +
 	"\x11UpdateAppResponse\x12/\n" +
 	"\x03app\x18\x01 \x01(\v2\x1d.ai_studio_management.AppInfoR\x03app\"h\n" +
 	"\x10DeleteAppRequest\x12=\n" +
