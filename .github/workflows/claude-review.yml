@@ -183,7 +183,7 @@ jobs:
         run: |
           verdict=$(tr -d '[:space:]' < "$RUNNER_TEMP/review/verdict" 2>/dev/null || echo NONE)
           summary="$RUNNER_TEMP/review/summary.md"
-          [ -f "$summary" ] || echo "Claude review finished without a summary." > "$summary"
+          [ -s "$summary" ] || echo "Claude review finished without a summary." > "$summary"
 
           if [ "$verdict" = "APPROVE" ] && [ "$PROTECTED" = "true" ]; then
             echo "" >> "$summary"
