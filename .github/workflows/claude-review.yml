@@ -28,9 +28,14 @@ concurrency:
 
 jobs:
   review:
+    # Org members only: the PR's author must be a member of TykTechnologies
+    # (author_association is MEMBER or OWNER; fork PRs and outside
+    # collaborators are not), and so must whoever triggered the run (next
+    # step). The review runs the PR's code next to the secrets.
     if: >-
       github.event.pull_request.draft == false &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["MEMBER", "OWNER"]'), github.event.pull_request.author_association)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -53,6 +58,26 @@ jobs:
           repositories: |
             ${{ github.event.repository.name }}
             ai-studio-enterprise
+
+      # Whoever triggered this run (pushed, reopened, marked ready, re-ran)
+      # must be an org member too, before any PR code is checked out. The PR's
+      # author is already checked above; anyone else is looked up, and the
+      # run fails unless they are confirmed. Confirming a private member
+      # needs the reviewer app's Members: read organization permission.
+      - name: Only org members trigger a review
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ACTOR: ${{ github.triggering_actor }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          if [ "$ACTOR" = "$AUTHOR" ]; then
+            exit 0
+          fi
+          if gh api "orgs/TykTechnologies/members/$ACTOR" --silent 2>/dev/null; then
+            exit 0
+          fi
+          echo "::error::$ACTOR is not a confirmed member of TykTechnologies; not reviewing."
+          exit 1
 
       # 2. Full history (for git diff against base). The token is not left
       #    in .git/config, where the review could read it.
