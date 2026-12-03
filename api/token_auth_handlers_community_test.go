@@ -17,6 +17,7 @@ import (
 
 // tokenAuthRoutes is every token-auth route (TAS-51).
 var tokenAuthRoutes = []struct{ method, path string }{
+	{"GET", "/api/v1/token-auth/issuer-options"},
 	{"GET", "/api/v1/token-auth/issuers"},
 	{"POST", "/api/v1/token-auth/issuers"},
 	{"GET", "/api/v1/token-auth/issuers/1"},

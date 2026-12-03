@@ -1868,8 +1868,6 @@ definitions:
             type: string
           last_sync_ack:
             type: string
-          license_state:
-            type: string
           loaded_checksum:
             type: string
           loaded_version:
@@ -1878,6 +1876,7 @@ definitions:
             additionalProperties: true
             type: object
           namespace:
+            description: Always "default" in CE
             type: string
           owner_label:
             description: |-
@@ -2015,6 +2014,13 @@ definitions:
       issuer_ids:
         items:
           type: integer
+        type: array
+      issuers:
+        description: |-
+          Issuers names the accepted issuers (issuer_ids) for readers of the
+          endpoint, who may not list issuers themselves. Only on GET.
+        items:
+          $ref: '#/definitions/api.TokenIssuerOption'
         type: array
     type: object
   api.ErrorResponse:
@@ -4628,6 +4634,17 @@ definitions:
         description: |-
           Claim names (dot paths allowed); empty means tid, azp, sub and
           permissions.
+        type: string
+    type: object
+  api.TokenIssuerOption:
+    properties:
+      enabled:
+        type: boolean
+      id:
+        type: integer
+      name:
+        type: string
+      slug:
         type: string
     type: object
   api.TokenIssuerResponse:
@@ -26223,6 +26240,35 @@ paths:
       summary: Set the team budget switch
       tags:
       - team-budgets
+  /token-auth/issuer-options:
+    get:
+      description: 'Names the token issuers (id, name, slug, enabled) for the issuer
+        picker of the endpoint editors, with no configuration. Open to callers who
+        can set token authentication on some endpoint: write on llms, tools, datasources,
+        model-routers, semantic-routers or plugins, globally or in any Workspace (403
+        otherwise). Enterprise (402 otherwise).'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/api.TokenIssuerOption'
+            type: array
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List token issuer names
+      tags:
+      - token-auth
   /token-auth/issuers:
     get:
       description: 'Lists the external identity providers whose access tokens Microgateways

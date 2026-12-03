@@ -25431,6 +25431,46 @@ const docTemplate = `{
                 }
             }
         },
+        "/token-auth/issuer-options": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Names the token issuers (id, name, slug, enabled) for the issuer picker of the endpoint editors, with no configuration. Open to callers who can set token authentication on some endpoint: write on llms, tools, datasources, model-routers, semantic-routers or plugins, globally or in any Workspace (403 otherwise). Enterprise (402 otherwise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "token-auth"
+                ],
+                "summary": "List token issuer names",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/api.TokenIssuerOption"
+                            }
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/token-auth/issuers": {
             "get": {
                 "security": [
@@ -34879,9 +34919,6 @@ const docTemplate = `{
                         "last_sync_ack": {
                             "type": "string"
                         },
-                        "license_state": {
-                            "type": "string"
-                        },
                         "loaded_checksum": {
                             "type": "string"
                         },
@@ -34893,6 +34930,7 @@ const docTemplate = `{
                             "additionalProperties": true
                         },
                         "namespace": {
+                            "description": "Always \"default\" in CE",
                             "type": "string"
                         },
                         "owner_label": {
@@ -35076,6 +35114,13 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "type": "integer"
+                    }
+                },
+                "issuers": {
+                    "description": "Issuers names the accepted issuers (issuer_ids) for readers of the\nendpoint, who may not list issuers themselves. Only on GET.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.TokenIssuerOption"
                     }
                 }
             }
@@ -38775,6 +38820,23 @@ const docTemplate = `{
                 },
                 "tenant_claim": {
                     "description": "Claim names (dot paths allowed); empty means tid, azp, sub and\npermissions.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.TokenIssuerOption": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "slug": {
                     "type": "string"
                 }
             }
