@@ -34,6 +34,7 @@ import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import { CredentialStatusNotice } from "./CredentialStatusIndicator";
 import ResourceSigningKeySection, { NATIVE_RESOURCE_VENDORS } from "./ResourceSigningKeySection";
 import RateLimitsSection from "./rate-limits/RateLimitsSection";
+import { EndpointTokenAuthSummary } from "../token-auth/EndpointTokenAuthSection";
 import { rateLimitModelOptions } from "./rate-limits/rateLimitRules";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
 import DownloadIcon from "@mui/icons-material/Download";
@@ -755,6 +756,8 @@ const LLMDetails = () => {
           modelOptions={rateLimitModelOptions(llm.attributes)}
           hasAllowedModels={(llm.attributes.allowed_models || []).length > 0}
         />
+
+        {isEnterprise && <EndpointTokenAuthSummary resource="llms" id={id} />}
 
         <Section title="Model Configuration">
           <Typography variant="body2" color="text.secondary" paragraph>
