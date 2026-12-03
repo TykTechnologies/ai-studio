@@ -45,10 +45,13 @@ func (e *InUseError) Error() string {
 	return "the issuer is still used by " + strings.Join(e.Users, ", ")
 }
 
-// ClientTakenError refuses binding a client another App holds (409).
+// ClientTakenError refuses binding a client another App holds (409). The
+// API names the App only to a caller who may read it (WorkspaceID is the
+// App's stored Workspace).
 type ClientTakenError struct {
-	AppID   uint
-	AppName string
+	AppID       uint
+	AppName     string
+	WorkspaceID uint
 }
 
 func (e *ClientTakenError) Error() string {

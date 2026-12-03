@@ -4425,7 +4425,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Creates or changes the App's binding. A client bound to another App answers 409 naming it. A new binding is approved; a changed one keeps its approval state.",
+                "description": "Creates or changes the App's binding. A client bound to another App answers 409, naming that App when the caller can read it. A new binding is approved; a changed one keeps its approval state.",
                 "consumes": [
                     "application/json"
                 ],

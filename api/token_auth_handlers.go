@@ -724,7 +724,7 @@ func (a *API) getAppTokenBinding(c *gin.Context) {
 }
 
 // @Summary Bind an App to an issuer's client
-// @Description Creates or changes the App's binding. A client bound to another App answers 409 naming it. A new binding is approved; a changed one keeps its approval state.
+// @Description Creates or changes the App's binding. A client bound to another App answers 409, naming that App when the caller can read it. A new binding is approved; a changed one keeps its approval state.
 // @Tags apps
 // @Accept json
 // @Produce json
@@ -747,6 +747,14 @@ func (a *API) setAppTokenBinding(c *gin.Context) {
 		return
 	}
 	b, err := a.tokenAuth.SetBinding(id, tokenauth.Binding{IssuerID: in.IssuerID, TenantID: in.TenantID, ClientID: in.ClientID}, currentUserID(c))
+	var taken *tokenauth.ClientTakenError
+	if errors.As(err, &taken) && !a.holdsIn(c, taken.WorkspaceID, authz.Read("apps")) {
+		// Do not name an App in a Workspace the caller cannot read.
+		if !c.IsAborted() {
+			jsonError(c, http.StatusConflict, "Conflict", "the client is already bound to another App")
+		}
+		return
+	}
 	if err != nil {
 		respondTokenAuthError(c, err)
 		return
