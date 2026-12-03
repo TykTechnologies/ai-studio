@@ -86,7 +86,7 @@ The **Default** settings apply to every namespace without settings of its own. T
 
 Use one Redis endpoint per namespace: a standalone Redis, or a Sentinel or managed primary reached at one URL. Redis Cluster is not supported (as with the Rate Limiter plugin): the limiter's sliding-window script uses two keys that can be on different cluster slots.
 
-A Redis URL or password that a gateway cannot use (a secret reference AI Studio cannot resolve, or a value that does not decrypt) is never sent to Redis: the gateway counts in memory and logs why. When the settings change, gateways switch to the new storage on the next configuration push without a restart; the counters start again from zero.
+A Redis URL or password that a gateway cannot use (a secret reference AI Studio cannot resolve, or a value that does not decrypt) is never sent to Redis: the gateway counts in memory and logs why. Settings changes reach the gateways on the next configuration push, without a restart. A change of counter storage, Redis URL or password moves a gateway to the new storage, and counts kept in the old storage are not carried over: memory starts empty, and a Redis has whatever counters are already in it. A change of fail open alone keeps the counters.
 
 Through the API (full administrators): `GET /api/v1/rate-limit-settings` lists the rows (`namespace` `""` is the Default) and the namespaces found on LLMs; `PUT /api/v1/rate-limit-settings/{namespace}` saves a row (`default` for the Default row); `DELETE /api/v1/rate-limit-settings/{namespace}` removes a namespace's own row. Passwords, including one inside the URL, come back as `[redacted]`; sending `[redacted]` back keeps the stored value.
 

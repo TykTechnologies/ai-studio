@@ -44,7 +44,7 @@ Jira: TAS-50 (https://tyktech.atlassian.net/browse/TAS-50). Source plugin: `comm
 
 - `LLMConfig` gains `repeated RateLimitRule rate_limit_rules` (field 37). Covered by the checksum (rules carry no timestamps).
 - `ConfigurationSnapshot` gains `RateLimitSettings rate_limit_settings`: the edge's namespace row, else the default row, else absent (edge counts in memory). Field 22. Password via `secrets.CredentialRefForEdge`; the URL is never resolved on the hub (saving it needs no secrets read): a whole-URL reference goes out refused, one inside its userinfo as written for the edge to refuse. Both encrypted like an LLM key (`redis_url_encrypted`, `redis_password_encrypted`); an unresolvable reference, or a value Studio cannot decrypt, arrives as `refused-credential-reference` and is never sent to Redis (fall back to memory and log, as the plugin does).
-- Edge: rules stored as a JSON column `llms.rate_limit_rules` on the edge LLM table (edge schema golden; `database.LLM.RateLimitRuleSet()`), read through the LLM lookup the request already does. Settings held in memory, installed after apply (guardrail-exceptions pattern), restored from the stored snapshot on restart; read with `services.InstalledRateLimitStorage(decrypt)`, which gives memory for a refused or undecryptable URL or password. A settings change rebuilds the counter store (close the old Redis pool).
+- Edge: rules stored as a JSON column `llms.rate_limit_rules` on the edge LLM table (edge schema golden; `database.LLM.RateLimitRuleSet()`), read through the LLM lookup the request already does. Settings held in memory, installed after apply (guardrail-exceptions pattern), restored from the stored snapshot on restart; read with `services.InstalledRateLimitStorage(decrypt)`, which gives memory for a refused or undecryptable URL or password. A change of backend, URL or password rebuilds the counter store (close the old Redis pool); a change of fail_open alone keeps the store and its counters.
 
 ## Request path (proxy, Microgateway only)
 
@@ -60,7 +60,7 @@ Jira: TAS-50 (https://tyktech.atlassian.net/browse/TAS-50). Source plugin: `comm
 ## UI
 
 - LLM Editor (`ui/admin-frontend/src/admin/components/llms/LLMForm.js`, `LLMDetails.js`): a "Rate limits" drawer listing the LLM's rules, drag to reorder, add/edit form (models picker suggesting literal names only (the LLM's default and selectable models, and `allowed_models` patterns that name one model, such as `^gpt-4o$` -> `gpt-4o`; never a raw regex, since rules compare the requested model exactly; free text allowed), dimensions, match, limit, window, action, enabled). Version conflict shows a reload prompt; closing with unsaved edits asks for confirmation.
-- Settings group (`api/nav.go`, `settings` group): new "Rate limiting" page. One fieldset per namespace found on LLMs plus Default; warning for an LLM namespace with no row ("falls back to Default" or "counts in memory on each edge"). Reusable secret picker that lists stored secrets and writes `$SECRET/name` (none exists today; forms use a free-text field with a hint). Password always masked.
+- Settings group (`api/nav.go`, `settings` group): new "Rate limiting" page. One fieldset per namespace found on LLMs plus Default; warning for an LLM namespace with no row ("falls back to Default" or "counts in memory on each edge"). Reusable secret picker that lists stored secrets and writes `$SECRET/name`. Password always masked.
 
 ## Upgrade and plugin
 
@@ -77,7 +77,7 @@ Jira: TAS-50 (https://tyktech.atlassian.net/browse/TAS-50). Source plugin: `comm
 
 - A counter read or write that fails (Redis down, a timeout, a counter that cannot be decoded) is a storage error: with `fail_open` the request goes on with `X-RateLimit-Error: storage_unavailable`; without, it gets 503. Rules an edge cannot read from its own database follow the same rule.
 - A Redis that cannot be reached when the store is built, or a URL or password that is unusable (refused, undecryptable or an unresolved reference), makes the edge count in memory and log why; it never sends such a password.
-- A settings change rebuilds the store at runtime (`ratelimit.Switch`): the new store starts empty, and the replaced one stays open until requests checked against it can no longer need it (their slots would have expired), then its pool is closed. Shutdown closes the pool.
+- A change of backend, URL or password rebuilds the store at runtime (`ratelimit.Switch`): counts in the old store are not carried over (a new memory store starts empty; a Redis has the counters already in it), and the replaced one stays open until requests checked against it can no longer need it (their slots would have expired), then its pool is closed. A change of `fail_open` alone keeps the store and its counters. Shutdown closes the pool.
 - Concurrent slots carry a TTL in the store, so a gateway that dies holding slots does not hold them for ever.
 - One Redis endpoint per namespace: a standalone Redis, or a Sentinel or managed primary reached at one URL. Redis Cluster is not supported, because the sliding-window script touches two keys that can map to different slots (as with plugin 1.2.2).
 
