@@ -1,7 +1,7 @@
 // Package tokenauth is the core interface of native token authentication in
 // the Microgateway: OAuth2 client-credentials access tokens (JWTs) issued by
 // an external identity provider, validated against the issuer's JWKS
-// (features/TokenAuth.md).
+// (TAS-51).
 //
 // The validator is an Enterprise feature. The enterprise module registers it
 // from an init function (Register); the Community Edition registers none, and
