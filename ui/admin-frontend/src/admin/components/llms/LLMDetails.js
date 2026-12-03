@@ -33,6 +33,8 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import { CredentialStatusNotice } from "./CredentialStatusIndicator";
 import ResourceSigningKeySection, { NATIVE_RESOURCE_VENDORS } from "./ResourceSigningKeySection";
+import RateLimitsSection from "./rate-limits/RateLimitsSection";
+import { rateLimitModelOptions } from "./rate-limits/rateLimitRules";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
 import DownloadIcon from "@mui/icons-material/Download";
 import ExportProxyLogsModal from "../common/ExportProxyLogsModal";
@@ -736,6 +738,13 @@ const LLMDetails = () => {
         {NATIVE_RESOURCE_VENDORS.includes(llm.attributes.vendor) && (
           <ResourceSigningKeySection llmId={id} workspaceId={llm.attributes.workspace_id} />
         )}
+
+        <RateLimitsSection
+          llmId={id}
+          llmName={llm.attributes.name}
+          workspaceId={llm.attributes.workspace_id}
+          modelOptions={rateLimitModelOptions(llm.attributes)}
+        />
 
         <Section title="Model Configuration">
           <Typography variant="body2" color="text.secondary" paragraph>

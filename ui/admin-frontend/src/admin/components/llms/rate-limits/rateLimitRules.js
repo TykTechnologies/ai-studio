@@ -1,0 +1,179 @@
+// Built-in rate limiting (TAS-50): an LLM's rate-limit rules, as the API
+// takes them (PUT /llms/{id}/rate-limit-rules replaces the whole ordered
+// set). Microgateways enforce them; Studio's embedded gateway does not.
+
+export const LIMIT_TYPES = [
+  { value: "requests", label: "Requests" },
+  { value: "tokens", label: "Tokens" },
+  { value: "concurrent", label: "Concurrent requests" },
+];
+
+export const ACTIONS = [
+  { value: "enforce", label: "Enforce (refuse with 429)" },
+  { value: "log", label: "Log only (shadow breach header)" },
+];
+
+// Counter dimensions: one counter per distinct value.
+export const DIMENSIONS = [
+  { value: "app_id", label: "App" },
+  { value: "user_id", label: "User" },
+  { value: "api_key", label: "API key" },
+  { value: "global", label: "Global (one counter)" },
+  { value: "llm_slug", label: "LLM" },
+  { value: "model", label: "Requested model" },
+];
+
+// Match conditions: every dimension but global.
+export const MATCH_KEYS = DIMENSIONS.filter((d) => d.value !== "global");
+
+export const DEFAULT_WINDOW_SECONDS = 60;
+export const MIN_WINDOW_SECONDS = 10;
+export const MAX_WINDOW_SECONDS = 3600;
+
+const labelOf = (list, value) => list.find((o) => o.value === value)?.label || value;
+export const limitTypeLabel = (v) => labelOf(LIMIT_TYPES, v);
+export const dimensionLabel = (v) => labelOf(DIMENSIONS, v);
+
+const REGEX_META = "*+?()[]{}|^$";
+
+/**
+ * The model name an allowed_models pattern stands for, or null when it is a
+ * real regex. allowed_models are regexes ("^gpt-4o$"), but a rule's models
+ * are compared to the requested name exactly, so only a pattern that matches
+ * one literal name can be offered: optionally anchored, with escaped
+ * punctuation unescaped ("^gpt-4o\.1$" is "gpt-4o.1"), and no other regex
+ * syntax. A bare "." counts as itself unless a quantifier follows it.
+ */
+export const literalModelName = (pattern) => {
+  if (typeof pattern !== "string") return null;
+  let p = pattern;
+  if (p.startsWith("^")) p = p.slice(1);
+  if (p.endsWith("$") && !p.endsWith("\\$")) p = p.slice(0, -1);
+  let out = "";
+  for (let i = 0; i < p.length; i += 1) {
+    const c = p[i];
+    if (c === "\\") {
+      const next = p[i + 1];
+      if (next === undefined || /[A-Za-z0-9]/.test(next)) return null; // \d, \w, ...
+      out += next;
+      i += 1;
+    } else if (REGEX_META.includes(c)) {
+      return null;
+    } else if (c === "." && "*+?{".includes(p[i + 1] ?? "")) {
+      return null;
+    } else {
+      out += c;
+    }
+  }
+  return out || null;
+};
+
+/**
+ * The models picker's suggestions: the LLM's default and selectable models,
+ * and the allowed_models patterns that name one model (literalModelName).
+ * Never a raw regex; any other name can still be typed.
+ */
+export const rateLimitModelOptions = (llm) =>
+  [
+    ...new Set(
+      [llm?.default_model, ...(llm?.selectable_models || []), ...(llm?.allowed_models || []).map(literalModelName)].filter(Boolean),
+    ),
+  ];
+
+/** An empty rule for the add form. */
+export const newRule = () => ({
+  name: "",
+  enabled: true,
+  action: "enforce",
+  limit_type: "requests",
+  limit_value: "",
+  window_seconds: DEFAULT_WINDOW_SECONDS,
+  models: [],
+  match: [],
+  dimensions: ["app_id"],
+});
+
+/** A stored rule in form shape: match as a list of {key, value} rows. */
+export const toFormRule = (rule) => ({
+  ...rule,
+  models: rule.models || [],
+  dimensions: rule.dimensions || [],
+  match: Object.entries(rule.match || {}).map(([key, value]) => ({ key, value })),
+});
+
+/** A form rule as the API takes it (match as an object). */
+export const fromFormRule = (rule) => {
+  const out = {
+    name: rule.name.trim(),
+    enabled: rule.enabled,
+    action: rule.action,
+    limit_type: rule.limit_type,
+    limit_value: Number(rule.limit_value),
+    window_seconds: rule.limit_type === "concurrent" ? 0 : Number(rule.window_seconds),
+    models: rule.models,
+    dimensions: rule.dimensions,
+    match: Object.fromEntries(rule.match.map(({ key, value }) => [key, value.trim()])),
+  };
+  if (rule.id) out.id = rule.id;
+  return out;
+};
+
+/** The rule set as PUT takes it: the server keeps ids, positions and counters. */
+export const toPayload = (rules) =>
+  rules.map(({ id, name, enabled, action, limit_type, limit_value, window_seconds, models, match, dimensions }) => ({
+    ...(id ? { id } : {}),
+    name,
+    enabled,
+    action,
+    limit_type,
+    limit_value,
+    window_seconds,
+    models: models || [],
+    match: match || {},
+    dimensions: dimensions || [],
+  }));
+
+/**
+ * Checks a form rule the way the API does (pkg/ratelimit Rule.Validate);
+ * returns {field: message}, empty when valid.
+ */
+export const validateRule = (rule) => {
+  const errors = {};
+  if (!rule.name.trim()) errors.name = "Name is required";
+  const value = Number(rule.limit_value);
+  if (rule.limit_value === "" || !Number.isInteger(value) || value <= 0) {
+    errors.limit_value = "Limit must be a whole number above 0";
+  }
+  if (rule.limit_type !== "concurrent") {
+    const w = Number(rule.window_seconds);
+    if (!Number.isInteger(w) || w < MIN_WINDOW_SECONDS || w > MAX_WINDOW_SECONDS) {
+      errors.window_seconds = `Window must be between ${MIN_WINDOW_SECONDS} and ${MAX_WINDOW_SECONDS} seconds`;
+    }
+  }
+  const keys = rule.match.map((m) => m.key);
+  if (rule.match.some((m) => !m.key || !m.value.trim())) {
+    errors.match = "Each condition needs a dimension and a value";
+  } else if (new Set(keys).size !== keys.length) {
+    errors.match = "Each dimension can be matched once";
+  }
+  if (rule.dimensions.length === 0 && rule.match.length === 0) {
+    errors.dimensions = "Choose at least one dimension or add a match condition";
+  }
+  return errors;
+};
+
+/** One line describing a rule's limit, for the list. */
+export const describeLimit = (rule) => {
+  const unit = rule.limit_type === "tokens" ? "tokens" : rule.limit_type === "concurrent" ? "in flight" : "requests";
+  const per = rule.limit_type === "concurrent" ? "" : ` per ${rule.window_seconds} s`;
+  const by = (rule.dimensions || []).length ? ` by ${rule.dimensions.map(dimensionLabel).join(", ")}` : "";
+  return `${rule.limit_value} ${unit}${per}${by}`;
+};
+
+/** Moves the item at from to to in a copy of list. */
+export const move = (list, from, to) => {
+  const out = [...list];
+  const [item] = out.splice(from, 1);
+  out.splice(to, 0, item);
+  return out;
+};
