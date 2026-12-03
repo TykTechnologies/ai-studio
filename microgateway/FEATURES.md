@@ -64,7 +64,7 @@ This document provides a comprehensive overview of the microgateway's features a
 - **Multi-Tenancy**: Isolated applications with separate credentials
 - **LLM Associations**: Flexible LLM access control per application
 - **Credential Management**: Secure key generation and rotation
-- **Rate Limiting**: Per-application request rate controls
+- **Rate Limiting**: Built-in per-LLM rules on requests, tokens and concurrent requests, by App, App owner, API key, LLM or model, set on AI Studio and pushed with the configuration (hub-managed gateways only; see `docs/site/docs/rate-limiting.md`)
 - **Budget Allocation**: Independent budget management per application
 - **Usage Isolation**: Separate analytics and billing per application
 
@@ -103,7 +103,7 @@ This document provides a comprehensive overview of the microgateway's features a
 
 ### 🌐 **HTTP Integration**
 - **Gin Framework**: High-performance HTTP router and middleware
-- **Middleware Stack**: Authentication, logging, CORS, rate limiting
+- **Middleware Stack**: Authentication, logging, CORS
 - **Request ID Tracking**: Unique request identification for tracing
 - **Content Negotiation**: JSON, text, and binary content support
 - **Streaming Support**: Server-sent events and streaming responses
@@ -208,7 +208,6 @@ This document provides a comprehensive overview of the microgateway's features a
 ### 🔮 **Planned Enhancements**
 - **Filter System**: Request/response filtering with custom scripts
 - **Webhook Support**: Event notifications and integrations
-- **API Rate Limiting**: Advanced rate limiting with burst support
 - **Circuit Breaker**: Automatic failure detection and recovery
 - **Load Balancing**: Multiple LLM instance load balancing
 
@@ -227,7 +226,7 @@ This document provides a comprehensive overview of the microgateway's features a
 | Budget Control | None | ✅ Real-time |
 | Analytics | None | ✅ Comprehensive |
 | Multi-Provider | Manual | ✅ Unified |
-| Rate Limiting | Provider-only | ✅ Application-level |
+| Rate Limiting | Provider-only | ✅ Per LLM, by App, user, key or model |
 | Cost Tracking | Manual | ✅ Automatic |
 
 ### vs. Other API Gateways

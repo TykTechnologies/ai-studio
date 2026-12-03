@@ -182,6 +182,8 @@ The following examples in `examples/plugins/` demonstrate specific patterns and 
 
 **Description**: Comprehensive example showing a **multi-capability plugin** that implements rate limiting across the entire request/response lifecycle with a custom UI dashboard.
 
+> This is an example of a multi-phase plugin, not the way to rate limit traffic: Microgateways have [built-in rate limiting](rate-limiting.md) since 2.4, set per LLM in the LLM Editor.
+
 **Key Features**:
 - **PostAuth**: Check rate limits before proxying to LLM
 - **Response**: Update counters after successful response
@@ -192,7 +194,7 @@ The following examples in `examples/plugins/` demonstrate specific patterns and 
 - Custom RPC methods for UI interaction
 
 **Use Cases**:
-- Advanced rate limiting beyond built-in budget controls
+- Learning how to keep state across a request's phases
 - Multi-phase request processing
 - Building plugins with custom UIs
 - Stateful plugin logic with KV storage

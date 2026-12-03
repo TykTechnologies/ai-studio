@@ -213,7 +213,9 @@ by the LLM's `plugin_ids`, which the hub sends in that order
 the order below holds only if the plugins were installed in that order.
 
 **Recommended `post_auth` order:** LLM Firewall (if run in `post_auth`) →
-response caches → Rate Limiter → Prompt Compressor → LLM Load Balancer.
+response caches → Prompt Compressor → LLM Load Balancer. Rate limiting is
+built into the Microgateway since 2.4 (features/RateLimiting.md) and is not
+a plugin in this chain.
 
 - **Caches before the compressor.** A hit answers in `post_auth` and the
   compressor never runs. Keys come from the client's body, so a policy
@@ -240,22 +242,15 @@ response caches → Rate Limiter → Prompt Compressor → LLM Load Balancer.
     for a hit. Both caches drop them in `storableHeaders`: Advanced LLM
     Cache 1.3.0 when storing and again when replaying (w3m), LLM Cache
     1.3.0 likewise (d8r).
-- **Rate Limiter before the compressor.** It does not read the body (keys
-  are App, user, LLM, API key). It has no pre-request token estimate: token
-  rules add the vendor's reported usage once per request, from the response
-  hooks. That usage is what the vendor counted for the compressed body, so
-  compression is reflected whatever the order. Cache reads count where the
-  vendor's total includes them (OpenAI, Google, Bedrock) and not where
-  there is no total (Anthropic: input + output). Putting it first means a
-  request refused with 429 is never compressed. Cache hits before it are
-  not rate limited at all. A request answered before the vendor (a block
-  later in the chain, a request filter) never runs the response hooks that
-  give back its concurrent slots. From 1.2.0 the plugin keeps an in-process
-  record of each request's slots and a sweep releases those of requests
-  older than 10 minutes; its own 429 or 503 releases the slots earlier
-  rules took at once (1g2). The record is per process: a plugin restart
-  forgets it (8xf.33), and with a shared Redis each gateway releases only
-  its own requests' slots.
+- **Built-in rate limiting runs after every `post_auth` plugin**, beside
+  the budget check on the `/llm/` hop (2.4; it replaces the Rate Limiter
+  plugin, whose edges skip its hooks). A cache hit or any other answer from
+  a `post_auth` plugin is not rate limited, and a request refused with 429
+  has already been compressed (the compressor's savings record for it
+  ages out, as for a cache hit). Token rules count the vendor's reported
+  usage, which is what the vendor counted for the compressed body, so
+  compression is reflected. Concurrent slots are given back on every exit,
+  so the plugin's 10 minute sweep (8xf.33) is gone.
 - **LLM Firewall screens the client's body.** By default it runs in
   `pre_auth`, before every `post_auth` plugin, so compression can neither
   hide a phrase (levels 2 and 3 drop lines, cut head and tail, mask turns)

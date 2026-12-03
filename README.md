@@ -54,7 +54,7 @@ The heart of secure AI integration, providing:
 - **Multi-vendor LLM support**: OpenAI, Anthropic, Mistral, Gemini Platform (Vertex), Bedrock, Gemini, Huggingface, Ollama, and custom models
 - **Secure API proxying**: Centralized access control and credential management  
 - **Usage monitoring**: Real-time tracking of costs, usage patterns, and performance
-- **Rate limiting**: Prevent excessive token consumption and manage budgets
+- **Rate limiting**: Per-LLM limits on requests, tokens and concurrent requests, built into Microgateways
 - **Content filtering**: Scriptable policy enforcement for data security
 
 ### AI Portal  
@@ -181,6 +181,7 @@ Tyk AI Studio is available in two editions:
 | **User Management & RBAC** | ✅ | ✅ |
 | **Hub-and-Spoke Deployment** | ✅ | ✅ |
 | **Cost Tracking & Analytics** | ✅ | ✅ |
+| **Rate Limiting** (built into Microgateways) | ✅ | ✅ |
 | **Plugin System** | ✅ | ✅ |
 | **Budget Management** | ❌ | ✅ |
 | **Budget Enforcement** | ❌ | ✅ |
