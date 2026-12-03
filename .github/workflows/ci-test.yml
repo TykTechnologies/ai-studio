@@ -11,6 +11,10 @@ on:
   push:
     branches:
       - main
+  # The merge queue: CI Gate must pass on the queued merge commit too.
+  # Outside pull_request the dependency guard is skipped (CI Gate counts
+  # that as passed) and Detect Changes runs every job.
+  merge_group:
   # A full run on any branch: every test re-runs and coverage is collected.
   # Use it on a pull request to bypass the test cache.
   workflow_dispatch:
@@ -91,7 +95,8 @@ jobs:
   # ==========================================================================
   # Changes: which parts of the tree a pull request touches. Jobs whose
   # inputs did not change are skipped; CI Gate counts a skipped job as
-  # passed. Everything runs on pushes, manual runs and in full mode.
+  # passed. Everything runs on pushes, merge groups, manual runs and in
+  # full mode.
   # ==========================================================================
   changes:
     name: Detect Changes
