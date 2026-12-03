@@ -131,6 +131,12 @@ jobs:
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The workflow's own token, for Claude's inline comments (they come
+          # from github-actions[bot]). Without it the action swaps an OIDC
+          # token for a Claude GitHub App token, and that exchange refuses
+          # pull_request_target runs (401 Invalid OIDC token). The verdict is
+          # still submitted as review-goober, below.
+          github_token: ${{ github.token }}
           prompt: |
             You are reviewing PR #${{ github.event.pull_request.number }} in ${{ github.repository }}.
             Base branch: origin/${{ github.base_ref }}. The PR is checked out at HEAD,
