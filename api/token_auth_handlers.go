@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
@@ -36,7 +37,7 @@ func respondTokenAuthError(c *gin.Context, err error) {
 	case errors.Is(err, tokenauth.ErrNotFound), errors.Is(err, gorm.ErrRecordNotFound):
 		jsonError(c, http.StatusNotFound, "Not Found", "Not found")
 	case errors.Is(err, tokenauth.ErrInvalid):
-		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		jsonError(c, http.StatusBadRequest, "Bad Request", strings.TrimPrefix(err.Error(), tokenauth.ErrInvalid.Error()+": "))
 	case errors.As(err, &inUse), errors.As(err, &taken):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 	default:
