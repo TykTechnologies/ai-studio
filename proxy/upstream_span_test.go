@@ -18,6 +18,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/ratelimit"
 )
 
 // traceSpans returns the test trace's ended spans once want(spans) holds.
@@ -387,4 +388,39 @@ func TestUpstreamSpans_OffPathAllocatesNothing(t *testing.T) {
 		markHopBlocked(r.Context(), "budget")
 	})
 	assert.Zero(t, allocs)
+}
+
+// A request the /llm/ hop's rate limiter refuses (TAS-50, 429) ends the hop
+// span the handler adopted, as an error with the status, and never opens a
+// client span: the limiter runs before any vendor call site. Buffered and
+// streamed. (Marking it aistudio.outcome=blocked is deferred, snag
+// midsommar-clean-6305.)
+func TestUpstreamSpans_RateLimitRefusalEndsTheHopSpan(t *testing.T) {
+	rec := withSpanRecorder(t)
+	for _, ep := range []struct{ path, body string }{
+		{"/llm/rest/primary/v1/chat/completions", phaseBody},
+		{"/llm/stream/primary/v1/chat/completions", `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`},
+	} {
+		t.Run(ep.path, func(t *testing.T) {
+			rec.Reset()
+			h := newFailoverHarness(t, serveOpenAIText("answer"), serveOpenAIText("never"), noFailover)
+			rl := newTestLimiter(t, true, nil)
+			rl.set(h.primary.ID, rlRule("rpm", ratelimit.LimitRequests, 1))
+			h.proxy.SetRateLimiter(rl)
+			resp, body := h.post(ep.path, ep.body)
+			require.Equal(t, http.StatusOK, resp.StatusCode, "%s", body)
+
+			resp, _ = h.post(ep.path, ep.body, "traceparent", phaseInbound)
+			require.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
+
+			spans := traceSpans(t, rec, has(1, "chat gpt-4o", trace.SpanKindServer))
+			hop := spansNamed(spans, "chat gpt-4o", trace.SpanKindServer)[0]
+			assert.Equal(t, phaseCallerID, hop.Parent().SpanID().String())
+			assert.Equal(t, codes.Error, hop.Status().Code)
+			assert.Equal(t, "429", phaseAttr(hop, "http.response.status_code"))
+			assert.Empty(t, spansNamed(spans, "chat gpt-4o", trace.SpanKindClient), "no vendor call, no client span")
+			assert.NotEmpty(t, spansNamed(spans, spanAuth, trace.SpanKindInternal))
+			assert.Len(t, h.primaryVendor.calls(), 1, "only the first request reached the vendor")
+		})
+	}
 }
