@@ -5,11 +5,14 @@ weight: 8
 
 # Observability
 
-The AI Gateway exports Prometheus metrics following the
+The AI Gateway exports metrics following the
 [OpenTelemetry GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/)
-and OpenTelemetry distributed traces. Both work identically in the embedded
-gateway inside AI Studio and in the standalone Microgateway, because they share
-one proxy implementation.
+and OpenTelemetry distributed traces. Metrics can be scraped by Prometheus,
+pushed to an OpenTelemetry collector over OTLP, or both; traces are pushed over
+OTLP. Both work identically in the embedded gateway inside AI Studio and in the
+standalone Microgateway, because they share one proxy implementation, and both
+are configured with the standard `OTEL_*` environment variables (see
+[Exporting over OTLP](#exporting-over-otlp)).
 
 > This is about the **gateway data path**. Anonymised product usage statistics
 > are a separate system — see [Telemetry](./telemetry.md) — and per-app cost
@@ -17,6 +20,9 @@ one proxy implementation.
 > the database rather than these metrics.
 
 ## Enabling the metrics endpoint
+
+To push metrics to an OpenTelemetry collector instead of (or as well as)
+being scraped, see [Exporting over OTLP](#exporting-over-otlp).
 
 `/metrics` is **secure by default**. Unless you set an auth token or explicitly
 allow unauthenticated access, the route is not registered at all — a Prometheus
@@ -187,40 +193,308 @@ sum by (app_id) (rate(aistudio_llm_cost_total[1h]))
 sum(rate(aistudio_policy_blocks_total[5m])) / sum(rate(aistudio_llm_requests_total[5m]))
 ```
 
-## Tracing
+## Exporting over OTLP
 
-Span export is disabled by default. To enable it:
+AI Studio and the Microgateway export traces and metrics to any
+OpenTelemetry collector or OTLP backend, configured with the standard
+[OpenTelemetry environment variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/).
+Export is off by default. Each plane reads its own environment, so you can
+send Studio and your edge gateways to different places.
+
+::: warning The generic endpoint turns on traces AND metrics
+Setting `OTEL_EXPORTER_OTLP_ENDPOINT` turns on **both** signals, as in every
+OpenTelemetry SDK. If you set it for traces only, metrics are pushed to the
+same collector too. To export one signal, use its own endpoint variable, or
+switch the other off with `OTEL_TRACES_EXPORTER=none` /
+`OTEL_METRICS_EXPORTER=none`.
+:::
+
+| You set | Traces | Metrics |
+|---|---|---|
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | on | **on** |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | on | off |
+| `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | off | on |
+| `ENABLE_TRACING=true` + `TRACING_ENDPOINT` (legacy) | on | off |
+| `OTEL_TRACES_EXPORTER=none` | off | unchanged |
+| `OTEL_METRICS_EXPORTER=none` | unchanged | off |
+| `OTEL_SDK_DISABLED=true` | off | off |
+
+A signal-specific endpoint wins over the generic one for its signal.
+
+### Quick start
+
+Traces and metrics to one collector over gRPC:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector.observability:4317
+```
+
+The same over OTLP/HTTP. With the generic endpoint, each signal's path
+(`/v1/traces`, `/v1/metrics`) is appended for you:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector.observability:4318
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+```
+
+Traces only (metrics stay on the Prometheus endpoint):
+
+```bash
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://otel-collector.observability:4317
+```
+
+Metrics pushed from an edge gateway that no Prometheus scrapes:
+
+```bash
+OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=http://otel-collector.observability:4318/v1/metrics
+OTEL_EXPORTER_OTLP_METRICS_PROTOCOL=http/protobuf
+ENABLE_METRICS=false        # no /metrics route; push continues
+```
+
+A signal-specific URL is used exactly as given, so over OTLP/HTTP it must
+include the path (`/v1/traces` or `/v1/metrics`).
+
+### Configuration reference
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | — | Collector for traces **and** metrics. Must be an `http://` or `https://` URL |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | — | Collector for traces only (full URL) |
+| `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | — | Collector for metrics only (full URL) |
+| `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_EXPORTER_OTLP_[TRACES_\|METRICS_]PROTOCOL` | `grpc` | `grpc` or `http/protobuf`. Other values (such as `http/json`) are refused and that signal stays off |
+| `OTEL_EXPORTER_OTLP_[TRACES_\|METRICS_]HEADERS` | — | Headers as `key=value` pairs, comma separated, values percent-encoded. Credential headers need TLS (see below) |
+| `OTEL_EXPORTER_OTLP_[TRACES_\|METRICS_]INSECURE`, `..._CERTIFICATE`, `..._CLIENT_CERTIFICATE`, `..._CLIENT_KEY`, `..._TIMEOUT`, `..._COMPRESSION` | SDK defaults | Read by the OpenTelemetry SDK |
+| `OTEL_TRACES_EXPORTER` | `otlp` | `none` turns trace export off |
+| `OTEL_METRICS_EXPORTER` | `otlp` | `none` turns metrics push off |
+| `OTEL_SDK_DISABLED` | `false` | `true` turns all OTLP export off |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | parent-based, always on | For example `parentbased_traceidratio` and `0.1` keep about a tenth of the traces that start at the gateway, and always follow an inbound `traceparent`'s sampled flag |
+| `OTEL_METRIC_EXPORT_INTERVAL` | `60000` | Metrics push interval in milliseconds |
+| `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | — | Override or extend the [resource](#resource-attributes) |
+| `TYK_OTEL_ALLOW_INSECURE_CREDENTIALS` | `false` | Let credential headers go over cleartext (logged as a warning) |
+| `ENABLE_METRICS` | `true` | Serve the Prometheus `/metrics` endpoint. Studio also reads `METRICS_ENABLED`, which wins if both are set. Push does not depend on it |
+| `ENABLE_TRACING`, `TRACING_ENDPOINT` | `false`, — | Legacy trace export (see below) |
+
+On Studio, these may be set in the process environment or in the file passed
+with `-env`; a variable already set in the process environment wins.
+
+**Endpoints must be URLs.** An `OTEL_EXPORTER_OTLP_*ENDPOINT` without a scheme
+(`otel-collector:4317`) is refused at startup with an error naming the
+variable (for example
+`Tracing disabled: OTEL_EXPORTER_OTLP_ENDPOINT must be an http:// or https:// URL`),
+and that signal stays off. Use `http://` for a collector without TLS and
+`https://` for one with TLS. Credentials in an endpoint URL are refused too.
+
+**Credentials never go in clear.** Credential headers in
+`OTEL_EXPORTER_OTLP_*HEADERS` (`Authorization`, API keys, tokens and similar)
+are refused over an `http://` endpoint or with
+`OTEL_EXPORTER_OTLP_INSECURE=true`, unless
+`TYK_OTEL_ALLOW_INSECURE_CREDENTIALS=true`. Errors and warnings name the
+variable, never a value.
+
+**Configuration errors never stop the process.** An invalid setting is logged
+at startup (`Tracing disabled: ...`, `OTLP metrics push disabled: ...`), and
+the node runs without that signal.
+
+### Legacy `ENABLE_TRACING` and `TRACING_ENDPOINT`
+
+The settings from earlier releases keep working unchanged:
 
 ```bash
 ENABLE_TRACING=true
 TRACING_ENDPOINT=otel-collector.observability:4317
 ```
 
-A bare `host:port` is dialled without TLS; give an `https://` URL to use TLS.
-In Helm:
+- `TRACING_ENDPOINT` is always OTLP over **gRPC**, whatever
+  `OTEL_EXPORTER_OTLP_PROTOCOL` says. A bare `host:port` is dialled without
+  TLS; an `https://` URL uses TLS.
+- They export traces only. For OTLP metrics, add
+  `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`.
+- An `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` wins:
+  `TRACING_ENDPOINT` is then ignored, with an info line
+  (`an OTEL_EXPORTER_OTLP_[TRACES_]ENDPOINT is set, so TRACING_ENDPOINT is ignored`).
+- `OTEL_TRACES_EXPORTER=none` and `OTEL_SDK_DISABLED=true` switch the legacy
+  export off as well.
 
-```yaml
-microgateway:
-  tracing:
-    enabled: true
-    endpoint: "otel-collector.observability:4317"
+### Resource attributes
+
+Every span and pushed metric carries the resource of the node that exported
+it:
+
+| Attribute | Studio | Microgateway |
+|---|---|---|
+| `service.name` | `tyk-ai-studio` | `tyk-microgateway` |
+| `service.version` | release version | release version |
+| `service.instance.id` | the Studio node ID | the edge ID (`EDGE_ID`; left out on a standalone gateway) |
+| `tyk.edition` | `ce` or `ent` | `ce` or `ent` |
+| `tyk.plane` | `control` | `edge` |
+
+To split dashboards by plane, filter on `tyk.plane`; to tell nodes apart, use
+`service.instance.id`. `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`
+override or extend these, for example
+`OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=prod,cloud.region=eu-west-1`.
+
+### What is pushed
+
+OTLP push sends the same core metric set as `/metrics`: the `aistudio_*`
+series, the GenAI instruments (as their OpenTelemetry names, such as
+`gen_ai.server.request.duration`), the legacy-name series while
+`METRICS_LEGACY_NAMES=true`, and the agent tracing metrics. Push and scrape
+read the same aggregation, so they agree.
+
+These stay **Prometheus only**: the Go runtime and process collectors
+(`go_*`, `process_*`) and the Microgateway's own `microgateway_*` collectors
+(database pools, SQLite size, control link, config source). Scrape `/metrics`
+as well if you need them.
+
+### When the collector is unavailable
+
+Export never blocks or fails a request. A collector that cannot be reached
+costs a warning in the log (for metrics, at most one a minute, with the count
+of failed exports), and the gateway keeps serving.
+
+On graceful shutdown the last metrics interval and the pending spans are
+flushed, each bounded by 5 seconds, so a stopping node with an unreachable
+collector takes up to about 10 seconds longer to exit.
+
+### Enterprise: agent tracing exporters file
+
+In the Enterprise Edition, [Agent Call Tracing](./agent-tracing.md#opentelemetry-export)
+has its own exporters file (`AGENT_TRACING_EXPORTERS_FILE`) with presets for
+OTLP backends. It is separate from the `OTEL_*` variables and from each
+other:
+
+- The `OTEL_*` variables configure the gateway's own spans and core metrics.
+  The exporters file configures the agent traces (and, with
+  `signals: [metrics]`, the agent metrics).
+- An exporters file entry with `signals: [metrics]` and `core_metrics: true`
+  receives Studio's whole core metric set as well. **Do not** also point
+  `OTEL_EXPORTER_OTLP_[METRICS_]ENDPOINT` at the same collector: both push, and
+  it receives every metric twice. Use one or the other. Edge gateways push
+  their core metrics through the `OTEL_*` variables only.
+- While agent-trace export is running, a gateway call is described once, by
+  the assembled agent trace: the gateway's live hop and phase spans are not
+  exported. An edge that sets `AGENT_TRACING_KEEP_LIVE_SPAN=true` exports its
+  live spans to its own `OTEL_*` collector, linked to the agent trace. See
+  [Agent Call Tracing](./agent-tracing.md).
+
+### Examples
+
+**Arize AX** (traces only, over OTLP/HTTP with header authentication):
+
+```bash
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://otlp.arize.com/v1/traces
+OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf
+OTEL_EXPORTER_OTLP_TRACES_HEADERS=space_id=<your-space-id>,api_key=<your-api-key>
+OTEL_RESOURCE_ATTRIBUTES=openinference.project.name=tyk-ai-gateway
 ```
 
-Each proxy hop produces one span named `{operation} {model}` (for example
-`chat gpt-4o`), carrying the same `gen_ai.*` attributes as the metrics, with the
-status set to error and `http.response.status_code` recorded on failures.
+The traces-specific endpoint keeps metrics off: with the generic
+`OTEL_EXPORTER_OTLP_ENDPOINT`, metrics would be pushed to Arize too.
+`openinference.project.name` names the Arize project the traces are filed
+under.
+
+**Grafana Cloud** (traces and metrics, OTLP/HTTP with Basic authentication):
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=https://otlp-gateway-<zone>.grafana.net/otlp
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic%20<base64 of instance-id:token>
+```
+
+Header values are percent-encoded: write the space after `Basic` as `%20`.
+
+**Honeycomb** (traces):
+
+```bash
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://api.honeycomb.io/v1/traces
+OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf
+OTEL_EXPORTER_OTLP_TRACES_HEADERS=x-honeycomb-team=<your-api-key>
+```
+
+Keep keys out of plain configuration: set these variables from a secret (for
+example a Kubernetes Secret through `extraEnv`, see [Kubernetes](#kubernetes)).
+
+### Trying it locally
+
+The development stack has an opt-in collector: `make dev-otel` starts it and
+creates `dev/.env.otel` with the `OTEL_*` lines for both planes;
+`make dev-otel-dump` prints what it received. See `dev/README.md`.
+
+## Tracing
+
+Each request that reaches an LLM produces one trace on the gateway that served
+it. Spans carry metadata only (model, provider, token counts, timings, status,
+policy outcome), never prompt or response content.
+
+### Span tree
+
+One request, with the span names you will see in your backend:
+
+```text
+chat gpt-4o                       SERVER    hop span: the whole request on this gateway
+├── aistudio.auth                 INTERNAL  credential check
+│   ├── aistudio.plugin.pre_auth  INTERNAL  plugin hooks, when the LLM has any
+│   ├── aistudio.plugin.post_auth INTERNAL
+│   └── microgateway.ConfigurationSyncService/ValidateToken  CLIENT  edge only, on a token cache miss
+│       └── microgateway.ConfigurationSyncService/ValidateToken  SERVER  on AI Studio (hub)
+├── aistudio.filters              INTERNAL  request filters and guardrails
+├── aistudio.translate            INTERNAL  /ai/ and /anthropic/ endpoints only
+├── chat gpt-4o                   CLIENT    the vendor call
+└── aistudio.analyze              INTERNAL  response analysis (usage, cost, logging)
+```
+
+- **Hop span** (`SERVER`): named `{operation} {model}` (for example
+  `chat gpt-4o`), with the same `gen_ai.*` attributes as the metrics. Its
+  status is Error, with `http.response.status_code`, for a response >= 400. A
+  request that never reaches an LLM handler (refused by authentication, not
+  found) keeps the name `aistudio.request`; a failed authentication shows as
+  `aistudio.request` with an `aistudio.auth` child whose `error.type` is
+  `unauthenticated` or `forbidden`.
+- **Vendor call** (`CLIENT`): `gen_ai.provider.name`, `gen_ai.request.model`,
+  `server.address`, `server.port`, `http.response.status_code` and
+  `aistudio.upstream.time_to_first_byte` (seconds). For a stream it covers the
+  whole upstream read. With failover there is one per attempt.
+- **`aistudio.analyze`**: `gen_ai.usage.input_tokens`,
+  `gen_ai.usage.output_tokens` and `gen_ai.response.model`. It runs after the
+  response is sent, so it may end after the hop span.
+- **Policy blocks** are not errors: the span that blocked (and the hop span)
+  carry `aistudio.outcome=blocked` and `aistudio.block.reason` (the filter or
+  hook that blocked, or `budget`, `request_filter`, `response_filter`,
+  `rate_limit`), and the status stays unset. A blocked request has no vendor
+  call span.
+- **Hub RPCs:** the only call from an edge to AI Studio made while serving a
+  request is the token validation on a cache miss, and it joins the request's
+  trace, so an edge request and its hub lookup appear as one trace. Background
+  RPCs (registration, configuration sync, analytics) start their own traces.
+  The long-lived configuration stream is not traced.
 
 ### Trace propagation
 
 The gateway **joins the caller's trace** rather than starting a new one: an
-inbound `traceparent` is extracted and the upstream request carries it onward. A
-request therefore stays on a single trace from your ingress, through Tyk, to the
-model server.
+inbound `traceparent` is extracted and the upstream request carries it onward,
+with the vendor call span as its parent. A request therefore stays on a single
+trace from your ingress, through Tyk, to the model server.
 
 This works **whether or not tracing is enabled**. The W3C propagator is installed
 unconditionally, so enabling tracing changes whether the gateway *records* spans,
 not whether it *propagates* them. If you already trace either side of the
 gateway, you get an unbroken trace without turning anything on here.
+
+### Log correlation
+
+Log lines written while a request is served carry `trace_id` and `span_id`
+(32 and 16 lowercase hex characters), so you can jump from a log line to its
+trace:
+
+```text
+DBG LLM proxy upstream host: api.openai.com (llm=OpenAI) span_id=aada9c555de074aa trace_id=c4d71ad0e5a05fcb2f475482ba0a9ada
+```
+
+The fields are added on the request path only (the proxy and the
+Microgateway's request handling), on both planes. They appear whenever the
+request has a trace context: the gateway's own span when export is on, or the
+caller's `traceparent` when it is off. Lines with no request in scope have no
+such fields.
 
 ## Per-request gateway timing (Server-Timing)
 
@@ -273,6 +547,22 @@ microgateway:
   tracing:
     enabled: true
     endpoint: "otel-collector.observability:4317"
+```
+
+`tracing.*` sets the legacy `ENABLE_TRACING` / `TRACING_ENDPOINT`. For the
+`OTEL_*` variables (OTLP metrics push, OTLP/HTTP, headers), use `extraEnv`,
+on the Studio chart and on `microgateway`, taking credentials from a Secret:
+
+```yaml
+microgateway:
+  extraEnv:
+    - name: OTEL_EXPORTER_OTLP_ENDPOINT
+      value: "https://otlp.example.com:4317"
+    - name: OTEL_EXPORTER_OTLP_HEADERS
+      valueFrom:
+        secretKeyRef:
+          name: otlp-credentials
+          key: headers          # e.g. "authorization=Bearer%20<token>"
 ```
 
 When running more than one replica, each pod registers with the control plane
