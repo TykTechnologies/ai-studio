@@ -39,9 +39,10 @@ const withKey = (rule) => ({ ...rule, key: rule.id ? `id-${rule.id}` : `new-${++
  * was loaded at: when someone else saved in between, the API answers 409
  * and the drawer keeps the edits on screen and offers a reload. readOnly
  * (no LLM write) shows the rules without edit controls. onRules gets the
- * stored rules after each load and save.
+ * stored rules after each load and save. hasAllowedModels (whether the LLM
+ * has an allowed-models list) feeds the rule form's warnings.
  */
-const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], readOnly = false, onRules }) => {
+const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], hasAllowedModels, readOnly = false, onRules }) => {
   const onRulesRef = useRef(onRules);
   onRulesRef.current = onRules;
   const [rules, setRules] = useState([]);
@@ -265,6 +266,7 @@ const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], re
         open={!!editing}
         rule={editing}
         modelOptions={modelOptions}
+        llm={{ name: llmName, hasAllowedModels }}
         onSave={applyRule}
         onCancel={() => setEditing(null)}
       />

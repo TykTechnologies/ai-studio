@@ -9,7 +9,17 @@ import RateLimitsSection from "./RateLimitsSection";
 import RateLimitRuleForm from "./RateLimitRuleForm";
 import { PermissionsProvider } from "../../../context/PermissionsContext";
 import { clearIdentity } from "../../../utils/identityStore";
-import { validateRule, newRule, fromFormRule, toFormRule, literalModelName, rateLimitModelOptions } from "./rateLimitRules";
+import {
+  validateRule,
+  newRule,
+  fromFormRule,
+  toFormRule,
+  literalModelName,
+  rateLimitModelOptions,
+  toggleDimension,
+  llmSlug,
+  ruleWarnings,
+} from "./rateLimitRules";
 
 jest.mock("../../../utils/apiClient", () => ({
   __esModule: true,
@@ -100,7 +110,7 @@ describe("RateLimitsDrawer", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
     expect(within(dialog).getByText("Window must be between 10 and 3600 seconds")).toBeInTheDocument();
     fireEvent.change(within(dialog).getByRole("spinbutton", { name: /Window/ }), { target: { value: "120" } });
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "User" }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "User (App owner)" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add rate limit" })).not.toBeInTheDocument());
@@ -273,5 +283,74 @@ describe("model suggestions", () => {
         allowed_models: ["^gpt-4o$", "^gpt-4o-mini$", "^gpt-4.*$"],
       }),
     ).toEqual(["gpt-4o", "us.anthropic.claude-sonnet-4", "gpt-4o-mini"]);
+  });
+});
+
+describe("rule form guidance", () => {
+  const renderForm = (rule, llm = { name: "GPT 4o", hasAllowedModels: true }) =>
+    render(
+      <ThemeProvider theme={testTheme}>
+        <RateLimitRuleForm open rule={rule} llm={llm} modelOptions={["gpt-4o"]} onSave={jest.fn()} onCancel={jest.fn()} />
+      </ThemeProvider>,
+    );
+  const checkbox = (name) => screen.getByRole("checkbox", { name });
+
+  it("explains Models and the counting split", () => {
+    renderForm(newRule());
+    expect(screen.getByText(/Which requested models the rule applies to \(a filter\)/)).toBeInTheDocument();
+    expect(screen.getByText(/How the limit is split/)).toBeInTheDocument();
+  });
+
+  it("makes Global exclusive", () => {
+    renderForm(newRule());
+    expect(checkbox("App")).toBeChecked();
+    fireEvent.click(checkbox("Global (one counter)"));
+    expect(checkbox("Global (one counter)")).toBeChecked();
+    expect(checkbox("App")).not.toBeChecked();
+    fireEvent.click(checkbox("Requested model"));
+    expect(checkbox("Requested model")).toBeChecked();
+    expect(checkbox("Global (one counter)")).not.toBeChecked();
+
+    expect(toggleDimension(["app_id", "model"], "global")).toEqual(["global"]);
+    expect(toggleDimension(["global"], "user_id")).toEqual(["user_id"]);
+    expect(toggleDimension(["global", "app_id"], "global")).toEqual(["app_id"]);
+  });
+
+  it("offers LLM as a dimension only on rules that already have it", () => {
+    const { unmount } = renderForm(newRule());
+    expect(screen.queryByRole("checkbox", { name: "LLM" })).not.toBeInTheDocument();
+    unmount();
+    renderForm(toFormRule({ ...fromFormRule({ ...newRule(), name: "x", limit_value: "1" }), dimensions: ["llm_slug"] }));
+    expect(checkbox("LLM")).toBeChecked();
+  });
+
+  it("labels User as the App owner and says what an API key match value is", () => {
+    renderForm({ ...newRule(), match: [{ key: "api_key", value: "" }] });
+    expect(checkbox("User (App owner)")).toBeInTheDocument();
+    expect(screen.getByText(/SHA-256 hex of the credential/)).toBeInTheDocument();
+  });
+
+  it("warns about rules that never apply", () => {
+    renderForm({ ...newRule(), models: ["gpt-4o"], match: [{ key: "llm_slug", value: "other" }, { key: "model", value: "gpt-4o-mini" }] });
+    expect(screen.getByText(/this LLM's slug is "gpt-4o", so the rule never applies/)).toBeInTheDocument();
+    expect(screen.getByText(/"gpt-4o-mini" is not in Models/)).toBeInTheDocument();
+  });
+
+  it("warns about per-model counting on an LLM with no allowed models", () => {
+    renderForm({ ...newRule(), dimensions: ["model"] }, { name: "GPT", hasAllowedModels: false });
+    expect(screen.getByText(/each name gets its own counter/)).toBeInTheDocument();
+  });
+
+  it("computes warnings only when sure", () => {
+    const rule = (over) => ({ ...newRule(), ...over });
+    expect(llmSlug("GPT-4o (EU)")).toBe("gpt-4o-eu");
+    expect(llmSlug("A & B")).toBeNull(); // gosimple/slug: "a-and-b"
+    expect(llmSlug("my_llm")).toBeNull(); // gosimple/slug keeps "_"
+    expect(llmSlug("Café")).toBeNull();
+    expect(ruleWarnings(rule({ match: [{ key: "llm_slug", value: "gpt-4o-eu" }] }), { name: "GPT-4o (EU)" })).toEqual([]);
+    expect(ruleWarnings(rule({ match: [{ key: "llm_slug", value: "x" }] }), { name: "A & B" })).toEqual([]);
+    expect(ruleWarnings(rule({ match: [{ key: "model", value: "m" }] }), {})).toEqual([]); // empty Models: every model
+    expect(ruleWarnings(rule({ dimensions: ["model"], models: ["a"] }), { hasAllowedModels: false })).toEqual([]);
+    expect(ruleWarnings(rule({ dimensions: ["model"] }), { hasAllowedModels: undefined })).toEqual([]);
   });
 });

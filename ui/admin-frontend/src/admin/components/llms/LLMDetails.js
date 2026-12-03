@@ -753,6 +753,7 @@ const LLMDetails = () => {
           llmName={llm.attributes.name}
           workspaceId={llm.attributes.workspace_id}
           modelOptions={rateLimitModelOptions(llm.attributes)}
+          hasAllowedModels={(llm.attributes.allowed_models || []).length > 0}
         />
 
         <Section title="Model Configuration">
