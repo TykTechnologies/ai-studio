@@ -491,7 +491,7 @@ Entry keys:
 | `name` | required | Unique name, used in the metrics |
 | `preset` | `generic` | `langfuse` or `datadog_llmobs` set protocol, path, headers and auth |
 | `protocol` | `grpc` | `grpc` or `http/protobuf` |
-| `endpoint` | required | `host:port` for gRPC, a URL for HTTP; never with `user:pass@` |
+| `endpoint` | required | `host:port` or an `http(s)://` URL for gRPC, a URL for HTTP; never with `user:pass@` |
 | `tls` | system roots | `ca_file`, `cert_file`, `key_file`, `insecure` |
 | `headers`, `auth` | none | Values may be `env:NAME` or `file:/path` |
 | `compression`, `timeout` | `gzip`, `10s` | |
@@ -511,6 +511,8 @@ What each preset sets:
 **Credentials never go in clear.** An entry with credentials and an `http://` endpoint or `tls.insecure` is refused unless `allow_insecure_credentials: true` is set. Credentials here means `auth` values, or headers such as `Authorization`, `x-api-key`, `dd-api-key` or any name containing token or secret. Keep secrets out of the file itself by using `env:` or `file:` references.
 
 A bad exporters file turns export off, not tracing.
+
+**Resource.** Exported spans and agent metrics carry `service.name` (`tyk-ai-studio`), `service.version`, `service.instance.id` (the exporting Studio node), `tyk.edition` (`ent`) and `tyk.plane` (`control`). These are the same resource attributes as Studio's own traces. As for those, `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` override or extend them.
 
 **How export runs:**
 
@@ -671,6 +673,7 @@ From the Tyk Weaver registry the exporter is checked against:
 | `tyk.credential.id` | string | Opaque id of the credential that made the call. |
 | `tyk.datasource.id` | string | Studio catalogue id of the datasource. |
 | `tyk.duration.upper_bound` | string | "true" when the duration is an upper bound (an inferred client-side tool). |
+| `tyk.edition` | string | Resource: Tyk AI Studio edition of the exporting node: ce or ent. |
 | `tyk.event.name` | string | Name of the policy, filter or target of the event. |
 | `tyk.event.outcome` | string | Outcome of the gateway event: allow, block, skip, ... |
 | `tyk.event.reason` | string | Reason given for the gateway event. |
@@ -683,6 +686,7 @@ From the Tyk Weaver registry the exporter is checked against:
 | `tyk.llm.id` | string | Studio catalogue id of the LLM. |
 | `tyk.mcp.server` | string | MCP server the tool belongs to. |
 | `tyk.openai.previous_response_id` | string | OpenAI Responses previous_response_id the request chained to. |
+| `tyk.plane` | string | Resource: plane of the exporting node: control (AI Studio) or edge (microgateway). |
 | `tyk.policy.id` | string | Policy of a policy event. |
 | `tyk.request.id` | string | The gateway's request id (X-Tyk-AI-Request-ID) on an LLM span where a guardrail or filter acted: the id its compliance events record as metadata.request_id. |
 | `tyk.rollup.cost_micros` | int | Cost under an agent span, in micro-units. |
