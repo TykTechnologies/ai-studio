@@ -45,12 +45,15 @@ func stepOf(r result) step {
 // gateway is either side of the comparison: what the script talks to.
 type gateway struct {
 	post func(path, body string) result
+	// held starts a stream the upstream holds; release ends it normally
+	// and reads it to its end.
 	held func(path string) (release func())
 	up   *upstream
 	// slotsReleased waits until the side's limiter has given back the
 	// concurrent slots of the requests that ended. The built-in releases
-	// before the response ends (a no-op there); the plugin releases in its
-	// response phase, after the stream.
+	// in the handler, before the response's end reaches the client, so
+	// there is nothing to wait for; the plugin releases in its response
+	// phase, after the stream.
 	slotsReleased func()
 }
 
@@ -147,7 +150,7 @@ func TestUpgradeFromPlugin122_SameAnswersAndOnlyTheBuiltinCounts(t *testing.T) {
 			before := startEdge(t, up, edgeOptions{plugins: []edgePlugin{{name: "rate-limiter", bin: asBefore,
 				hooks: []string{"post_auth", "on_response"}, config: cfg}}})
 			warmPlugin(t, before)
-			want := c.script(gateway{post: before.post, up: up, held: func(p string) func() { return before.openHeld(up, p, true) },
+			want := c.script(gateway{post: before.post, up: up, held: func(p string) func() { return before.openHeldStream(up, p) },
 				slotsReleased: func() { pluginSlotsReleased(t, before) }})
 			before.stop()
 
@@ -235,10 +238,10 @@ func pluginSlotsReleased(t *testing.T, e *edge) {
 	}, 10*time.Second, 20*time.Millisecond, "the plugin still holds %d concurrent slots", inUse)
 }
 
-// heldOn opens a held streaming request on base with key.
+// heldOn opens a held streaming request on base with key (openHeldStream).
 func heldOn(t *testing.T, base, key string, up *upstream, path string) func() {
 	e := &edge{t: t, baseURL: base, token: key}
-	return e.openHeld(up, path, true)
+	return e.openHeldStream(up, path)
 }
 
 func studioDB(t *testing.T) *gorm.DB {

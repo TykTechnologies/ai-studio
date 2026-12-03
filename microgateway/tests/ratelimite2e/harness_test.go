@@ -518,6 +518,34 @@ func (e *edge) openHeld(up *upstream, path string, stream bool) (cancel func()) 
 	}
 }
 
+// openHeldStream starts a streaming request the upstream holds open and
+// returns once its first chunk arrived. finish lets the upstream end the
+// stream and reads the response to its end: the request completes
+// normally, from the client's side too.
+func (e *edge) openHeldStream(up *upstream, path string) (finish func()) {
+	e.t.Helper()
+	before := up.held.Load()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.baseURL+path, strings.NewReader(chat(path, "HOLD", true)))
+	require.NoError(e.t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+e.token)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(e.t, err)
+	require.Equal(e.t, http.StatusOK, resp.StatusCode)
+	body := bufio.NewReader(resp.Body)
+	_, err = body.ReadString('\n')
+	require.NoError(e.t, err)
+	require.Eventually(e.t, func() bool { return up.held.Load() > before }, 10*time.Second, 10*time.Millisecond, "the upstream never held the request")
+	return func() {
+		defer cancel()
+		defer resp.Body.Close()
+		up.releaseAll()
+		_, err := io.Copy(io.Discard, body)
+		require.NoError(e.t, err, "the stream did not end normally")
+	}
+}
+
 // wirePluginLicensing wires the licensing service into the plugin manager,
 // as cmd/microgateway does: plugins start only once it is. The Enterprise
 // edition validates a license at start (TYK_AI_LICENSE): without one, a
