@@ -763,6 +763,16 @@ definitions:
       slug:
         type: string
     type: object
+  api.AppTokenBindingInput:
+    properties:
+      client_id:
+        type: string
+      issuer_id:
+        type: integer
+      tenant_id:
+        description: TenantID and ClientID are the token's tenant and client id claims.
+        type: string
+    type: object
   api.AppUsageSummary:
     properties:
       app_id:
@@ -1868,7 +1878,6 @@ definitions:
             additionalProperties: true
             type: object
           namespace:
-            description: Always "default" in CE
             type: string
           owner_label:
             description: |-
@@ -1977,6 +1986,33 @@ definitions:
     properties:
       plugin_ids:
         description: PluginIDs in execution order; empty detaches every auth plugin.
+        items:
+          type: integer
+        type: array
+    type: object
+  api.EndpointTokenAuthInput:
+    properties:
+      allow_app_keys:
+        description: |-
+          AllowAppKeys also accepts App keys (off: refused, as with auth
+          plugins).
+        type: boolean
+      enabled:
+        type: boolean
+      issuer_ids:
+        description: IssuerIDs are the accepted issuers; empty accepts every enabled
+          one.
+        items:
+          type: integer
+        type: array
+    type: object
+  api.EndpointTokenAuthResponse:
+    properties:
+      allow_app_keys:
+        type: boolean
+      enabled:
+        type: boolean
+      issuer_ids:
         items:
           type: integer
         type: array
@@ -4529,6 +4565,124 @@ definitions:
       enabled:
         type: boolean
     type: object
+  api.TokenAuthTemplateMappingInput:
+    properties:
+      description:
+        type: string
+      permission_tag:
+        description: |-
+          PermissionTag is matched against the token's permissions claim;
+          unique.
+        type: string
+      require_approval:
+        description: |-
+          RequireApproval overrides the settings' require_approval; null
+          follows it.
+        type: boolean
+      template_app_id:
+        type: integer
+    type: object
+  api.TokenIssuerInput:
+    properties:
+      additional_claims:
+        additionalProperties:
+          type: string
+        type: object
+      audience:
+        type: string
+      ca_bundle:
+        description: |-
+          CABundle is an optional PEM bundle trusted for the issuer's
+          endpoints.
+        type: string
+      client_id_claim:
+        type: string
+      enabled:
+        type: boolean
+      issuer_url:
+        description: |-
+          IssuerURL is the tokens' iss; https. It and JWKSURI may be
+          $SECRET/ or $ENV/ references (needs secrets read).
+        type: string
+      jwks_uri:
+        description: JWKSURI is discovered from the issuer when empty.
+        type: string
+      name:
+        type: string
+      permissions_claim:
+        type: string
+      request_headers:
+        additionalProperties:
+          type: string
+        description: |-
+          RequestHeaders are sent with discovery and JWKS fetches. A value is a
+          literal (stored encrypted), a reference (needs secrets read), or
+          "[redacted]" to keep the stored value of that header.
+        type: object
+      slug:
+        description: 'Slug: lowercase letters, digits and single hyphens; unique.'
+        type: string
+      subject_claim:
+        type: string
+      tenant_claim:
+        description: |-
+          Claim names (dot paths allowed); empty means tid, azp, sub and
+          permissions.
+        type: string
+    type: object
+  api.TokenIssuerResponse:
+    properties:
+      additional_claims:
+        additionalProperties:
+          type: string
+        description: AdditionalClaims must match exactly; names may be dot paths.
+        type: object
+      audience:
+        description: Audience is checked against aud when set.
+        type: string
+      ca_bundle:
+        description: CABundle is an optional PEM bundle trusted for the issuer's endpoints.
+        type: string
+      client_id_claim:
+        type: string
+      created_at:
+        type: string
+      enabled:
+        type: boolean
+      id:
+        type: integer
+      issuer_url:
+        description: |-
+          IssuerURL is the token's iss. It and JWKSURI may be $SECRET/
+          references, resolved at the hub (secrets.ForEdge).
+        type: string
+      jwks_uri:
+        description: |-
+          JWKSURI is discovered from <issuer>/.well-known/openid-configuration
+          when empty.
+        type: string
+      name:
+        type: string
+      permissions_claim:
+        type: string
+      request_headers:
+        additionalProperties:
+          type: string
+        description: |-
+          RequestHeaders are sent with discovery and JWKS fetches (e.g.
+          Authorization for a private JWKS endpoint). Every value is a
+          credential: a literal is stored encrypted with TYK_AI_SECRET_KEY, a
+          $SECRET/ or $ENV/ reference as written.
+        type: object
+      slug:
+        type: string
+      subject_claim:
+        type: string
+      tenant_claim:
+        type: string
+      updated_at:
+        type: string
+    type: object
   api.ToolCatalogueInput:
     description: Tool Catalogue input model
     properties:
@@ -6357,6 +6511,41 @@ definitions:
       start_date:
         type: string
     type: object
+  models.AppTokenBinding:
+    properties:
+      app_id:
+        type: integer
+      approval_status:
+        description: |-
+          ApprovalStatus is approved or pending (an auto-provisioned App
+          waiting for an approver).
+        type: string
+      auto_provisioned:
+        type: boolean
+      client_id:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: integer
+      issuer_id:
+        type: integer
+      provisioned_permissions:
+        description: |-
+          Provisioning record of an auto-provisioned App: the token's
+          permissions and the template mappings it matched.
+        items:
+          type: string
+        type: array
+      provisioned_template_ids:
+        items:
+          type: integer
+        type: array
+      tenant_id:
+        type: string
+      updated_at:
+        type: string
+    type: object
   models.AppTracingSettings:
     properties:
       content_mode:
@@ -7119,6 +7308,51 @@ definitions:
         type: string
       tokens:
         type: integer
+    type: object
+  models.TokenAuthSettings:
+    properties:
+      auto_provision_enabled:
+        type: boolean
+      created_at:
+        type: string
+      jwks_cache_ttl_seconds:
+        type: integer
+      jwks_max_stale_seconds:
+        type: integer
+      provision_timeout_seconds:
+        type: integer
+      require_approval:
+        description: |-
+          RequireApproval holds auto-provisioned Apps for an approver; a
+          mapping can override it.
+        type: boolean
+      system_user_id:
+        description: SystemUserID owns auto-provisioned Apps.
+        type: integer
+      token_leeway_seconds:
+        type: integer
+      updated_at:
+        type: string
+    type: object
+  models.TokenAuthTemplateMapping:
+    properties:
+      created_at:
+        type: string
+      description:
+        type: string
+      id:
+        type: integer
+      permission_tag:
+        type: string
+      require_approval:
+        description: |-
+          RequireApproval overrides TokenAuthSettings.RequireApproval for Apps
+          provisioned through this mapping; nil follows it.
+        type: boolean
+      template_app_id:
+        type: integer
+      updated_at:
+        type: string
     type: object
   models.TykCapability:
     properties:
@@ -8200,6 +8434,16 @@ definitions:
         type: string
       role:
         type: string
+    type: object
+  tokenauth.TestResult:
+    properties:
+      error:
+        type: string
+      key_count:
+        description: |-
+          KeyCount is the number of usable signing keys in the issuer's JWKS;
+          Error says why the test failed (KeyCount is then 0).
+        type: integer
     type: object
   tykmcp.AccessReportRow:
     properties:
@@ -11138,7 +11382,9 @@ paths:
     delete:
       consumes:
       - application/json
-      description: Delete an app by its ID
+      description: Delete an app by its ID. An App that token authentication template
+        mappings use as their template cannot be deleted (409 naming the mappings'
+        permission tags).
       parameters:
       - description: App ID
         in: path
@@ -11152,6 +11398,10 @@ paths:
           description: No Content
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "500":
@@ -11866,6 +12116,92 @@ paths:
       security:
       - BearerAuth: []
       summary: Reset app budget
+      tags:
+      - apps
+  /apps/{id}/token-binding:
+    delete:
+      parameters:
+      - description: App ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Remove an App's token binding
+      tags:
+      - apps
+    get:
+      description: The issuer client the App is bound to (404 when none). Enterprise.
+      parameters:
+      - description: App ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.AppTokenBinding'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get an App's token binding
+      tags:
+      - apps
+    put:
+      consumes:
+      - application/json
+      description: Creates or changes the App's binding. A client bound to another
+        App answers 409 naming it. A new binding is approved; a changed one keeps
+        its approval state.
+      parameters:
+      - description: App ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Binding
+        in: body
+        name: binding
+        required: true
+        schema:
+          $ref: '#/definitions/api.AppTokenBindingInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.AppTokenBinding'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Bind an App to an issuer's client
       tags:
       - apps
   /apps/{id}/tools:
@@ -16891,6 +17227,80 @@ paths:
       summary: Process file embeddings for a datasource
       tags:
       - datasources
+  /datasources/{id}/token-auth:
+    get:
+      description: Whether gateway requests to the datasource accept access tokens
+        from token issuers, which issuers, and whether App keys are still accepted.
+        Off when never set. Needs datasources read; Enterprise (402 otherwise).
+      parameters:
+      - description: Datasource ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.EndpointTokenAuthResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a datasource's token authentication
+      tags:
+      - datasources
+    put:
+      consumes:
+      - application/json
+      description: 'Turns token authentication on or off for gateway requests to the
+        datasource. issuer_ids limits the accepted issuers (empty: every enabled issuer);
+        allow_app_keys keeps App keys working alongside tokens. Needs datasources
+        write; Enterprise (402 otherwise).'
+      parameters:
+      - description: Datasource ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Token authentication
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.EndpointTokenAuthInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.EndpointTokenAuthResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Set a datasource's token authentication
+      tags:
+      - datasources
   /datasources/bulk:
     post:
       consumes:
@@ -20159,6 +20569,80 @@ paths:
       summary: Rotate an LLM's resource signing key
       tags:
       - llms
+  /llms/{id}/token-auth:
+    get:
+      description: Whether gateway requests to the LLM accept access tokens from token
+        issuers, which issuers, and whether App keys are still accepted. Off when
+        never set. Needs llms read; Enterprise (402 otherwise).
+      parameters:
+      - description: LLM ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.EndpointTokenAuthResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get an LLM's token authentication
+      tags:
+      - llms
+    put:
+      consumes:
+      - application/json
+      description: 'Turns token authentication on or off for gateway requests to the
+        LLM. issuer_ids limits the accepted issuers (empty: every enabled issuer);
+        allow_app_keys keeps App keys working alongside tokens. Needs llms write;
+        Enterprise (402 otherwise).'
+      parameters:
+      - description: LLM ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Token authentication
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.EndpointTokenAuthInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.EndpointTokenAuthResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Set an LLM's token authentication
+      tags:
+      - llms
   /llms/bulk:
     post:
       consumes:
@@ -22270,6 +22754,80 @@ paths:
       summary: Toggle model router active status
       tags:
       - model-routers
+  /model-routers/{id}/token-auth:
+    get:
+      description: Whether gateway requests to the model router accept access tokens
+        from token issuers, which issuers, and whether App keys are still accepted.
+        Off when never set. Needs model-routers read; Enterprise (402 otherwise).
+      parameters:
+      - description: Model router ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.EndpointTokenAuthResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a model router's token authentication
+      tags:
+      - model-routers
+    put:
+      consumes:
+      - application/json
+      description: 'Turns token authentication on or off for gateway requests to the
+        model router. issuer_ids limits the accepted issuers (empty: every enabled
+        issuer); allow_app_keys keeps App keys working alongside tokens. Needs model-routers
+        write; Enterprise (402 otherwise).'
+      parameters:
+      - description: Model router ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Token authentication
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.EndpointTokenAuthInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.EndpointTokenAuthResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Set a model router's token authentication
+      tags:
+      - model-routers
   /model-routers/bulk:
     post:
       consumes:
@@ -23196,6 +23754,80 @@ paths:
       security:
       - BearerAuth: []
       summary: Test plugin
+      tags:
+      - plugins
+  /plugins/{id}/token-auth:
+    get:
+      description: Whether gateway requests to the plugin accept access tokens from
+        token issuers, which issuers, and whether App keys are still accepted. Off
+        when never set. Needs plugins read; Enterprise (402 otherwise).
+      parameters:
+      - description: Plugin ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.EndpointTokenAuthResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a plugin's token authentication
+      tags:
+      - plugins
+    put:
+      consumes:
+      - application/json
+      description: 'Turns token authentication on or off for gateway requests to the
+        plugin. issuer_ids limits the accepted issuers (empty: every enabled issuer);
+        allow_app_keys keeps App keys working alongside tokens. Needs plugins write;
+        Enterprise (402 otherwise).'
+      parameters:
+      - description: Plugin ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Token authentication
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.EndpointTokenAuthInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.EndpointTokenAuthResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Set a plugin's token authentication
       tags:
       - plugins
   /plugins/{id}/ui/load:
@@ -24888,6 +25520,80 @@ paths:
       summary: Publish or withdraw a semantic router
       tags:
       - semantic-routers
+  /semantic-routers/{id}/token-auth:
+    get:
+      description: Whether gateway requests to the semantic router accept access tokens
+        from token issuers, which issuers, and whether App keys are still accepted.
+        Off when never set. Needs semantic-routers read; Enterprise (402 otherwise).
+      parameters:
+      - description: Semantic router ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.EndpointTokenAuthResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a semantic router's token authentication
+      tags:
+      - semantic-routers
+    put:
+      consumes:
+      - application/json
+      description: 'Turns token authentication on or off for gateway requests to the
+        semantic router. issuer_ids limits the accepted issuers (empty: every enabled
+        issuer); allow_app_keys keeps App keys working alongside tokens. Needs semantic-routers
+        write; Enterprise (402 otherwise).'
+      parameters:
+      - description: Semantic router ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Token authentication
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.EndpointTokenAuthInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.EndpointTokenAuthResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Set a semantic router's token authentication
+      tags:
+      - semantic-routers
   /semantic-routers/test:
     post:
       consumes:
@@ -25496,6 +26202,329 @@ paths:
       summary: Set the team budget switch
       tags:
       - team-budgets
+  /token-auth/issuers:
+    get:
+      description: Lists the external identity providers whose access tokens Microgateways
+        accept (token authentication). Literal request header values read "[redacted]".
+        Full administrators; Enterprise (402 otherwise).
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/api.TokenIssuerResponse'
+            type: array
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List token issuers
+      tags:
+      - token-auth
+    post:
+      consumes:
+      - application/json
+      description: Issuer URL and JWKS URI must be https once references are resolved.
+        A $SECRET/ or $ENV/ reference needs secrets read. Full administrators.
+      parameters:
+      - description: Issuer
+        in: body
+        name: issuer
+        required: true
+        schema:
+          $ref: '#/definitions/api.TokenIssuerInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.TokenIssuerResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create a token issuer
+      tags:
+      - token-auth
+  /token-auth/issuers/{id}:
+    delete:
+      description: Refused (409, naming them) while App bindings or endpoints use
+        the issuer. Full administrators.
+      parameters:
+      - description: Issuer ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a token issuer
+      tags:
+      - token-auth
+    get:
+      parameters:
+      - description: Issuer ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.TokenIssuerResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a token issuer
+      tags:
+      - token-auth
+    put:
+      consumes:
+      - application/json
+      description: Replaces every field. A request header sent as "[redacted]" keeps
+        its stored value. Full administrators.
+      parameters:
+      - description: Issuer ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Issuer
+        in: body
+        name: issuer
+        required: true
+        schema:
+          $ref: '#/definitions/api.TokenIssuerInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.TokenIssuerResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Replace a token issuer
+      tags:
+      - token-auth
+  /token-auth/issuers/{id}/test:
+    post:
+      description: Runs OIDC discovery (when the issuer has no JWKS URI) and fetches
+        its JWKS as an edge would, with its request headers and CA bundle. Reports
+        the number of signing keys, or why the fetch failed. Full administrators.
+      parameters:
+      - description: Issuer ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/tokenauth.TestResult'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Test a token issuer's connection
+      tags:
+      - token-auth
+  /token-auth/settings:
+    get:
+      description: The validation defaults and auto-provisioning settings (defaults
+        when none are saved). Full administrators.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.TokenAuthSettings'
+      security:
+      - BearerAuth: []
+      summary: Get token authentication settings
+      tags:
+      - token-auth
+    put:
+      consumes:
+      - application/json
+      description: 'Replaces the settings. Ranges: jwks_cache_ttl_seconds 60-86400,
+        jwks_max_stale_seconds >= 60, token_leeway_seconds 0-300, provision_timeout_seconds
+        3-30. Auto-provisioning needs a system user and at least one template mapping
+        (400). Full administrators.'
+      parameters:
+      - description: Settings
+        in: body
+        name: settings
+        required: true
+        schema:
+          $ref: '#/definitions/models.TokenAuthSettings'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.TokenAuthSettings'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Save token authentication settings
+      tags:
+      - token-auth
+  /token-auth/template-mappings:
+    get:
+      description: Mappings from a token permission to the template App an unbound
+        client is provisioned from. Full administrators.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/models.TokenAuthTemplateMapping'
+            type: array
+      security:
+      - BearerAuth: []
+      summary: List token authentication template mappings
+      tags:
+      - token-auth
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Mapping
+        in: body
+        name: mapping
+        required: true
+        schema:
+          $ref: '#/definitions/api.TokenAuthTemplateMappingInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/models.TokenAuthTemplateMapping'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create a token authentication template mapping
+      tags:
+      - token-auth
+  /token-auth/template-mappings/{id}:
+    delete:
+      description: Refused (400) when it is the last mapping while auto-provisioning
+        is on.
+      parameters:
+      - description: Mapping ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a token authentication template mapping
+      tags:
+      - token-auth
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: Mapping ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Mapping
+        in: body
+        name: mapping
+        required: true
+        schema:
+          $ref: '#/definitions/api.TokenAuthTemplateMappingInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.TokenAuthTemplateMapping'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Replace a token authentication template mapping
+      tags:
+      - token-auth
   /tool-catalogues:
     get:
       description: Get a list of all tool catalogues
@@ -27143,6 +28172,80 @@ paths:
       security:
       - BearerAuth: []
       summary: List Tool Operations from OpenAPI Spec
+      tags:
+      - tools
+  /tools/{id}/token-auth:
+    get:
+      description: Whether gateway requests to the tool accept access tokens from
+        token issuers, which issuers, and whether App keys are still accepted. Off
+        when never set. Needs tools read; Enterprise (402 otherwise).
+      parameters:
+      - description: Tool ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.EndpointTokenAuthResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a tool's token authentication
+      tags:
+      - tools
+    put:
+      consumes:
+      - application/json
+      description: 'Turns token authentication on or off for gateway requests to the
+        tool. issuer_ids limits the accepted issuers (empty: every enabled issuer);
+        allow_app_keys keeps App keys working alongside tokens. Needs tools write;
+        Enterprise (402 otherwise).'
+      parameters:
+      - description: Tool ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Token authentication
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.EndpointTokenAuthInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.EndpointTokenAuthResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Set a tool's token authentication
       tags:
       - tools
   /tools/{id}/user-apps:

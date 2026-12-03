@@ -714,10 +714,30 @@ func (s *Service) DeleteAppNoEvent(id uint) error {
 	return s.deleteApp(id, false)
 }
 
+// AppIsTemplateError refuses deleting an App that token authentication
+// template mappings clone (auto-provisioning): the mappings must be
+// changed or removed first.
+type AppIsTemplateError struct {
+	PermissionTags []string
+}
+
+func (e *AppIsTemplateError) Error() string {
+	return fmt.Sprintf("the App is the template of the token authentication template mappings for %s; change or remove them first",
+		strings.Join(e.PermissionTags, ", "))
+}
+
 func (s *Service) deleteApp(id uint, emit bool) error {
 	app, err := s.GetAppByID(id)
 	if err != nil {
 		return err
+	}
+	var tags []string
+	if err := s.DB.Model(&models.TokenAuthTemplateMapping{}).Where("template_app_id = ?", id).
+		Order("permission_tag").Pluck("permission_tag", &tags).Error; err != nil {
+		return err
+	}
+	if len(tags) > 0 {
+		return &AppIsTemplateError{PermissionTags: tags}
 	}
 
 	// Delete the associated credential

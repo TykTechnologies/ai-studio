@@ -1,0 +1,774 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/gin-gonic/gin"
+)
+
+// Native token authentication (TAS-51, features/TokenAuth.md): token
+// issuers, settings and template mappings (full administrators), the
+// token-auth attachment of gateway endpoints (the endpoint's permissions)
+// and App client bindings (apps permissions). Enterprise: without the
+// service or the license feature every route answers 402.
+
+// tokenAuthAvailable reports whether the Enterprise service is linked in
+// and the license grants feature_oauth2_client_credentials.
+func (a *API) tokenAuthAvailable() bool {
+	if a.tokenAuth == nil {
+		return false
+	}
+	if a.licensingService != nil {
+		ent, ok := a.licensingService.Entitlement(tokenauth.LicenseFeature)
+		return ok && ent.Bool()
+	}
+	return true
+}
+
+// requireTokenAuth answers 402 when token authentication is not available.
+func (a *API) requireTokenAuth(c *gin.Context) {
+	if !a.tokenAuthAvailable() {
+		c.AbortWithStatusJSON(http.StatusPaymentRequired, authz.EnterpriseRequired(
+			"Token authentication needs the Enterprise Edition and a license with "+tokenauth.LicenseFeature))
+		return
+	}
+	c.Next()
+}
+
+func respondTokenAuthError(c *gin.Context, err error) {
+	var inUse *tokenauth.InUseError
+	var taken *tokenauth.ClientTakenError
+	switch {
+	case errors.Is(err, tokenauth.ErrNotFound), errors.Is(err, gorm.ErrRecordNotFound):
+		jsonError(c, http.StatusNotFound, "Not Found", "Not found")
+	case errors.Is(err, tokenauth.ErrInvalid):
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+	case errors.As(err, &inUse), errors.As(err, &taken):
+		jsonError(c, http.StatusConflict, "Conflict", err.Error())
+	default:
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Could not process the token authentication request")
+	}
+}
+
+func tokenAuthID(c *gin.Context) (uint, bool) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
+	if err != nil {
+		jsonError(c, http.StatusBadRequest, "Bad Request", "invalid id")
+		return 0, false
+	}
+	return uint(id), true
+}
+
+// --- Issuers ---
+
+// TokenIssuerInput creates or replaces a token issuer.
+type TokenIssuerInput struct {
+	Name string `json:"name"`
+	// Slug: lowercase letters, digits and single hyphens; unique.
+	Slug string `json:"slug"`
+	// IssuerURL is the tokens' iss; https. It and JWKSURI may be
+	// $SECRET/ or $ENV/ references (needs secrets read).
+	IssuerURL string `json:"issuer_url"`
+	// JWKSURI is discovered from the issuer when empty.
+	JWKSURI  string `json:"jwks_uri"`
+	Audience string `json:"audience"`
+	// Claim names (dot paths allowed); empty means tid, azp, sub and
+	// permissions.
+	TenantClaim      string            `json:"tenant_claim"`
+	ClientIDClaim    string            `json:"client_id_claim"`
+	SubjectClaim     string            `json:"subject_claim"`
+	PermissionsClaim string            `json:"permissions_claim"`
+	AdditionalClaims map[string]string `json:"additional_claims"`
+	// RequestHeaders are sent with discovery and JWKS fetches. A value is a
+	// literal (stored encrypted), a reference (needs secrets read), or
+	// "[redacted]" to keep the stored value of that header.
+	RequestHeaders map[string]string `json:"request_headers"`
+	// CABundle is an optional PEM bundle trusted for the issuer's
+	// endpoints.
+	CABundle string `json:"ca_bundle"`
+	Enabled  bool   `json:"enabled"`
+}
+
+// TokenIssuerResponse is a token issuer. Literal request header values
+// read "[redacted]"; references are shown as written.
+type TokenIssuerResponse struct {
+	models.TokenIssuer
+}
+
+func serializeTokenIssuer(i models.TokenIssuer) TokenIssuerResponse {
+	headers := make(map[string]string, len(i.RequestHeaders))
+	for k, v := range i.RequestHeaders {
+		if _, literal := models.LLMCredentialValue(v); literal {
+			v = models.CredentialRedacted
+		}
+		headers[k] = v
+	}
+	i.RequestHeaders = headers
+	if i.AdditionalClaims == nil {
+		i.AdditionalClaims = map[string]string{}
+	}
+	return TokenIssuerResponse{i}
+}
+
+// tokenIssuerCredentials are the issuer's fields that may hold references,
+// keyed for requireSecretReadForCredentials.
+func tokenIssuerCredentials(i *models.TokenIssuer) map[string]string {
+	if i == nil {
+		return nil
+	}
+	out := map[string]string{"issuer_url": i.IssuerURL, "jwks_uri": i.JWKSURI}
+	for k, v := range i.RequestHeaders {
+		out["request_headers."+k] = v
+	}
+	return out
+}
+
+// bindTokenIssuer reads an issuer write. Header values sent back as
+// "[redacted]" keep the stored values (of stored, nil for a new issuer);
+// adding or changing a reference needs secrets read.
+func (a *API) bindTokenIssuer(c *gin.Context, stored *models.TokenIssuer) (*models.TokenIssuer, bool) {
+	var in TokenIssuerInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return nil, false
+	}
+	headers := make(map[string]string, len(in.RequestHeaders))
+	for k, v := range in.RequestHeaders {
+		if v == models.CredentialRedacted {
+			old, ok := "", false
+			if stored != nil {
+				old, ok = stored.RequestHeaders[k]
+			}
+			if !ok {
+				jsonError(c, http.StatusBadRequest, "Bad Request", "request header "+strconv.Quote(k)+" has no stored value to keep; enter its value")
+				return nil, false
+			}
+			v = old
+		}
+		headers[k] = v
+	}
+	issuer := &models.TokenIssuer{
+		Name: in.Name, Slug: in.Slug, IssuerURL: in.IssuerURL, JWKSURI: in.JWKSURI, Audience: in.Audience,
+		TenantClaim: in.TenantClaim, ClientIDClaim: in.ClientIDClaim, SubjectClaim: in.SubjectClaim,
+		PermissionsClaim: in.PermissionsClaim, AdditionalClaims: in.AdditionalClaims,
+		RequestHeaders: headers, CABundle: in.CABundle, Enabled: in.Enabled,
+	}
+	if !requireSecretReadForCredentials(c, tokenIssuerCredentials(stored), tokenIssuerCredentials(issuer)) {
+		return nil, false
+	}
+	return issuer, true
+}
+
+// @Summary List token issuers
+// @Description Lists the external identity providers whose access tokens Microgateways accept (token authentication). Literal request header values read "[redacted]". Full administrators; Enterprise (402 otherwise).
+// @Tags token-auth
+// @Produce json
+// @Success 200 {array} TokenIssuerResponse
+// @Failure 402 {object} ErrorResponse
+// @Router /token-auth/issuers [get]
+// @Security BearerAuth
+func (a *API) listTokenIssuers(c *gin.Context) {
+	issuers, err := a.tokenAuth.ListIssuers()
+	if err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	out := make([]TokenIssuerResponse, len(issuers))
+	for i := range issuers {
+		out[i] = serializeTokenIssuer(issuers[i])
+	}
+	c.JSON(http.StatusOK, gin.H{"data": out})
+}
+
+// @Summary Get a token issuer
+// @Tags token-auth
+// @Produce json
+// @Param id path int true "Issuer ID"
+// @Success 200 {object} TokenIssuerResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /token-auth/issuers/{id} [get]
+// @Security BearerAuth
+func (a *API) getTokenIssuer(c *gin.Context) {
+	id, ok := tokenAuthID(c)
+	if !ok {
+		return
+	}
+	issuer, err := a.tokenAuth.GetIssuer(id)
+	if err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": serializeTokenIssuer(*issuer)})
+}
+
+// @Summary Create a token issuer
+// @Description Issuer URL and JWKS URI must be https once references are resolved. A $SECRET/ or $ENV/ reference needs secrets read. Full administrators.
+// @Tags token-auth
+// @Accept json
+// @Produce json
+// @Param issuer body TokenIssuerInput true "Issuer"
+// @Success 201 {object} TokenIssuerResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Router /token-auth/issuers [post]
+// @Security BearerAuth
+func (a *API) createTokenIssuer(c *gin.Context) {
+	issuer, ok := a.bindTokenIssuer(c, nil)
+	if !ok {
+		return
+	}
+	if err := a.tokenAuth.CreateIssuer(issuer, currentUserID(c)); err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"data": serializeTokenIssuer(*issuer)})
+}
+
+// @Summary Replace a token issuer
+// @Description Replaces every field. A request header sent as "[redacted]" keeps its stored value. Full administrators.
+// @Tags token-auth
+// @Accept json
+// @Produce json
+// @Param id path int true "Issuer ID"
+// @Param issuer body TokenIssuerInput true "Issuer"
+// @Success 200 {object} TokenIssuerResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /token-auth/issuers/{id} [put]
+// @Security BearerAuth
+func (a *API) updateTokenIssuer(c *gin.Context) {
+	id, ok := tokenAuthID(c)
+	if !ok {
+		return
+	}
+	stored, err := a.tokenAuth.GetIssuer(id)
+	if err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	issuer, ok := a.bindTokenIssuer(c, stored)
+	if !ok {
+		return
+	}
+	issuer.ID, issuer.CreatedAt = id, stored.CreatedAt
+	if err := a.tokenAuth.UpdateIssuer(issuer, currentUserID(c)); err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": serializeTokenIssuer(*issuer)})
+}
+
+// @Summary Delete a token issuer
+// @Description Refused (409, naming them) while App bindings or endpoints use the issuer. Full administrators.
+// @Tags token-auth
+// @Param id path int true "Issuer ID"
+// @Success 204
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
+// @Router /token-auth/issuers/{id} [delete]
+// @Security BearerAuth
+func (a *API) deleteTokenIssuer(c *gin.Context) {
+	id, ok := tokenAuthID(c)
+	if !ok {
+		return
+	}
+	if err := a.tokenAuth.DeleteIssuer(id, currentUserID(c)); err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// @Summary Test a token issuer's connection
+// @Description Runs OIDC discovery (when the issuer has no JWKS URI) and fetches its JWKS as an edge would, with its request headers and CA bundle. Reports the number of signing keys, or why the fetch failed. Full administrators.
+// @Tags token-auth
+// @Produce json
+// @Param id path int true "Issuer ID"
+// @Success 200 {object} tokenauth.TestResult
+// @Failure 404 {object} ErrorResponse
+// @Router /token-auth/issuers/{id}/test [post]
+// @Security BearerAuth
+func (a *API) testTokenIssuer(c *gin.Context) {
+	id, ok := tokenAuthID(c)
+	if !ok {
+		return
+	}
+	res, err := a.tokenAuth.TestIssuer(c.Request.Context(), id)
+	if err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": res})
+}
+
+// --- Settings ---
+
+// @Summary Get token authentication settings
+// @Description The validation defaults and auto-provisioning settings (defaults when none are saved). Full administrators.
+// @Tags token-auth
+// @Produce json
+// @Success 200 {object} models.TokenAuthSettings
+// @Router /token-auth/settings [get]
+// @Security BearerAuth
+func (a *API) getTokenAuthSettings(c *gin.Context) {
+	s, err := a.tokenAuth.GetSettings()
+	if err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": s})
+}
+
+// @Summary Save token authentication settings
+// @Description Replaces the settings. Ranges: jwks_cache_ttl_seconds 60-86400, jwks_max_stale_seconds >= 60, token_leeway_seconds 0-300, provision_timeout_seconds 3-30. Auto-provisioning needs a system user and at least one template mapping (400). Full administrators.
+// @Tags token-auth
+// @Accept json
+// @Produce json
+// @Param settings body models.TokenAuthSettings true "Settings"
+// @Success 200 {object} models.TokenAuthSettings
+// @Failure 400 {object} ErrorResponse
+// @Router /token-auth/settings [put]
+// @Security BearerAuth
+func (a *API) saveTokenAuthSettings(c *gin.Context) {
+	var s models.TokenAuthSettings
+	if err := c.ShouldBindJSON(&s); err != nil {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	if err := a.tokenAuth.SaveSettings(&s, currentUserID(c)); err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": s})
+}
+
+// --- Template mappings ---
+
+// TokenAuthTemplateMappingInput creates or replaces a template mapping.
+type TokenAuthTemplateMappingInput struct {
+	// PermissionTag is matched against the token's permissions claim;
+	// unique.
+	PermissionTag string `json:"permission_tag"`
+	TemplateAppID uint   `json:"template_app_id"`
+	Description   string `json:"description"`
+	// RequireApproval overrides the settings' require_approval; null
+	// follows it.
+	RequireApproval *bool `json:"require_approval"`
+}
+
+func bindTokenAuthMapping(c *gin.Context) (*models.TokenAuthTemplateMapping, bool) {
+	var in TokenAuthTemplateMappingInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return nil, false
+	}
+	return &models.TokenAuthTemplateMapping{
+		PermissionTag: in.PermissionTag, TemplateAppID: in.TemplateAppID,
+		Description: in.Description, RequireApproval: in.RequireApproval,
+	}, true
+}
+
+// @Summary List token authentication template mappings
+// @Description Mappings from a token permission to the template App an unbound client is provisioned from. Full administrators.
+// @Tags token-auth
+// @Produce json
+// @Success 200 {array} models.TokenAuthTemplateMapping
+// @Router /token-auth/template-mappings [get]
+// @Security BearerAuth
+func (a *API) listTokenAuthMappings(c *gin.Context) {
+	out, err := a.tokenAuth.ListMappings()
+	if err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": out})
+}
+
+// @Summary Create a token authentication template mapping
+// @Tags token-auth
+// @Accept json
+// @Produce json
+// @Param mapping body TokenAuthTemplateMappingInput true "Mapping"
+// @Success 201 {object} models.TokenAuthTemplateMapping
+// @Failure 400 {object} ErrorResponse
+// @Router /token-auth/template-mappings [post]
+// @Security BearerAuth
+func (a *API) createTokenAuthMapping(c *gin.Context) {
+	m, ok := bindTokenAuthMapping(c)
+	if !ok {
+		return
+	}
+	if err := a.tokenAuth.CreateMapping(m, currentUserID(c)); err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"data": m})
+}
+
+// @Summary Replace a token authentication template mapping
+// @Tags token-auth
+// @Accept json
+// @Produce json
+// @Param id path int true "Mapping ID"
+// @Param mapping body TokenAuthTemplateMappingInput true "Mapping"
+// @Success 200 {object} models.TokenAuthTemplateMapping
+// @Failure 400 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /token-auth/template-mappings/{id} [put]
+// @Security BearerAuth
+func (a *API) updateTokenAuthMapping(c *gin.Context) {
+	id, ok := tokenAuthID(c)
+	if !ok {
+		return
+	}
+	m, ok := bindTokenAuthMapping(c)
+	if !ok {
+		return
+	}
+	m.ID = id
+	if err := a.tokenAuth.UpdateMapping(m, currentUserID(c)); err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": m})
+}
+
+// @Summary Delete a token authentication template mapping
+// @Description Refused (400) when it is the last mapping while auto-provisioning is on.
+// @Tags token-auth
+// @Param id path int true "Mapping ID"
+// @Success 204
+// @Failure 400 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /token-auth/template-mappings/{id} [delete]
+// @Security BearerAuth
+func (a *API) deleteTokenAuthMapping(c *gin.Context) {
+	id, ok := tokenAuthID(c)
+	if !ok {
+		return
+	}
+	if err := a.tokenAuth.DeleteMapping(id, currentUserID(c)); err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// --- Endpoint attachment ---
+
+// EndpointTokenAuthInput sets token authentication on a gateway endpoint.
+type EndpointTokenAuthInput struct {
+	Enabled bool `json:"enabled"`
+	// IssuerIDs are the accepted issuers; empty accepts every enabled one.
+	IssuerIDs []uint `json:"issuer_ids"`
+	// AllowAppKeys also accepts App keys (off: refused, as with auth
+	// plugins).
+	AllowAppKeys bool `json:"allow_app_keys"`
+}
+
+// EndpointTokenAuthResponse is an endpoint's token authentication.
+type EndpointTokenAuthResponse struct {
+	Enabled      bool   `json:"enabled"`
+	IssuerIDs    []uint `json:"issuer_ids"`
+	AllowAppKeys bool   `json:"allow_app_keys"`
+}
+
+func serializeEndpointTokenAuth(e *models.EndpointTokenAuth) EndpointTokenAuthResponse {
+	ids := e.IssuerIDs
+	if ids == nil {
+		ids = []uint{}
+	}
+	return EndpointTokenAuthResponse{Enabled: e.Enabled, IssuerIDs: ids, AllowAppKeys: e.AllowAppKeys}
+}
+
+// getEndpointTokenAuth returns the handler reading one kind of endpoint's
+// token authentication (models.TokenAuthEndpointTypes).
+func (a *API) getEndpointTokenAuth(objectType string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := tokenAuthID(c)
+		if !ok {
+			return
+		}
+		e, err := a.tokenAuth.GetEndpoint(objectType, id)
+		if err != nil {
+			respondTokenAuthError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"data": serializeEndpointTokenAuth(e)})
+	}
+}
+
+// updateEndpointTokenAuth returns the handler setting one kind of
+// endpoint's token authentication.
+func (a *API) updateEndpointTokenAuth(objectType string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := tokenAuthID(c)
+		if !ok {
+			return
+		}
+		var in EndpointTokenAuthInput
+		if err := c.ShouldBindJSON(&in); err != nil {
+			jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+			return
+		}
+		e := &models.EndpointTokenAuth{ObjectType: objectType, ObjectID: id, Enabled: in.Enabled, IssuerIDs: in.IssuerIDs, AllowAppKeys: in.AllowAppKeys}
+		if err := a.tokenAuth.SaveEndpoint(e, currentUserID(c)); err != nil {
+			respondTokenAuthError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"data": serializeEndpointTokenAuth(e)})
+	}
+}
+
+// Swagger stubs: the endpoint routes share the two handlers above.
+
+// @Summary Get an LLM's token authentication
+// @Description Whether gateway requests to the LLM accept access tokens from token issuers, which issuers, and whether App keys are still accepted. Off when never set. Needs llms read; Enterprise (402 otherwise).
+// @Tags llms
+// @Produce json
+// @Param id path int true "LLM ID"
+// @Success 200 {object} EndpointTokenAuthResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /llms/{id}/token-auth [get]
+// @Security BearerAuth
+func _docLLMTokenAuthGet() {}
+
+// @Summary Set an LLM's token authentication
+// @Description Turns token authentication on or off for gateway requests to the LLM. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs llms write; Enterprise (402 otherwise).
+// @Tags llms
+// @Accept json
+// @Produce json
+// @Param id path int true "LLM ID"
+// @Param body body EndpointTokenAuthInput true "Token authentication"
+// @Success 200 {object} EndpointTokenAuthResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /llms/{id}/token-auth [put]
+// @Security BearerAuth
+func _docLLMTokenAuthPut() {}
+
+// @Summary Get a datasource's token authentication
+// @Description Whether gateway requests to the datasource accept access tokens from token issuers, which issuers, and whether App keys are still accepted. Off when never set. Needs datasources read; Enterprise (402 otherwise).
+// @Tags datasources
+// @Produce json
+// @Param id path int true "Datasource ID"
+// @Success 200 {object} EndpointTokenAuthResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /datasources/{id}/token-auth [get]
+// @Security BearerAuth
+func _docDatasourceTokenAuthGet() {}
+
+// @Summary Set a datasource's token authentication
+// @Description Turns token authentication on or off for gateway requests to the datasource. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs datasources write; Enterprise (402 otherwise).
+// @Tags datasources
+// @Accept json
+// @Produce json
+// @Param id path int true "Datasource ID"
+// @Param body body EndpointTokenAuthInput true "Token authentication"
+// @Success 200 {object} EndpointTokenAuthResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /datasources/{id}/token-auth [put]
+// @Security BearerAuth
+func _docDatasourceTokenAuthPut() {}
+
+// @Summary Get a tool's token authentication
+// @Description Whether gateway requests to the tool accept access tokens from token issuers, which issuers, and whether App keys are still accepted. Off when never set. Needs tools read; Enterprise (402 otherwise).
+// @Tags tools
+// @Produce json
+// @Param id path int true "Tool ID"
+// @Success 200 {object} EndpointTokenAuthResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /tools/{id}/token-auth [get]
+// @Security BearerAuth
+func _docToolTokenAuthGet() {}
+
+// @Summary Set a tool's token authentication
+// @Description Turns token authentication on or off for gateway requests to the tool. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs tools write; Enterprise (402 otherwise).
+// @Tags tools
+// @Accept json
+// @Produce json
+// @Param id path int true "Tool ID"
+// @Param body body EndpointTokenAuthInput true "Token authentication"
+// @Success 200 {object} EndpointTokenAuthResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /tools/{id}/token-auth [put]
+// @Security BearerAuth
+func _docToolTokenAuthPut() {}
+
+// @Summary Get a model router's token authentication
+// @Description Whether gateway requests to the model router accept access tokens from token issuers, which issuers, and whether App keys are still accepted. Off when never set. Needs model-routers read; Enterprise (402 otherwise).
+// @Tags model-routers
+// @Produce json
+// @Param id path int true "Model router ID"
+// @Success 200 {object} EndpointTokenAuthResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /model-routers/{id}/token-auth [get]
+// @Security BearerAuth
+func _docModelRouterTokenAuthGet() {}
+
+// @Summary Set a model router's token authentication
+// @Description Turns token authentication on or off for gateway requests to the model router. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs model-routers write; Enterprise (402 otherwise).
+// @Tags model-routers
+// @Accept json
+// @Produce json
+// @Param id path int true "Model router ID"
+// @Param body body EndpointTokenAuthInput true "Token authentication"
+// @Success 200 {object} EndpointTokenAuthResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /model-routers/{id}/token-auth [put]
+// @Security BearerAuth
+func _docModelRouterTokenAuthPut() {}
+
+// @Summary Get a semantic router's token authentication
+// @Description Whether gateway requests to the semantic router accept access tokens from token issuers, which issuers, and whether App keys are still accepted. Off when never set. Needs semantic-routers read; Enterprise (402 otherwise).
+// @Tags semantic-routers
+// @Produce json
+// @Param id path int true "Semantic router ID"
+// @Success 200 {object} EndpointTokenAuthResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /semantic-routers/{id}/token-auth [get]
+// @Security BearerAuth
+func _docSemanticRouterTokenAuthGet() {}
+
+// @Summary Set a semantic router's token authentication
+// @Description Turns token authentication on or off for gateway requests to the semantic router. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs semantic-routers write; Enterprise (402 otherwise).
+// @Tags semantic-routers
+// @Accept json
+// @Produce json
+// @Param id path int true "Semantic router ID"
+// @Param body body EndpointTokenAuthInput true "Token authentication"
+// @Success 200 {object} EndpointTokenAuthResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /semantic-routers/{id}/token-auth [put]
+// @Security BearerAuth
+func _docSemanticRouterTokenAuthPut() {}
+
+// @Summary Get a plugin's token authentication
+// @Description Whether gateway requests to the plugin accept access tokens from token issuers, which issuers, and whether App keys are still accepted. Off when never set. Needs plugins read; Enterprise (402 otherwise).
+// @Tags plugins
+// @Produce json
+// @Param id path int true "Plugin ID"
+// @Success 200 {object} EndpointTokenAuthResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /plugins/{id}/token-auth [get]
+// @Security BearerAuth
+func _docPluginTokenAuthGet() {}
+
+// @Summary Set a plugin's token authentication
+// @Description Turns token authentication on or off for gateway requests to the plugin. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs plugins write; Enterprise (402 otherwise).
+// @Tags plugins
+// @Accept json
+// @Produce json
+// @Param id path int true "Plugin ID"
+// @Param body body EndpointTokenAuthInput true "Token authentication"
+// @Success 200 {object} EndpointTokenAuthResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /plugins/{id}/token-auth [put]
+// @Security BearerAuth
+func _docPluginTokenAuthPut() {}
+
+// --- App bindings ---
+
+// AppTokenBindingInput binds an App to an issuer's client.
+type AppTokenBindingInput struct {
+	IssuerID uint `json:"issuer_id"`
+	// TenantID and ClientID are the token's tenant and client id claims.
+	TenantID string `json:"tenant_id"`
+	ClientID string `json:"client_id"`
+}
+
+// @Summary Get an App's token binding
+// @Description The issuer client the App is bound to (404 when none). Enterprise.
+// @Tags apps
+// @Produce json
+// @Param id path int true "App ID"
+// @Success 200 {object} models.AppTokenBinding
+// @Failure 404 {object} ErrorResponse
+// @Router /apps/{id}/token-binding [get]
+// @Security BearerAuth
+func (a *API) getAppTokenBinding(c *gin.Context) {
+	id, ok := tokenAuthID(c)
+	if !ok {
+		return
+	}
+	b, err := a.tokenAuth.GetBinding(id)
+	if err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": b})
+}
+
+// @Summary Bind an App to an issuer's client
+// @Description Creates or changes the App's binding. A client bound to another App answers 409 naming it. A new binding is approved; a changed one keeps its approval state.
+// @Tags apps
+// @Accept json
+// @Produce json
+// @Param id path int true "App ID"
+// @Param binding body AppTokenBindingInput true "Binding"
+// @Success 200 {object} models.AppTokenBinding
+// @Failure 400 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
+// @Router /apps/{id}/token-binding [put]
+// @Security BearerAuth
+func (a *API) setAppTokenBinding(c *gin.Context) {
+	id, ok := tokenAuthID(c)
+	if !ok {
+		return
+	}
+	var in AppTokenBindingInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	b, err := a.tokenAuth.SetBinding(id, tokenauth.Binding{IssuerID: in.IssuerID, TenantID: in.TenantID, ClientID: in.ClientID}, currentUserID(c))
+	if err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": b})
+}
+
+// @Summary Remove an App's token binding
+// @Tags apps
+// @Param id path int true "App ID"
+// @Success 204
+// @Failure 404 {object} ErrorResponse
+// @Router /apps/{id}/token-binding [delete]
+// @Security BearerAuth
+func (a *API) deleteAppTokenBinding(c *gin.Context) {
+	id, ok := tokenAuthID(c)
+	if !ok {
+		return
+	}
+	if err := a.tokenAuth.DeleteBinding(id, currentUserID(c)); err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
