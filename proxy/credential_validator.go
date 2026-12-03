@@ -469,7 +469,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 			}
 
 			// Standard Bearer token validation (app secret)
-			cred, err := cv.service.GetCredentialBySecret(tokenString)
+			cred, err := cv.credentialBySecret(r.Context(), tokenString)
 			if err == nil && cred.Active {
 				app, err := cv.service.GetAppByCredentialID(cred.ID)
 				if err == nil && !app.IsActive {
@@ -714,10 +714,19 @@ func apiKeyTargetDenied(t gatewayTarget) *apiKeyDenial {
 	return &apiKeyDenial{status: http.StatusForbidden, message: targetDeniedMessage(t)}
 }
 
+// credentialBySecret looks up the credential for secret, passing ctx (the
+// request's) when the service takes it (services.CredentialBySecretContext).
+func (cv *CredentialValidator) credentialBySecret(ctx context.Context, secret string) (*models.Credential, error) {
+	if s, ok := cv.service.(services.CredentialBySecretContext); ok {
+		return s.GetCredentialBySecretContext(ctx, secret)
+	}
+	return cv.service.GetCredentialBySecret(secret)
+}
+
 // checkAPICredential is CheckAPICredential reporting why a request is refused;
 // a nil denial means it is allowed.
 func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, routeID, toolSlug string, r *http.Request) (*apiKeyDenial, *http.Request) {
-	cred, err := cv.service.GetCredentialBySecret(apiKey) // API Key is the 'secret'
+	cred, err := cv.credentialBySecret(r.Context(), apiKey) // API Key is the 'secret'
 	if err != nil {
 		log.Debug().Ctx(reqLogCtx(r)).Err(err).Str("api_key_prefix", apiKey[:min(len(apiKey), 8)]).
 			Msg("CheckAPICredential: GetCredentialBySecret failed")

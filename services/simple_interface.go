@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -35,6 +36,15 @@ const AppInactiveMessage = "app is inactive"
 type BudgetServiceInterface interface {
 	CheckBudget(app *models.App, llm *models.LLM) (float64, float64, error)
 	AnalyzeBudgetUsage(app *models.App, llm *models.LLM)
+}
+
+// CredentialBySecretContext is implemented by a ServiceInterface whose
+// credential lookup can carry the request's context: on the microgateway a
+// token cache miss calls the hub, and with the request's context that RPC
+// joins the request's trace. The proxy uses it when the service has it, and
+// GetCredentialBySecret otherwise.
+type CredentialBySecretContext interface {
+	GetCredentialBySecretContext(ctx context.Context, secret string) (*models.Credential, error)
 }
 
 // ServiceInterface defines the core operations needed by the application.

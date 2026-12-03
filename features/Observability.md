@@ -535,9 +535,16 @@ gRPC method (`microgateway.ConfigurationSyncService/ValidateToken`).
   `RegisterEdge`, `GetFullConfiguration`, `SendAnalyticsPulse`,
   `SendPluginControlBatch`, `SyncCredentials` and `UnregisterEdge`.
 - **ValidateToken** is the only hub RPC made while serving a request (on a token
-  cache miss). It still runs on a background context, so for now it starts its
-  own trace too. Joining it to the request's trace is a follow-up
-  (`midsommar-clean-d2hm.33`).
+  cache miss), and it joins the request's trace: the edge client span is a
+  child of the request's gateway span, and the hub span its child. The proxy
+  passes the request's context through the optional
+  `services.CredentialBySecretContext` (the edge's `GatewayServiceAdapter`
+  implements it) to `HybridGatewayService.ValidateAPITokenContext` and
+  `SimpleEdgeClient.ValidateTokenOnDemandContext`. The call takes the
+  request's values but not its cancellation (`context.WithoutCancel`), and
+  keeps its 5 s timeout: requests waiting on the same validation share its
+  answer, so one client going away does not cut it. A refresh-ahead
+  validation, which runs in the background, starts its own trace.
 
 ## Configuration
 
@@ -667,7 +674,8 @@ Envoy AI Gateway and other inference gateways.
 | D2 enablement matrix, protocol errors, env and exporter hardening, OTLP delivery (gRPC, HTTP, TLS), resource and schema-URL merges | `pkg/otelsetup/*_test.go` |
 | OTEL_* in Studio's env file reach the process env | `config/load_test.go` |
 | gRPC handlers: Studio provider via Use, skipped methods | `pkg/tracing/grpc_test.go` |
-| Hub and edge spans in one trace, no SubscribeToChanges span | `microgateway/tests/cluster/tracing_e2e_test.go` |
+| Hub and edge spans in one trace, no SubscribeToChanges span; a token cache miss joins the request's trace | `microgateway/tests/cluster/tracing_e2e_test.go` |
+| Token validation keeps the request's values, not its cancellation | `microgateway/internal/grpc/client_endpoints_test.go` |
 | End-to-end streaming metrics through an assembled gateway | `microgateway/tests/integration/streaming_metrics_test.go` |
 | Helm chart invariants | `tests/helm_chart_test.go` |
 | Server-Timing header, trailer, loopback merge, off by default | `proxy/server_timing_test.go` |
