@@ -58,6 +58,16 @@ describe("RateLimitsDrawer", () => {
     expect(within(rows()[1]).getByText("When user_id = 7")).toBeInTheDocument();
   });
 
+  it("starts below the top nav so its heading is not hidden", async () => {
+    renderDrawer();
+    await screen.findByText("Per app");
+    expect(screen.getByTestId("rate-limits-drawer")).toHaveStyle({
+      top: "var(--studio-header-height)",
+      height: "calc(100% - var(--studio-header-height))",
+    });
+    expect(screen.getByRole("heading", { name: "Rate limits" })).toBeVisible();
+  });
+
   it("reorders, disables and deletes, then saves the whole set with the version", async () => {
     renderDrawer();
     await screen.findByText("Per app");
