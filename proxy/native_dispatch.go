@@ -640,8 +640,12 @@ func (p *Proxy) nativeUpstreamRequest(ctx context.Context, llm *models.LLM, meth
 			req.Header[k] = append([]string(nil), vs...)
 		}
 	}
+	// The call's client span: the transport ends it, or it ends here as not
+	// sent when the request cannot be signed.
+	req, upstreamCall := startClientSpan(req, llm)
 	injectUpstreamTrace(req.Context(), req.Header, llm)
 	if err := p.setVendorAuthHeader(req, llm); err != nil {
+		upstreamCall.abandon()
 		return nil, fmt.Errorf("vendor auth: %w", err)
 	}
 	return req, nil

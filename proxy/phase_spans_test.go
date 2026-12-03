@@ -32,7 +32,9 @@ const (
 )
 
 // phaseSpans waits until a span named last has ended in the test trace, then
-// returns the trace's ended spans by name (one span per name expected).
+// returns the trace's ended spans by name (one span per name expected). A
+// CLIENT span is keyed clientKey(name), since the upstream call is named
+// like the hop span.
 func phaseSpans(t *testing.T, rec *tracetest.SpanRecorder, last string) map[string]sdktrace.ReadOnlySpan {
 	t.Helper()
 	byName := map[string]sdktrace.ReadOnlySpan{}
@@ -40,7 +42,11 @@ func phaseSpans(t *testing.T, rec *tracetest.SpanRecorder, last string) map[stri
 		byName = map[string]sdktrace.ReadOnlySpan{}
 		for _, s := range rec.Ended() {
 			if s.SpanContext().TraceID().String() == phaseTraceID {
-				byName[s.Name()] = s
+				key := s.Name()
+				if s.SpanKind() == trace.SpanKindClient {
+					key = clientKey(key)
+				}
+				byName[key] = s
 			}
 		}
 		_, ok := byName[last]
@@ -48,6 +54,8 @@ func phaseSpans(t *testing.T, rec *tracetest.SpanRecorder, last string) map[stri
 	}, 5*time.Second, 10*time.Millisecond, "span %q never ended", last)
 	return byName
 }
+
+func clientKey(name string) string { return "client " + name }
 
 func spanNames(spans map[string]sdktrace.ReadOnlySpan) []string {
 	var out []string
@@ -136,9 +144,12 @@ func TestPhaseSpans_OneTraceUnderTheHopSpan(t *testing.T) {
 	childOf(t, spans[spanFilters], hop)
 	assert.Equal(t, "1", phaseAttr(spans[spanFilters], attrFilterCount))
 
+	client := spans[clientKey("chat gpt-4o")]
+	require.NotNil(t, client, "spans: %v", spanNames(spans))
+	childOf(t, client, hop)
 	calls := h.primaryVendor.calls()
 	require.Len(t, calls, 1)
-	assert.Contains(t, calls[0].Headers.Get("traceparent"), hop.SpanContext().SpanID().String(), "the vendor call is a child of the hop span")
+	assert.Contains(t, calls[0].Headers.Get("traceparent"), client.SpanContext().SpanID().String(), "the vendor call is a child of the hop span, through the client span")
 	noContent(t, spans)
 }
 
@@ -239,10 +250,13 @@ func TestPhaseSpans_KeptLiveSpanCarriesThePhases(t *testing.T) {
 	childOf(t, spans[spanAuth], live)
 	childOf(t, spans[spanFilters], live)
 	childOf(t, spans[spanPostAuth], spans[spanAuth])
+	client := spans[clientKey("chat gpt-4o")]
+	require.NotNil(t, client, "spans: %v", spanNames(spans))
+	childOf(t, client, live)
 
 	calls := h.primaryVendor.calls()
 	require.Len(t, calls, 1)
-	assert.Contains(t, calls[0].Headers.Get("traceparent"), gateway.String(), "the vendor's parent is the gateway span")
+	assert.Contains(t, calls[0].Headers.Get("traceparent"), gateway.String(), "the vendor's parent is the gateway span, not the client span")
 	noContent(t, spans)
 }
 

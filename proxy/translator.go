@@ -125,11 +125,13 @@ func (p *Proxy) runDriverAttempt(ctx context.Context, r *http.Request, a llmAtte
 
 	attemptReq := *req // shallow copy: only Model differs per rung
 	attemptReq.Model = a.model
+	translate := startTranslate(r.Context(), translateFromOpenAI, a.conf)
 	opts := attemptReq.ToLangchainOptions(&internalConf)
 	if streamingFunc != nil {
 		opts = append(opts, llms.WithStreamingFunc(streamingFunc))
 	}
 	messages := attemptReq.DriverMessages(internalConf.Vendor)
+	endTranslate(translate, false)
 
 	// ctx derives from the request's, so the Server-Timing recorder and the
 	// request ids (the inner hop logs under the client's id) come with it.

@@ -308,12 +308,41 @@ Under the hop span, phase spans (`SpanKindInternal`, metadata only):
 | `aistudio.auth` | The credential middleware: pre-auth hooks, OAuth, app secret and API key lookup, auth plugins, hand-off auth, target checks, post-auth hooks. Credential resolution runs with this span current, so a hub RPC it makes is its child. The handler gets the hop span back as current: later phases are siblings of auth. |
 | `aistudio.plugin.pre_auth`, `aistudio.plugin.post_auth` | One plugin hook point, under `aistudio.auth` |
 | `aistudio.filters` | The request filter and guardrail chain (`runRequestFiltersWith`, which every entry point calls), with `aistudio.filter.count` |
+| `aistudio.translate` | The request translation of one attempt on the `/ai/` and `/anthropic/` bridges: the langchaingo driver request (options and messages, Gemini included), or the Bedrock Converse input. With `aistudio.translate.source` (`openai`, `anthropic`) and `aistudio.translate.target` (the target's `gen_ai.provider.name`); a request that cannot be translated is Error with `error.type=invalid_request`. |
+| `aistudio.analyze` | One analysis job of the response (`goAnalyzeFor`: proxy log, chat record, budget, agent-trace capture). It runs after the response on its own goroutine, starts on a context the request's end does not cancel, ends however the job ends, and may end after the hop span. The job that parses the response puts `gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens` on it, and `gen_ai.response.model` when the response named a model (never the requested model the chat record falls back to; a stream whose analysis reports no model and Bedrock Converse get none). A hop no vendor answered (a blocked request) gets none of them. |
+
+The vendor call itself is a `SpanKindClient` span under the hop span, named
+like it by the GenAI client convention (`{operation} {model}`,
+`proxy/upstream_span.go`). The call site opens it right before the trace
+context is injected (so SigV4 signs the traceparent that names it): the REST
+director, the streaming hop, the Bedrock native stream and the native-API
+request builder. It carries `gen_ai.operation.name`, `gen_ai.provider.name`,
+`gen_ai.request.model`, `server.address`, `server.port`,
+`http.response.status_code` and `aistudio.upstream.time_to_first_byte`
+(seconds from the span's start to the first response body byte).
+`timedTransport` takes it over when the request is sent and ends it at the end
+of the response body, so a stream's client span covers the whole upstream
+read. A response >= 400 sets status Error with the status code as
+`error.type`; a send or read failure sets `timeout`, `canceled` or
+`transport_error`; a request that never reached the transport (a build or
+signing failure) is ended by its call site as `not_sent`. A client that leaves an `/ai/` or `/v1`
+call cancels the inner hop, so that hop's client span ends `canceled` (the
+attempt's `aistudio.translate` span has already ended). Response model and
+usage are on `aistudio.analyze`, not here: the transport parses no body. On failover each
+rung is an inner `/llm/call/` hop, so there is one client span per attempt;
+the outer bridge hop calls the loopback and has none.
 
 A phase that fails sets status Error and `error.type` (`unauthenticated`,
 `forbidden`, `unavailable`, `internal`, `filter_error`, or the HTTP status).
 A policy block (a filter, guardrail or plugin hook that blocks) is not an
 error: status stays Unset, with `aistudio.outcome=blocked` and
 `aistudio.block.reason` naming the filter or hook point, never the message.
+The hop span is marked the same way when the request is blocked outside a
+phase or by a plugin hook: `budget`, `request_filter` or `response_filter`
+(the policy-block rule), `rate_limit` (the rate limiter's 429, or the
+native in-flight cap) or
+`pre_auth`/`post_auth` (where plugin rate limiters run). Its status rule is
+unchanged: Error for a response >= 400.
 Attributes are built only when the span is recording; with nothing recording
 the phase helpers allocate nothing. Response filters run per chunk and are
 not a phase span here.
@@ -323,9 +352,9 @@ analysis):
 
 | Mode | Hop span | Phase spans |
 |---|---|---|
-| Export off, or agent-trace OTel export not running | Live, the request's current span | Children of the hop span |
+| Export off, or agent-trace OTel export not running | Live, the request's current span | Children of the hop span; the client span is current while the request is sent, so it is the upstream's parent |
 | Agent-trace export running, live span not kept (jyx.32) | None: the assembled span is exported under the gateway span id | None: the assembled trace describes the call (its filter, guardrail and policy events are zero-duration `gateway_event` spans). The request still carries the gateway span context, so a hub RPC joins the trace. |
-| Edge keeps its live span (`AGENT_TRACING_KEEP_LIVE_SPAN`, jyx.176) | Live, with its own id and a link to the gateway span; the gateway span stays current | Children of the live span (passed explicitly), in the edge's own collector |
+| Edge keeps its live span (`AGENT_TRACING_KEEP_LIVE_SPAN`, jyx.176) | Live, with its own id and a link to the gateway span; the gateway span stays current | Children of the live span (passed explicitly), in the edge's own collector; the client span is not made current, so the upstream's parent stays the gateway span |
 
 ### OTel export foundation (`pkg/otelsetup`)
 
@@ -632,6 +661,7 @@ Envoy AI Gateway and other inference gateways.
 | Streaming timing semantics, including under `-race` | `proxy/stream_timing_test.go` |
 | Span attributes, error status, trace joining, model fallback | `proxy/tracing_test.go` |
 | Hop and phase spans per mode, failed auth, plugin and filter blocks, streams, direct callers, off-path cost | `proxy/phase_spans_test.go`, `proxy/phase_spans_ent_test.go` |
+| Upstream client span (status, TTFB, streams, failover attempts, not sent, transport errors), translate and analyze spans, hop-level budget, rate-limit and post-auth blocks | `proxy/upstream_span_test.go` |
 | Exporter setup, endpoint parsing, propagation | `pkg/tracing/tracing_test.go` |
 | OTEL_* trace export (gRPC, http/protobuf, headers), resource on both planes, sampler, off switches | `pkg/tracing/otel_env_test.go` |
 | D2 enablement matrix, protocol errors, env and exporter hardening, OTLP delivery (gRPC, HTTP, TLS), resource and schema-URL merges | `pkg/otelsetup/*_test.go` |

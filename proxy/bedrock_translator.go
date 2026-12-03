@@ -30,6 +30,15 @@ import (
 // Converse call) is returned as an attemptFailure the loop can act on; only
 // a successful call is turned into a response and written.
 
+// translateConverse is bedrockConverseInput for one attempt, in its
+// aistudio.translate span.
+func translateConverse(r *http.Request, a llmAttempt, req *ChatCompletionRequest) (*bedrockruntime.ConverseInput, attemptFailure) {
+	span := startTranslate(r.Context(), translateFromOpenAI, a.conf)
+	input, fail := bedrockConverseInput(a.conf, req, a.model)
+	endTranslate(span, fail.err != nil)
+	return input, fail
+}
+
 // bedrockConverseInput builds the Converse request for model.
 func bedrockConverseInput(conf *models.LLM, req *ChatCompletionRequest, model string) (*bedrockruntime.ConverseInput, attemptFailure) {
 	// Determine model ID
@@ -89,7 +98,7 @@ func bedrockConverseInput(conf *models.LLM, req *ChatCompletionRequest, model st
 // success the caller writes the returned body, with the inner hop's plugin
 // headers from relay.
 func (p *Proxy) bedrockChatCompletionAttempt(ctx context.Context, r *http.Request, a llmAttempt, req *ChatCompletionRequest) (body []byte, relay *loopbackRelay, failure attemptFailure) {
-	input, fail := bedrockConverseInput(a.conf, req, a.model)
+	input, fail := translateConverse(r, a, req)
 	if fail.err != nil {
 		return nil, nil, fail
 	}
@@ -128,7 +137,7 @@ func (p *Proxy) bedrockStreamAttempt(
 	completionID string,
 	created int64,
 ) (opened bool, answer []byte, failure attemptFailure) {
-	converseInput, fail := bedrockConverseInput(a.conf, req, a.model)
+	converseInput, fail := translateConverse(r, a, req)
 	if fail.err != nil {
 		return false, nil, fail
 	}
@@ -530,6 +539,7 @@ func recordBedrockStreamAnalytics(p *Proxy, llm *models.LLM, app *models.App, mo
 // record (nil when there was no usage), then triggers the budget analysis.
 func recordBedrockExchange(p *Proxy, llm *models.LLM, app *models.App, proxyLog *models.ProxyLog, record *models.LLMChatRecord, r *http.Request) {
 	ctx := context.WithoutCancel(r.Context())
+	noteAnalyzeUsage(ctx, "", record) // Converse names no model
 	analytics.RecordExchange(ctx, proxyLog, record)
 	if record != nil {
 		// Count the spend and trigger budget analysis

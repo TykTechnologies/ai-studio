@@ -116,7 +116,10 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	}
 	upReq.Header.Set("Content-Type", "application/json")
 	upReq.Header.Set("Accept", "application/vnd.amazon.eventstream")
-	// Trace context first: SigV4 then signs it (see agent_trace_sigv4_test).
+	// Trace context first, under the call's client span: SigV4 then signs it
+	// (see agent_trace_sigv4_test).
+	upReq, upstreamCall := startClientSpan(upReq, llm)
+	defer upstreamCall.abandon()
 	injectUpstreamTrace(upReq.Context(), upReq.Header, llm)
 	if err := switches.SetVendorAuthHeader(upReq, llm); err != nil {
 		respondWithError(w, http.StatusInternalServerError, "failed to sign Bedrock request", err, false)

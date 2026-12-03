@@ -13,11 +13,12 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 )
 
-// goAnalyzeFor is goAnalyze for work that completes the request's agent
-// tracing capture: it holds the recorder open (Recorder.Hold) until fn has
-// run, since the analysis runs after the handler returned. With tracing off
-// it is goAnalyze.
+// goAnalyzeFor is goAnalyze for the analysis of a request's response: it
+// runs fn in the request's aistudio.analyze span, and holds the agent
+// tracing recorder open (Recorder.Hold) until fn has run, since the analysis
+// runs after the handler returned. With tracing off it is goAnalyze.
 func (p *Proxy) goAnalyzeFor(r *http.Request, fn func()) {
+	fn = inAnalyzeSpan(r.Context(), fn)
 	rec := agenttrace.From(r.Context())
 	if rec == nil {
 		p.goAnalyze(fn)
