@@ -160,6 +160,8 @@ func autoMigrate(db *gorm.DB) error {
 		&Plugin{},
 		&LLMPlugin{},
 		&EndpointAuthPlugin{},
+		&EndpointTokenAuth{},
+		&TokenBinding{},
 		&PluginKV{},
 		// Hub-and-Spoke models
 		&EdgeInstance{},

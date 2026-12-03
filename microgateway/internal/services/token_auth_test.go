@@ -1,0 +1,183 @@
+package services
+
+import (
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/secrets"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+// The issuers and settings are process-wide (installTokenAuth); reset them.
+func resetInstalledTokenAuth(t *testing.T) {
+	t.Helper()
+	installedTokenAuth.Store(nil)
+	t.Cleanup(func() { installedTokenAuth.Store(nil) })
+}
+
+// tokenFakeDecrypt "decrypts" "enc:<v>" to v and refuses anything else.
+func tokenFakeDecrypt(s string) (string, error) {
+	if len(s) > 4 && s[:4] == "enc:" {
+		return s[4:], nil
+	}
+	return "", errors.New("does not decrypt")
+}
+
+func TestInstalledTokenAuth(t *testing.T) {
+	resetInstalledTokenAuth(t)
+	assert.Empty(t, InstalledTokenAuth(tokenFakeDecrypt).Issuers, "nothing applied")
+
+	good := &pb.TokenIssuerConfig{Id: 1, Slug: "good", IssuerUrl: "https://idp.example", JwksUri: "https://idp.example/jwks",
+		TenantClaim: "tid", ClientIdClaim: "azp", SubjectClaim: "sub", PermissionsClaim: "permissions", Enabled: true,
+		RequestHeadersEncrypted: map[string]string{"X-Key": "enc:secret"}}
+	cases := map[string]*pb.TokenIssuerConfig{
+		"unresolved-url":  {Id: 2, Slug: "unresolved-url", IssuerUrl: "$ENV/", JwksUri: "https://idp.example/jwks", Enabled: true},
+		"refused-header":  {Id: 3, Slug: "refused-header", IssuerUrl: "https://a", JwksUri: "https://a/j", Enabled: true, RequestHeadersEncrypted: map[string]string{"X-Key": "enc:" + secrets.RefusedCredential}},
+		"bare-ref-header": {Id: 4, Slug: "bare-ref-header", IssuerUrl: "https://a", JwksUri: "https://a/j", Enabled: true, RequestHeadersEncrypted: map[string]string{"X-Key": "enc:$ENV/"}},
+		"no-decrypt":      {Id: 5, Slug: "no-decrypt", IssuerUrl: "https://a", JwksUri: "https://a/j", Enabled: true, RequestHeadersEncrypted: map[string]string{"X-Key": "garbage"}},
+		"still-encrypted": {Id: 6, Slug: "still-encrypted", IssuerUrl: "https://a", JwksUri: "https://a/j", Enabled: true, RequestHeadersEncrypted: map[string]string{"X-Key": "enc:$ENC/abc"}},
+	}
+	issuers := []*pb.TokenIssuerConfig{good}
+	for _, is := range cases {
+		issuers = append(issuers, is)
+	}
+	settings := &pb.TokenAuthSettingsConfig{JwksCacheTtlSeconds: 600, JwksMaxStaleSeconds: 7200, TokenLeewaySeconds: 0}
+	installTokenAuth(issuers, settings)
+
+	// The snapshot held is a copy: changing the applied one does not reach it.
+	good.RequestHeadersEncrypted["X-Key"] = "enc:changed"
+
+	cfg := InstalledTokenAuth(tokenFakeDecrypt)
+	require.Len(t, cfg.Issuers, len(issuers))
+	for _, is := range cfg.Issuers {
+		if is.Slug == "good" {
+			assert.False(t, is.Unusable)
+			assert.Equal(t, "secret", is.RequestHeaders["X-Key"], "decrypted in memory")
+			assert.Equal(t, "azp", is.ClientIDClaim)
+			continue
+		}
+		assert.True(t, is.Unusable, is.Slug)
+		assert.Empty(t, is.RequestHeaders["X-Key"], is.Slug)
+	}
+	assert.Equal(t, 10*time.Minute, cfg.Settings.JWKSCacheTTL)
+	assert.Equal(t, 2*time.Hour, cfg.Settings.JWKSMaxStale)
+	require.NotNil(t, cfg.Settings.Leeway, "a leeway of 0 is sent as such")
+	assert.Equal(t, time.Duration(0), *cfg.Settings.Leeway)
+
+	// A snapshot without settings: the defaults (nil leeway).
+	installTokenAuth(nil, nil)
+	cfg = InstalledTokenAuth(tokenFakeDecrypt)
+	assert.Empty(t, cfg.Issuers)
+	assert.Nil(t, cfg.Settings.Leeway)
+}
+
+// The snapshot's issuers are installed on apply; the request header values
+// are never written to the edge's database.
+func TestEdgeSync_InstallsTokenAuthAndStoresEndpoints(t *testing.T) {
+	resetInstalledTokenAuth(t)
+	db := setupEdgeSyncTestDB(t)
+	sync := NewEdgeSyncService(db, "ns")
+	now := timestamppb.Now()
+	llm := func(id uint32, ta *pb.EndpointTokenAuthConfig) *pb.LLMConfig {
+		return &pb.LLMConfig{Id: id, Name: "llm", Slug: "llm-" + string(rune('a'+id)), Vendor: "openai", IsActive: true,
+			Namespace: "ns", CreatedAt: now, UpdatedAt: now, TokenAuth: ta}
+	}
+	snap := &pb.ConfigurationSnapshot{Version: "1", EdgeNamespace: "ns", SnapshotTime: now,
+		Llms: []*pb.LLMConfig{
+			llm(1, &pb.EndpointTokenAuthConfig{Enabled: true, IssuerIds: []uint32{7, 8}, AllowAppKeys: true}),
+			llm(2, &pb.EndpointTokenAuthConfig{Enabled: false, IssuerIds: []uint32{7}}),
+			llm(3, nil),
+		},
+		Tools:        []*pb.ToolConfig{{Id: 4, Name: "tool", Slug: "tool", IsActive: true, Namespace: "ns", TokenAuth: &pb.EndpointTokenAuthConfig{Enabled: true}}},
+		TokenIssuers: []*pb.TokenIssuerConfig{{Id: 7, Slug: "idp", IssuerUrl: "https://idp", JwksUri: "https://idp/j", Enabled: true, RequestHeadersEncrypted: map[string]string{"X-Key": "enc:secret"}}},
+	}
+	require.NoError(t, sync.SyncConfiguration(snap))
+
+	var rows []database.EndpointTokenAuth
+	require.NoError(t, db.Order("object_type, object_id").Find(&rows).Error)
+	require.Len(t, rows, 2, "enabled endpoints only")
+	assert.Equal(t, database.EndpointTokenAuth{ObjectType: database.EndpointTypeLLM, ObjectID: 1, IssuerIDs: []uint{7, 8}, AllowAppKeys: true}, rows[0])
+	assert.Equal(t, database.EndpointTypeTool, rows[1].ObjectType)
+	assert.EqualValues(t, 4, rows[1].ObjectID)
+
+	cfg := InstalledTokenAuth(tokenFakeDecrypt)
+	require.Len(t, cfg.Issuers, 1)
+	assert.Equal(t, "secret", cfg.Issuers[0].RequestHeaders["X-Key"])
+
+	// The next snapshot turns token auth off on the LLM: its row goes.
+	snap.Llms[0].TokenAuth = nil
+	snap.Version = "2"
+	require.NoError(t, sync.SyncConfiguration(snap))
+	rows = nil
+	require.NoError(t, db.Find(&rows).Error)
+	require.Len(t, rows, 1)
+	assert.Equal(t, database.EndpointTypeTool, rows[0].ObjectType)
+}
+
+func openFileDB(t *testing.T, path string) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, database.Migrate(db))
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	return db
+}
+
+// A table applied is stored, and loaded by a restarted edge before the
+// control plane answers.
+func TestTokenBindingStore_SurvivesRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "edge.db")
+	store, err := NewTokenBindingStore(openFileDB(t, path))
+	require.NoError(t, err)
+	assert.Equal(t, tokenbinding.Table{}.Hash(), store.Hash(), "an empty table to start")
+
+	table := tokenbinding.Table{{IssuerID: 1, TenantID: "t", ClientID: "c1"}: 10, {IssuerID: 2, ClientID: "c2"}: 20}
+	require.NoError(t, store.Apply(tokenbinding.Full(table)))
+	app, ok := store.Lookup(1, "t", "c1")
+	assert.True(t, ok)
+	assert.EqualValues(t, 10, app)
+
+	// A delta revokes c1.
+	revoked := tokenbinding.Table{{IssuerID: 2, ClientID: "c2"}: 20}
+	require.NoError(t, store.Apply(tokenbinding.Delta(table, table.Hash(), revoked)))
+	_, ok = store.Lookup(1, "t", "c1")
+	assert.False(t, ok)
+
+	restarted, err := NewTokenBindingStore(openFileDB(t, path))
+	require.NoError(t, err)
+	assert.Equal(t, revoked.Hash(), restarted.Hash())
+	_, ok = restarted.Lookup(1, "t", "c1")
+	assert.False(t, ok, "the revocation survives the restart")
+	app, ok = restarted.Lookup(2, "", "c2")
+	assert.True(t, ok)
+	assert.EqualValues(t, 20, app)
+}
+
+// A delta for another table is not applied: the table held is kept, and
+// the caller asks for the full table.
+func TestTokenBindingStore_DeltaForAnotherTable(t *testing.T) {
+	store, err := NewTokenBindingStore(setupEdgeSyncTestDB(t))
+	require.NoError(t, err)
+	held := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: 1}
+	require.NoError(t, store.Apply(tokenbinding.Full(held)))
+
+	other := tokenbinding.Table{{IssuerID: 9, ClientID: "x"}: 9}
+	err = store.Apply(tokenbinding.Delta(other, other.Hash(), tokenbinding.Table{}))
+	assert.ErrorIs(t, err, tokenbinding.ErrNeedFull)
+	assert.Equal(t, held.Hash(), store.Hash())
+	_, ok := store.Lookup(1, "", "c")
+	assert.True(t, ok)
+}

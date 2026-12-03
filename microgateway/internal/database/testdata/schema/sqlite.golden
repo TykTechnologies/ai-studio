@@ -260,6 +260,13 @@ TABLE endpoint_auth_plugins
   autoindex origin=pk unique=1 (object_type, object_id, plugin_id)
   index CREATE INDEX `idx_endpoint_auth_plugins_order` ON `endpoint_auth_plugins`(`object_type`,`object_id`,`order_index`)
   index CREATE INDEX `idx_endpoint_auth_plugins_plugin` ON `endpoint_auth_plugins`(`plugin_id`)
+TABLE endpoint_token_auths
+  column `object_type` text
+  column `object_id` integer
+  column `issuer_ids` text
+  column `allow_app_keys` numeric NOT NULL
+  constraint PRIMARY KEY (`object_type`,`object_id`)
+  autoindex origin=pk unique=1 (object_type, object_id)
 TABLE filters
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -527,6 +534,13 @@ TABLE synced_credentials
   index CREATE INDEX `idx_synced_credentials_app_id` ON `synced_credentials`(`app_id`)
   index CREATE INDEX `idx_synced_credentials_credential_id` ON `synced_credentials`(`credential_id`)
   index CREATE INDEX `idx_synced_credentials_synced_at` ON `synced_credentials`(`synced_at`)
+TABLE token_bindings
+  column `issuer_id` integer
+  column `tenant_id` text
+  column `client_id` text
+  column `app_id` integer NOT NULL
+  constraint PRIMARY KEY (`issuer_id`,`tenant_id`,`client_id`)
+  autoindex origin=pk unique=1 (issuer_id, tenant_id, client_id)
 TABLE tool_filters
   column `tool_id` integer
   column `filter_id` integer

@@ -3,6 +3,7 @@ package grpc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand"
@@ -16,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/fipsinfo"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tracing"
 	"github.com/rs/zerolog/log"
@@ -89,6 +91,9 @@ type SimpleEdgeClient struct {
 	// since the last heartbeat (services.GuardrailExceptionHits); guarded
 	// by configMu.
 	exceptionHits ExceptionHitSource
+	// tokenBindings, when set, holds the token binding table the control
+	// plane sends on the stream (SetTokenBindings); guarded by configMu.
+	tokenBindings TokenBindingSink
 
 	// Build information
 	version   string
@@ -458,6 +463,54 @@ func (c *SimpleEdgeClient) SetExceptionHitSource(source ExceptionHitSource) {
 	c.configMu.Lock()
 	defer c.configMu.Unlock()
 	c.exceptionHits = source
+}
+
+// TokenBindingSink holds the token binding table (TAS-51,
+// services.TokenBindingStore).
+type TokenBindingSink interface {
+	// Hash is the hash of the table held.
+	Hash() string
+	// Apply applies a full table or a delta; tokenbinding.ErrNeedFull asks
+	// for the full table.
+	Apply(*pb.TokenBindingTable) error
+}
+
+// SetTokenBindings makes the edge keep sink's token binding table current:
+// it applies the tables and deltas the control plane sends, and asks for
+// the full table when a delta does not apply or a heartbeat announces
+// another hash.
+func (c *SimpleEdgeClient) SetTokenBindings(sink TokenBindingSink) {
+	c.configMu.Lock()
+	defer c.configMu.Unlock()
+	c.tokenBindings = sink
+}
+
+func (c *SimpleEdgeClient) tokenBindingSink() TokenBindingSink {
+	c.configMu.RLock()
+	defer c.configMu.RUnlock()
+	return c.tokenBindings
+}
+
+// handleTokenBindings applies a token binding table or delta.
+func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error {
+	sink := c.tokenBindingSink()
+	if sink == nil || msg == nil {
+		return nil
+	}
+	err := sink.Apply(msg)
+	switch {
+	case errors.Is(err, tokenbinding.ErrNeedFull):
+		log.Info().Str("base_hash", msg.BaseHash).Str("hash", sink.Hash()).Msg("Token binding delta is for another table; asking for the full table")
+		return c.requestTokenBindings(sink.Hash())
+	case err != nil:
+		log.Error().Err(err).Msg("Token binding table from the control plane")
+	}
+	return nil
+}
+
+// requestTokenBindings asks the control plane for the full table.
+func (c *SimpleEdgeClient) requestTokenBindings(hash string) error {
+	return c.send(&pb.EdgeMessage{Message: &pb.EdgeMessage_TokenBindingRequest{TokenBindingRequest: &pb.TokenBindingTableRequest{Hash: hash}}})
 }
 
 // loadedConfig returns the checksum and version of the loaded snapshot.
@@ -906,6 +959,9 @@ func (c *SimpleEdgeClient) processControlMessage(msg *pb.ControlMessage) error {
 	case *pb.ControlMessage_Event:
 		return c.handleEventMessage(m.Event)
 
+	case *pb.ControlMessage_TokenBindings:
+		return c.handleTokenBindings(m.TokenBindings)
+
 	default:
 		log.Warn().Msg("Unknown control message type received")
 		return nil
@@ -1018,6 +1074,15 @@ func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) e
 			Str("loaded_checksum", loaded).
 			Str("expected_checksum", resp.ExpectedChecksum).
 			Msg("Edge is out of sync with control - configuration update pending")
+	}
+
+	// A control plane that sends a token binding hash this edge does not
+	// hold: the edge missed a change, and asks for the full table.
+	if sink := c.tokenBindingSink(); sink != nil && resp.TokenBindingHash != "" && resp.TokenBindingHash != sink.Hash() {
+		log.Info().Str("expected", resp.TokenBindingHash).Str("held", sink.Hash()).Msg("Token binding table differs from the control plane's; asking for the full table")
+		if err := c.requestTokenBindings(sink.Hash()); err != nil {
+			log.Warn().Err(err).Msg("Failed to ask for the token binding table; asking again at the next heartbeat")
+		}
 	}
 
 	// Handle control directives
