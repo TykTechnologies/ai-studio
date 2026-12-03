@@ -17,10 +17,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
-// LicenseFeature is the license entitlement of token authentication (the
-// OAuth2 Client Credentials plugin's, so current licenses keep working).
-const LicenseFeature = "feature_oauth2_client_credentials"
-
 // Errors the service returns; the API maps them to status codes.
 var (
 	// ErrNotFound: the issuer, mapping, binding or endpoint does not exist

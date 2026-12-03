@@ -16,26 +16,14 @@ import (
 // issuers, settings and template mappings (full administrators), the
 // token-auth attachment of gateway endpoints (the endpoint's permissions)
 // and App client bindings (apps permissions). Enterprise: without the
-// service or the license feature every route answers 402.
-
-// tokenAuthAvailable reports whether the Enterprise service is linked in
-// and the license grants feature_oauth2_client_credentials.
-func (a *API) tokenAuthAvailable() bool {
-	if a.tokenAuth == nil {
-		return false
-	}
-	if a.licensingService != nil {
-		ent, ok := a.licensingService.Entitlement(tokenauth.LicenseFeature)
-		return ok && ent.Bool()
-	}
-	return true
-}
+// service (Community Edition) every route answers 402. Any Enterprise
+// license is enough; there is no entitlement of its own.
 
 // requireTokenAuth answers 402 when token authentication is not available.
 func (a *API) requireTokenAuth(c *gin.Context) {
-	if !a.tokenAuthAvailable() {
+	if a.tokenAuth == nil {
 		c.AbortWithStatusJSON(http.StatusPaymentRequired, authz.EnterpriseRequired(
-			"Token authentication needs the Enterprise Edition and a license with "+tokenauth.LicenseFeature))
+			"Token authentication needs the Enterprise Edition"))
 		return
 	}
 	c.Next()

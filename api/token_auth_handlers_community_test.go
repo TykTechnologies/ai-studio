@@ -59,10 +59,10 @@ func TestTokenAuthCommunity_EveryRouteAnswers402(t *testing.T) {
 	w := apitest.PerformAuthRequest(api.router, "GET", "/common/system", nil, admin.APIKey)
 	require.Equal(t, http.StatusOK, w.Code)
 	var sys struct {
-		Features map[string]any `json:"features"`
+		Edition string `json:"edition"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &sys))
-	assert.Equal(t, false, sys.Features[tokenauth.LicenseFeature])
+	assert.Equal(t, "community", sys.Edition, "the console hides the page in the Community Edition")
 }
 
 // The permission check runs before the 402, so a user without the

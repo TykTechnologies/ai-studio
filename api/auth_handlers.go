@@ -24,7 +24,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/group_access"
 	"github.com/TykTechnologies/midsommar/v2/services/model_router"
 	"github.com/TykTechnologies/midsommar/v2/services/semantic_router"
-	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services/webhooks"
 	"github.com/TykTechnologies/midsommar/v2/services/rbac"
 	"github.com/TykTechnologies/midsommar/v2/services/sso"
@@ -121,7 +120,6 @@ func (a *API) featureSet() map[string]interface{} {
 	featureSet["feature_model_router"] = model_router.IsEnterpriseAvailable()
 	featureSet["feature_semantic_router"] = semantic_router.IsEnterpriseAvailable()
 	featureSet["feature_webhooks"] = webhooks.IsEnterpriseAvailable()
-	featureSet[tokenauth.LicenseFeature] = a.tokenAuthAvailable()
 	featureSet["feature_tyk_mcp"] = a.tykMCPService().Status().Enabled
 	featureSet["feature_rbac"] = a.service.Authz().Enabled()
 	// Agent Call Tracing: true only when the start gate passed (Enterprise,
