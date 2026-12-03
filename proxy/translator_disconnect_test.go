@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,7 +18,9 @@ import (
 // A client that leaves an /ai/ or /v1 call cancels the inner /llm/ hop, so the
 // vendor request ends (and the inner hop's deferred work, a rate-limit slot
 // release included, runs) at once rather than when the vendor finishes or
-// llmTimeout expires. No failover rung is started for the departed client.
+// llmTimeout expires. No failover rung is started for the departed client,
+// and the inner hop records the disconnect as a direct /llm/ client's, not as
+// the outer deadline (TestUpstreamTimeout_OnTheLoopbackIsRecordedAs504).
 func TestTranslator_ClientDisconnectCancelsTheLoopbackHop(t *testing.T) {
 	const v1Chat = `{"model":"primary/gpt-4o","messages":[{"role":"user","content":"hi"}]}`
 	const v1Stream = `{"model":"primary/gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`
@@ -92,6 +95,20 @@ func TestTranslator_ClientDisconnectCancelsTheLoopbackHop(t *testing.T) {
 			}
 			assert.Never(t, func() bool { return len(h.fallbackVendor.calls()) > 0 }, 300*time.Millisecond, 20*time.Millisecond,
 				"no failover rung is started for a client that left")
+
+			// The inner hop's row reads as a client that left /llm/ directly,
+			// not as the outer attempt's deadline (504): 502 when no answer
+			// had arrived, the stream's 200 once it had started.
+			want := http.StatusBadGateway
+			if tc.stream {
+				want = http.StatusOK
+			}
+			waitForProxyLog(t, h.db, h.app.ID, want)
+			h.proxy.waitForAnalyzers()
+			var logs []models.ProxyLog
+			require.NoError(t, h.db.Where("app_id = ?", h.app.ID).Find(&logs).Error)
+			require.Len(t, logs, 1)
+			assert.Equal(t, want, logs[0].ResponseCode)
 		})
 	}
 }

@@ -333,12 +333,14 @@ func upstreamErrorMessage(message string, err error) string {
 }
 
 // loopbackAwareTransportStatus is upstreamTransportStatus for a request that
-// may be the /ai/ loopback hop. The outer hop runs its attempts on contexts
-// detached from its client, so the only thing that cancels a loopback request
-// is the outer attempt's deadline: the outer hop answers its client 504, and
-// the inner hop's row says the same instead of 502.
+// may be the /ai/ loopback hop. Over the loopback, whatever ended the outer
+// attempt reaches the inner hop as context.Canceled: the outer attempt's
+// deadline (the outer hop answers its client 504, and the inner hop's row
+// says the same instead of 502), or the outer client leaving (502, as a
+// client that leaves /llm/ directly). The outer hop's deadline
+// (hdrInternalDeadline) tells the two apart.
 func loopbackAwareTransportStatus(r *http.Request, err error) int {
-	if errors.Is(err, context.Canceled) && IsInternalHop(r) {
+	if errors.Is(err, context.Canceled) && IsInternalHop(r) && outerDeadlinePassed(r) {
 		return http.StatusGatewayTimeout
 	}
 	return upstreamTransportStatus(err)
