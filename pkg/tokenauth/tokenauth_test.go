@@ -62,6 +62,8 @@ func TestLooksLikeJWT(t *testing.T) {
 		"eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4In0.":            true,
 		"sk-1234567890abcdef":                             false,
 		"a.b.c":                                           false,
+		"ewogImFsZyI6ICJSUzI1NiJ9.eyJzdWIiOiJ4In0.sig":    true, // header JSON starting with a newline
+		"eyJub3Rqc29u.eyJzdWIiOiJ4In0.sig":                false,
 		"eyJ..sig":                                        false,
 		"":                                                false,
 	} {

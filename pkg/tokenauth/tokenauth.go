@@ -15,6 +15,8 @@ package tokenauth
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -219,16 +221,20 @@ func BearerToken(credential string) string {
 	return credential
 }
 
-// LooksLikeJWT reports whether credential has the shape of a compact JWS
-// (three dot-separated base64url segments, the first a JSON object). It
-// does not verify anything: it decides whether a refused token may fall
-// back to the app-key path (EndpointTokenAuth.allow_app_keys), which a JWT
-// never does.
+// LooksLikeJWT reports whether credential has the shape of a compact JWS:
+// three dot-separated segments, the first a base64url JSON object. It does
+// not verify anything: it decides whether a refused token may fall back to
+// the app-key path (EndpointTokenAuth.allow_app_keys), which a JWT never
+// does.
 func LooksLikeJWT(credential string) bool {
 	parts := strings.Split(BearerToken(credential), ".")
 	if len(parts) != 3 || parts[0] == "" || parts[1] == "" {
 		return false
 	}
-	// base64url of '{"' starts with "ey".
-	return strings.HasPrefix(parts[0], "ey")
+	header, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return false
+	}
+	var obj map[string]any
+	return json.Unmarshal(header, &obj) == nil && obj != nil
 }
