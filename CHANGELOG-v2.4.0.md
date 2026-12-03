@@ -33,7 +33,6 @@ LLMs, Apps, tools, datasources, model prices and Secrets, and on Enterprise also
 
 ### Schema
 - **Schema version 49 adds `external_id` and `managed_by`** (both default `''`) to the LLM, App, tool, datasource, filter, team, catalogue, model price and Secret tables, each with a partial unique index on `external_id`. The change is additive: older builds can still read the database (`MinReaderSchemaVersion` is unchanged), and existing objects have no `external_id` until a tool sets one.
-- **Schema version 52 adds `budget_period`** (default `''`, which is monthly) to the App, LLM and team budget tables (TAS-46). The change is additive: older builds can still read the database (`MinReaderSchemaVersion` is unchanged), and existing budgets keep working as before. Edge databases get `budget_period` on Apps and LLMs and `budget_start_date` on LLMs.
 
 ### Network access
 - **Remove the 2.3.0 proxy workaround.** If you added your proxy's host to `LLM_UPSTREAM_ALLOWED_INTERNAL_HOSTS`, or set `LLM_UPSTREAM_BLOCK_INTERNAL=false`, to make 2.3.0 work behind an internal proxy, remove it on AI Studio and on every edge after upgrading: it is no longer needed. `LLM_UPSTREAM_BLOCK_INTERNAL=false` left in place keeps internal-address blocking off for every target. The proxy's host left in the allowlist no longer switches off the check of proxied targets, but still exempts that host itself.
