@@ -215,6 +215,26 @@ The core metrics can also be pushed to an OpenTelemetry collector over OTLP
   the last interval is flushed, bounded by 5 seconds.
 - **Embedders:** a host that passes its own MeterProvider
   (`InitWithProvider`) exports however it likes; nothing changes for it.
+- **Enterprise exporters file (`core_metrics`, Studio only):** an entry of
+  `AGENT_TRACING_EXPORTERS_FILE` with `signals: [metrics]` and
+  `core_metrics: true` receives the whole core metric set, not only the agent
+  instruments. The hook is the optional `agenttracing.CoreMetricReaders`
+  interface (`services/agenttracing`), which the Enterprise service (already
+  registered from `enterprise/all`) implements: its `Start` builds the
+  entry's periodic reader, and `pkg/studio`'s `initMetrics`, which runs after
+  `InitAgentTracing`, adds it to the core MeterProvider with
+  `metrics.WithReader` (and the node resource when the `OTEL_*` path is off).
+  The core provider owns it: `Stop`'s metrics flush sends its last interval,
+  and the agent tracing service's own `Stop` leaves it alone. Such an entry
+  gets no agent-only provider, since the agent instruments already sit on the
+  core provider, so each metric reaches it once. Entries without the key
+  behave as before (agent instruments only). The microgateway does not run
+  the agent tracing service (its Enterprise build links only the keys and
+  content packages), so edge OTLP metrics come from the `OTEL_*` path alone.
+  With a host's own MeterProvider the entry is ignored with a warning, and
+  `New` shuts its reader down at once (nothing would register or flush it).
+  If the same collector is also the `OTEL_*` metrics endpoint, both push (no
+  deduplication): use one or the other.
 
 ### Endpoint
 
@@ -664,6 +684,8 @@ Envoy AI Gateway and other inference gateways.
 | Request-path log correlation on both planes | `proxy/log_correlation_test.go`, `microgateway/tests/integration/log_correlation_test.go` |
 | OTLP push: every instrument, types, attributes, scrape = push, resource, flush, failures | `metrics/otlp_test.go` |
 | Studio push wiring, push only, `ENABLE_METRICS` alias | `pkg/studio/metrics_test.go`, `config/metrics_enabled_test.go` |
+| `core_metrics` readers join the core provider after the agent tracing service starts, and Stop flushes them (start-order guard); with a host MeterProvider they are shut down | `pkg/studio/core_metrics_order_test.go` |
+| `core_metrics` entry: core and agent metrics once each, no agent-only provider, single shutdown; entries without it unchanged | `enterprise/features/agenttracing/otelexport/metricsexport_test.go` |
 | Microgateway push with `ENABLE_METRICS=false`, no `/metrics` | `microgateway/tests/integration/otlp_metrics_test.go` |
 | Streaming timing semantics, including under `-race` | `proxy/stream_timing_test.go` |
 | Span attributes, error status, trace joining, model fallback | `proxy/tracing_test.go` |

@@ -42,7 +42,7 @@ func TestInitMetricsPushesOverOTLP(t *testing.T) {
 			t.Cleanup(func() { metrics.Init() })
 
 			shutdown := initMetrics(context.Background(), &config.AppConf{MetricsEnabled: prometheus, MetricsPath: "/metrics"},
-				otelsetup.Identity{Version: "1.2.3", InstanceID: "node-x", Edition: otelsetup.EditionCE, Plane: otelsetup.PlaneControl})
+				otelsetup.Identity{Version: "1.2.3", InstanceID: "node-x", Edition: otelsetup.EditionCE, Plane: otelsetup.PlaneControl}, nil)
 			if shutdown == nil {
 				t.Fatal("no flush returned with push on")
 			}
@@ -87,7 +87,7 @@ func TestInitMetricsWithoutOTLP(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
 	t.Cleanup(func() { metrics.Init() })
-	if s := initMetrics(context.Background(), &config.AppConf{MetricsEnabled: true}, otelsetup.Identity{}); s != nil {
+	if s := initMetrics(context.Background(), &config.AppConf{MetricsEnabled: true}, otelsetup.Identity{}, nil); s != nil {
 		t.Error("a flush returned without push")
 	}
 	if metrics.Handler() == nil {
