@@ -1,0 +1,14 @@
+{
+  "id": "com.tyk.example.rate-limiter",
+  "version": "1.0.0",
+  "name": "Rate Limiter (example)",
+  "description": "Example plugin: per-LLM request and concurrency limits counted in memory. Microgateways from AI Studio 2.4 have rate limiting built in; use that instead.",
+  "capabilities": {
+    "hooks": ["post_auth", "on_response"],
+    "primary_hook": "post_auth"
+  },
+  "permissions": {},
+  "compat": {
+    "min_gateway_version": "1.0.0"
+  }
+}
