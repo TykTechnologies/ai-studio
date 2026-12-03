@@ -629,7 +629,7 @@ const ModelRouterForm = () => {
           {isEnterprise && (
             <Grid item xs={12}>
               <EdgeAvailabilitySection
-                namespace={router.namespace}
+                value={router.namespace}
                 onChange={(namespace) =>
                   setRouter((prev) => ({ ...prev, namespace }))
                 }
