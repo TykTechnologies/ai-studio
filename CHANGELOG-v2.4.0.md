@@ -1,6 +1,6 @@
 # Tyk AI Studio 2.4.0
 
-**Status:** Unreleased. This file collects what has merged to `main` since 2.3.0 and is updated as more merges land.
+**Status:** Unreleased. This file collects what had merged to `main` since 2.3.0 by 2026-12-03. Pull requests no longer edit it: each adds a fragment in [`changes/`](changes/README.md) instead, and the fragments are folded in here at release time with `make changelog-draft`.
 
 ## What's new
 

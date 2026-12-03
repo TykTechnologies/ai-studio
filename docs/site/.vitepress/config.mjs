@@ -17,6 +17,9 @@ export default defineConfig({
       { text: 'Quickstart', link: '/docs/deployment-docker' }
     ],
 
+    // Feature PRs do not edit this sidebar: parallel PRs adding pages here
+    // conflict. A new page is linked from a related page in its own PR, and
+    // added here by a separate PR whose only task is the sidebar.
     sidebar: [
       {
         text: 'Introduction',

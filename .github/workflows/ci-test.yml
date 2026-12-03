@@ -110,9 +110,10 @@ jobs:
           fetch-depth: 2
 
       # Go jobs are skipped only when every changed file is known not to
-      # affect Go: the admin UI, the docs site, feature specs, read/ and
-      # top-level Markdown. Anything else, including an enterprise pointer
-      # bump, a workflow, the Makefile or a script, runs them.
+      # affect Go: the admin UI, the docs site, feature specs, read/,
+      # changelog fragments (changes/) and top-level Markdown. Anything else,
+      # including an enterprise pointer bump, a workflow, the Makefile or a
+      # script, runs them.
       - name: Classify changed files
         id: classify
         run: |
@@ -137,7 +138,7 @@ jobs:
               # Its OTel attribute tables are generated from the enterprise
               # mapping and checked by make agent-tracing-docs-verify.
               docs/site/docs/agent-tracing.md) go=true ;;
-              docs/* | features/* | read/*) ;;
+              docs/* | features/* | read/* | changes/*) ;;
               */*) go=true ;;
               *.md) ;;
               *) go=true ;;

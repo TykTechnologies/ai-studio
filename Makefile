@@ -654,6 +654,10 @@ logging-guard: ## Check the control-plane packages log only through the logger p
 langchaingo-verify: ## Check nothing builds with upstream github.com/tmc/langchaingo (use third_party/langchaingo)
 	@scripts/langchaingo-verify.sh
 
+.PHONY: changelog-draft
+changelog-draft: ## Combine the changelog fragments in changes/ into a release-notes draft on stdout (see changes/README.md)
+	@scripts/changelog-draft.sh
+
 # PLUGIN_MOD_ROOTS limits the directories searched (default: examples,
 # enterprise/plugins, community/plugins, tyk-internal/plugins where present).
 .PHONY: plugins-mod-check
