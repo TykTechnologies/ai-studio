@@ -47,7 +47,7 @@ Rules are checked on the gateway's inner call to the LLM, beside the budget chec
 
 ### Setting rules
 
-Open an LLM (Model providers, then the LLM) and choose **Manage rate limits** in its **Rate limits** section, on the detail page or the edit form. An LLM with no rules also offers **Add rate limit**, which opens the drawer straight into the new-rule form. The drawer lists the rules in order. Drag a rule, or use the arrows, to change the order; switch rules on and off; add, edit and delete rules. **Save** stores the whole list. If someone else saved the LLM's rules since you opened them, nothing is saved, your changes stay on screen and **Reload** shows the current rules. Users who may read but not write the LLM see the rules read-only.
+Open an LLM (Model providers, then the LLM) and choose **Manage rate limits** in its **Rate limits** section, on the detail page or the edit form. For users who may write the LLM, an LLM with no rules also offers **Add rate limit**, which opens the drawer straight into the new-rule form. The drawer lists the rules in order. Drag a rule, or use the arrows, to change the order; switch rules on and off; add, edit and delete rules. **Save** stores the whole list. If someone else saved the LLM's rules since you opened them, nothing is saved, your changes stay on screen and **Reload** shows the current rules. Users who may read but not write the LLM see the rules read-only.
 
 The model picker suggests the LLM's default and selectable models and the allowed-model patterns that name a single model (`^gpt-4o$` is offered as `gpt-4o`); any other name can be typed.
 
