@@ -336,6 +336,9 @@ func (s *PluginService) DeletePlugin(id uint) error {
 	if err := models.DeleteEndpointAuthPluginsForPlugin(s.db, id); err != nil {
 		return fmt.Errorf("failed to remove endpoint auth plugin associations: %w", err)
 	}
+	if err := models.DeleteEndpointTokenAuth(s.db, models.EndpointTypePlugin, id); err != nil {
+		return fmt.Errorf("failed to remove the plugin endpoint's token auth: %w", err)
+	}
 
 	// Clean up UI registry entries for this plugin
 	if err := s.db.Where("plugin_id = ?", id).Delete(&models.UIRegistry{}).Error; err != nil {

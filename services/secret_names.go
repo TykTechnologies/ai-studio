@@ -75,8 +75,9 @@ func lockSecretName(tx *gorm.DB, name string) error {
 // $SECRET/name: the recorded references (models.SecretReference: LLM key,
 // endpoint and string metadata, tool auth key, datasource API key, embedder
 // key and endpoint, which covers embedders created inline from a
-// datasource) and, scanned directly because they are not recorded, a
-// datasource's connection string and a guardrail filter's connection block.
+// datasource; token issuer URLs and request headers) and, scanned directly
+// because they are not recorded, a datasource's connection string and a
+// guardrail filter's connection block.
 func (s *Service) SecretHoldersOf(name string) ([]SecretHolder, error) {
 	return secretHoldersOf(s.DB, name)
 }
@@ -124,6 +125,20 @@ func secretHoldersOf(db *gorm.DB, name string) ([]SecretHolder, error) {
 		}
 		for _, r := range rows {
 			add(SecretHolder{Type: typ, ID: r.ID, Name: r.Name, WorkspaceID: r.WorkspaceID})
+		}
+	}
+
+	// Token issuers are global (no Workspace column): held in the Default.
+	if ids := byType[models.SecretRefObjectTokenIssuer]; len(ids) > 0 {
+		var rows []struct {
+			ID   uint
+			Name string
+		}
+		if err := db.Model(&models.TokenIssuer{}).Select("id", "name").Where("id IN ?", ids).Order("id").Scan(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			add(SecretHolder{Type: models.SecretRefObjectTokenIssuer, ID: r.ID, Name: r.Name})
 		}
 	}
 

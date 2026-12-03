@@ -194,10 +194,13 @@ func (l *LLM) Update(db *gorm.DB) error {
 }
 
 // Delete soft-deletes the LLM and deletes its rate-limit rules (the
-// foreign key's cascade covers only a hard delete).
+// foreign key's cascade covers only a hard delete) and token auth row.
 func (l *LLM) Delete(db *gorm.DB) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("llm_id = ?", l.ID).Delete(&LLMRateLimitRule{}).Error; err != nil {
+			return err
+		}
+		if err := DeleteEndpointTokenAuth(tx, EndpointTypeLLM, l.ID); err != nil {
 			return err
 		}
 		return tx.Delete(l).Error

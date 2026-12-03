@@ -161,6 +161,12 @@ func InitModels(db *gorm.DB) error {
 		// Built-in rate limiting (features/RateLimiting.md)
 		&LLMRateLimitRule{},
 		&RateLimitSettings{},
+		// Token authentication on Microgateways (features/TokenAuth.md)
+		&TokenIssuer{},
+		&TokenAuthSettings{},
+		&TokenAuthTemplateMapping{},
+		&AppTokenBinding{},
+		&EndpointTokenAuth{},
 		// Workspaces: the owner of every stamped object (workspace.go)
 		&Workspace{},
 	); err != nil {
