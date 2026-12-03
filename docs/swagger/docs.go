@@ -25438,7 +25438,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Lists the external identity providers whose access tokens Microgateways accept (token authentication). Literal request header values read \"[redacted]\". Full administrators; Enterprise (402 otherwise).",
+                "description": "Lists the external identity providers whose access tokens Microgateways accept (token authentication), each with status: what uses it (used_by) and why edges cannot use it (problem), if they cannot. Literal request header values read \"[redacted]\". Full administrators; Enterprise (402 otherwise).",
                 "produces": [
                     "application/json"
                 ],
@@ -38833,6 +38833,14 @@ const docTemplate = `{
                 "slug": {
                     "type": "string"
                 },
+                "status": {
+                    "description": "Status (list and get) names what uses the issuer and says why edges\ncannot use it, if they cannot.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/tokenauth.IssuerStatus"
+                        }
+                    ]
+                },
                 "subject_claim": {
                     "type": "string"
                 },
@@ -44077,6 +44085,22 @@ const docTemplate = `{
                 },
                 "role": {
                     "type": "string"
+                }
+            }
+        },
+        "tokenauth.IssuerStatus": {
+            "type": "object",
+            "properties": {
+                "problem": {
+                    "description": "Problem says why edges cannot use the issuer (a reference that does\nnot resolve, a header that cannot be decrypted); empty when they can.",
+                    "type": "string"
+                },
+                "used_by": {
+                    "description": "UsedBy names the App bindings and endpoints that name the issuer\n(\"App Billing\", \"LLM gpt-4o\"), as InUseError.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
