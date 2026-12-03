@@ -1,12 +1,15 @@
 package proxy
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -422,6 +425,82 @@ func TestUpstreamSpans_RateLimitRefusalEndsTheHopSpan(t *testing.T) {
 			assert.Empty(t, spansNamed(spans, "chat gpt-4o", trace.SpanKindClient), "no vendor call, no client span")
 			assert.NotEmpty(t, spansNamed(spans, spanAuth, trace.SpanKindInternal))
 			assert.Len(t, h.primaryVendor.calls(), 1, "only the first request reached the vendor")
+		})
+	}
+}
+
+// A client that leaves an /ai/ call (TAS-50 #1226: the loopback hop runs on
+// the request's context) leaves no span open: the translate span has ended
+// before the vendor call, and the inner hop's client span ends with the
+// cancellation as an error. Buffered and streamed.
+func TestUpstreamSpans_ClientLeavingTheBridgeEndsEverySpan(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run("stream="+strconv.FormatBool(stream), func(t *testing.T) {
+			rec := withSpanRecorder(t)
+			arrived := make(chan struct{}, 1)
+			release := make(chan struct{})
+			h := newFailoverHarness(t, func(w http.ResponseWriter, r *http.Request) {
+				if stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprintf(w, "data: %s\n\n", openAIChunk("partial", nil))
+					w.(http.Flusher).Flush()
+				}
+				arrived <- struct{}{}
+				select {
+				case <-r.Context().Done():
+				case <-release:
+				}
+			}, serveOpenAIText("never"), func(primary, _ *models.LLM) { primary.Failover = models.LLMFailover{} })
+			t.Cleanup(func() { close(release) })
+
+			body := phaseBody
+			if stream {
+				body = `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+				"http://127.0.0.1:"+strconv.Itoa(h.port)+"/ai/primary/v1/chat/completions", strings.NewReader(body))
+			require.NoError(t, err)
+			req.Header.Set("Authorization", "Bearer "+h.apiKey)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("traceparent", phaseInbound)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					return // the buffered call is cancelled before any response
+				}
+				defer resp.Body.Close()
+				_, _ = bufio.NewReader(resp.Body).ReadString('\n')
+				cancel()
+			}()
+			select {
+			case <-arrived:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the vendor never received the request")
+			}
+			if !stream {
+				cancel()
+			}
+			<-done
+
+			spans := traceSpans(t, rec, func(s []sdktrace.ReadOnlySpan) bool {
+				return has(1, "chat gpt-4o", trace.SpanKindClient)(s) && has(2, "chat gpt-4o", trace.SpanKindServer)(s)
+			})
+			client := spansNamed(spans, "chat gpt-4o", trace.SpanKindClient)[0]
+			assert.Equal(t, codes.Error, client.Status().Code)
+			assert.Equal(t, "canceled", phaseAttr(client, attrErrorType))
+			require.Len(t, spansNamed(spans, spanTranslate, trace.SpanKindInternal), 1)
+			require.Eventually(t, func() bool {
+				for _, s := range rec.Started() {
+					if s.SpanContext().TraceID().String() == phaseTraceID && s.EndTime().IsZero() {
+						return false
+					}
+				}
+				return true
+			}, 5*time.Second, 10*time.Millisecond, "a span of the trace was never ended")
 		})
 	}
 }

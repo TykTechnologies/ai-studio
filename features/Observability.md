@@ -276,7 +276,9 @@ of the response body, so a stream's client span covers the whole upstream
 read. A response >= 400 sets status Error with the status code as
 `error.type`; a send or read failure sets `timeout`, `canceled` or
 `transport_error`; a request that never reached the transport (a build or
-signing failure) is ended by its call site as `not_sent`. Response model and
+signing failure) is ended by its call site as `not_sent`. A client that leaves an `/ai/` or `/v1`
+call cancels the inner hop, so that hop's client span ends `canceled` (the
+attempt's `aistudio.translate` span has already ended). Response model and
 usage are on `aistudio.analyze`, not here: the transport parses no body. On failover each
 rung is an inner `/llm/call/` hop, so there is one client span per attempt;
 the outer bridge hop calls the loopback and has none.
