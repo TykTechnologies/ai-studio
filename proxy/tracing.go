@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"net/http"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -9,54 +10,40 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
-	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
-	"github.com/TykTechnologies/midsommar/v2/pkg/tracing"
 )
 
-// startProxySpan opens the span covering one LLM proxy hop and returns the
-// request rebound to the span's context, so everything downstream — including
-// the upstream call — is a child of it.
+// startProxySpan gives one LLM proxy hop its span and returns the request
+// rebound to the span's context, so everything downstream — including the
+// upstream call — is a child of it.
+//
+// A request that came through requestStartMiddleware already has its hop span
+// (opened before authentication): the handler adopts it, naming it for the
+// operation and model. Any other caller (the chat interface, an embedded
+// gateway, a test calling a handler directly) gets a hop span opened here,
+// by the same rule (openHopSpan). Either way the caller ends it with
+// endProxySpan.
 //
 // When tracing is disabled the global provider is OpenTelemetry's no-op, so this
 // costs a couple of allocations and nothing leaves the process. The inbound
 // traceparent is extracted regardless, which is what makes the gateway span join
 // the caller's trace rather than starting an unrelated one.
 func startProxySpan(r *http.Request, llm *models.LLM) (*http.Request, trace.Span) {
-	// With agent-trace OTel export running, the assembled span is exported
-	// under the gateway span id the upstream already sees as its parent; a
-	// live span here would describe the same call twice (jyx.32).
-	if agenttrace.ExportActive() && agenttrace.From(r.Context()) != nil {
-		if !agenttrace.KeepLiveSpan() {
-			return r, trace.SpanFromContext(r.Context())
+	// The GenAI conventions name a span "{operation} {model}".
+	name := func() string { return metrics.OperationChat + " " + requestModelName(r, llm) }
+	attrs := func() []attribute.KeyValue { return liveSpanAttributes(r, llm) }
+	if st := hopFrom(r.Context()); st != nil && !st.adopted {
+		st.adopted = true
+		if st.span.IsRecording() {
+			st.span.SetName(name())
+			st.span.SetAttributes(attrs()...)
 		}
-		// An edge that keeps its live span (jyx.176, its own collector): the
-		// span gets its own id and a link to the gateway span id, and the
-		// request keeps the gateway span as current, so the upstream's
-		// parent stays the id the assembled span is exported under.
-		gateway := trace.SpanContextFromContext(r.Context())
-		_, span := tracing.Tracer().Start(r.Context(), metrics.OperationChat+" "+requestModelName(r, llm),
-			trace.WithSpanKind(trace.SpanKindServer),
-			trace.WithLinks(trace.Link{SpanContext: gateway}),
-			trace.WithAttributes(liveSpanAttributes(r, llm)...),
-		)
-		return r, span
+		return r, st.span
 	}
-	model := requestModelName(r, llm)
-
-	// With agent tracing on, the request already carries the gateway span
-	// context (beginRequestCapture), itself a child of the caller's.
-	parent := r.Context()
-	if !trace.SpanContextFromContext(parent).IsValid() {
-		parent = tracing.ExtractIncoming(parent, r.Header)
+	r, span, ok := openHopSpan(r, name(), attrs)
+	if ok && span.IsRecording() { // the phases' parent
+		r = r.WithContext(context.WithValue(r.Context(), hopStateKey{}, &hopState{span: span, adopted: true}))
 	}
-	ctx, span := tracing.Tracer().Start(
-		parent,
-		// The GenAI conventions name a span "{operation} {model}".
-		metrics.OperationChat+" "+model,
-		trace.WithSpanKind(trace.SpanKindServer),
-		trace.WithAttributes(liveSpanAttributes(r, llm)...),
-	)
-	return r.WithContext(ctx), span
+	return r, span
 }
 
 // liveSpanAttributes are the live span's metadata attributes; it never

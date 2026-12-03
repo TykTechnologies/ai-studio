@@ -693,7 +693,7 @@ func (p *Proxy) createHandler() http.Handler {
 	if p.config != nil && p.config.ServerTiming {
 		h = serverTimingMiddleware(h)
 	}
-	return requestStartMiddleware(h)
+	return requestStartMiddleware(h, unifiedPathPrefix)
 }
 
 // requestStartMiddleware notes when the request arrived, so the analytics
@@ -704,15 +704,23 @@ func (p *Proxy) createHandler() http.Handler {
 //
 // With agent tracing on it also gives the request its gateway span id and
 // capture recorder (beginRequestCapture), finished when the request ends.
-func requestStartMiddleware(next http.Handler) http.Handler {
+// Then it opens the hop span on the paths whose handler adopts it, or
+// extracts the inbound trace context elsewhere (beginHop), so authentication
+// already runs in the request's trace. unifiedPrefix is the unified router's
+// path prefix, "" when it is off.
+func requestStartMiddleware(next http.Handler, unifiedPrefix string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r, rec := beginRequestCapture(r)
+		r, hop := beginHop(r, unifiedPrefix)
 		var sw *captureStatusWriter
-		if rec != nil {
+		if rec != nil || hop != nil {
 			sw = &captureStatusWriter{ResponseWriter: w}
 			w = sw
 		}
 		defer func() {
+			if sw != nil {
+				finishHop(hop, sw.status)
+			}
 			if rec != nil {
 				finishCapture(rec, r, sw.status)
 			}
@@ -2750,10 +2758,12 @@ func requestFilterRunners(llm *models.LLM) []requestFilterRunner {
 // caller (see requestFilterRunners). extraCtx entries are added to the
 // script context, such as a batch item's custom_id; they never replace the
 // entries the gateway sets.
-func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models.LLM, r *http.Request, bodyBytes []byte, format, modelName string, extraCtx map[string]interface{}) ([]byte, error) {
+func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models.LLM, r *http.Request, bodyBytes []byte, format, modelName string, extraCtx map[string]interface{}) (_ []byte, err error) {
 	if len(runners) == 0 {
 		return bodyBytes, nil
 	}
+	_, span := startPhase(r.Context(), spanFilters)
+	defer func() { endFiltersPhase(span, len(runners), err) }()
 
 	// A JSON body with a repeated key reads differently to different parsers
 	// (Go keeps the last copy, a vendor may keep the first), so no filter can

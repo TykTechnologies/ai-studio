@@ -14,6 +14,8 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
@@ -107,9 +109,15 @@ func TestProxyLogLinesCarryTheRequestTrace(t *testing.T) {
 		const traceID = "4bf92f3577b34da6a3ce929d0e0e4736"
 		lines := call("00-" + traceID + "-00f067aa0ba902b7-01")
 
-		spans := recorder.Ended()
-		require.Len(t, spans, 1, "one hop span")
-		hop := spans[0].SpanContext()
+		// The hop is the one SERVER span; its phase spans are its children.
+		var servers []sdktrace.ReadOnlySpan
+		for _, s := range recorder.Ended() {
+			if s.SpanKind() == trace.SpanKindServer {
+				servers = append(servers, s)
+			}
+		}
+		require.Len(t, servers, 1, "one hop span")
+		hop := servers[0].SpanContext()
 		require.Equal(t, traceID, hop.TraceID().String())
 		for _, m := range lines {
 			if msg, _ := m["message"].(string); strings.HasPrefix(msg, "LLM proxy upstream host") {
