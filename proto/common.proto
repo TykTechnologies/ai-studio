@@ -78,6 +78,9 @@ message LLMConfig {
   // (TAS-46). Edges released before 2.4 ignore them and use monthly.
   string budget_period = 38;
   string budget_start_date = 39;
+
+  // Token authentication (TAS-51); absent when off.
+  EndpointTokenAuthConfig token_auth = 40;
 }
 
 // RateLimitRule is one rate-limit rule of an LLM (pkg/ratelimit.Rule).
@@ -239,6 +242,8 @@ message PluginConfig {
   // only this plugin's own host(s) from internal-address blocking. Edges
   // released before it ignore the field and keep blocking.
   bool allow_internal_host = 17;
+
+  EndpointTokenAuthConfig token_auth = 18; // Token authentication of a custom-endpoint plugin (TAS-51); absent when off
 }
 
 // ModelRouterConfig represents a model router configuration (Enterprise)
@@ -254,6 +259,7 @@ message ModelRouterConfig {
   google.protobuf.Timestamp created_at = 9;
   google.protobuf.Timestamp updated_at = 10;
   repeated uint32 auth_plugin_ids = 11; // Auth plugins for /ai/{slug}, in execution order
+  EndpointTokenAuthConfig token_auth = 12; // Token authentication (TAS-51); absent when off
 }
 
 // SemanticRouterConfig is a Semantic Router (Enterprise). Its routes and
@@ -270,6 +276,7 @@ message SemanticRouterConfig {
   google.protobuf.Timestamp created_at = 7;
   google.protobuf.Timestamp updated_at = 8;
   repeated uint32 auth_plugin_ids = 9; // Auth plugins for /ai/{slug}, in execution order
+  EndpointTokenAuthConfig token_auth = 10; // Token authentication (TAS-51); absent when off
 }
 
 // ModelPoolConfig represents a pool within a model router
@@ -339,6 +346,8 @@ message ToolConfig {
   // only this tool's own host(s) from internal-address blocking. Edges
   // released before it ignore the field and keep blocking.
   bool allow_internal_host = 23;
+
+  EndpointTokenAuthConfig token_auth = 24; // Token authentication (TAS-51); absent when off
 }
 
 // DatasourceConfig represents a datasource configuration
@@ -382,6 +391,8 @@ message DatasourceConfig {
   // The switch of the datasource's embedder: its own, or its LLM's for a
   // linked one.
   bool embed_allow_internal_host = 26;
+
+  EndpointTokenAuthConfig token_auth = 27; // Token authentication (TAS-51); absent when off
 }
 
 // OAuthClientConfig represents an OAuth 2.0 client (synced to edges for MCP auth)
@@ -474,6 +485,56 @@ message ConfigurationSnapshot {
   // snapshot's namespace: its own row, else the default row, else absent
   // (edges count in memory). Edges released before it ignore the field.
   RateLimitSettings rate_limit_settings = 22;
+
+  // Token authentication (TAS-51, features/TokenAuth.md): every token
+  // issuer, and the validation settings when they have been saved (absent:
+  // edges use the defaults). Both count in the checksum. Which clients map
+  // to which Apps is not here: the binding table travels on the stream
+  // (TokenBindingTable), outside the checksum, as Apps do.
+  repeated TokenIssuerConfig token_issuers = 23;
+  TokenAuthSettingsConfig token_auth_settings = 24;
+}
+
+// TokenIssuerConfig is an external identity provider whose tokens edges
+// accept (TAS-51). The issuer URL and JWKS URI are resolved at the hub
+// (secrets.ForEdge: one that does not resolve arrives as a bare "$ENV/").
+// Each request header value is resolved like an LLM key and encrypted for
+// the edge; one that does not resolve is secrets.RefusedCredential. An
+// issuer with an unresolved value is unusable on the edge.
+message TokenIssuerConfig {
+  uint32 id = 1;
+  string slug = 2;
+  string name = 3;
+  string issuer_url = 4;
+  string jwks_uri = 5;         // empty: discovered from the issuer
+  string audience = 6;         // empty: not checked
+  string tenant_claim = 7;
+  string client_id_claim = 8;
+  string subject_claim = 9;
+  string permissions_claim = 10;
+  map<string, string> additional_claims = 11;
+  map<string, string> request_headers_encrypted = 12;
+  string ca_bundle = 13;       // PEM
+  bool enabled = 14;
+}
+
+// TokenAuthSettingsConfig is the validation and provisioning settings
+// (TAS-51).
+message TokenAuthSettingsConfig {
+  int32 jwks_cache_ttl_seconds = 1;
+  int32 jwks_max_stale_seconds = 2;
+  int32 token_leeway_seconds = 3;  // 0 is a setting, not the default
+  bool auto_provision_enabled = 4;
+  bool require_approval = 5;
+  int32 provision_timeout_seconds = 6;
+}
+
+// EndpointTokenAuthConfig turns token authentication on for an endpoint
+// (TAS-51).
+message EndpointTokenAuthConfig {
+  bool enabled = 1;
+  repeated uint32 issuer_ids = 2;  // empty: every enabled issuer
+  bool allow_app_keys = 3;         // also accept App keys (not JWTs)
 }
 
 // AppGuardrailCapabilityConfig is an App's attested guardrail capability.

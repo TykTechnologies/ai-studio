@@ -92,11 +92,19 @@ type EdgeInstanceConnection struct {
 
 	// Mutex to protect concurrent access to EdgeInstanceConnection fields
 	mu sync.RWMutex
+
+	// tokenBindings is the token binding table last sent (token_bindings.go).
+	tokenBindings edgeTokenBindings
 }
 
 // ControlServer implements the ConfigurationSyncService for AI Studio control instances
 type ControlServer struct {
 	pb.UnimplementedConfigurationSyncServiceServer
+
+	// tokenBindingsPushTimer debounces token binding table pushes
+	// (tokenBindingsChanged), under tokenBindingsPushMu.
+	tokenBindingsPushMu    sync.Mutex
+	tokenBindingsPushTimer *time.Timer
 
 	// edgeExceptionHits records the guardrail exception hits edges report
 	// (exceptionHitRecorder).
@@ -865,6 +873,17 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 						},
 					}
 					stream.Send(response)
+
+					if err := s.sendTokenBindings(edgeConnection, true); err != nil {
+						logger.Log.Warn().Err(err).Str("edge_id", edgeID).Msg("Failed to send the token binding table; the edge asks again at its next heartbeat")
+					}
+				}
+
+			case *pb.EdgeMessage_TokenBindingRequest:
+				if edgeConnection != nil {
+					if err := s.sendTokenBindings(edgeConnection, true); err != nil {
+						logger.Log.Warn().Err(err).Str("edge_id", edgeID).Msg("Failed to send the token binding table the edge asked for")
+					}
 				}
 
 			case *pb.EdgeMessage_Heartbeat:
@@ -953,6 +972,7 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 								ExpectedChecksum: expectedChecksum,
 								IsInSync:         isInSync,
 								RequestFullSync:  requestFullSync,
+								TokenBindingHash: s.tokenBindingHash(edgeConnection.Namespace),
 							},
 						},
 					}
@@ -1830,6 +1850,12 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	if err != nil {
 		return nil, fmt.Errorf("failed to read rate-limit rules: %w", err)
 	}
+	// Token authentication (snapshot_token_auth.go): an endpoint must not
+	// reach edges without it, or they would serve it with app keys.
+	endpointTokenAuth, err := snapshotEndpointTokenAuth(s.db)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read endpoint token auth: %w", err)
+	}
 
 	// A filter's position in its chain; when it sits in several chains the
 	// lowest position is reported on the FilterConfig (the per-LLM order is
@@ -1974,6 +2000,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			AllowInternalHost:                  llm.AllowInternalHost,
 			SelectableModels:                   selectableModelsJSON,
 			RateLimitRules:                     rateLimitRules[llm.ID],
+			TokenAuth:                          endpointTokenAuth[endpointKey{models.EndpointTypeLLM, llm.ID}],
 			FilterIds:        filterIDs,
 			PluginIds:        llmPluginOrder[llm.ID],
 			CreatedAt:        timestamppb.New(llm.CreatedAt),
@@ -2145,6 +2172,12 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	snapshot.GuardrailExceptions = snapshotGuardrailExceptions(s.db, apps, takenAt)
 	snapshot.GuardrailCapabilities = snapshotGuardrailCapabilities(apps)
 	snapshot.RateLimitSettings = s.snapshotRateLimitSettings(namespace)
+	if snapshot.TokenIssuers, err = s.snapshotTokenIssuers(); err != nil {
+		return nil, fmt.Errorf("failed to read token issuers: %w", err)
+	}
+	if snapshot.TokenAuthSettings, err = snapshotTokenAuthSettings(s.db); err != nil {
+		return nil, fmt.Errorf("failed to read token auth settings: %w", err)
+	}
 
 	// Get Filters for namespace
 	var filters []models.Filter
@@ -2412,6 +2445,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			LlmIds:        llmIDs,
 			ServiceScopes: plugin.ServiceScopes, // Service API scopes
 			AuthPluginIds: endpointAuthPlugins[endpointKey{models.EndpointTypePlugin, plugin.ID}],
+			TokenAuth:     endpointTokenAuth[endpointKey{models.EndpointTypePlugin, plugin.ID}],
 			CreatedAt:     timestamppb.New(plugin.CreatedAt),
 			UpdatedAt:     timestamppb.New(plugin.UpdatedAt),
 			// Deterministic ciphertext (encryptForMicrogateway), so the
@@ -2449,6 +2483,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			CreatedAt:   timestamppb.New(router.CreatedAt),
 			UpdatedAt:   timestamppb.New(router.UpdatedAt),
 			AuthPluginIds: endpointAuthPlugins[endpointKey{models.EndpointTypeModelRouter, router.ID}],
+			TokenAuth:     endpointTokenAuth[endpointKey{models.EndpointTypeModelRouter, router.ID}],
 		}
 
 		// Convert pools
@@ -2537,6 +2572,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			CreatedAt:  timestamppb.New(router.CreatedAt),
 			UpdatedAt:  timestamppb.New(router.UpdatedAt),
 			AuthPluginIds: endpointAuthPlugins[endpointKey{models.EndpointTypeSemanticRouter, router.ID}],
+			TokenAuth:     endpointTokenAuth[endpointKey{models.EndpointTypeSemanticRouter, router.ID}],
 		})
 	}
 
@@ -2649,6 +2685,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			FilterIds:           toolFilterMap[tool.ID],
 			AppIds:              toolAppMap[tool.ID],
 			AuthPluginIds:       endpointAuthPlugins[endpointKey{models.EndpointTypeTool, tool.ID}],
+			TokenAuth:           endpointTokenAuth[endpointKey{models.EndpointTypeTool, tool.ID}],
 			TracingContentModeMax: tool.TracingContentModeMax,
 			AllowInternalHost:     tool.AllowInternalHost,
 			CreatedAt:           timestamppb.New(tool.CreatedAt),
@@ -2781,6 +2818,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			GovernedMetadata:      s.governedMetadataJSON(models.GovernedObjectTypeDatasource, governedDatasources[models.BuiltinObjectID(ds.ID)]),
 			AppIds:                dsAppMap[ds.ID],
 			AuthPluginIds:         endpointAuthPlugins[endpointKey{models.EndpointTypeDatasource, ds.ID}],
+			TokenAuth:             endpointTokenAuth[endpointKey{models.EndpointTypeDatasource, ds.ID}],
 			TracingContentModeMax: ds.TracingContentModeMax,
 			AllowInternalHost:      ds.AllowInternalHost,
 			EmbedAllowInternalHost: embedAllowInternalHost,
@@ -3349,6 +3387,14 @@ const (
 	// Rate-limit settings: a namespace's counter storage settings are in
 	// the snapshot (LLM rate-limit rules change with system.llm.updated).
 	topicRateLimitSettingsChanged = "system.rate_limit_settings.changed"
+
+	// Token authentication: issuers, settings and endpoint token auth are
+	// in the snapshot.
+	topicTokenAuthChanged = "system.token_auth.changed"
+
+	// The token binding table is not in the snapshot: each replica pushes
+	// it to the edges it holds (token_bindings.go).
+	topicTokenBindingsChanged = "system.token_bindings.changed"
 )
 
 // subscribeToConfigChanges sets up event subscriptions for configuration changes.
@@ -3374,6 +3420,7 @@ func (s *ControlServer) subscribeToConfigChanges() {
 		topicPromptTemplatesChanged,
 		topicGuardrailExceptionsChanged,
 		topicRateLimitSettingsChanged,
+		topicTokenAuthChanged,
 	}
 
 	for _, topic := range configTopics {
@@ -3387,6 +3434,10 @@ func (s *ControlServer) subscribeToConfigChanges() {
 			s.onConfigurationChanged(topic, event)
 		})
 	}
+
+	// Every replica, relayed copies included, pushes the binding table to
+	// the edges it holds.
+	s.eventBus.Subscribe(topicTokenBindingsChanged, func(eventbridge.Event) { s.tokenBindingsChanged() })
 
 	logger.Log.Info().Int("topic_count", len(configTopics)).Msg("Subscribed to configuration change events for sync status tracking")
 }
