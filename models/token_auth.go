@@ -15,9 +15,9 @@ import (
 	"golang.org/x/net/http/httpguts"
 )
 
-// Token authentication (TAS-51, features/TokenAuth.md): Microgateways
-// accept JWTs from external identity providers (OAuth2 client credentials)
-// and map each client to an App. Token issuers and the settings are global;
+// Token authentication (TAS-51): Microgateways accept JWTs from external
+// identity providers (OAuth2 client credentials) and map each client to an
+// App. Token issuers and the settings are global;
 // a client's App is recorded in AppTokenBinding; an endpoint opts in with
 // EndpointTokenAuth.
 
