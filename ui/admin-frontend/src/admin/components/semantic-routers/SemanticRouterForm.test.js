@@ -23,6 +23,12 @@ jest.mock("../../utils/pubClient", () => ({
   default: { get: jest.fn() },
 }));
 jest.mock("../../context/EditionContext");
+// Edge Availability only renders with the Enterprise multi-tenant feature.
+let mockFeatures = {};
+jest.mock("../../hooks/useSystemFeatures", () => ({
+  __esModule: true,
+  default: () => ({ features: mockFeatures, loading: false, error: null }),
+}));
 jest.mock("../common/relationship-picker", () =>
   require("../../../test-utils/component-mocks").relationshipPickerMock,
 );
@@ -128,12 +134,16 @@ describe("SemanticRouterForm", () => {
     jest.clearAllMocks();
     clearIdentity();
     mockParams = {};
+    mockFeatures = {};
     useEdition.mockReturnValue({ isEnterprise: false });
     apiClient.get.mockImplementation((url) => {
       if (url === "/llms") return Promise.resolve({ data: { data: llms }, headers: {} });
       if (url === "/model-routers") return Promise.resolve({ data: { data: modelRouters }, headers: {} });
       if (url === "/catalogues") return Promise.resolve({ data: { data: catalogues }, headers: {} });
       if (url === "/embedders") return Promise.resolve({ data: { data: embedders }, headers: {} });
+      if (url === "/namespaces") {
+        return Promise.resolve({ data: { data: [{ attributes: { name: "qa", edge_count: 1, llm_count: 0 } }] } });
+      }
       if (url === "/semantic-routers/5") return Promise.resolve(existingRouter);
       return Promise.resolve({ data: { data: [] } });
     });
@@ -357,5 +367,30 @@ describe("SemanticRouterForm", () => {
     expect(body.router.slug).toBe("smart");
     expect(body.router.routes.map((r) => r.name)).toEqual(["simple", "complex"]);
     expect(await screen.findByTestId("decision-route")).toHaveTextContent("complex");
+  });
+
+  // GH #1086: the form passed namespace= to EdgeAvailabilitySection, which
+  // reads value=, so a picked namespace was dropped on the next render.
+  it("keeps the selected edge namespace and saves it", async () => {
+    mockParams = { id: "5" };
+    mockFeatures = { hub_spoke_multi_tenant: true };
+    useEdition.mockReturnValue({ isEnterprise: true });
+    renderForm();
+    await screen.findByDisplayValue("complex");
+
+    fireEvent.click(screen.getByText("Edge Availability"));
+    const select = await screen.findByLabelText("Available Namespaces", { selector: "[role=combobox]" });
+    fireEvent.mouseDown(select);
+    const listbox = await screen.findByRole("listbox");
+    fireEvent.click(within(listbox).getByText("qa"));
+    await waitFor(() => expect(select).toHaveTextContent("qa"));
+    // The multi-select menu stays open; close it so the form is reachable.
+    fireEvent.keyDown(listbox, { key: "Escape" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(apiClient.patch).toHaveBeenCalled());
+    const [url, body] = apiClient.patch.mock.calls[0];
+    expect(url).toBe("/semantic-routers/5");
+    expect(body.data.attributes.namespace).toBe("qa");
   });
 });

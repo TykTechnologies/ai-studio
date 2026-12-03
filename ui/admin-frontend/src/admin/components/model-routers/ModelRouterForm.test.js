@@ -19,6 +19,12 @@ jest.mock("../../utils/pubClient", () => ({
   default: { get: jest.fn() },
 }));
 jest.mock("../../context/EditionContext");
+// Edge Availability only renders with the Enterprise multi-tenant feature.
+let mockFeatures = {};
+jest.mock("../../hooks/useSystemFeatures", () => ({
+  __esModule: true,
+  default: () => ({ features: mockFeatures, loading: false, error: null }),
+}));
 jest.mock("../common/relationship-picker", () =>
   require("../../../test-utils/component-mocks").relationshipPickerMock,
 );
@@ -99,10 +105,14 @@ describe("ModelRouterForm portal fields and catalogues", () => {
     jest.clearAllMocks();
     clearIdentity();
     mockParams = {};
+    mockFeatures = {};
     useEdition.mockReturnValue({ isEnterprise: false });
     apiClient.get.mockImplementation((url) => {
       if (url === "/llms") return Promise.resolve({ data: { data: [{ id: 1, attributes: { name: "OpenAI", slug: "openai" } }] } });
       if (url === "/catalogues") return Promise.resolve({ data: { data: catalogues }, headers: {} });
+      if (url === "/namespaces") {
+        return Promise.resolve({ data: { data: [{ attributes: { name: "qa", edge_count: 1, llm_count: 0 } }] } });
+      }
       if (url === "/model-routers/3") return Promise.resolve(existingRouter);
       return Promise.resolve({ data: { data: [] } });
     });
@@ -176,5 +186,30 @@ describe("ModelRouterForm portal fields and catalogues", () => {
         state: { snackbar: { message: "Model Router saved, but publishing it in the catalogs failed", severity: "warning" } },
       }),
     );
+  });
+
+  // GH #1086: the form passed namespace= to EdgeAvailabilitySection, which
+  // reads value=, so a picked namespace was dropped on the next render.
+  it("keeps the selected edge namespace and saves it", async () => {
+    mockParams = { id: "3" };
+    mockFeatures = { hub_spoke_multi_tenant: true };
+    useEdition.mockReturnValue({ isEnterprise: true });
+    renderForm();
+    await screen.findByDisplayValue("Routes GPT traffic");
+
+    fireEvent.click(screen.getByText("Edge Availability"));
+    const select = await screen.findByLabelText("Available Namespaces", { selector: "[role=combobox]" });
+    fireEvent.mouseDown(select);
+    const listbox = await screen.findByRole("listbox");
+    fireEvent.click(within(listbox).getByText("qa"));
+    await waitFor(() => expect(select).toHaveTextContent("qa"));
+    // The multi-select menu stays open; close it so the form is reachable.
+    fireEvent.keyDown(listbox, { key: "Escape" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(apiClient.patch).toHaveBeenCalled());
+    const [url, body] = apiClient.patch.mock.calls[0];
+    expect(url).toBe("/model-routers/3");
+    expect(body.data.attributes.namespace).toBe("qa");
   });
 });
