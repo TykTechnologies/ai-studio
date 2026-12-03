@@ -159,6 +159,7 @@ TABLE apps
   column is_active boolean(bool) nullable=YES default=true
   column monthly_budget numeric(numeric) nullable=YES
   column budget_start_date timestamp with time zone(timestamptz) nullable=YES
+  column budget_period character varying(varchar) nullable=NO len=16 default=''::character varying
   column budget_reset_day bigint(int8) nullable=YES precision=64 scale=0 default=1
   column rate_limit_rpm bigint(int8) nullable=YES precision=64 scale=0
   column allowed_ips jsonb(jsonb) nullable=YES
@@ -344,6 +345,8 @@ TABLE llms
   column retry_count bigint(int8) nullable=YES precision=64 scale=0 default=3
   column is_active boolean(bool) nullable=YES default=true
   column monthly_budget numeric(numeric) nullable=YES
+  column budget_period character varying(varchar) nullable=NO len=16 default=''::character varying
+  column budget_start_date timestamp with time zone(timestamptz) nullable=YES
   column rate_limit_rpm bigint(int8) nullable=YES precision=64 scale=0
   column metadata jsonb(jsonb) nullable=YES
   column metadata_secrets_encrypted jsonb(jsonb) nullable=YES

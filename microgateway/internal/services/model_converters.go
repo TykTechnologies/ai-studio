@@ -25,6 +25,7 @@ type MidsommarLLM struct {
 	RetryCount    int                    `json:"retry_count"`
 	IsActive      bool                   `json:"is_active"`
 	MonthlyBudget float64                `json:"monthly_budget"`
+	BudgetPeriod  string                 `json:"budget_period"`
 	RateLimit     int                    `json:"rate_limit_rpm"`
 	Metadata      map[string]interface{} `json:"metadata,omitempty"`
 	AllowedModels []string               `json:"allowed_models,omitempty"`
@@ -52,6 +53,7 @@ type MidsommarApp struct {
 	OwnerEmail    string                 `json:"owner_email"`
 	IsActive      bool                   `json:"is_active"`
 	MonthlyBudget float64                `json:"monthly_budget"`
+	BudgetPeriod  string                 `json:"budget_period"`
 	RateLimit     int                    `json:"rate_limit_rpm"`
 	AllowedIPs    []string               `json:"allowed_ips,omitempty"`
 	Metadata      map[string]interface{} `json:"metadata,omitempty"`
@@ -96,6 +98,7 @@ func ConvertToMidsommarLLM(dbLLM database.LLM) MidsommarLLM {
 		RetryCount:    dbLLM.RetryCount,
 		IsActive:      dbLLM.IsActive,
 		MonthlyBudget: dbLLM.MonthlyBudget,
+		BudgetPeriod:  dbLLM.BudgetPeriod,
 		RateLimit:     dbLLM.RateLimitRPM,
 		Metadata:      metadata,
 		AllowedModels: allowedModels,
@@ -145,6 +148,7 @@ func ConvertToMidsommarApp(dbApp database.App) MidsommarApp {
 		OwnerEmail:    dbApp.OwnerEmail,
 		IsActive:      dbApp.IsActive,
 		MonthlyBudget: dbApp.MonthlyBudget,
+		BudgetPeriod:  dbApp.BudgetPeriod,
 		RateLimit:     dbApp.RateLimitRPM,
 		AllowedIPs:    allowedIPs,
 		Metadata:      metadata,
@@ -197,6 +201,7 @@ func ConvertFromMidsommarLLM(llm MidsommarLLM) database.LLM {
 		RetryCount:     llm.RetryCount,
 		IsActive:       llm.IsActive,
 		MonthlyBudget:  llm.MonthlyBudget,
+		BudgetPeriod:   llm.BudgetPeriod,
 		RateLimitRPM:   llm.RateLimit,
 		Metadata:       metadata,
 		AllowedModels:  allowedModels,

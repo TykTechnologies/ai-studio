@@ -74,6 +74,7 @@ var llmCreateCmd = &cobra.Command{
 		retries, _ := cmd.Flags().GetInt("retries")
 		active, _ := cmd.Flags().GetBool("active")
 		budget, _ := cmd.Flags().GetFloat64("budget")
+		period, _ := cmd.Flags().GetString("period")
 		allowedModels, _ := cmd.Flags().GetStringSlice("allowed-models")
 
 		if name == "" {
@@ -97,6 +98,7 @@ var llmCreateCmd = &cobra.Command{
 			RetryCount:     retries,
 			IsActive:       active,
 			MonthlyBudget:  budget,
+			BudgetPeriod:   period,
 			AllowedModels:  allowedModels,
 		}
 
@@ -170,6 +172,10 @@ var llmUpdateCmd = &cobra.Command{
 		if cmd.Flags().Changed("budget") {
 			val, _ := cmd.Flags().GetFloat64("budget")
 			req.MonthlyBudget = &val
+		}
+		if cmd.Flags().Changed("period") {
+			val, _ := cmd.Flags().GetString("period")
+			req.BudgetPeriod = &val
 		}
 		if cmd.Flags().Changed("allowed-models") {
 			val, _ := cmd.Flags().GetStringSlice("allowed-models")
@@ -521,7 +527,8 @@ func init() {
 	llmCreateCmd.Flags().Int("timeout", 30, "request timeout in seconds")
 	llmCreateCmd.Flags().Int("retries", 3, "retry count for failed requests")
 	llmCreateCmd.Flags().Bool("active", true, "whether LLM is active")
-	llmCreateCmd.Flags().Float64("budget", 0, "monthly budget limit")
+	llmCreateCmd.Flags().Float64("budget", 0, "budget limit per period")
+	llmCreateCmd.Flags().String("period", "", "budget period: monthly, weekly or daily (weekly and daily run in UTC)")
 	llmCreateCmd.Flags().StringSlice("allowed-models", nil, "regex patterns for allowed models (e.g. gpt-4.*,claude-.*)")
 	llmCreateCmd.MarkFlagRequired("name")
 	llmCreateCmd.MarkFlagRequired("vendor")
@@ -536,6 +543,7 @@ func init() {
 	llmUpdateCmd.Flags().Int("timeout", 0, "request timeout in seconds")
 	llmUpdateCmd.Flags().Int("retries", 0, "retry count for failed requests")
 	llmUpdateCmd.Flags().Bool("active", true, "whether LLM is active")
-	llmUpdateCmd.Flags().Float64("budget", 0, "monthly budget limit")
+	llmUpdateCmd.Flags().Float64("budget", 0, "budget limit per period")
+	llmUpdateCmd.Flags().String("period", "", "budget period: monthly, weekly or daily (weekly and daily run in UTC)")
 	llmUpdateCmd.Flags().StringSlice("allowed-models", nil, "regex patterns for allowed models (e.g. gpt-4.*,claude-.*)")
 }

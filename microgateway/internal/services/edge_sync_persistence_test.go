@@ -67,7 +67,7 @@ func TestEdgeSyncNeverLowersSpend(t *testing.T) {
 	db := setupEdgeSyncTestDB(t)
 	s := NewEdgeSyncService(db, "")
 	now := time.Now()
-	start, end := calculateBudgetPeriod(nil, now)
+	start, end := calculateBudgetPeriod("", nil, now)
 	require.NoError(t, db.Create(&database.BudgetUsage{AppID: 1, PeriodStart: start, PeriodEnd: end, TotalCost: 10800}).Error)
 
 	app := syncApp(1, nil, now.Add(-time.Hour))
@@ -120,7 +120,7 @@ func testEdgeSyncResyncWithReferencingRows(t *testing.T, db *gorm.DB, base uint3
 	require.NoError(t, s.SyncConfiguration(snapshotAt(now, fmt.Sprintf("fk1-%d", base), llms, apps)))
 
 	llmID := uint(llmB)
-	start, end := calculateBudgetPeriod(nil, now)
+	start, end := calculateBudgetPeriod("", nil, now)
 	require.NoError(t, db.Create(&database.AnalyticsEvent{RequestID: fmt.Sprintf("fk-req-%d-%d", base, now.UnixNano()), AppID: uint(appB), LLMID: &llmID, TimeStamp: now}).Error)
 	require.NoError(t, db.Create(&database.BudgetUsage{AppID: uint(appB), PeriodStart: start, PeriodEnd: end, TotalCost: 5}).Error)
 

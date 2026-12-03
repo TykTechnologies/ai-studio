@@ -874,6 +874,8 @@ func (a *GatewayServiceAdapter) convertDatabaseLLMToModel(dbLLM *database.LLM) m
 		DefaultModel:  dbLLM.DefaultModel,
 		Active:        dbLLM.IsActive,
 		MonthlyBudget: &dbLLM.MonthlyBudget,
+		BudgetPeriod:  dbLLM.BudgetPeriod,
+		BudgetStartDate: dbLLM.BudgetStartDate,
 		Filters:       filters,
 		AllowedModels: allowedModels,
 		DontLogBodies: dbLLM.DontLogBodies,
@@ -978,6 +980,7 @@ func (a *GatewayServiceAdapter) convertDatabaseAppToModel(dbApp *database.App) m
 		IsActive:        dbApp.IsActive, // live switch synced from the hub; the shared proxy refuses inactive apps
 		MonthlyBudget:   &dbApp.MonthlyBudget,
 		BudgetStartDate: dbApp.BudgetStartDate,
+		BudgetPeriod:    dbApp.BudgetPeriod,
 		LLMs:            llms,        // Include LLM associations for access control
 		Tools:           tools,       // Include Tool associations for access control
 		Datasources:     datasources, // Include Datasource associations for access control

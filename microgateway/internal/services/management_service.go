@@ -88,6 +88,7 @@ func (s *ManagementService) CreateLLM(req *CreateLLMRequest) (*database.LLM, err
 		RetryCount:      s.getOrDefault(req.RetryCount, 3),
 		IsActive:        req.IsActive,
 		MonthlyBudget:   req.MonthlyBudget,
+		BudgetPeriod:    req.BudgetPeriod,
 		RateLimitRPM:    req.RateLimitRPM,
 		Metadata:        metadata,
 		AllowedModels:   allowedModels,
@@ -189,6 +190,9 @@ func (s *ManagementService) UpdateLLM(id uint, req *UpdateLLMRequest) (*database
 	if req.MonthlyBudget != nil {
 		llm.MonthlyBudget = *req.MonthlyBudget
 	}
+	if req.BudgetPeriod != nil {
+		llm.BudgetPeriod = *req.BudgetPeriod
+	}
 	if req.RateLimitRPM != nil {
 		llm.RateLimitRPM = *req.RateLimitRPM
 	}
@@ -263,6 +267,7 @@ func (s *ManagementService) CreateApp(req *CreateAppRequest) (*database.App, err
 		OwnerEmail:     req.OwnerEmail,
 		IsActive:       true,
 		MonthlyBudget:  req.MonthlyBudget,
+		BudgetPeriod:   req.BudgetPeriod,
 		BudgetResetDay: s.getOrDefault(req.BudgetResetDay, 1),
 		RateLimitRPM:   req.RateLimitRPM,
 		AllowedIPs:     allowedIPs,
@@ -329,6 +334,9 @@ func (s *ManagementService) UpdateApp(id uint, req *UpdateAppRequest) (*database
 	}
 	if req.MonthlyBudget != nil {
 		app.MonthlyBudget = *req.MonthlyBudget
+	}
+	if req.BudgetPeriod != nil {
+		app.BudgetPeriod = *req.BudgetPeriod
 	}
 	if req.BudgetResetDay != nil {
 		app.BudgetResetDay = *req.BudgetResetDay

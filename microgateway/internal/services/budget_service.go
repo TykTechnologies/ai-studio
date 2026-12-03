@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -17,7 +18,6 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
 	"github.com/TykTechnologies/midsommar/v2/services"
-	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/rs/zerolog/log"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -38,12 +38,21 @@ type DatabaseBudgetService struct {
 	// ledger keeps usage in memory and writes it through the analytics
 	// writer; see SetLedger. Nil reads and writes budget_usage directly.
 	ledger *BudgetLedger
-	// llmBudgets caches each LLM's monthly budget (0: none).
-	llmBudgets *database.GenCache[uint, float64]
+	// llmBudgets caches each LLM's budget (limit 0: none) and its period.
+	llmBudgets *database.GenCache[uint, llmBudget]
 	// llmBlocks and llmSpend are the LLM budget verdicts and spend; nil
 	// means the shared edge sets the budget sync fills (ap6).
 	llmBlocks *BudgetBlocks
 	llmSpend  *LLMBudgetSpend
+	// now is the clock budget periods are computed at; nil is time.Now.
+	now func() time.Time
+}
+
+func (s *DatabaseBudgetService) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
 }
 
 // SetLedger moves usage recording and the spend read of the budget check to
@@ -58,7 +67,16 @@ type budgetApp struct {
 	found           bool
 	isActive        bool
 	monthlyBudget   float64
+	budgetPeriod    string
 	budgetStartDate *time.Time
+}
+
+// llmBudget is the part of an LLM's config its own budget needs: the limit
+// in dollars (0: none, or an LLM this gateway does not have) and the period
+// that stands until a budget sync names one.
+type llmBudget struct {
+	limit  float64
+	period budgetPeriodConfig
 }
 
 // NewDatabaseBudgetService creates a new database-backed budget service
@@ -68,7 +86,7 @@ func NewDatabaseBudgetService(db *gorm.DB, repo *database.Repository, pluginMana
 		repo:          repo,
 		pluginManager: pluginManager,
 		apps:          database.NewGenCache[uint, budgetApp](),
-		llmBudgets:    database.NewGenCache[uint, float64](),
+		llmBudgets:    database.NewGenCache[uint, llmBudget](),
 	}
 }
 
@@ -86,16 +104,15 @@ func (s *DatabaseBudgetService) llmBudgetSpend() *LLMBudgetSpend {
 	return edgeLLMBudgetSpend
 }
 
-// llmMonthlyBudget returns an LLM's monthly budget in dollars, 0 for none or
-// an LLM this gateway does not have.
-func (s *DatabaseBudgetService) llmMonthlyBudget(llmID uint) (float64, error) {
-	return s.llmBudgets.Load(llmID, func() (float64, error) {
+// llmBudgetConfig returns an LLM's budget and period from its config.
+func (s *DatabaseBudgetService) llmBudgetConfig(llmID uint) (llmBudget, error) {
+	return s.llmBudgets.Load(llmID, func() (llmBudget, error) {
 		var llm database.LLM
-		err := s.db.Select("id", "monthly_budget").Where("id = ?", llmID).First(&llm).Error
+		err := s.db.Select("id", "monthly_budget", "budget_period", "budget_start_date").Where("id = ?", llmID).First(&llm).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return 0, nil
+			return llmBudget{}, nil
 		}
-		return llm.MonthlyBudget, err
+		return llmBudget{limit: llm.MonthlyBudget, period: budgetPeriodConfig{kind: llm.BudgetPeriod, start: llm.BudgetStartDate}}, err
 	})
 }
 
@@ -119,19 +136,25 @@ func (s *DatabaseBudgetService) checkLLMBudget(llmID *uint, estimatedCost float6
 		return 0, 0, fmt.Errorf("budget exceeded: %s", reason)
 	}
 	// The budget the last sync carried, which follows a change in Studio at
-	// once; the LLM config only after the next config push.
+	// once; the LLM config only after the next config push. The config also
+	// gives the period until a sync names one. A synced LLM with no budget
+	// returns before the config is read, keeping the hot path to the cache.
 	limit, synced := s.llmBudgetSpend().Limit(*llmID)
+	if synced && limit <= 0 {
+		return 0, 0, nil
+	}
+	cfg, cfgErr := s.llmBudgetConfig(*llmID)
 	if !synced {
-		var err error
-		if limit, err = s.llmMonthlyBudget(*llmID); err != nil {
-			return 0, 0, fmt.Errorf("%w: reading LLM %d: %v", services.ErrBudgetCheckUnavailable, *llmID, err)
+		if cfgErr != nil {
+			return 0, 0, fmt.Errorf("%w: reading LLM %d: %v", services.ErrBudgetCheckUnavailable, *llmID, cfgErr)
 		}
+		limit = cfg.limit
 	}
 	// 0 is no limit here; a budget of 0 is refused through llm_blocks.
 	if limit <= 0 {
 		return 0, 0, nil
 	}
-	spent := s.llmBudgetSpend().Spent(*llmID)
+	spent := s.llmBudgetSpend().Spent(*llmID, cfg.period)
 	// Spent once the spend reaches the budget, as Studio's check has it.
 	if spent+estimatedCost >= limit {
 		return spent, limit, fmt.Errorf("budget exceeded: LLM monthly budget exceeded: current=%s, estimated=%s, limit=%s",
@@ -184,20 +207,10 @@ func (s *DatabaseBudgetService) budgetApp(appID uint) (budgetApp, error) {
 			found:           true,
 			isActive:        app.IsActive,
 			monthlyBudget:   app.MonthlyBudget,
+			budgetPeriod:    app.BudgetPeriod,
 			budgetStartDate: app.BudgetStartDate,
 		}, nil
 	})
-}
-
-// calculateBudgetPeriod determines the budget period for an app based on its budget_start_date.
-// If no budget_start_date is set, uses calendar month (1st to last day).
-// Anchor days past the end of a short month fall on its last day; hub and
-// edges share budget.SyncPeriod so they key spend by the same period.
-// When a budget is reset on the same day, this preserves the exact reset time to ensure
-// usage from before the reset is not counted.
-// Note: Timestamps are truncated to second precision to ensure consistency across all components.
-func (s *DatabaseBudgetService) calculateBudgetPeriod(budgetStartDate *time.Time, now time.Time) (time.Time, time.Time) {
-	return budget.SyncPeriod(budget.PeriodMonthly, budgetStartDate, now)
 }
 
 
@@ -247,8 +260,8 @@ func (s *DatabaseBudgetService) CheckBudgetStatus(appID uint, llmID *uint, estim
 	}
 
 	// Calculate budget period using app's custom budget_start_date
-	now := time.Now()
-	periodStart, periodEnd := s.calculateBudgetPeriod(app.budgetStartDate, now)
+	now := s.clock()
+	periodStart, periodEnd := calculateBudgetPeriod(app.budgetPeriod, app.budgetStartDate, now)
 
 	// Get current usage for this period
 	currentCost := 0.0
@@ -286,11 +299,15 @@ func (s *DatabaseBudgetService) CheckBudgetStatus(appID uint, llmID *uint, estim
 
 // RecordUsage records usage for budget tracking
 func (s *DatabaseBudgetService) RecordUsage(appID uint, llmID *uint, tokens int64, cost float64, promptTokens, completionTokens int64) error {
-	now := time.Now()
+	now := s.clock()
 
 	// The LLM's own budget counts it too (cost is dollars * 10000).
 	if llmID != nil {
-		s.llmBudgetSpend().Record(*llmID, cost/10000.0)
+		cfg, err := s.llmBudgetConfig(*llmID)
+		if err != nil {
+			log.Warn().Err(err).Uint("llm_id", *llmID).Msg("LLM not readable for its budget period, using the calendar month")
+		}
+		s.llmBudgetSpend().Record(*llmID, cfg.period, cost/10000.0)
 	}
 
 	// Get app to determine custom budget period
@@ -300,7 +317,7 @@ func (s *DatabaseBudgetService) RecordUsage(appID uint, llmID *uint, tokens int6
 		log.Warn().Err(err).Uint("app_id", appID).Msg("App not found for budget period calculation, using calendar month")
 	}
 
-	periodStart, periodEnd := s.calculateBudgetPeriod(app.budgetStartDate, now)
+	periodStart, periodEnd := calculateBudgetPeriod(app.budgetPeriod, app.budgetStartDate, now)
 
 	// Execute budget usage data collection plugins
 	if s.pluginManager != nil {
@@ -366,8 +383,8 @@ func (s *DatabaseBudgetService) GetBudgetStatus(appID uint, llmID *uint) (*Budge
 	}
 
 	// Calculate budget period using app's custom budget_start_date
-	now := time.Now()
-	periodStart, periodEnd := s.calculateBudgetPeriod(app.BudgetStartDate, now)
+	now := s.clock()
+	periodStart, periodEnd := calculateBudgetPeriod(app.BudgetPeriod, app.BudgetStartDate, now)
 
 	// Get current usage
 	usage, err := s.repo.GetBudgetUsage(appID, llmID, periodStart, periodEnd)
@@ -495,8 +512,11 @@ func (s *DatabaseBudgetService) GetBudgetSummary() (map[string]interface{}, erro
 		return nil, fmt.Errorf("failed to get total budget allocated: %w", err)
 	}
 
-	// Get total spent this month
-	now := time.Now()
+	// Get total spent this month: a calendar-month total of the usage rows
+	// that fall inside it, whatever each App's budget period (monthly, weekly
+	// or daily). It is not any App's budget figure; the budget check and
+	// GetBudgetStatus use each App's own period.
+	now := s.clock()
 	periodStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
 	periodEnd := periodStart.AddDate(0, 1, 0).Add(-time.Second)
 
@@ -511,37 +531,35 @@ func (s *DatabaseBudgetService) GetBudgetSummary() (map[string]interface{}, erro
 	// Convert from stored format (dollars * 10000) to dollars for display
 	totalSpent := totalSpentStored / 10000.0
 
-	// Get apps over budget
-	// Note: monthly_budget is in dollars, total_cost is in dollars * 10000
-	// We need to compare (total_cost / 10000) > monthly_budget, which is equivalent to total_cost > monthly_budget * 10000
-	var appsOverBudget []struct {
+	// Get apps over budget: each App's spend in its current budget period,
+	// read by the period's key as the budget check reads it, so a weekly
+	// App's ended weeks do not count and its current week may have begun
+	// last month. Matching the key, not comparing timestamps, keeps SQLite
+	// (which compares them as text) right whatever the gateway's timezone.
+	type overBudget struct {
 		AppID         uint    `json:"app_id"`
 		AppName       string  `json:"app_name"`
 		MonthlyBudget float64 `json:"monthly_budget"`
 		CurrentSpent  float64 `json:"current_spent"`
 		OverByAmount  float64 `json:"over_by_amount"`
 	}
-
-	err = s.db.Raw(`
-		SELECT
-			a.id as app_id,
-			a.name as app_name,
-			a.monthly_budget,
-			COALESCE(bu.total_cost, 0) / 10000.0 as current_spent,
-			(COALESCE(bu.total_cost, 0) / 10000.0) - a.monthly_budget as over_by_amount
-		FROM apps a
-		LEFT JOIN budget_usage bu ON a.id = bu.app_id
-			AND bu.period_start >= ? AND bu.period_end <= ?
-		WHERE a.is_active = true
-			AND a.deleted_at IS NULL
-			AND a.monthly_budget > 0
-			AND COALESCE(bu.total_cost, 0) > a.monthly_budget * 10000
-		ORDER BY over_by_amount DESC
-	`, periodStart, periodEnd).Scan(&appsOverBudget).Error
-
+	var budgeted []database.App
+	if err := s.db.Select("id", "name", "monthly_budget", "budget_period", "budget_start_date").
+		Where("is_active = ? AND monthly_budget > 0", true).Find(&budgeted).Error; err != nil {
+		return nil, fmt.Errorf("failed to get apps over budget: %w", err)
+	}
+	spentByApp, err := s.currentPeriodSpend(budgeted, now)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get apps over budget: %w", err)
 	}
+	appsOverBudget := []overBudget{}
+	for _, app := range budgeted {
+		if spent, ok := spentByApp[app.ID]; ok && spent > app.MonthlyBudget {
+			appsOverBudget = append(appsOverBudget, overBudget{AppID: app.ID, AppName: app.Name, MonthlyBudget: app.MonthlyBudget,
+				CurrentSpent: spent, OverByAmount: spent - app.MonthlyBudget})
+		}
+	}
+	sort.Slice(appsOverBudget, func(i, j int) bool { return appsOverBudget[i].OverByAmount > appsOverBudget[j].OverByAmount })
 
 	return map[string]interface{}{
 		"apps_with_budgets":     appsWithBudgets,
@@ -551,4 +569,36 @@ func (s *DatabaseBudgetService) GetBudgetSummary() (map[string]interface{}, erro
 		"period_start":          periodStart,
 		"period_end":            periodEnd,
 	}, nil
+}
+
+// overBudgetKeysPerQuery bounds the (app, period) keys in one query: three
+// bind variables each, under SQLite's oldest limit of 999.
+const overBudgetKeysPerQuery = 300
+
+// currentPeriodSpend returns each App's spend in dollars in its current
+// budget period, read by the period's exact key (app_id, period_start,
+// period_end) as GetBudgetUsage reads it, in one query per
+// overBudgetKeysPerQuery Apps. An App with no usage row is absent.
+func (s *DatabaseBudgetService) currentPeriodSpend(apps []database.App, now time.Time) (map[uint]float64, error) {
+	spent := make(map[uint]float64, len(apps))
+	for lo := 0; lo < len(apps); lo += overBudgetKeysPerQuery {
+		chunk := apps[lo:min(lo+overBudgetKeysPerQuery, len(apps))]
+		keys := make([]string, len(chunk))
+		args := make([]interface{}, 0, 3*len(chunk))
+		for i, app := range chunk {
+			start, end := calculateBudgetPeriod(app.BudgetPeriod, app.BudgetStartDate, now)
+			keys[i] = "(app_id = ? AND period_start = ? AND period_end = ?)"
+			args = append(args, app.ID, start, end)
+		}
+		var rows []database.BudgetUsage
+		if err := s.db.Select("app_id", "total_cost").Where(strings.Join(keys, " OR "), args...).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		// The key is unique (idx_budget_app_period) and each App asks for one
+		// period, so there is at most one row per App.
+		for _, row := range rows {
+			spent[row.AppID] = row.TotalCost / 10000.0
+		}
+	}
+	return spent, nil
 }

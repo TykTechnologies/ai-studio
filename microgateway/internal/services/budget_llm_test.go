@@ -211,15 +211,15 @@ func TestLLMBudgetSpend_NewPeriodClearsLocalSpend(t *testing.T) {
 	s := NewLLMBudgetSpend()
 	now := time.Date(2026, 1, 31, 23, 0, 0, 0, time.UTC)
 	s.now = func() time.Time { return now }
-	s.Record(7, 3)
+	s.Record(7, budgetPeriodConfig{}, 3)
 	s.Sync(map[uint32]AppBudgetData{7: {Usage: 1, PeriodStart: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		PeriodEnd: time.Date(2026, 1, 31, 23, 59, 59, 0, time.UTC)}})
-	assert.Equal(t, 3.0, s.Spent(7), "the larger of the synced and the local figure")
+	assert.Equal(t, 3.0, s.Spent(7, budgetPeriodConfig{}), "the larger of the synced and the local figure")
 
 	now = time.Date(2026, 2, 1, 0, 0, 1, 0, time.UTC)
-	assert.Zero(t, s.Spent(7), "a new period starts from nothing")
-	s.Record(7, 0.25)
-	assert.Equal(t, 0.25, s.Spent(7))
+	assert.Zero(t, s.Spent(7, budgetPeriodConfig{}), "a new period starts from nothing")
+	s.Record(7, budgetPeriodConfig{}, 0.25)
+	assert.Equal(t, 0.25, s.Spent(7, budgetPeriodConfig{}))
 }
 
 // The LLM blocks a sync persisted are what a restarted edge loads.

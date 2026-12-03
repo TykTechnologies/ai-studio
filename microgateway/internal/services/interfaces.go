@@ -313,6 +313,7 @@ type CreateLLMRequest struct {
 	RetryCount     int                    `json:"retry_count"`
 	IsActive       bool                   `json:"is_active"`
 	MonthlyBudget  float64                `json:"monthly_budget"`
+	BudgetPeriod   string                 `json:"budget_period" binding:"omitempty,oneof='' monthly weekly daily"` // "" is monthly
 	RateLimitRPM   int                    `json:"rate_limit_rpm"`
 	Metadata       map[string]interface{} `json:"metadata"`
 	AllowedModels  []string               `json:"allowed_models"`
@@ -329,6 +330,7 @@ type UpdateLLMRequest struct {
 	RetryCount     *int                    `json:"retry_count"`
 	IsActive       *bool                   `json:"is_active"`
 	MonthlyBudget  *float64                `json:"monthly_budget"`
+	BudgetPeriod   *string                 `json:"budget_period" binding:"omitempty,oneof='' monthly weekly daily"` // "" is monthly
 	RateLimitRPM   *int                    `json:"rate_limit_rpm"`
 	Metadata       map[string]interface{}  `json:"metadata"`
 	AllowedModels  []string                `json:"allowed_models"`
@@ -340,6 +342,7 @@ type CreateAppRequest struct {
 	Description    string   `json:"description"`
 	OwnerEmail     string   `json:"owner_email" binding:"required,email"`
 	MonthlyBudget  float64  `json:"monthly_budget"`
+	BudgetPeriod   string   `json:"budget_period" binding:"omitempty,oneof='' monthly weekly daily"` // "" is monthly
 	BudgetResetDay int      `json:"budget_reset_day"`
 	RateLimitRPM   int      `json:"rate_limit_rpm"`
 	AllowedIPs     []string `json:"allowed_ips"`
@@ -353,6 +356,7 @@ type UpdateAppRequest struct {
 	OwnerEmail     *string  `json:"owner_email"`
 	IsActive       *bool    `json:"is_active"`
 	MonthlyBudget  *float64 `json:"monthly_budget"`
+	BudgetPeriod   *string  `json:"budget_period" binding:"omitempty,oneof='' monthly weekly daily"` // "" is monthly
 	BudgetResetDay *int     `json:"budget_reset_day"`
 	RateLimitRPM   *int     `json:"rate_limit_rpm"`
 	AllowedIPs     []string `json:"allowed_ips"`

@@ -223,23 +223,32 @@ func printLLMTable(v reflect.Value) error {
 			model := getMapValueCaseInsensitive(itemMap, []string{"default_model", "DefaultModel"}, "")
 			active := getMapValueCaseInsensitive(itemMap, []string{"is_active", "IsActive"}, false)
 			budget := getMapValueCaseInsensitive(itemMap, []string{"monthly_budget", "MonthlyBudget"}, 0.0)
+			period := getMapValueCaseInsensitive(itemMap, []string{"budget_period", "BudgetPeriod"}, "")
 			
 			activeStr := "❌"
 			if active == true {
 				activeStr = "✅"
 			}
 			
-			budgetStr := fmt.Sprintf("$%.0f", budget)
-			if budget == 0.0 {
-				budgetStr = "unlimited"
-			}
-			
-			tbl.AddRow(id, name, vendor, model, activeStr, budgetStr)
+			tbl.AddRow(id, name, vendor, model, activeStr, budgetLabel(budget, period))
 		}
 	}
 	
 	tbl.Print()
 	return nil
+}
+
+// budgetLabel is a budget and its period for a table cell, "$100 weekly";
+// no period is monthly, and a budget of 0 is "unlimited".
+func budgetLabel(budget, period interface{}) string {
+	if budget == 0.0 || budget == nil {
+		return "unlimited"
+	}
+	p, _ := period.(string)
+	if p == "" {
+		p = "monthly"
+	}
+	return fmt.Sprintf("$%.0f %s", budget, p)
 }
 
 // printAppTable shows Apps with essential columns: ID, Name, Owner, Budget, Active
@@ -252,6 +261,7 @@ func printAppTable(v reflect.Value) error {
 			name := getMapValueCaseInsensitive(itemMap, []string{"name", "Name"}, "")
 			owner := getMapValueCaseInsensitive(itemMap, []string{"owner_email", "OwnerEmail"}, "")
 			budget := getMapValueCaseInsensitive(itemMap, []string{"monthly_budget", "MonthlyBudget"}, 0.0)
+			period := getMapValueCaseInsensitive(itemMap, []string{"budget_period", "BudgetPeriod"}, "")
 			active := getMapValueCaseInsensitive(itemMap, []string{"is_active", "IsActive"}, false)
 			
 			activeStr := "❌"
@@ -259,12 +269,7 @@ func printAppTable(v reflect.Value) error {
 				activeStr = "✅"
 			}
 			
-			budgetStr := fmt.Sprintf("$%.0f", budget)
-			if budget == 0.0 {
-				budgetStr = "unlimited"
-			}
-			
-			tbl.AddRow(id, name, owner, budgetStr, activeStr)
+			tbl.AddRow(id, name, owner, budgetLabel(budget, period), activeStr)
 		}
 	}
 	
