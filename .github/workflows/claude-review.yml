@@ -4,7 +4,7 @@
 # context, can
 # run tests, posts inline comments, then writes a verdict. A separate step
 # submits the verdict as an APPROVE or REQUEST_CHANGES review from our own
-# GitHub App (tyk-ai-studio-reviewer), which is what counts toward the
+# GitHub App (review-goober), which is what counts toward the
 # required approval.
 #
 # Secrets needed (org secrets):
@@ -131,6 +131,12 @@ jobs:
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The workflow's own token, for Claude's inline comments (they come
+          # from github-actions[bot]). Without it the action swaps an OIDC
+          # token for a Claude GitHub App token, and that exchange refuses
+          # pull_request_target runs (401 Invalid OIDC token). The verdict is
+          # still submitted as review-goober, below.
+          github_token: ${{ github.token }}
           prompt: |
             You are reviewing PR #${{ github.event.pull_request.number }} in ${{ github.repository }}.
             Base branch: origin/${{ github.base_ref }}. The PR is checked out at HEAD,
@@ -183,7 +189,7 @@ jobs:
         run: |
           verdict=$(tr -d '[:space:]' < "$RUNNER_TEMP/review/verdict" 2>/dev/null || echo NONE)
           summary="$RUNNER_TEMP/review/summary.md"
-          [ -f "$summary" ] || echo "Claude review finished without a summary." > "$summary"
+          [ -s "$summary" ] || echo "Claude review finished without a summary." > "$summary"
 
           if [ "$verdict" = "APPROVE" ] && [ "$PROTECTED" = "true" ]; then
             echo "" >> "$summary"
