@@ -4,7 +4,7 @@
 # context, can
 # run tests, posts inline comments, then writes a verdict. A separate step
 # submits the verdict as an APPROVE or REQUEST_CHANGES review from our own
-# GitHub App (tyk-ai-studio-reviewer), which is what counts toward the
+# GitHub App (review-goober), which is what counts toward the
 # required approval.
 #
 # Secrets needed (org secrets):
