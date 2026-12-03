@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/fipsinfo"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tracing"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/connectivity"
@@ -1745,6 +1746,10 @@ func (c *SimpleEdgeClient) dial(endpoint string) (*grpc.ClientConn, error) {
 		grpc.WithStreamInterceptor(c.authStreamInterceptor()),
 		// Config snapshots can exceed the gRPC default of 4MB with many plugins, LLMs, tools, and apps
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxMsgSize)),
+		// A client span per hub RPC, sent to the hub in the call's metadata.
+		// The SubscribeToChanges stream lives as long as the connection: not
+		// traced.
+		grpc.WithStatsHandler(tracing.GRPCClientHandler(pb.ConfigurationSyncService_SubscribeToChanges_FullMethodName)),
 	}
 
 	// Configure transport credentials (TLS or insecure)

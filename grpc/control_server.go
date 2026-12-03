@@ -47,6 +47,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tracing"
 )
 
 // DEFAULT_ENCRYPTION_KEY is used when MICROGATEWAY_ENCRYPTION_KEY is not set
@@ -455,6 +456,9 @@ func (s *ControlServer) Serve(listener net.Listener) error {
 
 	// Panic recovery, then authentication
 	opts = append(opts, s.interceptors()...)
+	// A server span per edge RPC, joined to the edge's client span. The
+	// SubscribeToChanges stream lives as long as the connection: not traced.
+	opts = append(opts, grpc.StatsHandler(tracing.GRPCServerHandler(pb.ConfigurationSyncService_SubscribeToChanges_FullMethodName)))
 
 	// Create gRPC server
 	server := grpc.NewServer(opts...)

@@ -371,6 +371,38 @@ export off, `span_id` is then the caller's span.
   - Lines logged through the `logger` package on the microgateway, which drops
     them there (`logger.Log` is a zero value on the edge).
 
+### Hub and edge RPCs
+
+The gRPC connection between the edge and AI Studio carries trace context.
+`tracing.GRPCClientHandler` (on the edge's control connection,
+`microgateway/internal/grpc/simple_client.go`) and `tracing.GRPCServerHandler`
+(on Studio's control server, `grpc/control_server.go`) are otelgrpc stats
+handlers. Each edge RPC gets a client span on the edge and a server span on the
+hub, which is the client span's child, all in one trace. The span name is the
+gRPC method (`microgateway.ConfigurationSyncService/ValidateToken`).
+
+- **Provider and propagator:** both handlers use Studio's tracer provider and
+  propagator, looked up on every call. A host's `tracing.Use` applies whenever
+  it is called, and with export off the spans cost what the no-op provider
+  costs.
+- **No rpc.\* metrics:** the handlers record no `rpc.*` metrics (they get a
+  no-op meter provider), so `/metrics` is unchanged.
+- **Not traced:**
+  - `SubscribeToChanges`, the long-lived bidirectional stream: its span would
+    last as long as the connection. Pushes, heartbeats and reload status travel
+    on it, so they have no spans either.
+  - The microgateway's own `ControlServer` and `SimpleControlServer`
+    (`microgateway/internal/grpc/server.go`, `simple_server.go`): they are only
+    used in tests.
+  - `MicrogatewayManagementService`, which the edge serves to its plugins.
+- **Background RPCs start their own traces, which the hub joins:**
+  `RegisterEdge`, `GetFullConfiguration`, `SendAnalyticsPulse`,
+  `SendPluginControlBatch`, `SyncCredentials` and `UnregisterEdge`.
+- **ValidateToken** is the only hub RPC made while serving a request (on a token
+  cache miss). It still runs on a background context, so for now it starts its
+  own trace too. Joining it to the request's trace is a follow-up
+  (`midsommar-clean-d2hm.33`).
+
 ## Configuration
 
 | Variable | Default | Purpose |
@@ -490,6 +522,8 @@ Envoy AI Gateway and other inference gateways.
 | OTEL_* trace export (gRPC, http/protobuf, headers), resource on both planes, sampler, off switches | `pkg/tracing/otel_env_test.go` |
 | D2 enablement matrix, protocol errors, env and exporter hardening, OTLP delivery (gRPC, HTTP, TLS), resource and schema-URL merges | `pkg/otelsetup/*_test.go` |
 | OTEL_* in Studio's env file reach the process env | `config/load_test.go` |
+| gRPC handlers: Studio provider via Use, skipped methods | `pkg/tracing/grpc_test.go` |
+| Hub and edge spans in one trace, no SubscribeToChanges span | `microgateway/tests/cluster/tracing_e2e_test.go` |
 | End-to-end streaming metrics through an assembled gateway | `microgateway/tests/integration/streaming_metrics_test.go` |
 | Helm chart invariants | `tests/helm_chart_test.go` |
 | Server-Timing header, trailer, loopback merge, off by default | `proxy/server_timing_test.go` |
