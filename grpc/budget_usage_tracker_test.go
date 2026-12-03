@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,7 +15,7 @@ import (
 
 func naiveSpend(t *testing.T, db *gorm.DB, app models.App, now time.Time) float64 {
 	t.Helper()
-	start, end := calculateBudgetPeriod(app.BudgetStartDate, now)
+	start, end := calculateBudgetPeriod(budget.PeriodKind(app.BudgetPeriod), app.BudgetStartDate, now)
 	var total float64
 	require.NoError(t, db.Model(&models.LLMChatRecord{}).Select("COALESCE(SUM(cost), 0)").
 		Where("app_id = ? AND time_stamp >= ? AND time_stamp < ?", app.ID, start, end.Add(time.Second)).Scan(&total).Error)

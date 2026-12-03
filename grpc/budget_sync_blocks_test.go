@@ -136,7 +136,7 @@ func TestBudgetSyncService_HandsSpendToSpendAnalyzer(t *testing.T) {
 	require.Len(t, src.spend, 1)
 	got := src.spend[0][1]
 	assert.InDelta(t, 2.5, got.Spent, 1e-9)
-	wantStart, _ := calculateBudgetPeriod(nil, now)
+	wantStart, _ := calculateBudgetPeriod(budget.PeriodMonthly, nil, now)
 	assert.True(t, got.PeriodStart.Equal(wantStart))
 }
 
