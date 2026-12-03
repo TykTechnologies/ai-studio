@@ -126,7 +126,20 @@ const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], ha
   };
 
   return (
-    <Drawer anchor="right" open={open} onClose={requestClose} PaperProps={{ sx: { width: { xs: "100%", sm: 560 } } }}>
+    <Drawer
+      anchor="right"
+      open={open}
+      onClose={requestClose}
+      // The top nav sits above drawers; start below it so the heading shows.
+      PaperProps={{
+        "data-testid": "rate-limits-drawer",
+        sx: {
+          width: { xs: "100%", sm: 560 },
+          top: "var(--studio-header-height)",
+          height: "calc(100% - var(--studio-header-height))",
+        },
+      }}
+    >
       <Box sx={{ p: 2, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <Box>
           <Typography variant="h6" component="h2">
