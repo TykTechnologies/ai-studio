@@ -34,6 +34,7 @@ func (m *MockGateway) AddResponseHook(hook proxy.ResponseHook)           { /* no
 func (m *MockGateway) SetAuthHooks(hooks *proxy.AuthHooks)               { /* no-op for testing */ }
 func (m *MockGateway) SetPostAuthCallback(callback proxy.PostAuthCallback) { /* no-op for testing */ }
 func (m *MockGateway) SetRouteResolver(resolver proxy.RouteResolver)      { /* no-op for testing */ }
+func (m *MockGateway) SetRateLimiter(rl proxy.RateLimiter)               { /* no-op for testing */ }
 func (m *MockGateway) UnifiedRouterBasePath() string                       { return "/v1" }
 
 func TestReloadConfiguration_Handler(t *testing.T) {

@@ -1148,12 +1148,14 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		respondBudgetDenial(w, r, status, msg, err)
 		return
 	}
-	w, rl, rlStatus := p.checkRateLimit(w, r, llm, app)
-	if rlStatus != 0 {
-		respStatus = rlStatus
+	rlc := p.checkRateLimit(w, r, llm, app)
+	if rlc.status != 0 {
+		respStatus = rlc.status
+		p.goAnalyzeFor(r, func() { p.analyzeResponse(llm, app, rlc.status, rlc.body, reqBody, r) })
 		return
 	}
-	defer rl.Release() // every exit from here gives the concurrent slots back
+	w, r = rlc.w, rlc.r
+	defer rlc.res.Release() // every exit from here gives the concurrent slots back
 	if err := p.screenProxyRequestByVendor(llm, r, false); err != nil {
 		respStatus = http.StatusBadRequest
 		recordPolicyBlock(r.Context(), "request_filter", "firewall")
@@ -1277,7 +1279,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		ModifyResponse: func(resp *http.Response) error {
 			chain.rewriteResponse(resp)
 			respStatus = resp.StatusCode
-			return nil
+			return setTokensUsedHeader(resp, string(llm.Vendor))
 		},
 		// No response arrived. The default handler wrote a bare 502 even on a
 		// timeout and left respStatus at 200, so metrics and the span
@@ -2071,12 +2073,16 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		respondBudgetDenial(w, r, status, msg, err)
 		return
 	}
-	w, rl, rlStatus := p.checkRateLimit(w, r, llm, app)
-	if rlStatus != 0 {
-		respStatus = rlStatus
+	rlc := p.checkRateLimit(w, r, llm, app)
+	if rlc.status != 0 {
+		respStatus = rlc.status
+		p.goAnalyzeFor(r, func() {
+			p.analyzeStreamingResponse(llm, app, r, rlc.status, rlc.body, reqBody, nil, time.Now(), "")
+		})
 		return
 	}
-	defer rl.Release() // every exit from here gives the concurrent slots back
+	w, r = rlc.w, rlc.r
+	defer rlc.res.Release() // every exit from here gives the concurrent slots back
 	if err := p.screenProxyRequestByVendor(llm, r, true); err != nil {
 		respStatus = http.StatusBadRequest
 		recordPolicyBlock(r.Context(), "request_filter", "firewall")
@@ -2199,9 +2205,10 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		w.Header()[k] = v
 	}
 	hasResponseFilters := p.hasResponseFilters(llm)
-	if hasResponseFilters {
+	if hasResponseFilters || sendsStreamTokensUsed(r) {
 		// A block holds or ends the stream early and adds an error event,
-		// so the upstream's length is not the client's.
+		// so the upstream's length is not the client's; and a response
+		// with a length cannot carry the token count's trailer.
 		w.Header().Del("Content-Length")
 	}
 	if p.responseHookManager != nil && p.hasResponseHooks() {
@@ -2434,6 +2441,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		}
 	}
 	if !isErr {
+		markStreamTokensUsed(w, r, string(llm.Vendor), resp.Header.Get("Content-Encoding"), fullResponse.Bytes())
 		p.goAnalyzeFor(r, func() {
 			p.analyzeStreamingResponse(llm, app, withUpstreamContentType(upstreamReq, resp), resp.StatusCode, fullResponse.Bytes(), reqBody, responses, time.Now(), resp.Header.Get("Content-Encoding"))
 		})

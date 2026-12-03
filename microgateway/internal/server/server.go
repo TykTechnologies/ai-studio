@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -38,6 +39,8 @@ type Server struct {
 	// pluginAuth is the gateway's auth plugin hook, also used by the custom
 	// plugin endpoints.
 	pluginAuth func(r *http.Request, target proxy.AuthTarget, credential, credType string) (proxy.AuthResult, error)
+	// rateLimiter is the built-in rate limiter; Shutdown closes its store.
+	rateLimiter *services.EdgeRateLimiter
 
 	// Build information
 	version   string
@@ -211,6 +214,12 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 		gateway.SetRouteResolver(services.NewRouterResolver(serviceContainer.ModelRouterService, serviceContainer.SemanticRouterService))
 	}
 
+	// Built-in rate limiting (TAS-50): the LLMs' rules from the hub, counted
+	// in the store the installed settings name. Studio's embedded gateway
+	// has no limiter.
+	rateLimiter := services.NewEdgeRateLimiter(serviceContainer.Management.GetLLM, rateLimitDecrypter(serviceContainer.Crypto))
+	gateway.SetRateLimiter(rateLimiter)
+
 	// Initialize Prometheus metrics if enabled
 	var metricsHandler http.Handler
 	if cfg.Observability.EnableMetrics {
@@ -296,6 +305,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 		overload:      overloadManager,
 		stopOverload:  stopOverload,
 		pluginAuth:    authHooks.CustomAuth,
+		rateLimiter:   rateLimiter,
 		version:       version,
 		buildHash:     buildHash,
 		buildTime:     buildTime,
@@ -388,6 +398,12 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		}
 	}
 
+	// No request is left to count: close the rate limiter's store (the
+	// Redis pool).
+	if err := s.rateLimiter.Close(); err != nil {
+		log.Warn().Err(err).Msg("Rate limiting: closing the counter store")
+	}
+
 	// Then the plugins. The analytics pulse sends what it still buffers to
 	// the control server here, so the edge client must still be connected
 	// (main.go stops it after this).
@@ -451,4 +467,14 @@ func attachLLMBudgetChecker(adapter any, budget any) {
 	if c, ok := budget.(services.LLMBudgetChecker); ok {
 		a.SetLLMBudgetChecker(c)
 	}
+}
+
+// rateLimitDecrypter decrypts the rate-limit settings' Redis URL and
+// password; without a crypto service, nothing decrypts and the edge counts
+// in memory (services.InstalledRateLimitStorage).
+func rateLimitDecrypter(crypto services.CryptoServiceInterface) func(string) (string, error) {
+	if crypto == nil {
+		return func(string) (string, error) { return "", errors.New("no crypto service") }
+	}
+	return crypto.Decrypt
 }

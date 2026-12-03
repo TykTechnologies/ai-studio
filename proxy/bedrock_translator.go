@@ -533,7 +533,7 @@ func recordBedrockExchange(p *Proxy, llm *models.LLM, app *models.App, proxyLog 
 	analytics.RecordExchange(ctx, proxyLog, record)
 	if record != nil {
 		// Count the spend and trigger budget analysis
-		analyzeBudget(p.budgetService, llm, app, record)
+		analyzeBudget(ctx, p.budgetService, llm, app, record)
 	}
 }
 

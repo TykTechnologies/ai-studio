@@ -10,6 +10,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/ratelimit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/switches"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
@@ -394,6 +395,11 @@ func (p *Proxy) CreateChatCompletionHandler(w http.ResponseWriter, r *http.Reque
 	}
 	setServedHeaders(w, served)
 	relay.applyTo(w.Header())
+	// The inner hop streams to the driver, so a token rule's count comes as
+	// a trailer; this buffered answer has it before its headers go out.
+	if v := relay.streamTrailer(ratelimit.HeaderTokensUsed); v != "" {
+		w.Header().Set(ratelimit.HeaderTokensUsed, v)
+	}
 
 	if respBody == nil {
 		// Extract token usage from ContentResponse

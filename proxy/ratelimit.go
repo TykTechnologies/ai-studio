@@ -1,13 +1,20 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ratelimit"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
 	"github.com/gorilla/mux"
+	"github.com/rs/zerolog/log"
 )
 
 // RateLimiter checks an LLM's rate limit rules for a request (TAS-50). The
@@ -57,32 +64,143 @@ func rateLimitRequest(r *http.Request, app *models.App) ratelimit.Request {
 	return req
 }
 
-// checkRateLimit runs the rate limiter right after the budget check. When it
-// allows the request, it returns the writer the handler goes on with, which
-// puts the rate limit headers on the client response, and the result, whose
-// Release the handler defers so every exit gives the concurrent slots back.
-// Otherwise it has answered the request and returns the status it wrote.
-func (p *Proxy) checkRateLimit(w http.ResponseWriter, r *http.Request, llm *models.LLM, app *models.App) (http.ResponseWriter, *ratelimit.Result, int) {
+// rateLimitCheck is what checkRateLimit decided.
+type rateLimitCheck struct {
+	// w and r are what the handler goes on with when the request is allowed:
+	// w puts the rate limit headers on the client response, r carries res
+	// for the token count (analyzeBudget).
+	w   http.ResponseWriter
+	r   *http.Request
+	res *ratelimit.Result
+	// status is non-zero when the request was answered (429 or 503); body
+	// is then the reason for its ProxyLog row.
+	status int
+	body   []byte
+}
+
+// checkRateLimit runs the rate limiter right after the budget check. The
+// handler defers res.Release, so every exit gives the concurrent slots back,
+// and logs a refusal (status != 0) as it logs a budget denial.
+func (p *Proxy) checkRateLimit(w http.ResponseWriter, r *http.Request, llm *models.LLM, app *models.App) rateLimitCheck {
 	rl := p.limiter()
 	if rl == nil {
-		return w, nil, 0
+		return rateLimitCheck{w: w, r: r}
 	}
 	res := rl.Evaluate(r.Context(), llm, rateLimitRequest(r, app))
 	if res == nil {
-		return w, nil, 0
+		return rateLimitCheck{w: w, r: r}
 	}
 	switch res.Decision {
 	case ratelimit.Refuse:
+		msg, rule := refusalMessage(res)
+		recordPolicyBlock(r.Context(), rule, rateLimitBlockType, msg)
 		respondRateLimited(w, r, res)
-		return w, nil, http.StatusTooManyRequests
+		body, _ := json.Marshal(map[string]string{"error": msg})
+		return rateLimitCheck{status: http.StatusTooManyRequests, body: body}
 	case ratelimit.StorageUnavailable:
 		respondRateLimitStorageUnavailable(w, r)
-		return w, nil, http.StatusServiceUnavailable
+		return rateLimitCheck{status: http.StatusServiceUnavailable, body: []byte(ratelimit.StorageUnavailableBody)}
 	}
-	if len(res.Headers) == 0 {
-		return w, res, 0
+	if len(res.TokenRefs) > 0 {
+		r = r.WithContext(context.WithValue(r.Context(), rateLimitResultKey{}, res))
 	}
-	return &rateLimitHeaderWriter{ResponseWriter: w, headers: res.Headers}, res, 0
+	if len(res.Headers) > 0 {
+		w = &rateLimitHeaderWriter{ResponseWriter: w, headers: res.Headers}
+	}
+	return rateLimitCheck{w: w, r: r, res: res}
+}
+
+// rateLimitBlockType is the block_type of a rate limit refusal
+// (aistudio_policy_block_total, recordPolicyBlock).
+const rateLimitBlockType = "rate_limit"
+
+type rateLimitResultKey struct{}
+
+// countRateLimitTokens adds a recorded exchange's tokens to the token rules
+// the request was checked against, when it was. It runs on the /llm/ hop's
+// record only (the check is there), so a loopback request counts once.
+func countRateLimitTokens(ctx context.Context, rec *models.LLMChatRecord) {
+	res, _ := ctx.Value(rateLimitResultKey{}).(*ratelimit.Result)
+	if res == nil || rec == nil {
+		return
+	}
+	if err := res.AddTokens(ctx, rateLimitTokens(rec)); err != nil {
+		log.Warn().Ctx(ctx).Err(err).Msg("rate limit: failed to count tokens")
+	}
+}
+
+// rateLimitTokens is what a token rule counts for a record, as the Rate
+// Limiter plugin counted it (max of the vendor total and input+output, which
+// for every vendor is the input as the vendor reports it plus the output):
+//   - OpenAI and Google AI: their input includes the cached prompt tokens (as
+//     their own token limits count them); the record keeps those apart
+//     (models.PromptTokensExcludingCache), so they are added back.
+//   - Vertex: the record keeps Gemini's input as reported, cached included.
+//   - Anthropic and Bedrock: cache reads and writes are reported beside the
+//     input and are never added.
+//
+// The output includes reasoning and thinking tokens.
+func rateLimitTokens(rec *models.LLMChatRecord) int {
+	input := rec.PromptTokens
+	if slices.Contains(models.CacheFallbackVendors, rec.Vendor) {
+		input += rec.CacheReadPromptTokens + rec.CacheWritePromptTokens
+	}
+	return input + rec.ResponseTokens
+}
+
+// markStreamTokensUsed sets X-RateLimit-Tokens-Used as a trailer on a
+// stream answered to the gateway's own loopback hop for a request under
+// token rules. The /ai/ bridge streams from the inner hop even for a
+// buffered client request, and a stream's usage is known only at its end;
+// the bridge, which writes its buffered answer after the stream, passes the
+// trailer on (loopbackRelay.streamTrailer).
+func markStreamTokensUsed(w http.ResponseWriter, r *http.Request, vendor, contentEncoding string, body []byte) {
+	if !sendsStreamTokensUsed(r) {
+		return
+	}
+	plain, err := decompressResponseBody(body, contentEncoding)
+	if err != nil {
+		return
+	}
+	u := requestformat.ParseUsage(vendor, plain)
+	if v := ratelimit.TokensUsedHeader(ratelimit.TokenTotal(u.InputTokens, u.OutputTokens, u.TotalTokens)); v != "" {
+		w.Header().Set(http.TrailerPrefix+ratelimit.HeaderTokensUsed, v)
+	}
+}
+
+// sendsStreamTokensUsed reports whether a stream answered to r ends with the
+// token count's trailer (markStreamTokensUsed): it is the loopback hop of a
+// request under token rules.
+func sendsStreamTokensUsed(r *http.Request) bool {
+	res, _ := r.Context().Value(rateLimitResultKey{}).(*ratelimit.Result)
+	return res != nil && IsInternalHop(r)
+}
+
+// setTokensUsedHeader puts X-RateLimit-Tokens-Used on a buffered (non-stream)
+// successful response of a request checked against token rules, as the
+// plugin did: it reads the body, which is then sent as read. A streamed
+// response's usage is known only after its headers went out.
+func setTokensUsedHeader(resp *http.Response, vendor string) error {
+	res, _ := resp.Request.Context().Value(rateLimitResultKey{}).(*ratelimit.Result)
+	if res == nil || resp.StatusCode < 200 || resp.StatusCode >= 300 ||
+		strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		return nil
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	plain, err := decompressResponseBody(body, resp.Header.Get("Content-Encoding"))
+	if err != nil {
+		return nil // the client gets the body as sent; the header is a hint
+	}
+	u := requestformat.ParseUsage(vendor, plain)
+	if v := ratelimit.TokensUsedHeader(ratelimit.TokenTotal(u.InputTokens, u.OutputTokens, u.TotalTokens)); v != "" {
+		resp.Header.Set(ratelimit.HeaderTokensUsed, v)
+	}
+	return nil
 }
 
 // respondRateLimited answers a request an enforced rule refused: 429 with
@@ -94,17 +212,23 @@ func respondRateLimited(w http.ResponseWriter, r *http.Request, res *ratelimit.R
 	for k, v := range res.Headers {
 		w.Header().Set(k, v)
 	}
-	msg, rule := "Rate limit exceeded", ""
-	if res.RefusedBy != nil { // set by ratelimit.Limiter; another RateLimiter may not
-		rule = res.RefusedBy.RuleName
-		msg += ": " + rule
-	}
+	msg, rule := refusalMessage(res)
 	if r.Header.Get(hdrInternalHop) == "" {
 		respondWithError(w, http.StatusTooManyRequests, msg, nil, false)
 		return
 	}
 	slog.Error("api client error", "message", "rate limit exceeded", "rule", rule, "status", http.StatusTooManyRequests)
 	writeOAIError(w, http.StatusTooManyRequests, &APIError{Message: msg}) // rate_limit_error, rate_limit_exceeded
+}
+
+// refusalMessage is a refusal's message and the rule that refused, "" when
+// the result names none (ratelimit.Limiter always does; another RateLimiter
+// may not).
+func refusalMessage(res *ratelimit.Result) (msg, rule string) {
+	if res.RefusedBy == nil {
+		return "Rate limit exceeded", ""
+	}
+	return "Rate limit exceeded: " + res.RefusedBy.RuleName, res.RefusedBy.RuleName
 }
 
 // respondRateLimitStorageUnavailable answers a request the limiter could not

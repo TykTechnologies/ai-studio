@@ -362,6 +362,7 @@ TABLE llms
   column selectable_models jsonb(jsonb) nullable=YES
   column tracing_content_mode_max text(text) nullable=YES
   column tracing_propagation_opt_out boolean(bool) nullable=NO default=false
+  column rate_limit_rules jsonb(jsonb) nullable=YES
   column allow_internal_host boolean(bool) nullable=NO default=false
 TABLE model_mappings
   constraint fk_pool_vendors_mappings FOREIGN KEY (vendor_id) REFERENCES pool_vendors(id) ON DELETE CASCADE

@@ -28,6 +28,7 @@ func (s *stubGateway) AddResponseHook(proxy.ResponseHook)         {}
 func (s *stubGateway) SetAuthHooks(*proxy.AuthHooks)              {}
 func (s *stubGateway) SetPostAuthCallback(proxy.PostAuthCallback) {}
 func (s *stubGateway) SetRouteResolver(proxy.RouteResolver)       {}
+func (s *stubGateway) SetRateLimiter(proxy.RateLimiter)           {}
 func (s *stubGateway) UnifiedRouterBasePath() string              { return s.unifiedBasePath }
 func (s *stubGateway) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
