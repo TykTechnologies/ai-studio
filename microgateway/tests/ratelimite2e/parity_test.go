@@ -47,6 +47,11 @@ type gateway struct {
 	post func(path, body string) result
 	held func(path string) (release func())
 	up   *upstream
+	// slotsReleased waits until the side's limiter has given back the
+	// concurrent slots of the requests that ended. The built-in releases
+	// before the response ends (a no-op there); the plugin releases in its
+	// response phase, after the stream.
+	slotsReleased func()
 }
 
 // paritycase is one plugin 1.2.2 rule type and the requests that show how
@@ -90,13 +95,15 @@ func parityCases() []paritycase {
 	return []paritycase{
 		{name: "requests", rules: []map[string]any{pluginRule("rpm", 0, "requests", 3, []string{"app_id"}, nil)}, script: sequential(5)},
 		// Each answer is 10 tokens: counted after the response.
+		// Both sides add a response's tokens after it ends, before the next
+		// request is checked in practice (the counting is not awaited).
 		{name: "tokens", rules: []map[string]any{pluginRule("tpm", 0, "tokens", 25, []string{"app_id"}, nil)}, script: sequential(5)},
 		{name: "concurrent", rules: []map[string]any{pluginRule("conc", 0, "concurrent", 1, []string{"app_id"}, nil)},
 			script: func(g gateway) []step {
 				release := g.held(pathLLMStream)
 				out := []step{stepOf(g.post(pathLLM, chat(pathLLM, "hi", false)))}
 				release()
-				time.Sleep(200 * time.Millisecond) // the plugin gives the slot back after the stream completes
+				g.slotsReleased()
 				return append(out, sequential(2)(g)...)
 			}},
 		{name: "log action", rules: []map[string]any{shadow}, script: sequential(3), shadowOnly: true},
@@ -140,7 +147,8 @@ func TestUpgradeFromPlugin122_SameAnswersAndOnlyTheBuiltinCounts(t *testing.T) {
 			before := startEdge(t, up, edgeOptions{plugins: []edgePlugin{{name: "rate-limiter", bin: asBefore,
 				hooks: []string{"post_auth", "on_response"}, config: cfg}}})
 			warmPlugin(t, before)
-			want := c.script(gateway{post: before.post, up: up, held: func(p string) func() { return before.openHeld(up, p, true) }})
+			want := c.script(gateway{post: before.post, up: up, held: func(p string) func() { return before.openHeld(up, p, true) },
+				slotsReleased: func() { pluginSlotsReleased(t, before) }})
 			before.stop()
 
 			// After: Studio imports the plugin's rules; the edge gets them
@@ -168,7 +176,7 @@ func TestUpgradeFromPlugin122_SameAnswersAndOnlyTheBuiltinCounts(t *testing.T) {
 			afterHeld := func(path string) func() {
 				return heldOn(t, after.baseURL, key, up, path)
 			}
-			got := c.script(gateway{post: afterPost, up: up, held: afterHeld})
+			got := c.script(gateway{post: afterPost, up: up, held: afterHeld, slotsReleased: func() {}})
 
 			require.Len(t, got, len(want))
 			for i := range want {
@@ -205,6 +213,26 @@ func warmPlugin(t *testing.T, e *edge) {
 		return e.post(pathLLM, chat(pathLLM, "warm-up", false)).status == http.StatusOK
 	}, 30*time.Second, 200*time.Millisecond, "the plugin edge never answered")
 	require.NoError(t, e.db.Where("key LIKE ?", "%rl:%").Delete(&mgwdb.PluginKV{}).Error)
+}
+
+// pluginSlotsReleased waits until the plugin's concurrent counters, in the
+// edge's plugin KV, are back to zero.
+func pluginSlotsReleased(t *testing.T, e *edge) {
+	t.Helper()
+	inUse := -1
+	require.Eventually(t, func() bool {
+		var rows []mgwdb.PluginKV
+		require.NoError(t, e.db.Where("key LIKE ?", "%rl:c:%").Find(&rows).Error)
+		inUse = 0
+		for _, r := range rows {
+			var c struct {
+				Count int `json:"c"`
+			}
+			require.NoError(t, json.Unmarshal(r.Value, &c), "counter %s: %s", r.Key, r.Value)
+			inUse += c.Count
+		}
+		return len(rows) > 0 && inUse == 0
+	}, 10*time.Second, 20*time.Millisecond, "the plugin still holds %d concurrent slots", inUse)
 }
 
 // heldOn opens a held streaming request on base with key.

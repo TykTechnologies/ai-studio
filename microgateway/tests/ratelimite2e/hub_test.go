@@ -408,7 +408,12 @@ func TestHub_SettingsChangeMovesTheCountersToRedis(t *testing.T) {
 
 func redisKeys(t *testing.T) []string {
 	t.Helper()
-	out, err := exec.Command("docker", "exec", redisID, "redis-cli", "--raw", "KEYS", "rl:*").Output()
+	return redisKeysMatching(t, "rl:*")
+}
+
+func redisKeysMatching(t *testing.T, pattern string) []string {
+	t.Helper()
+	out, err := exec.Command("docker", "exec", redisID, "redis-cli", "--raw", "KEYS", pattern).Output()
 	require.NoError(t, err)
 	return strings.Fields(string(out))
 }

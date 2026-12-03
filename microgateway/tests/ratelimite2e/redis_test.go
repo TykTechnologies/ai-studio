@@ -1,7 +1,10 @@
 package ratelimite2e
 
 import (
+	"encoding/json"
 	"net/http"
+	"os/exec"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -83,7 +86,11 @@ func TestTwoEdgesShareOneRedis(t *testing.T) {
 			assert.Equal(t, http.StatusTooManyRequests, res.status, "the three slots are shared: %s", res.body)
 		}
 		leave[1]()
-		<-up.gone
+		select {
+		case <-up.gone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the upstream request was not cancelled")
+		}
 		var res result
 		require.Eventually(t, func() bool { res = a.post(pathLLM, chat(pathLLM, "hi", false)); return res.status == http.StatusOK },
 			2*time.Second, 20*time.Millisecond, "a slot freed on edge b is free on edge a: %d %s", res.status, res.body)
@@ -91,18 +98,57 @@ func TestTwoEdgesShareOneRedis(t *testing.T) {
 		leave[2]()
 	})
 	t.Run("tokens", func(t *testing.T) {
-		// Each answer is 10 tokens; a limit of 100 admits 10 one by one.
-		rules := []*pb.RateLimitRule{rule("shared-tpm", "tokens", 100, "app_id")}
+		// Each answer is 10 tokens; a limit of 100 admits 10. An hour's
+		// window, so a run never straddles a bucket boundary in practice.
+		r := rule("shared-tph", "tokens", 100, "app_id")
+		r.WindowSeconds = 3600
+		rules := []*pb.RateLimitRule{r}
 		a := startEdge(t, up, edgeOptions{rules: rules, settings: redisSettings(t, url)})
 		b := startEdge(t, up, edgeOptions{rules: rules, settings: redisSettings(t, url)})
+
+		// One by one, alternating the edges, each response's tokens counted
+		// in Redis before the next request: exactly 10 admitted in total.
+		redisURL(t)
+		admitted := 0
+		for i := 0; i < 14; i++ {
+			e := []*edge{a, b}[i%2]
+			res := e.post(pathLLM, chat(pathLLM, "hi", false))
+			switch res.status {
+			case http.StatusOK:
+				admitted++
+				require.Eventually(t, func() bool { return redisWindowTotal(t) == 10*admitted }, 5*time.Second, 10*time.Millisecond,
+					"the tokens of response %d were not counted in Redis (total %d)", admitted, redisWindowTotal(t))
+			case http.StatusTooManyRequests:
+			default:
+				t.Fatalf("unexpected %d: %s", res.status, res.body)
+			}
+		}
+		require.Equal(t, 10, admitted, "edges a and b share the token count")
+
+		// At once: the overshoot, recorded as the documented tolerance.
 		worst := 0
 		for run := 0; run < runs; run++ {
 			redisURL(t)
 			admitted, _ := burst(t, []*edge{a, b}, 15)
 			require.GreaterOrEqual(t, admitted, 10, "run %d", run)
-			require.LessOrEqual(t, admitted, 30, "run %d: at most the requests in flight", run)
 			worst = max(worst, admitted)
 		}
-		t.Logf("tokens rule, limit 100 (10 per request), 30 concurrent requests over two edges: at most %d admitted in %d runs (exact when sent one by one)", worst, runs)
+		t.Logf("tokens rule, limit 100 (10 per request), 30 concurrent requests over two edges: at most %d admitted in %d runs (exactly 10 one by one)", worst, runs)
 	})
+}
+
+// redisWindowTotal is the sum of the window counters in Redis.
+func redisWindowTotal(t *testing.T) int {
+	t.Helper()
+	total := 0
+	for _, k := range redisKeysMatching(t, "rl:w:*") {
+		out, err := exec.Command("docker", "exec", redisID, "redis-cli", "--raw", "GET", k).Output()
+		require.NoError(t, err)
+		var c struct {
+			Count int `json:"c"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(string(out))), &c), "%s: %s", k, out)
+		total += c.Count
+	}
+	return total
 }
