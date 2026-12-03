@@ -391,10 +391,9 @@ func TestUpstreamSpans_OffPathAllocatesNothing(t *testing.T) {
 }
 
 // A request the /llm/ hop's rate limiter refuses (TAS-50, 429) ends the hop
-// span the handler adopted, as an error with the status, and never opens a
-// client span: the limiter runs before any vendor call site. Buffered and
-// streamed. (Marking it aistudio.outcome=blocked is deferred, snag
-// midsommar-clean-6305.)
+// span the handler adopted, marked blocked by rate_limit, with status Error
+// for the 429 (the hop status rule), and never opens a client span: the
+// limiter runs before any vendor call site. Buffered and streamed.
 func TestUpstreamSpans_RateLimitRefusalEndsTheHopSpan(t *testing.T) {
 	rec := withSpanRecorder(t)
 	for _, ep := range []struct{ path, body string }{
@@ -418,6 +417,8 @@ func TestUpstreamSpans_RateLimitRefusalEndsTheHopSpan(t *testing.T) {
 			assert.Equal(t, phaseCallerID, hop.Parent().SpanID().String())
 			assert.Equal(t, codes.Error, hop.Status().Code)
 			assert.Equal(t, "429", phaseAttr(hop, "http.response.status_code"))
+			assert.Equal(t, outcomeBlocked, phaseAttr(hop, attrOutcome))
+			assert.Equal(t, "rate_limit", phaseAttr(hop, attrBlockReason))
 			assert.Empty(t, spansNamed(spans, "chat gpt-4o", trace.SpanKindClient), "no vendor call, no client span")
 			assert.NotEmpty(t, spansNamed(spans, spanAuth, trace.SpanKindInternal))
 			assert.Len(t, h.primaryVendor.calls(), 1, "only the first request reached the vendor")

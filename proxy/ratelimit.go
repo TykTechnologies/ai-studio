@@ -94,6 +94,8 @@ func (p *Proxy) checkRateLimit(w http.ResponseWriter, r *http.Request, llm *mode
 	case ratelimit.Refuse:
 		msg, rule := refusalMessage(res)
 		recordPolicyBlock(r.Context(), rule, rateLimitBlockType, msg)
+		// The hop span's block reason is the category, not the rule's name.
+		markHopBlocked(r.Context(), rateLimitBlockType)
 		respondRateLimited(w, r, res)
 		body, _ := json.Marshal(map[string]string{"error": msg})
 		return rateLimitCheck{status: http.StatusTooManyRequests, body: body}

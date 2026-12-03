@@ -288,7 +288,8 @@ error: status stays Unset, with `aistudio.outcome=blocked` and
 `aistudio.block.reason` naming the filter or hook point, never the message.
 The hop span is marked the same way when the request is blocked outside a
 phase or by a plugin hook: `budget`, `request_filter` or `response_filter`
-(the policy-block rule), `rate_limit` (the native in-flight cap) or
+(the policy-block rule), `rate_limit` (the rate limiter's 429, or the
+native in-flight cap) or
 `pre_auth`/`post_auth` (where plugin rate limiters run). Its status rule is
 unchanged: Error for a response >= 400.
 Attributes are built only when the span is recording; with nothing recording
