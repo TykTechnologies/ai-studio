@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"time"
 
 	aiconfig "github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
@@ -24,6 +25,10 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+// metricsFlushTimeout bounds the flush of the last OTLP metrics interval on
+// shutdown.
+const metricsFlushTimeout = 5 * time.Second
+
 // Server represents the HTTP server
 type Server struct {
 	config        *config.Config
@@ -33,6 +38,8 @@ type Server struct {
 	router        *gin.Engine
 	server        *http.Server
 	traceShutdown tracing.Shutdown
+	// metricsShutdown flushes the OTLP metrics push (nil without it).
+	metricsShutdown metrics.Shutdown
 	// overload refuses new proxy requests while the gateway is overloaded.
 	overload     *overload.Manager
 	stopOverload context.CancelFunc
@@ -220,16 +227,33 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 	rateLimiter := services.NewEdgeRateLimiter(serviceContainer.Management.GetLLM, rateLimitDecrypter(serviceContainer.Crypto))
 	gateway.SetRateLimiter(rateLimiter)
 
-	// Initialize Prometheus metrics if enabled
+	// Metrics: the Prometheus reader when ENABLE_METRICS is on, OTLP push
+	// when the OTEL_* environment turns it on, on one MeterProvider. Push
+	// works with ENABLE_METRICS=false (no /metrics route then). A failure in
+	// either leaves it off; the gateway keeps running.
 	var metricsHandler http.Handler
-	if cfg.Observability.EnableMetrics {
-		// A Prometheus exporter error leaves metrics off (no /metrics route);
-		// the gateway keeps running.
-		h, err := metrics.InitE()
-		if err != nil {
-			log.Error().Err(err).Msg("Prometheus metrics disabled")
-		} else {
+	var metricsShutdown metrics.Shutdown
+	otlpMetrics, err := metrics.OTLPOptions(context.Background(), otelsetup.Identity{
+		Version:    version,
+		InstanceID: cfg.HubSpoke.EdgeID,
+		Edition:    otelsetup.Edition(aiconfig.IsEnterprise()),
+		Plane:      otelsetup.PlaneEdge,
+	})
+	if err != nil {
+		log.Warn().Err(err).Msg("OTLP metrics push disabled")
+	}
+	if cfg.Observability.EnableMetrics || len(otlpMetrics) > 0 {
+		opts := otlpMetrics
+		if !cfg.Observability.EnableMetrics {
+			opts = append(opts, metrics.WithoutPrometheus())
+		}
+		h, shutdown, err := metrics.InitE(opts...)
+		switch {
+		case err != nil:
+			log.Error().Err(err).Msg("Metrics disabled")
+		case h != nil:
 			metricsHandler = h
+			// Prometheus collectors: served on /metrics only.
 			registerDatabaseMetrics(cfg, serviceContainer)
 			registerStorageFullMetrics()
 			registerControlLinkMetric(cfg, serviceContainer)
@@ -237,6 +261,10 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 			registerPulseDropMetric(cfg)
 			registerCredentialSyncMetrics(cfg, serviceContainer)
 			log.Info().Msg("Prometheus metrics enabled")
+		}
+		if err == nil && len(otlpMetrics) > 0 {
+			metricsShutdown = shutdown
+			log.Info().Msg("OTLP metrics push enabled")
 		}
 	}
 
@@ -295,20 +323,21 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 	}
 
 	srv := &Server{
-		config:        cfg,
-		services:      serviceContainer,
-		gateway:       gateway,
-		pluginManager: pluginManager,
-		router:        router,
-		server:        server,
-		traceShutdown: traceShutdown,
-		overload:      overloadManager,
-		stopOverload:  stopOverload,
-		pluginAuth:    authHooks.CustomAuth,
-		rateLimiter:   rateLimiter,
-		version:       version,
-		buildHash:     buildHash,
-		buildTime:     buildTime,
+		config:          cfg,
+		services:        serviceContainer,
+		gateway:         gateway,
+		pluginManager:   pluginManager,
+		router:          router,
+		server:          server,
+		traceShutdown:   traceShutdown,
+		metricsShutdown: metricsShutdown,
+		overload:        overloadManager,
+		stopOverload:    stopOverload,
+		pluginAuth:      authHooks.CustomAuth,
+		rateLimiter:     rateLimiter,
+		version:         version,
+		buildHash:       buildHash,
+		buildTime:       buildTime,
 	}
 
 	return srv, nil
@@ -425,6 +454,15 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		if err := s.traceShutdown(ctx); err != nil {
 			log.Error().Err(err).Msg("Failed to flush traces on shutdown")
 		}
+	}
+	// Push the last metrics interval, bounded so a dead collector cannot
+	// hold up the exit.
+	if s.metricsShutdown != nil {
+		flushCtx, cancel := context.WithTimeout(ctx, metricsFlushTimeout)
+		if err := s.metricsShutdown(flushCtx); err != nil {
+			log.Error().Err(err).Msg("Failed to flush metrics on shutdown")
+		}
+		cancel()
 	}
 
 	log.Debug().Msg("Server stopped successfully")

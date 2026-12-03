@@ -809,8 +809,13 @@ func loadFrom(fromEnv bool, getenv func(string) string) *AppConf {
 	telemetryEnabledStr := getenv("TELEMETRY_ENABLED")
 	conf.TelemetryEnabled = telemetryEnabledStr == "true" || telemetryEnabledStr == "1"
 
-	// Metrics configuration - enabled by default
+	// Metrics configuration - enabled by default. ENABLE_METRICS (the
+	// microgateway's name) is accepted too; METRICS_ENABLED wins if both are
+	// set.
 	metricsEnabledStr := getenv("METRICS_ENABLED")
+	if metricsEnabledStr == "" {
+		metricsEnabledStr = getenv("ENABLE_METRICS")
+	}
 	if metricsEnabledStr == "false" || metricsEnabledStr == "0" {
 		conf.MetricsEnabled = false
 	} else {

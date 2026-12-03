@@ -12,6 +12,7 @@ import (
 	otelprometheus "go.opentelemetry.io/otel/exporters/prometheus"
 	otelmetric "go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/resource"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
@@ -55,26 +56,108 @@ var (
 // force the exporter error.
 var newPrometheusExporter = otelprometheus.New
 
+// Option configures InitE (and Init).
+type Option func(*initConfig)
+
+type initConfig struct {
+	noPrometheus bool
+	readers      []sdkmetric.Reader
+	resource     *resource.Resource
+}
+
+// WithoutPrometheus leaves out the Prometheus reader: no registry, no
+// handler, Register fails. For push-only export (another reader).
+func WithoutPrometheus() Option { return func(c *initConfig) { c.noPrometheus = true } }
+
+// WithReader adds a reader (an OTLP push reader) next to the Prometheus one,
+// on the same MeterProvider, so both read the same aggregation.
+func WithReader(r sdkmetric.Reader) Option {
+	return func(c *initConfig) { c.readers = append(c.readers, r) }
+}
+
+// WithResource sets the MeterProvider's resource. Without it the SDK default
+// is kept, so /metrics (target_info included) is unchanged.
+func WithResource(r *resource.Resource) Option { return func(c *initConfig) { c.resource = r } }
+
+// Shutdown flushes the readers' last interval and stops them.
+type Shutdown func(context.Context) error
+
 // Init creates the OTEL-to-Prometheus bridge, registers all instruments,
-// and returns an http.Handler that serves the /metrics endpoint. If the
-// Prometheus exporter cannot be created it logs the error and returns nil,
-// with metrics off (see InitE).
-func Init() http.Handler {
-	h, err := InitE()
+// and returns an http.Handler that serves the /metrics endpoint. If metrics
+// cannot be set up it logs the error and returns nil, with metrics off (see
+// InitE). It does not hand back the Shutdown; a caller that adds readers
+// should use InitE.
+func Init(opts ...Option) http.Handler {
+	h, _, err := InitE(opts...)
 	if err != nil {
-		log.Error().Err(err).Msg("metrics: Prometheus metrics disabled")
+		log.Error().Err(err).Msg("metrics: metrics disabled")
 	}
 	return h
 }
 
-// InitE is Init returning the error instead of logging it. On error nothing
-// is recorded, Handler returns nil and the caller continues without /metrics.
-// An instrument that cannot be created is not an error: it is logged and left
-// a no-op (failSoftMeter).
-func InitE() (http.Handler, error) {
+// InitE is Init returning the error and the Shutdown. The handler is nil
+// without the Prometheus reader. If the Prometheus exporter cannot be created
+// it is left out with a warning when other readers remain, and is an error
+// when none does: then nothing is recorded, Handler returns nil and the
+// caller continues without metrics. An instrument that cannot be created is
+// not an error: it is logged and left a no-op (failSoftMeter).
+func InitE(opts ...Option) (http.Handler, Shutdown, error) {
+	var cfg initConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
+
+	var reg *prometheus.Registry
+	readers := cfg.readers
+	if !cfg.noPrometheus {
+		var prom sdkmetric.Reader
+		var err error
+		reg, prom, err = newPrometheusRegistry()
+		if err != nil {
+			if len(readers) == 0 {
+				// Leave no half-initialised state behind: recorders become no-ops.
+				initialized.Store(false)
+				registry, handler = nil, nil
+				return nil, nil, err
+			}
+			log.Warn().Err(err).Msg("metrics: Prometheus metrics disabled; other exporters continue")
+		} else {
+			readers = append([]sdkmetric.Reader{prom}, readers...)
+		}
+	}
+	if len(readers) == 0 {
+		initialized.Store(false)
+		registry, handler = nil, nil
+		return nil, nil, errors.New("no metrics reader: Prometheus is off and no other reader was given")
+	}
+
+	providerOpts := make([]sdkmetric.Option, 0, len(readers)+1)
+	for _, r := range readers {
+		providerOpts = append(providerOpts, sdkmetric.WithReader(r))
+	}
+	if cfg.resource != nil {
+		providerOpts = append(providerOpts, sdkmetric.WithResource(cfg.resource))
+	}
+	provider := sdkmetric.NewMeterProvider(providerOpts...)
+	otel.SetMeterProvider(provider)
+
+	registry, handler = reg, nil
+	registerInstruments(provider.Meter("aistudio"))
+	if reg != nil {
+		handler = promhttp.HandlerFor(reg, promhttp.HandlerOpts{})
+	}
+	initialized.Store(true)
+
+	return handler, provider.Shutdown, nil
+}
+
+// newPrometheusRegistry creates the registry /metrics serves, with the Go
+// runtime and process collectors, and the Prometheus reader registered on it.
+func newPrometheusRegistry() (*prometheus.Registry, sdkmetric.Reader, error) {
 	reg := prometheus.NewRegistry()
 	// Standard Go runtime and process metrics (goroutines, heap, RSS, open
-	// FDs, CPU), so capacity and soak runs can watch for leaks.
+	// FDs, CPU), so capacity and soak runs can watch for leaks. They stay
+	// Prometheus-only: OTLP push carries the core instruments.
 	for _, c := range []prometheus.Collector{
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
@@ -83,27 +166,11 @@ func InitE() (http.Handler, error) {
 			log.Warn().Err(err).Msg("metrics: runtime collector not registered")
 		}
 	}
-
-	exporter, err := newPrometheusExporter(
-		otelprometheus.WithRegisterer(reg),
-	)
+	exporter, err := newPrometheusExporter(otelprometheus.WithRegisterer(reg))
 	if err != nil {
-		// Leave no half-initialised state behind: recorders become no-ops.
-		initialized.Store(false)
-		registry, handler = nil, nil
-		return nil, fmt.Errorf("create Prometheus exporter: %w", err)
+		return nil, nil, fmt.Errorf("create Prometheus exporter: %w", err)
 	}
-
-	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(exporter))
-	otel.SetMeterProvider(provider)
-
-	registry = reg
-	registerInstruments(provider.Meter("aistudio"))
-
-	handler = promhttp.HandlerFor(registry, promhttp.HandlerOpts{})
-	initialized.Store(true)
-
-	return handler, nil
+	return reg, exporter, nil
 }
 
 // InitWithProvider registers Studio's instruments on provider, which an

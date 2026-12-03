@@ -210,7 +210,7 @@ func TestPrometheusExporterErrorDoesNotPanic(t *testing.T) {
 		Init()
 	})
 
-	h, err := InitE()
+	h, _, err := InitE()
 	if err == nil || !strings.Contains(err.Error(), "exporter broken") {
 		t.Fatalf("InitE error = %v, want the exporter error", err)
 	}

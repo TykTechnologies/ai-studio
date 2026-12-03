@@ -239,6 +239,8 @@ type Studio struct {
 	scheduler        *scheduler.SchedulerService
 	telemetry        *services.TelemetryManager
 	tracingShutdown  tracing.Shutdown
+	// metricsShutdown flushes the OTLP metrics push on Stop (nil without it).
+	metricsShutdown metrics.Shutdown
 	cancelBackground context.CancelFunc
 	// background holds the goroutines that run until backgroundCtx is
 	// cancelled and that Stop waits for, so none outlives this Studio
@@ -716,14 +718,13 @@ func New(opts Options) (_ *Studio, err error) {
 
 	if opts.MeterProvider != nil {
 		metrics.InitWithProvider(opts.MeterProvider)
-	} else if conf.MetricsEnabled {
-		// A Prometheus exporter error leaves metrics off; Studio keeps running
-		// without /metrics.
-		if _, err := metrics.InitE(); err != nil {
-			logger.Errorf("Prometheus metrics disabled: %v", err)
-		} else {
-			logger.Infof("Prometheus metrics enabled at %s", conf.MetricsPath)
-		}
+	} else {
+		s.metricsShutdown = initMetrics(backgroundCtx, conf, otelsetup.Identity{
+			Version:    opts.Version,
+			InstanceID: nodeID,
+			Edition:    otelsetup.Edition(config.IsEnterprise()),
+			Plane:      otelsetup.PlaneControl,
+		})
 	}
 
 	if opts.TracerProvider != nil {
@@ -1054,6 +1055,14 @@ func (s *Studio) stop(ctx context.Context) error {
 	if s.tracingShutdown != nil {
 		if err := s.tracingShutdown(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("flush traces: %w", err))
+		}
+	}
+	if s.metricsShutdown != nil {
+		flushCtx, cancel := context.WithTimeout(ctx, metricsFlushTimeout)
+		err := s.metricsShutdown(flushCtx)
+		cancel()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("flush metrics: %w", err))
 		}
 	}
 	if s.licensing != nil {
