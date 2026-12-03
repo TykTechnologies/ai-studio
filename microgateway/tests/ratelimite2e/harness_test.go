@@ -188,7 +188,7 @@ func (u *upstream) serve(w http.ResponseWriter, r *http.Request) {
 			defer u.held.Add(-1)
 			select {
 			case <-r.Context().Done():
-				u.gone <- struct{}{}
+				u.signalGone()
 				return
 			case <-u.release:
 			}
@@ -214,7 +214,7 @@ func (u *upstream) serve(w http.ResponseWriter, r *http.Request) {
 		defer u.held.Add(-1)
 		select {
 		case <-r.Context().Done():
-			u.gone <- struct{}{}
+			u.signalGone()
 			return
 		case <-u.release:
 		}
@@ -223,6 +223,15 @@ func (u *upstream) serve(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, `data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"%s","choices":[],%s}`+"\n\n", model, usage)
 	fmt.Fprint(w, "data: [DONE]\n\n")
 	flusher.Flush()
+}
+
+// signalGone tells a test that a held request's gateway went away. It
+// never blocks: a test that does not wait for it leaves it unread.
+func (u *upstream) signalGone() {
+	select {
+	case u.gone <- struct{}{}:
+	default:
+	}
 }
 
 // sawRateLimitHeaders reports whether any request the upstream received
@@ -382,14 +391,7 @@ func startEdge(t *testing.T, up *upstream, o edgeOptions) *edge {
 	}()
 	e := &edge{t: t, baseURL: fmt.Sprintf("http://127.0.0.1:%d", port), token: appToken, db: db, srv: srv}
 	t.Cleanup(e.stop)
-	require.Eventually(t, func() bool {
-		resp, err := http.Get(e.baseURL + "/health")
-		if err != nil {
-			return false
-		}
-		resp.Body.Close()
-		return resp.StatusCode == http.StatusOK
-	}, 15*time.Second, 50*time.Millisecond, "edge never became healthy")
+	require.Eventually(t, func() bool { return healthy(e.baseURL) }, 15*time.Second, 50*time.Millisecond, "edge never became healthy")
 	return e
 }
 
@@ -465,15 +467,38 @@ func (e *edge) post(path, body string) result {
 
 func postTo(t *testing.T, base, path, body, token string) result {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, base+path, strings.NewReader(body))
+	res, err := send(base, path, body, token)
 	require.NoError(t, err)
+	return res
+}
+
+// send is postTo for goroutines other than the test's: it returns the
+// error (require may only stop the test's own goroutine).
+func send(base, path, body, token string) (result, error) {
+	req, err := http.NewRequest(http.MethodPost, base+path, strings.NewReader(body))
+	if err != nil {
+		return result{}, err
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
+	if err != nil {
+		return result{}, err
+	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	return result{status: resp.StatusCode, header: resp.Header, body: string(b)}
+	b, err := io.ReadAll(resp.Body)
+	return result{status: resp.StatusCode, header: resp.Header, body: string(b)}, err
+}
+
+// healthy reports whether base answers /health with 200.
+func healthy(base string) bool {
+	resp, err := http.Get(base + "/health")
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body) // so the connection is reused
+	return resp.StatusCode == http.StatusOK
 }
 
 // openHeld starts a request the upstream holds open and returns once the

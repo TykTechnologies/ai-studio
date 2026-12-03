@@ -3,7 +3,6 @@ package ratelimite2e
 import (
 	"encoding/json"
 	"net/http"
-	"os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,7 +34,12 @@ func burst(t *testing.T, edges []*edge, n int) (admitted, refused int) {
 			wg.Add(1)
 			go func(e *edge) {
 				defer wg.Done()
-				res := postTo(t, e.baseURL, pathLLM, chat(pathLLM, "hi", false), appToken)
+				res, err := send(e.baseURL, pathLLM, chat(pathLLM, "hi", false), appToken)
+				if err != nil {
+					other.Add(1)
+					t.Logf("request failed: %v", err)
+					return
+				}
 				switch res.status {
 				case http.StatusOK:
 					ok.Add(1)
@@ -109,7 +113,7 @@ func TestTwoEdgesShareOneRedis(t *testing.T) {
 		// One by one, alternating the edges, each response's tokens counted
 		// in Redis before the next request: exactly 10 admitted in total.
 		redisURL(t)
-		admitted := 0
+		admitted, refused := 0, 0
 		for i := 0; i < 14; i++ {
 			e := []*edge{a, b}[i%2]
 			res := e.post(pathLLM, chat(pathLLM, "hi", false))
@@ -121,11 +125,16 @@ func TestTwoEdgesShareOneRedis(t *testing.T) {
 					"the tokens of response %d were not counted in Redis", admitted)
 				require.Equal(t, 10*admitted, total)
 			case http.StatusTooManyRequests:
+				refused++
+				assert.Equal(t, "0", res.header.Get("X-RateLimit-Remaining"))
+				assert.NotEmpty(t, res.header.Get("Retry-After"))
+				assert.Contains(t, res.body, "shared-tph")
 			default:
 				t.Fatalf("unexpected %d: %s", res.status, res.body)
 			}
 		}
 		require.Equal(t, 10, admitted, "edges a and b share the token count")
+		require.Equal(t, 4, refused)
 
 		// At once: the overshoot, recorded as the documented tolerance.
 		worst := 0
@@ -143,13 +152,12 @@ func TestTwoEdgesShareOneRedis(t *testing.T) {
 func redisWindowTotal(t *testing.T) int {
 	t.Helper()
 	total := 0
-	for _, k := range redisKeysMatching(t, "rl:w:*") {
-		out, err := exec.Command("docker", "exec", redisID, "redis-cli", "--raw", "GET", k).Output()
-		require.NoError(t, err)
+	keys := redisKeysMatching(t, "rl:w:*")
+	for i, v := range redisValues(t, keys) {
 		var c struct {
 			Count int `json:"c"`
 		}
-		require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(string(out))), &c), "%s: %s", k, out)
+		require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(v)), &c), "%s: %s", keys[i], v)
 		total += c.Count
 	}
 	return total

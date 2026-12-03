@@ -55,6 +55,9 @@ type gateway struct {
 	// there is nothing to wait for; the plugin releases in its response
 	// phase, after the stream.
 	slotsReleased func()
+	// tokensCounted waits until the side's token counters hold total: both
+	// add a response's tokens after it ends, without the client waiting.
+	tokensCounted func(total int)
 }
 
 // paritycase is one plugin 1.2.2 rule type and the requests that show how
@@ -63,6 +66,10 @@ type paritycase struct {
 	name   string
 	rules  []map[string]any
 	script func(g gateway) []step
+	// countersInRedis: the built-in side counts in Redis, where the test
+	// can read its counters (see tokensCounted). The storage does not
+	// change what a rule decides: both stores run the same evaluation.
+	countersInRedis bool
 	// shadowOnly: the rule is a log rule, whose limit headers the built-in
 	// does not send (an accepted difference): only the status and the
 	// shadow breach header are compared.
@@ -97,10 +104,22 @@ func parityCases() []paritycase {
 	shadow["action"] = "log"
 	return []paritycase{
 		{name: "requests", rules: []map[string]any{pluginRule("rpm", 0, "requests", 3, []string{"app_id"}, nil)}, script: sequential(5)},
-		// Each answer is 10 tokens: counted after the response.
-		// Both sides add a response's tokens after it ends, before the next
-		// request is checked in practice (the counting is not awaited).
-		{name: "tokens", rules: []map[string]any{pluginRule("tpm", 0, "tokens", 25, []string{"app_id"}, nil)}, script: sequential(5)},
+		// Each answer is 10 tokens, counted after the response: every
+		// request waits for the previous answer's tokens to be counted.
+		{name: "tokens", rules: []map[string]any{pluginRule("tpm", 0, "tokens", 25, []string{"app_id"}, nil)}, countersInRedis: true,
+			script: func(g gateway) []step {
+				var out []step
+				admitted := 0
+				for i := 0; i < 5; i++ {
+					st := stepOf(g.post(pathLLM, chat(pathLLM, "hi", false)))
+					out = append(out, st)
+					if st.Status == http.StatusOK {
+						admitted++
+						g.tokensCounted(10 * admitted)
+					}
+				}
+				return out
+			}},
 		{name: "concurrent", rules: []map[string]any{pluginRule("conc", 0, "concurrent", 1, []string{"app_id"}, nil)},
 			script: func(g gateway) []step {
 				release := g.held(pathLLMStream)
@@ -151,7 +170,7 @@ func TestUpgradeFromPlugin122_SameAnswersAndOnlyTheBuiltinCounts(t *testing.T) {
 				hooks: []string{"post_auth", "on_response"}, config: cfg}}})
 			warmPlugin(t, before)
 			want := c.script(gateway{post: before.post, up: up, held: func(p string) func() { return before.openHeldStream(up, p) },
-				slotsReleased: func() { pluginSlotsReleased(t, before) }})
+				slotsReleased: func() { pluginSlotsReleased(t, before) }, tokensCounted: func(n int) { pluginTokensCounted(t, before, n) }})
 			before.stop()
 
 			// After: Studio imports the plugin's rules; the edge gets them
@@ -172,6 +191,18 @@ func TestUpgradeFromPlugin122_SameAnswersAndOnlyTheBuiltinCounts(t *testing.T) {
 			require.NoError(t, s.db.Create(plugin).Error)
 			require.NoError(t, s.db.Create(&models.LLMPlugin{LLMID: llm.ID, PluginID: plugin.ID, IsActive: true}).Error)
 			require.NoError(t, coresvc.ImportRateLimiterPlugin(s.db))
+			tokensCounted := func(int) { t.Fatal("this case counts no tokens") }
+			if c.countersInRedis {
+				rurl := redisURL(t) // flushed
+				failOpen := false
+				_, err := s.svc.UpsertRateLimitSettings("", coresvc.RateLimitSettingsInput{Backend: "redis", RedisURL: rurl, FailOpen: &failOpen})
+				require.NoError(t, err)
+				tokensCounted = func(n int) {
+					total := 0
+					require.Eventually(t, func() bool { total = redisWindowTotal(t); return total == n }, 5*time.Second, 50*time.Millisecond,
+						"the built-in did not count the tokens")
+				}
+			}
 
 			logs.reset()
 			after := startHubEdge(t, "edge-upgraded", filepath.Join(t.TempDir(), "edge.db"), s.addr, hubEdgeOptions{plugins: true})
@@ -179,7 +210,7 @@ func TestUpgradeFromPlugin122_SameAnswersAndOnlyTheBuiltinCounts(t *testing.T) {
 			afterHeld := func(path string) func() {
 				return heldOn(t, after.baseURL, key, up, path)
 			}
-			got := c.script(gateway{post: afterPost, up: up, held: afterHeld, slotsReleased: func() {}})
+			got := c.script(gateway{post: afterPost, up: up, held: afterHeld, slotsReleased: func() {}, tokensCounted: tokensCounted})
 
 			require.Len(t, got, len(want))
 			for i := range want {
@@ -238,6 +269,33 @@ func pluginSlotsReleased(t *testing.T, e *edge) {
 	}, 10*time.Second, 20*time.Millisecond, "the plugin still holds %d concurrent slots", inUse)
 }
 
+// pluginTokensCounted waits until the plugin's window counters, in the
+// edge's plugin KV, hold total tokens.
+func pluginTokensCounted(t *testing.T, e *edge, total int) {
+	t.Helper()
+	got := -1
+	require.Eventually(t, func() bool {
+		got = pluginCounterTotal(t, e, "%rl:w:%")
+		return got == total
+	}, 10*time.Second, 20*time.Millisecond, "the plugin counted %d tokens, not %d", got, total)
+}
+
+// pluginCounterTotal sums the plugin's counters whose keys match like.
+func pluginCounterTotal(t *testing.T, e *edge, like string) int {
+	t.Helper()
+	var rows []mgwdb.PluginKV
+	require.NoError(t, e.db.Where("key LIKE ?", like).Find(&rows).Error)
+	total := 0
+	for _, r := range rows {
+		var c struct {
+			Count int `json:"c"`
+		}
+		require.NoError(t, json.Unmarshal(r.Value, &c), "counter %s: %s", r.Key, r.Value)
+		total += c.Count
+	}
+	return total
+}
+
 // heldOn opens a held streaming request on base with key (openHeldStream).
 func heldOn(t *testing.T, base, key string, up *upstream, path string) func() {
 	e := &edge{t: t, baseURL: base, token: key}
@@ -248,6 +306,7 @@ func studioDB(t *testing.T) *gorm.DB {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")+"?_busy_timeout=10000&_journal_mode=WAL&_txlock=immediate"),
 		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
+	t.Cleanup(func() { closeDB(db) })
 	require.NoError(t, models.InitModels(db))
 	return db
 }

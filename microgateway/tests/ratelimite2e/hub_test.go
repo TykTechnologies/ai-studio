@@ -44,6 +44,7 @@ func forEachStudioDB(t *testing.T, body func(t *testing.T, db *gorm.DB)) {
 		db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")+"?_busy_timeout=10000&_journal_mode=WAL&_txlock=immediate"),
 			&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 		require.NoError(t, err)
+		t.Cleanup(func() { closeDB(db) })
 		require.NoError(t, models.InitModels(db))
 		body(t, db)
 	})
@@ -69,14 +70,18 @@ func forEachStudioDB(t *testing.T, body func(t *testing.T, db *gorm.DB)) {
 		u.RawQuery = q.Encode()
 		db, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 		require.NoError(t, err)
-		t.Cleanup(func() {
-			if s, err := db.DB(); err == nil {
-				s.Close()
-			}
-		})
+		t.Cleanup(func() { closeDB(db) })
 		require.NoError(t, models.InitModels(db))
 		body(t, db)
 	})
+}
+
+// closeDB closes a Studio database handle after the test (the studio on it
+// is stopped by then: cleanups run last-in first-out).
+func closeDB(db *gorm.DB) {
+	if s, err := db.DB(); err == nil {
+		_ = s.Close()
+	}
 }
 
 // studio is an AI Studio control plane: its gRPC control server, push
@@ -187,6 +192,7 @@ type hubEdge struct {
 	client  *edgegrpc.SimpleEdgeClient
 	srv     *server.Server
 	sc      *services.ServiceContainer
+	writer  *gorm.DB
 	lkg     *services.LastKnownGood
 	stopped bool
 }
@@ -287,21 +293,9 @@ func startHubEdge(t *testing.T, id, dbPath, controlAddr string, o hubEdgeOptions
 			t.Logf("edge %s exited: %v", id, err)
 		}
 	}()
-	e := &hubEdge{t: t, id: id, baseURL: fmt.Sprintf("http://127.0.0.1:%d", port), db: db, client: client, srv: s, sc: sc, lkg: lkg}
-	t.Cleanup(func() {
-		e.stop()
-		if writer != db {
-			_ = mgwdb.Close(writer)
-		}
-	})
-	require.Eventually(t, func() bool {
-		resp, err := http.Get(e.baseURL + "/health")
-		if err != nil {
-			return false
-		}
-		resp.Body.Close()
-		return resp.StatusCode == http.StatusOK
-	}, 15*time.Second, 50*time.Millisecond, "edge never became healthy")
+	e := &hubEdge{t: t, id: id, baseURL: fmt.Sprintf("http://127.0.0.1:%d", port), db: db, client: client, srv: s, sc: sc, writer: writer, lkg: lkg}
+	t.Cleanup(e.stop)
+	require.Eventually(t, func() bool { return healthy(e.baseURL) }, 15*time.Second, 50*time.Millisecond, "edge never became healthy")
 	return e
 }
 
@@ -315,6 +309,9 @@ func (e *hubEdge) stop() {
 	_ = e.srv.Shutdown(ctx)
 	e.sc.Cleanup() // the analytics writer: a restarted edge on this database starts its own
 	_ = e.client.Stop()
+	if e.writer != e.db {
+		_ = mgwdb.Close(e.writer)
+	}
 	_ = mgwdb.Close(e.db)
 }
 
@@ -411,6 +408,18 @@ func TestHub_SettingsChangeMovesTheCountersToRedis(t *testing.T) {
 func redisKeys(t *testing.T) []string {
 	t.Helper()
 	return redisKeysMatching(t, "rl:*")
+}
+
+// redisValues returns the values of keys, in one call.
+func redisValues(t *testing.T, keys []string) []string {
+	t.Helper()
+	if len(keys) == 0 {
+		return nil
+	}
+	args := append([]string{"exec", redisID, "redis-cli", "--raw", "MGET"}, keys...)
+	out, err := exec.Command("docker", args...).Output()
+	require.NoError(t, err)
+	return strings.Split(strings.TrimRight(string(out), "\n"), "\n")
 }
 
 func redisKeysMatching(t *testing.T, pattern string) []string {
