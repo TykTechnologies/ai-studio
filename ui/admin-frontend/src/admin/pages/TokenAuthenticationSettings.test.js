@@ -1,0 +1,259 @@
+import React from "react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import "@testing-library/jest-dom";
+import { ThemeProvider } from "@mui/material/styles";
+import testTheme from "../utils/testTheme";
+import apiClient from "../utils/apiClient";
+import TokenAuthenticationSettings, { issuerStatus } from "./TokenAuthenticationSettings";
+import { issuerBody, issuerDraft, validateIssuer } from "../components/token-auth/IssuerDialog";
+
+jest.mock("../utils/apiClient", () => ({
+  __esModule: true,
+  default: { get: jest.fn(), put: jest.fn(), post: jest.fn(), delete: jest.fn() },
+}));
+
+const storedIssuer = {
+  id: 4,
+  name: "Entra",
+  slug: "entra",
+  issuer_url: "https://login.example.com/t1/v2.0",
+  jwks_uri: "",
+  audience: "api://billing",
+  tenant_claim: "tid",
+  client_id_claim: "azp",
+  subject_claim: "sub",
+  permissions_claim: "roles",
+  additional_claims: {},
+  request_headers: { "X-Api-Key": "[redacted]" },
+  ca_bundle: "",
+  enabled: true,
+  status: { used_by: ["App Billing", "LLM gpt-4o"] },
+};
+const brokenIssuer = { ...storedIssuer, id: 5, name: "Okta", slug: "okta", status: { used_by: [], problem: "request header \"X\" cannot be resolved or decrypted" } };
+const defaultSettings = {
+  jwks_cache_ttl_seconds: 3600,
+  jwks_max_stale_seconds: 86400,
+  token_leeway_seconds: 30,
+  auto_provision_enabled: false,
+  require_approval: false,
+  system_user_id: null,
+  provision_timeout_seconds: 10,
+};
+const mapping = { id: 9, permission_tag: "billing.read", template_app_id: 2, description: "Billing", require_approval: null };
+
+let state;
+const ok = (data) => Promise.resolve({ data: { data }, headers: {} });
+const fail = (status, detail) => Promise.reject({ response: { status, data: { errors: [{ detail }] } } });
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  state = { issuers: [storedIssuer, brokenIssuer], settings: { ...defaultSettings }, mappings: [mapping] };
+  apiClient.get.mockImplementation((url) => {
+    if (url === "/token-auth/issuers") return ok(state.issuers);
+    if (url === "/token-auth/settings") return ok(state.settings);
+    if (url === "/token-auth/template-mappings") return ok(state.mappings);
+    if (url === "/users") return ok([{ id: "3", attributes: { name: "Provisioner", email: "probe-sys@tyk.io" } }]);
+    if (url === "/apps") return ok([{ id: "2", attributes: { name: "Billing template" } }, { id: "6", attributes: { name: "Reports template" } }]);
+    if (url === "/secrets") return ok([{ id: 1, attributes: { var_name: "IDP_KEY" } }]);
+    return ok([]);
+  });
+  apiClient.put.mockImplementation((url, body) => ok(body));
+  apiClient.post.mockImplementation((url, body) => ok({ id: 99, ...body }));
+  apiClient.delete.mockImplementation(() => Promise.resolve({ status: 204 }));
+});
+
+const renderPage = () =>
+  render(
+    <ThemeProvider theme={testTheme}>
+      <TokenAuthenticationSettings />
+    </ThemeProvider>,
+  );
+
+const issuersSection = async () => screen.findByTestId("token-auth-issuers");
+
+describe("issuer helpers", () => {
+  it("round-trips an issuer and keeps a stored header as [redacted]", () => {
+    const body = issuerBody(issuerDraft(storedIssuer));
+    expect(body.request_headers).toEqual({ "X-Api-Key": "[redacted]" });
+    expect(body.additional_claims).toEqual({});
+    expect(body.slug).toBe("entra");
+  });
+
+  it("validates the slug, header names and unchosen secrets", () => {
+    const d = { ...issuerDraft(null), name: "x", slug: "Bad Slug", issuer_url: "https://i", request_headers: [{ name: "", value: "v" }, { name: "A", value: "$SECRET/" }] };
+    expect(Object.keys(validateIssuer(d)).sort()).toEqual(["header_0", "header_1", "slug"]);
+  });
+
+  it("reports an issuer edges cannot use", () => {
+    expect(issuerStatus(brokenIssuer)).toMatchObject({ label: "Unusable", color: "error" });
+    expect(issuerStatus({ ...storedIssuer, enabled: false })).toMatchObject({ label: "Disabled" });
+  });
+});
+
+describe("Issuers", () => {
+  it("lists issuers with status and used-by count", async () => {
+    renderPage();
+    const section = await issuersSection();
+    const entra = within(section).getByRole("row", { name: /Entra/ });
+    expect(within(entra).getByText("Enabled")).toBeInTheDocument();
+    expect(within(entra).getByText("2")).toBeInTheDocument();
+    const okta = within(section).getByRole("row", { name: /Okta/ });
+    expect(within(okta).getByText("Unusable")).toBeInTheDocument();
+    expect(within(okta).getByText(/cannot be resolved or decrypted/)).toBeInTheDocument();
+  });
+
+  it("creates an issuer with a header taken from a stored secret", async () => {
+    renderPage();
+    const section = await issuersSection();
+    fireEvent.click(within(section).getByRole("button", { name: "Add issuer" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "My IdP" } });
+    expect(within(dialog).getByLabelText("Slug")).toHaveValue("my-idp");
+    fireEvent.change(within(dialog).getByLabelText("Issuer URL"), { target: { value: "https://idp.example.com" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add header" }));
+    fireEvent.change(within(dialog).getByLabelText("Header"), { target: { value: "X-Api-Key" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stored secret" }));
+    const input = await within(dialog).findByRole("combobox", { name: "Secret" });
+    fireEvent.mouseDown(input);
+    fireEvent.click(await screen.findByRole("option", { name: "IDP_KEY" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalled());
+    expect(apiClient.post).toHaveBeenCalledWith(
+      "/token-auth/issuers",
+      expect.objectContaining({ name: "My IdP", slug: "my-idp", issuer_url: "https://idp.example.com", request_headers: { "X-Api-Key": "$SECRET/IDP_KEY" }, enabled: true }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("edits an issuer: a stored header shows as set and is kept on save", async () => {
+    renderPage();
+    const section = await issuersSection();
+    const row = within(section).getByRole("row", { name: /Entra/ });
+    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("A value is set (hidden).")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("[redacted]")).not.toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("Audience"), { target: { value: "api://reports" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(apiClient.put).toHaveBeenCalled());
+    expect(apiClient.put).toHaveBeenCalledWith(
+      "/token-auth/issuers/4",
+      expect.objectContaining({ audience: "api://reports", request_headers: { "X-Api-Key": "[redacted]" } }),
+    );
+  });
+
+  it("shows the API's error inline in the dialog", async () => {
+    apiClient.post.mockImplementation(() => fail(400, "invalid: slug \"entra\" is already used by another issuer"));
+    renderPage();
+    fireEvent.click(within(await issuersSection()).getByRole("button", { name: "Add issuer" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Entra" } });
+    fireEvent.change(within(dialog).getByLabelText("Issuer URL"), { target: { value: "https://idp.example.com" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText(/already used by another issuer/)).toBeInTheDocument();
+  });
+
+  it("deletes an issuer, and shows who still uses it when refused", async () => {
+    apiClient.delete.mockImplementationOnce(() => fail(409, "the issuer is still used by App Billing, LLM gpt-4o"));
+    renderPage();
+    const section = await issuersSection();
+    fireEvent.click(within(within(section).getByRole("row", { name: /Entra/ })).getByRole("button", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete", hidden: false }));
+    await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith("/token-auth/issuers/4"));
+    expect(await within(section).findByText(/still used by App Billing, LLM gpt-4o/)).toBeInTheDocument();
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    state.issuers = [brokenIssuer];
+    fireEvent.click(within(within(section).getByRole("row", { name: /Entra/ })).getByRole("button", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete", hidden: false }));
+    await waitFor(() => expect(within(section).queryByText("Entra")).not.toBeInTheDocument());
+  });
+
+  it("tests the connection: key count or the error", async () => {
+    apiClient.post.mockImplementationOnce(() => ok({ key_count: 2 }));
+    renderPage();
+    const section = await issuersSection();
+    const row = () => within(section).getByRole("row", { name: /Entra/ });
+    fireEvent.click(within(row()).getByRole("button", { name: "Test connection" }));
+    expect(await within(section).findByText("Entra: connected, 2 signing keys.")).toBeInTheDocument();
+    expect(apiClient.post).toHaveBeenCalledWith("/token-auth/issuers/4/test");
+
+    apiClient.post.mockImplementationOnce(() => ok({ key_count: 0, error: "JWKS fetch from https://login.example.com failed: 503" }));
+    fireEvent.click(within(row()).getByRole("button", { name: "Test connection" }));
+    expect(await within(section).findByText(/Entra: JWKS fetch from https:\/\/login.example.com failed: 503/)).toBeInTheDocument();
+  });
+});
+
+describe("Settings", () => {
+  it("saves the validation defaults", async () => {
+    renderPage();
+    const section = await screen.findByTestId("token-auth-validation");
+    fireEvent.change(within(section).getByLabelText("Clock leeway (seconds)"), { target: { value: "0" } });
+    fireEvent.click(within(section).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(apiClient.put).toHaveBeenCalled());
+    expect(apiClient.put).toHaveBeenCalledWith("/token-auth/settings", expect.objectContaining({ token_leeway_seconds: 0, jwks_cache_ttl_seconds: 3600 }));
+  });
+
+  it("shows the API error inline when auto-provisioning lacks a system user or mapping", async () => {
+    apiClient.put.mockImplementation(() => fail(400, "invalid: auto-provisioning needs at least one template mapping"));
+    renderPage();
+    const section = await screen.findByTestId("token-auth-provisioning");
+    fireEvent.click(within(section).getByLabelText("Provision Apps for unknown clients"));
+    const user = within(section).getByRole("combobox", { name: "System user" });
+    fireEvent.mouseDown(user);
+    fireEvent.click(await screen.findByRole("option", { name: "Provisioner (probe-sys@tyk.io)" }));
+    fireEvent.click(within(section).getByRole("button", { name: "Save" }));
+
+    expect(await within(section).findByText(/needs at least one template mapping/)).toBeInTheDocument();
+    expect(apiClient.put).toHaveBeenCalledWith(
+      "/token-auth/settings",
+      expect.objectContaining({ auto_provision_enabled: true, system_user_id: 3, jwks_cache_ttl_seconds: 3600 }),
+    );
+  });
+});
+
+describe("Template mappings", () => {
+  it("adds, edits and removes mappings with the approval override", async () => {
+    renderPage();
+    const section = await screen.findByTestId("token-auth-mappings");
+    const row = within(section).getByRole("row", { name: /billing\.read/ });
+    expect(within(row).getByText("Billing template")).toBeInTheDocument();
+    expect(within(row).getByText("Default")).toBeInTheDocument();
+
+    // Add
+    fireEvent.click(within(section).getByRole("button", { name: "Add mapping" }));
+    let dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Permission"), { target: { value: "reports.read" } });
+    fireEvent.mouseDown(within(dialog).getByRole("combobox", { name: "Template App" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Reports template" }));
+    fireEvent.mouseDown(within(dialog).getByRole("combobox", { name: "Approval" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Required" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(apiClient.post).toHaveBeenCalledWith("/token-auth/template-mappings", {
+        permission_tag: "reports.read", template_app_id: 6, description: "", require_approval: true,
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    // Edit
+    fireEvent.click(within(within(section).getByRole("row", { name: /billing\.read/ })).getByRole("button", { name: "Edit" }));
+    dialog = await screen.findByRole("dialog");
+    fireEvent.mouseDown(within(dialog).getByRole("combobox", { name: "Approval" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Not required" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(apiClient.put).toHaveBeenCalledWith("/token-auth/template-mappings/9", {
+        permission_tag: "billing.read", template_app_id: 2, description: "Billing", require_approval: false,
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    // Remove
+    fireEvent.click(within(within(section).getByRole("row", { name: /billing\.read/ })).getByRole("button", { name: "Remove" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove", hidden: false }));
+    await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith("/token-auth/template-mappings/9"));
+  });
+});

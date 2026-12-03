@@ -82,6 +82,7 @@ import Marketplace from "./components/marketplace/Marketplace";
 import MarketplaceSettings from "./pages/MarketplaceSettings";
 import BrandingSettings from "./pages/BrandingSettings";
 import RateLimitingSettings from "./pages/RateLimitingSettings";
+import TokenAuthenticationSettings from "./pages/TokenAuthenticationSettings";
 import License from "./pages/License";
 import RequireOwner from "./components/rbac/RequireOwner";
 
@@ -270,6 +271,12 @@ const ssoRoutes = [
   { path: "sso-profiles/:profileId", element: <SSOProfileDetails />, permission: P.SSO_PROFILES_READ },
 ];
 
+// Token authentication (TAS-51; rendered only in the Enterprise Edition).
+// Full administrators only, as its API.
+const tokenAuthRoutes = [
+  { path: "token-authentication", element: <TokenAuthenticationSettings />, permission: FULL_ADMIN },
+];
+
 // Group routes that will be conditionally rendered based on features.feature_groups (ENT only)
 const groupRoutes = [
   { path: "groups", element: <Groups />, permission: P.GROUPS_READ },
@@ -332,5 +339,5 @@ const semanticRouterRoutes = [
   { path: "semantic-routers/new", element: <SemanticRouterForm />, permission: P.SEMANTIC_ROUTERS_WRITE },
 ];
 
-export { mainAdminRoutes, ssoRoutes, groupRoutes, catalogRoutes, modelRouterRoutes, semanticRouterRoutes, roleRoutes, workspaceRoutes };
+export { mainAdminRoutes, ssoRoutes, groupRoutes, catalogRoutes, modelRouterRoutes, semanticRouterRoutes, roleRoutes, workspaceRoutes, tokenAuthRoutes };
 export default mainAdminRoutes;

@@ -51,3 +51,9 @@ export const useEdition = () => {
 // useEditionOptional is useEdition for components that may render outside
 // an EditionProvider (in tests, embedded): null when there is none.
 export const useEditionOptional = () => useContext(EditionContext) || null;
+
+/**
+ * Whether this is the Enterprise Edition; false outside an EditionProvider
+ * (and while the edition loads), so pages render the Community view.
+ */
+export const useIsEnterprise = () => Boolean(useContext(EditionContext)?.isEnterprise);

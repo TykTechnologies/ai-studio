@@ -1,0 +1,409 @@
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  Alert,
+  Autocomplete,
+  Box,
+  Button,
+  Chip,
+  CircularProgress,
+  FormControlLabel,
+  Stack,
+  Switch,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  TextField,
+  Tooltip,
+  Typography,
+} from "@mui/material";
+import apiClient from "../utils/apiClient";
+import { listAll } from "../utils/listAll";
+import Section from "../components/common/Section";
+import ConfirmationDialog from "../components/common/ConfirmationDialog";
+import IssuerDialog from "../components/token-auth/IssuerDialog";
+import MappingDialog from "../components/token-auth/MappingDialog";
+import { apiErrorText, approvalLabel } from "../components/token-auth/tokenAuthApi";
+import { useUnsavedChangesGuard } from "../../components/unsaved-changes";
+import { ContentBox, PrimaryButton, StyledPaper, TitleBox } from "../styles/sharedStyles";
+
+// Settings > Token authentication (TAS-51): the identity providers whose
+// access tokens Microgateways accept, the validation defaults, and
+// auto-provisioning of Apps for unknown clients. Full administrators, with
+// the license feature (api/nav.go, routes.js, AdminRoutes.js).
+
+const VALIDATION_FIELDS = ["jwks_cache_ttl_seconds", "jwks_max_stale_seconds", "token_leeway_seconds"];
+const PROVISIONING_FIELDS = ["auto_provision_enabled", "require_approval", "system_user_id", "provision_timeout_seconds"];
+
+const pick = (obj, fields) => Object.fromEntries(fields.map((f) => [f, obj[f]]));
+const sameFields = (a, b, fields) => fields.every((f) => a[f] === b[f]);
+// JSON:API rows from /users and /apps.
+const rowsOf = (res) =>
+  (res.data?.data || []).map((r) => ({ id: Number(r.id), name: r.attributes?.name || "", email: r.attributes?.email || "" }));
+
+/** The issuer's status for the table: enabled, disabled, or why edges cannot use it. */
+export const issuerStatus = (issuer) => {
+  if (issuer.status?.problem) return { label: "Unusable", color: "error", detail: issuer.status.problem };
+  return issuer.enabled ? { label: "Enabled", color: "success" } : { label: "Disabled", color: "default" };
+};
+
+const numberField = (draft, setDraft, field, label, helperText) => (
+  <TextField
+    type="number"
+    label={label}
+    value={draft[field]}
+    onChange={(e) => setDraft((d) => ({ ...d, [field]: e.target.value === "" ? "" : Number(e.target.value) }))}
+    helperText={helperText}
+    sx={{ maxWidth: 360 }}
+  />
+);
+
+const SectionMessage = ({ message, onClose }) =>
+  message ? (
+    <Alert severity={message.severity} sx={{ mb: 2 }} onClose={onClose}>
+      {message.text}
+    </Alert>
+  ) : null;
+
+const TokenAuthenticationSettings = () => {
+  const [issuers, setIssuers] = useState(null);
+  const [settings, setSettings] = useState(null);
+  const [mappings, setMappings] = useState(null);
+  const [users, setUsers] = useState([]);
+  const [apps, setApps] = useState([]);
+  const [loadError, setLoadError] = useState(null);
+
+  const [validation, setValidation] = useState(null);
+  const [provisioning, setProvisioning] = useState(null);
+  const [messages, setMessages] = useState({});
+  const [busy, setBusy] = useState(false);
+
+  const [editingIssuer, setEditingIssuer] = useState(undefined); // undefined: closed; null: new
+  const [editingMapping, setEditingMapping] = useState(undefined);
+  const [deleting, setDeleting] = useState(null); // { kind, item }
+  const [testing, setTesting] = useState(null);
+
+  const say = (section, severity, text) => setMessages((m) => ({ ...m, [section]: text ? { severity, text } : null }));
+
+  const loadIssuers = useCallback(async () => {
+    const res = await apiClient.get("/token-auth/issuers");
+    setIssuers(res.data?.data || []);
+  }, []);
+  const loadMappings = useCallback(async () => {
+    const res = await apiClient.get("/token-auth/template-mappings");
+    setMappings(res.data?.data || []);
+  }, []);
+  const loadSettings = useCallback(async () => {
+    const res = await apiClient.get("/token-auth/settings");
+    const s = res.data?.data || {};
+    setSettings(s);
+    setValidation(pick(s, VALIDATION_FIELDS));
+    setProvisioning(pick(s, PROVISIONING_FIELDS));
+  }, []);
+
+  useEffect(() => {
+    Promise.all([loadIssuers(), loadMappings(), loadSettings()]).catch((err) =>
+      setLoadError(apiErrorText(err, "Failed to load the token authentication settings.")),
+    );
+    listAll(apiClient, "/users")
+      .then((res) => setUsers(rowsOf(res)))
+      .catch(() => setUsers([]));
+    listAll(apiClient, "/apps")
+      .then((res) => setApps(rowsOf(res)))
+      .catch(() => setApps([]));
+  }, [loadIssuers, loadMappings, loadSettings]);
+
+  const dirty =
+    !!settings &&
+    !!validation &&
+    (!sameFields(validation, settings, VALIDATION_FIELDS) || !sameFields(provisioning, settings, PROVISIONING_FIELDS));
+  useUnsavedChangesGuard(dirty);
+
+  if (loadError) return <Alert severity="error">{loadError}</Alert>;
+  if (!issuers || !settings || !mappings) return <CircularProgress />;
+
+  // Each section saves its own fields over the stored settings.
+  const saveSettings = async (section, fields) => {
+    setBusy(true);
+    say(section, null, null);
+    try {
+      await apiClient.put("/token-auth/settings", { ...settings, ...fields });
+      const res = await apiClient.get("/token-auth/settings");
+      const s = res.data?.data || {};
+      setSettings(s);
+      if (section === "validation") setValidation(pick(s, VALIDATION_FIELDS));
+      else setProvisioning(pick(s, PROVISIONING_FIELDS));
+      say(section, "success", "Saved. Edges get it on their next configuration push.");
+    } catch (err) {
+      say(section, "error", apiErrorText(err, "Failed to save the settings."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const testIssuer = async (issuer) => {
+    setTesting(issuer.id);
+    say("issuers", null, null);
+    try {
+      const res = await apiClient.post(`/token-auth/issuers/${issuer.id}/test`);
+      const r = res.data?.data || {};
+      if (r.error) say("issuers", "error", `${issuer.name}: ${r.error}`);
+      else say("issuers", "success", `${issuer.name}: connected, ${r.key_count} signing key${r.key_count === 1 ? "" : "s"}.`);
+    } catch (err) {
+      say("issuers", "error", apiErrorText(err, "The connection test failed."));
+    } finally {
+      setTesting(null);
+    }
+  };
+
+  const confirmDelete = async () => {
+    const { kind, item } = deleting;
+    setDeleting(null);
+    const section = kind === "issuer" ? "issuers" : "mappings";
+    say(section, null, null);
+    try {
+      if (kind === "issuer") {
+        await apiClient.delete(`/token-auth/issuers/${item.id}`);
+        await loadIssuers();
+      } else {
+        await apiClient.delete(`/token-auth/template-mappings/${item.id}`);
+        await loadMappings();
+      }
+    } catch (err) {
+      say(section, "error", apiErrorText(err, "Failed to delete."));
+    }
+  };
+
+  const appName = (id) => apps.find((a) => a.id === id)?.name || `App ${id}`;
+  const systemUser = users.find((u) => u.id === provisioning.system_user_id) || null;
+
+  return (
+    <StyledPaper>
+      <TitleBox>
+        <Typography variant="headingXLarge">Token authentication</Typography>
+      </TitleBox>
+      <ContentBox>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Microgateways can accept access tokens (OAuth2 client credentials) from these identity providers instead of
+          App keys. Each client is bound to an App; turn token authentication on per LLM, tool, datasource, router or
+          plugin endpoint.
+        </Typography>
+
+        <Section
+          title="Issuers"
+          sx={{ mb: 2 }}
+          data-testid="token-auth-issuers"
+          actions={<Button onClick={() => setEditingIssuer(null)}>Add issuer</Button>}
+        >
+          <SectionMessage message={messages.issuers} onClose={() => say("issuers", null, null)} />
+          {issuers.length === 0 ? (
+            <Typography variant="body2" color="text.secondary">
+              No issuers yet.
+            </Typography>
+          ) : (
+            <Table size="small" aria-label="Issuers">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Name</TableCell>
+                  <TableCell>Issuer</TableCell>
+                  <TableCell>Status</TableCell>
+                  <TableCell>Used by</TableCell>
+                  <TableCell align="right">Actions</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {issuers.map((issuer) => {
+                  const st = issuerStatus(issuer);
+                  const usedBy = issuer.status?.used_by || [];
+                  return (
+                    <TableRow key={issuer.id}>
+                      <TableCell>{issuer.name}</TableCell>
+                      <TableCell sx={{ wordBreak: "break-all" }}>{issuer.issuer_url}</TableCell>
+                      <TableCell>
+                        <Tooltip title={st.detail || ""}>
+                          <Chip size="small" label={st.label} color={st.color} />
+                        </Tooltip>
+                        {st.detail && (
+                          <Typography variant="caption" color="error" display="block">
+                            {st.detail}
+                          </Typography>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <Tooltip title={usedBy.join(", ")}>
+                          <span>{usedBy.length}</span>
+                        </Tooltip>
+                      </TableCell>
+                      <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                        <Button size="small" onClick={() => testIssuer(issuer)} disabled={testing === issuer.id}>
+                          {testing === issuer.id ? "Testing…" : "Test connection"}
+                        </Button>
+                        <Button size="small" onClick={() => setEditingIssuer(issuer)}>
+                          Edit
+                        </Button>
+                        <Button size="small" color="error" onClick={() => setDeleting({ kind: "issuer", item: issuer })}>
+                          Delete
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          )}
+        </Section>
+
+        <Section
+          title="Validation defaults"
+          description="How edges cache each issuer's signing keys and check token times."
+          sx={{ mb: 2 }}
+          data-testid="token-auth-validation"
+        >
+          <SectionMessage message={messages.validation} onClose={() => say("validation", null, null)} />
+          <Stack spacing={2}>
+            {numberField(validation, setValidation, "jwks_cache_ttl_seconds", "Key cache time (seconds)", "60 to 86400. How long edges keep an issuer's keys before fetching them again.")}
+            {numberField(
+              validation,
+              setValidation,
+              "jwks_max_stale_seconds",
+              "Maximum stale time (seconds)",
+              "At least 60. When an issuer cannot be reached, edges keep using its expired keys this long. Longer rides out identity provider outages; shorter stops accepting tokens signed by a revoked key sooner.",
+            )}
+            {numberField(validation, setValidation, "token_leeway_seconds", "Clock leeway (seconds)", "0 to 300. Allowed clock difference when checking exp and nbf.")}
+            <Box>
+              <PrimaryButton onClick={() => saveSettings("validation", validation)} disabled={busy}>
+                Save
+              </PrimaryButton>
+            </Box>
+          </Stack>
+        </Section>
+
+        <Section
+          title="Auto-provisioning"
+          description="Create an App for an unknown client whose token carries a permission mapped to a template App."
+          sx={{ mb: 2 }}
+          data-testid="token-auth-provisioning"
+        >
+          <SectionMessage message={messages.provisioning} onClose={() => say("provisioning", null, null)} />
+          <Stack spacing={2}>
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={!!provisioning.auto_provision_enabled}
+                  onChange={(e) => setProvisioning((p) => ({ ...p, auto_provision_enabled: e.target.checked }))}
+                />
+              }
+              label="Provision Apps for unknown clients"
+            />
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={!!provisioning.require_approval}
+                  onChange={(e) => setProvisioning((p) => ({ ...p, require_approval: e.target.checked }))}
+                />
+              }
+              label="Require approval before a provisioned App can be used"
+            />
+            <Autocomplete
+              options={users}
+              value={systemUser}
+              getOptionLabel={(u) => (u.email ? `${u.name} (${u.email})` : u.name)}
+              isOptionEqualToValue={(a, b) => a.id === b.id}
+              onChange={(_, u) => setProvisioning((p) => ({ ...p, system_user_id: u ? u.id : null }))}
+              sx={{ maxWidth: 480 }}
+              renderInput={(params) => <TextField {...params} label="System user" helperText="Owns the provisioned Apps." />}
+            />
+            {numberField(provisioning, setProvisioning, "provision_timeout_seconds", "Provisioning timeout (seconds)", "3 to 30. How long an edge waits for AI Studio to provision the App.")}
+            <Box>
+              <PrimaryButton onClick={() => saveSettings("provisioning", provisioning)} disabled={busy}>
+                Save
+              </PrimaryButton>
+            </Box>
+          </Stack>
+        </Section>
+
+        <Section
+          title="Template mappings"
+          sx={{ mb: 2 }}
+          data-testid="token-auth-mappings"
+          actions={<Button onClick={() => setEditingMapping(null)}>Add mapping</Button>}
+        >
+          <SectionMessage message={messages.mappings} onClose={() => say("mappings", null, null)} />
+          {mappings.length === 0 ? (
+            <Typography variant="body2" color="text.secondary">
+              No template mappings yet.
+            </Typography>
+          ) : (
+            <Table size="small" aria-label="Template mappings">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Permission</TableCell>
+                  <TableCell>Template App</TableCell>
+                  <TableCell>Description</TableCell>
+                  <TableCell>Approval</TableCell>
+                  <TableCell align="right">Actions</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {mappings.map((m) => (
+                  <TableRow key={m.id}>
+                    <TableCell>{m.permission_tag}</TableCell>
+                    <TableCell>{appName(m.template_app_id)}</TableCell>
+                    <TableCell>{m.description}</TableCell>
+                    <TableCell>{approvalLabel(m.require_approval)}</TableCell>
+                    <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                      <Button size="small" onClick={() => setEditingMapping(m)}>
+                        Edit
+                      </Button>
+                      <Button size="small" color="error" onClick={() => setDeleting({ kind: "mapping", item: m })}>
+                        Remove
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </Section>
+      </ContentBox>
+
+      {editingIssuer !== undefined && (
+        <IssuerDialog
+          issuer={editingIssuer}
+          onClose={() => setEditingIssuer(undefined)}
+          onSaved={() => {
+            setEditingIssuer(undefined);
+            loadIssuers();
+          }}
+        />
+      )}
+      {editingMapping !== undefined && (
+        <MappingDialog
+          mapping={editingMapping}
+          apps={apps}
+          onClose={() => setEditingMapping(undefined)}
+          onSaved={() => {
+            setEditingMapping(undefined);
+            loadMappings();
+          }}
+        />
+      )}
+      <ConfirmationDialog
+        open={!!deleting}
+        title={deleting?.kind === "issuer" ? "Delete issuer" : "Remove template mapping"}
+        message={
+          deleting?.kind === "issuer"
+            ? `Delete the issuer "${deleting.item.name}"? Tokens from it stop being accepted.`
+            : `Remove the mapping for "${deleting?.item.permission_tag}"?`
+        }
+        buttonLabel={deleting?.kind === "issuer" ? "Delete" : "Remove"}
+        primaryButtonComponent="danger"
+        onConfirm={confirmDelete}
+        onCancel={() => setDeleting(null)}
+      />
+    </StyledPaper>
+  );
+};
+
+export default TokenAuthenticationSettings;
