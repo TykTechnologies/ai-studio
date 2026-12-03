@@ -12,6 +12,7 @@ describe('appService', () => {
         datasourceIds: [3],
         setBudget: true,
         monthlyBudget: '100',
+        budgetPeriod: 'weekly',
         budgetStartDate: '2024-01-01T00:00:00Z'
       };
       const expectedPayload = {
@@ -24,7 +25,8 @@ describe('appService', () => {
             llm_ids: [1,2],
             datasource_ids: [3],
             monthly_budget: 100,
-            budget_start_date: new Date('2024-01-01T00:00:00Z').toISOString()
+            budget_start_date: new Date('2024-01-01T00:00:00Z').toISOString(),
+            budget_period: 'weekly'
           }
         }
       };
@@ -75,7 +77,8 @@ describe('appService', () => {
             llm_ids: [1],
             datasource_ids: [2],
             monthly_budget: 200,
-            budget_start_date: new Date('2024-02-01T00:00:00Z').toISOString()
+            budget_start_date: new Date('2024-02-01T00:00:00Z').toISOString(),
+            budget_period: ''
           }
         }
       };

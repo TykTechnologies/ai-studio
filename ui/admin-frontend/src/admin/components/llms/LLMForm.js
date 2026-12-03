@@ -118,6 +118,7 @@ const LLMForm = () => {
     selectable_models: [], // Bedrock only: models clients may pick (Claude Code's /model picker)
     monthly_budget: null,
     budget_start_date: null,
+    budget_period: "", // "monthly", "weekly" or "daily"; "" is monthly
     namespace: "", // Added for edge availability
     plugins: [], // Added for plugin assignment
     dont_log_bodies: false, // When true, request/response bodies are not stored in logs
@@ -900,6 +901,8 @@ const LLMForm = () => {
                   <BudgetField
                     value={llm.monthly_budget}
                     onChange={handleBudgetChange}
+                    period={llm.budget_period}
+                    onPeriodChange={(value) => setLLM(prev => ({ ...prev, budget_period: value }))}
                     testIdPrefix="llm-budget"
                   />
                 </Grid>

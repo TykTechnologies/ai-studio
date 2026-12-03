@@ -61,7 +61,7 @@ export class AdminLLMProvidersPage extends PageTemplate {
         this.DefaultModelInput = this.page.getByRole('textbox', { name: 'Default Model' });
         // The budget field is a mode choice ("No limit"/"Default" vs "Fixed
         // amount"); the amount box only appears for a fixed amount.
-        this.MonthlyBudgetMode = this.page.getByRole('combobox', { name: /^Monthly budget/ });
+        this.MonthlyBudgetMode = this.page.getByRole('combobox', { name: /^Budget/ });
         this.MonthlyBudgetInput = this.page.getByTestId('llm-budget-amount');
         this.BudgetStartDateInput = this.page.getByRole('textbox', { name: 'Budget Start Date' });
         this.PrivacyScoreInput = this.page.locator('input[name="privacy_score"]');

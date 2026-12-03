@@ -101,6 +101,7 @@ const AppForm = () => {
     semantic_router_ids: [],
     monthly_budget: null,
     budget_start_date: null,
+    budget_period: "", // "" (Default) on a new App: its team's period, else monthly
     team_id: null, // Enterprise team budgets; null = owner's budget team
     namespace: "", // Added for edge availability
     metadata: {}, // Added for custom metadata
@@ -400,6 +401,10 @@ const AppForm = () => {
       monthly_budget: value,
       budget_start_date: value !== null ? prev.budget_start_date || new Date().toISOString() : null
     }));
+  };
+
+  const handleBudgetPeriodChange = (value) => {
+    setApp(prev => ({ ...prev, budget_period: value }));
   };
 
   const handleBudgetStartDateChange = (e) => {
@@ -736,6 +741,9 @@ const AppForm = () => {
                       <BudgetField
                         value={app.monthly_budget}
                         onChange={handleBudgetChange}
+                        period={app.budget_period}
+                        onPeriodChange={handleBudgetPeriodChange}
+                        periodEmptyLabel={id ? undefined : "Default"}
                         disabled={!isEnterprise}
                         testIdPrefix="app-budget"
                         // On a new App "empty" is whatever default applies:

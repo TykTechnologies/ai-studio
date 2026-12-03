@@ -272,3 +272,39 @@ describe("LLMDetails proxy log bodies", () => {
     expect(screen.getAllByTestId("body-not-stored")).toHaveLength(1);
   });
 });
+
+// The budget line reads the LLM's row of GET /analytics/budget-usage (keyed
+// by entity_type and entity_id) and shows its spend over the API's period.
+describe("LLMDetails budget", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    clearIdentity();
+    apiClient.get.mockImplementation((url) => {
+      if (url === "/llms/7") {
+        const res = llm(true);
+        Object.assign(res.data.data.attributes, { monthly_budget: 10, budget_period: "weekly" });
+        return Promise.resolve(res);
+      }
+      if (url === "/analytics/proxy-logs-for-llm") {
+        return Promise.resolve({ data: { data: [], meta: { total_count: 0, total_pages: 0 } } });
+      }
+      if (url === "/analytics/usage") return Promise.resolve({ data: { labels: [], datasets: [], cost: [99] } });
+      if (url === "/analytics/budget-usage") {
+        return Promise.resolve({
+          data: [
+            { entity_type: "App", entity_id: 7, spent: 1, usage: 10, period_start: "2026-11-01T00:00:00Z", period_end: "2026-12-01T00:00:00Z" },
+            { entity_type: "LLM", entity_id: 7, spent: 2.5, usage: 25, period_start: "2026-11-30T00:00:00Z", period_end: "2026-12-07T00:00:00Z" },
+          ],
+        });
+      }
+      if (url === "/analytics/total-cost-per-vendor-and-model") return Promise.resolve({ data: [] });
+      return Promise.resolve({ data: { data: [] } });
+    });
+  });
+
+  it("shows the LLM's weekly spend and period from the API", async () => {
+    renderWith(["llms:read"]);
+    expect(await screen.findByText("Budget (weekly):")).toBeInTheDocument();
+    expect(await screen.findByText("$10.00 (25.0% used, $2.50) for Nov 30 - Dec 6")).toBeInTheDocument();
+  });
+});

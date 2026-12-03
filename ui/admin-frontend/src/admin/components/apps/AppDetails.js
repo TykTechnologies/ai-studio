@@ -7,7 +7,7 @@ import { useDebounce } from "use-debounce";
 import apiClient, { appToolAPI } from "../../utils/apiClient"; // Import appToolAPI
 import AppMCPUsage from "../mcp-analytics/AppMCPUsage";
 import { adminAppPath } from "../mcp-analytics/mcpAnalytics";
-import { formatBudgetDisplay } from "../../utils/budgetFormatter";
+import { budgetLabel, formatBudgetDisplay } from "../../utils/budgetFormatter";
 import agentService from "../../services/agentService";
 import { resetAppBudget } from "../../services/appService";
 import SearchInput from "../common/SearchInput";
@@ -914,13 +914,14 @@ const AppDetails = () => {
               )}
             </Grid>
             <Grid item xs={3}>
-              <FieldLabel>Monthly Budget:</FieldLabel>
+              <FieldLabel>{budgetLabel(app.attributes.budget_period)}:</FieldLabel>
             </Grid>
             <Grid item xs={9}>
               <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
                 <FieldValue>
                   {formatBudgetDisplay({
                     monthlyBudget: app.attributes.monthly_budget,
+                    budgetPeriod: app.attributes.budget_period,
                     currentUsage: budgetUsageData?.current_usage,
                     percentage: budgetUsageData?.percentage,
                     budgetStartDate: app.attributes.budget_start_date || budgetUsageData?.start_date,

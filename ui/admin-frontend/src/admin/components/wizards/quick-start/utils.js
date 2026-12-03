@@ -1,6 +1,7 @@
 import { PRIVACY_LEVELS, privacyLevelForScore } from '../../common/privacy/privacyLevels';
 import { getConfig } from "../../../../config";
 import { firstFailureMessage } from "../../../../common/passwordPolicy";
+import { periodUnit } from '../../../utils/budgetFormatter';
 
 export const generateSlug = (name) => {
   return name
@@ -19,7 +20,7 @@ export const generateEndpointUrl = (path, name) => {
 
 export const getBudgetLimitText = (appData) => {
   if (!appData.setBudget) return 'not set';
-  return `$${appData.monthlyBudget} per month`;
+  return `$${appData.monthlyBudget} per ${periodUnit(appData.budgetPeriod)}`;
 };
 
 export const getOwnerName = (ownerData) => {

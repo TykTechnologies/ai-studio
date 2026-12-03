@@ -196,7 +196,7 @@ describe('AppDetailsStep Component', () => {
     renderWithTheme(<AppDetailsStep />);
     
     // Budget fields should not be visible initially
-    expect(screen.queryByText('Monthly budget*')).not.toBeInTheDocument();
+    expect(screen.queryByText('Budget*')).not.toBeInTheDocument();
     expect(screen.queryByText('Budget cycle start date')).not.toBeInTheDocument();
     
     // Enable budget
@@ -204,7 +204,7 @@ describe('AppDetailsStep Component', () => {
     fireEvent.click(budgetSwitch);
     
     // Budget fields should now be visible
-    expect(screen.getByText('Monthly budget*')).toBeInTheDocument();
+    expect(screen.getByText('Budget*')).toBeInTheDocument();
     expect(screen.getByText('Budget cycle start date')).toBeInTheDocument();
     expect(screen.getByTestId('mock-custom-note')).toBeInTheDocument();
   });

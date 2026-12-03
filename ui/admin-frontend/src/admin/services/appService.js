@@ -13,7 +13,8 @@ export const createApp = async (appData) => {
           llm_ids: appData.llmIds || [],
           datasource_ids: appData.datasourceIds || [],
           monthly_budget: appData.setBudget ? parseFloat(appData.monthlyBudget) : null,
-          budget_start_date: appData.setBudget ? new Date(appData.budgetStartDate).toISOString() : null
+          budget_start_date: appData.setBudget ? new Date(appData.budgetStartDate).toISOString() : null,
+          budget_period: appData.setBudget ? appData.budgetPeriod || "" : ""
         }
       }
     };
@@ -37,7 +38,8 @@ export const updateApp = async (appId, appData) => {
           llm_ids: appData.llmIds || [],
           datasource_ids: appData.datasourceIds || [],
           monthly_budget: appData.setBudget ? parseFloat(appData.monthlyBudget) : null,
-          budget_start_date: appData.setBudget ? new Date(appData.budgetStartDate).toISOString() : null
+          budget_start_date: appData.setBudget ? new Date(appData.budgetStartDate).toISOString() : null,
+          budget_period: appData.setBudget ? appData.budgetPeriod || "" : ""
         }
       }
     };

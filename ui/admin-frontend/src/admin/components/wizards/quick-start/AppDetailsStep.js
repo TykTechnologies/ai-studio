@@ -9,6 +9,7 @@ import {
   Switch,
   FormControlLabel,
   InputAdornment,
+  MenuItem,
   Button
 } from '@mui/material';
 import { StyledTextField } from '../../../styles/sharedStyles';
@@ -17,6 +18,7 @@ import { createApp, updateApp, activateCredential, getCredential } from '../../.
 import { ActionsContainer } from './styles';
 import { PrimaryButton, SecondaryLinkButton } from '../../../styles/sharedStyles';
 import CustomNote from '../../common/CustomNote';
+import { PERIOD_OPTIONS } from '../../../utils/budgetFormatter';
 import Icon from '../../../../components/common/Icon';
 
 const AppDetailsStep = () => {
@@ -39,6 +41,7 @@ const AppDetailsStep = () => {
     description: '',
     setBudget: false,
     monthlyBudget: '',
+    budgetPeriod: '', // '' (Default): the team's period, else monthly
     budgetStartDate: new Date().toISOString().split('T')[0]
   });
   const [isFormValid, setIsFormValid] = useState(false);
@@ -85,6 +88,7 @@ const AppDetailsStep = () => {
         datasourceIds: [],
         setBudget: formData.setBudget,
         monthlyBudget: formData.monthlyBudget,
+        budgetPeriod: formData.budgetPeriod,
         budgetStartDate: formData.budgetStartDate
       };
       
@@ -298,7 +302,7 @@ const AppDetailsStep = () => {
                   color="text.primary"
                   sx={{ mb: 1 }}
                 >
-                  Monthly budget*
+                  Budget*
                 </Typography>
                 <StyledTextField
                   fullWidth
@@ -312,6 +316,30 @@ const AppDetailsStep = () => {
                   required={formData.setBudget}
                   autoComplete="off"
                 />
+              </Box>
+
+              <Box sx={{ flex: 1 }}>
+                <Typography
+                  variant="bodyLargeBold"
+                  color="text.primary"
+                  sx={{ mb: 1 }}
+                >
+                  Period
+                </Typography>
+                <StyledTextField
+                  select
+                  fullWidth
+                  name="budgetPeriod"
+                  value={formData.budgetPeriod || ''}
+                  onChange={handleChange}
+                  SelectProps={{ displayEmpty: true }}
+                  inputProps={{ 'data-testid': 'wizard-budget-period' }}
+                >
+                  <MenuItem value="">Default</MenuItem>
+                  {PERIOD_OPTIONS.map((o) => (
+                    <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>
+                  ))}
+                </StyledTextField>
               </Box>
 
               <Box sx={{ flex: 1 }}>

@@ -53,4 +53,58 @@ describe("BudgetField", () => {
     expect(screen.getByRole("combobox")).toHaveTextContent("Default");
     expect(screen.getByTestId("b-help")).toHaveTextContent("The team's default.");
   });
+
+  describe("period selector", () => {
+    const PeriodHarness = ({ initialPeriod, onPeriod, ...props }) => {
+      const [period, setPeriod] = useState(initialPeriod);
+      return (
+        <Harness
+          initial={10}
+          onValue={jest.fn()}
+          period={period}
+          onPeriodChange={(p) => {
+            setPeriod(p);
+            onPeriod(p);
+          }}
+          {...props}
+        />
+      );
+    };
+    const periodBox = () => screen.getByRole("combobox", { name: /^Period/ });
+    const choosePeriod = (label) => {
+      fireEvent.mouseDown(periodBox());
+      fireEvent.click(within(screen.getByRole("listbox")).getByText(label));
+    };
+
+    it("shows unset as Monthly and sends the chosen period", () => {
+      const onPeriod = jest.fn();
+      render(<PeriodHarness initialPeriod="" onPeriod={onPeriod} />);
+      expect(periodBox()).toHaveTextContent("Monthly");
+
+      choosePeriod("Weekly");
+      expect(onPeriod).toHaveBeenLastCalledWith("weekly");
+      expect(periodBox()).toHaveTextContent("Weekly");
+
+      choosePeriod("Daily");
+      expect(onPeriod).toHaveBeenLastCalledWith("daily");
+    });
+
+    it("offers the unset choice by name when given (a new App takes its team's)", () => {
+      const onPeriod = jest.fn();
+      render(<PeriodHarness initialPeriod="" onPeriod={onPeriod} periodEmptyLabel="Team's period" />);
+      expect(periodBox()).toHaveTextContent("Team's period");
+      choosePeriod("Monthly");
+      expect(onPeriod).toHaveBeenLastCalledWith("monthly");
+      choosePeriod("Team's period");
+      expect(onPeriod).toHaveBeenLastCalledWith("");
+    });
+
+    it("is hidden without a limit or without onPeriodChange", () => {
+      const { unmount } = render(<Harness initial={null} onValue={jest.fn()} period="weekly" onPeriodChange={jest.fn()} />);
+      expect(screen.queryByTestId("b-period")).not.toBeInTheDocument();
+      unmount();
+      render(<Harness initial={10} onValue={jest.fn()} />);
+      expect(screen.queryByTestId("b-period")).not.toBeInTheDocument();
+    });
+  });
 });

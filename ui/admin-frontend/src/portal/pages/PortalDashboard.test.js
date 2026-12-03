@@ -186,6 +186,17 @@ describe("BudgetCell currency", () => {
     expect(screen.getByTestId("budget-cell")).toHaveTextContent("EUR 25.00 of EUR 100.00");
   });
 
+  it("names the budget's period", () => {
+    renderCell({ current_spend: 5, monthly_budget: 10, budget_period: "weekly" });
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-label", "50% of weekly budget used");
+    render(
+      <ThemeProvider theme={testTheme}>
+        <BudgetCell summary={{ monthly_budget: 10, budget_period: "daily" }} spendTracked={false} />
+      </ThemeProvider>
+    );
+    expect(screen.getAllByTestId("budget-cell")[1]).toHaveTextContent("$10.00 / day");
+  });
+
   it("warns on a period that mixes currencies", () => {
     renderCell({ current_spend: 0, monthly_budget: 100, mixed_currency_spend: { USD: 1, EUR: 2 } });
     expect(screen.getByTestId("budget-cell")).toHaveTextContent("Mixed currencies this period (EUR 2.00, USD 1.00): requests are refused");
