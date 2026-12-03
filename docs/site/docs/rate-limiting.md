@@ -138,7 +138,7 @@ When AI Studio is upgraded, each install of the Rate Limiter plugin (`com.tyk.ra
 - The plugin's storage settings become the settings of its namespace, unless the namespace already has settings.
 - The plugin's configuration is left as it is. Rules deleted after the import are not brought back at the next start.
 
-New Microgateways skip the plugin's hooks and log a deprecation warning, so requests are not counted twice. Microgateways older than this release ignore the new configuration and keep enforcing through the plugin. Rate Limiter 1.3.0 is 1.2.2 with a deprecation warning, and stays in the marketplace for one release; uninstall it once every Microgateway is upgraded.
+New Microgateways skip the plugin's hooks and log a deprecation warning, so requests are not counted twice. Microgateways older than this release ignore the new configuration and keep enforcing through the plugin. There is no new release of the plugin: it stays in the marketplace at 1.2.x for one release, deprecated by this release. Uninstall it once every Microgateway is upgraded.
 
 What changes from the plugin:
 
