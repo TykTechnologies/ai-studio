@@ -12,6 +12,10 @@ An administrator can now offer several Bedrock models on one Bedrock LLM for the
 
 LLMs, Apps, tools, datasources, model prices and Secrets, and on Enterprise also filters and guardrails, teams and the three catalogue types, can now be managed by a **caller-defined stable ID**, the `external_id` (TAS-49). A tool applies an object with `PUT /api/v1/{type}/by-external-id/{external_id}`: the first apply creates it (201), a changed body updates it (200), and an unchanged one writes nothing and emits no event or edge push (200). `GET` and `DELETE` by external ID, the `?external_id=` list filter, and `external_id` / `managed_by` on POST are there too, and relationships can be given by external ID (for example an App's `llm_external_ids`). Every reference is checked before anything is written. An existing object comes under management by setting its `external_id` once with PATCH. Every response now carries `external_id`, `managed_by` and `resource_version`. An apply never mints, rotates or activates an App's credential: activating it stays an administrator's approval step. See [Declarative Management](docs/site/docs/declarative-management.md).
 
+### Weekly and daily budgets
+
+App, LLM and team budgets can now renew every week or every day, not only every month (TAS-46). Set the **budget period** next to the budget in the admin UI, or `budget_period` (`monthly`, `weekly` or `daily`) in the API; the amount keeps its API name, `monthly_budget`, and is the limit for one period. Weekly budgets renew every seven days at 00:00 UTC from the budget start date's day, or on Mondays when there is none; daily budgets at 00:00 UTC. Monthly budgets, and every budget with no period set, work exactly as before. AI Studio and edge gateways enforce the same periods, and the UI shows the period and its dates. **Reset budget** moves a weekly budget's renewal day to the day of the reset. An App takes its team's period when it is created in the team, unless it has its own. Budget refusals (403) name a weekly or daily period, for example `app weekly budget exceeded`; monthly ones read as before. Budget alert emails (80% and 100%) name the period too, for example "reached 80% of its weekly budget", and an alert fires again each week or day. On edges, `mgw app` and `mgw llm` take `--period`. See [Budget Periods](docs/site/docs/budgeting.md#budget-periods).
+
 ## Fixes
 
 ### Networking
@@ -33,6 +37,11 @@ LLMs, Apps, tools, datasources, model prices and Secrets, and on Enterprise also
 
 ### Schema
 - **Schema version 49 adds `external_id` and `managed_by`** (both default `''`) to the LLM, App, tool, datasource, filter, team, catalogue, model price and Secret tables, each with a partial unique index on `external_id`. The change is additive: older builds can still read the database (`MinReaderSchemaVersion` is unchanged), and existing objects have no `external_id` until a tool sets one.
+- **Schema version 52 adds `budget_period`** (default `''`, which is monthly) to the App, LLM and team budget tables (TAS-46). The change is additive: older builds can still read the database (`MinReaderSchemaVersion` is unchanged), and existing budgets keep working as before. Edge databases get `budget_period` on Apps and LLMs and `budget_start_date` on LLMs.
+
+### Budget periods
+- **Upgrade every AI Studio replica and every gateway to 2.4 before switching any budget to weekly or daily.** Until then, older replicas and gateways enforce those budgets as monthly. There is no compatibility mode for older gateways.
+- **Edges show Pending once for LLMs with a budget start date.** After the hub is upgraded, it sends an LLM's budget start date with its configuration, which changes the configuration checksum of that LLM's namespace once. Push the configuration to clear it. LLMs without a start date are unaffected.
 
 ### Network access
 - **Remove the 2.3.0 proxy workaround.** If you added your proxy's host to `LLM_UPSTREAM_ALLOWED_INTERNAL_HOSTS`, or set `LLM_UPSTREAM_BLOCK_INTERNAL=false`, to make 2.3.0 work behind an internal proxy, remove it on AI Studio and on every edge after upgrading: it is no longer needed. `LLM_UPSTREAM_BLOCK_INTERNAL=false` left in place keeps internal-address blocking off for every target. The proxy's host left in the allowlist no longer switches off the check of proxied targets, but still exempts that host itself.
