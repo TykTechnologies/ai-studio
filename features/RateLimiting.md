@@ -93,14 +93,14 @@ Jira: TAS-50 (https://tyktech.atlassian.net/browse/TAS-50). Source plugin: `comm
 
 ## Benchmark
 
-Added latency of the Rate Limiter plugin against the built-in limiter (midsommar-clean-46hb.14, run on merged main a3cb11ed). `scripts/ratelimit-bench.sh` defaults: 1,000 req/s open loop, 20 s warm-up + 60 s measured, 3 interleaved runs, median of runs, mock upstream delay 20 ms, rules requests + tokens + concurrent by App. Intel Xeon Platinum 8280, 16 CPUs, go1.26.10, Redis 7.2 on the same host; the machine was idle (1-minute load about 2.1).
+Added latency of the Rate Limiter plugin against the built-in limiter (midsommar-clean-46hb.14: main a3cb11ed with the benchmark script at 08ea1de6, #1228). `scripts/ratelimit-bench.sh` defaults: 1,000 req/s open loop, 20 s warm-up + 60 s measured, 3 interleaved runs, median of runs, mock upstream delay 20 ms, rules requests + tokens + concurrent by App. Intel Xeon Platinum 8280, 16 CPUs, go1.26.10, Redis 7.2 on the same host; the machine was idle (1-minute load about 2).
 
 | Config | p50 | p99 | Added p50 | Added p99 | Failed |
 |---|---|---|---|---|---|
-| baseline (no limiter) | 21.84 ms | 30.37 ms | | | 0 / 180,000 |
-| plugin, KV store | 28.32 s | 29.97 s | +28.30 s | +29.94 s | 173,305 / 180,000 |
-| plugin, Redis | 23.76 ms | 45.83 ms | +1.92 ms | +15.46 ms | 0 / 180,000 |
-| built-in, memory | 21.91 ms | 30.89 ms | +70 µs | +510 µs | 0 / 180,000 |
-| built-in, Redis | 21.90 ms | 34.73 ms | +60 µs | +4.35 ms | 0 / 180,000 |
+| baseline (no limiter) | 21.87 ms | 31.33 ms | | | 0 / 180,000 |
+| plugin, KV store | 28.42 s | 29.98 s | +28.39 s | +29.95 s | 172,960 / 180,000 |
+| plugin, Redis | 23.64 ms | 45.02 ms | +1.78 ms | +13.70 ms | 0 / 180,000 |
+| built-in, memory | 21.94 ms | 31.86 ms | +70 µs | +530 µs | 0 / 180,000 |
+| built-in, Redis | 21.86 ms | 35.07 ms | ~0 | +3.75 ms | 0 / 180,000 |
 
-Percentiles exclude failed requests, so the plugin-on-KV figures cover only the ~4% that succeeded: its counters go through the gateway's KV over gRPC to SQLite, and at 1,000 req/s requests time out at 30 s. The built-in limiter is faster than the plugin with either storage.
+Percentiles exclude failed requests, so the plugin-on-KV figures cover only the ~4% that succeeded (7,040 of 180,000): its counters go through the gateway's KV over gRPC to SQLite, and at 1,000 req/s requests time out at 30 s. The built-in limiter is faster than the plugin with either storage.
