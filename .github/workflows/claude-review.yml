@@ -1,6 +1,7 @@
 # .github/workflows/claude-review.yml
 #
-# Claude reviews every PR with full repo + enterprise submodule context, can
+# Claude reviews every PR with full repo + enterprise and community submodule
+# context, can
 # run tests, posts inline comments, then writes a verdict. A separate step
 # submits the verdict as an APPROVE or REQUEST_CHANGES review from our own
 # GitHub App (tyk-ai-studio-reviewer), which is what counts toward the
@@ -61,14 +62,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Only the enterprise submodule: `submodules: recursive` would also try
-      # tyk-internal, which the reviewer app is not installed on. The token
-      # is passed for this one command and is not stored. .gitmodules uses an
-      # SSH URL, hence the insteadOf.
-      - name: Check out the enterprise submodule
+      # The two submodules that matter: enterprise (private) and community
+      # (public). `submodules: recursive` would also try tyk-internal, which
+      # the reviewer app is not installed on. The token is passed to the
+      # enterprise command only and is not stored. .gitmodules uses SSH URLs,
+      # hence the insteadOf.
+      - name: Check out the enterprise and community submodules
         env:
           TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
+          git -c "url.https://github.com/.insteadOf=git@github.com:" \
+            submodule update --init community
           git -c "url.https://x-access-token:${TOKEN}@github.com/.insteadOf=git@github.com:" \
             submodule update --init enterprise
 
@@ -105,7 +109,7 @@ jobs:
           prompt: |
             You are reviewing PR #${{ github.event.pull_request.number }} in ${{ github.repository }}.
             Base branch: origin/${{ github.base_ref }}. The PR is checked out at HEAD,
-            with the enterprise submodule at the commit the PR pins.
+            with the enterprise and community submodules at the commits the PR pins.
 
             1. Read REVIEW.md and CLAUDE.md first. REVIEW.md is your brief.
             2. Get the change with: git diff origin/${{ github.base_ref }}...HEAD
