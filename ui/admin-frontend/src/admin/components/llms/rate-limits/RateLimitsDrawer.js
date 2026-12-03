@@ -42,7 +42,8 @@ const blankRule = () => ({ ...newRule(), key: undefined });
  * (no LLM write) shows the rules without edit controls. onRules gets the
  * stored rules after each load and save. hasAllowedModels (whether the LLM
  * has an allowed-models list) feeds the rule form's warnings. startAdding
- * opens the drawer straight into the add-rule form (ignored when readOnly).
+ * opens the add-rule form once the rules have loaded, so the load cannot
+ * wipe a rule added meanwhile (ignored when readOnly).
  */
 const RateLimitsDrawer = ({
   open,
@@ -67,6 +68,7 @@ const RateLimitsDrawer = ({
   const [editing, setEditing] = useState(null); // form rule being edited
   const [dragFrom, setDragFrom] = useState(null);
   const [confirmClose, setConfirmClose] = useState(false);
+  const pendingAdd = useRef(false); // startAdding, until the next successful load
 
   // Closing with unsaved edits asks first: they would be lost.
   const requestClose = () => (dirty ? setConfirmClose(true) : onClose());
@@ -87,6 +89,10 @@ const RateLimitsDrawer = ({
       setVersion(data.version || 0);
       setDirty(false);
       onRulesRef.current?.(data.rules || []);
+      if (pendingAdd.current) {
+        pendingAdd.current = false;
+        setEditing(blankRule());
+      }
     } catch (err) {
       setError(err?.response?.data?.errors?.[0]?.detail || "Failed to load the rate limits.");
     } finally {
@@ -95,12 +101,9 @@ const RateLimitsDrawer = ({
   }, [llmId]);
 
   useEffect(() => {
+    pendingAdd.current = open && startAdding && !readOnly;
     if (open && llmId) load();
-  }, [open, llmId, load]);
-
-  useEffect(() => {
-    if (open && startAdding && !readOnly) setEditing(blankRule());
-  }, [open, startAdding, readOnly]);
+  }, [open, llmId, load, startAdding, readOnly]);
 
   const change = (next) => {
     setRules(next);

@@ -184,6 +184,24 @@ describe("RateLimitsDrawer", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
+  it("with startAdding, opens the add form only once the rules have loaded", async () => {
+    let resolveGet;
+    apiClient.get.mockReturnValue(new Promise((resolve) => (resolveGet = resolve)));
+    renderDrawer({ startAdding: true });
+    expect(screen.queryByRole("dialog", { name: "Add rate limit" })).not.toBeInTheDocument();
+
+    resolveGet(ruleSet(stored));
+    const dialog = await screen.findByRole("dialog", { name: "Add rate limit" });
+    fireEvent.change(within(dialog).getByLabelText(/Name/), { target: { value: "Early" } });
+    fireEvent.change(within(dialog).getByRole("spinbutton", { name: /^Limit/ }), { target: { value: "10" } });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "User (App owner)" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add rate limit" })).not.toBeInTheDocument());
+    expect(rows()).toHaveLength(3);
+    expect(within(rows()[2]).getByText("Early")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
   it("is read-only without LLM write", async () => {
     renderDrawer({ readOnly: true });
     await screen.findByText("Per app");
