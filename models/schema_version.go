@@ -200,7 +200,13 @@ const (
 	//     rate limiting in the Microgateway (TAS-50, midsommar-clean-46hb.2).
 	//     Older code ignores them; the rules of an LLM it deletes stay
 	//     behind unread, since rules are only read for live LLMs.
-	SchemaVersion          = 52
+	// 53: apps.budget_period, llms.budget_period and
+	//     team_budgets.budget_period (defaulted '', so existing budgets stay
+	//     monthly; additive): weekly and daily budget periods (TAS-46,
+	//     midsommar-clean-9bda.2). Older code ignores the columns and
+	//     treats every budget as monthly; rows it writes keep the stored
+	//     period.
+	SchemaVersion          = 53
 	MinReaderSchemaVersion = 42
 )
 

@@ -108,6 +108,9 @@ func mergeLLMPatch(input *LLMInput, existing *models.LLM, present map[string]jso
 			attrs.BudgetStartDate = nil
 		}
 	}
+	if !has("budget_period") {
+		attrs.BudgetPeriod = existing.BudgetPeriod
+	}
 	if !has("filters") {
 		attrs.Filters = make([]uint, 0, len(existing.Filters))
 		for _, f := range existing.Filters {

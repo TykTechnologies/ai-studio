@@ -9,6 +9,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/replicas"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/team_budget"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
@@ -160,6 +161,10 @@ func (a *API) setTeamBudget(c *gin.Context) {
 	var in team_budget.BudgetInput
 	if err := c.ShouldBindJSON(&in); err != nil {
 		helpers.SendErrorResponse(c, helpers.NewBadRequestError("malformed request body: "+err.Error()))
+		return
+	}
+	if _, err := budget.ParsePeriodKind(in.BudgetPeriod); err != nil {
+		helpers.SendErrorResponse(c, helpers.NewBadRequestError(err.Error()))
 		return
 	}
 	if _, err := a.service.TeamBudget.SetTeamBudget(id, in); err != nil {

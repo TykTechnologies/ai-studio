@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
 )
 
 // Model Routers as App assets.
@@ -46,6 +47,9 @@ type appOptions struct {
 	// externalRef is the App's external_id and managed_by
 	// (WithAppExternalRef).
 	externalRef models.ExternalRef
+	// budgetPeriod is the App's budget period when set
+	// (WithAppBudgetPeriod).
+	budgetPeriod *budget.PeriodKind
 }
 
 // WithAppExternalRef sets a new App's external_id and managed_by (POST,

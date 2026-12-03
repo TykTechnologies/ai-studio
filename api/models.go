@@ -184,6 +184,7 @@ type LLMInput struct {
 			SelectableModels []string               `json:"selectable_models"`
 			MonthlyBudget    *float64               `json:"monthly_budget"`
 			BudgetStartDate  *string                `json:"budget_start_date"`
+			BudgetPeriod     string                 `json:"budget_period"` // "monthly", "weekly", "daily" or "" (monthly); PATCH: absent keeps the stored value
 			Namespace        string                 `json:"namespace,omitempty"`
 			DontLogBodies    bool                   `json:"dont_log_bodies"`
 			Metadata         map[string]interface{} `json:"metadata,omitempty"`
@@ -266,6 +267,7 @@ type LLMResponse struct {
 		SelectableModels []string               `json:"selectable_models"`
 		MonthlyBudget    *float64               `json:"monthly_budget"`
 		BudgetStartDate  *time.Time             `json:"budget_start_date"`
+		BudgetPeriod     string                 `json:"budget_period"`
 		Namespace        string                 `json:"namespace"`
 		DontLogBodies    bool                   `json:"dont_log_bodies"`
 		Plugins          []PluginResponse       `json:"plugins"`
@@ -545,6 +547,7 @@ type AppInput struct {
 			ToolIDs         []uint                 `json:"tool_ids"`
 			MonthlyBudget   *float64               `json:"monthly_budget"`
 			BudgetStartDate *time.Time             `json:"budget_start_date"`
+			BudgetPeriod    *string                `json:"budget_period,omitempty"` // "monthly", "weekly", "daily" or "" (unset: the team's period, else monthly); omitted keeps the stored value
 			Namespace       string                 `json:"namespace,omitempty"`
 			Metadata        map[string]interface{} `json:"metadata,omitempty"`
 			PluginResources []PluginResourceInput  `json:"plugin_resources,omitempty"`
@@ -591,6 +594,7 @@ type AppResponse struct {
 		ToolIDs          []uint                 `json:"tool_ids"`
 		MonthlyBudget    *float64               `json:"monthly_budget"`
 		BudgetStartDate  *time.Time             `json:"budget_start_date"`
+		BudgetPeriod     string                 `json:"budget_period"`
 		TeamID           *uint                  `json:"team_id"`
 		IsActive         bool                   `json:"is_active"` // live switch (apps:publish)
 		IsOrphaned       bool                   `json:"is_orphaned"`
@@ -1340,6 +1344,7 @@ type AppDetailResponse struct {
 		ToolIDs         []uint           `json:"tool_ids"`
 		MonthlyBudget   *float64         `json:"monthly_budget"`
 		BudgetStartDate *time.Time       `json:"budget_start_date"`
+		BudgetPeriod    string           `json:"budget_period"`
 		TeamID          *uint            `json:"team_id"`
 		// BudgetSource tells the portal where the budget came from: "team"
 		// when the App's team hands out budgets from a pool, else empty.

@@ -1307,7 +1307,7 @@ func (a *API) getBudgetUsageForApp(c *gin.Context) {
 	// The current budget period, as enforcement counts it (not everything
 	// since the budget start date).
 	now := time.Now()
-	start, next := budget.Period(budget.PeriodMonthly, app.BudgetStartDate, now)
+	start, next := budget.Period(budget.PeriodKind(app.BudgetPeriod), app.BudgetStartDate, now)
 
 	spent, err := a.service.Budget.GetMonthlySpending(uint(appID), start, now)
 	if err != nil {
@@ -1351,6 +1351,7 @@ func (a *API) getBudgetUsageForApp(c *gin.Context) {
 	response := struct {
 		CurrentUsage       float64            `json:"current_usage"`
 		MonthlyBudget      *float64           `json:"monthly_budget"`
+		BudgetPeriod       string             `json:"budget_period"` // stored value; "" is monthly
 		Percentage         *float64           `json:"percentage"`
 		StartDate          time.Time          `json:"start_date"`
 		PeriodEnd          time.Time          `json:"period_end"` // the next period's start
@@ -1359,6 +1360,7 @@ func (a *API) getBudgetUsageForApp(c *gin.Context) {
 	}{
 		CurrentUsage:       spent,
 		MonthlyBudget:      app.MonthlyBudget,
+		BudgetPeriod:       app.BudgetPeriod,
 		Percentage:         percentage,
 		StartDate:          start,
 		PeriodEnd:          next,
