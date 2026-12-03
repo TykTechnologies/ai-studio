@@ -25,6 +25,7 @@
 package ratelimitbench
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -275,10 +276,11 @@ func startEdge(t *testing.T, name, upstreamURL, pluginBin, redisURL string) *edg
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
+		container.Cleanup() // stops the analytics writer before its database closes
 		_ = mgwdb.Close(writer)
 		_ = mgwdb.Close(db)
 	}}
-	waitReady(t, e)
+	waitReady(t, e, name != "baseline")
 	return e
 }
 
@@ -291,7 +293,7 @@ func newClient() *http.Client {
 }
 
 func send(c *http.Client, url string) (int, http.Header, error) {
-	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(string(chatBody)))
+	req, _ := http.NewRequest(http.MethodPost, url, bytes.NewReader(chatBody))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+benchToken)
 	resp, err := c.Do(req)
@@ -305,39 +307,37 @@ func send(c *http.Client, url string) (int, http.Header, error) {
 
 func (e *edge) url() string { return e.baseURL + "/llm/call/" + benchSlug + "/v1/chat/completions" }
 
-// waitReady waits until a request goes through. For the limited
-// configurations it also checks that the limiter counts: the plugin only
-// sends its headers once it is loaded.
-func waitReady(t *testing.T, e *edge) {
+// waitReady waits until a request goes through and, for a limited
+// configuration, carries the rate limit headers (the plugin sends them
+// once it is loaded); a baseline answer must carry none.
+func waitReady(t *testing.T, e *edge, limited bool) {
 	t.Helper()
 	c := newClient()
+	defer c.CloseIdleConnections()
 	deadline := time.Now().Add(60 * time.Second)
 	last := ""
 	for time.Now().Before(deadline) {
-		req, _ := http.NewRequest(http.MethodPost, e.url(), strings.NewReader(string(chatBody)))
+		req, _ := http.NewRequest(http.MethodPost, e.url(), bytes.NewReader(chatBody))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+benchToken)
 		resp, err := c.Do(req)
 		if err == nil {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
+			headers := resp.Header.Get("X-RateLimit-Limit") != ""
+			if resp.StatusCode == http.StatusOK && headers == limited {
 				return
 			}
-			last = fmt.Sprintf("%d %s", resp.StatusCode, body)
+			if resp.StatusCode == http.StatusOK && headers && !limited {
+				t.Fatalf("%s: the baseline answered with rate limit headers", e.baseURL)
+			}
+			last = fmt.Sprintf("%d (rate limit headers: %v) %s", resp.StatusCode, headers, body)
 		} else {
 			last = err.Error()
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	t.Fatalf("%s never answered 200; last: %s", e.baseURL, last)
-}
-
-// limited reports whether the edge's responses carry rate limit headers.
-func limited(t *testing.T, e *edge) bool {
-	_, h, err := send(newClient(), e.url())
-	require.NoError(t, err)
-	return h.Get("X-RateLimit-Limit") != ""
+	t.Fatalf("%s never answered 200 with the limiter as expected (limited %v); last: %s", e.baseURL, limited, last)
 }
 
 // result is one measured period.
@@ -351,6 +351,7 @@ type result struct {
 // latency percentiles of the measured period.
 func load(e *edge, rate int, warmup, measure time.Duration) result {
 	c := newClient()
+	defer c.CloseIdleConnections()
 	interval := time.Second / time.Duration(rate)
 	total := int((warmup + measure) / interval)
 	skip := int(warmup / interval)
@@ -421,10 +422,6 @@ func TestRateLimiterLatency(t *testing.T) {
 	for run := 1; run <= s.runs; run++ {
 		for _, name := range s.configs {
 			e := startEdge(t, name, upstreamURL, pluginBin, redisURL)
-			if want := name != "baseline"; limited(t, e) != want {
-				e.stop()
-				t.Fatalf("%s: rate limit headers present = %v, want %v (is the limiter running?)", name, !want, want)
-			}
 			r := load(e, s.rate, s.warmup, s.measure)
 			e.stop()
 			t.Logf("run %d %-15s p50 %8s  p99 %8s  (%d requests, %d errors)", run, name, r.p50, r.p99, r.sent, r.errors)

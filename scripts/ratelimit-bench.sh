@@ -40,7 +40,15 @@ configs=${RLBENCH_CONFIGS:-baseline,plugin-kv,plugin-redis,builtin-memory,builti
 if [ -z "${RLBENCH_REDIS_URL:-}" ] && [[ ",$configs," == *-redis,* ]]; then
 	container=$(docker run -d --rm -p 127.0.0.1::6379 redis:7.2-alpine)
 	port=$(docker port "$container" 6379/tcp | head -1 | sed 's/.*://')
-	until docker exec "$container" redis-cli ping >/dev/null 2>&1; do sleep 0.2; done
+	tries=0
+	until docker exec "$container" redis-cli ping >/dev/null 2>&1; do
+		tries=$((tries + 1))
+		if [ "$tries" -ge 300 ]; then
+			echo "Redis did not answer within 60s" >&2
+			exit 1
+		fi
+		sleep 0.2
+	done
 	export RLBENCH_REDIS_URL="redis://127.0.0.1:$port/0"
 fi
 
