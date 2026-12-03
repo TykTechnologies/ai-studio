@@ -333,6 +333,7 @@ TABLE llms
   column `selectable_models` JSON
   column `tracing_content_mode_max` text
   column `tracing_propagation_opt_out` numeric NOT NULL DEFAULT false
+  column `rate_limit_rules` JSON
   column `allow_internal_host` numeric NOT NULL DEFAULT false
   index CREATE INDEX `idx_llm_active` ON `llms`(`is_active`)
   index CREATE INDEX `idx_llm_namespace` ON `llms`(`namespace`)

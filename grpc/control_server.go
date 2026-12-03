@@ -1823,6 +1823,13 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 
 	governedLLMs := s.loadGovernedMetadata(models.GovernedObjectTypeLLM)
 
+	// Built-in rate limiting (snapshot_rate_limits.go): an LLM must not
+	// reach edges without its rules, so a read failure fails the build.
+	rateLimitRules, err := snapshotRateLimitRules(s.db, llms)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read rate-limit rules: %w", err)
+	}
+
 	// A filter's position in its chain; when it sits in several chains the
 	// lowest position is reported on the FilterConfig (the per-LLM order is
 	// what FilterIds carries).
@@ -1956,6 +1963,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			MetadataSecretsEncrypted:           metadataSecrets,
 			AllowInternalHost:                  llm.AllowInternalHost,
 			SelectableModels:                   selectableModelsJSON,
+			RateLimitRules:                     rateLimitRules[llm.ID],
 			FilterIds:        filterIDs,
 			PluginIds:        llmPluginOrder[llm.ID],
 			CreatedAt:        timestamppb.New(llm.CreatedAt),
@@ -2125,6 +2133,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	snapshot.PromptTemplates = snapshotPromptTemplates(s.db, apps, takenAt)
 	snapshot.GuardrailExceptions = snapshotGuardrailExceptions(s.db, apps, takenAt)
 	snapshot.GuardrailCapabilities = snapshotGuardrailCapabilities(apps)
+	snapshot.RateLimitSettings = s.snapshotRateLimitSettings(namespace)
 
 	// Get Filters for namespace
 	var filters []models.Filter

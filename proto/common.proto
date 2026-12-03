@@ -68,6 +68,37 @@ message LLMConfig {
   // (JSON array; TAS-35); empty when none, so the bridge uses default_model.
   // Edges released before it ignore the field and use default_model.
   string selectable_models = 36;
+  // Built-in rate limiting (TAS-50): the LLM's rate-limit rules in
+  // evaluation order. Edges released before it ignore the field (and keep
+  // enforcing through the Rate Limiter plugin, if installed).
+  repeated RateLimitRule rate_limit_rules = 37;
+}
+
+// RateLimitRule is one rate-limit rule of an LLM (pkg/ratelimit.Rule).
+message RateLimitRule {
+  string name = 1;
+  bool enabled = 2;
+  string action = 3;          // enforce | log
+  string limit_type = 4;      // requests | tokens | concurrent
+  int64 limit_value = 5;
+  int32 window_seconds = 6;   // not used by concurrent rules
+  repeated string models = 7; // requested model names; empty is every model
+  map<string, string> match = 8;
+  repeated string dimensions = 9;
+  string counter_group = 10;  // keys the rule's counters
+  int32 position = 11;        // evaluation order, lower first
+}
+
+// RateLimitSettings is how the edges of a namespace store rate-limit
+// counters (TAS-50). The Redis URL (which can carry a password) and the
+// password travel encrypted like an LLM key; a value the hub could not
+// resolve arrives as refused-credential-reference and is never used.
+message RateLimitSettings {
+  string namespace = 1;               // the row's namespace; "" is the default row
+  string backend = 2;                 // memory | redis
+  string redis_url_encrypted = 3;
+  string redis_password_encrypted = 4;
+  bool fail_open = 5;
 }
 
 // AppConfig represents an application configuration with embedded relationships
@@ -427,6 +458,11 @@ message ConfigurationSnapshot {
   // what needs the capability without an exception (the LLM second
   // opinion's soften mode). An App not listed is unattested (acting).
   repeated AppGuardrailCapabilityConfig guardrail_capabilities = 21;
+
+  // Built-in rate limiting (TAS-50): the counter storage settings for this
+  // snapshot's namespace: its own row, else the default row, else absent
+  // (edges count in memory). Edges released before it ignore the field.
+  RateLimitSettings rate_limit_settings = 22;
 }
 
 // AppGuardrailCapabilityConfig is an App's attested guardrail capability.

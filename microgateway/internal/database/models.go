@@ -91,6 +91,10 @@ type LLM struct {
 	// cap) and whether traceparent propagation to its upstream is off.
 	TracingContentModeMax    string `json:"tracing_content_mode_max"`
 	TracingPropagationOptOut bool   `gorm:"not null;default:false" json:"tracing_propagation_opt_out"`
+	// RateLimitRules is the hub LLM's built-in rate-limit rules (TAS-50) as
+	// a JSON array of pkg/ratelimit.Rule in evaluation order; NULL when it
+	// has none. Read with RateLimitRuleSet.
+	RateLimitRules JSON `gorm:"type:json" json:"-"`
 
 	// Relationships
 	Apps    []App           `gorm:"many2many:app_llms;"`
