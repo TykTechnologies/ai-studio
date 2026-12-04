@@ -2111,8 +2111,13 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	logger.Debugf("Stream proxy path: upstreamPath=%s + remainingPath=%s = %s", upstreamBasePath, remainingPath, upstreamURL.Path)
 	upstreamURL.RawQuery = r.URL.RawQuery
 
-	// Use r.Body directly as CopyRequestBody has already replaced it with a readable one.
-	upstreamReq, err := http.NewRequestWithContext(r.Context(), r.Method, upstreamURL.String(), r.Body)
+	// Send reqBody, the body as the filters left it, from a bytes.Reader so the
+	// request carries its length. Behind an io.NopCloser (as r.Body is) Go
+	// sees no length and sends the body chunked over HTTP/1.1, or with no
+	// content-length over HTTP/2, which some upstreams refuse (Anthropic on
+	// Azure AI Foundry: 400 no_content_length_header; TAS-82). It also sets
+	// GetBody, so the transport can resend the body on a retry.
+	upstreamReq, err := http.NewRequestWithContext(r.Context(), r.Method, upstreamURL.String(), bytes.NewReader(reqBody))
 	if err != nil {
 		respondWithError(w, http.StatusInternalServerError, "failed to create upstream request for streaming", err, false)
 		return
@@ -2120,6 +2125,10 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// Clear the Auth header, some vendors don't use it for auth and return error if its present(e.g Google AI)
 	r.Header.Del("Authorization")
 	upstreamReq.Header = r.Header.Clone()
+	// The length is upstreamReq.ContentLength; the caller's framing headers
+	// describe the body before any filter rewrote it.
+	upstreamReq.Header.Del("Content-Length")
+	upstreamReq.Header.Del("Transfer-Encoding")
 	// The loopback failover marker is ours alone; never show it to a vendor.
 	stripFailoverHeaders(upstreamReq.Header)
 	// Nor the X-Tyk-* agent tracing headers, in every edition.
