@@ -33,8 +33,9 @@ const tokenBindingsDebounce = time.Second
 
 // tokenBindingsCacheMaxAge bounds how long a cached namespace table is
 // used without a change event: a backstop for a change that reaches no
-// event on this replica.
-const tokenBindingsCacheMaxAge = time.Minute
+// event on this replica. Under the 30 s heartbeat, so such a change still
+// reaches an edge within a heartbeat, as before the cache.
+const tokenBindingsCacheMaxAge = 25 * time.Second
 
 // tokenBindingTables caches each namespace's live table and its hash, so a
 // push reads a namespace once for all its edges and heartbeats read no
@@ -208,9 +209,9 @@ func (s *ControlServer) stopTokenBindingsPush() {
 }
 
 // pushTokenBindings sends each edge connected to this replica what changed
-// in its namespace's table, read once per namespace (the cache). A disconnected edge (its Stream nil until the
-// stale sweep removes it) is skipped: it gets the full table when it
-// registers again.
+// in its namespace's table, read once per namespace (the cache). A
+// disconnected edge (its Stream nil until the stale sweep removes it) is
+// skipped: it gets the full table when it registers again.
 func (s *ControlServer) pushTokenBindings() {
 	type target struct {
 		edge   *EdgeInstanceConnection
