@@ -151,7 +151,7 @@ DATABASE_DSN="postgres://username:password@localhost:5432/microgateway?sslmode=r
 | `EDGE_NAMESPACE` | string | `""` | Namespace for configuration filtering |
 | `EDGE_RECONNECT_INTERVAL` | duration | `5s` | First reconnection delay; doubles per failed attempt up to 30s (or this value, if longer). With `CONTROL_ENDPOINTS`, an attempt is one pass over the list |
 | `EDGE_HEARTBEAT_INTERVAL` | duration | `30s` | Heartbeat frequency to control |
-| `EDGE_SYNC_TIMEOUT` | duration | `10s` | Unused: the setting is accepted but nothing reads it |
+| `EDGE_SYNC_TIMEOUT` | duration | `10s` | How long an edge's first start waits for the control plane's token binding table when token issuers are configured; when it expires the edge serves the table it stored (none: token clients are refused) |
 
 ### Edge Authentication Configuration
 

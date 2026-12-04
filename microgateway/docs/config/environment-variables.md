@@ -212,7 +212,7 @@ Complete reference for all microgateway environment variables organized by funct
 | `EDGE_AUTH_TOKEN` | - | Authentication token for control connection |
 | `EDGE_RECONNECT_INTERVAL` | 5s | First reconnection delay; doubles up to 30s. With `CONTROL_ENDPOINTS` it applies once per pass over the list, after every endpoint has failed |
 | `EDGE_HEARTBEAT_INTERVAL` | 30s | Heartbeat interval |
-| `EDGE_SYNC_TIMEOUT` | 10s | Unused: the setting is accepted but nothing reads it |
+| `EDGE_SYNC_TIMEOUT` | 10s | How long an edge's first start waits for the control plane's token binding table when token issuers are configured; when it expires the edge serves the table it stored (none: token clients are refused) |
 
 ### Edge TLS Settings
 | Variable | Default | Description |
