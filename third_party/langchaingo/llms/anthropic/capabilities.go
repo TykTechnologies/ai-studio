@@ -27,7 +27,7 @@ type Capabilities struct {
 // ErrForcedToolChoiceUnsupported is wrapped by the error returned, before
 // anything is sent, when tool_choice is "required" or a named function and
 // the model is NoForcedToolChoice.
-var ErrForcedToolChoiceUnsupported = errors.New("forced tool_choice is not supported")
+var ErrForcedToolChoiceUnsupported = errors.New("tool_choice any/tool is not supported")
 
 // noSamplingModels reject temperature/top_p/top_k. Matched against
 // NormalizeModelID; every Mythos model is in the family.

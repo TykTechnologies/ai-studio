@@ -155,7 +155,7 @@ func generateMessagesContent(ctx context.Context, o *LLM, messages []llms.Messag
 		return nil, fmt.Errorf("anthropic: %w", err)
 	}
 	if caps.NoForcedToolChoice && toolChoice != nil && (toolChoice.Type == "any" || toolChoice.Type == "tool") {
-		return nil, fmt.Errorf("anthropic: %w: tool_choice any/tool is not supported by %s; use auto", ErrForcedToolChoiceUnsupported, model)
+		return nil, fmt.Errorf("anthropic: %w by %s; use auto", ErrForcedToolChoiceUnsupported, model)
 	}
 
 	betaHeaders, thinking := extractThinkingOptions(o, opts)
