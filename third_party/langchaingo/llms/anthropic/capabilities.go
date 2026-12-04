@@ -22,6 +22,10 @@ type Capabilities struct {
 	AdaptiveThinkingOnly bool
 	// NoForcedToolChoice: the model rejects tool_choice "any" and "tool".
 	NoForcedToolChoice bool
+	// ThinksByDefault: with no thinking option the model runs adaptive
+	// thinking, which counts toward max_tokens, and a response can begin
+	// with thinking blocks.
+	ThinksByDefault bool
 }
 
 // ErrForcedToolChoiceUnsupported is wrapped by the error returned, before
@@ -59,6 +63,16 @@ var noForcedToolChoiceModels = map[string]bool{
 	"claude-fable-5-2":  true,
 	"claude-mythos-5-1": true,
 	"claude-mythos-5-2": true,
+}
+
+// thinksByDefaultModels run adaptive thinking when the request has no
+// thinking option. Every Fable and Mythos model is in the family.
+var thinksByDefaultModels = map[string]bool{
+	"claude-opus-5":     true,
+	"claude-opus-5-5":   true,
+	"claude-sonnet-5":   true,
+	"claude-sonnet-5-5": true,
+	"claude-haiku-5-5":  true,
 }
 
 var (
@@ -99,5 +113,7 @@ func ModelCapabilities(model string) Capabilities {
 		NoSampling:           noSampling,
 		AdaptiveThinkingOnly: noSampling || adaptiveOnlyModels[id],
 		NoForcedToolChoice:   noForcedToolChoiceModels[id],
+		ThinksByDefault: thinksByDefaultModels[id] ||
+			strings.HasPrefix(id, "claude-fable") || strings.HasPrefix(id, "claude-mythos"),
 	}
 }

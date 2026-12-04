@@ -533,3 +533,27 @@ role: assistant
 		})
 	}
 }
+
+// Tyk: a thinking block survives the round trip through stored history
+// unchanged, empty text included.
+func TestThinkingContentRoundTrip(t *testing.T) {
+	in := MessageContent{Role: ChatMessageTypeAI, Parts: []ContentPart{
+		ThinkingContent{Thinking: "", Signature: "sig-1"},
+		TextContent{Text: "4"},
+		ToolCall{ID: "t1", Type: "function", FunctionCall: &FunctionCall{Name: "f", Arguments: "{}"}},
+	}}
+	b, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out MessageContent
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Parts) != 3 {
+		t.Fatalf("parts: %d", len(out.Parts))
+	}
+	if got, ok := out.Parts[0].(ThinkingContent); !ok || got != (ThinkingContent{Signature: "sig-1"}) {
+		t.Fatalf("thinking part: %#v", out.Parts[0])
+	}
+}

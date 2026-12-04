@@ -42,7 +42,8 @@ func TestModelCapabilities(t *testing.T) {
 	none := Capabilities{}
 	adaptive := Capabilities{AdaptiveThinkingOnly: true}
 	noSampling := Capabilities{NoSampling: true, AdaptiveThinkingOnly: true}
-	strict := Capabilities{NoSampling: true, AdaptiveThinkingOnly: true, NoForcedToolChoice: true}
+	strict := Capabilities{NoSampling: true, AdaptiveThinkingOnly: true, NoForcedToolChoice: true, ThinksByDefault: true}
+	thinks := Capabilities{NoSampling: true, AdaptiveThinkingOnly: true, ThinksByDefault: true}
 	for model, want := range map[string]Capabilities{
 		// Sonnet 5.5 in every ID form.
 		"claude-sonnet-5-5":                            strict,
@@ -56,15 +57,15 @@ func TestModelCapabilities(t *testing.T) {
 		"claude-fable-5-2":                             strict,
 		"claude-mythos-5-1":                            strict,
 		"claude-mythos-5-2":                            strict,
-		"claude-mythos-5":                              noSampling,
-		"claude-mythos-preview":                        noSampling,
-		"claude-fable-5":                               noSampling,
-		"claude-opus-5":                                noSampling,
+		"claude-mythos-5":                              thinks,
+		"claude-mythos-preview":                        thinks,
+		"claude-fable-5":                               thinks,
+		"claude-opus-5":                                thinks,
 		"claude-opus-4-8":                              noSampling,
 		"claude-opus-4-7":                              noSampling,
 		"us.anthropic.claude-opus-4-7-v1:0":            noSampling,
-		"claude-sonnet-5":                              noSampling,
-		"claude-haiku-5-5":                             noSampling,
+		"claude-sonnet-5":                              thinks,
+		"claude-haiku-5-5":                             thinks,
 		"claude-opus-4-6":                              adaptive,
 		"claude-sonnet-4-6":                            adaptive,
 		"claude-sonnet-4-6@default":                    adaptive,
