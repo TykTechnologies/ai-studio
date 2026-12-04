@@ -3,6 +3,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -750,9 +751,16 @@ func (h *HybridGatewayService) storeAppFromPullOnMiss(pbApp *pb.AppConfig) error
 	return storePulledApp(h.db, pbApp)
 }
 
+// errNoAppStore: an App the control plane sent cannot be stored, as there
+// is no database.
+var errNoAppStore = errors.New("this edge has no database to store the App in")
+
 // storePulledApp stores an App the control plane sent on a miss (an App
 // key's validation, a token client's resolution) with its grants.
 func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
+	if db == nil {
+		return errNoAppStore
+	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		// Build App record from proto
 		app := &database.App{

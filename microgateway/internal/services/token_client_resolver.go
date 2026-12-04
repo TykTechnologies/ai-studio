@@ -311,7 +311,11 @@ func (a *TokenAuthenticator) resolveClientOnce(ctx context.Context, res *tokenau
 			c.remember(key, tokenClientAnswer{status: pb.ProvisionTokenClientResponse_REFUSED, until: now.Add(tokenClientErrorTTL), err: err, bound: bound, tableVersion: tableVersion}, now)
 			return refuse(tokenauth.ReasonUnknownClient, err)
 		}
-		if err := storePulledApp(a.db, resp.App); err != nil {
+		if err := storePulledApp(a.db, resp.App); errors.Is(err, errNoAppStore) {
+			// Without a database the App could not be served.
+			c.remember(key, tokenClientAnswer{status: pb.ProvisionTokenClientResponse_REFUSED, until: now.Add(tokenClientRefusedTTL), err: err, bound: bound, tableVersion: tableVersion}, now)
+			return refuse(tokenauth.ReasonUnknownClient, err)
+		} else if err != nil {
 			return 0, err
 		}
 		a.appStored(resp.AppId)

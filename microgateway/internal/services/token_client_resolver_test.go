@@ -462,3 +462,17 @@ func TestTokenClients_KeptAnswerNeedsNoFlight(t *testing.T) {
 	<-flight
 	assert.Equal(t, 1, f.hub.count())
 }
+
+// Without a database a resolved client's App cannot be stored: the client
+// is refused, and nothing panics. (Visor #1286)
+func TestTokenClients_NoDatabaseRefusesAResolvedClient(t *testing.T) {
+	f := newResolverFixture(t)
+	f.a.db = nil
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return readyApp(63), nil
+	}
+	var err error
+	require.NotPanics(t, func() { _, err = f.auth("good:nodb:support") })
+	assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err))
+	assert.ErrorIs(t, err, errNoAppStore)
+}
