@@ -359,24 +359,41 @@ func TestPushTokenBindingsSkipsDisconnectedEdges(t *testing.T) {
 	assert.True(t, tokenBindingMessages(live)[0].Full, "nothing sent before: the full table")
 }
 
-// countTokenBindingReads counts the queries that read the binding table.
-func countTokenBindingReads(t *testing.T, db *gorm.DB) *atomic.Int32 {
+// tokenBindingReads observes the queries that read the binding table.
+type tokenBindingReads struct {
+	n atomic.Int32
+	// during, when set, runs inside each such query.
+	during atomic.Pointer[func()]
+}
+
+// tokenBindingReadsServer is setupTestServer with tokenBindingReads hooked
+// into its database. The hooks are registered before the server starts its
+// goroutines: registering a gorm callback while queries run is a data race.
+func tokenBindingReadsServer(t *testing.T) (*ControlServer, *gorm.DB, *tokenBindingReads) {
 	t.Helper()
-	var n atomic.Int32
-	name := "test:count_token_binding_reads"
-	require.NoError(t, db.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
-		if tx.Statement.Table == "app_token_bindings" {
-			n.Add(1)
+	t.Setenv("MICROGATEWAY_ENCRYPTION_KEY", testEncryptionKey)
+	db := setupTestDB(t)
+	reads := &tokenBindingReads{}
+	hook := func(tx *gorm.DB) {
+		if tx.Statement.Table != "app_token_bindings" {
+			return
 		}
-	}))
-	t.Cleanup(func() { _ = db.Callback().Query().Remove(name) })
-	return &n
+		reads.n.Add(1)
+		if f := reads.during.Load(); f != nil {
+			(*f)()
+		}
+	}
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:token_binding_reads", hook))
+	require.NoError(t, db.Callback().Row().Before("gorm:row").Register("test:token_binding_reads", hook))
+	server, err := NewControlServer(&Config{GRPCHost: "localhost", AuthToken: testAuthToken, MaxConcurrentStreams: 100}, db)
+	require.NoError(t, err)
+	return server, db, reads
 }
 
 // A push reads each namespace's table once, whatever the number of its
 // edges. (Visor on #1256)
 func TestPushTokenBindingsReadsANamespaceOnce(t *testing.T) {
-	server, db := setupTestServer(t, nil)
+	server, db, reads := tokenBindingReadsServer(t)
 	t.Cleanup(server.Stop)
 	a := &models.App{Name: "a", IsActive: true}
 	require.NoError(t, a.Create(db))
@@ -389,27 +406,27 @@ func TestPushTokenBindingsReadsANamespaceOnce(t *testing.T) {
 		server.edgeConnections[id] = &EdgeInstanceConnection{EdgeID: id, Namespace: ns, Stream: streams[id], LastHeartbeat: time.Now()}
 	}
 	server.edgeMutex.Unlock()
-	reads := countTokenBindingReads(t, db)
+	reads.n.Store(0)
 
 	server.pushTokenBindings()
 	for id, st := range streams {
 		require.Len(t, tokenBindingMessages(st), 1, id)
 	}
-	assert.EqualValues(t, 2, reads.Load(), "one read per namespace (default and eu), not per edge")
+	assert.EqualValues(t, 2, reads.n.Load(), "one read per namespace (default and eu), not per edge")
 }
 
 // Heartbeats read the cached hash; a change event drops it, so the next
 // heartbeat carries the changed table's hash. (Visor on #1256)
 func TestTokenBindingHashIsCachedUntilAChange(t *testing.T) {
-	server, db := setupTestServer(t, nil)
+	server, db, reads := tokenBindingReadsServer(t)
 	t.Cleanup(server.Stop)
 	a := &models.App{Name: "a", IsActive: true}
 	require.NoError(t, a.Create(db))
-	reads := countTokenBindingReads(t, db)
+	reads.n.Store(0)
 
 	empty := server.tokenBindingHash("default")
 	assert.Equal(t, empty, server.tokenBindingHash("default"))
-	assert.EqualValues(t, 1, reads.Load(), "the second heartbeat reads the cache")
+	assert.EqualValues(t, 1, reads.n.Load(), "the second heartbeat reads the cache")
 
 	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: a.ID, IssuerID: 1, ClientID: "c", ApprovalStatus: models.TokenBindingApproved}).Error)
 	assert.Equal(t, empty, server.tokenBindingHash("default"), "no event yet: the cached hash")
@@ -422,17 +439,13 @@ func TestTokenBindingHashIsCachedUntilAChange(t *testing.T) {
 	// A change while the table is read: what was read is not cached over
 	// it, so the next heartbeat reads again.
 	server.tokenBindingTables.invalidate()
-	name := "test:change_during_read"
-	require.NoError(t, db.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
-		if tx.Statement.Table == "app_token_bindings" {
-			server.tokenBindingTables.invalidate()
-		}
-	}))
-	before := reads.Load()
+	change := server.tokenBindingTables.invalidate
+	reads.during.Store(&change)
+	before := reads.n.Load()
 	server.tokenBindingHash("default")
-	require.NoError(t, db.Callback().Query().Remove(name))
+	reads.during.Store(nil)
 	server.tokenBindingHash("default")
-	assert.EqualValues(t, before+2, reads.Load(), "the read that met a change was not cached")
+	assert.EqualValues(t, before+2, reads.n.Load(), "the read that met a change was not cached")
 }
 
 // An unlicensed namespace's edges get the empty binding table, in pushes
