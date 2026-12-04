@@ -67,7 +67,7 @@ export const TOOL_RESULT_SAMPLES = {
   openai: openAIToolSample({}),
   ollama: { ...openAIToolSample({ tool_name: "fetch_url" }), model: "llama3.1" },
   anthropic: {
-    model: "claude-sonnet-4-5",
+    model: "claude-sonnet-5-5",
     max_tokens: 1024,
     messages: [
       { role: "user", content: "Summarise https://example.com/pricing" },
@@ -385,7 +385,7 @@ const ScriptTestPanel = ({ script, filterType, kind = "script", config = null, f
               name="model_name"
               value={testInput.model_name}
               onChange={handleInputChange}
-              placeholder="gpt-4, claude-3-opus, etc."
+              placeholder="gpt-4, claude-sonnet-5-5, etc."
               helperText="Model identifier (available in script as input.model_name)"
             />
           </Grid>

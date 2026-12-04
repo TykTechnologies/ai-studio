@@ -182,6 +182,19 @@ func TestDefaultLLMsUseBootstrapModels(t *testing.T) {
 		assert.NoError(t, err, "expected a seeded provider for vendor %q", vendor)
 		assert.Equal(t, want, llm.DefaultModel)
 	}
+
+	// TAS-76: a fresh install seeds Anthropic on Claude Sonnet 5.5, whose
+	// catalogue entry sends no sampling parameter (it rejects them).
+	var anthropic LLM
+	require.NoError(t, db.Where("vendor = ?", ANTHROPIC).First(&anthropic).Error)
+	assert.Equal(t, "claude-sonnet-5-5", anthropic.DefaultModel)
+	for _, s := range DefaultLLMSettings() {
+		if s.ModelName == "claude-sonnet-5-5" {
+			assert.Zero(t, s.Temperature)
+			assert.Zero(t, s.TopP)
+			assert.Zero(t, s.TopK)
+		}
+	}
 }
 
 // A default an administrator deleted is not seeded again on the next start,

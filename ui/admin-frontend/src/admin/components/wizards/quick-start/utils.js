@@ -41,14 +41,14 @@ const PROVIDER_CONFIG = {
     formatBody: 'openai'
   },
   anthropic: {
-    defaultModel: 'claude-3-5-sonnet-20240620',
+    defaultModel: 'claude-sonnet-5-5',
     getEndpointPath: (endpoint) => `${endpoint}v1/messages`,
     headers: () => [
       '-H "Content-Type: application/json"',
       '-H "x-api-key: YOUR_SECRET"',
       '-H "anthropic-version: 2023-06-01"'
     ],
-    formatBody: 'openai'
+    formatBody: 'anthropic'
   },
   google_ai: {
     defaultModel: 'gemini-1.5-flash',
@@ -108,6 +108,15 @@ const formatBody = {
     "max_tokens": ${maxTokens}
   }`,
   
+  // No temperature: Claude Sonnet 5.5 rejects any non-default value.
+  anthropic: (model, promptText, temperature, maxTokens) => `{
+    "model": "${model}",
+    "messages": [
+      {"role": "user", "content": "${promptText}"}
+    ],
+    "max_tokens": ${maxTokens}
+  }`,
+
   google: (model, promptText, temperature, maxTokens) => `{
     "contents": [{
       "parts":[{"text": "${promptText}"}]

@@ -293,7 +293,7 @@ const RouteCard = ({
                 value={route.target.model}
                 onChange={(e) => onUpdateTarget(index, { model: e.target.value })}
                 error={Boolean(errors[`route_${index}_model`])}
-                helperText={errors[`route_${index}_model`] || "e.g. gpt-4o or claude-opus-4"}
+                helperText={errors[`route_${index}_model`] || "e.g. gpt-4o or claude-sonnet-5-5"}
                 required
               />
             </Grid>

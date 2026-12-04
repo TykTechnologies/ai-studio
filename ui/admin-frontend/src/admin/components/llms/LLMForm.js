@@ -763,7 +763,7 @@ const LLMForm = () => {
                 name="default_model"
                 value={llm.default_model}
                 onChange={handleChange}
-                helperText="Specify the default model to use for this model provider (e.g., gpt-4, claude-2)"
+                helperText="Specify the default model to use for this model provider (e.g., gpt-4, claude-sonnet-5-5)"
               />
             </Grid>
           </Grid>

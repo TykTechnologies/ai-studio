@@ -98,27 +98,21 @@ const modelPresets = {
     repetition_penalty: 0,
   },
 
-  // ========== Anthropic Claude 4.5 Family (December 2025) ==========
-  "Anthropic Claude Opus 4.5": {
-    model_name: "claude-opus-4-5-20251101",
-    temperature: 1.0,
-    max_tokens: 64000,
-    top_p: 1.0,
+  // ========== Anthropic Claude Sonnet 5.5 (December 2026) ==========
+  // Temperature and top_p 0 are not sent: Sonnet 5.5 rejects any
+  // non-default sampling value.
+  "Anthropic Claude Sonnet 5.5": {
+    model_name: "claude-sonnet-5-5",
+    temperature: 0,
+    max_tokens: 128000,
+    top_p: 0,
     top_k: 0,
     min_length: 0,
-    max_length: 200000,
+    max_length: 1000000,
     repetition_penalty: 0,
   },
-  "Anthropic Claude Sonnet 4.5": {
-    model_name: "claude-sonnet-4-5-20250929",
-    temperature: 1.0,
-    max_tokens: 64000,
-    top_p: 1.0,
-    top_k: 0,
-    min_length: 0,
-    max_length: 200000, // 1M available with beta header
-    repetition_penalty: 0,
-  },
+
+  // ========== Anthropic Claude 4.5 Family ==========
   "Anthropic Claude Haiku 4.5": {
     model_name: "claude-haiku-4-5-20251001",
     temperature: 1.0,
@@ -130,7 +124,32 @@ const modelPresets = {
     repetition_penalty: 0,
   },
 
-  // ========== Anthropic Claude 4 Family ==========
+  // ========== Anthropic Claude (Legacy) ==========
+  // Deprecated or retired on the Claude API per Anthropic's model-deprecations
+  // page (checked December 2026); some stay available on Bedrock.
+  // Opus 4.5: deprecated, retires January 22, 2027.
+  "Anthropic Claude Opus 4.5": {
+    model_name: "claude-opus-4-5-20251101",
+    temperature: 1.0,
+    max_tokens: 64000,
+    top_p: 1.0,
+    top_k: 0,
+    min_length: 0,
+    max_length: 200000,
+    repetition_penalty: 0,
+  },
+  // Sonnet 4.5: retired November 30, 2026.
+  "Anthropic Claude Sonnet 4.5": {
+    model_name: "claude-sonnet-4-5-20250929",
+    temperature: 1.0,
+    max_tokens: 64000,
+    top_p: 1.0,
+    top_k: 0,
+    min_length: 0,
+    max_length: 200000, // 1M available with beta header
+    repetition_penalty: 0,
+  },
+  // Claude 4: retired June 15, 2026.
   "Anthropic Claude Sonnet 4": {
     model_name: "claude-sonnet-4-20250514",
     temperature: 1.0,
@@ -151,8 +170,7 @@ const modelPresets = {
     max_length: 200000,
     repetition_penalty: 0,
   },
-
-  // ========== Anthropic Claude 3.5 Family (Legacy) ==========
+  // Claude 3.5: retired October 28, 2025 (Sonnet) and February 19, 2026 (Haiku).
   "Anthropic Claude 3.5 Sonnet": {
     model_name: "claude-3-5-sonnet-20241022",
     temperature: 1.0,
