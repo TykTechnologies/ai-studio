@@ -32,6 +32,7 @@ import { describeLimit, fromFormRule, move, newRule, toFormRule, toPayload } fro
 let draftKeys = 0;
 // Rules not saved yet have no id; key keeps them apart in the list.
 const withKey = (rule) => ({ ...rule, key: rule.id ? `id-${rule.id}` : `new-${++draftKeys}` });
+const blankRule = () => ({ ...newRule(), key: undefined });
 
 /**
  * The rate limits of one LLM (TAS-50), in evaluation order. Edits stay in
@@ -40,9 +41,21 @@ const withKey = (rule) => ({ ...rule, key: rule.id ? `id-${rule.id}` : `new-${++
  * and the drawer keeps the edits on screen and offers a reload. readOnly
  * (no LLM write) shows the rules without edit controls. onRules gets the
  * stored rules after each load and save. hasAllowedModels (whether the LLM
- * has an allowed-models list) feeds the rule form's warnings.
+ * has an allowed-models list) feeds the rule form's warnings. startAdding
+ * opens the add-rule form once the rules have loaded, so the load cannot
+ * wipe a rule added meanwhile (ignored when readOnly).
  */
-const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], hasAllowedModels, readOnly = false, onRules }) => {
+const RateLimitsDrawer = ({
+  open,
+  onClose,
+  llmId,
+  llmName,
+  modelOptions = [],
+  hasAllowedModels,
+  readOnly = false,
+  startAdding = false,
+  onRules,
+}) => {
   const onRulesRef = useRef(onRules);
   onRulesRef.current = onRules;
   const [rules, setRules] = useState([]);
@@ -55,6 +68,7 @@ const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], ha
   const [editing, setEditing] = useState(null); // form rule being edited
   const [dragFrom, setDragFrom] = useState(null);
   const [confirmClose, setConfirmClose] = useState(false);
+  const pendingAdd = useRef(false); // startAdding, until the next successful load
 
   // Closing with unsaved edits asks first: they would be lost.
   const requestClose = () => (dirty ? setConfirmClose(true) : onClose());
@@ -75,6 +89,10 @@ const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], ha
       setVersion(data.version || 0);
       setDirty(false);
       onRulesRef.current?.(data.rules || []);
+      if (pendingAdd.current) {
+        pendingAdd.current = false;
+        setEditing(blankRule());
+      }
     } catch (err) {
       setError(err?.response?.data?.errors?.[0]?.detail || "Failed to load the rate limits.");
     } finally {
@@ -83,8 +101,9 @@ const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], ha
   }, [llmId]);
 
   useEffect(() => {
+    pendingAdd.current = open && startAdding && !readOnly;
     if (open && llmId) load();
-  }, [open, llmId, load]);
+  }, [open, llmId, load, startAdding, readOnly]);
 
   const change = (next) => {
     setRules(next);
@@ -255,7 +274,7 @@ const RateLimitsDrawer = ({ open, onClose, llmId, llmName, modelOptions = [], ha
       </Box>
       {!readOnly && (
         <Box sx={{ p: 2, display: "flex", gap: 1, justifyContent: "space-between", borderTop: 1, borderColor: "divider" }}>
-          <Button onClick={() => setEditing({ ...newRule(), key: undefined })} disabled={loading}>
+          <Button onClick={() => setEditing(blankRule())} disabled={loading}>
             Add rate limit
           </Button>
           <Button variant="contained" onClick={save} disabled={!dirty || saving || loading}>

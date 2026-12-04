@@ -194,6 +194,24 @@ describe("RateLimitsDrawer", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
+  it("with startAdding, opens the add form only once the rules have loaded", async () => {
+    let resolveGet;
+    apiClient.get.mockReturnValue(new Promise((resolve) => (resolveGet = resolve)));
+    renderDrawer({ startAdding: true });
+    expect(screen.queryByRole("dialog", { name: "Add rate limit" })).not.toBeInTheDocument();
+
+    resolveGet(ruleSet(stored));
+    const dialog = await screen.findByRole("dialog", { name: "Add rate limit" });
+    fireEvent.change(within(dialog).getByLabelText(/Name/), { target: { value: "Early" } });
+    fireEvent.change(within(dialog).getByRole("spinbutton", { name: /^Limit/ }), { target: { value: "10" } });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "User (App owner)" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add rate limit" })).not.toBeInTheDocument());
+    expect(rows()).toHaveLength(3);
+    expect(within(rows()[2]).getByText("Early")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
   it("is read-only without LLM write", async () => {
     renderDrawer({ readOnly: true });
     await screen.findByText("Per app");
@@ -227,6 +245,7 @@ describe("RateLimitsSection", () => {
   it("counts the rules and opens the drawer to manage them", async () => {
     renderSection(["llms:read", "llms:write"]);
     expect(await screen.findByText("2 rate limits.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add rate limit" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Manage rate limits" }));
     expect(await screen.findByRole("button", { name: "Add rate limit" })).toBeInTheDocument();
   });
@@ -236,6 +255,33 @@ describe("RateLimitsSection", () => {
     fireEvent.click(await screen.findByRole("button", { name: "View rate limits" }));
     expect(await screen.findByText("Per app")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add rate limit" })).not.toBeInTheDocument();
+  });
+
+  it("offers Add rate limit when there are none, opening straight into the form", async () => {
+    apiClient.get.mockResolvedValue(ruleSet([]));
+    renderSection(["llms:read", "llms:write"]);
+    expect(await screen.findByText("No rate limits.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add rate limit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add rate limit" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add rate limit" })).not.toBeInTheDocument());
+    expect(screen.getByText("No rate limits on this LLM.")).toBeInTheDocument();
+  });
+
+  it("opens Manage rate limits without the form, and has no add button once rules exist", async () => {
+    apiClient.get.mockResolvedValue(ruleSet([]));
+    renderSection(["llms:read", "llms:write"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Manage rate limits" }));
+    expect(await screen.findByText("No rate limits on this LLM.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Add rate limit" })).not.toBeInTheDocument();
+  });
+
+  it("shows no add button to read-only users", async () => {
+    apiClient.get.mockResolvedValue(ruleSet([]));
+    renderSection(["llms:read"]);
+    expect(await screen.findByText("No rate limits.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add rate limit" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "View rate limits" })).toBeInTheDocument();
   });
 
   it("takes the count from the drawer's save, with no fetch on close", async () => {
