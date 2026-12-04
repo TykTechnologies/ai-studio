@@ -392,7 +392,7 @@ func (s *ControlServer) pushTokenBindings() <-chan struct{} {
 func (s *ControlServer) activeEdgeStream(edge *EdgeInstanceConnection) pb.ConfigurationSyncService_SubscribeToChangesServer {
 	s.edgeMutex.RLock()
 	defer s.edgeMutex.RUnlock()
-	if !s.isEdgeStreamActive(edge) {
+	if s.edgeConnections[edge.EdgeID] != edge || !s.isEdgeStreamActive(edge) {
 		return nil
 	}
 	return edge.Stream
