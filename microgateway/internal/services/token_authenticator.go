@@ -9,6 +9,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/rs/zerolog/log"
 )
@@ -48,6 +49,10 @@ type TokenAuthenticator struct {
 	// of each reading again in turn.
 	reloadErrAt time.Time
 	reloadErr   error
+
+	// clients resolves clients the table does not name, or whose App this
+	// edge does not hold, with the control plane (auto-provisioning).
+	clients tokenClients
 }
 
 // fedTokenAuth names the installed snapshot the validator was fed (from
@@ -141,10 +146,22 @@ func (a *TokenAuthenticator) Authenticate(ctx context.Context, credential string
 	if store == nil {
 		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonUnknownClient, IssuerSlug: res.IssuerSlug, Err: errors.New("no binding table")}
 	}
-	appID, ok := store.Lookup(uint32(res.IssuerID), res.TenantID, res.ClientID)
-	if !ok {
-		// Auto-provisioning (TAS-51 task 7) hooks in here.
-		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonUnknownClient, IssuerSlug: res.IssuerSlug}
+	key := tokenbinding.Key{IssuerID: uint32(res.IssuerID), TenantID: res.TenantID, ClientID: res.ClientID}
+	appID, ok := store.Lookup(key.IssuerID, key.TenantID, key.ClientID)
+	if ok {
+		held, err := a.hasApp(appID)
+		if err != nil {
+			return nil, err
+		}
+		if held {
+			return &TokenAuthentication{AppID: uint(appID), Result: res}, nil
+		}
+	}
+	// Not bound here (auto-provisioning), or bound to an App this edge
+	// does not hold yet: the control plane resolves it.
+	appID, err = a.resolveClient(ctx, res, key, ok, appID)
+	if err != nil {
+		return nil, err
 	}
 	return &TokenAuthentication{AppID: uint(appID), Result: res}, nil
 }

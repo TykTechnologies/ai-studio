@@ -747,7 +747,13 @@ func (h *HybridGatewayService) Stop() {
 // This ensures the App exists in local SQLite for subsequent LLM access checks.
 // Uses upsert semantics - creates if not exists, updates if exists.
 func (h *HybridGatewayService) storeAppFromPullOnMiss(pbApp *pb.AppConfig) error {
-	return h.db.Transaction(func(tx *gorm.DB) error {
+	return storePulledApp(h.db, pbApp)
+}
+
+// storePulledApp stores an App the control plane sent on a miss (an App
+// key's validation, a token client's resolution) with its grants.
+func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
+	return db.Transaction(func(tx *gorm.DB) error {
 		// Build App record from proto
 		app := &database.App{
 			Model: gorm.Model{

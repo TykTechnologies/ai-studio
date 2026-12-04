@@ -623,6 +623,19 @@ func (c *SimpleEdgeClient) ValidateTokenOnDemandContext(ctx context.Context, tok
 	return resp, nil
 }
 
+// ProvisionTokenClient asks the control plane to resolve a token client
+// (TAS-51): an App for an unbound client, or the App of a bound one this
+// edge does not hold. ctx bounds the call (the provisioning timeout).
+func (c *SimpleEdgeClient) ProvisionTokenClient(ctx context.Context, req *pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+	_, client := c.connection()
+	if client == nil {
+		return nil, fmt.Errorf("not connected to control instance")
+	}
+	req.EdgeId = c.config.HubSpoke.EdgeID
+	req.EdgeNamespace = c.config.HubSpoke.EdgeNamespace
+	return client.ProvisionTokenClient(c.createAuthContext(ctx), req)
+}
+
 // maxHeldReloads bounds the pushes held while no reload handler is set.
 // Each push asks for the same thing (pull the current configuration), so
 // dropping the oldest loses nothing but its answer; control retries it.

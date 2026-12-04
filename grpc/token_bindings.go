@@ -154,7 +154,8 @@ type edgeTokenBindings struct {
 // (tokenBindingsChanged), as fast as an App key is revoked.
 // As in snapshot_guardrail_exceptions, the default namespace also matches
 // Apps whose namespace is 'default'.
-func liveTokenBindings(db *gorm.DB, namespace string) (tokenbinding.Table, error) {
+// only, when given, limits the read to those clients.
+func liveTokenBindings(db *gorm.DB, namespace string, only ...tokenbinding.Key) (tokenbinding.Table, error) {
 	var rows []struct {
 		IssuerID     uint
 		TenantID     string
@@ -169,6 +170,18 @@ func liveTokenBindings(db *gorm.DB, namespace string) (tokenbinding.Table, error
 		Where("app_token_bindings.approval_status = ? AND apps.is_active = ? AND token_issuers.enabled = ?", models.TokenBindingApproved, true, true).
 		Where("(users.id IS NULL OR users.disabled = ?)", false)
 	q = q.Where("(apps.namespace = '' OR apps.namespace = ?)", namespace)
+	if len(only) > 0 {
+		const byKey = "app_token_bindings.issuer_id = ? AND app_token_bindings.tenant_id = ? AND app_token_bindings.client_id = ?"
+		match := db.Session(&gorm.Session{NewDB: true})
+		for i, k := range only {
+			if i == 0 {
+				match = match.Where(byKey, k.IssuerID, k.TenantID, k.ClientID)
+			} else {
+				match = match.Or(byKey, k.IssuerID, k.TenantID, k.ClientID)
+			}
+		}
+		q = q.Where(match)
+	}
 	if err := q.Select("app_token_bindings.issuer_id", "app_token_bindings.tenant_id", "app_token_bindings.client_id",
 		"app_token_bindings.app_id", "apps.credential_id").Scan(&rows).Error; err != nil {
 		return nil, err

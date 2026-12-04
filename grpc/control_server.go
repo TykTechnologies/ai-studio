@@ -114,6 +114,10 @@ type ControlServer struct {
 	edgeExceptionHitsOnce sync.Once
 	edgeExceptionHits     *services.GuardrailExceptionHits
 
+	// tokenClientProvisioner auto-provisions Apps for token clients
+	// (ProvisionTokenClient); nil: bound clients only.
+	tokenClientProvisioner TokenClientProvisioner
+
 	db     *gorm.DB
 	config *Config
 

@@ -29,6 +29,7 @@ const (
 	ConfigurationSyncService_SendAnalyticsPulse_FullMethodName     = "/microgateway.ConfigurationSyncService/SendAnalyticsPulse"
 	ConfigurationSyncService_SendPluginControlBatch_FullMethodName = "/microgateway.ConfigurationSyncService/SendPluginControlBatch"
 	ConfigurationSyncService_SyncCredentials_FullMethodName        = "/microgateway.ConfigurationSyncService/SyncCredentials"
+	ConfigurationSyncService_ProvisionTokenClient_FullMethodName   = "/microgateway.ConfigurationSyncService/ProvisionTokenClient"
 )
 
 // ConfigurationSyncServiceClient is the client API for ConfigurationSyncService service.
@@ -61,6 +62,13 @@ type ConfigurationSyncServiceClient interface {
 	// (EDGE_CREDENTIAL_SYNC=full, Enterprise). A Community or older control
 	// plane answers Unimplemented.
 	SyncCredentials(ctx context.Context, in *CredentialSyncRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[CredentialSyncPage], error)
+	// ProvisionTokenClient resolves a token client (TAS-51) the edge cannot
+	// serve from its binding table and database: a client with no binding is
+	// auto-provisioned an App when the token's permissions match a template
+	// mapping; a bound client whose App the edge does not hold gets the App.
+	// Synchronous, bounded by the edge's provision_timeout_seconds. A
+	// Community or older control plane answers Unimplemented.
+	ProvisionTokenClient(ctx context.Context, in *ProvisionTokenClientRequest, opts ...grpc.CallOption) (*ProvisionTokenClientResponse, error)
 }
 
 type configurationSyncServiceClient struct {
@@ -173,6 +181,16 @@ func (c *configurationSyncServiceClient) SyncCredentials(ctx context.Context, in
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type ConfigurationSyncService_SyncCredentialsClient = grpc.ServerStreamingClient[CredentialSyncPage]
 
+func (c *configurationSyncServiceClient) ProvisionTokenClient(ctx context.Context, in *ProvisionTokenClientRequest, opts ...grpc.CallOption) (*ProvisionTokenClientResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ProvisionTokenClientResponse)
+	err := c.cc.Invoke(ctx, ConfigurationSyncService_ProvisionTokenClient_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ConfigurationSyncServiceServer is the server API for ConfigurationSyncService service.
 // All implementations must embed UnimplementedConfigurationSyncServiceServer
 // for forward compatibility.
@@ -203,6 +221,13 @@ type ConfigurationSyncServiceServer interface {
 	// (EDGE_CREDENTIAL_SYNC=full, Enterprise). A Community or older control
 	// plane answers Unimplemented.
 	SyncCredentials(*CredentialSyncRequest, grpc.ServerStreamingServer[CredentialSyncPage]) error
+	// ProvisionTokenClient resolves a token client (TAS-51) the edge cannot
+	// serve from its binding table and database: a client with no binding is
+	// auto-provisioned an App when the token's permissions match a template
+	// mapping; a bound client whose App the edge does not hold gets the App.
+	// Synchronous, bounded by the edge's provision_timeout_seconds. A
+	// Community or older control plane answers Unimplemented.
+	ProvisionTokenClient(context.Context, *ProvisionTokenClientRequest) (*ProvisionTokenClientResponse, error)
 	mustEmbedUnimplementedConfigurationSyncServiceServer()
 }
 
@@ -239,6 +264,9 @@ func (UnimplementedConfigurationSyncServiceServer) SendPluginControlBatch(contex
 }
 func (UnimplementedConfigurationSyncServiceServer) SyncCredentials(*CredentialSyncRequest, grpc.ServerStreamingServer[CredentialSyncPage]) error {
 	return status.Errorf(codes.Unimplemented, "method SyncCredentials not implemented")
+}
+func (UnimplementedConfigurationSyncServiceServer) ProvisionTokenClient(context.Context, *ProvisionTokenClientRequest) (*ProvisionTokenClientResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ProvisionTokenClient not implemented")
 }
 func (UnimplementedConfigurationSyncServiceServer) mustEmbedUnimplementedConfigurationSyncServiceServer() {
 }
@@ -406,6 +434,24 @@ func _ConfigurationSyncService_SyncCredentials_Handler(srv interface{}, stream g
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type ConfigurationSyncService_SyncCredentialsServer = grpc.ServerStreamingServer[CredentialSyncPage]
 
+func _ConfigurationSyncService_ProvisionTokenClient_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ProvisionTokenClientRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ConfigurationSyncServiceServer).ProvisionTokenClient(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ConfigurationSyncService_ProvisionTokenClient_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ConfigurationSyncServiceServer).ProvisionTokenClient(ctx, req.(*ProvisionTokenClientRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ConfigurationSyncService_ServiceDesc is the grpc.ServiceDesc for ConfigurationSyncService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -440,6 +486,10 @@ var ConfigurationSyncService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SendPluginControlBatch",
 			Handler:    _ConfigurationSyncService_SendPluginControlBatch_Handler,
+		},
+		{
+			MethodName: "ProvisionTokenClient",
+			Handler:    _ConfigurationSyncService_ProvisionTokenClient_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

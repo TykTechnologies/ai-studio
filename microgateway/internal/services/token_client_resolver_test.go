@@ -1,0 +1,268 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+// fakeTokenClients is a control plane answering ProvisionTokenClient.
+type fakeTokenClients struct {
+	mu     sync.Mutex
+	asked  []*pb.ProvisionTokenClientRequest
+	answer func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error)
+	delay  time.Duration
+}
+
+func (f *fakeTokenClients) ProvisionTokenClient(ctx context.Context, req *pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+	f.mu.Lock()
+	f.asked = append(f.asked, req)
+	answer, delay := f.answer, f.delay
+	f.mu.Unlock()
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return answer(req)
+}
+
+func (f *fakeTokenClients) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.asked)
+}
+
+func readyApp(id uint32) *pb.ProvisionTokenClientResponse {
+	return &pb.ProvisionTokenClientResponse{
+		Status: pb.ProvisionTokenClientResponse_READY, AppId: id,
+		App: &pb.AppConfig{Id: id, Name: "Auto: Support", IsActive: true, LlmIds: []uint32{}, CreatedAt: timestamppb.Now(), UpdatedAt: timestamppb.Now()},
+	}
+}
+
+func installProvisioning(enabled, requireApproval bool, timeoutSeconds int32) {
+	installTokenAuth(nil, &pb.TokenAuthSettingsConfig{AutoProvisionEnabled: enabled, RequireApproval: requireApproval, ProvisionTimeoutSeconds: timeoutSeconds})
+}
+
+type resolverFixture struct {
+	a     *TokenAuthenticator
+	store *TokenBindingStore
+	hub   *fakeTokenClients
+}
+
+func newResolverFixture(t *testing.T) *resolverFixture {
+	t.Helper()
+	resetInstalledTokenAuth(t)
+	db := setupEdgeSyncTestDB(t)
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
+	tokenauth.Register(func() tokenauth.Validator { return &stubValidator{} })
+	t.Cleanup(func() { tokenauth.Register(nil) })
+	store, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	f := &resolverFixture{a: NewTokenAuthenticator(db, tokenFakeDecrypt, store), store: store, hub: &fakeTokenClients{}}
+	f.a.SetTokenClientResolver(f.hub)
+	installProvisioning(true, false, 3)
+	return f
+}
+
+func (f *resolverFixture) auth(credential string) (*TokenAuthentication, error) {
+	return f.a.Authenticate(context.Background(), "Bearer "+credential, EndpointTokenAuthSetting{})
+}
+
+// Without approval a new client with permissions is resolved by the
+// control plane on its first request: the App it sends is stored and the
+// request served; the next requests are served without asking again.
+// (plugin: TestHandler_FirstSeenClientWithoutApproval)
+func TestTokenClients_FirstSeenClientIsServed(t *testing.T) {
+	f := newResolverFixture(t)
+	f.hub.answer = func(req *pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return readyApp(50), nil
+	}
+
+	auth, err := f.auth("good:new:support,billing")
+	require.NoError(t, err)
+	assert.EqualValues(t, 50, auth.AppID)
+	require.Equal(t, 1, f.hub.count())
+	assert.Equal(t, &pb.ProvisionTokenClientRequest{IssuerId: 7, TenantId: "t", ClientId: "new", Permissions: []string{"support", "billing"}}, f.hub.asked[0])
+	var app database.App
+	require.NoError(t, f.a.db.First(&app, 50).Error, "the App is stored")
+	assert.True(t, app.IsActive)
+
+	_, err = f.auth("good:new:support")
+	require.NoError(t, err)
+	// Then the binding arrives on the stream.
+	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "new"}: 50})))
+	_, err = f.auth("good:new:support")
+	require.NoError(t, err)
+	assert.Equal(t, 1, f.hub.count(), "asked once")
+}
+
+// A control plane that does not answer within the provisioning timeout
+// refuses the request; it is asked again after a short while.
+func TestTokenClients_Timeout(t *testing.T) {
+	f := newResolverFixture(t)
+	installProvisioning(true, false, 1)
+	f.hub.delay = 5 * time.Second
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return readyApp(50), nil
+	}
+	start := time.Now()
+	_, err := f.auth("good:slow:support")
+	assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err))
+	assert.Less(t, time.Since(start), 3*time.Second, "bounded by provision_timeout_seconds")
+}
+
+// A first-seen client whose App awaits approval is refused with
+// pending_approval, and the control plane is asked again at most once per
+// interval: requests in between are refused at once, whatever their token
+// asks for. (plugin: TestHandler_FirstSeenClientIsPending,
+// TestHandler_HeldClientIsRefusedAtOnce, TestGatewayListener_KeepsApprovalMarker)
+func TestTokenClients_PendingClientIsHeld(t *testing.T) {
+	f := newResolverFixture(t)
+	installProvisioning(true, true, 3)
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return &pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_PENDING, AppId: 60}, nil
+	}
+	for _, cred := range []string{"good:gated:admin", "good:gated:admin", "good:gated:support"} {
+		_, err := f.auth(cred)
+		assert.Equal(t, tokenauth.ReasonPendingApproval, tokenauth.ReasonOf(err), cred)
+	}
+	assert.Equal(t, 1, f.hub.count())
+	ans, ok := f.a.clients.answer(tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: "gated"}, time.Now().Add(tokenClientPendingTTL-time.Minute))
+	require.True(t, ok, "held for the pending interval")
+	assert.Equal(t, pb.ProvisionTokenClientResponse_PENDING, ans.status)
+}
+
+// A client held while approval was required is asked about again once the
+// approval setting changes, instead of waiting out the interval. (plugin:
+// TestHandler_ApprovalSwitchedOffAsksAgain)
+func TestTokenClients_ApprovalSwitchedOffAsksAgain(t *testing.T) {
+	f := newResolverFixture(t)
+	installProvisioning(true, true, 3)
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return &pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_PENDING, AppId: 60}, nil
+	}
+	_, err := f.auth("good:c:support")
+	require.Equal(t, tokenauth.ReasonPendingApproval, tokenauth.ReasonOf(err))
+
+	installProvisioning(true, false, 3)
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return readyApp(60), nil
+	}
+	auth, err := f.auth("good:c:support")
+	require.NoError(t, err)
+	assert.EqualValues(t, 60, auth.AppID)
+	assert.Equal(t, 2, f.hub.count())
+}
+
+// Nothing is asked when auto-provisioning is off or the token carries no
+// permissions; a refused client is not asked about again for a while; an
+// unreachable or older control plane refuses the client.
+func TestTokenClients_Refusals(t *testing.T) {
+	f := newResolverFixture(t)
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return &pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_REFUSED, Reason: "no mapping"}, nil
+	}
+	_, err := f.auth("good:no-perms")
+	assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err))
+	assert.Zero(t, f.hub.count())
+
+	for range 3 {
+		_, err = f.auth("good:stranger:nothing")
+		assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err))
+	}
+	assert.Equal(t, 1, f.hub.count(), "a refusal is kept")
+
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return nil, status.Error(codes.Unimplemented, "unknown method")
+	}
+	_, err = f.auth("good:old-hub:support")
+	assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err))
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return nil, errors.New("down")
+	}
+	_, err = f.auth("good:down:support")
+	assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err))
+
+	installProvisioning(false, false, 3)
+	n := f.hub.count()
+	_, err = f.auth("good:off:support")
+	assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err))
+	assert.Equal(t, n, f.hub.count(), "auto-provisioning off: nothing asked")
+}
+
+// A client the binding table names, whose App this edge does not hold yet
+// (bound or approved since the edge last synced), gets its App from the
+// control plane, whether or not auto-provisioning is on.
+func TestTokenClients_BoundClientsAppIsPulled(t *testing.T) {
+	f := newResolverFixture(t)
+	installProvisioning(false, false, 3)
+	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "bound"}: 70})))
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return readyApp(70), nil
+	}
+
+	auth, err := f.auth("good:bound")
+	require.NoError(t, err)
+	assert.EqualValues(t, 70, auth.AppID)
+	_, err = f.auth("good:bound")
+	require.NoError(t, err)
+	assert.Equal(t, 1, f.hub.count(), "the App is held now")
+}
+
+// Requests for one client wait for a single question to the control plane.
+func TestTokenClients_OneQuestionPerClient(t *testing.T) {
+	f := newResolverFixture(t)
+	f.hub.delay = 200 * time.Millisecond
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return readyApp(80), nil
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			auth, err := f.auth("good:busy:support")
+			if assert.NoError(t, err) {
+				assert.EqualValues(t, 80, auth.AppID)
+			}
+		}()
+	}
+	wg.Wait()
+	assert.Equal(t, 1, f.hub.count())
+}
+
+// A held client whose App is approved meanwhile is served once its binding
+// arrives, without waiting out the pending interval: the edge asks the
+// control plane for the App it now does not hold.
+func TestTokenClients_ApprovedClientIsServedOnItsBinding(t *testing.T) {
+	f := newResolverFixture(t)
+	installProvisioning(true, true, 3)
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return &pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_PENDING, AppId: 90}, nil
+	}
+	_, err := f.auth("good:waiting:admin")
+	require.Equal(t, tokenauth.ReasonPendingApproval, tokenauth.ReasonOf(err))
+
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return readyApp(90), nil
+	}
+	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "waiting"}: 90})))
+	auth, err := f.auth("good:waiting:admin")
+	require.NoError(t, err)
+	assert.EqualValues(t, 90, auth.AppID)
+}

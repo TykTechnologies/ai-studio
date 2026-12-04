@@ -268,7 +268,13 @@ func (v *stubValidator) Validate(_ context.Context, credential string, issuerIDs
 	if !strings.HasPrefix(c, "good:") {
 		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonUnknownIssuer}
 	}
-	return &tokenauth.Result{IssuerID: 7, IssuerSlug: "idp", TenantID: "t", ClientID: strings.TrimPrefix(c, "good:"), Subject: "sub"}, nil
+	// good:<client>[:<permission>,...]
+	client, perms, _ := strings.Cut(strings.TrimPrefix(c, "good:"), ":")
+	res := &tokenauth.Result{IssuerID: 7, IssuerSlug: "idp", TenantID: "t", ClientID: client, Subject: "sub"}
+	if perms != "" {
+		res.Permissions = strings.Split(perms, ",")
+	}
+	return res, nil
 }
 
 func (v *stubValidator) updateCount() int {
