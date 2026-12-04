@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -25,23 +26,46 @@ type TokenAuthEndpoints interface {
 // is served with app keys there for at most this long.
 const embeddedTokenAuthTTL = 2 * time.Second
 
+// embeddedTokenAuthReadTimeout bounds the embedded gateway's read of the
+// endpoints with token auth.
+const embeddedTokenAuthReadTimeout = 5 * time.Second
+
+// embeddedTokenAuth is the embedded gateway's copy, read without a lock
+// while it is fresh; refreshMu lets one request read the database when it
+// is stale, and the others waiting take what it read.
 var embeddedTokenAuth struct {
-	mu  sync.Mutex
+	cur       atomic.Pointer[embeddedTokenAuthSet]
+	refreshMu sync.Mutex
+}
+
+type embeddedTokenAuthSet struct {
 	db  *gorm.DB
 	at  time.Time
 	set map[string]bool
+}
+
+func (e *embeddedTokenAuthSet) freshFor(db *gorm.DB) bool {
+	return e != nil && e.db == db && time.Since(e.at) < embeddedTokenAuthTTL
 }
 
 // EndpointsWithTokenAuth implements TokenAuthEndpoints for the embedded
 // gateway.
 func (s *Service) EndpointsWithTokenAuth(ctx context.Context) (map[string]bool, error) {
 	c := &embeddedTokenAuth
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.db == s.DB && c.set != nil && time.Since(c.at) < embeddedTokenAuthTTL {
-		return c.set, nil
+	if cur := c.cur.Load(); cur.freshFor(s.DB) {
+		return cur.set, nil
 	}
-	rows, err := models.ListEndpointTokenAuth(s.DB.WithContext(ctx))
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
+	if cur := c.cur.Load(); cur.freshFor(s.DB) {
+		return cur.set, nil
+	}
+	// Not cancelled with this request: the requests waiting here take
+	// what it reads. Bounded, so a stalled database fails these requests
+	// (closed) rather than holding them.
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), embeddedTokenAuthReadTimeout)
+	defer cancel()
+	rows, err := models.ListEndpointTokenAuth(s.DB.WithContext(readCtx))
 	if err != nil {
 		return nil, err
 	}
@@ -51,6 +75,6 @@ func (s *Service) EndpointsWithTokenAuth(ctx context.Context) (map[string]bool, 
 			set[models.EndpointKey(r.ObjectType, r.ObjectID)] = true
 		}
 	}
-	c.db, c.at, c.set = s.DB, time.Now(), set
+	c.cur.Store(&embeddedTokenAuthSet{db: s.DB, at: time.Now(), set: set})
 	return set, nil
 }

@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"errors"
-	"strconv"
 	"sync"
 	"sync/atomic"
 
@@ -40,9 +39,10 @@ type TokenAuthenticator struct {
 
 	validator tokenauth.Validator // nil: none registered (CE)
 
-	mu      sync.Mutex         // guards the validator feed
-	fedFrom *tokenAuthSnapshot // the installed snapshot the validator has
-	fed     bool               // fedFrom is set (nil: nothing installed)
+	mu sync.Mutex // serialises the validator feed
+	// fed is the installed snapshot the validator has, read without a
+	// lock on every request (nil: never fed).
+	fed atomic.Pointer[fedTokenAuth]
 
 	// endpoints is the endpoints' token auth as of a config generation,
 	// read without a lock on every request; reloadMu serialises reloads.
@@ -50,10 +50,14 @@ type TokenAuthenticator struct {
 	reloadMu  sync.Mutex
 }
 
+// fedTokenAuth names the installed snapshot the validator was fed (from
+// is nil when nothing was installed).
+type fedTokenAuth struct{ from *tokenAuthSnapshot }
+
 // endpointTokenAuths is the endpoints' token auth read at gen.
 type endpointTokenAuths struct {
 	gen      uint64
-	settings map[string]EndpointTokenAuthSetting
+	settings map[endpointKey]EndpointTokenAuthSetting
 }
 
 // NewTokenAuthenticator returns the edge's token authenticator. decrypt
@@ -65,8 +69,11 @@ func NewTokenAuthenticator(db *gorm.DB, decrypt func(string) (string, error)) *T
 	return &TokenAuthenticator{db: db, decrypt: decrypt, validator: tokenauth.New()}
 }
 
-func endpointKey(objectType string, id uint) string {
-	return objectType + "/" + strconv.FormatUint(uint64(id), 10)
+// endpointKey names an endpoint in endpointTokenAuths: a lookup builds no
+// string.
+type endpointKey struct {
+	objectType string
+	id         uint
 }
 
 // Endpoint returns the token auth of an endpoint (objectType is a
@@ -87,15 +94,15 @@ func (a *TokenAuthenticator) Endpoint(objectType string, id uint) (setting Endpo
 			if err := a.db.Find(&rows).Error; err != nil {
 				return EndpointTokenAuthSetting{}, false, err
 			}
-			m := make(map[string]EndpointTokenAuthSetting, len(rows))
+			m := make(map[endpointKey]EndpointTokenAuthSetting, len(rows))
 			for _, r := range rows {
-				m[endpointKey(r.ObjectType, r.ObjectID)] = EndpointTokenAuthSetting{IssuerIDs: r.IssuerIDs, AllowAppKeys: r.AllowAppKeys}
+				m[endpointKey{r.ObjectType, r.ObjectID}] = EndpointTokenAuthSetting{IssuerIDs: r.IssuerIDs, AllowAppKeys: r.AllowAppKeys}
 			}
 			cur = &endpointTokenAuths{gen: gen, settings: m}
 			a.endpoints.Store(cur)
 		}
 	}
-	setting, ok = cur.settings[endpointKey(objectType, id)]
+	setting, ok = cur.settings[endpointKey{objectType, id}]
 	return setting, ok, nil
 }
 
@@ -132,16 +139,20 @@ func (a *TokenAuthenticator) Authenticate(ctx context.Context, credential string
 }
 
 // feed gives the validator the installed issuers and settings when they
-// changed since it was last fed.
+// changed since it was last fed. Unchanged (every request but the first
+// after an install), it takes no lock.
 func (a *TokenAuthenticator) feed() {
 	snap := installedTokenAuth.Load()
+	if f := a.fed.Load(); f != nil && f.from == snap {
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.fed && a.fedFrom == snap {
+	if f := a.fed.Load(); f != nil && f.from == snap {
 		return
 	}
 	a.validator.Update(InstalledTokenAuth(a.decrypt))
-	a.fedFrom, a.fed = snap, true
+	a.fed.Store(&fedTokenAuth{from: snap})
 	if snap != nil {
 		log.Debug().Int("issuers", len(snap.issuers)).Msg("Token validator updated with the installed issuers")
 	}
