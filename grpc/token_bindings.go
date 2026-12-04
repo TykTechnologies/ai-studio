@@ -31,6 +31,65 @@ import (
 // tables are pushed.
 const tokenBindingsDebounce = time.Second
 
+// tokenBindingsCacheMaxAge bounds how long a cached namespace table is
+// used without a change event: a backstop for a change that reaches no
+// event on this replica.
+const tokenBindingsCacheMaxAge = time.Minute
+
+// tokenBindingTables caches each namespace's live table and its hash, so a
+// push reads a namespace once for all its edges and heartbeats read no
+// database. A change event (tokenBindingsChanged) drops the cache at once.
+// The tables are shared: never modified.
+type tokenBindingTables struct {
+	mu sync.Mutex
+	// gen counts invalidations: a table read before one is not cached.
+	gen    uint64
+	tables map[string]cachedTokenBindings
+}
+
+type cachedTokenBindings struct {
+	table tokenbinding.Table
+	hash  string
+	at    time.Time
+}
+
+// invalidate drops the cached tables.
+func (c *tokenBindingTables) invalidate() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gen++
+	c.tables = nil
+}
+
+// namespaceTokenBindings is the table of a namespace (as sent to its edges)
+// and its hash, from the cache or read and cached.
+func (s *ControlServer) namespaceTokenBindings(namespace string) (tokenbinding.Table, string, error) {
+	ns := models.CanonicalNamespace(namespace)
+	c := &s.tokenBindingTables
+	c.mu.Lock()
+	if e, ok := c.tables[ns]; ok && time.Since(e.at) < tokenBindingsCacheMaxAge {
+		c.mu.Unlock()
+		return e.table, e.hash, nil
+	}
+	gen := c.gen
+	c.mu.Unlock()
+
+	table, err := liveTokenBindings(s.db, ns)
+	if err != nil {
+		return nil, "", err
+	}
+	hash := table.Hash()
+	c.mu.Lock()
+	if c.gen == gen {
+		if c.tables == nil {
+			c.tables = map[string]cachedTokenBindings{}
+		}
+		c.tables[ns] = cachedTokenBindings{table: table, hash: hash, at: time.Now()}
+	}
+	c.mu.Unlock()
+	return table, hash, nil
+}
+
 // edgeTokenBindings is what this replica last sent one edge.
 type edgeTokenBindings struct {
 	mu   sync.Mutex
@@ -73,11 +132,10 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 	tb := &edge.tokenBindings
 	tb.mu.Lock()
 	defer tb.mu.Unlock()
-	table, err := liveTokenBindings(s.db, models.CanonicalNamespace(edge.Namespace))
+	table, hash, err := s.namespaceTokenBindings(edge.Namespace)
 	if err != nil {
 		return fmt.Errorf("read the token binding table: %w", err)
 	}
-	hash := table.Hash()
 	var msg *pb.TokenBindingTable
 	switch {
 	case full || tb.sent == nil:
@@ -97,19 +155,21 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 }
 
 // tokenBindingHash is the hash of a namespace's table for a heartbeat
-// response; "" when it cannot be read (the edge then keeps its table).
+// response (cached); "" when it cannot be read (the edge then keeps its
+// table).
 func (s *ControlServer) tokenBindingHash(namespace string) string {
-	table, err := liveTokenBindings(s.db, models.CanonicalNamespace(namespace))
+	_, hash, err := s.namespaceTokenBindings(namespace)
 	if err != nil {
 		logger.Log.Warn().Err(err).Str("namespace", namespace).Msg("Failed to read the token binding table for a heartbeat")
 		return ""
 	}
-	return table.Hash()
+	return hash
 }
 
-// tokenBindingsChanged schedules a push of the tables to this replica's
-// edges, once per tokenBindingsDebounce.
+// tokenBindingsChanged drops the cached tables and schedules a push of the
+// tables to this replica's edges, once per tokenBindingsDebounce.
 func (s *ControlServer) tokenBindingsChanged() {
+	s.tokenBindingTables.invalidate()
 	s.tokenBindingsPushMu.Lock()
 	defer s.tokenBindingsPushMu.Unlock()
 	if s.tokenBindingsPushTimer != nil {
@@ -124,7 +184,7 @@ func (s *ControlServer) tokenBindingsChanged() {
 }
 
 // pushTokenBindings sends each edge connected to this replica what changed
-// in its namespace's table. A disconnected edge (its Stream nil until the
+// in its namespace's table, read once per namespace (the cache). A disconnected edge (its Stream nil until the
 // stale sweep removes it) is skipped: it gets the full table when it
 // registers again.
 func (s *ControlServer) pushTokenBindings() {

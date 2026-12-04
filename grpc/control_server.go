@@ -105,6 +105,9 @@ type ControlServer struct {
 	// (tokenBindingsChanged), under tokenBindingsPushMu.
 	tokenBindingsPushMu    sync.Mutex
 	tokenBindingsPushTimer *time.Timer
+	// tokenBindingTables caches each namespace's binding table for pushes
+	// and heartbeats (token_bindings.go).
+	tokenBindingTables tokenBindingTables
 
 	// edgeExceptionHits records the guardrail exception hits edges report
 	// (exceptionHitRecorder).

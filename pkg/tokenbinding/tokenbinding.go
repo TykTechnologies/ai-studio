@@ -57,8 +57,13 @@ func (t Table) Sorted() []*pb.TokenBinding {
 
 // Hash is SHA-256 over the sorted entries, hex.
 func (t Table) Hash() string {
+	return hashSorted(t.Sorted())
+}
+
+// hashSorted is Hash over entries already in Sorted's order.
+func hashSorted(sorted []*pb.TokenBinding) string {
 	h := sha256.New()
-	for _, b := range t.Sorted() {
+	for _, b := range sorted {
 		// Lengths first: tenant and client ids are free text.
 		fmt.Fprintf(h, "%d:%d:%s%d:%s%d\n", b.IssuerId, len(b.TenantId), b.TenantId, len(b.ClientId), b.ClientId, b.AppId)
 	}
@@ -67,7 +72,8 @@ func (t Table) Hash() string {
 
 // Full is the message carrying the whole table.
 func Full(t Table) *pb.TokenBindingTable {
-	return &pb.TokenBindingTable{Full: true, Bindings: t.Sorted(), Hash: t.Hash()}
+	sorted := t.Sorted()
+	return &pb.TokenBindingTable{Full: true, Bindings: sorted, Hash: hashSorted(sorted)}
 }
 
 // Delta is the message that turns old (whose hash is oldHash) into

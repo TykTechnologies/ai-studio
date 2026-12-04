@@ -181,3 +181,58 @@ func TestTokenBindingStore_DeltaForAnotherTable(t *testing.T) {
 	_, ok := store.Lookup(1, "", "c")
 	assert.True(t, ok)
 }
+
+// A delta is stored as its rows: the rows it leaves alone are not
+// rewritten. A delta that could not be stored makes the next one store the
+// whole table, so the stored table catches up. (Visor on #1256)
+func TestTokenBindingStore_DeltaWritesItsRowsOnly(t *testing.T) {
+	db := setupEdgeSyncTestDB(t)
+	store, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	stored := func() tokenbinding.Table {
+		var rows []database.TokenBinding
+		require.NoError(t, db.Find(&rows).Error)
+		out := tokenbinding.Table{}
+		for _, r := range rows {
+			out[tokenbinding.Key{IssuerID: r.IssuerID, TenantID: r.TenantID, ClientID: r.ClientID}] = r.AppID
+		}
+		return out
+	}
+	t1 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: 1, {IssuerID: 1, ClientID: "move"}: 2, {IssuerID: 1, ClientID: "drop"}: 3}
+	require.NoError(t, store.Apply(tokenbinding.Full(t1)))
+
+	var creates, deletes int
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:count_creates", func(tx *gorm.DB) {
+		if tx.Statement.Table == "token_bindings" {
+			creates += int(tx.Statement.ReflectValue.Len())
+		}
+	}))
+	require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register("test:count_deletes", func(tx *gorm.DB) {
+		if tx.Statement.Table == "token_bindings" {
+			deletes++
+		}
+	}))
+	t2 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: 1, {IssuerID: 1, ClientID: "move"}: 9, {IssuerID: 1, ClientID: "new"}: 4}
+	require.NoError(t, store.Apply(tokenbinding.Delta(t1, t1.Hash(), t2)))
+	assert.Equal(t, t2, stored())
+	assert.Equal(t, 2, creates, "the changed and the new row only")
+	assert.Equal(t, 1, deletes, "the removed row only")
+	require.NoError(t, db.Callback().Create().Remove("test:count_creates"))
+	require.NoError(t, db.Callback().Delete().Remove("test:count_deletes"))
+
+	// A delta that cannot be stored is used anyway; the next stores all.
+	boom := errors.New("disk full")
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:refuse", func(tx *gorm.DB) {
+		if tx.Statement.Table == "token_bindings" {
+			_ = tx.AddError(boom)
+		}
+	}))
+	t3 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: 1, {IssuerID: 1, ClientID: "late"}: 5}
+	require.ErrorIs(t, store.Apply(tokenbinding.Delta(t2, t2.Hash(), t3)), boom)
+	_, ok := store.Lookup(1, "", "late")
+	assert.True(t, ok, "used though not stored")
+	require.NoError(t, db.Callback().Create().Remove("test:refuse"))
+	t4 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: 1, {IssuerID: 1, ClientID: "late"}: 5, {IssuerID: 1, ClientID: "last"}: 6}
+	require.NoError(t, store.Apply(tokenbinding.Delta(t3, t3.Hash(), t4)))
+	assert.Equal(t, t4, stored(), "the whole table is stored after a failed write")
+}

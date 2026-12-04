@@ -8,6 +8,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 // TokenBindingStore is the edge's token binding table (TAS-51,
@@ -23,8 +24,11 @@ type TokenBindingStore struct {
 	// or swap it, so lookups never wait on the database.
 	applyMu sync.Mutex
 	mu      sync.RWMutex
-	table tokenbinding.Table
-	hash  string
+	table   tokenbinding.Table
+	hash    string
+	// unstored: the stored table is not the one held (a write failed), so
+	// the next Apply stores the whole table, not a delta. Under applyMu.
+	unstored bool
 }
 
 // NewTokenBindingStore loads the stored table.
@@ -60,6 +64,7 @@ func (s *TokenBindingStore) Lookup(issuerID uint32, tenantID, clientID string) (
 // caller asks for the full table, and the table held is kept. A table that
 // cannot be stored is used anyway (a revocation must not wait for disk
 // space) and the error returned; the next table stored replaces it whole.
+// A delta is stored as its rows only.
 func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 	s.applyMu.Lock()
 	defer s.applyMu.Unlock()
@@ -74,21 +79,51 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 	s.table, s.hash = next, hash
 	s.mu.Unlock()
 
-	rows := make([]database.TokenBinding, 0, len(next))
-	for k, app := range next {
-		rows = append(rows, database.TokenBinding{IssuerID: k.IssuerID, TenantID: k.TenantID, ClientID: k.ClientID, AppID: app})
+	// A full table replaces the stored one; a delta writes only its rows.
+	if msg.Full || s.unstored {
+		err = s.db.Transaction(func(tx *gorm.DB) error { return replaceTokenBindings(tx, next) })
+	} else {
+		err = s.db.Transaction(func(tx *gorm.DB) error { return writeTokenBindingDelta(tx, msg) })
 	}
-	err = s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("1 = 1").Delete(&database.TokenBinding{}).Error; err != nil {
-			return err
-		}
-		if len(rows) == 0 {
-			return nil
-		}
-		return tx.CreateInBatches(rows, 100).Error
-	})
+	s.unstored = err != nil
 	if err = database.NoteWrite(database.WriteConfiguration, err); err != nil {
 		return fmt.Errorf("store the token binding table (it is used, but a restart before the next change loads the previous one): %w", err)
 	}
 	return nil
+}
+
+// replaceTokenBindings stores t in place of the stored table.
+func replaceTokenBindings(tx *gorm.DB, t tokenbinding.Table) error {
+	if err := tx.Where("1 = 1").Delete(&database.TokenBinding{}).Error; err != nil {
+		return err
+	}
+	if len(t) == 0 {
+		return nil
+	}
+	rows := make([]database.TokenBinding, 0, len(t))
+	for k, app := range t {
+		rows = append(rows, database.TokenBinding{IssuerID: k.IssuerID, TenantID: k.TenantID, ClientID: k.ClientID, AppID: app})
+	}
+	return tx.CreateInBatches(rows, 100).Error
+}
+
+// writeTokenBindingDelta stores a delta's removed and changed rows.
+func writeTokenBindingDelta(tx *gorm.DB, msg *pb.TokenBindingTable) error {
+	for _, b := range msg.Removed {
+		if err := tx.Where("issuer_id = ? AND tenant_id = ? AND client_id = ?", b.IssuerId, b.TenantId, b.ClientId).
+			Delete(&database.TokenBinding{}).Error; err != nil {
+			return err
+		}
+	}
+	if len(msg.Bindings) == 0 {
+		return nil
+	}
+	rows := make([]database.TokenBinding, 0, len(msg.Bindings))
+	for _, b := range msg.Bindings {
+		rows = append(rows, database.TokenBinding{IssuerID: b.IssuerId, TenantID: b.TenantId, ClientID: b.ClientId, AppID: b.AppId})
+	}
+	return tx.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "issuer_id"}, {Name: "tenant_id"}, {Name: "client_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"app_id"}),
+	}).CreateInBatches(rows, 100).Error
 }
