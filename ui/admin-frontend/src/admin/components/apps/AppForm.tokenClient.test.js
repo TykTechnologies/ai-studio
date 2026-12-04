@@ -9,6 +9,12 @@ import AppForm from "./AppForm";
 import apiClient, { appToolAPI } from "../../utils/apiClient";
 import { useEdition } from "../../context/EditionContext";
 import { TOKEN_ISSUERS } from "../../../test-utils/tokenAuth";
+import { UnsavedChangesProvider, useUnsavedChanges } from "../../../components/unsaved-changes";
+
+const DirtyProbe = () => {
+  const { isDirty } = useUnsavedChanges();
+  return <span data-testid="registry-dirty">{String(isDirty)}</span>;
+};
 
 // The App form's OAuth client section (TAS-51): saved right after the App,
 // on Create and Edit; hidden in the Community Edition.
@@ -107,11 +113,12 @@ it("binds the client right after creating the App", async () => {
   fireEvent.mouseDown(screen.getByLabelText(/User/));
   fireEvent.click(await screen.findByRole("option", { name: "Test Admin" }));
   await pickIssuer("Entra");
+  fireEvent.change(within(section()).getByLabelText("Tenant ID"), { target: { value: "t7" } });
   fireEvent.change(within(section()).getByLabelText("Client ID"), { target: { value: "c7" } });
   fireEvent.click(screen.getByRole("button", { name: "Add app" }));
 
   await waitFor(() =>
-    expect(apiClient.put).toHaveBeenCalledWith("/apps/6/token-binding", { issuer_id: 1, tenant_id: "", client_id: "c7" }),
+    expect(apiClient.put).toHaveBeenCalledWith("/apps/6/token-binding", { issuer_id: 1, tenant_id: "t7", client_id: "c7" }),
   );
   expect(apiClient.post.mock.invocationCallOrder[0]).toBeLessThan(apiClient.put.mock.invocationCallOrder[0]);
   await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/admin/apps", expect.anything()));
@@ -126,6 +133,7 @@ it("opens the new App with a warning when its client is refused", async () => {
   fireEvent.mouseDown(screen.getByLabelText(/User/));
   fireEvent.click(await screen.findByRole("option", { name: "Test Admin" }));
   await pickIssuer("Entra");
+  fireEvent.change(within(section()).getByLabelText("Tenant ID"), { target: { value: "t1" } });
   fireEvent.change(within(section()).getByLabelText("Client ID"), { target: { value: "taken" } });
   fireEvent.click(screen.getByRole("button", { name: "Add app" }));
 
@@ -154,6 +162,30 @@ it("changes the client on Edit, and shows a conflict with a link to the other Ap
     expect(apiClient.put).toHaveBeenLastCalledWith("/apps/5/token-binding", { issuer_id: 1, tenant_id: "t1", client_id: "c2" }),
   );
   await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/admin/apps", expect.anything()));
+});
+
+it("keeps a refused client's edit guarded after the App is saved", async () => {
+  apiClient.put.mockRejectedValue(conflict);
+  render(
+    <ThemeProvider theme={testTheme}>
+      <MemoryRouter>
+        <PermissionsProvider identity={identity}>
+          <UnsavedChangesProvider>
+            <AppForm />
+            <DirtyProbe />
+          </UnsavedChangesProvider>
+        </PermissionsProvider>
+      </MemoryRouter>
+    </ThemeProvider>,
+  );
+  await waitFor(() => expect(within(section()).getByLabelText("Client ID")).toHaveValue("c1"));
+  expect(screen.getByTestId("registry-dirty")).toHaveTextContent("false");
+  fireEvent.change(within(section()).getByLabelText("Client ID"), { target: { value: "taken" } });
+  await waitFor(() => expect(screen.getByTestId("registry-dirty")).toHaveTextContent("true"));
+  fireEvent.click(screen.getByRole("button", { name: "Update app" }));
+  await screen.findByTestId("token-client-error");
+  expect(apiClient.patch).toHaveBeenCalled();
+  expect(screen.getByTestId("registry-dirty")).toHaveTextContent("true");
 });
 
 it("removes the client on Edit", async () => {

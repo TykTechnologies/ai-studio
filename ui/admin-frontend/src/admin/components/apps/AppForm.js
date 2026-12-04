@@ -37,6 +37,7 @@ import { useEdition } from "../../context/EditionContext";
 import {
   useUnsavedForm,
   useConfirmNavigation,
+  useUnsavedChangesGuard,
 } from "../../../components/unsaved-changes";
 import { listAll } from "../../utils/listAll";
 import AppTeamField from "./AppTeamField";
@@ -164,10 +165,13 @@ const AppForm = () => {
   // "Active" switch is deliberately absent: it PATCHes on click and is
   // labelled as such, so it must never make the form look dirty.
   const dirtyValues = useMemo(
-    () => ({ app, metadataJSON, pluginResourceSelections, tokenClient: tokenClient.draft }),
-    [app, metadataJSON, pluginResourceSelections, tokenClient.draft],
+    () => ({ app, metadataJSON, pluginResourceSelections }),
+    [app, metadataJSON, pluginResourceSelections],
   );
-  const { markSaved } = useUnsavedForm(dirtyValues, { ready: !id || (loaded && tokenClient.ready) });
+  const { markSaved } = useUnsavedForm(dirtyValues, { ready: !id || loaded });
+  // The client has its own guard: it stays dirty until the client is saved,
+  // even after the App itself was (a refused client on Edit).
+  useUnsavedChangesGuard(tokenClient.ready && tokenClient.changed);
   const confirmNavigation = useConfirmNavigation();
   const handleCancel = () => confirmNavigation(() => navigate("/admin/apps"));
 

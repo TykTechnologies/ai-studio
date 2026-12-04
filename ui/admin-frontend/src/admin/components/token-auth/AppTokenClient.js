@@ -43,8 +43,9 @@ const writeError = (err, fallback) => ({
  * writes nothing, so the stored binding is never overwritten blind.
  *
  * `save(appId)` binds, changes or (with every field empty) removes the
- * client when the draft differs from the stored one, and resolves to null
- * or to the error ({ text, appId }), which `saveError` also holds.
+ * client when the draft differs from the stored one (`changed`), and
+ * resolves to null or to the error ({ text, appId }), which `saveError`
+ * also holds. Issuer, tenant id and client id are all required.
  */
 export const useAppTokenClient = ({ appId, active }) => {
   const [binding, setBinding] = useState(null);
@@ -97,8 +98,8 @@ export const useAppTokenClient = ({ appId, active }) => {
         }
       } else {
         const t = trimmed(draft);
-        if (t.issuer_id === "" || !t.client_id) {
-          failure = { text: "Choose the issuer and enter the client id.", appId: null };
+        if (t.issuer_id === "" || !t.tenant_id || !t.client_id) {
+          failure = { text: "Choose the issuer and enter the tenant id and the client id.", appId: null };
         } else {
           try {
             const res = await apiClient.put(`/apps/${targetId}/token-binding`, t);
@@ -114,7 +115,9 @@ export const useAppTokenClient = ({ appId, active }) => {
     [active, loadError, binding, draft],
   );
 
-  return { binding, draft, setDraft, ready, loadError, saveError, save, reload: load };
+  // changed: the draft differs from the stored client (not yet saved).
+  const changed = active && !loadError && !sameClient(draft, toDraft(binding));
+  return { binding, draft, setDraft, ready, changed, loadError, saveError, save, reload: load };
 };
 
 /** The App holding the client, linked, after a refused binding. */
@@ -163,7 +166,7 @@ const ClientFields = ({ draft, setDraft, disabled, issuers, storedIssuer }) => {
         value={draft.tenant_id}
         onChange={set("tenant_id")}
         disabled={disabled}
-        helperText="The token's tenant claim (for example Entra's tid). Leave empty when the issuer has no tenants."
+        helperText="The token's tenant claim (for example Entra's tid). Required."
       />
       <TextField
         label="Client ID"

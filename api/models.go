@@ -576,7 +576,6 @@ type AppInput struct {
 	} `json:"data"`
 }
 
-// AppResponse represents the response for app-related operations
 // AppTokenClientSummary is an App's token client binding as the Apps list
 // shows it.
 type AppTokenClientSummary struct {
@@ -585,6 +584,7 @@ type AppTokenClientSummary struct {
 	AutoProvisioned bool   `json:"auto_provisioned"`
 }
 
+// AppResponse represents the response for app-related operations
 // @Description App response model
 type AppResponse struct {
 	Type       string `json:"type"`

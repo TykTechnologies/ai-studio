@@ -83,6 +83,19 @@ it("binds a client to an App without one", async () => {
   expect(await within(panel()).findByText(/Saved\./)).toBeInTheDocument();
 });
 
+it("asks for the tenant id instead of sending a client without it", async () => {
+  binding = null;
+  renderPanel();
+  await waitFor(() => expect(within(panel()).getByLabelText("Client ID")).toBeEnabled());
+  expect(within(panel()).getByText(/tenant claim .* Required\./)).toBeInTheDocument();
+  fireEvent.mouseDown(within(panel()).getByLabelText("Issuer"));
+  fireEvent.click(await screen.findByRole("option", { name: "Entra" }));
+  fireEvent.change(within(panel()).getByLabelText("Client ID"), { target: { value: "c9" } });
+  fireEvent.click(within(panel()).getByRole("button", { name: "Save client" }));
+  expect(await screen.findByTestId("token-client-error")).toHaveTextContent("enter the tenant id and the client id");
+  expect(apiClient.put).not.toHaveBeenCalled();
+});
+
 it("changes and removes the stored client", async () => {
   renderPanel();
   await waitFor(() => expect(within(panel()).getByLabelText("Client ID")).toHaveValue("c1"));
