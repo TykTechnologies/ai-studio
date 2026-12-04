@@ -20,6 +20,10 @@ import (
 // App carries while it awaits an approver.
 const TokenClientPendingApprovalFlag = "oauth2_pending_approval"
 
+// tokenClientPendingApprovalValue is the flag's value, as auto-provisioning
+// sets it.
+const tokenClientPendingApprovalValue = "awaiting approval"
+
 // tokenClientFlagSetter names the token auth approval in the governance
 // flags' set_by.
 const tokenClientFlagSetter = "token-auth"
@@ -40,8 +44,8 @@ func (s *Service) setTokenBindingStatus(appID uint, from, to string) (bool, erro
 // approved, the flag cleared, and the App and its key activated, so its
 // client authenticates within the binding push. The binding is approved
 // first and the App activated after, so the App is never live while
-// pending; if the App cannot be activated the binding is pending again, and
-// the App stays in the approvals list rather than approved but inactive.
+// pending. It is all or nothing: if any step fails, the binding is pending
+// again and the App inactive and flagged, so it stays in the approvals list.
 func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
 	if _, err := s.GetAppByID(appID); err != nil {
 		return nil, err
@@ -55,8 +59,17 @@ func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
 	}
 	app, err := s.activateApprovedTokenClient(appID, true)
 	if err != nil {
+		// The binding first, so the client authenticates nothing, then the
+		// App as it was: activation may have stopped after clearing the flag
+		// or activating the App.
 		if _, rerr := s.setTokenBindingStatus(appID, models.TokenBindingApproved, models.TokenBindingPending); rerr != nil {
 			logger.Error(fmt.Sprintf("App %d could not be marked pending again after a failed approval: %v", appID, rerr))
+		}
+		inactive := false
+		if _, _, rerr := s.SetAppGovernanceState(appID, &inactive,
+			map[string]string{TokenClientPendingApprovalFlag: tokenClientPendingApprovalValue},
+			"Approval failed; still awaiting approval", tokenClientFlagSetter); rerr != nil {
+			logger.Error(fmt.Sprintf("App %d could not be made inactive and flagged again after a failed approval: %v", appID, rerr))
 		}
 		return nil, fmt.Errorf("activating App %d: %w", appID, err)
 	}

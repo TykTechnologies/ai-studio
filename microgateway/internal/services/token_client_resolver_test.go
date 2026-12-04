@@ -266,3 +266,48 @@ func TestTokenClients_ApprovedClientIsServedOnItsBinding(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 90, auth.AppID)
 }
+
+// A client revoked once its binding reached the table is refused as soon
+// as the table drops it: the hub's earlier READY answer does not outlive a
+// table change. (review ddge.49)
+func TestTokenClients_RevokedAfterItsBindingIsRefusedAtOnce(t *testing.T) {
+	f := newResolverFixture(t)
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return readyApp(50), nil
+	}
+	_, err := f.auth("good:new:support")
+	require.NoError(t, err)
+	key := tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: "new"}
+	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{key: 50})))
+	_, err = f.auth("good:new:support")
+	require.NoError(t, err)
+
+	// Revoked: the hub refuses it and the table drops it.
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return &pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_REFUSED, Reason: "revoked"}, nil
+	}
+	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{})))
+	_, err = f.auth("good:new:support")
+	assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err))
+}
+
+// A client revoked before its binding was ever pushed leaves the table
+// unchanged; the READY answer bridges only the push, so it is refused
+// within tokenClientReadyTTL. (review ddge.49, criterion 6)
+func TestTokenClients_RevokedBeforeItsBindingIsPushedIsRefusedWithinTheBound(t *testing.T) {
+	f := newResolverFixture(t)
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return readyApp(50), nil
+	}
+	_, err := f.auth("good:new:support")
+	require.NoError(t, err)
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return &pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_REFUSED, Reason: "revoked"}, nil
+	}
+
+	// Criterion 6: about a second; the slack is for a loaded CI runner.
+	assert.Eventually(t, func() bool {
+		_, err := f.auth("good:new:support")
+		return tokenauth.ReasonOf(err) == tokenauth.ReasonUnknownClient
+	}, 2*time.Second, 50*time.Millisecond, "refused within the bound")
+}

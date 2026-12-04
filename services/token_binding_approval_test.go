@@ -19,7 +19,7 @@ func pendingTokenClientApp(t *testing.T, svc *Service) *models.App {
 	app, err := svc.CreateApp("Auto: Support [client-1]", "", owner.ID, nil, nil, nil, nil, nil, nil)
 	require.NoError(t, err)
 	inactive := false
-	_, _, err = svc.SetAppGovernanceState(app.ID, &inactive, map[string]string{TokenClientPendingApprovalFlag: "awaiting approval"}, "pending", tokenClientFlagSetter)
+	_, _, err = svc.SetAppGovernanceState(app.ID, &inactive, map[string]string{TokenClientPendingApprovalFlag: tokenClientPendingApprovalValue}, "pending", tokenClientFlagSetter)
 	require.NoError(t, err)
 	require.NoError(t, svc.DB.Create(&models.TokenIssuer{ID: 1, Name: "IdP", Slug: "idp", IssuerURL: "https://idp.example.com", Enabled: true}).Error)
 	require.NoError(t, svc.DB.Create(&models.AppTokenBinding{AppID: app.ID, IssuerID: 1, TenantID: "t", ClientID: "client-1",
@@ -105,8 +105,42 @@ func TestApproveTokenBinding_FailedActivationStaysPending(t *testing.T) {
 	require.ErrorIs(t, err, boom)
 	require.NoError(t, db.Callback().Update().Remove("test:refuse_app_updates"))
 
-	assert.Equal(t, models.TokenBindingPending, tokenBindingStatus(t, db, app.ID))
-	got, err := svc.GetAppByID(app.ID)
+	assertStillPending(t, svc, app.ID)
+}
+
+// assertStillPending: the App is inactive, flagged, its key inactive and its
+// binding pending.
+func assertStillPending(t *testing.T, svc *Service, appID uint) {
+	t.Helper()
+	assert.Equal(t, models.TokenBindingPending, tokenBindingStatus(t, svc.DB, appID))
+	app, err := svc.GetAppByID(appID)
 	require.NoError(t, err)
-	assert.False(t, got.IsActive)
+	assert.False(t, app.IsActive, "the App is inactive")
+	assert.False(t, app.Credential.Active, "its key is inactive")
+	flags, _ := app.Metadata[AppGovernanceFlagsKey].(map[string]interface{})
+	assert.Contains(t, flags, TokenClientPendingApprovalFlag, "the pending flag is kept")
+}
+
+// An approval that fails at the last step, the key, after the App was
+// activated and its flag cleared, undoes those: the App is inactive and
+// flagged again, its binding pending.
+func TestApproveTokenBinding_FailedKeyActivationStaysPending(t *testing.T) {
+	svc, db := setupAppTest(t)
+	app := pendingTokenClientApp(t, svc)
+	require.False(t, app.Credential.Active, "the provisioned key starts inactive")
+	boom := errors.New("refused")
+	require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:refuse_credential_updates", func(tx *gorm.DB) {
+		if tx.Statement.Table == "credentials" {
+			_ = tx.AddError(boom)
+		}
+	}))
+
+	_, err := svc.ApproveTokenBinding(app.ID, 0)
+	require.ErrorIs(t, err, boom)
+	require.NoError(t, db.Callback().Update().Remove("test:refuse_credential_updates"))
+
+	assertStillPending(t, svc, app.ID)
+	_, err = svc.ApproveTokenBinding(app.ID, 0)
+	require.NoError(t, err, "it can be approved once the failure is gone")
+	assertApproved(t, svc, app.ID)
 }

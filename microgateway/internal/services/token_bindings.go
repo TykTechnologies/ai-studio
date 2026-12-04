@@ -29,6 +29,9 @@ type TokenBindingStore struct {
 	// unstored: the stored table is not the one held (a write failed), so
 	// the next Apply stores the whole table, not a delta. Under applyMu.
 	unstored bool
+	// version counts the tables applied, so an answer given under one can
+	// tell any change since, even one back to the same table.
+	version uint64
 }
 
 // NewTokenBindingStore loads the stored table.
@@ -49,6 +52,13 @@ func (s *TokenBindingStore) Hash() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.hash
+}
+
+// Version counts the tables applied; it changes with every Apply.
+func (s *TokenBindingStore) Version() uint64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.version
 }
 
 // Lookup returns the App a client is bound to.
@@ -82,6 +92,7 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 	}
 	s.mu.Lock()
 	s.table, s.hash = next, hash
+	s.version++
 	s.mu.Unlock()
 
 	// A full table replaces the stored one; a delta writes only its rows.

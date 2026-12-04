@@ -36,9 +36,14 @@ const (
 	tokenClientRefusedTTL = time.Minute
 	// The hub could not be asked; asked again soon.
 	tokenClientErrorTTL = 10 * time.Second
-	// A client the hub resolved is served on its word until its binding
-	// reaches the binding table (the next push, about a second).
-	tokenClientReadyTTL = 30 * time.Second
+	// A client the hub resolved is served on its word only to bridge the
+	// push of its binding (debounced a second on the hub), and only while
+	// the binding table is unchanged since the hub was asked. Then the
+	// table decides, so a revocation takes effect within the push. A client
+	// revoked before its binding was ever pushed does not change the table;
+	// it is refused within this bound (criterion 6), when the hub is asked
+	// again.
+	tokenClientReadyTTL = time.Second
 	// defaultProvisionTimeout bounds the call when the settings give none.
 	defaultProvisionTimeout = 10 * time.Second
 	// tokenClientAnswersMax bounds the answers kept; expired ones are
@@ -54,7 +59,10 @@ type tokenClientAnswer struct {
 	// requireApproval is the approval setting the answer was given under:
 	// a pending client is asked about again once it changes.
 	requireApproval bool
-	err             error
+	// tableVersion is the binding table's version when the hub was asked:
+	// a READY answer stands only while no table has been applied since.
+	tableVersion uint64
+	err          error
 }
 
 // tokenClients is the edge's side of ProvisionTokenClient.
@@ -198,6 +206,9 @@ func (a *TokenAuthenticator) resolveClient(ctx context.Context, res *tokenauth.R
 		!(ans.status == pb.ProvisionTokenClientResponse_PENDING && ans.requireApproval != requireApproval) {
 		switch ans.status {
 		case pb.ProvisionTokenClientResponse_READY:
+			if ans.tableVersion != a.bindings.Version() {
+				break // the table changed since: the hub is asked again
+			}
 			if held, err := a.hasApp(ans.appID); err == nil && held {
 				return ans.appID, nil
 			}
@@ -208,6 +219,9 @@ func (a *TokenAuthenticator) resolveClient(ctx context.Context, res *tokenauth.R
 		}
 	}
 
+	// Read before asking, so a table change while the hub answers (a
+	// revocation) voids the answer.
+	tableVersion := a.bindings.Version()
 	callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	resp, err := c.resolver.ProvisionTokenClient(callCtx, &pb.ProvisionTokenClientRequest{
@@ -235,7 +249,7 @@ func (a *TokenAuthenticator) resolveClient(ctx context.Context, res *tokenauth.R
 		if err := storePulledApp(a.db, resp.App); err != nil {
 			return 0, err
 		}
-		c.remember(key, tokenClientAnswer{status: resp.Status, appID: resp.AppId, until: now.Add(tokenClientReadyTTL)}, now)
+		c.remember(key, tokenClientAnswer{status: resp.Status, appID: resp.AppId, until: now.Add(tokenClientReadyTTL), tableVersion: tableVersion}, now)
 		log.Info().Uint32("app_id", resp.AppId).Uint32("issuer_id", key.IssuerID).Str("client_id", key.ClientID).
 			Msg("Token auth: the control plane resolved a token client")
 		return resp.AppId, nil
