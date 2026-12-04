@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -176,19 +177,26 @@ func TestPluginEndpoint_TokenAuthAppUnreadable(t *testing.T) {
 	tokenAuth := func(*http.Request, proxy.AuthTarget, string) proxy.TokenAuthResult {
 		return proxy.TokenAuthResult{Outcome: proxy.TokenAuthAccepted, AppID: 7111, IssuerSlug: "idp"}
 	}
+	// An App that does not exist, as the edge's ManagementService answers
+	// for it (the real error shape, on an empty edge database).
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, database.Migrate(db))
+	edgeManagement := services.NewManagementService(db, database.NewRepository(db), nil)
+
 	for name, tc := range map[string]struct {
-		err  error
-		want int
+		management services.ManagementServiceInterface
+		want       int
 	}{
-		"database failure": {errors.New("database is locked"), http.StatusServiceUnavailable},
-		"no such App":      {gorm.ErrRecordNotFound, http.StatusUnauthorized},
+		"database failure": {&failingAppManagement{err: errors.New("database is locked")}, http.StatusServiceUnavailable},
+		"no such App":      {edgeManagement, http.StatusUnauthorized},
 	} {
 		t.Run(name, func(t *testing.T) {
 			pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 34, PluginName: "tok-ep", RequireAuth: true}}
 			router := gin.New()
 			router.Any("/plugins/*path", handlePluginEndpoint(&RouterConfig{
 				PluginManager: pm, TokenAuth: tokenAuth,
-				Services: &services.ServiceContainer{Management: &failingAppManagement{err: tc.err}},
+				Services: &services.ServiceContainer{Management: tc.management},
 			}))
 			req := httptest.NewRequest(http.MethodGet, "/plugins/tok-ep/things", nil)
 			req.Header.Set("Authorization", "Bearer token")
