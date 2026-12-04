@@ -1,0 +1,448 @@
+package models
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/secrets"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"golang.org/x/net/http/httpguts"
+)
+
+// Token authentication (TAS-51): Microgateways accept JWTs from external
+// identity providers (OAuth2 client credentials) and map each client to an
+// App. Token issuers and the settings are global;
+// a client's App is recorded in AppTokenBinding; an endpoint opts in with
+// EndpointTokenAuth.
+
+// Claim name defaults of a TokenIssuer.
+const (
+	DefaultTokenTenantClaim      = "tid"
+	DefaultTokenClientIDClaim    = "azp"
+	DefaultTokenSubjectClaim     = "sub"
+	DefaultTokenPermissionsClaim = "permissions"
+)
+
+// TokenIssuer is an external identity provider whose tokens edges accept.
+// Several issuers may share an issuer URL; their audiences tell them apart.
+type TokenIssuer struct {
+	ID        uint      `json:"id" gorm:"primaryKey"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+
+	Name string `json:"name" gorm:"size:255;not null"`
+	Slug string `json:"slug" gorm:"size:255;not null;uniqueIndex"`
+	// IssuerURL is the token's iss. It and JWKSURI may be $SECRET/
+	// references, resolved at the hub (secrets.ForEdge).
+	IssuerURL string `json:"issuer_url" gorm:"type:text;not null"`
+	// JWKSURI is discovered from <issuer>/.well-known/openid-configuration
+	// when empty.
+	JWKSURI string `json:"jwks_uri" gorm:"type:text"`
+	// Audience is checked against aud when set.
+	Audience string `json:"audience" gorm:"type:text"`
+
+	TenantClaim      string `json:"tenant_claim" gorm:"size:255;not null"`
+	ClientIDClaim    string `json:"client_id_claim" gorm:"size:255;not null"`
+	SubjectClaim     string `json:"subject_claim" gorm:"size:255;not null"`
+	PermissionsClaim string `json:"permissions_claim" gorm:"size:255;not null"`
+	// AdditionalClaims must match exactly; names may be dot paths.
+	AdditionalClaims map[string]string `json:"additional_claims" gorm:"serializer:json"`
+
+	// RequestHeaders are sent with discovery and JWKS fetches (e.g.
+	// Authorization for a private JWKS endpoint). Every value is a
+	// credential: a literal is stored encrypted with TYK_AI_SECRET_KEY, a
+	// $SECRET/ or $ENV/ reference as written.
+	RequestHeaders map[string]string `json:"request_headers" gorm:"serializer:json"`
+	// CABundle is an optional PEM bundle trusted for the issuer's endpoints.
+	CABundle string `json:"ca_bundle" gorm:"type:text"`
+
+	Enabled bool `json:"enabled" gorm:"not null"`
+}
+
+// TableName is the table's name.
+func (TokenIssuer) TableName() string { return "token_issuers" }
+
+// ApplyDefaults fills empty claim names with their defaults.
+func (i *TokenIssuer) ApplyDefaults() {
+	for _, f := range []struct {
+		v   *string
+		def string
+	}{
+		{&i.TenantClaim, DefaultTokenTenantClaim},
+		{&i.ClientIDClaim, DefaultTokenClientIDClaim},
+		{&i.SubjectClaim, DefaultTokenSubjectClaim},
+		{&i.PermissionsClaim, DefaultTokenPermissionsClaim},
+	} {
+		if strings.TrimSpace(*f.v) == "" {
+			*f.v = f.def
+		}
+	}
+}
+
+var tokenIssuerSlugRE = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+// Validate checks the issuer as written (after ApplyDefaults): name, slug
+// and issuer URL are required; literal URLs are https (a reference is
+// checked once resolved, ValidateTokenIssuerURL); claim names are not
+// blank; header names are valid HTTP field names, each given once.
+func (i *TokenIssuer) Validate() error {
+	if strings.TrimSpace(i.Name) == "" {
+		return errors.New("name is required")
+	}
+	if !tokenIssuerSlugRE.MatchString(i.Slug) {
+		return errors.New("slug must be lowercase letters, digits and single hyphens")
+	}
+	if strings.TrimSpace(i.IssuerURL) == "" {
+		return errors.New("issuer URL is required")
+	}
+	for _, u := range []struct{ field, v string }{{"issuer URL", i.IssuerURL}, {"JWKS URI", i.JWKSURI}} {
+		if u.v == "" || secrets.IsReference(u.v) {
+			continue
+		}
+		if err := ValidateTokenIssuerURL(u.v); err != nil {
+			return fmt.Errorf("%s: %w", u.field, err)
+		}
+	}
+	for name, v := range map[string]string{
+		"tenant claim": i.TenantClaim, "client id claim": i.ClientIDClaim,
+		"subject claim": i.SubjectClaim, "permissions claim": i.PermissionsClaim,
+	} {
+		if strings.TrimSpace(v) == "" {
+			return fmt.Errorf("%s must not be blank", name)
+		}
+	}
+	for k := range i.AdditionalClaims {
+		if strings.TrimSpace(k) == "" {
+			return errors.New("additional claim names must not be blank")
+		}
+	}
+	seen := make(map[string]bool, len(i.RequestHeaders))
+	for k := range i.RequestHeaders {
+		if !httpguts.ValidHeaderFieldName(k) {
+			return fmt.Errorf("request header name %q is not a valid HTTP header name", k)
+		}
+		canon := http.CanonicalHeaderKey(k)
+		if seen[canon] {
+			return fmt.Errorf("request header %q is given twice (names are case-insensitive)", canon)
+		}
+		seen[canon] = true
+	}
+	return nil
+}
+
+// ValidateTokenIssuerURL checks an issuer URL or JWKS URI, after secret
+// resolution: an absolute https URL with a host.
+func ValidateTokenIssuerURL(v string) error {
+	u, err := url.Parse(v)
+	if err != nil || u.Host == "" {
+		return errors.New("must be an absolute URL")
+	}
+	if u.Scheme != "https" {
+		return errors.New("must use https")
+	}
+	return nil
+}
+
+// BeforeSave fills claim defaults and stores literal header values
+// encrypted (plaintext without TYK_AI_SECRET_KEY); references are stored
+// as written. The caller's map is not changed.
+func (i *TokenIssuer) BeforeSave(*gorm.DB) error {
+	i.ApplyDefaults()
+	if len(i.RequestHeaders) == 0 {
+		return nil
+	}
+	enc := make(map[string]string, len(i.RequestHeaders))
+	for k, v := range i.RequestHeaders {
+		if !secrets.IsReference(v) {
+			v = encryptAtRest(v)
+		}
+		enc[k] = v
+	}
+	i.RequestHeaders = enc
+	return nil
+}
+
+// AfterSave puts the header values back in plaintext and keeps the
+// issuer's secret_references rows current (issuer URL, JWKS URI and
+// header values), so a referenced secret cannot be deleted or moved.
+func (i *TokenIssuer) AfterSave(tx *gorm.DB) error {
+	i.decryptHeaders()
+	if i.ID == 0 || !secretReferenceIndexAvailable(tx) {
+		return nil
+	}
+	var fresh TokenIssuer
+	if err := tx.Session(&gorm.Session{NewDB: true}).
+		Select("id", "name", "issuer_url", "jwks_uri", "request_headers").
+		First(&fresh, i.ID).Error; err != nil {
+		return err
+	}
+	return syncSecretReferences(tx, SecretRefObjectTokenIssuer, fresh.ID, fresh.Name, tokenIssuerSecretValues(&fresh))
+}
+
+// AfterDelete drops the issuer's secret references.
+func (i *TokenIssuer) AfterDelete(tx *gorm.DB) error {
+	if i.ID == 0 {
+		return nil
+	}
+	return clearSecretReferences(tx, SecretRefObjectTokenIssuer, i.ID)
+}
+
+// AfterFind decrypts the header values. One that does not decrypt (no
+// key, another key) reads as secrets.RefusedCredential, never its
+// ciphertext.
+func (i *TokenIssuer) AfterFind(*gorm.DB) error {
+	i.decryptHeaders()
+	return nil
+}
+
+func (i *TokenIssuer) decryptHeaders() {
+	if len(i.RequestHeaders) == 0 {
+		return
+	}
+	dec := make(map[string]string, len(i.RequestHeaders))
+	for k, v := range i.RequestHeaders {
+		if strings.HasPrefix(v, encryptedPrefix) {
+			if v = secrets.DecryptValue(v); strings.HasPrefix(v, encryptedPrefix) {
+				logger.Errorf("token issuer %q: the stored value of request header %q does not decrypt with TYK_AI_SECRET_KEY (unset or changed); it is refused until it is set again", i.Slug, k)
+				v = secrets.RefusedCredential
+			}
+		}
+		dec[k] = v
+	}
+	i.RequestHeaders = dec
+}
+
+// tokenIssuerSecretValues lists every issuer field that may hold a
+// $SECRET/ reference.
+func tokenIssuerSecretValues(i *TokenIssuer) []string {
+	values := []string{i.IssuerURL, i.JWKSURI}
+	for _, v := range i.RequestHeaders {
+		values = append(values, v)
+	}
+	return values
+}
+
+// ListTokenIssuers lists every issuer by name.
+func ListTokenIssuers(db *gorm.DB) ([]TokenIssuer, error) {
+	var out []TokenIssuer
+	err := db.Order("name, id").Find(&out).Error
+	return out, err
+}
+
+// Token auth settings defaults and bounds.
+const (
+	DefaultTokenJWKSCacheTTLSeconds     = 3600
+	DefaultTokenJWKSMaxStaleSeconds     = 86400
+	DefaultTokenLeewaySeconds           = 30
+	DefaultTokenProvisionTimeoutSeconds = 10
+)
+
+// tokenAuthSettingsRowID is the one row of token_auth_settings.
+const tokenAuthSettingsRowID = 1
+
+// TokenAuthSettings are the validation defaults and auto-provisioning
+// settings, one row for every edge. No column defaults: gorm would write a
+// default over an explicit 0 (a valid leeway) on create; the defaults live
+// in DefaultTokenAuthSettings.
+type TokenAuthSettings struct {
+	ID        uint      `json:"-" gorm:"primaryKey;autoIncrement:false"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+
+	JWKSCacheTTLSeconds int `json:"jwks_cache_ttl_seconds" gorm:"not null"`
+	JWKSMaxStaleSeconds int `json:"jwks_max_stale_seconds" gorm:"not null"`
+	TokenLeewaySeconds  int `json:"token_leeway_seconds" gorm:"not null"`
+
+	AutoProvisionEnabled bool `json:"auto_provision_enabled" gorm:"not null"`
+	// RequireApproval holds auto-provisioned Apps for an approver; a
+	// mapping can override it.
+	RequireApproval bool `json:"require_approval" gorm:"not null"`
+	// SystemUserID owns auto-provisioned Apps.
+	SystemUserID            *uint `json:"system_user_id"`
+	ProvisionTimeoutSeconds int   `json:"provision_timeout_seconds" gorm:"not null"`
+}
+
+// TableName is the table's name; it holds one row.
+func (TokenAuthSettings) TableName() string { return "token_auth_settings" }
+
+// DefaultTokenAuthSettings are the settings before any are saved.
+func DefaultTokenAuthSettings() TokenAuthSettings {
+	return TokenAuthSettings{
+		ID:                      tokenAuthSettingsRowID,
+		JWKSCacheTTLSeconds:     DefaultTokenJWKSCacheTTLSeconds,
+		JWKSMaxStaleSeconds:     DefaultTokenJWKSMaxStaleSeconds,
+		TokenLeewaySeconds:      DefaultTokenLeewaySeconds,
+		ProvisionTimeoutSeconds: DefaultTokenProvisionTimeoutSeconds,
+	}
+}
+
+// Validate checks the ranges, and that auto-provisioning has a system
+// user. (That it also has a template mapping is checked by the service,
+// which reads the mappings.)
+func (s *TokenAuthSettings) Validate() error {
+	switch {
+	case s.JWKSCacheTTLSeconds < 60 || s.JWKSCacheTTLSeconds > 86400:
+		return errors.New("jwks_cache_ttl_seconds must be between 60 and 86400")
+	case s.JWKSMaxStaleSeconds < 60:
+		return errors.New("jwks_max_stale_seconds must be at least 60")
+	case s.TokenLeewaySeconds < 0 || s.TokenLeewaySeconds > 300:
+		return errors.New("token_leeway_seconds must be between 0 and 300")
+	case s.ProvisionTimeoutSeconds < 3 || s.ProvisionTimeoutSeconds > 30:
+		return errors.New("provision_timeout_seconds must be between 3 and 30")
+	case s.AutoProvisionEnabled && (s.SystemUserID == nil || *s.SystemUserID == 0):
+		return errors.New("auto-provisioning needs a system user")
+	}
+	return nil
+}
+
+// GetTokenAuthSettings loads the settings, or the defaults when none are
+// saved.
+func GetTokenAuthSettings(db *gorm.DB) (TokenAuthSettings, error) {
+	var s TokenAuthSettings
+	err := db.First(&s, tokenAuthSettingsRowID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return DefaultTokenAuthSettings(), nil
+	}
+	return s, err
+}
+
+// SaveTokenAuthSettings writes the one settings row.
+func SaveTokenAuthSettings(db *gorm.DB, s *TokenAuthSettings) error {
+	s.ID = tokenAuthSettingsRowID
+	return db.Save(s).Error
+}
+
+// TokenAuthTemplateMapping maps a permission in a token to a template App:
+// an unbound client holding the permission is provisioned an App cloned
+// from the template (auto-provisioning).
+type TokenAuthTemplateMapping struct {
+	ID        uint      `json:"id" gorm:"primaryKey"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+
+	PermissionTag string `json:"permission_tag" gorm:"size:255;not null;uniqueIndex"`
+	TemplateAppID uint   `json:"template_app_id" gorm:"not null;index"`
+	Description   string `json:"description" gorm:"type:text"`
+	// RequireApproval overrides TokenAuthSettings.RequireApproval for Apps
+	// provisioned through this mapping; nil follows it.
+	RequireApproval *bool `json:"require_approval"`
+}
+
+// TableName is the table's name.
+func (TokenAuthTemplateMapping) TableName() string { return "token_auth_template_mappings" }
+
+// ListTokenAuthTemplateMappings lists every mapping by permission tag.
+func ListTokenAuthTemplateMappings(db *gorm.DB) ([]TokenAuthTemplateMapping, error) {
+	var out []TokenAuthTemplateMapping
+	err := db.Order("permission_tag, id").Find(&out).Error
+	return out, err
+}
+
+// App token binding approval states.
+const (
+	TokenBindingApproved = "approved"
+	TokenBindingPending  = "pending"
+)
+
+// AppTokenBinding maps an issuer's client (tenant and client id claims) to
+// an App. The unique index lets a client belong to one App only, and an
+// App has at most one binding. Deleted with its App (App.Delete).
+type AppTokenBinding struct {
+	ID        uint      `json:"id" gorm:"primaryKey"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+
+	AppID    uint   `json:"app_id" gorm:"not null;uniqueIndex"`
+	IssuerID uint   `json:"issuer_id" gorm:"not null;uniqueIndex:idx_app_token_bindings_client,priority:1"`
+	TenantID string `json:"tenant_id" gorm:"size:255;not null;default:'';uniqueIndex:idx_app_token_bindings_client,priority:2"`
+	ClientID string `json:"client_id" gorm:"size:255;not null;uniqueIndex:idx_app_token_bindings_client,priority:3"`
+
+	// ApprovalStatus is approved or pending (an auto-provisioned App
+	// waiting for an approver).
+	ApprovalStatus string `json:"approval_status" gorm:"size:16;not null"`
+	// Provisioning record of an auto-provisioned App: the token's
+	// permissions and the template mappings it matched.
+	ProvisionedPermissions []string `json:"provisioned_permissions" gorm:"serializer:json"`
+	ProvisionedTemplateIDs []uint   `json:"provisioned_template_ids" gorm:"serializer:json"`
+	AutoProvisioned        bool     `json:"auto_provisioned" gorm:"not null"`
+}
+
+// TableName is the table's name.
+func (AppTokenBinding) TableName() string { return "app_token_bindings" }
+
+// GetAppTokenBinding loads an App's binding (gorm.ErrRecordNotFound when it
+// has none).
+func GetAppTokenBinding(db *gorm.DB, appID uint) (*AppTokenBinding, error) {
+	var b AppTokenBinding
+	if err := db.Where("app_id = ?", appID).First(&b).Error; err != nil {
+		return nil, err
+	}
+	return &b, nil
+}
+
+// DeleteAppTokenBinding deletes an App's binding, if any.
+func DeleteAppTokenBinding(db *gorm.DB, appID uint) error {
+	return db.Where("app_id = ?", appID).Delete(&AppTokenBinding{}).Error
+}
+
+// EndpointTypeLLM is an LLM in EndpointTokenAuth.ObjectType; the other
+// endpoint kinds are EndpointTypes.
+const EndpointTypeLLM = "llm"
+
+// TokenAuthEndpointTypes lists the endpoint kinds token auth attaches to.
+var TokenAuthEndpointTypes = append([]string{EndpointTypeLLM}, EndpointTypes...)
+
+// EndpointTokenAuth turns token auth on for one endpoint. Rows are
+// hard-deleted with their endpoint (DeleteEndpointTokenAuth).
+type EndpointTokenAuth struct {
+	ObjectType string    `json:"object_type" gorm:"primaryKey;size:32"`
+	ObjectID   uint      `json:"object_id" gorm:"primaryKey;autoIncrement:false"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+
+	Enabled bool `json:"enabled" gorm:"not null"`
+	// IssuerIDs are the accepted issuers; empty accepts every enabled one.
+	IssuerIDs []uint `json:"issuer_ids" gorm:"serializer:json"`
+	// AllowAppKeys also accepts the App key credential; off, as on an
+	// endpoint with auth plugins, app keys are refused.
+	AllowAppKeys bool `json:"allow_app_keys" gorm:"not null"`
+}
+
+// TableName is the table's name.
+func (EndpointTokenAuth) TableName() string { return "endpoint_token_auths" }
+
+// GetEndpointTokenAuth loads an endpoint's row (gorm.ErrRecordNotFound
+// when it has none: token auth is off).
+func GetEndpointTokenAuth(db *gorm.DB, objectType string, objectID uint) (*EndpointTokenAuth, error) {
+	var e EndpointTokenAuth
+	if err := db.Where("object_type = ? AND object_id = ?", objectType, objectID).First(&e).Error; err != nil {
+		return nil, err
+	}
+	return &e, nil
+}
+
+// ListEndpointTokenAuth lists every row by endpoint (the configuration
+// snapshot reads them in one query).
+func ListEndpointTokenAuth(db *gorm.DB) ([]EndpointTokenAuth, error) {
+	var out []EndpointTokenAuth
+	err := db.Order("object_type, object_id").Find(&out).Error
+	return out, err
+}
+
+// SaveEndpointTokenAuth creates or replaces an endpoint's row.
+func SaveEndpointTokenAuth(db *gorm.DB, e *EndpointTokenAuth) error {
+	return db.Save(e).Error
+}
+
+// DeleteEndpointTokenAuth removes an endpoint's row. The endpoint's delete
+// calls it.
+func DeleteEndpointTokenAuth(db *gorm.DB, objectType string, objectID uint) error {
+	return db.Where("object_type = ? AND object_id = ?", objectType, objectID).
+		Delete(&EndpointTokenAuth{}).Error
+}

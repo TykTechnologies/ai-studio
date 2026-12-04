@@ -351,6 +351,22 @@ TABLE app_tags
   index CREATE UNIQUE INDEX app_tags_pkey ON app_tags USING btree (app_id, tag_id)
   column app_id bigint(int8) nullable=NO precision=64 scale=0
   column tag_id bigint(int8) nullable=NO precision=64 scale=0
+TABLE app_token_bindings
+  constraint app_token_bindings_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX app_token_bindings_pkey ON app_token_bindings USING btree (id)
+  index CREATE UNIQUE INDEX idx_app_token_bindings_app_id ON app_token_bindings USING btree (app_id)
+  index CREATE UNIQUE INDEX idx_app_token_bindings_client ON app_token_bindings USING btree (issuer_id, tenant_id, client_id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('app_token_bindings_id_seq'::regclass)
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+  column app_id bigint(int8) nullable=NO precision=64 scale=0
+  column issuer_id bigint(int8) nullable=NO precision=64 scale=0
+  column tenant_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column client_id character varying(varchar) nullable=NO len=255
+  column approval_status character varying(varchar) nullable=NO len=16
+  column provisioned_permissions text(text) nullable=YES
+  column provisioned_template_ids text(text) nullable=YES
+  column auto_provisioned boolean(bool) nullable=NO
 TABLE app_tools
   constraint app_tools_pkey PRIMARY KEY (tool_id, app_id)
   constraint fk_app_tools_app FOREIGN KEY (app_id) REFERENCES apps(id)
@@ -873,6 +889,16 @@ TABLE endpoint_auth_plugins
   column plugin_id bigint(int8) nullable=NO precision=64 scale=0
   column order_index bigint(int8) nullable=YES precision=64 scale=0 default=0
   column created_at timestamp with time zone(timestamptz) nullable=YES
+TABLE endpoint_token_auths
+  constraint endpoint_token_auths_pkey PRIMARY KEY (object_type, object_id)
+  index CREATE UNIQUE INDEX endpoint_token_auths_pkey ON endpoint_token_auths USING btree (object_type, object_id)
+  column object_type character varying(varchar) nullable=NO len=32
+  column object_id bigint(int8) nullable=NO precision=64 scale=0
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+  column enabled boolean(bool) nullable=NO
+  column issuer_ids text(text) nullable=YES
+  column allow_app_keys boolean(bool) nullable=NO
 TABLE file_stores
   constraint file_stores_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX file_stores_pkey ON file_stores USING btree (id)
@@ -2266,6 +2292,51 @@ TABLE team_budgets
   column enforcement character varying(varchar) nullable=NO len=16 default='alert_only'::character varying
   column created_at timestamp with time zone(timestamptz) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE token_auth_settings
+  constraint token_auth_settings_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX token_auth_settings_pkey ON token_auth_settings USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+  column jwks_cache_ttl_seconds bigint(int8) nullable=NO precision=64 scale=0
+  column jwks_max_stale_seconds bigint(int8) nullable=NO precision=64 scale=0
+  column token_leeway_seconds bigint(int8) nullable=NO precision=64 scale=0
+  column auto_provision_enabled boolean(bool) nullable=NO
+  column require_approval boolean(bool) nullable=NO
+  column system_user_id bigint(int8) nullable=YES precision=64 scale=0
+  column provision_timeout_seconds bigint(int8) nullable=NO precision=64 scale=0
+TABLE token_auth_template_mappings
+  constraint token_auth_template_mappings_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_token_auth_template_mappings_permission_tag ON token_auth_template_mappings USING btree (permission_tag)
+  index CREATE INDEX idx_token_auth_template_mappings_template_app_id ON token_auth_template_mappings USING btree (template_app_id)
+  index CREATE UNIQUE INDEX token_auth_template_mappings_pkey ON token_auth_template_mappings USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('token_auth_template_mappings_id_seq'::regclass)
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+  column permission_tag character varying(varchar) nullable=NO len=255
+  column template_app_id bigint(int8) nullable=NO precision=64 scale=0
+  column description text(text) nullable=YES
+  column require_approval boolean(bool) nullable=YES
+TABLE token_issuers
+  constraint token_issuers_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_token_issuers_slug ON token_issuers USING btree (slug)
+  index CREATE UNIQUE INDEX token_issuers_pkey ON token_issuers USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('token_issuers_id_seq'::regclass)
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+  column name character varying(varchar) nullable=NO len=255
+  column slug character varying(varchar) nullable=NO len=255
+  column issuer_url text(text) nullable=NO
+  column jwks_uri text(text) nullable=YES
+  column audience text(text) nullable=YES
+  column tenant_claim character varying(varchar) nullable=NO len=255
+  column client_id_claim character varying(varchar) nullable=NO len=255
+  column subject_claim character varying(varchar) nullable=NO len=255
+  column permissions_claim character varying(varchar) nullable=NO len=255
+  column additional_claims text(text) nullable=YES
+  column request_headers text(text) nullable=YES
+  column ca_bundle text(text) nullable=YES
+  column enabled boolean(bool) nullable=NO
 TABLE tool_call_records
   constraint tool_call_records_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_tool_call_records_deleted_at ON tool_call_records USING btree (deleted_at)

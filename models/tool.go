@@ -205,6 +205,9 @@ func (t *Tool) Delete(db *gorm.DB) error {
 		if err := DeleteEndpointAuthPlugins(tx, EndpointTypeTool, t.ID); err != nil {
 			return err
 		}
+		if err := DeleteEndpointTokenAuth(tx, EndpointTypeTool, t.ID); err != nil {
+			return err
+		}
 		return tx.Delete(t).Error
 	})
 }

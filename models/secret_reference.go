@@ -33,6 +33,9 @@ const (
 	SecretRefObjectTool       = "tool"
 	SecretRefObjectDatasource = "datasource"
 	SecretRefObjectEmbedder   = "embedder"
+	// SecretRefObjectTokenIssuer: issuer URL, JWKS URI and request header
+	// values of a TokenIssuer (token_auth.go holds its hooks).
+	SecretRefObjectTokenIssuer = "token_issuer"
 )
 
 // SecretNameFromReference returns the secret name a $SECRET/<name> reference
@@ -288,6 +291,19 @@ func BackfillSecretReferences(db *gorm.DB) error {
 		}
 		for _, e := range embedders {
 			if err := syncSecretReferences(tx, SecretRefObjectEmbedder, e.ID, e.Name, []string{e.APIKey, e.Endpoint}); err != nil {
+				return err
+			}
+		}
+
+		// Token issuers are few, and their header values are JSON: all
+		// are read and matched here.
+		var issuers []TokenIssuer
+		if err := tx.Select("id", "name", "issuer_url", "jwks_uri", "request_headers").
+			Find(&issuers).Error; err != nil {
+			return err
+		}
+		for i := range issuers {
+			if err := syncSecretReferences(tx, SecretRefObjectTokenIssuer, issuers[i].ID, issuers[i].Name, tokenIssuerSecretValues(&issuers[i])); err != nil {
 				return err
 			}
 		}

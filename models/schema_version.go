@@ -206,7 +206,13 @@ const (
 	//     midsommar-clean-9bda.2). Older code ignores the columns and
 	//     treats every budget as monthly; rows it writes keep the stored
 	//     period.
-	SchemaVersion          = 53
+	// 54: token_issuers, token_auth_settings,
+	//     token_auth_template_mappings, app_token_bindings and
+	//     endpoint_token_auths (new tables; additive): native token
+	//     authentication on Microgateways (TAS-51, midsommar-clean-ddge.1).
+	//     Older code ignores them; the binding of an App it deletes stays
+	//     behind, and holds its client until removed.
+	SchemaVersion          = 54
 	MinReaderSchemaVersion = 42
 )
 

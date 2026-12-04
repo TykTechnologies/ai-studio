@@ -337,6 +337,20 @@ TABLE app_tags
   constraint CONSTRAINT `fk_app_tags_tag` FOREIGN KEY (`tag_id`) REFERENCES `tags`(`id`)
   constraint PRIMARY KEY (`app_id`,`tag_id`)
   autoindex origin=pk unique=1 (app_id, tag_id)
+TABLE app_token_bindings
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `created_at` datetime
+  column `updated_at` datetime
+  column `app_id` integer NOT NULL
+  column `issuer_id` integer NOT NULL
+  column `tenant_id` text NOT NULL DEFAULT ""
+  column `client_id` text NOT NULL
+  column `approval_status` text NOT NULL
+  column `provisioned_permissions` text
+  column `provisioned_template_ids` text
+  column `auto_provisioned` numeric NOT NULL
+  index CREATE UNIQUE INDEX `idx_app_token_bindings_app_id` ON `app_token_bindings`(`app_id`)
+  index CREATE UNIQUE INDEX `idx_app_token_bindings_client` ON `app_token_bindings`(`issuer_id`,`tenant_id`,`client_id`)
 TABLE app_tools
   column `tool_id` integer
   column `app_id` integer
@@ -824,6 +838,16 @@ TABLE endpoint_auth_plugins
   autoindex origin=pk unique=1 (object_type, object_id, plugin_id)
   index CREATE INDEX `idx_endpoint_auth_plugins_order` ON `endpoint_auth_plugins`(`object_type`,`object_id`,`order_index`)
   index CREATE INDEX `idx_endpoint_auth_plugins_plugin` ON `endpoint_auth_plugins`(`plugin_id`)
+TABLE endpoint_token_auths
+  column `object_type` text
+  column `object_id` integer
+  column `created_at` datetime
+  column `updated_at` datetime
+  column `enabled` numeric NOT NULL
+  column `issuer_ids` text
+  column `allow_app_keys` numeric NOT NULL
+  constraint PRIMARY KEY (`object_type`,`object_id`)
+  autoindex origin=pk unique=1 (object_type, object_id)
 TABLE file_stores
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -2092,6 +2116,46 @@ TABLE team_budgets
   column `created_at` datetime
   column `updated_at` datetime
   index CREATE UNIQUE INDEX `idx_team_budgets_group_id` ON `team_budgets`(`group_id`)
+TABLE token_auth_settings
+  column `id` integer
+  column `created_at` datetime
+  column `updated_at` datetime
+  column `jwks_cache_ttl_seconds` integer NOT NULL
+  column `jwks_max_stale_seconds` integer NOT NULL
+  column `token_leeway_seconds` integer NOT NULL
+  column `auto_provision_enabled` numeric NOT NULL
+  column `require_approval` numeric NOT NULL
+  column `system_user_id` integer
+  column `provision_timeout_seconds` integer NOT NULL
+  constraint PRIMARY KEY (`id`)
+TABLE token_auth_template_mappings
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `created_at` datetime
+  column `updated_at` datetime
+  column `permission_tag` text NOT NULL
+  column `template_app_id` integer NOT NULL
+  column `description` text
+  column `require_approval` numeric
+  index CREATE INDEX `idx_token_auth_template_mappings_template_app_id` ON `token_auth_template_mappings`(`template_app_id`)
+  index CREATE UNIQUE INDEX `idx_token_auth_template_mappings_permission_tag` ON `token_auth_template_mappings`(`permission_tag`)
+TABLE token_issuers
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `created_at` datetime
+  column `updated_at` datetime
+  column `name` text NOT NULL
+  column `slug` text NOT NULL
+  column `issuer_url` text NOT NULL
+  column `jwks_uri` text
+  column `audience` text
+  column `tenant_claim` text NOT NULL
+  column `client_id_claim` text NOT NULL
+  column `subject_claim` text NOT NULL
+  column `permissions_claim` text NOT NULL
+  column `additional_claims` text
+  column `request_headers` text
+  column `ca_bundle` text
+  column `enabled` numeric NOT NULL
+  index CREATE UNIQUE INDEX `idx_token_issuers_slug` ON `token_issuers`(`slug`)
 TABLE tool_call_records
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
