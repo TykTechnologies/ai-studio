@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -47,9 +48,17 @@ func (e *embeddedTokenAuthSet) fresh() bool {
 	return e != nil && time.Since(e.at) < embeddedTokenAuthTTL
 }
 
+// errNoTokenAuthDatabase: a Service with no database cannot say which
+// endpoints have token auth on.
+var errNoTokenAuthDatabase = errors.New("no database to read the endpoints with token auth from")
+
 // EndpointsWithTokenAuth implements TokenAuthEndpoints for the embedded
 // gateway.
 func (s *Service) EndpointsWithTokenAuth(ctx context.Context) (map[string]bool, error) {
+	if s == nil || s.DB == nil {
+		// Fail closed: the proxy refuses every endpoint it can name.
+		return nil, errNoTokenAuthDatabase
+	}
 	c := &s.tokenAuthEndpoints
 	if cur := c.cur.Load(); cur.fresh() {
 		return cur.set, nil

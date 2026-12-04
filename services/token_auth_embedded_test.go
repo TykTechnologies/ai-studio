@@ -98,3 +98,13 @@ func TestEndpointsWithTokenAuth_PerService(t *testing.T) {
 	assert.Equal(t, 1, *readsA, "a's copy is not dropped by b's reads")
 	assert.Equal(t, 1, *readsB)
 }
+
+// A Service with no database fails closed instead of dereferencing nil.
+// (Visor on #1272)
+func TestEndpointsWithTokenAuth_NoDatabase(t *testing.T) {
+	_, err := (&Service{}).EndpointsWithTokenAuth(context.Background())
+	assert.Error(t, err)
+	var nilService *Service
+	_, err = nilService.EndpointsWithTokenAuth(context.Background())
+	assert.Error(t, err)
+}

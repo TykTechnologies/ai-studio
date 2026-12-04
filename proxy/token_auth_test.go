@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -259,7 +260,7 @@ func TestTokenAuth_EmbeddedGatewayRefuses(t *testing.T) {
 	require.Eventually(t, func() bool {
 		resp, _ := h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer "+h.apiKey)
 		return resp.StatusCode == http.StatusServiceUnavailable
-	}, 5e9, 1e8, "within the cache's TTL")
+	}, 5*time.Second, 100*time.Millisecond, "within the cache's TTL")
 	resp, body = h.post("/ai/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer "+h.apiKey)
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "body: %s", body)
 	assert.Contains(t, string(body), "unavailable")
@@ -355,6 +356,30 @@ func TestTokenAuthAppCheck(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reason, unavailable := TokenAuthAppCheck(tc.found, tc.active, tc.err)
+			assert.Equal(t, tc.reason, reason)
+			assert.Equal(t, tc.unavailable, unavailable)
+		})
+	}
+}
+
+// What GetAppByID returns, judged: no App and no error is a missing App
+// (401), never a nil dereference. (Visor on #1272)
+func TestTokenAuthAppResult(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		app         *models.App
+		err         error
+		reason      tokenauth.Reason
+		unavailable bool
+	}{
+		{"active", &models.App{IsActive: true}, nil, "", false},
+		{"inactive", &models.App{}, nil, tokenauth.ReasonAppInactive, false},
+		{"not found", nil, gorm.ErrRecordNotFound, tokenauth.ReasonUnknownClient, false},
+		{"no App, no error", nil, nil, tokenauth.ReasonUnknownClient, false},
+		{"unreadable", nil, errors.New("db down"), "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reason, unavailable := tokenAuthAppResult(tc.app, tc.err)
 			assert.Equal(t, tc.reason, reason)
 			assert.Equal(t, tc.unavailable, unavailable)
 		})

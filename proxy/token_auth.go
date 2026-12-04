@@ -120,11 +120,7 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 	// A token authenticates; it does not authorise. The App its client is
 	// bound to must exist, be active and hold what the path addresses.
 	app, err := cv.service.GetAppByID(res.AppID)
-	readErr := err
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		readErr = nil
-	}
-	reason, unavailable := TokenAuthAppCheck(err == nil, err == nil && app.IsActive, readErr)
+	reason, unavailable := tokenAuthAppResult(app, err)
 	if unavailable {
 		log.Error().Ctx(r.Context()).Err(err).Uint("app_id", res.AppID).Str("issuer", res.IssuerSlug).
 			Msg("Token auth: the App the client is bound to could not be read; answering 503")
@@ -232,6 +228,18 @@ func TokenAuthAppCheck(found, active bool, readErr error) (reason tokenauth.Reas
 		return tokenauth.ReasonAppInactive, false
 	}
 	return "", false
+}
+
+// tokenAuthAppResult is TokenAuthAppCheck on what GetAppByID returned:
+// not found (or no App with no error) is unknown_client, another error is
+// unavailable.
+func tokenAuthAppResult(app *models.App, err error) (reason tokenauth.Reason, unavailable bool) {
+	readErr := err
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		readErr = nil
+	}
+	found := err == nil && app != nil
+	return TokenAuthAppCheck(found, found && app.IsActive, readErr)
 }
 
 // TokenAuthClaims are the claims a token-authenticated identity carries,
