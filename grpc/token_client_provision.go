@@ -78,8 +78,16 @@ func (s *ControlServer) ProvisionTokenClient(ctx context.Context, req *pb.Provis
 
 	switch res.Status {
 	case tokenauth.ProvisionPending:
+		// Only for an App this edge would serve: another namespace's
+		// client is refused as one not live here. The App's ID stays on
+		// the hub (the edge needs it only with READY).
+		if ok, err := s.tokenClientAppInNamespace(res.AppID, namespace); err != nil {
+			return nil, err
+		} else if !ok {
+			return refused("the client's App is not live for this edge's namespace")
+		}
 		log.Info().Uint("app_id", res.AppID).Msg("Token client's App awaits approval")
-		return &pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_PENDING, AppId: uint32(res.AppID)}, nil
+		return &pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_PENDING}, nil
 	case tokenauth.ProvisionReady:
 		resp, err := s.readyTokenClient(namespace, key)
 		if resp != nil || err != nil {
@@ -93,6 +101,21 @@ func (s *ControlServer) ProvisionTokenClient(ctx context.Context, req *pb.Provis
 		log.Debug().Str("reason", res.Reason).Msg("Token client refused")
 		return refused(res.Reason)
 	}
+}
+
+// tokenClientAppInNamespace reports whether the App is one an edge in
+// namespace serves: global, or in that namespace (as liveTokenBindings).
+func (s *ControlServer) tokenClientAppInNamespace(appID uint, namespace string) (bool, error) {
+	var app models.App
+	err := s.db.Select("id", "namespace").First(&app, appID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		logger.Log.Error().Err(err).Uint("app_id", appID).Msg("Reading a token client's App failed")
+		return false, status.Error(codes.Internal, "reading the client's App failed")
+	}
+	return app.Namespace == "" || models.CanonicalNamespace(app.Namespace) == models.CanonicalNamespace(namespace), nil
 }
 
 // readyTokenClient answers READY, with the App, when the client's binding

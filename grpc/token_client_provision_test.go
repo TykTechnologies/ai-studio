@@ -50,7 +50,7 @@ func TestProvisionTokenClient_BoundClients(t *testing.T) {
 	t.Cleanup(server.Stop)
 	bindingIssuer(t, db)
 	live := tokenClientApp(t, db, "live", "", models.TokenBindingApproved)
-	pending := tokenClientApp(t, db, "pending", "", models.TokenBindingPending)
+	tokenClientApp(t, db, "pending", "", models.TokenBindingPending)
 	tokenClientApp(t, db, "elsewhere", "eu", models.TokenBindingApproved)
 	ctx := context.Background()
 
@@ -64,7 +64,7 @@ func TestProvisionTokenClient_BoundClients(t *testing.T) {
 	resp, err = server.ProvisionTokenClient(ctx, provisionRequest("pending"))
 	require.NoError(t, err)
 	assert.Equal(t, pb.ProvisionTokenClientResponse_PENDING, resp.Status)
-	assert.Equal(t, uint32(pending.ID), resp.AppId)
+	assert.Zero(t, resp.AppId, "the App's ID stays on the hub")
 	assert.Nil(t, resp.App)
 
 	for _, client := range []string{"elsewhere", "unbound", ""} {
@@ -115,13 +115,25 @@ func TestProvisionTokenClient_Provisioner(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, pb.ProvisionTokenClientResponse_REFUSED, resp.Status)
 
-	prov.answer = func(tokenauth.ProvisionRequest) (*tokenauth.ProvisionResult, error) {
-		return &tokenauth.ProvisionResult{Status: tokenauth.ProvisionPending, AppID: 42}, nil
+	prov.answer = func(req tokenauth.ProvisionRequest) (*tokenauth.ProvisionResult, error) {
+		app := tokenClientApp(t, db, req.ClientID, "", models.TokenBindingPending)
+		return &tokenauth.ProvisionResult{Status: tokenauth.ProvisionPending, AppID: app.ID}, nil
 	}
 	resp, err = server.ProvisionTokenClient(ctx, provisionRequest("gated", "admin"))
 	require.NoError(t, err)
 	assert.Equal(t, pb.ProvisionTokenClientResponse_PENDING, resp.Status)
-	assert.Equal(t, uint32(42), resp.AppId)
+	assert.Zero(t, resp.AppId)
+
+	// Pending, but the App is another namespace's: refused as not live
+	// here, saying nothing about it.
+	prov.answer = func(req tokenauth.ProvisionRequest) (*tokenauth.ProvisionResult, error) {
+		app := tokenClientApp(t, db, req.ClientID, "eu", models.TokenBindingPending)
+		return &tokenauth.ProvisionResult{Status: tokenauth.ProvisionPending, AppID: app.ID}, nil
+	}
+	resp, err = server.ProvisionTokenClient(ctx, provisionRequest("eu-gated", "admin"))
+	require.NoError(t, err)
+	assert.Equal(t, pb.ProvisionTokenClientResponse_REFUSED, resp.Status)
+	assert.Zero(t, resp.AppId)
 
 	prov.answer = func(tokenauth.ProvisionRequest) (*tokenauth.ProvisionResult, error) {
 		return &tokenauth.ProvisionResult{Status: tokenauth.ProvisionRefused, Reason: "no template mapping matches"}, nil
@@ -136,4 +148,34 @@ func TestProvisionTokenClient_Provisioner(t *testing.T) {
 	}
 	_, err = server.ProvisionTokenClient(ctx, provisionRequest("broken", "support"))
 	assert.Equal(t, codes.Internal, status.Code(err))
+}
+
+// A client pending in one namespace is PENDING only to that namespace's
+// edges (and any for a global App); an edge in another namespace is
+// REFUSED and learns nothing about the App. (Visor on #1286)
+func TestProvisionTokenClient_PendingIsNamespaced(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	t.Cleanup(server.Stop)
+	bindingIssuer(t, db)
+	tokenClientApp(t, db, "a-client", "team-a", models.TokenBindingPending)
+	ctx := context.Background()
+	for _, ns := range []string{"team-a", "team-b"} {
+		require.NoError(t, db.Create(&models.EdgeInstance{EdgeID: "edge-" + ns, Namespace: ns}).Error)
+	}
+	ask := func(edgeNamespace string) *pb.ProvisionTokenClientResponse {
+		req := provisionRequest("a-client")
+		req.EdgeId, req.EdgeNamespace = "edge-"+edgeNamespace, edgeNamespace
+		resp, err := server.ProvisionTokenClient(ctx, req)
+		require.NoError(t, err)
+		return resp
+	}
+
+	resp := ask("team-b")
+	assert.Equal(t, pb.ProvisionTokenClientResponse_REFUSED, resp.Status)
+	assert.Zero(t, resp.AppId)
+	assert.Equal(t, "the client's App is not live for this edge's namespace", resp.Reason)
+
+	resp = ask("team-a")
+	assert.Equal(t, pb.ProvisionTokenClientResponse_PENDING, resp.Status)
+	assert.Zero(t, resp.AppId)
 }

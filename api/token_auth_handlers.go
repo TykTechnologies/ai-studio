@@ -884,7 +884,7 @@ func respondTokenBindingApprovalError(c *gin.Context, err error) {
 }
 
 // @Summary Approve an App awaiting approval for its token client
-// @Description Accepts an App auto-provisioned for a token client while approval was required: the App and its key are activated and the binding approved, so the client authenticates within the binding push. Activating the App also approves it. 409 when the App is not awaiting approval. Enterprise.
+// @Description Accepts an App auto-provisioned for a token client while approval was required: the App and its key are activated and the binding approved, so the client authenticates within the binding push. Activating the App also approves it. 409 when the App is not awaiting approval. Needs the publish permission on apps, as activating an App does. Enterprise.
 // @Tags apps
 // @Produce json
 // @Param id path int true "App ID"
@@ -911,7 +911,7 @@ func (a *API) approveAppTokenBinding(c *gin.Context) {
 }
 
 // @Summary Reject an App awaiting approval for its token client
-// @Description Refuses an App auto-provisioned for a token client while approval was required: the App is deleted. 409 when the App is not awaiting approval. Enterprise.
+// @Description Refuses an App auto-provisioned for a token client while approval was required: the App is deleted. 409 when the App is not awaiting approval. Needs the delete permission on apps, as deleting an App does. Enterprise.
 // @Tags apps
 // @Param id path int true "App ID"
 // @Success 204

@@ -370,3 +370,35 @@ func TestTokenClients_OtherClientsDoNotWait(t *testing.T) {
 	close(release)
 	require.NoError(t, <-slow)
 }
+
+// A request that ends while its client is being resolved stops waiting at
+// once; the resolution goes on and its answer serves the next request.
+func TestTokenClients_EndedRequestStopsWaiting(t *testing.T) {
+	f := newResolverFixture(t)
+	release := make(chan struct{})
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		<-release
+		return readyApp(62), nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.a.Authenticate(ctx, "Bearer good:waiter:support", EndpointTokenAuthSetting{})
+		done <- err
+	}()
+	require.Eventually(t, func() bool { return f.hub.count() == 1 }, 2*time.Second, 5*time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		assert.ErrorIs(t, err, context.Canceled)
+	case <-time.After(2 * time.Second):
+		t.Fatal("the ended request kept waiting for the control plane")
+	}
+
+	close(release)
+	require.Eventually(t, func() bool {
+		auth, err := f.auth("good:waiter:support")
+		return err == nil && auth.AppID == 62
+	}, 2*time.Second, 10*time.Millisecond)
+	assert.Equal(t, 1, f.hub.count(), "the resolution's answer was kept")
+}

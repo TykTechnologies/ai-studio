@@ -189,13 +189,21 @@ func (a *TokenAuthenticator) resolveClient(ctx context.Context, res *tokenauth.R
 	}
 
 	flight := fmt.Sprintf("%d\x00%s\x00%s", key.IssuerID, key.TenantID, key.ClientID)
-	v, err, _ := c.flights.Do(flight, func() (any, error) {
+	// The resolution runs to its own timeout (detached from any one
+	// request, so its answer is kept for the others); a request that ends
+	// meanwhile stops waiting for it at once.
+	ch := c.flights.DoChan(flight, func() (any, error) {
 		return a.resolveClientOnce(ctx, res, key, requireApproval, timeout)
 	})
-	if err != nil {
-		return 0, err
+	select {
+	case r := <-ch:
+		if r.Err != nil {
+			return 0, r.Err
+		}
+		return r.Val.(uint32), nil
+	case <-ctx.Done():
+		return 0, ctx.Err()
 	}
-	return v.(uint32), nil
 }
 
 // resolveClientOnce is resolveClient's one resolution for the client.
@@ -273,7 +281,7 @@ func (a *TokenAuthenticator) resolveClientOnce(ctx context.Context, res *tokenau
 			Msg("Token auth: the control plane resolved a token client")
 		return resp.AppId, nil
 	case pb.ProvisionTokenClientResponse_PENDING:
-		c.remember(key, tokenClientAnswer{status: resp.Status, appID: resp.AppId, until: now.Add(tokenClientPendingTTL), requireApproval: requireApproval, bound: bound, tableVersion: tableVersion}, now)
+		c.remember(key, tokenClientAnswer{status: resp.Status, until: now.Add(tokenClientPendingTTL), requireApproval: requireApproval, bound: bound, tableVersion: tableVersion}, now)
 		return refuse(tokenauth.ReasonPendingApproval, nil)
 	default:
 		err := errors.New(resp.Reason)
