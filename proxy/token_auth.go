@@ -1,0 +1,209 @@
+package proxy
+
+import (
+	"net/http"
+
+	"github.com/TykTechnologies/midsommar/v2/metrics"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/rs/zerolog/log"
+	"go.opentelemetry.io/otel/attribute"
+)
+
+// Native token auth (TAS-51): an endpoint with token
+// auth on authenticates an external IdP's JWT, sent as a bearer token,
+// before auth plugins and app keys. Only the Microgateway runs it
+// (AuthHooks.TokenAuth); Studio's embedded gateway refuses those endpoints
+// with a 503 (services.TokenAuthEndpoints). The request body is never read.
+
+// TokenAuthOutcome is what native token auth decided.
+type TokenAuthOutcome int
+
+const (
+	// TokenAuthOff: the endpoint does not have token auth on; auth plugins
+	// and app keys apply as before.
+	TokenAuthOff TokenAuthOutcome = iota
+	// TokenAuthAccepted: the token authenticated as TokenAuthResult.AppID.
+	TokenAuthAccepted
+	// TokenAuthRefused: a 401 with no detail; Reason says why, in the log.
+	TokenAuthRefused
+	// TokenAuthAppKeys: the endpoint also accepts app keys and the
+	// credential is not a JWT; the app-key path runs.
+	TokenAuthAppKeys
+	// TokenAuthUnavailable: token auth is on, but cannot run here; a 503.
+	TokenAuthUnavailable
+)
+
+// TokenAuthResult is the outcome of AuthHooks.TokenAuth.
+type TokenAuthResult struct {
+	Outcome TokenAuthOutcome
+	AppID   uint
+
+	IssuerSlug string
+	TenantID   string
+	ClientID   string
+	Subject    string // -> on_behalf_of
+	Actor      string // -> acting_agent
+
+	// Reason is a tokenauth.Reason* for a refusal, for the log, the auth
+	// span and the refusal metric; never sent to the caller.
+	Reason tokenauth.Reason
+	// Err is the detail behind a refusal or unavailability, for the log.
+	Err error
+}
+
+// Claims set on a token-authenticated identity (besides
+// authidentity.ClaimActor), for post-auth plugins and audit.
+const (
+	ClaimTokenIssuer   = "token_issuer"
+	ClaimTokenClientID = "token_client_id"
+	ClaimTokenTenantID = "token_tenant_id"
+)
+
+// Auth span attributes for native token auth.
+const (
+	attrAuthMethod = "aistudio.auth.method"
+	attrAuthIssuer = "aistudio.auth.issuer"
+	attrAuthReason = "aistudio.auth.reason"
+)
+
+// tokenAuthUnavailableMessage is the 503 body for an endpoint whose token
+// auth cannot run on this gateway.
+const tokenAuthUnavailableMessage = "authentication is unavailable on this gateway"
+
+// tokenAuth runs native token auth for the endpoint the request addresses.
+// It reports whether it has answered the request (served or refused it);
+// false means the endpoint does not have token auth on, or accepts app keys
+// for a credential that is not a JWT, and authentication continues as
+// before.
+func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request, next http.Handler) bool {
+	var hook func(*http.Request, AuthTarget, string) TokenAuthResult
+	if cv.authHooks != nil {
+		hook = cv.authHooks.TokenAuth
+	}
+	if hook == nil {
+		return cv.tokenAuthUnsupported(w, r)
+	}
+	target, ok := cv.authTarget(r)
+	if !ok {
+		return false
+	}
+
+	res := hook(r, target, r.Header.Get("Authorization"))
+	switch res.Outcome {
+	case TokenAuthOff:
+		return false
+	case TokenAuthAppKeys:
+		log.Debug().Ctx(r.Context()).Str("target_kind", target.Kind).Str("target_slug", target.Slug).
+			Msg("Token auth: credential is not a JWT and the endpoint accepts app keys")
+		return false
+	case TokenAuthUnavailable:
+		log.Error().Ctx(r.Context()).Err(res.Err).Str("target_kind", target.Kind).Str("target_slug", target.Slug).
+			Msg("Token auth is on for this endpoint but cannot run on this gateway; refusing the request")
+		tokenAuthSpan(r, res.IssuerSlug, "")
+		respondWithError(w, http.StatusServiceUnavailable, tokenAuthUnavailableMessage, nil, false)
+		return true
+	case TokenAuthAccepted:
+	default:
+		cv.refuseToken(w, r, target, res.IssuerSlug, res.Reason, res.Err)
+		return true
+	}
+
+	// A token authenticates; it does not authorise. The App its client is
+	// bound to must exist, be active and hold what the path addresses.
+	app, err := cv.service.GetAppByID(res.AppID)
+	if err != nil {
+		cv.refuseToken(w, r, target, res.IssuerSlug, tokenauth.ReasonUnknownClient, err)
+		return true
+	}
+	if !app.IsActive {
+		cv.refuseToken(w, r, target, res.IssuerSlug, tokenauth.ReasonAppInactive, nil)
+		return true
+	}
+
+	claims := map[string]string{ClaimTokenIssuer: res.IssuerSlug, ClaimTokenClientID: res.ClientID}
+	if res.Actor != "" {
+		claims[authidentity.ClaimActor] = res.Actor
+	}
+	if res.TenantID != "" {
+		claims[ClaimTokenTenantID] = res.TenantID
+	}
+	tokenAuthSpan(r, res.IssuerSlug, "")
+	log.Debug().Ctx(r.Context()).Uint("app_id", app.ID).Str("issuer", res.IssuerSlug).Str("client_id", res.ClientID).
+		Msg("Token auth: authenticated")
+	cv.completeAuth(w, r, next, app, &AuthIdentity{
+		AppID:   app.ID,
+		Method:  AuthMethodToken,
+		Subject: res.Subject,
+		Claims:  claims,
+	})
+	return true
+}
+
+// refuseToken answers a refused token: a 401 with no detail
+// (RecordTokenAuthRefusal).
+func (cv *CredentialValidator) refuseToken(w http.ResponseWriter, r *http.Request, target AuthTarget, issuer string, reason tokenauth.Reason, err error) {
+	RecordTokenAuthRefusal(r, target, issuer, reason, err)
+	respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
+}
+
+// RecordTokenAuthRefusal records a request native token auth refused: the
+// reason in the log (field reason), on the auth span and in the refusal
+// metric. Never the token. The caller answers a 401 with no detail.
+func RecordTokenAuthRefusal(r *http.Request, target AuthTarget, issuer string, reason tokenauth.Reason, err error) {
+	if reason == "" {
+		reason = tokenauth.ReasonMalformedToken
+	}
+	ev := log.Info().Ctx(r.Context())
+	if err != nil {
+		ev = ev.Err(err)
+	}
+	ev.Str("reason", string(reason)).Str("issuer", issuer).
+		Str("target_kind", target.Kind).Str("target_slug", target.Slug).
+		Msg("Token auth refused the request")
+	tokenAuthSpan(r, issuer, reason)
+	metrics.RecordTokenAuthRefusal(r.Context(), string(reason), issuer)
+}
+
+// tokenAuthSpan marks the auth span as native token auth.
+func tokenAuthSpan(r *http.Request, issuer string, reason tokenauth.Reason) {
+	ph, _ := r.Context().Value(authPhaseKey{}).(*authPhase)
+	if ph == nil {
+		return
+	}
+	attrs := []attribute.KeyValue{attribute.String(attrAuthMethod, AuthMethodToken)}
+	if issuer != "" {
+		attrs = append(attrs, attribute.String(attrAuthIssuer, issuer))
+	}
+	if reason != "" {
+		attrs = append(attrs, attribute.String(attrAuthReason, string(reason)))
+	}
+	ph.span.SetAttributes(attrs...)
+}
+
+// tokenAuthUnsupported is token auth on a gateway that does not run it
+// (Studio's embedded gateway): an endpoint with token auth on is refused
+// with a 503, never served with app keys. It reports whether it answered.
+func (cv *CredentialValidator) tokenAuthUnsupported(w http.ResponseWriter, r *http.Request) bool {
+	endpoints, ok := cv.service.(services.TokenAuthEndpoints)
+	if !ok {
+		return false
+	}
+	set, err := endpoints.EndpointsWithTokenAuth(r.Context())
+	if err == nil && len(set) == 0 {
+		return false
+	}
+	target, found := cv.authTarget(r)
+	if !found {
+		return false
+	}
+	if err == nil && !set[models.EndpointKey(target.Kind, target.ID)] {
+		return false
+	}
+	log.Warn().Ctx(r.Context()).Err(err).Str("target_kind", target.Kind).Str("target_slug", target.Slug).
+		Msg("Token auth is on for this endpoint; only Microgateways run it, so this gateway refuses the request")
+	respondWithError(w, http.StatusServiceUnavailable, tokenAuthUnavailableMessage, nil, false)
+	return true
+}

@@ -343,6 +343,12 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 			return
 		}
 
+		// Native token auth, on an endpoint that has it on, decides before
+		// Studio OAuth tokens, auth plugins and app keys (TAS-51).
+		if cv.tokenAuth(w, r, next) {
+			return
+		}
+
 		// --- Bearer Token Authentication (includes OAuth for MCP servers) ---
 		authHeader := r.Header.Get("Authorization")
 		if strings.HasPrefix(authHeader, "Bearer ") {

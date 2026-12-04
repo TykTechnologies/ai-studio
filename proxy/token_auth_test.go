@@ -1,0 +1,308 @@
+package proxy
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/metrics"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+)
+
+// fakeTokenAuth is AuthHooks.TokenAuth for tests: endpoints with token auth
+// on, by target kind and slug, and what each Authorization value gets.
+type fakeTokenAuth struct {
+	mu      sync.Mutex
+	on      map[string]bool // kind/slug
+	results map[string]TokenAuthResult
+	appKeys bool // allow_app_keys
+	calls   []AuthTarget
+}
+
+func newFakeTokenAuth() *fakeTokenAuth {
+	return &fakeTokenAuth{on: map[string]bool{}, results: map[string]TokenAuthResult{}}
+}
+
+func (f *fakeTokenAuth) enable(kind, slug string) *fakeTokenAuth {
+	f.on[kind+"/"+slug] = true
+	return f
+}
+
+func (f *fakeTokenAuth) accept(token string, appID uint) {
+	f.results["Bearer "+token] = TokenAuthResult{Outcome: TokenAuthAccepted, AppID: appID, IssuerSlug: "idp",
+		TenantID: "tenant-1", ClientID: "client-1", Subject: "alice@example.com", Actor: "agent-7"}
+}
+
+func (f *fakeTokenAuth) hook(r *http.Request, target AuthTarget, authorization string) TokenAuthResult {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.on[target.Kind+"/"+target.Slug] {
+		return TokenAuthResult{Outcome: TokenAuthOff}
+	}
+	f.calls = append(f.calls, target)
+	if res, ok := f.results[authorization]; ok {
+		return res
+	}
+	if f.appKeys && !tokenauth.LooksLikeJWT(authorization) {
+		return TokenAuthResult{Outcome: TokenAuthAppKeys}
+	}
+	return TokenAuthResult{Outcome: TokenAuthRefused, Reason: tokenauth.ReasonUnknownIssuer}
+}
+
+func (f *fakeTokenAuth) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
+}
+
+// A token for a bound client reaches the LLM on every route; app keys and
+// unknown tokens are refused with a 401 that says nothing more.
+func TestTokenAuth_LLMRoutes(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
+	tokens.accept("idp-token", h.app.ID)
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: tokens.hook})
+
+	for _, path := range []string{
+		"/llm/call/primary/v1/chat/completions",
+		"/llm/rest/primary/v1/chat/completions",
+		"/ai/primary/v1/chat/completions",
+	} {
+		resp, body := h.post(path, failoverChatBody, "Authorization", "Bearer idp-token")
+		require.Equal(t, http.StatusOK, resp.StatusCode, "%s body: %s", path, body)
+
+		resp, body = h.post(path, failoverChatBody, "Authorization", "Bearer "+h.apiKey)
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "%s: an app key is refused; body: %s", path, body)
+		assert.Equal(t, `{"status":401,"message":"invalid credential"}`, strings.TrimSpace(string(body)), "no detail")
+	}
+	body := `{"model":"primary/gpt-4o","messages":[{"role":"user","content":"hi"}]}`
+	resp, respBody := h.post("/v1/chat/completions", body, "Authorization", "Bearer idp-token")
+	require.Equal(t, http.StatusOK, resp.StatusCode, "unified /v1; body: %s", respBody)
+
+	// Missing credential: refused, not passed to app keys.
+	resp, respBody = h.post("/llm/call/primary/v1/chat/completions", failoverChatBody)
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "body: %s", respBody)
+}
+
+// Each refusal is counted by reason and issuer.
+func TestTokenAuth_RefusalMetric(t *testing.T) {
+	metrics.Init()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
+	tokens.results["Bearer expired"] = TokenAuthResult{Outcome: TokenAuthRefused, Reason: tokenauth.ReasonExpired, IssuerSlug: "metric-idp"}
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: tokens.hook})
+
+	before := scrapeMetric(t, "aistudio_token_auth_refusals_total", "reason", "expired", "issuer", "metric-idp")
+	resp, body := h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer expired")
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "body: %s", body)
+	assert.NotContains(t, string(body), "expired")
+	assert.Equal(t, 1.0, scrapeMetric(t, "aistudio_token_auth_refusals_total", "reason", "expired", "issuer", "metric-idp")-before)
+	assert.Empty(t, h.primaryVendor.calls())
+}
+
+// The identity recorded: method token, the subject as on_behalf_of, the
+// actor as acting_agent, through both hops of the /ai/ loopback.
+func TestTokenAuth_Identity(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
+	tokens.accept("idp-token", h.app.ID)
+	var postAuth *AuthIdentity
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: tokens.hook, PostAuth: func(w http.ResponseWriter, r *http.Request, appID uint) bool {
+		postAuth = AuthIdentityFromContext(r.Context())
+		return false
+	}})
+
+	var got *AuthIdentity
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = AuthIdentityFromContext(r.Context()) })
+	req := httptest.NewRequest(http.MethodPost, "/llm/call/primary/v1/chat/completions", strings.NewReader(failoverChatBody))
+	req.Header.Set("Authorization", "Bearer idp-token")
+	h.proxy.credValidator.Middleware(next).ServeHTTP(httptest.NewRecorder(), req)
+	require.NotNil(t, got)
+	assert.Equal(t, AuthIdentity{AppID: h.app.ID, Method: AuthMethodToken, Subject: "alice@example.com", Claims: map[string]string{
+		"auth_actor": "agent-7", ClaimTokenIssuer: "idp", ClaimTokenClientID: "client-1", ClaimTokenTenantID: "tenant-1",
+	}}, *got)
+	assert.Equal(t, got, postAuth, "the post-auth hook sees the same identity")
+	assert.Equal(t, "alice@example.com", got.OnBehalfOf())
+	assert.Equal(t, "agent-7", got.ActingAgent())
+
+	before := tokens.callCount()
+	resp, body := h.post("/ai/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer idp-token")
+	require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", body)
+	waitForProxyLog(t, h.db, h.app.ID, http.StatusOK)
+	logs := h.proxyLogs()
+	require.NotEmpty(t, logs)
+	for _, l := range logs {
+		assert.Equal(t, "alice@example.com", l.OnBehalfOf)
+		assert.Equal(t, "agent-7", l.ActingAgent)
+	}
+	assert.Equal(t, before+1, tokens.callCount(), "the inner hop takes the outer hop's identity")
+}
+
+// Token auth decides before auth plugins: with both on an endpoint, the
+// plugin is not asked, whether the token is accepted or refused.
+func TestTokenAuth_BeforeAuthPlugins(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
+	tokens.accept("idp-token", h.app.ID)
+	plugins := newFakeAuthPlugins().attach(AuthTargetLLM, "primary")
+	plugins.accept["plugin-token"] = h.app.ID
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: tokens.hook, CustomAuth: plugins.hook})
+
+	resp, body := h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer idp-token")
+	require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", body)
+	resp, body = h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer plugin-token")
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "body: %s", body)
+	assert.Zero(t, plugins.callCount(), "the plugin is not consulted")
+}
+
+// allow_app_keys: an app key reaches the app-key path; a JWT still goes
+// through token auth.
+func TestTokenAuth_AllowAppKeys(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
+	tokens.appKeys = true
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: tokens.hook})
+
+	resp, body := h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer "+h.apiKey)
+	require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", body)
+	resp, body = h.post("/ai/primary/v1/chat/completions", failoverChatBody, "Authorization", h.apiKey)
+	require.Equal(t, http.StatusOK, resp.StatusCode, "API-key header path; body: %s", body)
+
+	jwt := "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.sig"
+	resp, body = h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer "+jwt)
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "a JWT is not tried as an app key; body: %s", body)
+}
+
+// A token authenticates; the App its client is bound to must hold the
+// endpoint, exist and be active.
+func TestTokenAuth_AppIsStillAuthorised(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary").enable(AuthTargetLLM, "fallback")
+	tokens.accept("idp-token", h.app.ID)
+	tokens.accept("missing-app", 99999)
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: tokens.hook})
+
+	resp, body := h.post("/llm/call/fallback/v1/chat/completions", failoverChatBody, "Authorization", "Bearer idp-token")
+	require.Equal(t, http.StatusForbidden, resp.StatusCode, "the App does not hold the LLM, as for app keys; body: %s", body)
+	resp, body = h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer missing-app")
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "body: %s", body)
+
+	require.NoError(t, h.db.Model(&models.App{}).Where("id = ?", h.app.ID).Update("is_active", false).Error)
+	resp, body = h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer idp-token")
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "an inactive App (app_inactive); body: %s", body)
+	assert.Empty(t, h.fallbackVendor.calls())
+}
+
+// Token auth that cannot run on this gateway refuses with a 503, never
+// serving app keys.
+func TestTokenAuth_Unavailable(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: func(*http.Request, AuthTarget, string) TokenAuthResult {
+		return TokenAuthResult{Outcome: TokenAuthUnavailable, Err: errors.New("no validator")}
+	}})
+	resp, body := h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer "+h.apiKey)
+	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "body: %s", body)
+	assert.Empty(t, h.primaryVendor.calls())
+}
+
+// Studio's embedded gateway does not run token auth: an endpoint with it on
+// answers 503; others keep app keys.
+func TestTokenAuth_EmbeddedGatewayRefuses(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	resp, body := h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer "+h.apiKey)
+	require.Equal(t, http.StatusOK, resp.StatusCode, "no token auth anywhere; body: %s", body)
+
+	require.NoError(t, models.SaveEndpointTokenAuth(h.db, &models.EndpointTokenAuth{ObjectType: models.EndpointTypeLLM, ObjectID: h.primary.ID, Enabled: true}))
+	require.Eventually(t, func() bool {
+		resp, _ := h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer "+h.apiKey)
+		return resp.StatusCode == http.StatusServiceUnavailable
+	}, 5e9, 1e8, "within the cache's TTL")
+	resp, body = h.post("/ai/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer "+h.apiKey)
+	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "body: %s", body)
+	assert.Contains(t, string(body), "unavailable")
+}
+
+// The body is never read for token auth, so a body over the 4 MiB plugin
+// limit authenticates.
+func TestTokenAuth_LargeBody(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
+	tokens.accept("idp-token", h.app.ID)
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: tokens.hook})
+
+	big := `{"model":"gpt-4o","messages":[{"role":"user","content":"` + strings.Repeat("a", 6<<20) + `"}]}`
+	resp, body := h.post("/llm/call/primary/v1/chat/completions", big, "Authorization", "Bearer idp-token")
+	require.Equal(t, http.StatusOK, resp.StatusCode, "body: %.200s", body)
+	calls := h.primaryVendor.calls()
+	require.Len(t, calls, 1)
+	assert.Greater(t, len(calls[0].Body), 6<<20, "the vendor got the whole body")
+}
+
+// Every endpoint kind reaches the hook with its target.
+func TestTokenAuth_Targets(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	ds := &models.Datasource{Name: "Docs", Active: true}
+	require.NoError(t, h.db.Create(ds).Error)
+	require.NoError(t, h.db.Model(h.app).Association("Datasources").Append(ds))
+	require.NoError(t, h.proxy.loadResources())
+	h.proxy.SetRouteResolver(&fakeRouteLookup{refs: map[string]RouterRef{
+		"smart":    {Kind: RouterKindModel, ID: 7, Slug: "smart"},
+		"semantic": {Kind: RouterKindSemantic, ID: 8, Slug: "semantic"},
+	}})
+	tokens := newFakeTokenAuth().enable(AuthTargetDatasource, "docs").enable(AuthTargetModelRouter, "smart").enable(AuthTargetSemanticRouter, "semantic")
+	tokens.accept("idp-token", h.app.ID)
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: tokens.hook})
+
+	// The datasource handler rejects the non-JSON body: auth let it through.
+	resp, body := h.post("/datasource/docs", "not json", "Authorization", "Bearer idp-token")
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode, "body: %s", body)
+	resp, body = h.post("/datasource/docs", "not json", "Authorization", "Bearer "+h.apiKey)
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "body: %s", body)
+
+	for _, path := range []string{"/ai/smart/v1/chat/completions", "/ai/semantic/v1/chat/completions"} {
+		resp, body = h.post(path, failoverChatBody, "Authorization", "Bearer "+h.apiKey)
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "%s: body: %s", path, body)
+	}
+	assert.Contains(t, tokens.calls, AuthTarget{Kind: AuthTargetDatasource, ID: ds.ID, Slug: "docs"})
+	assert.Contains(t, tokens.calls, AuthTarget{Kind: AuthTargetModelRouter, ID: 7, Slug: "smart"})
+	assert.Contains(t, tokens.calls, AuthTarget{Kind: AuthTargetSemanticRouter, ID: 8, Slug: "semantic"})
+}
+
+// A tool's REST route and MCP transports go through token auth.
+func TestTokenAuth_Tool(t *testing.T) {
+	db, cancel := setupTest(t)
+	defer tearDownTest(db, cancel)
+	f := newOAuthACLFixture(t, db)
+
+	tokens := newFakeTokenAuth().enable(AuthTargetTool, f.toolA.Slug)
+	tokens.accept("token-a", f.appA.ID)
+	tokens.accept("token-b", f.appB.ID)
+	f.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: tokens.hook})
+	t.Cleanup(func() { f.proxy.credValidator.SetAuthHooks(nil) })
+
+	serve := func(req *http.Request) int {
+		rr := httptest.NewRecorder()
+		f.handler.ServeHTTP(rr, req)
+		return rr.Code
+	}
+	require.NotEqual(t, http.StatusUnauthorized, serve(mcpRequest(t, f.toolA.Slug, "token-a", initializePayloadForTest())))
+	require.Equal(t, http.StatusUnauthorized, serve(mcpRequest(t, f.toolA.Slug, f.appA.Credential.Secret, initializePayloadForTest())), "the app key is refused")
+	require.Equal(t, http.StatusUnauthorized, serve(mcpRequest(t, f.toolA.Slug, "token-b", initializePayloadForTest())), "an App without the tool")
+	require.NotEqual(t, http.StatusUnauthorized, serve(mcpRequest(t, f.toolB.Slug, f.appB.Credential.Secret, initializePayloadForTest())), "another tool keeps app keys")
+}

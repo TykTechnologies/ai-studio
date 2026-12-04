@@ -25,6 +25,14 @@ type AuthHooks struct {
 	// loaded, say); the request is refused with a 503.
 	CustomAuth func(r *http.Request, target AuthTarget, credential, credType string) (AuthResult, error)
 
+	// TokenAuth runs native token auth (TAS-51) for the endpoint a request
+	// addresses, before CustomAuth and app keys, with the request's
+	// Authorization value; it never reads the body. An endpoint without
+	// token auth answers TokenAuthOff. Only the Microgateway sets it; where
+	// it is nil, an endpoint with token auth on is refused with a 503
+	// (services.TokenAuthEndpoints).
+	TokenAuth func(r *http.Request, target AuthTarget, authorization string) TokenAuthResult
+
 	// PostAuth runs AFTER successful authentication (standard or custom).
 	// Only called for non-OAuth requests (LLM proxy requests).
 	// Receives the authenticated app ID.
