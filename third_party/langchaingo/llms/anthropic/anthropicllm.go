@@ -140,14 +140,33 @@ func generateMessagesContent(ctx context.Context, o *LLM, messages []llms.Messag
 		return nil, fmt.Errorf("anthropic: failed to process messages: %w", err)
 	}
 
+	// Tyk: what the model rejects (capabilities.go) is left out, or refused
+	// here with a clear error, instead of drawing a vendor 400.
+	model := opts.Model
+	if model == "" {
+		model = o.model
+	}
+	caps := ModelCapabilities(model)
+
 	tools := toolsToTools(opts.Tools)
 	// Tyk: honour tool_choice (upstream drops it).
 	toolChoice, err := toolChoiceFromOptions(opts, len(tools))
 	if err != nil {
 		return nil, fmt.Errorf("anthropic: %w", err)
 	}
+	if caps.NoForcedToolChoice && toolChoice != nil && (toolChoice.Type == "any" || toolChoice.Type == "tool") {
+		return nil, fmt.Errorf("anthropic: %w: tool_choice any/tool is not supported by %s; use auto", ErrForcedToolChoiceUnsupported, model)
+	}
 
 	betaHeaders, thinking := extractThinkingOptions(o, opts)
+	if thinking != nil && caps.AdaptiveThinkingOnly {
+		thinking = &anthropicclient.ThinkingConfig{Type: "adaptive"}
+	}
+
+	temperature, topP := temperatureFromOptions(opts), opts.TopP
+	if caps.NoSampling {
+		temperature, topP = nil, 0
+	}
 
 	result, err := o.client.CreateMessage(ctx, &anthropicclient.MessageRequest{
 		Model:                  opts.Model,
@@ -155,8 +174,8 @@ func generateMessagesContent(ctx context.Context, o *LLM, messages []llms.Messag
 		System:                 systemPrompt,
 		MaxTokens:              opts.MaxTokens,
 		StopWords:              opts.StopWords,
-		Temperature:            temperatureFromOptions(opts),
-		TopP:                   opts.TopP,
+		Temperature:            temperature,
+		TopP:                   topP,
 		Tools:                  tools,
 		ToolChoice:             toolChoice, // Tyk
 		Thinking:               thinking,

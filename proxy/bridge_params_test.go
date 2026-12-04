@@ -123,9 +123,11 @@ func TestBridgeParams_OtherVendors(t *testing.T) {
 		h := newFailoverHarness(t, capture.handler, serveOpenAIText("never"), func(primary, _ *models.LLM) {
 			primary.Vendor = models.ANTHROPIC
 			primary.Failover = models.LLMFailover{}
-			primary.DefaultModel = "claude-sonnet-5"
+			// A model that takes top_p: Claude Sonnet 5 and later reject
+			// sampling parameters, and the driver leaves them out.
+			primary.DefaultModel = "claude-sonnet-4-6"
 		})
-		resp, out := h.post("/ai/primary/v1/chat/completions", bridgeParamBody("claude-sonnet-5", bridgeAllParams))
+		resp, out := h.post("/ai/primary/v1/chat/completions", bridgeParamBody("claude-sonnet-4-6", bridgeAllParams))
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(out))
 		sent := capture.last(t)
 		assert.JSONEq(t, `["x","y"]`, string(sent["stop_sequences"]))
