@@ -942,6 +942,11 @@ func (a *API) deleteUserApp(c *gin.Context) {
 
 	// Delete the app
 	if err := a.service.DeleteApp(uint(appID)); err != nil {
+		var tmpl *services.AppIsTemplateError
+		if errors.As(err, &tmpl) {
+			jsonError(c, http.StatusConflict, "Conflict", tmpl.Error())
+			return
+		}
 		c.JSON(http.StatusInternalServerError, ErrorResponse{Errors: []struct {
 			Title  string `json:"title"`
 			Detail string `json:"detail"`

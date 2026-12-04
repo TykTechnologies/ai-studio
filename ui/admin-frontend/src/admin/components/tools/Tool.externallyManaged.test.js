@@ -26,6 +26,7 @@ jest.mock("../../utils/pubClient", () => ({
 jest.mock("react-chartjs-2", () => ({ Line: () => <div data-testid="chart" />, Bar: () => null }));
 jest.mock("../../context/EditionContext", () => ({
   useEdition: () => ({ isEnterprise: false }),
+  useIsEnterprise: () => false,
 }));
 jest.mock("../../hooks/useSystemFeatures", () => ({ __esModule: true, default: () => ({ features: {} }) }));
 // ToolList's docs link reads the config too; keep its fetch out of the

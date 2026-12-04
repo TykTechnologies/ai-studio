@@ -51,6 +51,7 @@ import { useEdition } from "../../context/EditionContext";
 import RelationshipPicker from "../common/relationship-picker";
 import { listAll } from "../../utils/listAll";
 import WorkspaceSelect from "../workspaces/WorkspaceSelect";
+import { EndpointTokenAuthSection, useEndpointTokenAuthEditor } from "../token-auth/EndpointTokenAuthSection";
 import { useCanMove, workspaceFieldError } from "../workspaces/workspaceFields";
 import { usePermissions } from "../../context/PermissionsContext";
 import NotFound from "../../pages/NotFound";
@@ -112,11 +113,21 @@ const ModelRouterForm = () => {
   const isEditMode = !!id;
   const { isEnterprise } = useEdition();
 
-  // Unsaved-changes tracking over the whole router, pools and catalogues
-  // included.
+  // Token authentication (Enterprise): saved right after the router.
+  const tokenAuth = useEndpointTokenAuthEditor({
+    resource: "model-routers",
+    id,
+    active: isEnterprise,
+    permission: P.MODEL_ROUTERS_WRITE,
+    storedWorkspaceId: originalWorkspaceId,
+    chosenWorkspaceId: router.workspace_id ?? null,
+  });
+
+  // Unsaved-changes tracking over the whole router, pools, catalogues and
+  // token authentication included.
   const { markSaved } = useUnsavedForm(
-    { router, selectedCatalogues },
-    { ready: !isEditMode || loaded },
+    { router, selectedCatalogues, tokenAuth: tokenAuth.value },
+    { ready: !isEditMode || (loaded && tokenAuth.ready) },
   );
   const confirmNavigation = useConfirmNavigation();
   const handleCancel = () => confirmNavigation(() => navigate("/admin/model-routers"));
@@ -473,12 +484,20 @@ const ModelRouterForm = () => {
         }
       }
 
+      // The router exists now: a refused token authentication is reported,
+      // not retried.
+      const tokenAuthError = routerId ? await tokenAuth.save(routerId) : null;
+
       markSaved();
+      const warnings = [
+        catalogueFailed && "publishing it in the catalogs failed",
+        tokenAuthError && `token authentication was not saved: ${tokenAuthError}`,
+      ].filter(Boolean);
       navigate("/admin/model-routers", {
         state: {
-          snackbar: catalogueFailed
+          snackbar: warnings.length
             ? {
-                message: "Model Router saved, but publishing it in the catalogs failed",
+                message: `Model Router saved, but ${warnings.join("; ")}`,
                 severity: "warning",
               }
             : {
@@ -629,11 +648,17 @@ const ModelRouterForm = () => {
           {isEnterprise && (
             <Grid item xs={12}>
               <EdgeAvailabilitySection
-                namespace={router.namespace}
+                value={router.namespace}
                 onChange={(namespace) =>
                   setRouter((prev) => ({ ...prev, namespace }))
                 }
               />
+            </Grid>
+          )}
+
+          {isEnterprise && (
+            <Grid item xs={12}>
+              <EndpointTokenAuthSection {...tokenAuth.sectionProps} />
             </Grid>
           )}
 
@@ -910,7 +935,7 @@ const ModelRouterForm = () => {
                                 </AccordionSummary>
                                 <AccordionDetails>
                                   <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: "block" }}>
-                                    Rename models when routing to this vendor (e.g., map "gpt-4" to "claude-3-opus")
+                                    Rename models when routing to this vendor (e.g., map "gpt-4" to "claude-sonnet-5-5")
                                   </Typography>
                                   <Button
                                     size="small"
@@ -944,7 +969,7 @@ const ModelRouterForm = () => {
                                         value={mapping.target_model}
                                         onChange={(e) => updateVendorMapping(poolIndex, vendorIndex, mappingIndex, "target_model", e.target.value)}
                                         size="small"
-                                        placeholder="claude-3-opus"
+                                        placeholder="claude-sonnet-5-5"
                                         sx={{ width: 150 }}
                                       />
                                       <IconButton

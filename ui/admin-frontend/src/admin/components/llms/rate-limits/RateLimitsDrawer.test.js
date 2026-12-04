@@ -9,7 +9,17 @@ import RateLimitsSection from "./RateLimitsSection";
 import RateLimitRuleForm from "./RateLimitRuleForm";
 import { PermissionsProvider } from "../../../context/PermissionsContext";
 import { clearIdentity } from "../../../utils/identityStore";
-import { validateRule, newRule, fromFormRule, toFormRule, literalModelName, rateLimitModelOptions } from "./rateLimitRules";
+import {
+  validateRule,
+  newRule,
+  fromFormRule,
+  toFormRule,
+  literalModelName,
+  rateLimitModelOptions,
+  toggleDimension,
+  llmSlug,
+  ruleWarnings,
+} from "./rateLimitRules";
 
 jest.mock("../../../utils/apiClient", () => ({
   __esModule: true,
@@ -58,6 +68,16 @@ describe("RateLimitsDrawer", () => {
     expect(within(rows()[1]).getByText("When user_id = 7")).toBeInTheDocument();
   });
 
+  it("starts below the top nav so its heading is not hidden", async () => {
+    renderDrawer();
+    await screen.findByText("Per app");
+    expect(screen.getByTestId("rate-limits-drawer")).toHaveStyle({
+      top: "var(--studio-header-height)",
+      height: "calc(100% - var(--studio-header-height))",
+    });
+    expect(screen.getByRole("heading", { name: "Rate limits" })).toBeVisible();
+  });
+
   it("reorders, disables and deletes, then saves the whole set with the version", async () => {
     renderDrawer();
     await screen.findByText("Per app");
@@ -100,7 +120,7 @@ describe("RateLimitsDrawer", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
     expect(within(dialog).getByText("Window must be between 10 and 3600 seconds")).toBeInTheDocument();
     fireEvent.change(within(dialog).getByRole("spinbutton", { name: /Window/ }), { target: { value: "120" } });
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "User" }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "User (App owner)" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add rate limit" })).not.toBeInTheDocument());
@@ -174,6 +194,24 @@ describe("RateLimitsDrawer", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
+  it("with startAdding, opens the add form only once the rules have loaded", async () => {
+    let resolveGet;
+    apiClient.get.mockReturnValue(new Promise((resolve) => (resolveGet = resolve)));
+    renderDrawer({ startAdding: true });
+    expect(screen.queryByRole("dialog", { name: "Add rate limit" })).not.toBeInTheDocument();
+
+    resolveGet(ruleSet(stored));
+    const dialog = await screen.findByRole("dialog", { name: "Add rate limit" });
+    fireEvent.change(within(dialog).getByLabelText(/Name/), { target: { value: "Early" } });
+    fireEvent.change(within(dialog).getByRole("spinbutton", { name: /^Limit/ }), { target: { value: "10" } });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "User (App owner)" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add rate limit" })).not.toBeInTheDocument());
+    expect(rows()).toHaveLength(3);
+    expect(within(rows()[2]).getByText("Early")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
   it("is read-only without LLM write", async () => {
     renderDrawer({ readOnly: true });
     await screen.findByText("Per app");
@@ -207,6 +245,7 @@ describe("RateLimitsSection", () => {
   it("counts the rules and opens the drawer to manage them", async () => {
     renderSection(["llms:read", "llms:write"]);
     expect(await screen.findByText("2 rate limits.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add rate limit" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Manage rate limits" }));
     expect(await screen.findByRole("button", { name: "Add rate limit" })).toBeInTheDocument();
   });
@@ -216,6 +255,33 @@ describe("RateLimitsSection", () => {
     fireEvent.click(await screen.findByRole("button", { name: "View rate limits" }));
     expect(await screen.findByText("Per app")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add rate limit" })).not.toBeInTheDocument();
+  });
+
+  it("offers Add rate limit when there are none, opening straight into the form", async () => {
+    apiClient.get.mockResolvedValue(ruleSet([]));
+    renderSection(["llms:read", "llms:write"]);
+    expect(await screen.findByText("No rate limits.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add rate limit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add rate limit" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add rate limit" })).not.toBeInTheDocument());
+    expect(screen.getByText("No rate limits on this LLM.")).toBeInTheDocument();
+  });
+
+  it("opens Manage rate limits without the form, and has no add button once rules exist", async () => {
+    apiClient.get.mockResolvedValue(ruleSet([]));
+    renderSection(["llms:read", "llms:write"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Manage rate limits" }));
+    expect(await screen.findByText("No rate limits on this LLM.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Add rate limit" })).not.toBeInTheDocument();
+  });
+
+  it("shows no add button to read-only users", async () => {
+    apiClient.get.mockResolvedValue(ruleSet([]));
+    renderSection(["llms:read"]);
+    expect(await screen.findByText("No rate limits.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add rate limit" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "View rate limits" })).toBeInTheDocument();
   });
 
   it("takes the count from the drawer's save, with no fetch on close", async () => {
@@ -273,5 +339,74 @@ describe("model suggestions", () => {
         allowed_models: ["^gpt-4o$", "^gpt-4o-mini$", "^gpt-4.*$"],
       }),
     ).toEqual(["gpt-4o", "us.anthropic.claude-sonnet-4", "gpt-4o-mini"]);
+  });
+});
+
+describe("rule form guidance", () => {
+  const renderForm = (rule, llm = { name: "GPT 4o", hasAllowedModels: true }) =>
+    render(
+      <ThemeProvider theme={testTheme}>
+        <RateLimitRuleForm open rule={rule} llm={llm} modelOptions={["gpt-4o"]} onSave={jest.fn()} onCancel={jest.fn()} />
+      </ThemeProvider>,
+    );
+  const checkbox = (name) => screen.getByRole("checkbox", { name });
+
+  it("explains Models and the counting split", () => {
+    renderForm(newRule());
+    expect(screen.getByText(/Which requested models the rule applies to \(a filter\)/)).toBeInTheDocument();
+    expect(screen.getByText(/How the limit is split/)).toBeInTheDocument();
+  });
+
+  it("makes Global exclusive", () => {
+    renderForm(newRule());
+    expect(checkbox("App")).toBeChecked();
+    fireEvent.click(checkbox("Global (one counter)"));
+    expect(checkbox("Global (one counter)")).toBeChecked();
+    expect(checkbox("App")).not.toBeChecked();
+    fireEvent.click(checkbox("Requested model"));
+    expect(checkbox("Requested model")).toBeChecked();
+    expect(checkbox("Global (one counter)")).not.toBeChecked();
+
+    expect(toggleDimension(["app_id", "model"], "global")).toEqual(["global"]);
+    expect(toggleDimension(["global"], "user_id")).toEqual(["user_id"]);
+    expect(toggleDimension(["global", "app_id"], "global")).toEqual(["app_id"]);
+  });
+
+  it("offers LLM as a dimension only on rules that already have it", () => {
+    const { unmount } = renderForm(newRule());
+    expect(screen.queryByRole("checkbox", { name: "LLM" })).not.toBeInTheDocument();
+    unmount();
+    renderForm(toFormRule({ ...fromFormRule({ ...newRule(), name: "x", limit_value: "1" }), dimensions: ["llm_slug"] }));
+    expect(checkbox("LLM")).toBeChecked();
+  });
+
+  it("labels User as the App owner and says what an API key match value is", () => {
+    renderForm({ ...newRule(), match: [{ key: "api_key", value: "" }] });
+    expect(checkbox("User (App owner)")).toBeInTheDocument();
+    expect(screen.getByText(/SHA-256 hex of the credential/)).toBeInTheDocument();
+  });
+
+  it("warns about rules that never apply", () => {
+    renderForm({ ...newRule(), models: ["gpt-4o"], match: [{ key: "llm_slug", value: "other" }, { key: "model", value: "gpt-4o-mini" }] });
+    expect(screen.getByText(/this LLM's slug is "gpt-4o", so the rule never applies/)).toBeInTheDocument();
+    expect(screen.getByText(/"gpt-4o-mini" is not in Models/)).toBeInTheDocument();
+  });
+
+  it("warns about per-model counting on an LLM with no allowed models", () => {
+    renderForm({ ...newRule(), dimensions: ["model"] }, { name: "GPT", hasAllowedModels: false });
+    expect(screen.getByText(/each name gets its own counter/)).toBeInTheDocument();
+  });
+
+  it("computes warnings only when sure", () => {
+    const rule = (over) => ({ ...newRule(), ...over });
+    expect(llmSlug("GPT-4o (EU)")).toBe("gpt-4o-eu");
+    expect(llmSlug("A & B")).toBeNull(); // gosimple/slug: "a-and-b"
+    expect(llmSlug("my_llm")).toBeNull(); // gosimple/slug keeps "_"
+    expect(llmSlug("Café")).toBeNull();
+    expect(ruleWarnings(rule({ match: [{ key: "llm_slug", value: "gpt-4o-eu" }] }), { name: "GPT-4o (EU)" })).toEqual([]);
+    expect(ruleWarnings(rule({ match: [{ key: "llm_slug", value: "x" }] }), { name: "A & B" })).toEqual([]);
+    expect(ruleWarnings(rule({ match: [{ key: "model", value: "m" }] }), {})).toEqual([]); // empty Models: every model
+    expect(ruleWarnings(rule({ dimensions: ["model"], models: ["a"] }), { hasAllowedModels: false })).toEqual([]);
+    expect(ruleWarnings(rule({ dimensions: ["model"] }), { hasAllowedModels: undefined })).toEqual([]);
   });
 });

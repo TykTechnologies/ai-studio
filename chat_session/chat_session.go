@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -26,6 +27,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/chains"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
+	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms/anthropic"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/schema"
 	"github.com/TykTechnologies/midsommar/v2/universalclient"
 	"github.com/gofrs/uuid"
@@ -1050,8 +1052,83 @@ func (cs *ChatSession) getMessages() ([]llms.MessageContent, error) {
 	if err != nil {
 		return nil, fmt.Errorf("error getting chat history: %v", err)
 	}
-
+	if cs.chatRef == nil || cs.chatRef.LLM == nil || cs.chatRef.LLM.Vendor != models.ANTHROPIC {
+		history = withoutThinking(history)
+	}
 	return history, nil
+}
+
+// withoutThinking drops thinking blocks: only Anthropic's driver takes them
+// (the chat's LLM may have been moved to another vendor since they were
+// stored). A message left with no parts is dropped.
+func withoutThinking(history []llms.MessageContent) []llms.MessageContent {
+	out := history[:0:0]
+	for _, mc := range history {
+		parts := mc.Parts[:0:0]
+		for _, p := range mc.Parts {
+			if _, ok := p.(llms.ThinkingContent); !ok {
+				parts = append(parts, p)
+			}
+		}
+		if len(parts) == 0 && len(mc.Parts) > 0 {
+			continue
+		}
+		mc.Parts = parts
+		out = append(out, mc)
+	}
+	return out
+}
+
+// replyThinking returns the reply's thinking blocks, in order, as message
+// parts. Only blocks with a signature are kept: the vendor checks it when a
+// block is passed back, and the text may be empty (Claude Sonnet 5.5 omits
+// it by default). The blocks are opaque: stored and replayed, never shown
+// or logged.
+func replyThinking(resp *llms.ContentResponse) []llms.ContentPart {
+	var parts []llms.ContentPart
+	for _, c := range resp.Choices {
+		if c == nil {
+			continue
+		}
+		sig, _ := c.GenerationInfo["ThinkingSignature"].(string)
+		if sig == "" {
+			continue
+		}
+		text, _ := c.GenerationInfo["ThinkingContent"].(string)
+		parts = append(parts, llms.ThinkingContent{Thinking: text, Signature: sig})
+	}
+	return parts
+}
+
+// refusal reports whether the model declined the request (stop reason
+// "refusal") and the category the vendor gave, if any.
+func refusal(resp *llms.ContentResponse) (bool, string) {
+	for _, c := range resp.Choices {
+		if c != nil && c.StopReason == "refusal" {
+			category, _ := c.GenerationInfo["RefusalCategory"].(string)
+			return true, category
+		}
+	}
+	return false, ""
+}
+
+// declinedError is the chat error for a refusal.
+func declinedError(category string) error {
+	if category == "" {
+		return errors.New("The model declined this request")
+	}
+	return fmt.Errorf("The model declined this request (%s)", category)
+}
+
+// firstText returns the first non-empty text of resp's choices: a reply can
+// begin with a thinking block, which has none.
+func firstText(resp *llms.ContentResponse) string {
+	for _, c := range resp.Choices {
+		if c != nil && strings.TrimSpace(c.Content) != "" {
+			return c.Content
+		}
+	}
+	return ""
 }
 
 func handleEcho(prefix string, dat interface{}) {
@@ -1130,6 +1207,15 @@ func (cs *ChatSession) HandleLLMResponse(w *LLMResponseWrapper) (continued bool,
 		cs.sendError(fmt.Errorf("no choices in response"))
 		return false, nil
 	}
+	// A refusal (Anthropic stop_reason "refusal") is shown as such, never as
+	// an empty or partial reply, and nothing of it is kept in history.
+	if declined, category := refusal(resp); declined {
+		cs.sendError(declinedError(category))
+		return false, nil
+	}
+	// Thinking blocks go back to the model unchanged on later calls, so they
+	// are kept with the reply (see replyThinking).
+	thinking := replyThinking(resp)
 
 	toolCall := false
 	parked := 0
@@ -1188,7 +1274,16 @@ func (cs *ChatSession) HandleLLMResponse(w *LLMResponseWrapper) (continued bool,
 		}
 
 		// For regular messages without tool calls
-		err := cs.chatHistory.AddAIMessage(ctx, content)
+		var err error
+		if len(thinking) > 0 {
+			err = cs.chatHistory.AddMessage(ctx, llms.MessageContent{
+				Role:  llms.ChatMessageTypeAI,
+				Parts: append(thinking, llms.TextContent{Text: content}),
+			})
+			thinking = nil // stored; a tool call below follows it
+		} else {
+			err = cs.chatHistory.AddAIMessage(ctx, content)
+		}
 		if err != nil {
 			cs.sendError(fmt.Errorf("error adding AI message to history: %v", err))
 			return false, err
@@ -1225,6 +1320,9 @@ func (cs *ChatSession) HandleLLMResponse(w *LLMResponseWrapper) (continued bool,
 			return false, err
 		}
 
+		// The thinking that led to the calls leads the assistant message,
+		// as the model returned it.
+		toolCallRequest.Parts = append(thinking, toolCallRequest.Parts...)
 		err = cs.chatHistory.AddMessage(ctx, toolCallRequest)
 		if err != nil {
 			cs.sendError(fmt.Errorf("error adding tool call to history: %v", err))
@@ -1397,6 +1495,10 @@ User message: %s`, userMessage)
 	opts := []llms.CallOption{
 		llms.WithMaxTokens(50), // Keep response short
 	}
+	if cs.chatRef != nil && cs.thinksByDefault(cs.chatRef.LLMSettings) {
+		// Its thinking counts toward the limit: 50 tokens could leave no title.
+		opts = []llms.CallOption{llms.WithMaxTokens(thinkingMinMaxTokens)}
+	}
 
 	caller, err := cs.currentCaller()
 	if err != nil {
@@ -1411,7 +1513,7 @@ User message: %s`, userMessage)
 		return "", fmt.Errorf("no choices in title generation response")
 	}
 
-	title := strings.TrimSpace(resp.Choices[0].Content)
+	title := strings.TrimSpace(firstText(resp))
 
 	// Clean up the title - remove quotes and limit length
 	title = strings.Trim(title, `"'`)
@@ -2044,8 +2146,26 @@ func (cs *ChatSession) streamingFunc(ctx context.Context, chunk []byte) error {
 }
 
 func (cs *ChatSession) getOptions(llmSettings *models.LLMSettings, tools []llms.Tool) []llms.CallOption {
-	return llmSettings.GenerateOptionsFromSettings(tools, string(cs.mode), cs.streamingFunc)
+	opts := llmSettings.GenerateOptionsFromSettings(tools, string(cs.mode), cs.streamingFunc)
+	if llmSettings.MaxTokens < thinkingMinMaxTokens && cs.thinksByDefault(llmSettings) {
+		opts = append(opts, llms.WithMaxTokens(thinkingMinMaxTokens))
+	}
+	return opts
 }
+
+// thinksByDefault reports whether the chat's LLM is a Claude model that
+// thinks by default with these settings.
+func (cs *ChatSession) thinksByDefault(llmSettings *models.LLMSettings) bool {
+	return llmSettings != nil && cs.chatRef != nil && cs.chatRef.LLM != nil &&
+		cs.chatRef.LLM.Vendor == models.ANTHROPIC &&
+		anthropic.ModelCapabilities(llmSettings.ModelName).ThinksByDefault
+}
+
+// thinkingMinMaxTokens is the least max_tokens a chat call to a Claude model
+// that thinks by default sends: its thinking counts toward the limit, so a
+// small call-settings value (or none: the driver's default is 2048) could
+// end the turn before the answer. A larger call-settings value is kept.
+const thinkingMinMaxTokens = 16000
 
 // validatePrivacyScores takes stateMu and runs validatePrivacyScoresLocked.
 func (cs *ChatSession) validatePrivacyScores() error {

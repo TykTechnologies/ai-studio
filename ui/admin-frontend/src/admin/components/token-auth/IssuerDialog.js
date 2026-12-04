@@ -1,0 +1,261 @@
+import React, { useMemo, useState } from "react";
+import {
+  Alert,
+  Box,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControlLabel,
+  IconButton,
+  Stack,
+  Switch,
+  TextField,
+  Typography,
+} from "@mui/material";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import apiClient from "../../utils/apiClient";
+import SecretPicker, { SECRET_REF_PREFIX } from "../common/SecretPicker";
+import { useUnsavedChangesGuard } from "../../../components/unsaved-changes";
+import useGuardedClose from "./useGuardedClose";
+import { apiErrorText } from "./tokenAuthApi";
+
+// Add or edit a token issuer (TAS-51). Request header values are credentials:
+// a stored literal comes back as "[redacted]" (SecretPicker shows it as set
+// and sends it back unchanged, which keeps it); URL fields also take
+// $SECRET/ and $ENV/ references.
+
+const CLAIM_FIELDS = [
+  ["tenant_claim", "Tenant claim", "tid"],
+  ["client_id_claim", "Client ID claim", "azp"],
+  ["subject_claim", "Subject claim", "sub"],
+  ["permissions_claim", "Permissions claim", "permissions"],
+];
+
+// Each row has a key of its own, so React keeps a row's inputs (and the
+// SecretPicker's state) with that row when an earlier row is removed.
+let lastRowKey = 0;
+const row = (name = "", value = "") => ({ key: `row-${++lastRowKey}`, name, value });
+const pairs = (map) => Object.entries(map || {}).map(([name, value]) => row(name, value));
+
+/** The dialog's draft for an issuer (null for a new one). */
+export const issuerDraft = (issuer) => ({
+  name: issuer?.name || "",
+  slug: issuer?.slug || "",
+  issuer_url: issuer?.issuer_url || "",
+  jwks_uri: issuer?.jwks_uri || "",
+  audience: issuer?.audience || "",
+  tenant_claim: issuer?.tenant_claim || "",
+  client_id_claim: issuer?.client_id_claim || "",
+  subject_claim: issuer?.subject_claim || "",
+  permissions_claim: issuer?.permissions_claim || "",
+  additional_claims: pairs(issuer?.additional_claims),
+  request_headers: pairs(issuer?.request_headers),
+  ca_bundle: issuer?.ca_bundle || "",
+  enabled: issuer ? Boolean(issuer.enabled) : true,
+});
+
+/** Field errors found before the draft is sent; {} when there are none. */
+export const validateIssuer = (d) => {
+  const errors = {};
+  if (!d.name.trim()) errors.name = "A name is required";
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(d.slug)) errors.slug = "Lowercase letters, digits and single hyphens";
+  if (!d.issuer_url.trim()) errors.issuer_url = "The issuer URL is required";
+  const headerNames = new Set();
+  d.request_headers.forEach((h, i) => {
+    const key = h.name.trim().toLowerCase();
+    if (!key) errors[`header_${i}`] = "A header name is required";
+    else if (headerNames.has(key)) errors[`header_${i}`] = "This header is already set";
+    else if (h.value === SECRET_REF_PREFIX) errors[`header_${i}`] = "Choose a secret";
+    headerNames.add(key);
+  });
+  const claimNames = new Set();
+  d.additional_claims.forEach((c, i) => {
+    const name = c.name.trim();
+    if (!name) errors[`claim_${i}`] = "A claim name is required";
+    else if (claimNames.has(name)) errors[`claim_${i}`] = "This claim is already set";
+    claimNames.add(name);
+  });
+  return errors;
+};
+
+const toMap = (rows) => Object.fromEntries(rows.map((r) => [r.name.trim(), r.value]));
+
+/** The API body for the draft. */
+export const issuerBody = (d) => ({
+  ...d,
+  name: d.name.trim(),
+  issuer_url: d.issuer_url.trim(),
+  jwks_uri: d.jwks_uri.trim(),
+  additional_claims: toMap(d.additional_claims),
+  request_headers: toMap(d.request_headers),
+});
+
+const slugOf = (name) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+const IssuerDialog = ({ issuer, onClose, onSaved }) => {
+  const initial = useMemo(() => issuerDraft(issuer), [issuer]);
+  const [draft, setDraft] = useState(initial);
+  const [errors, setErrors] = useState({});
+  const [apiError, setApiError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  useUnsavedChangesGuard(dirty);
+  const [requestClose, closePrompt] = useGuardedClose(dirty, onClose);
+
+  const set = (field, value) => setDraft((d) => ({ ...d, [field]: value }));
+  const setRow = (field, i, key, value) =>
+    setDraft((d) => ({ ...d, [field]: d[field].map((r, j) => (j === i ? { ...r, [key]: value } : r)) }));
+  const addRow = (field) => setDraft((d) => ({ ...d, [field]: [...d[field], row()] }));
+  const removeRow = (field, i) => setDraft((d) => ({ ...d, [field]: d[field].filter((_, j) => j !== i) }));
+
+  const save = async () => {
+    const found = validateIssuer(draft);
+    setErrors(found);
+    if (Object.keys(found).length) return;
+    setBusy(true);
+    setApiError(null);
+    try {
+      const body = issuerBody(draft);
+      if (issuer) await apiClient.put(`/token-auth/issuers/${issuer.id}`, body);
+      else await apiClient.post("/token-auth/issuers", body);
+      onSaved();
+    } catch (err) {
+      setApiError(apiErrorText(err, "Failed to save the issuer."));
+      setBusy(false);
+    }
+  };
+
+  const text = (field, label, props = {}) => (
+    <TextField
+      label={label}
+      value={draft[field]}
+      onChange={(e) => set(field, e.target.value)}
+      error={!!errors[field]}
+      fullWidth
+      {...props}
+      helperText={errors[field] || props.helperText}
+    />
+  );
+
+  return (
+    <Dialog open onClose={requestClose} maxWidth="md" fullWidth aria-labelledby="issuer-dialog-title">
+      <DialogTitle id="issuer-dialog-title">{issuer ? `Edit issuer: ${issuer.name}` : "Add issuer"}</DialogTitle>
+      <DialogContent>
+        {apiError && (
+          <Alert severity="error" sx={{ mb: 2 }}>
+            {apiError}
+          </Alert>
+        )}
+        <Stack spacing={2} sx={{ mt: 1 }}>
+          {text("name", "Name", {
+            onChange: (e) => {
+              const name = e.target.value;
+              setDraft((d) => ({ ...d, name, slug: !issuer && d.slug === slugOf(d.name) ? slugOf(name) : d.slug }));
+            },
+          })}
+          {text("slug", "Slug", { helperText: "Identifies the issuer in logs and metrics." })}
+          {text("issuer_url", "Issuer URL", {
+            helperText: "The tokens' iss, https. A $SECRET/NAME or $ENV/NAME reference is resolved by AI Studio.",
+          })}
+          {text("jwks_uri", "JWKS URI", {
+            helperText: "Leave empty to discover it from <issuer>/.well-known/openid-configuration.",
+          })}
+          {text("audience", "Audience", { helperText: "Checked against the token's aud when set." })}
+          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 2 }}>
+            {CLAIM_FIELDS.map(([field, label, def]) => (
+              <TextField
+                key={field}
+                label={label}
+                value={draft[field]}
+                placeholder={def}
+                onChange={(e) => set(field, e.target.value)}
+                helperText={`Default ${def}; dot paths allowed.`}
+              />
+            ))}
+          </Box>
+
+          <Box>
+            <Typography variant="body2" sx={{ mb: 1 }}>
+              Additional claims (must match exactly)
+            </Typography>
+            {draft.additional_claims.map((c, i) => (
+              <Stack direction="row" spacing={1} key={c.key} sx={{ mb: 1 }} alignItems="flex-start">
+                <TextField
+                  size="small"
+                  label="Claim"
+                  value={c.name}
+                  onChange={(e) => setRow("additional_claims", i, "name", e.target.value)}
+                  error={!!errors[`claim_${i}`]}
+                  helperText={errors[`claim_${i}`]}
+                />
+                <TextField size="small" label="Value" value={c.value} onChange={(e) => setRow("additional_claims", i, "value", e.target.value)} />
+                <IconButton aria-label={`Remove claim ${c.name || i + 1}`} onClick={() => removeRow("additional_claims", i)}>
+                  <DeleteOutlineIcon />
+                </IconButton>
+              </Stack>
+            ))}
+            <Button size="small" onClick={() => addRow("additional_claims")}>
+              Add claim
+            </Button>
+          </Box>
+
+          <Box>
+            <Typography variant="body2" sx={{ mb: 1 }}>
+              Request headers (sent with discovery and JWKS requests)
+            </Typography>
+            {draft.request_headers.map((h, i) => (
+              <Stack direction="row" spacing={1} key={h.key} sx={{ mb: 2 }} alignItems="flex-start">
+                <TextField
+                  size="small"
+                  label="Header"
+                  value={h.name}
+                  onChange={(e) => setRow("request_headers", i, "name", e.target.value)}
+                  error={!!errors[`header_${i}`]}
+                  helperText={errors[`header_${i}`]}
+                />
+                <Box sx={{ flex: 1 }}>
+                  <SecretPicker
+                    id={`issuer-header-${i}`}
+                    label={`Value of ${h.name || "the header"}`}
+                    value={h.value}
+                    onChange={(v) => setRow("request_headers", i, "value", v)}
+                  />
+                </Box>
+                <IconButton aria-label={`Remove header ${h.name || i + 1}`} onClick={() => removeRow("request_headers", i)}>
+                  <DeleteOutlineIcon />
+                </IconButton>
+              </Stack>
+            ))}
+            <Button size="small" onClick={() => addRow("request_headers")}>
+              Add header
+            </Button>
+          </Box>
+
+          {text("ca_bundle", "CA bundle (PEM)", {
+            multiline: true,
+            minRows: 3,
+            helperText: "Optional: certificates trusted for the issuer's endpoints, e.g. an on-premises identity provider.",
+          })}
+          <FormControlLabel control={<Switch checked={draft.enabled} onChange={(e) => set("enabled", e.target.checked)} />} label="Enabled" />
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={requestClose} disabled={busy}>
+          Cancel
+        </Button>
+        <Button variant="contained" onClick={save} disabled={busy}>
+          Save
+        </Button>
+      </DialogActions>
+      {closePrompt}
+    </Dialog>
+  );
+};
+
+export default IssuerDialog;

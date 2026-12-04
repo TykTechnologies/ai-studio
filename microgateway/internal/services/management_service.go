@@ -293,7 +293,7 @@ func (s *ManagementService) GetApp(id uint) (*database.App, error) {
 	app, err := s.repo.GetApp(id)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			return nil, fmt.Errorf("app not found: %d", id)
+			return nil, fmt.Errorf("app not found: %d: %w", id, err)
 		}
 		return nil, fmt.Errorf("failed to get app: %w", err)
 	}

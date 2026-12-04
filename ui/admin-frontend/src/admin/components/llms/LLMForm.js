@@ -75,6 +75,7 @@ import Stack from "@mui/material/Stack";
 import SettingsIcon from "@mui/icons-material/Settings";
 import LLMFailoverSection, { validateFailover } from "./LLMFailoverSection";
 import RateLimitsSection from "./rate-limits/RateLimitsSection";
+import { EndpointTokenAuthSection, useEndpointTokenAuthEditor } from "../token-auth/EndpointTokenAuthSection";
 import { rateLimitModelOptions } from "./rate-limits/rateLimitRules";
 import { listAll } from "../../utils/listAll";
 import BudgetField from "../common/BudgetField";
@@ -188,13 +189,23 @@ const LLMForm = () => {
   // left alone on save (it is not sent, so nothing attached is dropped).
   const { can } = usePermissions();
   const canReadPlugins = can(P.PLUGINS_READ);
+  // Token authentication (Enterprise): held in form state and saved right
+  // after the LLM, so it works on Create too.
+  const tokenAuth = useEndpointTokenAuthEditor({
+    resource: "llms",
+    id,
+    active: isEnterprise,
+    permission: P.LLMS_WRITE,
+    storedWorkspaceId: originalWorkspaceId,
+    chosenWorkspaceId: llm.workspace_id ?? null,
+  });
 
   // Unsaved-changes tracking over everything the form saves (the LLM record,
   // its ordered plugins, governed metadata and the Bedrock credentials).
   // markSaved() runs before the post-save redirect so the guard stays quiet.
   const { markSaved } = useUnsavedForm(
-    { llm, governedMetadata, awsCreds },
-    { ready: !id || loaded },
+    { llm, governedMetadata, awsCreds, tokenAuth: tokenAuth.value },
+    { ready: !id || (loaded && tokenAuth.ready) },
   );
   const confirmNavigation = useConfirmNavigation();
   const handleCancel = () => confirmNavigation(() => navigate("/admin/llms"));
@@ -551,12 +562,20 @@ const LLMForm = () => {
         });
       }
 
+      // The LLM exists now: a refused token authentication is reported, not
+      // retried, and the user fixes it from the editor.
+      const tokenAuthError = llmId ? await tokenAuth.save(llmId) : null;
+
       markSaved();
       const metadataWarning = governedMetadataSaveWarning(llmResponse);
+      const warnings = [
+        metadataWarning,
+        tokenAuthError && `token authentication was not saved: ${tokenAuthError}`,
+      ].filter(Boolean);
       navigate("/admin/llms", {
         state: {
-          snackbar: metadataWarning
-            ? { message: `${id ? "Model provider updated" : "Model provider created"}, but ${metadataWarning}`, severity: "warning" }
+          snackbar: warnings.length
+            ? { message: `${id ? "Model provider updated" : "Model provider created"}, but ${warnings.join("; ")}`, severity: "warning" }
             : { message: id ? "Model provider updated successfully" : "Model provider created successfully", severity: "success" },
         },
       });
@@ -744,7 +763,7 @@ const LLMForm = () => {
                 name="default_model"
                 value={llm.default_model}
                 onChange={handleChange}
-                helperText="Specify the default model to use for this model provider (e.g., gpt-4, claude-2)"
+                helperText="Specify the default model to use for this model provider (e.g., gpt-4, claude-sonnet-5-5)"
               />
             </Grid>
           </Grid>
@@ -1003,7 +1022,13 @@ const LLMForm = () => {
                   llmName={llm.name}
                   workspaceId={originalWorkspaceId}
                   modelOptions={rateLimitModelOptions(llm)}
+                  hasAllowedModels={(llm.allowed_models || []).length > 0}
                 />
+              </Grid>
+            )}
+            {isEnterprise && (
+              <Grid item xs={12}>
+                <EndpointTokenAuthSection {...tokenAuth.sectionProps} />
               </Grid>
             )}
           </Grid>

@@ -39,6 +39,12 @@ var ErrNoChat = errors.New("this LLM's vendor does not provide chat completions"
 // judgeMaxTokens bounds the judge's answer: it only names a route.
 const judgeMaxTokens = 64
 
+// judgeReasoningMaxTokens is the judge's limit for a model that reasons by
+// default (ReasoningModel): its reasoning counts toward the limit, so with
+// judgeMaxTokens it could end before naming a route (Claude Sonnet 5.5).
+// The answer is still only a route name.
+const judgeReasoningMaxTokens = 2048
+
 // Decrypter turns an inline embedder's APIKeyEncrypted back into the key.
 // Edges set it (the hub encrypts the key for transit); on the hub the key
 // arrives resolved in ModelRef.APIKey instead.
@@ -191,8 +197,21 @@ func (c *Clients) Embed(ctx context.Context, ref sr.ModelRef, texts []string) ([
 // Complete asks the LLM for a short answer. No temperature is sent: current
 // Anthropic models (Claude Sonnet 5 and later) reject any sampling
 // parameter with a 400, so a judge on one of them failed every judgement.
+// A model that reasons by default gets judgeReasoningMaxTokens.
 func (c *Clients) Complete(ctx context.Context, ref sr.ModelRef, system, user string) (string, error) {
-	out, err := c.Generate(ctx, ref, system, user, judgeMaxTokens)
+	llm, err := c.resolved(ref.LLMID)
+	if err != nil {
+		return "", err
+	}
+	model := ref.Model
+	if model == "" {
+		model = llm.DefaultModel
+	}
+	limit := judgeMaxTokens
+	if ReasoningModel(llm.Vendor, model) {
+		limit = judgeReasoningMaxTokens
+	}
+	out, err := c.generate(ctx, llm, ref.Model, system, user, limit)
 	if err != nil {
 		return "", err
 	}
@@ -254,16 +273,40 @@ func (c *Clients) generate(ctx context.Context, llm *models.LLM, model, system, 
 	if err != nil {
 		return Completion{}, err
 	}
-	if resp == nil || len(resp.Choices) == 0 || resp.Choices[0] == nil {
+	choice := answerChoice(resp)
+	if choice == nil {
 		return Completion{}, errors.New("the LLM returned no answer")
 	}
-	_, prompt, completion := switches.GetTokenCounts(resp.Choices[0], llm.Vendor)
+	_, prompt, completion := switches.GetTokenCounts(choice, llm.Vendor)
 	return Completion{
-		Text:             strings.TrimSpace(resp.Choices[0].Content),
+		Text:             strings.TrimSpace(choice.Content),
 		Model:            model,
 		PromptTokens:     prompt,
 		CompletionTokens: completion,
 	}, nil
+}
+
+// answerChoice returns the choice that holds the answer: the first with
+// text. A model that thinks first (Claude Sonnet 5.5 and others) returns its
+// thinking block as an earlier choice with no text. With no text anywhere it
+// is the first choice; nil when there is none.
+func answerChoice(resp *llms.ContentResponse) *llms.ContentChoice {
+	if resp == nil {
+		return nil
+	}
+	var first *llms.ContentChoice
+	for _, c := range resp.Choices {
+		if c == nil {
+			continue
+		}
+		if first == nil {
+			first = c
+		}
+		if strings.TrimSpace(c.Content) != "" {
+			return c
+		}
+	}
+	return first
 }
 
 // driver returns the chat driver for llm, building it on a miss. The key

@@ -34,12 +34,17 @@ export const namespaceRows = (settings = [], llmNamespaces = [], added = []) => 
   return [byNs.get("") || emptyRow(""), ...[...names].sort().map((ns) => byNs.get(ns) || emptyRow(ns))];
 };
 
-/** The warning for a namespace LLMs use that has no settings of its own. */
+/**
+ * The warning for a namespace LLMs use that has no settings of its own. It
+ * also says why the namespace stays listed, for example after its settings
+ * were deleted.
+ */
 export const fallbackWarning = (row, defaultRow, llmNamespaces) => {
   if (row.namespace === "" || row.saved || !llmNamespaces.includes(row.namespace)) return null;
+  const listed = `LLMs use namespace "${row.namespace}", so it stays listed.`;
   return defaultRow?.saved && defaultRow.backend === "redis"
-    ? `Namespace "${row.namespace}" has no settings of its own: its edges use the Default settings (shared Redis).`
-    : `Namespace "${row.namespace}" has no settings of its own and the Default is not Redis: each edge in it counts in memory, so limits are per edge.`;
+    ? `${listed} It has no settings of its own: its edges use the Default settings (shared Redis).`
+    : `${listed} It has no settings of its own and the Default is not Redis: each edge in it counts in memory, so limits are per edge.`;
 };
 
 const validate = (row) => {
@@ -51,16 +56,22 @@ const validate = (row) => {
 };
 
 const SAVED_TEXT = "Saved. Edges get it on their next configuration push.";
+const DELETED_TEXT = "Settings deleted. Edges get it on their next configuration push.";
 
-const NamespaceFieldset = ({ row, warning, justSaved, onSaved, onDeleted }) => {
+/**
+ * One namespace's settings. notice is a confirmation the page hands over
+ * across a remount; removable rows (added here, not saved, no LLM uses
+ * them) get a Remove that only discards them from the page.
+ */
+const NamespaceFieldset = ({ row, warning, notice, removable, onSaved, onDeleted, onRemove }) => {
   // The draft starts from row once: the page re-creates its rows on every
   // render, and the key below remounts the fieldset when the row is saved
   // or deleted.
   const [draft, setDraft] = useState(row);
   const [errors, setErrors] = useState({});
-  // The fieldset is remounted after a save (see the key below), so the
-  // confirmation comes from the page.
-  const [message, setMessage] = useState(justSaved ? { severity: "success", text: SAVED_TEXT } : null);
+  // The fieldset is remounted after a save or delete (see the key below),
+  // so the confirmation comes from the page.
+  const [message, setMessage] = useState(notice ? { severity: "success", text: notice } : null);
   const [busy, setBusy] = useState(false);
   const pathNs = encodeURIComponent(row.namespace === "" ? "default" : row.namespace);
   const title = row.namespace === "" ? "Default" : `Namespace: ${row.namespace}`;
@@ -91,6 +102,8 @@ const NamespaceFieldset = ({ row, warning, justSaved, onSaved, onDeleted }) => {
     setMessage(null);
     try {
       await apiClient.delete(`/rate-limit-settings/${pathNs}`);
+      setMessage({ severity: "success", text: DELETED_TEXT });
+      setBusy(false);
       onDeleted(row.namespace);
     } catch (err) {
       setMessage({ severity: "error", text: err?.response?.data?.errors?.[0]?.detail || "Failed to delete the settings." });
@@ -147,6 +160,7 @@ const NamespaceFieldset = ({ row, warning, justSaved, onSaved, onDeleted }) => {
               Delete settings
             </Button>
           )}
+          {removable && <Button onClick={() => onRemove(row.namespace)}>Remove</Button>}
         </Box>
       </Stack>
     </Section>
@@ -157,7 +171,7 @@ const RateLimitingSettings = () => {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [added, setAdded] = useState([]);
-  const [justSaved, setJustSaved] = useState(null);
+  const [notice, setNotice] = useState(null); // { namespace, text } for the remounted fieldset
   const [newNs, setNewNs] = useState("");
 
   const load = useCallback(async () => {
@@ -182,7 +196,10 @@ const RateLimitingSettings = () => {
   const defaultRow = rows[0];
   const addNamespace = () => {
     const ns = newNs.trim();
-    if (ns && !["default", "global"].includes(ns.toLowerCase()) && !rows.some((r) => r.namespace === ns)) setAdded([...added, ns]);
+    if (ns && !["default", "global"].includes(ns.toLowerCase()) && !rows.some((r) => r.namespace === ns)) {
+      setAdded([...added, ns]);
+      setNotice(null); // a re-added namespace starts without the old confirmation
+    }
     setNewNs("");
   };
 
@@ -205,15 +222,18 @@ const RateLimitingSettings = () => {
             key={`${row.namespace || "default"}@${row.updated_at || ""}`}
             row={row}
             warning={fallbackWarning(row, defaultRow, llmNamespaces)}
-            justSaved={justSaved === row.namespace}
+            notice={notice?.namespace === row.namespace ? notice.text : null}
+            removable={row.namespace !== "" && !row.saved && !llmNamespaces.includes(row.namespace)}
             onSaved={(ns) => {
-              setJustSaved(ns);
+              setNotice({ namespace: ns, text: SAVED_TEXT });
               load();
             }}
             onDeleted={(ns) => {
+              setNotice({ namespace: ns, text: DELETED_TEXT });
               setAdded(added.filter((a) => a !== ns));
               load();
             }}
+            onRemove={(ns) => setAdded(added.filter((a) => a !== ns))}
           />
         ))}
         <Stack direction="row" spacing={1} alignItems="center">

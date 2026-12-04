@@ -2,6 +2,8 @@
 // takes them (PUT /llms/{id}/rate-limit-rules replaces the whole ordered
 // set). Microgateways enforce them; Studio's embedded gateway does not.
 
+import { generateSlug } from "../../wizards/quick-start/utils";
+
 export const LIMIT_TYPES = [
   { value: "requests", label: "Requests" },
   { value: "tokens", label: "Tokens" },
@@ -16,7 +18,7 @@ export const ACTIONS = [
 // Counter dimensions: one counter per distinct value.
 export const DIMENSIONS = [
   { value: "app_id", label: "App" },
-  { value: "user_id", label: "User" },
+  { value: "user_id", label: "User (App owner)" },
   { value: "api_key", label: "API key" },
   { value: "global", label: "Global (one counter)" },
   { value: "llm_slug", label: "LLM" },
@@ -160,6 +162,46 @@ export const validateRule = (rule) => {
     errors.dimensions = "Choose at least one dimension or add a match condition";
   }
   return errors;
+};
+
+/**
+ * The dimensions after ticking or unticking dim. Global (one counter) is
+ * exclusive in the form: ticking it clears the others, and ticking another
+ * clears it. The API still accepts a mix (rate-limiter plugin 1.2.x rules).
+ */
+export const toggleDimension = (dimensions, dim) => {
+  if (dimensions.includes(dim)) return dimensions.filter((d) => d !== dim);
+  if (dim === "global") return ["global"];
+  return [...dimensions.filter((d) => d !== "global"), dim];
+};
+
+/**
+ * The LLM's slug as the gateway computes it (gosimple/slug), or null when the
+ * name has characters that library maps differently (non-ASCII, "_", "&",
+ * "@", quotes), so no warning is guessed from it.
+ */
+export const llmSlug = (name) => (name && /^[A-Za-z0-9 .,:;()/+-]+$/.test(name) ? generateSlug(name) || null : null);
+
+/**
+ * Warnings (not errors) for a form rule that can never apply or that grows
+ * without bound: llm is { name, hasAllowedModels }.
+ */
+export const ruleWarnings = (rule, llm = {}) => {
+  const warnings = [];
+  const match = Object.fromEntries(rule.match.filter((m) => m.key).map((m) => [m.key, m.value.trim()]));
+  const slug = llmSlug(llm.name);
+  if (match.llm_slug && slug && match.llm_slug !== slug) {
+    warnings.push(`The LLM condition "${match.llm_slug}" never holds: this LLM's slug is "${slug}", so the rule never applies.`);
+  }
+  if (match.model && rule.models.length > 0 && !rule.models.includes(match.model)) {
+    warnings.push(`The model condition "${match.model}" is not in Models, so the rule never applies.`);
+  }
+  if (rule.dimensions.includes("model") && rule.models.length === 0 && llm.hasAllowedModels === false) {
+    warnings.push(
+      "This LLM has no allowed models, so callers can name any model and each name gets its own counter. Add allowed models to the LLM, or list the models here.",
+    );
+  }
+  return warnings;
 };
 
 /** One line describing a rule's limit, for the list. */

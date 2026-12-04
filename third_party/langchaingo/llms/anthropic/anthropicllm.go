@@ -140,14 +140,33 @@ func generateMessagesContent(ctx context.Context, o *LLM, messages []llms.Messag
 		return nil, fmt.Errorf("anthropic: failed to process messages: %w", err)
 	}
 
+	// Tyk: what the model rejects (capabilities.go) is left out, or refused
+	// here with a clear error, instead of drawing a vendor 400.
+	model := opts.Model
+	if model == "" {
+		model = o.model
+	}
+	caps := ModelCapabilities(model)
+
 	tools := toolsToTools(opts.Tools)
 	// Tyk: honour tool_choice (upstream drops it).
 	toolChoice, err := toolChoiceFromOptions(opts, len(tools))
 	if err != nil {
 		return nil, fmt.Errorf("anthropic: %w", err)
 	}
+	if caps.NoForcedToolChoice && toolChoice != nil && (toolChoice.Type == "any" || toolChoice.Type == "tool") {
+		return nil, fmt.Errorf("anthropic: %w by %s; use auto", ErrForcedToolChoiceUnsupported, model)
+	}
 
 	betaHeaders, thinking := extractThinkingOptions(o, opts)
+	if thinking != nil && caps.AdaptiveThinkingOnly {
+		thinking = &anthropicclient.ThinkingConfig{Type: "adaptive"}
+	}
+
+	temperature, topP := temperatureFromOptions(opts), opts.TopP
+	if caps.NoSampling {
+		temperature, topP = nil, 0
+	}
 
 	result, err := o.client.CreateMessage(ctx, &anthropicclient.MessageRequest{
 		Model:                  opts.Model,
@@ -155,8 +174,8 @@ func generateMessagesContent(ctx context.Context, o *LLM, messages []llms.Messag
 		System:                 systemPrompt,
 		MaxTokens:              opts.MaxTokens,
 		StopWords:              opts.StopWords,
-		Temperature:            temperatureFromOptions(opts),
-		TopP:                   opts.TopP,
+		Temperature:            temperature,
+		TopP:                   topP,
 		Tools:                  tools,
 		ToolChoice:             toolChoice, // Tyk
 		Thinking:               thinking,
@@ -183,7 +202,7 @@ func processAnthropicResponse(result *anthropicclient.MessageResponsePayload) (*
 	// successful, billed response: return one empty choice that keeps the
 	// stop reason and the usage rather than an error.
 	if len(result.Content) == 0 {
-		return &llms.ContentResponse{
+		return withStopDetails(result, &llms.ContentResponse{
 			Choices: []*llms.ContentChoice{{
 				StopReason: result.StopReason,
 				GenerationInfo: map[string]any{
@@ -193,7 +212,7 @@ func processAnthropicResponse(result *anthropicclient.MessageResponsePayload) (*
 					"CacheReadInputTokens":     result.Usage.CacheReadInputTokens,
 				},
 			}},
-		}, nil
+		}), nil
 	}
 
 	choices := make([]*llms.ContentChoice, len(result.Content))
@@ -269,9 +288,25 @@ func processAnthropicResponse(result *anthropicclient.MessageResponsePayload) (*
 		}
 	}
 
-	return &llms.ContentResponse{
+	return withStopDetails(result, &llms.ContentResponse{
 		Choices: choices,
-	}, nil
+	}), nil
+}
+
+// withStopDetails adds a refusal's stop_details category to every choice's
+// GenerationInfo as "RefusalCategory" (present, possibly empty, only when
+// the API sent stop_details). Tyk: not in upstream.
+func withStopDetails(result *anthropicclient.MessageResponsePayload, resp *llms.ContentResponse) *llms.ContentResponse {
+	if result.StopDetails == nil {
+		return resp
+	}
+	for _, c := range resp.Choices {
+		if c.GenerationInfo == nil {
+			c.GenerationInfo = map[string]any{}
+		}
+		c.GenerationInfo["RefusalCategory"] = result.StopDetails.Category
+	}
+	return resp
 }
 
 // toolChoiceFromOptions maps the caller's tool_choice to Anthropic's:
@@ -468,6 +503,11 @@ func handleAIMessage(msg llms.MessageContent) (anthropicclient.ChatMessage, erro
 				return anthropicclient.ChatMessage{}, fmt.Errorf("anthropic: %w for AI message %T", err, part)
 			}
 			contentArr = append(contentArr, tp)
+		case llms.ThinkingContent:
+			// Tyk: a thinking block goes back exactly as the model returned
+			// it (empty text included); the API checks its signature.
+			tc := part.(llms.ThinkingContent)
+			contentArr = append(contentArr, &anthropicclient.ThinkingContent{Type: "thinking", Thinking: tc.Thinking, Signature: tc.Signature})
 		default:
 			return anthropicclient.ChatMessage{}, fmt.Errorf("anthropic: %w for AI message %T", ErrInvalidContentType, part)
 		}
@@ -528,12 +568,21 @@ func (o *LLM) SupportsReasoning() bool {
 
 // supportsReasoningForModel checks if a specific model supports reasoning.
 // This is a separate function to avoid race conditions when checking capabilities.
+//
+// Tyk: the capability table (capabilities.go) decides first, on the
+// normalized ID, so Bedrock and Vertex IDs, ARNs and every model it lists
+// (Haiku 5.5, Fable, Mythos) keep their thinking. The family match below is
+// only for models the table leaves at the zero value: older Claude models
+// that take thinking {type: "enabled", budget_tokens}.
 func supportsReasoningForModel(model string) bool {
 	if model == "" {
 		return false
 	}
+	if ModelCapabilities(model).AdaptiveThinkingOnly {
+		return true
+	}
 
-	modelLower := strings.ToLower(model)
+	modelLower := NormalizeModelID(model)
 
 	// Claude 3.7+ supports extended thinking
 	if strings.Contains(modelLower, "claude-3-7") ||

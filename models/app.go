@@ -113,9 +113,15 @@ func (a *App) Update(db *gorm.DB) error {
 	return db.Omit(AppGuardedColumns...).Save(a).Error
 }
 
-// Delete an app
+// Delete an app, and its token binding (a soft-deleted App must not keep
+// its client).
 func (a *App) Delete(db *gorm.DB) error {
-	return db.Delete(a).Error
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := DeleteAppTokenBinding(tx, a.ID); err != nil {
+			return err
+		}
+		return tx.Delete(a).Error
+	})
 }
 
 // GetID returns the app ID

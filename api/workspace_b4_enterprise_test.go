@@ -603,3 +603,25 @@ func TestWorkspaceB4_FilterTestOfAnotherWorkspacesFilter(t *testing.T) {
 	assertCode(t, f.do("POST", "/api/v1/filters/test", map[string]any{"script": "filter = true", "filter_id": theirs, "input": map[string]any{"text": "x"}}, f.inW1),
 		http.StatusForbidden, authz.CodePermissionDenied)
 }
+
+// A secret a token issuer references (issuers are global: they hold it in
+// the Default Workspace) does not move to another Workspace; a write that
+// keeps it in the Default is not a move and goes through.
+func TestWorkspaceB4_IssuerReferencedSecretDoesNotMove(t *testing.T) {
+	t.Setenv("TYK_AI_SECRET_KEY", "workspace-b4-test-key")
+	f := setupWSB4(t)
+	id, ws := f.created(t, f.do("POST", "/api/v1/secrets", body(map[string]any{"var_name": "JWKS_TOKEN", "value": "v", "workspace_id": f.def}), f.owner))
+	require.Equal(t, f.def, ws)
+	require.NoError(t, f.api.service.DB.Create(&models.TokenIssuer{Name: "IdP", Slug: "idp", IssuerURL: "https://idp.example.com", Enabled: true,
+		RequestHeaders: map[string]string{"Authorization": "$SECRET/JWKS_TOKEN"}}).Error)
+
+	assertCode(t, f.do("PATCH", fmt.Sprintf("/api/v1/secrets/%d", id), body(map[string]any{"workspace_id": f.w2}), f.owner),
+		http.StatusUnprocessableEntity, authz.CodeInvalidWorkspace)
+	ws, _ = f.stored(t, &secrets.Secret{}, id)
+	assert.Equal(t, f.def, ws)
+
+	w := f.do("PATCH", fmt.Sprintf("/api/v1/secrets/%d", id), body(map[string]any{"workspace_id": f.def, "value": "v2"}), f.owner)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	ws, _ = f.stored(t, &secrets.Secret{}, id)
+	assert.Equal(t, f.def, ws)
+}

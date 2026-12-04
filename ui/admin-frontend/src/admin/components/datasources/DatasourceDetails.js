@@ -1,6 +1,8 @@
 import GovernedMetadataSummary from "../metadata/GovernedMetadataSummary";
 import Section from "../common/Section";
 import AuthPluginsSection from "../common/AuthPluginsSection";
+import { EndpointTokenAuthSummary } from "../token-auth/EndpointTokenAuthSection";
+import { useIsEnterprise } from "../../context/EditionContext";
 import { P } from "../../rbac/permissions";
 import Can from "../rbac/Can";
 import UsedBySection from "../common/UsedBySection";
@@ -46,6 +48,7 @@ import {
 import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
 
 const DatasourceDetails = () => {
+  const isEnterprise = useIsEnterprise();
   const [datasource, setDatasource] = useState(null);
   const [owner, setOwner] = useState(null);
   const [cloneError, setCloneError] = useState("");
@@ -366,6 +369,15 @@ const DatasourceDetails = () => {
           noun="data source"
           writePermission={P.DATASOURCES_WRITE}
         />
+
+        {isEnterprise && (
+          <EndpointTokenAuthSummary
+            resource="datasources"
+            id={id}
+            permission={P.DATASOURCES_WRITE}
+            workspaceId={datasource.attributes.workspace_id ?? null}
+          />
+        )}
 
         <GovernedMetadataSummary
           objectType="datasource"

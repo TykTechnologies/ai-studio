@@ -192,6 +192,7 @@ func registerInstruments(m otelmetric.Meter) {
 	// before the aistudio_* ones, so legacyNames is set for every recorder below.
 	initGenAI(meter)
 	initNative(meter)
+	initTokenAuth(meter)
 	initDatabaseHold(meter)
 	initAgentTracing(meter)
 	initAgentMetrics(meter)

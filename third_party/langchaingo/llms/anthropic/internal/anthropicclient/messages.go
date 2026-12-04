@@ -62,7 +62,7 @@ type messagePayload struct {
 
 // ThinkingConfig represents the thinking configuration for Claude 3.7+
 type ThinkingConfig struct {
-	Type         string `json:"type"` // "enabled" or "disabled"
+	Type         string `json:"type"` // "enabled" or "disabled"; Tyk: or "adaptive" (no budget)
 	BudgetTokens int    `json:"budget_tokens,omitempty"`
 }
 
@@ -152,13 +152,24 @@ type MessageResponsePayload struct {
 	Role         string    `json:"role"`
 	StopReason   string    `json:"stop_reason"`
 	StopSequence string    `json:"stop_sequence"`
-	Type         string    `json:"type"`
-	Usage        struct {
+	// StopDetails is set with stop_reason "refusal". Tyk: not in upstream.
+	StopDetails *StopDetails `json:"stop_details,omitempty"`
+	Type        string       `json:"type"`
+	Usage       struct {
 		InputTokens              int `json:"input_tokens"`
 		OutputTokens             int `json:"output_tokens"`
 		CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
 		CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
 	} `json:"usage"`
+}
+
+// StopDetails says why the model stopped when it declined a request
+// (stop_reason "refusal"). Category is an open set ("cyber", "bio", ...)
+// and may be empty. Tyk: not in upstream.
+type StopDetails struct {
+	Type        string `json:"type"`
+	Category    string `json:"category"`
+	Explanation string `json:"explanation"`
 }
 
 func (m *MessageResponsePayload) UnmarshalJSON(data []byte) error {
@@ -414,7 +425,9 @@ func handleContentBlockStartEvent(event map[string]interface{}, response Message
 			})
 		case "thinking":
 			response.Content = append(response.Content, &ThinkingContent{
-				Type: eventType,
+				Type:      eventType,
+				Thinking:  getString(contentBlock, "thinking"),
+				Signature: getString(contentBlock, "signature"),
 			})
 		default:
 			return response, fmt.Errorf("%w: unknown content block type: %s", ErrInvalidDeltaField, eventType)
@@ -451,6 +464,11 @@ func handleContentBlockDeltaEvent(ctx context.Context, event map[string]interfac
 		return handleJSONDelta(delta, response, index)
 	case "thinking_delta":
 		return handleThinkingDelta(ctx, delta, response, payload, index)
+	case "signature_delta":
+		// Tyk: without the signature a thinking block cannot be passed back.
+		if tc, ok := response.Content[index].(*ThinkingContent); ok {
+			tc.Signature += getString(delta, "signature")
+		}
 	}
 
 	return response, nil
@@ -550,6 +568,14 @@ func handleMessageDeltaEvent(event map[string]interface{}, response MessageRespo
 	}
 	if stopReason, ok := delta["stop_reason"].(string); ok {
 		response.StopReason = stopReason
+	}
+	// Tyk: refusal details.
+	if details, ok := delta["stop_details"].(map[string]interface{}); ok {
+		response.StopDetails = &StopDetails{
+			Type:        getString(details, "type"),
+			Category:    getString(details, "category"),
+			Explanation: getString(details, "explanation"),
+		}
 	}
 
 	usage, ok := event["usage"].(map[string]interface{})

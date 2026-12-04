@@ -24,6 +24,8 @@ func (s *PluginService) endpointNamespace(objectType string, objectID uint) (str
 	}
 	var model interface{}
 	switch objectType {
+	case models.EndpointTypeLLM:
+		model = &models.LLM{}
 	case models.EndpointTypeDatasource:
 		model = &models.Datasource{}
 	case models.EndpointTypeTool:
@@ -55,6 +57,14 @@ func (s *PluginService) endpointNamespace(objectType string, objectID uint) (str
 		return "", ErrEndpointNotFound
 	}
 	return row.Namespace, nil
+}
+
+// CheckEndpoint returns ErrEndpointNotFound unless the endpoint exists (an
+// LLM, or a models.EndpointType* object; a plugin must serve custom
+// endpoints).
+func (s *PluginService) CheckEndpoint(objectType string, objectID uint) error {
+	_, err := s.endpointNamespace(objectType, objectID)
+	return err
 }
 
 // GetEndpointAuthPlugins returns the auth plugins attached to an endpoint, in

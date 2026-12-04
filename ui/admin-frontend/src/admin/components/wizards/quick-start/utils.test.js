@@ -162,7 +162,10 @@ describe('Quick Start Wizard Utils', () => {
       const result = getCurlExample('anthropic', 'Anthropic Claude');
       
       expect(result).toContain('curl -X POST "https://example.com/llm/rest/anthropic-claude/v1/messages"');
-      expect(result).toContain('"model": "claude-3-5-sonnet-20240620"');
+      expect(result).toContain('"model": "claude-sonnet-5-5"');
+      expect(result).toContain('"max_tokens": 1000');
+      // Claude Sonnet 5.5 rejects any non-default sampling value.
+      expect(result).not.toContain('temperature');
     });
 
     test('returns Google AI curl example', () => {

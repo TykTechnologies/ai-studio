@@ -37,6 +37,8 @@ import PluginUpgradeDialog from './PluginUpgradeDialog';
 import { usePermissions } from '../../context/PermissionsContext';
 import { P } from '../../rbac/permissions';
 import AuthPluginsSection from '../common/AuthPluginsSection';
+import { EndpointTokenAuthSummary } from '../token-auth/EndpointTokenAuthSection';
+import { useIsEnterprise } from '../../context/EditionContext';
 import {
   TitleBox,
   ContentBox,
@@ -46,6 +48,7 @@ import {
 } from '../../styles/sharedStyles';
 
 const PluginDetail = () => {
+  const isEnterprise = useIsEnterprise();
   const { id } = useParams();
   const navigate = useNavigate();
 
@@ -639,6 +642,12 @@ const PluginDetail = () => {
                 noun="plugin's endpoints (those that require auth)"
                 writePermission={P.PLUGINS_WRITE}
               />
+            </Grid>
+          )}
+
+          {isEnterprise && getAllHookTypes(plugin).includes('custom_endpoint') && (
+            <Grid item xs={12}>
+              <EndpointTokenAuthSummary resource="plugins" id={plugin.id} permission={P.PLUGINS_WRITE} />
             </Grid>
           )}
 

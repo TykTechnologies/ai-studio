@@ -1,6 +1,8 @@
 import GovernedMetadataSummary from "../metadata/GovernedMetadataSummary";
 import Section from "../common/Section";
 import AuthPluginsSection from "../common/AuthPluginsSection";
+import { EndpointTokenAuthSummary } from "../token-auth/EndpointTokenAuthSection";
+import { useIsEnterprise } from "../../context/EditionContext";
 import { P } from "../../rbac/permissions";
 import Can from "../rbac/Can";
 import UsedBySection from "../common/UsedBySection";
@@ -91,6 +93,7 @@ const ChartPaper = styled(Paper)(({ theme }) => ({
 }));
 
 const ToolDetails = () => {
+  const isEnterprise = useIsEnterprise();
   const [tool, setTool] = useState(null);
   const [operations, setOperations] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -374,6 +377,15 @@ const ToolDetails = () => {
           noun="tool (REST and MCP)"
           writePermission={P.TOOLS_WRITE}
         />
+
+        {isEnterprise && (
+          <EndpointTokenAuthSummary
+            resource="tools"
+            id={id}
+            permission={P.TOOLS_WRITE}
+            workspaceId={tool.attributes.workspace_id ?? null}
+          />
+        )}
 
         <GovernedMetadataSummary
           objectType="tool"

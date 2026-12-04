@@ -78,6 +78,7 @@ message EdgeMessage {
     EdgeUnregistrationRequest unregistration = 4;
     ConfigurationReloadResponse reload_response = 5; // Reload status reporting
     EventFrame event = 6; // Event bridge: events from edge to control
+    TokenBindingTableRequest token_binding_request = 7; // Asks for the full binding table (TAS-51)
   }
 }
 
@@ -91,6 +92,7 @@ message ControlMessage {
     ErrorMessage error = 5;
     ConfigurationReloadRequest reload_request = 6; // Initiate reload
     EventFrame event = 7; // Event bridge: events from control to edge
+    TokenBindingTable token_bindings = 8; // The binding table, full or a delta (TAS-51)
   }
 }
 
@@ -141,6 +143,35 @@ message HeartbeatResponse {
   bool shutdown_requested = 4; // Request graceful shutdown
   string expected_checksum = 5; // Expected configuration checksum for edge's namespace
   bool is_in_sync = 6;          // Whether edge's loaded checksum matches expected
+  // The hash of the token binding table for the edge's namespace (TAS-51).
+  // An edge holding another asks for the full table.
+  string token_binding_hash = 7;
+}
+
+// TokenBinding maps an issuer's client to the App it authenticates as
+// (TAS-51). Only live bindings are sent.
+message TokenBinding {
+  uint32 issuer_id = 1;
+  string tenant_id = 2;
+  string client_id = 3;
+  uint32 app_id = 4;  // 0 in TokenBindingTable.removed
+}
+
+// TokenBindingTable is the token binding table of an edge's namespace, or a
+// change to it. hash is the SHA-256 of the whole table after it applies
+// (sorted entries). A delta applies only to an edge whose table has
+// base_hash; any other edge asks for the full table.
+message TokenBindingTable {
+  bool full = 1;                        // bindings is the whole table
+  repeated TokenBinding bindings = 2;   // full: every binding; delta: added or changed
+  repeated TokenBinding removed = 3;    // delta only: keys no longer bound
+  string base_hash = 4;                 // delta only
+  string hash = 5;
+}
+
+// TokenBindingTableRequest asks for the full token binding table.
+message TokenBindingTableRequest {
+  string hash = 1;  // the edge's current hash, for the logs
 }
 
 // EdgeUnregistrationRequest is sent when edge is shutting down

@@ -54,6 +54,7 @@ import RelationshipPicker from "../common/relationship-picker";
 import { listAll } from "../../utils/listAll";
 import SemanticRouterTestPanel from "./SemanticRouterTestPanel";
 import WorkspaceSelect from "../workspaces/WorkspaceSelect";
+import { EndpointTokenAuthSection, useEndpointTokenAuthEditor } from "../token-auth/EndpointTokenAuthSection";
 import { useCanMove, workspaceFieldError } from "../workspaces/workspaceFields";
 import { usePermissions } from "../../context/PermissionsContext";
 import NotFound from "../../pages/NotFound";
@@ -292,7 +293,7 @@ const RouteCard = ({
                 value={route.target.model}
                 onChange={(e) => onUpdateTarget(index, { model: e.target.value })}
                 error={Boolean(errors[`route_${index}_model`])}
-                helperText={errors[`route_${index}_model`] || "e.g. gpt-4o or claude-opus-4"}
+                helperText={errors[`route_${index}_model`] || "e.g. gpt-4o or claude-sonnet-5-5"}
                 required
               />
             </Grid>
@@ -373,11 +374,21 @@ const SemanticRouterForm = () => {
   const isEditMode = !!id;
   const { isEnterprise } = useEdition();
 
-  // Unsaved-changes tracking over the whole router, routes and catalogues
-  // included.
+  // Token authentication (Enterprise): saved right after the router.
+  const tokenAuth = useEndpointTokenAuthEditor({
+    resource: "semantic-routers",
+    id,
+    active: isEnterprise,
+    permission: P.SEMANTIC_ROUTERS_WRITE,
+    storedWorkspaceId: originalWorkspaceId,
+    chosenWorkspaceId: workspaceId,
+  });
+
+  // Unsaved-changes tracking over the whole router, routes, catalogues and
+  // token authentication included.
   const { markSaved } = useUnsavedForm(
-    { router, selectedCatalogues, workspaceId },
-    { ready: !isEditMode || loaded },
+    { router, selectedCatalogues, workspaceId, tokenAuth: tokenAuth.value },
+    { ready: !isEditMode || (loaded && tokenAuth.ready) },
   );
   const confirmNavigation = useConfirmNavigation();
   const handleCancel = () => confirmNavigation(() => navigate("/admin/semantic-routers"));
@@ -593,12 +604,20 @@ const SemanticRouterForm = () => {
         }
       }
 
+      // The router exists now: a refused token authentication is reported,
+      // not retried.
+      const tokenAuthError = routerId ? await tokenAuth.save(routerId) : null;
+
       markSaved();
+      const warnings = [
+        catalogueFailed && "publishing it in the catalogs failed",
+        tokenAuthError && `token authentication was not saved: ${tokenAuthError}`,
+      ].filter(Boolean);
       navigate("/admin/semantic-routers", {
         state: {
-          snackbar: catalogueFailed
+          snackbar: warnings.length
             ? {
-                message: "Semantic Router saved, but publishing it in the catalogs failed",
+                message: `Semantic Router saved, but ${warnings.join("; ")}`,
                 severity: "warning",
               }
             : {
@@ -747,11 +766,17 @@ const SemanticRouterForm = () => {
           {isEnterprise && (
             <Grid item xs={12}>
               <EdgeAvailabilitySection
-                namespace={router.namespace}
+                value={router.namespace}
                 onChange={(namespace) =>
                   setRouter((prev) => ({ ...prev, namespace }))
                 }
               />
+            </Grid>
+          )}
+
+          {isEnterprise && (
+            <Grid item xs={12}>
+              <EndpointTokenAuthSection {...tokenAuth.sectionProps} />
             </Grid>
           )}
 

@@ -3,6 +3,8 @@ import { useParams, useNavigate, Link } from "react-router-dom";
 import apiClient from "../../utils/apiClient";
 import Section from "../common/Section";
 import AuthPluginsSection from "../common/AuthPluginsSection";
+import { EndpointTokenAuthSummary } from "../token-auth/EndpointTokenAuthSection";
+import { useIsEnterprise } from "../../context/EditionContext";
 import UsedBySection from "../common/UsedBySection";
 import {
   Box,
@@ -36,6 +38,7 @@ import { P } from "../../rbac/permissions";
 import { routerModelStrings } from "./routerModels";
 
 const ModelRouterDetails = () => {
+  const isEnterprise = useIsEnterprise();
   const { id } = useParams();
   const navigate = useNavigate();
   const [router, setRouter] = useState(null);
@@ -300,6 +303,17 @@ const ModelRouterDetails = () => {
               writePermission={P.MODEL_ROUTERS_WRITE}
             />
           </Grid>
+
+          {isEnterprise && (
+            <Grid item xs={12}>
+              <EndpointTokenAuthSummary
+                resource="model-routers"
+                id={id}
+                permission={P.MODEL_ROUTERS_WRITE}
+                workspaceId={attributes.workspace_id ?? null}
+              />
+            </Grid>
+          )}
 
           {/* Pools */}
           <Grid item xs={12}>

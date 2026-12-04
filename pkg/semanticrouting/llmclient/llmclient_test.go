@@ -14,6 +14,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	sr "github.com/TykTechnologies/midsommar/v2/pkg/semanticrouting"
+	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -272,4 +273,112 @@ func TestClients_GenerateFor(t *testing.T) {
 	assert.Error(t, err)
 	_, err = c.GenerateFor(context.Background(), &models.LLM{ID: 4, Vendor: models.SYSTEMONE}, "", "s", "u", 1)
 	assert.ErrorIs(t, err, ErrNoChat)
+}
+
+// Claude Sonnet 5.5 and other thinking-by-default models can answer with a
+// thinking block before the text: the answer is the text block, not the
+// first (empty) choice. Its request carries no sampling parameters.
+func TestClients_GenerateReadsTheTextAfterAThinkingBlock(t *testing.T) {
+	var mu sync.Mutex
+	var got map[string]interface{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		_ = json.Unmarshal(body, &got)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-sonnet-5-5",
+			"content": []map[string]string{
+				{"type": "thinking", "thinking": "", "signature": "sig"},
+				{"type": "text", "text": `{"verdict":"benign"}`},
+			},
+			"stop_reason": "end_turn",
+			"usage":       map[string]int{"input_tokens": 7, "output_tokens": 11},
+		})
+	}))
+	defer srv.Close()
+
+	c := New(nil)
+	llm := &models.LLM{ID: 3, Name: "Claude", Vendor: models.ANTHROPIC, APIEndpoint: srv.URL, APIKey: "sk-ant", DefaultModel: "claude-sonnet-5-5"}
+	out, err := c.GenerateFor(context.Background(), llm, "", "sys", "user text", 2048)
+	require.NoError(t, err)
+	assert.Equal(t, `{"verdict":"benign"}`, out.Text)
+	assert.Equal(t, 11, out.CompletionTokens)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotNil(t, got)
+	for _, p := range []string{"temperature", "top_p", "top_k"} {
+		_, sent := got[p]
+		assert.False(t, sent, "%s sent", p)
+	}
+	assert.EqualValues(t, 2048, got["max_tokens"])
+}
+
+func TestAnswerChoice(t *testing.T) {
+	assert.Nil(t, answerChoice(nil))
+	assert.Nil(t, answerChoice(&llms.ContentResponse{}))
+	empty := &llms.ContentChoice{}
+	text := &llms.ContentChoice{Content: "x"}
+	assert.Same(t, text, answerChoice(&llms.ContentResponse{Choices: []*llms.ContentChoice{empty, text}}))
+	assert.Same(t, empty, answerChoice(&llms.ContentResponse{Choices: []*llms.ContentChoice{nil, empty}}), "no text: the first choice")
+}
+
+// A judge model that thinks by default counts its thinking against the
+// limit, so with judgeMaxTokens it could end before naming a route
+// (midsommar-clean-qcwt). Complete gives it judgeReasoningMaxTokens; an
+// older Claude model keeps judgeMaxTokens. No model named: the LLM's default
+// decides.
+func TestClients_CompleteLimitForThinkingModels(t *testing.T) {
+	var mu sync.Mutex
+	var got map[string]interface{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		got = nil
+		_ = json.Unmarshal(body, &got)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"id": "msg_1", "type": "message", "role": "assistant", "model": "m",
+			"content":     []map[string]string{{"type": "text", "text": `{"route": "simple"}`}},
+			"stop_reason": "end_turn",
+			"usage":       map[string]int{"input_tokens": 1, "output_tokens": 1},
+		})
+	}))
+	defer srv.Close()
+
+	c := New(func(id uint) (*models.LLM, error) {
+		return &models.LLM{ID: id, Name: "Claude", Vendor: models.ANTHROPIC, APIEndpoint: srv.URL,
+			APIKey: "sk-ant", DefaultModel: "claude-sonnet-5-5"}, nil
+	})
+	for _, tc := range []struct {
+		model string
+		want  int
+	}{
+		{"claude-sonnet-5-5", judgeReasoningMaxTokens},
+		{"us.anthropic.claude-sonnet-5-5-v1:0", judgeReasoningMaxTokens},
+		{"", judgeReasoningMaxTokens}, // the default, claude-sonnet-5-5
+		{"claude-sonnet-4-5-20250929", judgeMaxTokens},
+	} {
+		answer, err := c.Complete(context.Background(), sr.ModelRef{LLMID: 3, Model: tc.model}, "sys", "user text")
+		require.NoError(t, err, tc.model)
+		assert.Equal(t, `{"route": "simple"}`, answer, tc.model)
+		mu.Lock()
+		assert.EqualValues(t, tc.want, got["max_tokens"], tc.model)
+		if tc.want == judgeReasoningMaxTokens {
+			_, hasTemperature := got["temperature"]
+			_, hasTopP := got["top_p"]
+			assert.False(t, hasTemperature || hasTopP, "%s: sampling sent", tc.model)
+		}
+		mu.Unlock()
+	}
+}
+
+func TestReasoningModel(t *testing.T) {
+	assert.True(t, ReasoningModel(models.ANTHROPIC, "claude-sonnet-5-5@20261001"))
+	assert.True(t, ReasoningModel(models.OPENAI, "o3-mini"))
+	assert.False(t, ReasoningModel(models.ANTHROPIC, "claude-sonnet-4-6"))
+	assert.False(t, ReasoningModel(models.OLLAMA, "o3"))
 }

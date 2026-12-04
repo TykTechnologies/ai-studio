@@ -38,7 +38,7 @@ describe("namespace detection and the fallback warning", () => {
 
   it("warns about an LLM namespace without its own row", () => {
     const [def, eu] = namespaceRows([redisDefault], ["eu"]);
-    expect(fallbackWarning(eu, def, ["eu"])).toMatch(/use the Default settings/);
+    expect(fallbackWarning(eu, def, ["eu"])).toMatch(/^LLMs use namespace "eu", so it stays listed\. .*use the Default settings/);
     const [memDef, eu2] = namespaceRows([], ["eu"]);
     expect(fallbackWarning(eu2, memDef, ["eu"])).toMatch(/each edge in it counts in memory/);
     expect(fallbackWarning(def, def, ["eu"])).toBeNull();
@@ -190,6 +190,46 @@ describe("RateLimitingSettings", () => {
 
     fireEvent.click(within(screen.getByTestId("rate-limit-ns-us")).getByRole("button", { name: "Delete settings" }));
     await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith("/rate-limit-settings/us"));
+  });
+
+  it("removes an added namespace that was never saved, without calling the API", async () => {
+    apiClient.get.mockResolvedValue(settingsResponse([redisDefault, { namespace: "us", backend: "memory", fail_open: true }], ["eu"]));
+    renderPage();
+    await screen.findByTestId("rate-limit-ns-us");
+    fireEvent.change(screen.getByLabelText("Namespace"), { target: { value: "apac" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add namespace" }));
+    const apac = screen.getByTestId("rate-limit-ns-apac");
+    expect(within(apac).queryByRole("button", { name: "Delete settings" })).not.toBeInTheDocument();
+    // Saved rows, rows LLMs use and the Default have no Remove.
+    for (const ns of ["default", "us", "eu"]) {
+      expect(within(screen.getByTestId(`rate-limit-ns-${ns}`)).queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
+    }
+
+    fireEvent.click(within(apac).getByRole("button", { name: "Remove" }));
+    expect(screen.queryByTestId("rate-limit-ns-apac")).not.toBeInTheDocument();
+    expect(apiClient.delete).not.toHaveBeenCalled();
+    expect(apiClient.put).not.toHaveBeenCalled();
+  });
+
+  it("keeps a namespace LLMs use after its settings are deleted, and says why", async () => {
+    const withEu = settingsResponse([redisDefault, { namespace: "eu", backend: "memory", fail_open: true, updated_at: "t1" }], ["eu"]);
+    apiClient.get.mockResolvedValueOnce(withEu).mockResolvedValue(settingsResponse([redisDefault], ["eu"]));
+    apiClient.delete.mockResolvedValue({});
+    renderPage();
+    const eu = await screen.findByTestId("rate-limit-ns-eu");
+    expect(within(eu).queryByRole("alert")).not.toBeInTheDocument();
+
+    fireEvent.click(within(eu).getByRole("button", { name: "Delete settings" }));
+    await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith("/rate-limit-settings/eu"));
+    await waitFor(() =>
+      expect(within(screen.getByTestId("rate-limit-ns-eu")).queryByRole("button", { name: "Delete settings" })).not.toBeInTheDocument(),
+    );
+    const after = screen.getByTestId("rate-limit-ns-eu");
+    expect(within(after).getByText(/Settings deleted/)).toBeInTheDocument();
+    expect(
+      within(after).getByText(/LLMs use namespace "eu", so it stays listed\. .*use the Default settings/),
+    ).toBeInTheDocument();
+    expect(within(after).queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
   });
 });
 

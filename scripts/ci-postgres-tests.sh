@@ -66,6 +66,8 @@ pricing|.||TestPricingRegression||./proxy/ ./api/
 external-ids-api|.||ByExternalID.*_Postgres||./api/
 # The same for the Enterprise-only types (filters).
 ent-external-ids-api|.|enterprise|ByExternalID.*_Postgres||./api/
+# The token authentication API (TAS-51) with the Enterprise service.
+ent-token-auth-api|.|enterprise|TokenAuth.*_Postgres||./api/
 # The chat queue (LISTEN/NOTIFY), config and startup.
 queue-config-startup|.||||./chat_session/ ./config/ ./startup/
 # The cluster code runs on every Postgres deployment: the event log and
