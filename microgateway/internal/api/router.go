@@ -523,7 +523,8 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 		if route.RequireAuth {
 			var appID uint
 			pluginAuthenticated := false
-			tokenIssuer := "" // set when native token auth authenticated
+			tokenAuthenticated := false // native token auth accepted the request
+			tokenIssuer := ""           // its issuer's slug
 			target := proxy.AuthTarget{Kind: proxy.AuthTargetPlugin, ID: route.PluginID, Slug: pluginName}
 			// Native token auth first, so that a missing token is refused
 			// with its reason too (missing_credential).
@@ -543,6 +544,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 					// active: checked below, once it is loaded.
 					appID = res.AppID
 					pluginAuthenticated = true
+					tokenAuthenticated = true
 					tokenIssuer = res.IssuerSlug
 					endpointReq.Subject = res.Subject
 					endpointReq.Claims = proxy.TokenAuthClaims(res)
@@ -694,7 +696,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			// A token's App that is missing or inactive is a token refusal:
 			// a 401 with its reason logged.
 			// The App could not be read: not a refusal, a 503.
-			if tokenIssuer != "" {
+			if tokenAuthenticated {
 				reason, unavailable := proxy.TokenAuthAppCheck(endpointReq.App != nil, endpointReq.App != nil && endpointReq.App.IsActive, appLoadErr)
 				if unavailable {
 					log.Error().Err(appLoadErr).Uint("app_id", appID).Str("issuer", tokenIssuer).Msg("Token auth: the App the client is bound to could not be read; answering 503")

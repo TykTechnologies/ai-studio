@@ -108,6 +108,9 @@ func TestPluginEndpoint_TokenAuth(t *testing.T) {
 			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthAccepted, AppID: 7101, IssuerSlug: "idp", ClientID: "c", Subject: "alice", Actor: "bot"}
 		case "Bearer token-inactive":
 			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthAccepted, AppID: 7102, IssuerSlug: "idp"}
+		case "Bearer token-inactive-no-slug":
+			// An issuer with no slug: still a token, so still its App check.
+			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthAccepted, AppID: 7102}
 		case "Bearer down":
 			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthUnavailable}
 		}
@@ -144,7 +147,7 @@ func TestPluginEndpoint_TokenAuth(t *testing.T) {
 		assert.Equal(t, map[string]string{"auth_actor": "bot", proxy.ClaimTokenIssuer: "idp", proxy.ClaimTokenClientID: "c"}, pm.got.Claims)
 		assert.Zero(t, pluginCalls, "auth plugins are not asked")
 	})
-	for name, authorization := range map[string]string{"refused": "Bearer nope", "missing": "", "inactive app": "Bearer token-inactive"} {
+	for name, authorization := range map[string]string{"refused": "Bearer nope", "missing": "", "inactive app": "Bearer token-inactive", "inactive app, issuer with no slug": "Bearer token-inactive-no-slug"} {
 		t.Run(name, func(t *testing.T) {
 			pm := newPM()
 			rr := serve(pm, authorization)

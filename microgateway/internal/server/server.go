@@ -43,9 +43,10 @@ type Server struct {
 	// overload refuses new proxy requests while the gateway is overloaded.
 	overload     *overload.Manager
 	stopOverload context.CancelFunc
-	// pluginAuth is the gateway's auth plugin hook, also used by the custom
-	// plugin endpoints.
-	pluginAuth func(r *http.Request, target proxy.AuthTarget, credential, credType string) (proxy.AuthResult, error)
+	// routerConfig is the API router's configuration: every rebuild of the
+	// router (SetReloadCoordinator) starts from it, so none drops a hook
+	// such as token auth or auth plugins on the custom plugin endpoints.
+	routerConfig *api.RouterConfig
 	// rateLimiter is the built-in rate limiter; Shutdown closes its store.
 	rateLimiter *services.EdgeRateLimiter
 
@@ -334,7 +335,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 		metricsShutdown: metricsShutdown,
 		overload:        overloadManager,
 		stopOverload:    stopOverload,
-		pluginAuth:      authHooks.CustomAuth,
+		routerConfig:    routerConfig,
 		rateLimiter:     rateLimiter,
 		version:         version,
 		buildHash:       buildHash,
@@ -349,31 +350,14 @@ func (s *Server) SetReloadCoordinator(reloadCoordinator *services.ReloadCoordina
 	// Since router is already created, we need to recreate it with the reload coordinator
 	log.Debug().Msg("Recreating router with reload coordinator for hub-and-spoke endpoints")
 	
-	// Update router config with reload coordinator
-	routerConfig := &api.RouterConfig{
-		AuthProvider:                s.services.AuthProvider,
-		Services:                    s.services,
-		Gateway:                     s.gateway,
-		PluginManager:               api.NewPluginManagerAdapter(s.pluginManager),
-		ReloadCoordinator:           reloadCoordinator, // Add reload coordinator
-		DisableManagementAPI:        s.config.IsEdge(),
-		EnableSwagger:               s.config.IsDevelopment(),
-		EnableMetrics:               s.config.Observability.EnableMetrics,
-		MetricsHandler:              metrics.Handler(),
-		MetricsPath:                 s.config.Observability.MetricsPath,
-		MetricsAuthToken:            s.config.Observability.MetricsAuthToken,
-		MetricsAllowUnauthenticated: s.config.Observability.MetricsAllowUnauthenticated,
-		PluginEndpointMaxBodySize:   s.config.Gateway.PluginEndpointMaxBodySize,
-		PluginEndpointStreamTimeout: s.config.Gateway.PluginEndpointStreamTimeout,
-		Version:                     s.version,
-		BuildHash:                   s.buildHash,
-		BuildTime:                   s.buildTime,
-		Overload:                    s.overload,
-		PluginAuth:                  s.pluginAuth,
-	}
+	// The router's configuration with the reload coordinator added: the
+	// same hooks and settings as the router New built.
+	routerConfig := *s.routerConfig
+	routerConfig.ReloadCoordinator = reloadCoordinator
+	s.routerConfig = &routerConfig
 
 	// Recreate router with reload coordinator
-	s.router = api.SetupRouter(routerConfig)
+	s.router = api.SetupRouter(s.routerConfig)
 	s.server.Handler = s.router
 	
 	log.Debug().Msg("Router recreated with reload coordinator - hub-and-spoke endpoints now available")
