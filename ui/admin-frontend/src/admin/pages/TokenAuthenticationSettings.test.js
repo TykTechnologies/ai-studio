@@ -155,6 +155,29 @@ describe("Issuers", () => {
     expect(await within(dialog).findByText(/already used by another issuer/)).toBeInTheDocument();
   });
 
+  it("asks before Escape or Cancel drops a dialog's edits; closes a clean one at once", async () => {
+    renderPage();
+    const addIssuer = async () => {
+      fireEvent.click(within(await issuersSection()).getByRole("button", { name: "Add issuer" }));
+      return screen.findByRole("dialog");
+    };
+    let dialog = await addIssuer();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    dialog = await addIssuer();
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Entra" } });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    fireEvent.click(await screen.findByRole("button", { name: "Stay" }));
+    await waitFor(() => expect(screen.queryByText("Discard unsaved changes?")).not.toBeInTheDocument());
+    expect(within(dialog).getByLabelText("Name")).toHaveValue("Entra");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Leave without saving" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(apiClient.post).not.toHaveBeenCalled();
+  });
+
   it("deletes an issuer, and shows who still uses it when refused", async () => {
     apiClient.delete.mockImplementationOnce(() => fail(409, "the issuer is still used by App Billing, LLM gpt-4o"));
     renderPage();
@@ -194,6 +217,16 @@ describe("Settings", () => {
     fireEvent.click(within(section).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(apiClient.put).toHaveBeenCalled());
     expect(apiClient.put).toHaveBeenCalledWith("/token-auth/settings", expect.objectContaining({ token_leeway_seconds: 0, jwks_cache_ttl_seconds: 3600 }));
+  });
+
+  it("asks for a number instead of sending an emptied field", async () => {
+    renderPage();
+    const section = await screen.findByTestId("token-auth-validation");
+    fireEvent.change(within(section).getByLabelText("Clock leeway (seconds)"), { target: { value: "" } });
+    expect(within(section).getByText("Enter a number.")).toBeInTheDocument();
+    fireEvent.click(within(section).getByRole("button", { name: "Save" }));
+    expect(await within(section).findByText("Enter a number in every field.")).toBeInTheDocument();
+    expect(apiClient.put).not.toHaveBeenCalled();
   });
 
   it("shows the API error inline when auto-provisioning lacks a system user or mapping", async () => {

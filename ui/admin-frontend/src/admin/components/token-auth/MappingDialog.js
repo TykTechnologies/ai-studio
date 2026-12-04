@@ -13,6 +13,7 @@ import {
 } from "@mui/material";
 import apiClient from "../../utils/apiClient";
 import { useUnsavedChangesGuard } from "../../../components/unsaved-changes";
+import useGuardedClose from "./useGuardedClose";
 import { APPROVAL_OPTIONS, apiErrorText, approvalApi, approvalValue } from "./tokenAuthApi";
 
 // Add or edit a template mapping (TAS-51): a client whose token carries the
@@ -32,7 +33,9 @@ const MappingDialog = ({ mapping, apps, onClose, onSaved }) => {
   const [errors, setErrors] = useState({});
   const [apiError, setApiError] = useState(null);
   const [busy, setBusy] = useState(false);
-  useUnsavedChangesGuard(JSON.stringify(draft) !== JSON.stringify(initial));
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  useUnsavedChangesGuard(dirty);
+  const [requestClose, closePrompt] = useGuardedClose(dirty, onClose);
   const set = (field, value) => setDraft((d) => ({ ...d, [field]: value }));
 
   const save = async () => {
@@ -62,7 +65,7 @@ const MappingDialog = ({ mapping, apps, onClose, onSaved }) => {
   const selectedApp = apps.find((a) => a.id === draft.template_app_id) || null;
 
   return (
-    <Dialog open onClose={onClose} maxWidth="sm" fullWidth aria-labelledby="mapping-dialog-title">
+    <Dialog open onClose={requestClose} maxWidth="sm" fullWidth aria-labelledby="mapping-dialog-title">
       <DialogTitle id="mapping-dialog-title">{mapping ? "Edit template mapping" : "Add template mapping"}</DialogTitle>
       <DialogContent>
         {apiError && (
@@ -104,13 +107,14 @@ const MappingDialog = ({ mapping, apps, onClose, onSaved }) => {
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} disabled={busy}>
+        <Button onClick={requestClose} disabled={busy}>
           Cancel
         </Button>
         <Button variant="contained" onClick={save} disabled={busy}>
           Save
         </Button>
       </DialogActions>
+      {closePrompt}
     </Dialog>
   );
 };

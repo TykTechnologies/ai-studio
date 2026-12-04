@@ -92,9 +92,10 @@ type Service interface {
 	// a JWKS fetch as an edge would, with the issuer's request headers and
 	// CA bundle. A failed fetch is a TestResult, not an error.
 	TestIssuer(ctx context.Context, id uint) (*TestResult, error)
-	// IssuerStatus reports what uses the issuer and whether edges can use
-	// it (its references resolve, its URLs are https).
-	IssuerStatus(issuer *models.TokenIssuer) (*IssuerStatus, error)
+	// IssuerStatuses reports, for each issuer in order, what uses it and
+	// whether edges can use it (its references resolve, its URLs are
+	// https). It reads the uses of all the issuers at once.
+	IssuerStatuses(issuers []models.TokenIssuer) ([]IssuerStatus, error)
 
 	GetSettings() (*models.TokenAuthSettings, error)
 	SaveSettings(settings *models.TokenAuthSettings, userID uint) error

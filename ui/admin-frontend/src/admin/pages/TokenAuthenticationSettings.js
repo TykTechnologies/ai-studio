@@ -30,8 +30,8 @@ import { ContentBox, PrimaryButton, StyledPaper, TitleBox } from "../styles/shar
 
 // Settings > Token authentication (TAS-51): the identity providers whose
 // access tokens Microgateways accept, the validation defaults, and
-// auto-provisioning of Apps for unknown clients. Full administrators, with
-// the license feature (api/nav.go, routes.js, AdminRoutes.js).
+// auto-provisioning of Apps for unknown clients. Full administrators, in
+// the Enterprise Edition (api/nav.go, routes.js, AdminRoutes.js).
 
 const VALIDATION_FIELDS = ["jwks_cache_ttl_seconds", "jwks_max_stale_seconds", "token_leeway_seconds"];
 const PROVISIONING_FIELDS = ["auto_provision_enabled", "require_approval", "system_user_id", "provision_timeout_seconds"];
@@ -54,7 +54,8 @@ const numberField = (draft, setDraft, field, label, helperText) => (
     label={label}
     value={draft[field]}
     onChange={(e) => setDraft((d) => ({ ...d, [field]: e.target.value === "" ? "" : Number(e.target.value) }))}
-    helperText={helperText}
+    error={draft[field] === ""}
+    helperText={draft[field] === "" ? "Enter a number." : helperText}
     sx={{ maxWidth: 360 }}
   />
 );
@@ -125,6 +126,12 @@ const TokenAuthenticationSettings = () => {
 
   // Each section saves its own fields over the stored settings.
   const saveSettings = async (section, fields) => {
+    // An emptied number field holds "", which the API would reject as a JSON
+    // decode error rather than a range message.
+    if (Object.values(fields).some((v) => v === "")) {
+      say(section, "error", "Enter a number in every field.");
+      return;
+    }
     setBusy(true);
     say(section, null, null);
     try {

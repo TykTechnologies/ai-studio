@@ -93,17 +93,22 @@ type TokenIssuerResponse struct {
 	Status *tokenauth.IssuerStatus `json:"status,omitempty"`
 }
 
-// serializeTokenIssuerWithStatus is serializeTokenIssuer with Status.
-func (a *API) serializeTokenIssuerWithStatus(i models.TokenIssuer) (TokenIssuerResponse, error) {
-	out := serializeTokenIssuer(i)
-	st, err := a.tokenAuth.IssuerStatus(&i)
+// serializeTokenIssuersWithStatus is serializeTokenIssuer with Status,
+// read for all the issuers at once.
+func (a *API) serializeTokenIssuersWithStatus(issuers []models.TokenIssuer) ([]TokenIssuerResponse, error) {
+	statuses, err := a.tokenAuth.IssuerStatuses(issuers)
 	if err != nil {
-		return out, err
+		return nil, err
 	}
-	if st.UsedBy == nil {
-		st.UsedBy = []string{}
+	out := make([]TokenIssuerResponse, len(issuers))
+	for i := range issuers {
+		out[i] = serializeTokenIssuer(issuers[i])
+		st := statuses[i]
+		if st.UsedBy == nil {
+			st.UsedBy = []string{}
+		}
+		out[i].Status = &st
 	}
-	out.Status = st
 	return out, nil
 }
 
@@ -185,12 +190,10 @@ func (a *API) listTokenIssuers(c *gin.Context) {
 		respondTokenAuthError(c, err)
 		return
 	}
-	out := make([]TokenIssuerResponse, len(issuers))
-	for i := range issuers {
-		if out[i], err = a.serializeTokenIssuerWithStatus(issuers[i]); err != nil {
-			respondTokenAuthError(c, err)
-			return
-		}
+	out, err := a.serializeTokenIssuersWithStatus(issuers)
+	if err != nil {
+		respondTokenAuthError(c, err)
+		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": out})
 }
@@ -213,12 +216,12 @@ func (a *API) getTokenIssuer(c *gin.Context) {
 		respondTokenAuthError(c, err)
 		return
 	}
-	out, err := a.serializeTokenIssuerWithStatus(*issuer)
+	out, err := a.serializeTokenIssuersWithStatus([]models.TokenIssuer{*issuer})
 	if err != nil {
 		respondTokenAuthError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": out})
+	c.JSON(http.StatusOK, gin.H{"data": out[0]})
 }
 
 // @Summary Create a token issuer

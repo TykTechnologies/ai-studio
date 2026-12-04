@@ -18,6 +18,7 @@ import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import apiClient from "../../utils/apiClient";
 import SecretPicker, { SECRET_REF_PREFIX } from "../common/SecretPicker";
 import { useUnsavedChangesGuard } from "../../../components/unsaved-changes";
+import useGuardedClose from "./useGuardedClose";
 import { apiErrorText } from "./tokenAuthApi";
 
 // Add or edit a token issuer (TAS-51). Request header values are credentials:
@@ -97,6 +98,7 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
   const [busy, setBusy] = useState(false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
   useUnsavedChangesGuard(dirty);
+  const [requestClose, closePrompt] = useGuardedClose(dirty, onClose);
 
   const set = (field, value) => setDraft((d) => ({ ...d, [field]: value }));
   const setRow = (field, i, key, value) =>
@@ -134,7 +136,7 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
   );
 
   return (
-    <Dialog open onClose={onClose} maxWidth="md" fullWidth aria-labelledby="issuer-dialog-title">
+    <Dialog open onClose={requestClose} maxWidth="md" fullWidth aria-labelledby="issuer-dialog-title">
       <DialogTitle id="issuer-dialog-title">{issuer ? `Edit issuer: ${issuer.name}` : "Add issuer"}</DialogTitle>
       <DialogContent>
         {apiError && (
@@ -236,13 +238,14 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} disabled={busy}>
+        <Button onClick={requestClose} disabled={busy}>
           Cancel
         </Button>
         <Button variant="contained" onClick={save} disabled={busy}>
           Save
         </Button>
       </DialogActions>
+      {closePrompt}
     </Dialog>
   );
 };
