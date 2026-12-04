@@ -225,6 +225,15 @@ func TestTokenAuthChangedMarksEdgesPending(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond)
 }
 
+// bindingIssuer creates issuer 1, enabled, which the binding tests bind
+// clients of.
+func bindingIssuer(t *testing.T, db *gorm.DB) *models.TokenIssuer {
+	t.Helper()
+	is := &models.TokenIssuer{ID: 1, Name: "IdP", Slug: "idp", IssuerURL: "https://idp.example.com", Enabled: true}
+	require.NoError(t, db.Create(is).Error)
+	return is
+}
+
 func tokenBindingMessages(stream *fakeEdgeStream) []*pb.TokenBindingTable {
 	var out []*pb.TokenBindingTable
 	for _, m := range stream.sent() {
@@ -248,10 +257,12 @@ func testTokenBindingTableOnTheStream(t *testing.T, server *ControlServer, db *g
 	t.Cleanup(server.Stop)
 	server.pushReadyGrace = 0
 	require.NoError(t, db.Create(&models.EdgeInstance{EdgeID: "edge-1", Namespace: "default", Status: models.EdgeStatusRegistered}).Error)
+	bindingIssuer(t, db)
 
 	app := func(name, ns string, active bool) *models.App {
 		a := &models.App{Name: name, Namespace: ns, IsActive: true}
 		require.NoError(t, a.Create(db))
+		require.NoError(t, a.ActivateCredential(db), "an approved App: its key is served")
 		if !active {
 			require.NoError(t, db.Model(a).Update("is_active", false).Error)
 		}
@@ -340,8 +351,10 @@ func testTokenBindingTableOnTheStream(t *testing.T, server *ControlServer, db *g
 func TestPushTokenBindingsSkipsDisconnectedEdges(t *testing.T) {
 	server, db := setupTestServer(t, nil)
 	t.Cleanup(server.Stop)
+	bindingIssuer(t, db)
 	a := &models.App{Name: "a", IsActive: true}
 	require.NoError(t, a.Create(db))
+	require.NoError(t, a.ActivateCredential(db))
 	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: a.ID, IssuerID: 1, ClientID: "c", ApprovalStatus: models.TokenBindingApproved}).Error)
 
 	ended := newFakeEdgeStream()

@@ -107,22 +107,60 @@ type edgeTokenBindings struct {
 }
 
 // liveTokenBindings reads the table of a canonical namespace
-// (models.CanonicalNamespace, never ""): the approved bindings of the active
-// Apps the namespace's edges may serve, global Apps and the namespace's own.
+// (models.CanonicalNamespace, never ""): the live bindings of the Apps the
+// namespace's edges may serve, global Apps and the namespace's own. A
+// binding is live while it is approved, its issuer is enabled, and its App
+// would still be served with its App key: the App is active and not
+// deleted, its credential (if it has one) is active, and its owner (if any
+// is left) is not disabled. Revoking any of these takes the client out of
+// the table, which every replica pushes to its edges within about a second
+// (tokenBindingsChanged), as fast as an App key is revoked.
 // As in snapshot_guardrail_exceptions, the default namespace also matches
 // Apps whose namespace is 'default'.
 func liveTokenBindings(db *gorm.DB, namespace string) (tokenbinding.Table, error) {
-	var rows []models.AppTokenBinding
+	var rows []struct {
+		IssuerID     uint
+		TenantID     string
+		ClientID     string
+		AppID        uint
+		CredentialID uint
+	}
 	q := db.Model(&models.AppTokenBinding{}).
 		Joins("JOIN apps ON apps.id = app_token_bindings.app_id AND apps.deleted_at IS NULL").
-		Where("app_token_bindings.approval_status = ? AND apps.is_active = ?", models.TokenBindingApproved, true)
+		Joins("JOIN token_issuers ON token_issuers.id = app_token_bindings.issuer_id").
+		Joins("LEFT JOIN users ON users.id = apps.user_id AND users.deleted_at IS NULL").
+		Where("app_token_bindings.approval_status = ? AND apps.is_active = ? AND token_issuers.enabled = ?", models.TokenBindingApproved, true, true).
+		Where("(users.id IS NULL OR users.disabled = ?)", false)
 	q = q.Where("(apps.namespace = '' OR apps.namespace = ?)", namespace)
-	if err := q.Select("app_token_bindings.issuer_id", "app_token_bindings.tenant_id", "app_token_bindings.client_id", "app_token_bindings.app_id").
-		Find(&rows).Error; err != nil {
+	if err := q.Select("app_token_bindings.issuer_id", "app_token_bindings.tenant_id", "app_token_bindings.client_id",
+		"app_token_bindings.app_id", "apps.credential_id").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
+
+	// Which of the Apps' credentials are active: read through the
+	// Credential model, by ID and state only (never the secret).
+	var credIDs []uint
+	for _, r := range rows {
+		if r.CredentialID != 0 {
+			credIDs = append(credIDs, r.CredentialID)
+		}
+	}
+	active := map[uint]bool{}
+	if len(credIDs) > 0 {
+		var ids []uint
+		if err := db.Model(&models.Credential{}).Where("id IN ? AND active = ?", credIDs, true).Pluck("id", &ids).Error; err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			active[id] = true
+		}
+	}
+
 	out := make(tokenbinding.Table, len(rows))
 	for _, r := range rows {
+		if r.CredentialID != 0 && !active[r.CredentialID] {
+			continue
+		}
 		out[tokenbinding.Key{IssuerID: uint32(r.IssuerID), TenantID: r.TenantID, ClientID: r.ClientID}] = uint32(r.AppID)
 	}
 	return out, nil

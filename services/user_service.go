@@ -10,6 +10,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/rbac"
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/pwhash"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -306,7 +307,11 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 	}
 
 	// Re-enabling gives the user back the seats their access counts under.
+	// The keys deactivated are told to the edges once the change commits
+	// (credential.changed), so they stop at once there too (TAS-51).
+	var revoked []eventbridge.CredentialChanged
 	err = s.inUserChange(func(tx *gorm.DB) error {
+		revoked = revoked[:0]
 		if err := models.SetDisabled(tx, id, disabled); err != nil {
 			return err
 		}
@@ -331,12 +336,16 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 			if err := credential.Deactivate(tx); err != nil {
 				return fmt.Errorf("failed to deactivate credential for app %d: %w", app.ID, err)
 			}
+			if change, ok := credentialChange(&credential); ok {
+				revoked = append(revoked, change)
+			}
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	s.publishCredentialChanged(revoked...)
 
 	user, err = s.GetUserByID(id, "Groups")
 	if err != nil {
@@ -521,7 +530,9 @@ func (s *Service) DeleteUser(user *models.User) error {
 		return fmt.Errorf("failed to find user's apps: %w", err)
 	}
 
-	// Deactivate credentials for all user's apps and mark them as orphaned
+	// Deactivate credentials for all user's apps and mark them as orphaned;
+	// the edges are told after the commit (credential.changed).
+	var revoked []eventbridge.CredentialChanged
 	for _, app := range userApps {
 		// Mark the app as orphaned since its user is being deleted
 		if err := tx.Model(&app).Update("is_orphaned", true).Error; err != nil {
@@ -544,6 +555,9 @@ func (s *Service) DeleteUser(user *models.User) error {
 			if err := credential.Deactivate(tx); err != nil {
 				tx.Rollback()
 				return fmt.Errorf("failed to deactivate credential for app %d: %w", app.ID, err)
+			}
+			if change, ok := credentialChange(&credential); ok {
+				revoked = append(revoked, change)
 			}
 		}
 	}
@@ -574,6 +588,7 @@ func (s *Service) DeleteUser(user *models.User) error {
 	if err := tx.Commit().Error; err != nil {
 		return err
 	}
+	s.publishCredentialChanged(revoked...)
 
 	// Orphaned Apps live on without an owner; their team allocations go
 	// back to the pool.
