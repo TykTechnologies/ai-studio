@@ -910,7 +910,7 @@ const ModelRouterForm = () => {
                                 </AccordionSummary>
                                 <AccordionDetails>
                                   <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: "block" }}>
-                                    Rename models when routing to this vendor (e.g., map "gpt-4" to "claude-3-opus")
+                                    Rename models when routing to this vendor (e.g., map "gpt-4" to "claude-sonnet-5-5")
                                   </Typography>
                                   <Button
                                     size="small"
@@ -944,7 +944,7 @@ const ModelRouterForm = () => {
                                         value={mapping.target_model}
                                         onChange={(e) => updateVendorMapping(poolIndex, vendorIndex, mappingIndex, "target_model", e.target.value)}
                                         size="small"
-                                        placeholder="claude-3-opus"
+                                        placeholder="claude-sonnet-5-5"
                                         sx={{ width: 150 }}
                                       />
                                       <IconButton

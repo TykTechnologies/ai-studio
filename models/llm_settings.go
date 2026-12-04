@@ -87,8 +87,9 @@ func (ls *LLMSettingsSlice) SearchByModelStub(db *gorm.DB, modelStub string) err
 // brand-new instance.
 //
 // These live beside DefaultLLMSettings deliberately. They used to be written
-// inline in GetOrCreateDefaultLLMs, drifted onto end-of-life models (gpt-4o and
-// claude-sonnet-4-20250514, both since marked Legacy in the catalogue below),
+// inline in GetOrCreateDefaultLLMs, drifted onto end-of-life models (gpt-4o,
+// claude-sonnet-4-20250514 and then claude-sonnet-4-5-20250929, all since
+// marked Legacy in the catalogue below),
 // and nothing caught it -- so a new user who filled in their API key still hit
 // model-not-found on their very first call. Keeping them next to the catalogue
 // means there is one place to update when models turn over, and
@@ -96,7 +97,7 @@ func (ls *LLMSettingsSlice) SearchByModelStub(db *gorm.DB, modelStub string) err
 // at a model this build does not know about.
 var DefaultBootstrapModels = map[Vendor]string{
 	OPENAI:    "gpt-5",
-	ANTHROPIC: "claude-sonnet-4-5-20250929",
+	ANTHROPIC: "claude-sonnet-5-5",
 }
 
 // DefaultLLMSettings returns a slice of default LLM settings for popular SOTA models.
@@ -114,17 +115,25 @@ func DefaultLLMSettings() []LLMSettings {
 		{ModelName: "gpt-4.1", Temperature: 1.0, MaxTokens: 32768, MaxLength: 1047576},
 		{ModelName: "gpt-4o", Temperature: 1.0, MaxTokens: 16384, MaxLength: 128000},
 		{ModelName: "gpt-4o-mini", Temperature: 1.0, MaxTokens: 16384, MaxLength: 128000},
+		// Anthropic Claude Sonnet 5.5 (December 2026). Temperature, TopP and TopK
+		// 0 mean not sent: Sonnet 5.5 rejects any non-default sampling value.
+		{ModelName: "claude-sonnet-5-5", Temperature: 0, TopP: 0, TopK: 0, MaxTokens: 128000, MaxLength: 1000000},
 		// Anthropic Claude 4.6 Family - temperature=1.0 is default, 64K max output
 		// Anthropic does not allow temperature and top_p together. TopP=0 means not sent.
 		{ModelName: "claude-opus-4-6", Temperature: 1.0, MaxTokens: 64000, MaxLength: 200000},
-		// Anthropic Claude 4.5 Family (December 2025) - temperature=1.0 is default, 64K max output
-		{ModelName: "claude-opus-4-5-20251101", Temperature: 1.0, MaxTokens: 64000, MaxLength: 200000},
-		{ModelName: "claude-sonnet-4-5-20250929", Temperature: 1.0, MaxTokens: 64000, MaxLength: 200000},
+		// Anthropic Claude 4.5 Family - temperature=1.0 is default, 64K max output
 		{ModelName: "claude-haiku-4-5-20251001", Temperature: 1.0, MaxTokens: 64000, MaxLength: 200000},
-		// Anthropic Claude 4 Family
+		// Anthropic Claude (Legacy): deprecated or retired on the Claude API per
+		// Anthropic's model-deprecations page (checked December 2026). Kept so
+		// existing LLMs keep their settings; some stay available on Bedrock.
+		// claude-opus-4-5-20251101: deprecated, retires January 22, 2027.
+		{ModelName: "claude-opus-4-5-20251101", Temperature: 1.0, MaxTokens: 64000, MaxLength: 200000},
+		// claude-sonnet-4-5-20250929: retired November 30, 2026.
+		{ModelName: "claude-sonnet-4-5-20250929", Temperature: 1.0, MaxTokens: 64000, MaxLength: 200000},
+		// Claude 4: retired June 15, 2026.
 		{ModelName: "claude-sonnet-4-20250514", Temperature: 1.0, MaxTokens: 16384, MaxLength: 200000},
 		{ModelName: "claude-opus-4-20250514", Temperature: 1.0, MaxTokens: 32768, MaxLength: 200000},
-		// Anthropic Claude 3.5 Family (Legacy)
+		// Claude 3.5: retired October 28, 2025 (Sonnet) and February 19, 2026 (Haiku).
 		{ModelName: "claude-3-5-sonnet-20241022", Temperature: 1.0, MaxTokens: 8192, MaxLength: 200000},
 		{ModelName: "claude-3-5-haiku-20241022", Temperature: 1.0, MaxTokens: 8192, MaxLength: 200000},
 		// Google Gemini 3 Family (December 2025) - temperature=1.0 is default, top_k=40 is typical
