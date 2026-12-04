@@ -386,3 +386,19 @@ func TestTokenAuthenticator_FailedReloadShared(t *testing.T) {
 	defer mu.Unlock()
 	assert.Equal(t, 2, reads)
 }
+
+// The store holds the hash the message carried (tokenbinding.Apply checked
+// it), and hashes a full table sent without one. (Visor on #1256)
+func TestTokenBindingStore_HashOfAFullTableWithoutOne(t *testing.T) {
+	store, err := NewTokenBindingStore(setupEdgeSyncTestDB(t))
+	require.NoError(t, err)
+	table := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: 1}
+	full := tokenbinding.Full(table)
+	full.Hash = ""
+	require.NoError(t, store.Apply(full))
+	assert.Equal(t, table.Hash(), store.Hash())
+
+	next := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: 1, {IssuerID: 1, ClientID: "d"}: 2}
+	require.NoError(t, store.Apply(tokenbinding.Delta(table, table.Hash(), next)))
+	assert.Equal(t, next.Hash(), store.Hash())
+}

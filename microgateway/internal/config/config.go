@@ -261,7 +261,10 @@ type HubSpokeConfig struct {
 	EdgeNamespace     string        `env:"EDGE_NAMESPACE" envDefault:""`
 	ReconnectInterval time.Duration `env:"EDGE_RECONNECT_INTERVAL" envDefault:"5s"`
 	HeartbeatInterval time.Duration `env:"EDGE_HEARTBEAT_INTERVAL" envDefault:"30s"`
-	SyncTimeout       time.Duration `env:"EDGE_SYNC_TIMEOUT" envDefault:"10s"`
+	// SyncTimeout bounds how long an edge's first start waits for the
+	// control plane's token binding table (TAS-51); when it expires the edge
+	// serves the table it stored (none: token clients are refused).
+	SyncTimeout time.Duration `env:"EDGE_SYNC_TIMEOUT" envDefault:"10s"`
 	
 	// Authentication
 	ClientToken       string        `env:"EDGE_AUTH_TOKEN" envDefault:""`

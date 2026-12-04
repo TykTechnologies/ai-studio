@@ -878,14 +878,14 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 					}
 					stream.Send(response)
 
-					if err := s.sendTokenBindings(edgeConnection, stream, true); err != nil {
+					if err := s.sendTokenBindings(edgeConnection, stream, true, nil); err != nil {
 						logger.Log.Warn().Err(err).Str("edge_id", edgeID).Msg("Failed to send the token binding table; the edge asks again at its next heartbeat")
 					}
 				}
 
 			case *pb.EdgeMessage_TokenBindingRequest:
 				if edgeConnection != nil {
-					if err := s.sendTokenBindings(edgeConnection, stream, true); err != nil {
+					if err := s.sendTokenBindings(edgeConnection, stream, true, nil); err != nil {
 						logger.Log.Warn().Err(err).Str("edge_id", edgeID).Msg("Failed to send the token binding table the edge asked for")
 					}
 				}
@@ -3399,7 +3399,26 @@ const (
 	// The token binding table is not in the snapshot: each replica pushes
 	// it to the edges it holds (token_bindings.go).
 	topicTokenBindingsChanged = "system.token_bindings.changed"
+
+	// Users: disabling or deleting an App's owner revokes its bindings.
+	topicUserUpdated = "system.user.updated"
+	topicUserDeleted = "system.user.deleted"
+	// An App's credential was activated (system.app.approved).
+	topicAppApproved = "system.app.approved"
 )
+
+// tokenBindingTopics are the events after which the token binding tables
+// are pushed: a binding changed, or something its liveness depends on (the
+// App: activated, deactivated, deleted, moved to another namespace; its
+// credential; its owner; the issuer). Each reaches every replica (system.*
+// topics and credential.changed are relayed).
+var tokenBindingTopics = []string{
+	topicTokenBindingsChanged,
+	topicAppUpdated, topicAppDeleted, topicAppApproved,
+	eventbridge.CredentialChangedTopic,
+	topicUserUpdated, topicUserDeleted,
+	topicTokenAuthChanged,
+}
 
 // subscribeToConfigChanges sets up event subscriptions for configuration changes.
 // When any relevant config change occurs, checksums are recomputed for all namespaces.
@@ -3440,8 +3459,12 @@ func (s *ControlServer) subscribeToConfigChanges() {
 	}
 
 	// Every replica, relayed copies included, pushes the binding table to
-	// the edges it holds.
-	s.eventBus.Subscribe(topicTokenBindingsChanged, func(eventbridge.Event) { s.tokenBindingsChanged() })
+	// the edges it holds: when a binding changes, and when anything a
+	// binding's liveness depends on does (liveTokenBindings), so a revoked
+	// client stops within the push debounce, like a revoked App key.
+	for _, topic := range tokenBindingTopics {
+		s.eventBus.Subscribe(topic, func(eventbridge.Event) { s.tokenBindingsChanged() })
+	}
 
 	logger.Log.Info().Int("topic_count", len(configTopics)).Msg("Subscribed to configuration change events for sync status tracking")
 }
