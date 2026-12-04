@@ -1,6 +1,7 @@
 package services
 
 import (
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/credhash"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 const edgeKey = "12345678901234567890123456789012"
@@ -136,4 +138,42 @@ func TestCredentialChanged_NotRaisedWithoutAHash(t *testing.T) {
 	sink.mu.Lock()
 	defer sink.mu.Unlock()
 	assert.Empty(t, sink.events)
+}
+
+// Deleting a user revokes the keys of the Apps they own and tells the
+// edges, but only once the delete commits (TAS-51): a delete that fails
+// before the commit raises nothing, and the key stays active.
+func TestCredentialChanged_RaisedWhenTheOwnerIsDeleted(t *testing.T) {
+	svc, sink := credentialChangedService(t)
+	require.NoError(t, svc.DB.Create(&models.User{Email: "first@test.com", Name: "First", IsAdmin: true}).Error)
+	owner := &models.User{Email: "owner@test.com", Name: "Owner"}
+	require.NoError(t, svc.DB.Create(owner).Error)
+	cred, err := svc.CreateCredential()
+	require.NoError(t, err)
+	app := &models.App{Name: "owned", IsActive: true, CredentialID: cred.ID, UserID: owner.ID}
+	require.NoError(t, svc.DB.Create(app).Error)
+	require.NoError(t, svc.ActivateCredential(cred.ID))
+	sink.take(t, 2)
+
+	boom := errors.New("refused")
+	require.NoError(t, svc.DB.Callback().Delete().Before("gorm:delete").Register("test:refuse_user_delete", func(tx *gorm.DB) {
+		if tx.Statement.Table == "users" {
+			_ = tx.AddError(boom)
+		}
+	}))
+	require.ErrorIs(t, svc.DeleteUser(owner), boom)
+	require.NoError(t, svc.DB.Callback().Delete().Remove("test:refuse_user_delete"))
+	time.Sleep(50 * time.Millisecond)
+	sink.mu.Lock()
+	assert.Empty(t, sink.events, "nothing raised for a delete that did not commit")
+	sink.mu.Unlock()
+	got, err := svc.GetCredentialByID(cred.ID)
+	require.NoError(t, err)
+	assert.True(t, got.Active, "rolled back")
+
+	require.NoError(t, svc.DeleteUser(owner))
+	assert.Equal(t, eventbridge.CredentialChanged{Hash: edgeHash(t, cred.Secret)}, sink.take(t, 1)[0])
+	got, err = svc.GetCredentialByID(cred.ID)
+	require.NoError(t, err)
+	assert.False(t, got.Active)
 }
