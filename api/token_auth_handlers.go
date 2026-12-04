@@ -94,7 +94,8 @@ type TokenIssuerResponse struct {
 }
 
 // serializeTokenIssuersWithStatus is serializeTokenIssuer with Status,
-// read for all the issuers at once.
+// read for all the issuers at once. An issuer the service returns no status
+// for gets an empty one.
 func (a *API) serializeTokenIssuersWithStatus(issuers []models.TokenIssuer) ([]TokenIssuerResponse, error) {
 	statuses, err := a.tokenAuth.IssuerStatuses(issuers)
 	if err != nil {
@@ -103,7 +104,10 @@ func (a *API) serializeTokenIssuersWithStatus(issuers []models.TokenIssuer) ([]T
 	out := make([]TokenIssuerResponse, len(issuers))
 	for i := range issuers {
 		out[i] = serializeTokenIssuer(issuers[i])
-		st := statuses[i]
+		var st tokenauth.IssuerStatus
+		if i < len(statuses) {
+			st = statuses[i]
+		}
 		if st.UsedBy == nil {
 			st.UsedBy = []string{}
 		}
