@@ -103,7 +103,7 @@ The following plugins in `community/plugins/` and `enterprise/plugins/` are **pr
 
 **Capabilities**: PostAuth, Response, UI
 
-**Description**: Extended caching with semantic similarity matching, cache invalidation policies, and advanced analytics. Extends the community LLM Cache.
+**Description**: Extended caching with semantic similarity matching (with a guard that rejects matches whose IDs, amounts or negation differ), cache invalidation policies, and advanced analytics. Extends the community LLM Cache.
 
 **Complexity**: Advanced
 
