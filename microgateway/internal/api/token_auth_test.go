@@ -7,10 +7,12 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -157,4 +159,44 @@ func TestPluginEndpoint_TokenAuth(t *testing.T) {
 		assert.Nil(t, pm.got)
 	})
 	assert.Zero(t, pluginCalls)
+}
+
+// failingAppManagement answers GetApp with err.
+type failingAppManagement struct {
+	services.ManagementServiceInterface
+	err error
+}
+
+func (m *failingAppManagement) GetApp(uint) (*database.App, error) { return nil, m.err }
+
+// A custom endpoint whose token authenticated, but whose App could not be
+// read: a 503, not a refusal; an App that does not exist is a 401.
+func TestPluginEndpoint_TokenAuthAppUnreadable(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	tokenAuth := func(*http.Request, proxy.AuthTarget, string) proxy.TokenAuthResult {
+		return proxy.TokenAuthResult{Outcome: proxy.TokenAuthAccepted, AppID: 7111, IssuerSlug: "idp"}
+	}
+	for name, tc := range map[string]struct {
+		err  error
+		want int
+	}{
+		"database failure": {errors.New("database is locked"), http.StatusServiceUnavailable},
+		"no such App":      {gorm.ErrRecordNotFound, http.StatusUnauthorized},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 34, PluginName: "tok-ep", RequireAuth: true}}
+			router := gin.New()
+			router.Any("/plugins/*path", handlePluginEndpoint(&RouterConfig{
+				PluginManager: pm, TokenAuth: tokenAuth,
+				Services: &services.ServiceContainer{Management: &failingAppManagement{err: tc.err}},
+			}))
+			req := httptest.NewRequest(http.MethodGet, "/plugins/tok-ep/things", nil)
+			req.Header.Set("Authorization", "Bearer token")
+			rr := httptest.NewRecorder()
+			router.ServeHTTP(rr, req)
+			require.Equal(t, tc.want, rr.Code, rr.Body.String())
+			assert.NotContains(t, rr.Body.String(), "locked", "no detail")
+			assert.Nil(t, pm.got)
+		})
+	}
 }

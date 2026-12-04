@@ -40,12 +40,20 @@ type TokenAuthenticator struct {
 
 	validator tokenauth.Validator // nil: none registered (CE)
 
-	mu        sync.Mutex
-	fedFrom   *tokenAuthSnapshot // the installed snapshot the validator has
-	fed       bool               // fedFrom is set (nil: nothing installed)
-	endpoints map[string]EndpointTokenAuthSetting
-	gen       uint64
-	loaded    bool
+	mu      sync.Mutex         // guards the validator feed
+	fedFrom *tokenAuthSnapshot // the installed snapshot the validator has
+	fed     bool               // fedFrom is set (nil: nothing installed)
+
+	// endpoints is the endpoints' token auth as of a config generation,
+	// read without a lock on every request; reloadMu serialises reloads.
+	endpoints atomic.Pointer[endpointTokenAuths]
+	reloadMu  sync.Mutex
+}
+
+// endpointTokenAuths is the endpoints' token auth read at gen.
+type endpointTokenAuths struct {
+	gen      uint64
+	settings map[string]EndpointTokenAuthSetting
 }
 
 // NewTokenAuthenticator returns the edge's token authenticator. decrypt
@@ -69,21 +77,25 @@ func (a *TokenAuthenticator) Endpoint(objectType string, id uint) (setting Endpo
 	if a.db == nil {
 		return EndpointTokenAuthSetting{}, false, nil
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	gen := database.ConfigGeneration()
-	if !a.loaded || gen != a.gen {
-		var rows []database.EndpointTokenAuth
-		if err := a.db.Find(&rows).Error; err != nil {
-			return EndpointTokenAuthSetting{}, false, err
+	cur := a.endpoints.Load()
+	if cur == nil || cur.gen != gen {
+		a.reloadMu.Lock()
+		defer a.reloadMu.Unlock()
+		if cur = a.endpoints.Load(); cur == nil || cur.gen != gen {
+			var rows []database.EndpointTokenAuth
+			if err := a.db.Find(&rows).Error; err != nil {
+				return EndpointTokenAuthSetting{}, false, err
+			}
+			m := make(map[string]EndpointTokenAuthSetting, len(rows))
+			for _, r := range rows {
+				m[endpointKey(r.ObjectType, r.ObjectID)] = EndpointTokenAuthSetting{IssuerIDs: r.IssuerIDs, AllowAppKeys: r.AllowAppKeys}
+			}
+			cur = &endpointTokenAuths{gen: gen, settings: m}
+			a.endpoints.Store(cur)
 		}
-		m := make(map[string]EndpointTokenAuthSetting, len(rows))
-		for _, r := range rows {
-			m[endpointKey(r.ObjectType, r.ObjectID)] = EndpointTokenAuthSetting{IssuerIDs: r.IssuerIDs, AllowAppKeys: r.AllowAppKeys}
-		}
-		a.endpoints, a.gen, a.loaded = m, gen, true
 	}
-	setting, ok = a.endpoints[endpointKey(objectType, id)]
+	setting, ok = cur.settings[endpointKey(objectType, id)]
 	return setting, ok, nil
 }
 

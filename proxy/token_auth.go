@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/TykTechnologies/midsommar/v2/metrics"
@@ -8,6 +9,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -73,6 +75,10 @@ const (
 // auth cannot run on this gateway.
 const tokenAuthUnavailableMessage = "authentication is unavailable on this gateway"
 
+// tokenAuthAppUnreadableMessage is the 503 body when an accepted token's App
+// could not be read (a database failure, not a refusal).
+const tokenAuthAppUnreadableMessage = "authentication is temporarily unavailable"
+
 // tokenAuth runs native token auth for the endpoint the request addresses.
 // It reports whether it has answered the request (served or refused it);
 // false means the endpoint does not have token auth on, or accepts app keys
@@ -114,8 +120,16 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 	// A token authenticates; it does not authorise. The App its client is
 	// bound to must exist, be active and hold what the path addresses.
 	app, err := cv.service.GetAppByID(res.AppID)
-	if err != nil {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		cv.refuseToken(w, r, target, res.IssuerSlug, tokenauth.ReasonUnknownClient, err)
+		return true
+	}
+	if err != nil {
+		// Not a refusal: the App could not be read.
+		log.Error().Ctx(r.Context()).Err(err).Uint("app_id", res.AppID).Str("issuer", res.IssuerSlug).
+			Msg("Token auth: the App the client is bound to could not be read; answering 503")
+		tokenAuthSpan(r, res.IssuerSlug, "")
+		respondWithError(w, http.StatusServiceUnavailable, tokenAuthAppUnreadableMessage, nil, false)
 		return true
 	}
 	if !app.IsActive {

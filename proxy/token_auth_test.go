@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,6 +15,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // fakeTokenAuth is AuthHooks.TokenAuth for tests: endpoints with token auth
@@ -203,6 +205,33 @@ func TestTokenAuth_AppIsStillAuthorised(t *testing.T) {
 	resp, body = h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer idp-token")
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "an inactive App (app_inactive); body: %s", body)
 	assert.Empty(t, h.fallbackVendor.calls())
+}
+
+// An accepted token whose App cannot be read (a database failure) is not
+// refused: the gateway answers 503, and 401 stays for refusals.
+func TestTokenAuth_AppUnreadableIs503(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
+	tokens.accept("idp-token", h.app.ID)
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: tokens.hook})
+	var failing atomic.Bool
+	require.NoError(t, h.db.Callback().Query().Before("gorm:query").Register("test:apps_unreadable", func(db *gorm.DB) {
+		if _, ok := db.Statement.Dest.(*models.App); ok && failing.Load() {
+			_ = db.AddError(errors.New("database is unavailable"))
+		}
+	}))
+
+	failing.Store(true)
+	resp, body := h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer idp-token")
+	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "body: %s", body)
+	assert.Contains(t, string(body), tokenAuthAppUnreadableMessage)
+	assert.NotContains(t, string(body), "database", "no detail")
+	assert.Empty(t, h.primaryVendor.calls())
+
+	failing.Store(false)
+	resp, body = h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer idp-token")
+	require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", body)
 }
 
 // Token auth that cannot run on this gateway refuses with a 503, never

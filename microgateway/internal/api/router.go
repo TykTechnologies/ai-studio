@@ -4,6 +4,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
 )
@@ -595,6 +597,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			capture.SetApp(appID)
 
 			// Fetch the full App object for the plugin (cached, 30s TTL)
+			var appLoadErr error // set when the App could not be read (not when it does not exist)
 			if appID > 0 {
 				if cached, ok := endpointAppCache.get(appID); ok {
 					endpointReq.App = cached
@@ -602,6 +605,9 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 					dbApp, err := config.Services.Management.GetApp(appID)
 					if err != nil {
 						log.Warn().Uint("app_id", appID).Err(err).Msg("Failed to fetch app for plugin endpoint auth context")
+						if !errors.Is(err, gorm.ErrRecordNotFound) {
+							appLoadErr = err
+						}
 					} else if dbApp != nil {
 						metadataMap := make(map[string]string)
 						if dbApp.Metadata != nil {
@@ -695,6 +701,12 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			// ValidateAPIToken.)
 			// A token's App that is missing or inactive is a token refusal:
 			// a 401 with its reason logged.
+			// The App could not be read: not a refusal, a 503.
+			if tokenIssuer != "" && endpointReq.App == nil && appLoadErr != nil {
+				log.Error().Err(appLoadErr).Uint("app_id", appID).Str("issuer", tokenIssuer).Msg("Token auth: the App the client is bound to could not be read; answering 503")
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "authentication is temporarily unavailable"})
+				return
+			}
 			if tokenIssuer != "" && (endpointReq.App == nil || !endpointReq.App.IsActive) {
 				reason := tokenauth.ReasonAppInactive
 				if endpointReq.App == nil {

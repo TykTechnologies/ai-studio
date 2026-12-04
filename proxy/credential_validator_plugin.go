@@ -9,10 +9,40 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// authTarget resolves the endpoint a request addresses, for CustomAuth. It
-// reports false for a path that names none, or names one that does not
-// exist; app keys then apply and the request is refused or routed as before.
+// authTargetMemo holds the endpoint resolved for one request, so token
+// auth and the auth plugins resolve it once (a tool is a database read).
+type authTargetMemo struct {
+	resolved bool
+	target   AuthTarget
+	ok       bool
+}
+
+type authTargetMemoKey struct{}
+
+// withAuthTargetMemo gives r a memo for authTarget.
+func withAuthTargetMemo(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), authTargetMemoKey{}, &authTargetMemo{}))
+}
+
+// authTarget resolves the endpoint a request addresses, for CustomAuth and
+// token auth, once per request when the request carries a memo
+// (withAuthTargetMemo). It reports false for a path that names none, or
+// names one that does not exist; app keys then apply and the request is
+// refused or routed as before.
 func (cv *CredentialValidator) authTarget(r *http.Request) (AuthTarget, bool) {
+	memo, _ := r.Context().Value(authTargetMemoKey{}).(*authTargetMemo)
+	if memo == nil {
+		return cv.resolveAuthTarget(r)
+	}
+	if !memo.resolved {
+		memo.target, memo.ok = cv.resolveAuthTarget(r)
+		memo.resolved = true
+	}
+	return memo.target, memo.ok
+}
+
+// resolveAuthTarget is authTarget without the memo.
+func (cv *CredentialValidator) resolveAuthTarget(r *http.Request) (AuthTarget, bool) {
 	if slug := toolSlugFromPath(r.URL.Path); slug != "" {
 		tool, err := cv.service.GetToolBySlug(slug)
 		if err != nil || tool == nil {
