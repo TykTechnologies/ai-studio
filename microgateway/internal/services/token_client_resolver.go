@@ -195,11 +195,14 @@ func (a *TokenAuthenticator) cachedAnswer(res *tokenauth.Result, key tokenbindin
 	}
 	version := a.bindings.Version()
 	// A pending or refused answer about a client the table did not name
-	// does not hold once it does (approved, bound since): the hub is asked.
-	// One given while the table named it holds while the table is
-	// unchanged, so a bound client whose App the hub refuses is not asked
-	// about on every request.
-	if !(!bound || ans.status == pb.ProvisionTokenClientResponse_READY || (ans.bound && ans.tableVersion == version)) ||
+	// holds while it still does not, and not once it does (approved, bound
+	// since): the hub is asked. One given while the table named it holds
+	// only while the table is unchanged (not once the binding is removed),
+	// so a bound client whose App the hub refuses is not asked about on
+	// every request.
+	holds := ans.status == pb.ProvisionTokenClientResponse_READY ||
+		(!ans.bound && !bound) || (ans.bound && ans.tableVersion == version)
+	if !holds ||
 		(ans.status == pb.ProvisionTokenClientResponse_PENDING && ans.requireApproval != requireApproval) {
 		return 0, false, nil
 	}
@@ -285,13 +288,15 @@ func (a *TokenAuthenticator) resolveClientOnce(ctx context.Context, res *tokenau
 
 	// Read before asking, so a table change while the hub answers (a
 	// revocation) voids the answer.
-	now := time.Now()
 	tableVersion := a.bindings.Version()
 	callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	resp, err := c.resolver.ProvisionTokenClient(callCtx, &pb.ProvisionTokenClientRequest{
 		IssuerId: key.IssuerID, TenantId: key.TenantID, ClientId: key.ClientID, Permissions: res.Permissions,
 	})
+	// Kept answers run from when the hub answered, so a slow answer is
+	// not kept already expired.
+	now := time.Now()
 	if err != nil {
 		ttl := tokenClientErrorTTL
 		if status.Code(err) == codes.Unimplemented {

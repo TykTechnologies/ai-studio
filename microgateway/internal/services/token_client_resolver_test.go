@@ -341,6 +341,43 @@ func TestTokenClients_BoundClientsRefusalIsKept(t *testing.T) {
 	assert.Equal(t, 2, f.hub.count())
 }
 
+// A refusal kept while the table named the client does not outlive the
+// binding: once the binding is removed (a new table), the hub is asked.
+func TestTokenClients_BoundRefusalEndsWithTheBinding(t *testing.T) {
+	f := newResolverFixture(t)
+	key := tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: "unbound"}
+	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{key: 70})))
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return &pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_REFUSED, Reason: "the client's App 70 is not active"}, nil
+	}
+	_, err := f.auth("good:unbound:support")
+	assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err))
+	assert.Equal(t, 1, f.hub.count())
+
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return &pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_PENDING}, nil
+	}
+	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "other"}: 71})))
+	_, err = f.auth("good:unbound:support")
+	assert.Equal(t, tokenauth.ReasonPendingApproval, tokenauth.ReasonOf(err), "the hub is asked once the binding is gone")
+	assert.Equal(t, 2, f.hub.count())
+}
+
+// A slow answer is kept for its full time from when it arrived.
+func TestTokenClients_SlowAnswerIsKeptFromItsArrival(t *testing.T) {
+	f := newResolverFixture(t)
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		time.Sleep(300 * time.Millisecond)
+		return readyApp(63), nil
+	}
+	asked := time.Now()
+	auth, err := f.auth("good:slow:support")
+	require.NoError(t, err)
+	assert.EqualValues(t, 63, auth.AppID)
+	_, ok := f.a.clients.answer(tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: "slow"}, asked.Add(tokenClientReadyTTL+150*time.Millisecond))
+	assert.True(t, ok, "the READY answer runs from the hub's answer, not from the question")
+}
+
 // A client waiting on the control plane does not hold up another client.
 func TestTokenClients_OtherClientsDoNotWait(t *testing.T) {
 	f := newResolverFixture(t)
