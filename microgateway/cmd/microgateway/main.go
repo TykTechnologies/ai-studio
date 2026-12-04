@@ -157,6 +157,7 @@ func main() {
 			log.Fatal().Err(err).Msg("Failed to load the token binding table")
 		}
 		edgeClient.SetTokenBindings(tokenBindings)
+		services.SetTokenBindingStore(tokenBindings)
 		lastKnownGood = mustStartEdgeClient(edgeClient, db)
 		if lastKnownGood == nil {
 			log.Debug().Msg("Successfully connected to control server")

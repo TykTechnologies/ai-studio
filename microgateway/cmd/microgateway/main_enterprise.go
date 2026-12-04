@@ -5,6 +5,7 @@ package main
 
 import (
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/scripting/engine"
 
 	// The filter script engine and guardrail providers register themselves
@@ -20,6 +21,9 @@ import (
 	// The plugin security service (OCI signature verification, gRPC host
 	// checks) registers itself with services/plugin_security.
 	_ "github.com/TykTechnologies/ai-studio-enterprise/v2/features/plugin_security"
+	// The native token validator (TAS-51) registers itself with
+	// pkg/tokenauth. Without it endpoints with token auth answer 503.
+	_ "github.com/TykTechnologies/ai-studio-enterprise/v2/features/tokenauth/edge"
 
 	"github.com/TykTechnologies/midsommar/v2/services/plugin_security"
 )
@@ -34,5 +38,9 @@ func init() {
 	// unverified.
 	if !plugin_security.IsEnterpriseAvailable() {
 		panic("enterprise microgateway built without plugin security: import github.com/TykTechnologies/ai-studio-enterprise/v2/features/plugin_security")
+	}
+	// And native token auth: without it token-auth endpoints are refused.
+	if !tokenauth.Available() {
+		panic("enterprise microgateway built without the token validator: import github.com/TykTechnologies/ai-studio-enterprise/v2/features/tokenauth/edge")
 	}
 }

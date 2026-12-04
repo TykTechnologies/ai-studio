@@ -17,8 +17,10 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
 	"github.com/TykTechnologies/midsommar/v2/pkg/aigateway"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/middleware"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/gin-gonic/gin"
@@ -156,6 +158,10 @@ type RouterConfig struct {
 	// has auth plugins attached (the gateway's CustomAuth hook). Nil leaves
 	// those endpoints on app tokens.
 	PluginAuth func(r *http.Request, target proxy.AuthTarget, credential, credType string) (proxy.AuthResult, error)
+	// TokenAuth authenticates requests to a custom endpoint whose plugin has
+	// native token auth on (the gateway's TokenAuth hook), before auth
+	// plugins and app tokens (TAS-51).
+	TokenAuth func(r *http.Request, target proxy.AuthTarget, authorization string) proxy.TokenAuthResult
 }
 
 // SetupRouter configures and returns the main application router
@@ -515,20 +521,50 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 		// endpoint is; otherwise the same GatewayService.ValidateAPIToken path
 		// as the LLM/Tool/Datasource proxy applies.
 		if route.RequireAuth {
+			var appID uint
+			pluginAuthenticated := false
+			tokenIssuer := "" // set when native token auth authenticated
+			target := proxy.AuthTarget{Kind: proxy.AuthTargetPlugin, ID: route.PluginID, Slug: pluginName}
+			// Native token auth first, so that a missing token is refused
+			// with its reason too (missing_credential).
+			if config.TokenAuth != nil {
+				res := config.TokenAuth(c.Request, target, c.GetHeader("Authorization"))
+				switch res.Outcome {
+				case proxy.TokenAuthUnavailable:
+					log.Error().Err(res.Err).Uint("plugin_id", route.PluginID).Msg("Token auth is on for this plugin endpoint but cannot run on this gateway; refusing the request")
+					c.JSON(http.StatusServiceUnavailable, gin.H{"error": "authentication is unavailable on this gateway"})
+					return
+				case proxy.TokenAuthRefused:
+					proxy.RecordTokenAuthRefusal(c.Request, target, res.IssuerSlug, res.Reason, res.Err)
+					c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credential"})
+					return
+				case proxy.TokenAuthAccepted:
+					// The App the client is bound to must exist and be
+					// active: checked below, once it is loaded.
+					appID = res.AppID
+					pluginAuthenticated = true
+					tokenIssuer = res.IssuerSlug
+					endpointReq.Subject = res.Subject
+					endpointReq.Claims = map[string]string{proxy.ClaimTokenIssuer: res.IssuerSlug, proxy.ClaimTokenClientID: res.ClientID}
+					if res.Actor != "" {
+						endpointReq.Claims[authidentity.ClaimActor] = res.Actor
+					}
+					if res.TenantID != "" {
+						endpointReq.Claims[proxy.ClaimTokenTenantID] = res.TenantID
+					}
+				}
+			}
 			token := extractBearerToken(c)
-			if token == "" {
+			if !pluginAuthenticated && token == "" {
 				c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
 				return
 			}
 
-			var appID uint
-			pluginAuthenticated := false
-			if config.PluginAuth != nil {
+			if !pluginAuthenticated && config.PluginAuth != nil {
 				credType := proxy.CredTypeAPIKey
 				if strings.HasPrefix(c.GetHeader("Authorization"), "Bearer ") {
 					credType = proxy.CredTypeBearer
 				}
-				target := proxy.AuthTarget{Kind: proxy.AuthTargetPlugin, ID: route.PluginID, Slug: pluginName}
 				result, err := config.PluginAuth(c.Request, target, token, credType)
 				switch {
 				case err != nil:
@@ -657,6 +693,17 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			// An auth plugin authenticates; the app it names must exist and be
 			// active. (App tokens of inactive apps are refused by
 			// ValidateAPIToken.)
+			// A token's App that is missing or inactive is a token refusal:
+			// a 401 with its reason logged.
+			if tokenIssuer != "" && (endpointReq.App == nil || !endpointReq.App.IsActive) {
+				reason := tokenauth.ReasonAppInactive
+				if endpointReq.App == nil {
+					reason = tokenauth.ReasonUnknownClient
+				}
+				proxy.RecordTokenAuthRefusal(c.Request, target, tokenIssuer, reason, nil)
+				c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credential"})
+				return
+			}
 			if pluginAuthenticated {
 				if endpointReq.App == nil {
 					c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credential"})
