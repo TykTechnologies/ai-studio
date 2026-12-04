@@ -140,14 +140,33 @@ func generateMessagesContent(ctx context.Context, o *LLM, messages []llms.Messag
 		return nil, fmt.Errorf("anthropic: failed to process messages: %w", err)
 	}
 
+	// Tyk: what the model rejects (capabilities.go) is left out, or refused
+	// here with a clear error, instead of drawing a vendor 400.
+	model := opts.Model
+	if model == "" {
+		model = o.model
+	}
+	caps := ModelCapabilities(model)
+
 	tools := toolsToTools(opts.Tools)
 	// Tyk: honour tool_choice (upstream drops it).
 	toolChoice, err := toolChoiceFromOptions(opts, len(tools))
 	if err != nil {
 		return nil, fmt.Errorf("anthropic: %w", err)
 	}
+	if caps.NoForcedToolChoice && toolChoice != nil && (toolChoice.Type == "any" || toolChoice.Type == "tool") {
+		return nil, fmt.Errorf("anthropic: %w by %s; use auto", ErrForcedToolChoiceUnsupported, model)
+	}
 
 	betaHeaders, thinking := extractThinkingOptions(o, opts)
+	if thinking != nil && caps.AdaptiveThinkingOnly {
+		thinking = &anthropicclient.ThinkingConfig{Type: "adaptive"}
+	}
+
+	temperature, topP := temperatureFromOptions(opts), opts.TopP
+	if caps.NoSampling {
+		temperature, topP = nil, 0
+	}
 
 	result, err := o.client.CreateMessage(ctx, &anthropicclient.MessageRequest{
 		Model:                  opts.Model,
@@ -155,8 +174,8 @@ func generateMessagesContent(ctx context.Context, o *LLM, messages []llms.Messag
 		System:                 systemPrompt,
 		MaxTokens:              opts.MaxTokens,
 		StopWords:              opts.StopWords,
-		Temperature:            temperatureFromOptions(opts),
-		TopP:                   opts.TopP,
+		Temperature:            temperature,
+		TopP:                   topP,
 		Tools:                  tools,
 		ToolChoice:             toolChoice, // Tyk
 		Thinking:               thinking,
@@ -528,12 +547,21 @@ func (o *LLM) SupportsReasoning() bool {
 
 // supportsReasoningForModel checks if a specific model supports reasoning.
 // This is a separate function to avoid race conditions when checking capabilities.
+//
+// Tyk: the capability table (capabilities.go) decides first, on the
+// normalized ID, so Bedrock and Vertex IDs, ARNs and every model it lists
+// (Haiku 5.5, Fable, Mythos) keep their thinking. The family match below is
+// only for models the table leaves at the zero value: older Claude models
+// that take thinking {type: "enabled", budget_tokens}.
 func supportsReasoningForModel(model string) bool {
 	if model == "" {
 		return false
 	}
+	if ModelCapabilities(model).AdaptiveThinkingOnly {
+		return true
+	}
 
-	modelLower := strings.ToLower(model)
+	modelLower := NormalizeModelID(model)
 
 	// Claude 3.7+ supports extended thinking
 	if strings.Contains(modelLower, "claude-3-7") ||

@@ -62,7 +62,7 @@ type messagePayload struct {
 
 // ThinkingConfig represents the thinking configuration for Claude 3.7+
 type ThinkingConfig struct {
-	Type         string `json:"type"` // "enabled" or "disabled"
+	Type         string `json:"type"` // "enabled" or "disabled"; Tyk: or "adaptive" (no budget)
 	BudgetTokens int    `json:"budget_tokens,omitempty"`
 }
 
