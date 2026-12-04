@@ -332,3 +332,28 @@ func TestThinking_MaxTokensFloor(t *testing.T) {
 	assert.Equal(t, 1024, maxTokens(models.ANTHROPIC, "claude-sonnet-4-5-20250929", 1024))
 	assert.Equal(t, 1024, maxTokens(models.OPENAI, "claude-sonnet-5-5", 1024))
 }
+
+// A chat title on a Claude model that thinks by default asks for
+// thinkingMinMaxTokens: with 50 the thinking could use the whole limit and
+// leave no title. Other models keep 50.
+func TestThinking_TitleMaxTokens(t *testing.T) {
+	for model, want := range map[string]float64{
+		"claude-sonnet-5-5":          thinkingMinMaxTokens,
+		"claude-sonnet-4-5-20250929": 50,
+	} {
+		script := &anthropicScript{replies: []string{textReplyJSON}}
+		srv := httptest.NewServer(http.HandlerFunc(script.handler))
+		f := newThinkingFixture(t)
+		cs := f.session
+		cs.chatRef.LLM.Vendor = models.ANTHROPIC
+		cs.chatRef.LLMSettings.ModelName = model
+		driver, err := anthropic.New(anthropic.WithToken("k"), anthropic.WithBaseURL(srv.URL+"/v1"), anthropic.WithModel(model))
+		require.NoError(t, err)
+		cs.caller = driver
+		title, err := cs.generateChatTitle("What is 2+2?")
+		require.NoError(t, err, model)
+		assert.NotEmpty(t, title, model)
+		assert.Equal(t, want, script.body(t, 0)["max_tokens"], model)
+		srv.Close()
+	}
+}

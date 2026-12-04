@@ -1495,6 +1495,10 @@ User message: %s`, userMessage)
 	opts := []llms.CallOption{
 		llms.WithMaxTokens(50), // Keep response short
 	}
+	if cs.chatRef != nil && cs.thinksByDefault(cs.chatRef.LLMSettings) {
+		// Its thinking counts toward the limit: 50 tokens could leave no title.
+		opts = []llms.CallOption{llms.WithMaxTokens(thinkingMinMaxTokens)}
+	}
 
 	caller, err := cs.currentCaller()
 	if err != nil {
@@ -2143,12 +2147,18 @@ func (cs *ChatSession) streamingFunc(ctx context.Context, chunk []byte) error {
 
 func (cs *ChatSession) getOptions(llmSettings *models.LLMSettings, tools []llms.Tool) []llms.CallOption {
 	opts := llmSettings.GenerateOptionsFromSettings(tools, string(cs.mode), cs.streamingFunc)
-	if cs.chatRef != nil && cs.chatRef.LLM != nil && cs.chatRef.LLM.Vendor == models.ANTHROPIC &&
-		llmSettings.MaxTokens < thinkingMinMaxTokens &&
-		anthropic.ModelCapabilities(llmSettings.ModelName).ThinksByDefault {
+	if llmSettings.MaxTokens < thinkingMinMaxTokens && cs.thinksByDefault(llmSettings) {
 		opts = append(opts, llms.WithMaxTokens(thinkingMinMaxTokens))
 	}
 	return opts
+}
+
+// thinksByDefault reports whether the chat's LLM is a Claude model that
+// thinks by default with these settings.
+func (cs *ChatSession) thinksByDefault(llmSettings *models.LLMSettings) bool {
+	return llmSettings != nil && cs.chatRef != nil && cs.chatRef.LLM != nil &&
+		cs.chatRef.LLM.Vendor == models.ANTHROPIC &&
+		anthropic.ModelCapabilities(llmSettings.ModelName).ThinksByDefault
 }
 
 // thinkingMinMaxTokens is the least max_tokens a chat call to a Claude model
