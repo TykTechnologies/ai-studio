@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -182,6 +183,17 @@ func TestExternalIDRebuildFromManifests_Postgres(t *testing.T) {
 			opts.DB = tunedDB
 		}
 		db := opts.DB
+		// slowPriceReads delays every model price read while set, so the
+		// analysis of step 2's call reads the price late, as on a loaded CI
+		// runner. Without settle, its unpriced row then lands after step 3's
+		// delete. Registered before Studio starts: its workers read the
+		// callbacks.
+		var slowPriceReads atomic.Bool
+		require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:slow-price-reads", func(tx *gorm.DB) {
+			if slowPriceReads.Load() && tx.Statement.Schema != nil && tx.Statement.Schema.Table == "model_prices" {
+				time.Sleep(300 * time.Millisecond)
+			}
+		}))
 		opts.Config.GatewayMode = "control"
 		opts.Config.MicrogatewayEncryptionKey = "0123456789abcdef0123456789abcdef"
 		opts.Config.GRPCAuthToken = cpTestAuthToken
@@ -191,8 +203,28 @@ func TestExternalIDRebuildFromManifests_Postgres(t *testing.T) {
 		t.Cleanup(func() { stopStudio(t, s) })
 		api := httptest.NewServer(s.HTTPHandler())
 		t.Cleanup(api.Close)
-		gateway := httptest.NewServer(s.ProxyHandler())
+		// The gateway analyzes each response (analytics, pricing) after the
+		// handler wrote it. The analysis looks up the model's price and, for a
+		// model without one, creates an unpriced row. One that lands after
+		// step 3's delete makes step 4's apply of the price a 409 (Apply never
+		// adopts an unpriced row; midsommar-clean-1see). inflight counts the
+		// gateway's handlers, which start their analysis before returning, so
+		// settle can wait for both.
+		var inflight sync.WaitGroup
+		proxyHandler := s.ProxyHandler()
+		gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			inflight.Add(1)
+			defer inflight.Done()
+			proxyHandler.ServeHTTP(w, r)
+		}))
 		t.Cleanup(gateway.Close)
+		settle := func() {
+			t.Helper()
+			inflight.Wait()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			require.NoError(t, s.proxy.WaitForAnalytics(ctx), "the gateway's analysis of the call")
+		}
 
 		// The edge API: the configuration checksum an edge is compared with.
 		lis, err := listenLocal()
@@ -315,6 +347,7 @@ func TestExternalIDRebuildFromManifests_Postgres(t *testing.T) {
 				code, body = resp.StatusCode, string(b)
 				return code == http.StatusOK
 			}, 10*time.Second, 100*time.Millisecond, "proxied call")
+			settle()
 			return code, body
 		}
 		upstreamSawKey := func() bool {
@@ -328,7 +361,9 @@ func TestExternalIDRebuildFromManifests_Postgres(t *testing.T) {
 		// 2. A proxied call through the App; the upstream gets the Secret's
 		// value, resolved from the LLM's $SECRET/ reference.
 		key1 := approve()
+		slowPriceReads.Store(true)
 		code, out := call(key1)
+		slowPriceReads.Store(false)
 		require.Equal(t, http.StatusOK, code, out)
 		assert.True(t, upstreamSawKey(), "the upstream gets the Secret's value")
 
