@@ -33,7 +33,11 @@ const CLAIM_FIELDS = [
   ["permissions_claim", "Permissions claim", "permissions"],
 ];
 
-const pairs = (map) => Object.entries(map || {}).map(([name, value]) => ({ name, value }));
+// Each row has a key of its own, so React keeps a row's inputs (and the
+// SecretPicker's state) with that row when an earlier row is removed.
+let lastRowKey = 0;
+const row = (name = "", value = "") => ({ key: `row-${++lastRowKey}`, name, value });
+const pairs = (map) => Object.entries(map || {}).map(([name, value]) => row(name, value));
 
 /** The dialog's draft for an issuer (null for a new one). */
 export const issuerDraft = (issuer) => ({
@@ -66,8 +70,12 @@ export const validateIssuer = (d) => {
     else if (h.value === SECRET_REF_PREFIX) errors[`header_${i}`] = "Choose a secret";
     headerNames.add(key);
   });
+  const claimNames = new Set();
   d.additional_claims.forEach((c, i) => {
-    if (!c.name.trim()) errors[`claim_${i}`] = "A claim name is required";
+    const name = c.name.trim();
+    if (!name) errors[`claim_${i}`] = "A claim name is required";
+    else if (claimNames.has(name)) errors[`claim_${i}`] = "This claim is already set";
+    claimNames.add(name);
   });
   return errors;
 };
@@ -103,7 +111,7 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
   const set = (field, value) => setDraft((d) => ({ ...d, [field]: value }));
   const setRow = (field, i, key, value) =>
     setDraft((d) => ({ ...d, [field]: d[field].map((r, j) => (j === i ? { ...r, [key]: value } : r)) }));
-  const addRow = (field) => setDraft((d) => ({ ...d, [field]: [...d[field], { name: "", value: "" }] }));
+  const addRow = (field) => setDraft((d) => ({ ...d, [field]: [...d[field], row()] }));
   const removeRow = (field, i) => setDraft((d) => ({ ...d, [field]: d[field].filter((_, j) => j !== i) }));
 
   const save = async () => {
@@ -177,7 +185,7 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
               Additional claims (must match exactly)
             </Typography>
             {draft.additional_claims.map((c, i) => (
-              <Stack direction="row" spacing={1} key={`claim-${i}`} sx={{ mb: 1 }} alignItems="flex-start">
+              <Stack direction="row" spacing={1} key={c.key} sx={{ mb: 1 }} alignItems="flex-start">
                 <TextField
                   size="small"
                   label="Claim"
@@ -202,7 +210,7 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
               Request headers (sent with discovery and JWKS requests)
             </Typography>
             {draft.request_headers.map((h, i) => (
-              <Stack direction="row" spacing={1} key={`header-${i}`} sx={{ mb: 2 }} alignItems="flex-start">
+              <Stack direction="row" spacing={1} key={h.key} sx={{ mb: 2 }} alignItems="flex-start">
                 <TextField
                   size="small"
                   label="Header"

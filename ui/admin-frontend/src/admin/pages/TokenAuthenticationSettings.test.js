@@ -84,6 +84,18 @@ describe("issuer helpers", () => {
     expect(Object.keys(validateIssuer(d)).sort()).toEqual(["header_0", "header_1", "slug"]);
   });
 
+  it("refuses an additional claim named twice", () => {
+    const d = { ...issuerDraft(null), name: "x", slug: "x", issuer_url: "https://i", additional_claims: [{ name: "ver", value: "1" }, { name: " ver ", value: "2" }, { name: "tid", value: "t" }] };
+    expect(validateIssuer(d)).toEqual({ claim_1: "This claim is already set" });
+  });
+
+  it("gives every row its own key, which the API body leaves out", () => {
+    const d = issuerDraft({ ...storedIssuer, additional_claims: { ver: "1", app: "x" } });
+    const keys = [...d.additional_claims, ...d.request_headers].map((r) => r.key);
+    expect(new Set(keys).size).toBe(3);
+    expect(issuerBody(d).additional_claims).toEqual({ ver: "1", app: "x" });
+  });
+
   it("reports an issuer edges cannot use", () => {
     expect(issuerStatus(brokenIssuer)).toMatchObject({ label: "Unusable", color: "error" });
     expect(issuerStatus({ ...storedIssuer, enabled: false })).toMatchObject({ label: "Disabled" });
@@ -124,6 +136,24 @@ describe("Issuers", () => {
       expect.objectContaining({ name: "My IdP", slug: "my-idp", issuer_url: "https://idp.example.com", request_headers: { "X-Api-Key": "$SECRET/IDP_KEY" }, enabled: true }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("does not send an issuer with an additional claim named twice", async () => {
+    renderPage();
+    const section = await issuersSection();
+    fireEvent.click(within(section).getByRole("button", { name: "Add issuer" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "My IdP" } });
+    fireEvent.change(within(dialog).getByLabelText("Issuer URL"), { target: { value: "https://idp.example.com" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add claim" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add claim" }));
+    const [first, second] = within(dialog).getAllByLabelText("Claim");
+    fireEvent.change(first, { target: { value: "ver" } });
+    fireEvent.change(second, { target: { value: "ver" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    expect(await within(dialog).findByText("This claim is already set")).toBeInTheDocument();
+    expect(apiClient.post).not.toHaveBeenCalled();
   });
 
   it("edits an issuer: a stored header shows as set and is kept on save", async () => {
@@ -288,5 +318,36 @@ describe("Template mappings", () => {
     fireEvent.click(within(within(section).getByRole("row", { name: /billing\.read/ })).getByRole("button", { name: "Remove" }));
     fireEvent.click(await screen.findByRole("button", { name: "Remove", hidden: false }));
     await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith("/token-auth/template-mappings/9"));
+  });
+
+  it("asks for the permission and the template App instead of sending an empty mapping", async () => {
+    renderPage();
+    const section = await screen.findByTestId("token-auth-mappings");
+    fireEvent.click(within(section).getByRole("button", { name: "Add mapping" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Permission"), { target: { value: "   " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    expect(await within(dialog).findByText("A permission is required")).toBeInTheDocument();
+    expect(within(dialog).getByText("Choose the template App")).toBeInTheDocument();
+    expect(apiClient.post).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("keeps the dialog open with the API's error when a mapping is refused", async () => {
+    apiClient.post.mockImplementation(() => fail(409, "a mapping for permission billing.read already exists"));
+    renderPage();
+    const section = await screen.findByTestId("token-auth-mappings");
+    fireEvent.click(within(section).getByRole("button", { name: "Add mapping" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Permission"), { target: { value: "billing.read" } });
+    fireEvent.mouseDown(within(dialog).getByRole("combobox", { name: "Template App" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Reports template" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    expect(await within(dialog).findByText(/already exists/)).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(within(dialog).getByLabelText("Permission")).toHaveValue("billing.read");
   });
 });
