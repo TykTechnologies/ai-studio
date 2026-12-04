@@ -176,9 +176,12 @@ func liveTokenBindings(db *gorm.DB, namespace string) (tokenbinding.Table, error
 
 	// Which of the Apps' credentials are active: read through the
 	// Credential model, by ID and state only (never the secret).
+	// An App with several bindings has its credential listed once.
 	var credIDs []uint
+	seen := map[uint]bool{}
 	for _, r := range rows {
-		if r.CredentialID != 0 {
+		if r.CredentialID != 0 && !seen[r.CredentialID] {
+			seen[r.CredentialID] = true
 			credIDs = append(credIDs, r.CredentialID)
 		}
 	}

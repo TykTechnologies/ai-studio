@@ -168,6 +168,21 @@ func TestEdgeClient_AwaitTokenBindings(t *testing.T) {
 		c.configCache = &pb.ConfigurationSnapshot{TokenIssuers: []*pb.TokenIssuerConfig{{Id: 1}}}
 		start := time.Now()
 		c.awaitTokenBindings()
-		assert.Less(t, time.Since(start), 5*time.Second)
+		elapsed := time.Since(start)
+		assert.GreaterOrEqual(t, elapsed, 50*time.Millisecond)
+		assert.Less(t, elapsed, 5*time.Second)
+	})
+	t.Run("ended by Stop", func(t *testing.T) {
+		c, _, _ := edgeWithTokenBindings(t)
+		c.config.HubSpoke.SyncTimeout = time.Hour
+		c.configCache = &pb.ConfigurationSnapshot{TokenIssuers: []*pb.TokenIssuerConfig{{Id: 1}}}
+		done := make(chan struct{})
+		go func() { c.awaitTokenBindings(); close(done) }()
+		close(c.stopCh)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("still waiting after Stop")
+		}
 	})
 }
