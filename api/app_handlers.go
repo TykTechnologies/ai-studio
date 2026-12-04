@@ -604,13 +604,14 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 }
 
 // @Summary Delete an app
-// @Description Delete an app by its ID
+// @Description Delete an app by its ID. An App that token authentication template mappings use as their template cannot be deleted (409 naming the mappings' permission tags).
 // @Tags apps
 // @Accept json
 // @Produce json
 // @Param id path int true "App ID"
 // @Success 204 "No Content"
 // @Failure 400 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /apps/{id} [delete]
 // @Security BearerAuth
@@ -628,6 +629,11 @@ func (a *API) deleteApp(c *gin.Context) {
 
 	err = a.service.DeleteApp(uint(id))
 	if err != nil {
+		var tmpl *services.AppIsTemplateError
+		if errors.As(err, &tmpl) {
+			jsonError(c, http.StatusConflict, "Conflict", tmpl.Error())
+			return
+		}
 		if err == gorm.ErrRecordNotFound {
 			c.JSON(http.StatusNotFound, ErrorResponse{
 				Errors: []struct {

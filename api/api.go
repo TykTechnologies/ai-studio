@@ -32,6 +32,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/marketplace_management"
 	"github.com/TykTechnologies/midsommar/v2/services/plugin_security"
 	"github.com/TykTechnologies/midsommar/v2/services/sso"
+	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
 	"github.com/TykTechnologies/midsommar/v2/services/webhooks"
 	"github.com/gin-contrib/cors"
@@ -97,6 +98,9 @@ type API struct {
 	// webhooksFallback answers webhook routes when the service has no
 	// webhooks implementation attached (community stub semantics).
 	webhooksFallback webhooks.Service
+	// tokenAuth is the token authentication service (Enterprise); nil in
+	// the Community Edition, where its routes answer 402.
+	tokenAuth tokenauth.Service
 	// tykMCPFallback answers Tyk MCP routes when the service has no
 	// implementation attached (community stub semantics).
 	tykMCPFallback tykmcp.Service
@@ -211,6 +215,18 @@ func New(service *services.Service, disableCORS bool, authService *auth.AuthServ
 		frontend:         frontend,
 		basePath:         appconfig.NormalizeBasePath(appconfig.Get("").BasePath),
 		licensingService: licensingService,
+	}
+	if service != nil {
+		api.tokenAuth = tokenauth.NewService(tokenauth.Deps{
+			DB: service.DB,
+			Events: func() tokenauth.Events {
+				if service.SystemEvents == nil {
+					return nil
+				}
+				return service.SystemEvents
+			},
+			CheckEndpoint: service.PluginService.CheckEndpoint,
+		})
 	}
 
 	// Add telemetry middleware (ENT: tracks API actions, CE: no-op)
@@ -1065,6 +1081,39 @@ func (a *API) setupRoutes() error {
 	v1.GET("/rate-limit-settings", authz.FullAdmin, a.listRateLimitSettings)
 	v1.PUT("/rate-limit-settings/:namespace", authz.FullAdmin, a.upsertRateLimitSettings)
 	v1.DELETE("/rate-limit-settings/:namespace", authz.FullAdmin, a.deleteRateLimitSettings)
+
+	// Native token authentication (TAS-51, Enterprise; 402 otherwise):
+	// issuers, settings and template mappings for full administrators; an
+	// endpoint's attachment under the endpoint's permissions; an App's
+	// client binding under the apps permissions.
+	ta := a.requireTokenAuth
+	v1.GET("/token-auth/issuers", authz.FullAdmin, ta, a.listTokenIssuers)
+	v1.POST("/token-auth/issuers", authz.FullAdmin, ta, a.createTokenIssuer)
+	v1.GET("/token-auth/issuers/:id", authz.FullAdmin, ta, a.getTokenIssuer)
+	v1.PUT("/token-auth/issuers/:id", authz.FullAdmin, ta, a.updateTokenIssuer)
+	v1.DELETE("/token-auth/issuers/:id", authz.FullAdmin, ta, a.deleteTokenIssuer)
+	v1.POST("/token-auth/issuers/:id/test", authz.FullAdmin, ta, a.testTokenIssuer)
+	v1.GET("/token-auth/settings", authz.FullAdmin, ta, a.getTokenAuthSettings)
+	v1.PUT("/token-auth/settings", authz.FullAdmin, ta, a.saveTokenAuthSettings)
+	v1.GET("/token-auth/template-mappings", authz.FullAdmin, ta, a.listTokenAuthMappings)
+	v1.POST("/token-auth/template-mappings", authz.FullAdmin, ta, a.createTokenAuthMapping)
+	v1.PUT("/token-auth/template-mappings/:id", authz.FullAdmin, ta, a.updateTokenAuthMapping)
+	v1.DELETE("/token-auth/template-mappings/:id", authz.FullAdmin, ta, a.deleteTokenAuthMapping)
+	v1.InWorkspace().GET("/llms/:id/token-auth", authz.Read("llms"), ta, a.onObject(&models.LLM{}, authz.Read("llms")), a.getEndpointTokenAuth(models.EndpointTypeLLM))
+	v1.InWorkspace().PUT("/llms/:id/token-auth", authz.Write("llms"), ta, a.onObject(&models.LLM{}, authz.Write("llms")), a.updateEndpointTokenAuth(models.EndpointTypeLLM))
+	v1.InWorkspace().GET("/datasources/:id/token-auth", authz.Read("datasources"), ta, a.onObject(&models.Datasource{}, authz.Read("datasources")), a.getEndpointTokenAuth(models.EndpointTypeDatasource))
+	v1.InWorkspace().PUT("/datasources/:id/token-auth", authz.Write("datasources"), ta, a.onObject(&models.Datasource{}, authz.Write("datasources")), a.updateEndpointTokenAuth(models.EndpointTypeDatasource))
+	v1.InWorkspace().GET("/tools/:id/token-auth", authz.Read("tools"), ta, a.onObject(&models.Tool{}, authz.Read("tools")), a.getEndpointTokenAuth(models.EndpointTypeTool))
+	v1.InWorkspace().PUT("/tools/:id/token-auth", authz.Write("tools"), ta, a.onObject(&models.Tool{}, authz.Write("tools")), a.updateEndpointTokenAuth(models.EndpointTypeTool))
+	v1.InWorkspace().GET("/model-routers/:id/token-auth", authz.Read("model-routers"), ta, a.onVisibleObject("model-routers", &models.ModelRouter{}, authz.Read("model-routers"), modelRouterNotFound), a.getEndpointTokenAuth(models.EndpointTypeModelRouter))
+	v1.InWorkspace().PUT("/model-routers/:id/token-auth", authz.Write("model-routers"), ta, a.onVisibleObject("model-routers", &models.ModelRouter{}, authz.Write("model-routers"), modelRouterNotFound), a.updateEndpointTokenAuth(models.EndpointTypeModelRouter))
+	v1.InWorkspace().GET("/semantic-routers/:id/token-auth", authz.Read("semantic-routers"), ta, a.onVisibleObject("semantic-routers", &models.SemanticRouter{}, authz.Read("semantic-routers"), semanticRouterNotFound), a.getEndpointTokenAuth(models.EndpointTypeSemanticRouter))
+	v1.InWorkspace().PUT("/semantic-routers/:id/token-auth", authz.Write("semantic-routers"), ta, a.onVisibleObject("semantic-routers", &models.SemanticRouter{}, authz.Write("semantic-routers"), semanticRouterNotFound), a.updateEndpointTokenAuth(models.EndpointTypeSemanticRouter))
+	v1.GET("/plugins/:id/token-auth", authz.Read("plugins"), ta, a.getEndpointTokenAuth(models.EndpointTypePlugin))
+	v1.PUT("/plugins/:id/token-auth", authz.Write("plugins"), ta, a.updateEndpointTokenAuth(models.EndpointTypePlugin))
+	v1.InWorkspace().GET("/apps/:id/token-binding", authz.Read("apps"), ta, a.onObject(&models.App{}, authz.Read("apps"), appNotFound), a.getAppTokenBinding)
+	v1.InWorkspace().PUT("/apps/:id/token-binding", authz.Write("apps"), ta, a.onObject(&models.App{}, authz.Write("apps"), appNotFound), a.setAppTokenBinding)
+	v1.InWorkspace().DELETE("/apps/:id/token-binding", authz.Write("apps"), ta, a.onObject(&models.App{}, authz.Write("apps"), appNotFound), a.deleteAppTokenBinding)
 
 	// LLM-Plugin configuration routes
 	// Raw plugin config (config_override) may hold secrets: write in the

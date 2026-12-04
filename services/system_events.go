@@ -38,6 +38,16 @@ const (
 	// become pending. Payload object: {"namespace": ns} ("" is the
 	// default row); object_id is 0.
 	TopicRateLimitSettingsChanged = "system.rate_limit_settings.changed"
+	// TopicTokenAuthChanged: token authentication configuration changed
+	// (issuers, settings, template mappings or an endpoint's attachment).
+	// Issuers, settings and attachments travel in the edge snapshot, so
+	// edges become pending. Payload object: {"what": kind}; object_id is
+	// the changed row's id, if it has one.
+	TopicTokenAuthChanged = "system.token_auth.changed"
+	// TopicTokenBindingsChanged: an App's token binding was set or removed.
+	// Bindings reach edges in the binding table, not the snapshot. Payload
+	// object: nil; object_id is the App.
+	TopicTokenBindingsChanged = "system.token_bindings.changed"
 
 	// Datasource events
 	TopicDatasourceCreated = "system.datasource.created"
@@ -298,6 +308,19 @@ func (e *SystemEventEmitter) EmitAppGuardrailExceptionsChanged(appID uint) {
 // rate-limit settings change.
 func (e *SystemEventEmitter) EmitRateLimitSettingsChanged(namespace string) {
 	e.EmitObjectEvent(TopicRateLimitSettingsChanged, "rate_limit_settings", "changed", 0, 0, map[string]string{"namespace": namespace})
+}
+
+// EmitTokenAuthChanged emits an event when token authentication
+// configuration changes; what names the kind (issuer, settings,
+// template_mapping, or an endpoint type).
+func (e *SystemEventEmitter) EmitTokenAuthChanged(what string, objectID, userID uint) {
+	e.EmitObjectEvent(TopicTokenAuthChanged, "token_auth", "changed", objectID, userID, map[string]string{"what": what})
+}
+
+// EmitTokenBindingChanged emits an event when an App's token binding is
+// set or removed.
+func (e *SystemEventEmitter) EmitTokenBindingChanged(appID, userID uint) {
+	e.EmitObjectEvent(TopicTokenBindingsChanged, "app", "token_binding_changed", appID, userID, nil)
 }
 
 // EmitAppPluginResourcesChanged emits an event when plugin resources on an App change.
