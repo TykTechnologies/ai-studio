@@ -311,3 +311,62 @@ func TestTokenClients_RevokedBeforeItsBindingIsPushedIsRefusedWithinTheBound(t *
 		return tokenauth.ReasonOf(err) == tokenauth.ReasonUnknownClient
 	}, 2*time.Second, 50*time.Millisecond, "refused within the bound")
 }
+
+// A bound client whose App this edge does not hold, and which the hub
+// refuses, is not asked about on every request: the refusal holds while
+// the binding table is unchanged, and a new table asks again. (Visor #1286)
+func TestTokenClients_BoundClientsRefusalIsKept(t *testing.T) {
+	f := newResolverFixture(t)
+	key := tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: "bound"}
+	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{key: 70})))
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return &pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_REFUSED, Reason: "the client's App 70 is not active"}, nil
+	}
+	for range 5 {
+		_, err := f.auth("good:bound:support")
+		assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err))
+	}
+	assert.Equal(t, 1, f.hub.count(), "one question while the table is unchanged")
+
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return readyApp(70), nil
+	}
+	require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{key: 70, {IssuerID: 7, TenantID: "t", ClientID: "other"}: 71})))
+	auth, err := f.auth("good:bound:support")
+	require.NoError(t, err, "a new table asks again")
+	assert.EqualValues(t, 70, auth.AppID)
+	assert.Equal(t, 2, f.hub.count())
+}
+
+// A client waiting on the control plane does not hold up another client.
+func TestTokenClients_OtherClientsDoNotWait(t *testing.T) {
+	f := newResolverFixture(t)
+	release := make(chan struct{})
+	f.hub.answer = func(req *pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		if req.ClientId == "slow" {
+			<-release
+			return readyApp(60), nil
+		}
+		return readyApp(61), nil
+	}
+	slow := make(chan error, 1)
+	go func() {
+		_, err := f.auth("good:slow:support")
+		slow <- err
+	}()
+	require.Eventually(t, func() bool { return f.hub.count() == 1 }, 2*time.Second, 5*time.Millisecond)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.auth("good:fast:support")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("another client waited for the slow one")
+	}
+	close(release)
+	require.NoError(t, <-slow)
+}
