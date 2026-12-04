@@ -77,7 +77,7 @@ GATEWAY_MODE=edge
 | `EDGE_AUTH_TOKEN` | If control requires | - | Authentication token |
 | `EDGE_RECONNECT_INTERVAL` | No | `5s` | First reconnection delay; doubles per failed attempt up to 30s (or this value, if longer) |
 | `EDGE_HEARTBEAT_INTERVAL` | No | `30s` | Heartbeat frequency |
-| `EDGE_SYNC_TIMEOUT` | No | `10s` | Unused: the setting is accepted but nothing reads it |
+| `EDGE_SYNC_TIMEOUT` | No | `10s` | How long an edge's first start waits for the control plane's token binding table when token issuers are configured; when it expires the edge serves the table it stored (none: token clients are refused) |
 
 ### Security Variables (Edge)
 
