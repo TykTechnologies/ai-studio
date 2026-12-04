@@ -52,7 +52,8 @@ func bedrockConverseInput(conf *models.LLM, req *ChatCompletionRequest, model st
 	converseMsgs, systemBlocks := bedrockVendor.ConvertChatMessagesToConverse(chatMessages)
 
 	// Build inference config
-	inferenceConfig := bedrockVendor.BuildInferenceConfig(req.OutputTokenLimit(), req.Temperature, req.TopP, req.Stop)
+	temperature, topP := samplingFor(modelID, req.Temperature, req.TopP)
+	inferenceConfig := bedrockVendor.BuildInferenceConfig(req.OutputTokenLimit(), temperature, topP, req.Stop)
 
 	// Build tool config, with the caller's tool_choice (it used to be dropped).
 	var toolConfig *types.ToolConfiguration
