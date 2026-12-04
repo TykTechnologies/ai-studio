@@ -236,3 +236,12 @@ func TestTokenBindingStore_DeltaWritesItsRowsOnly(t *testing.T) {
 	require.NoError(t, store.Apply(tokenbinding.Delta(t3, t3.Hash(), t4)))
 	assert.Equal(t, t4, stored(), "the whole table is stored after a failed write")
 }
+
+// A nil issuer in a snapshot is skipped, without a panic. (Visor on #1256)
+func TestInstalledTokenAuth_SkipsNilIssuers(t *testing.T) {
+	resetInstalledTokenAuth(t)
+	installTokenAuth([]*pb.TokenIssuerConfig{nil, {Id: 1, Slug: "a", IssuerUrl: "https://a", JwksUri: "https://a/j", Enabled: true}}, nil)
+	issuers := InstalledTokenAuth(tokenFakeDecrypt).Issuers
+	require.Len(t, issuers, 1)
+	assert.Equal(t, "a", issuers[0].Slug)
+}

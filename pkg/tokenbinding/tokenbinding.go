@@ -31,6 +31,9 @@ type Table map[Key]uint32
 func FromProto(bindings []*pb.TokenBinding) Table {
 	t := make(Table, len(bindings))
 	for _, b := range bindings {
+		if b == nil {
+			continue
+		}
 		t[Key{b.IssuerId, b.TenantId, b.ClientId}] = b.AppId
 	}
 	return t
@@ -108,6 +111,9 @@ var ErrNeedFull = errors.New("token binding delta does not apply; the full table
 // applies only onto the table it was made from, and only if the result
 // has the hash it names; otherwise ErrNeedFull.
 func Apply(current Table, currentHash string, msg *pb.TokenBindingTable) (Table, error) {
+	if msg == nil {
+		return nil, fmt.Errorf("no token binding table")
+	}
 	if msg.Full {
 		next := FromProto(msg.Bindings)
 		if msg.Hash != "" && next.Hash() != msg.Hash {
@@ -122,11 +128,17 @@ func Apply(current Table, currentHash string, msg *pb.TokenBindingTable) (Table,
 	for k, v := range current {
 		next[k] = v
 	}
+	// Nil entries are skipped; the hash check below refuses a delta they
+	// made wrong.
 	for _, b := range msg.Removed {
-		delete(next, Key{b.IssuerId, b.TenantId, b.ClientId})
+		if b != nil {
+			delete(next, Key{b.IssuerId, b.TenantId, b.ClientId})
+		}
 	}
 	for _, b := range msg.Bindings {
-		next[Key{b.IssuerId, b.TenantId, b.ClientId}] = b.AppId
+		if b != nil {
+			next[Key{b.IssuerId, b.TenantId, b.ClientId}] = b.AppId
+		}
 	}
 	if next.Hash() != msg.Hash {
 		return nil, ErrNeedFull

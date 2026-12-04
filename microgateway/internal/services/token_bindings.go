@@ -110,17 +110,22 @@ func replaceTokenBindings(tx *gorm.DB, t tokenbinding.Table) error {
 // writeTokenBindingDelta stores a delta's removed and changed rows.
 func writeTokenBindingDelta(tx *gorm.DB, msg *pb.TokenBindingTable) error {
 	for _, b := range msg.Removed {
+		if b == nil {
+			continue
+		}
 		if err := tx.Where("issuer_id = ? AND tenant_id = ? AND client_id = ?", b.IssuerId, b.TenantId, b.ClientId).
 			Delete(&database.TokenBinding{}).Error; err != nil {
 			return err
 		}
 	}
-	if len(msg.Bindings) == 0 {
-		return nil
-	}
 	rows := make([]database.TokenBinding, 0, len(msg.Bindings))
 	for _, b := range msg.Bindings {
-		rows = append(rows, database.TokenBinding{IssuerID: b.IssuerId, TenantID: b.TenantId, ClientID: b.ClientId, AppID: b.AppId})
+		if b != nil {
+			rows = append(rows, database.TokenBinding{IssuerID: b.IssuerId, TenantID: b.TenantId, ClientID: b.ClientId, AppID: b.AppId})
+		}
+	}
+	if len(rows) == 0 {
+		return nil
 	}
 	return tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "issuer_id"}, {Name: "tenant_id"}, {Name: "client_id"}},

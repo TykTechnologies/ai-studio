@@ -55,3 +55,24 @@ func TestDeltaAndApply(t *testing.T) {
 	_, err = Apply(nil, "", corrupt)
 	assert.Error(t, err)
 }
+
+// A nil message is refused and nil entries are skipped, without a panic.
+// (Visor on #1256)
+func TestNilEntries(t *testing.T) {
+	_, err := Apply(Table{}, Table{}.Hash(), nil)
+	assert.Error(t, err)
+
+	table := Table{{1, "t", "c"}: 1}
+	full := Full(table)
+	full.Bindings = append(full.Bindings, nil)
+	got, err := Apply(nil, "", full)
+	require.NoError(t, err)
+	assert.Equal(t, table, got)
+
+	d := Delta(table, table.Hash(), Table{})
+	d.Removed = append(d.Removed, nil)
+	d.Bindings = append(d.Bindings, nil)
+	got, err = Apply(table, table.Hash(), d)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}

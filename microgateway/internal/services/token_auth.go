@@ -32,9 +32,11 @@ type tokenAuthSnapshot struct {
 
 // installTokenAuth holds a snapshot's issuers and settings (copies).
 func installTokenAuth(issuers []*pb.TokenIssuerConfig, settings *pb.TokenAuthSettingsConfig) {
-	snap := &tokenAuthSnapshot{issuers: make([]*pb.TokenIssuerConfig, len(issuers))}
-	for i, is := range issuers {
-		snap.issuers[i] = proto.Clone(is).(*pb.TokenIssuerConfig)
+	snap := &tokenAuthSnapshot{issuers: make([]*pb.TokenIssuerConfig, 0, len(issuers))}
+	for _, is := range issuers {
+		if is != nil {
+			snap.issuers = append(snap.issuers, proto.Clone(is).(*pb.TokenIssuerConfig))
+		}
 	}
 	if settings != nil {
 		snap.settings = proto.Clone(settings).(*pb.TokenAuthSettingsConfig)
