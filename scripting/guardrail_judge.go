@@ -28,6 +28,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms/anthropic"
 )
 
 // JudgePromptVersion names the judge prompt. It is part of the key of a
@@ -70,10 +71,13 @@ const (
 
 // judgeReasoningFamilies are the model families that reason by default, with
 // reasoning tokens counted against the output limit, per vendor: OpenAI's
-// o-series and GPT-5 family, and Google's Gemini 2.5 and 3 families.
-// Anthropic models think only when a request asks for it, and the judge
-// never does. A family matches a model that is its name or continues it with
-// "-" or "." (OpenAI), or that starts with it (Gemini). Add a family here
+// o-series and GPT-5 family, Google's Gemini 2.5 and 3 families, and
+// Anthropic's thinking-by-default families (Sonnet 5 and 5.5, Opus 5 and
+// 5.5, Haiku 5.5, Fable, Mythos; older Claude models think only when a
+// request asks for it, and the judge never does). A family matches a model
+// that is its name or continues it with "-" or "." (OpenAI, Anthropic), or
+// that starts with it (Gemini). Anthropic IDs are normalized first, so
+// Bedrock and Vertex spellings and dated snapshots match. Add a family here
 // when a vendor ships one; an unlisted reasoning model gets JudgeMaxTokens
 // and gives no verdict, which is fail-closed.
 var judgeReasoningFamilies = map[models.Vendor]struct {
@@ -84,6 +88,9 @@ var judgeReasoningFamilies = map[models.Vendor]struct {
 	models.OPENAI:   {families: []string{"o1", "o3", "o4", "gpt-5"}},
 	models.GOOGLEAI: {families: []string{"gemini-2.5", "gemini-3"}, prefix: true},
 	models.VERTEX:   {families: []string{"gemini-2.5", "gemini-3"}, prefix: true},
+	models.ANTHROPIC: {families: []string{
+		"claude-sonnet-5", "claude-opus-5", "claude-haiku-5-5", "claude-fable", "claude-mythos",
+	}},
 }
 
 // judgeReasoningModel reports whether a judge model is in one of its
@@ -92,6 +99,9 @@ func judgeReasoningModel(vendor models.Vendor, model string) bool {
 	m := strings.ToLower(strings.TrimSpace(model))
 	if i := strings.LastIndex(m, "/"); i >= 0 {
 		m = m[i+1:] // "models/gemini-2.5-flash"
+	}
+	if vendor == models.ANTHROPIC {
+		m = anthropic.NormalizeModelID(m) // "us.anthropic.claude-sonnet-5-5-v1:0"
 	}
 	entry := judgeReasoningFamilies[vendor]
 	for _, family := range entry.families {

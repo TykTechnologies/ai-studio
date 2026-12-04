@@ -14,6 +14,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	sr "github.com/TykTechnologies/midsommar/v2/pkg/semanticrouting"
+	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -272,4 +273,54 @@ func TestClients_GenerateFor(t *testing.T) {
 	assert.Error(t, err)
 	_, err = c.GenerateFor(context.Background(), &models.LLM{ID: 4, Vendor: models.SYSTEMONE}, "", "s", "u", 1)
 	assert.ErrorIs(t, err, ErrNoChat)
+}
+
+// Claude Sonnet 5.5 and other thinking-by-default models can answer with a
+// thinking block before the text: the answer is the text block, not the
+// first (empty) choice. Its request carries no sampling parameters.
+func TestClients_GenerateReadsTheTextAfterAThinkingBlock(t *testing.T) {
+	var mu sync.Mutex
+	var got map[string]interface{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		_ = json.Unmarshal(body, &got)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-sonnet-5-5",
+			"content": []map[string]string{
+				{"type": "thinking", "thinking": "", "signature": "sig"},
+				{"type": "text", "text": `{"verdict":"benign"}`},
+			},
+			"stop_reason": "end_turn",
+			"usage":       map[string]int{"input_tokens": 7, "output_tokens": 11},
+		})
+	}))
+	defer srv.Close()
+
+	c := New(nil)
+	llm := &models.LLM{ID: 3, Name: "Claude", Vendor: models.ANTHROPIC, APIEndpoint: srv.URL, APIKey: "sk-ant", DefaultModel: "claude-sonnet-5-5"}
+	out, err := c.GenerateFor(context.Background(), llm, "", "sys", "user text", 2048)
+	require.NoError(t, err)
+	assert.Equal(t, `{"verdict":"benign"}`, out.Text)
+	assert.Equal(t, 11, out.CompletionTokens)
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotNil(t, got)
+	for _, p := range []string{"temperature", "top_p", "top_k"} {
+		_, sent := got[p]
+		assert.False(t, sent, "%s sent", p)
+	}
+	assert.EqualValues(t, 2048, got["max_tokens"])
+}
+
+func TestAnswerChoice(t *testing.T) {
+	assert.Nil(t, answerChoice(nil))
+	assert.Nil(t, answerChoice(&llms.ContentResponse{}))
+	empty := &llms.ContentChoice{}
+	text := &llms.ContentChoice{Content: "x"}
+	assert.Same(t, text, answerChoice(&llms.ContentResponse{Choices: []*llms.ContentChoice{empty, text}}))
+	assert.Same(t, empty, answerChoice(&llms.ContentResponse{Choices: []*llms.ContentChoice{nil, empty}}), "no text: the first choice")
 }

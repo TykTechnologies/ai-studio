@@ -309,6 +309,17 @@ func TestJudgeTokenLimit(t *testing.T) {
 		{models.GOOGLEAI, "gemini-2.5-flash", JudgeReasoningMaxTokens},
 		{models.GOOGLEAI, "models/gemini-3.6-flash", JudgeReasoningMaxTokens},
 		{models.VERTEX, "gemini-2.5-pro", JudgeReasoningMaxTokens},
+		// Claude models that think by default, in every ID form.
+		{models.ANTHROPIC, "claude-sonnet-5-5", JudgeReasoningMaxTokens},
+		{models.ANTHROPIC, "anthropic.claude-sonnet-5-5", JudgeReasoningMaxTokens},
+		{models.ANTHROPIC, "us.anthropic.claude-sonnet-5-5-v1:0", JudgeReasoningMaxTokens},
+		{models.ANTHROPIC, "claude-sonnet-5-5@20261001", JudgeReasoningMaxTokens},
+		{models.ANTHROPIC, "claude-sonnet-5", JudgeReasoningMaxTokens},
+		{models.ANTHROPIC, "claude-opus-5", JudgeReasoningMaxTokens},
+		{models.ANTHROPIC, "claude-opus-5-5", JudgeReasoningMaxTokens},
+		{models.ANTHROPIC, "claude-haiku-5-5", JudgeReasoningMaxTokens},
+		{models.ANTHROPIC, "claude-fable-5-2", JudgeReasoningMaxTokens},
+		{models.ANTHROPIC, "claude-mythos-5-1", JudgeReasoningMaxTokens},
 
 		{models.OPENAI, "gpt-4o", JudgeMaxTokens},
 		{models.OPENAI, "gpt-4o-mini", JudgeMaxTokens},
@@ -316,8 +327,12 @@ func TestJudgeTokenLimit(t *testing.T) {
 		{models.OPENAI, "o365-assistant", JudgeMaxTokens},
 		{models.OPENAI, "gpt-50", JudgeMaxTokens},
 		{models.GOOGLEAI, "gemini-2.0-flash", JudgeMaxTokens},
-		{models.ANTHROPIC, "claude-sonnet-5", JudgeMaxTokens},
-		{models.ANTHROPIC, "claude-haiku-5-5", JudgeMaxTokens},
+		// Claude models that think only when asked.
+		{models.ANTHROPIC, "claude-sonnet-4-5-20250929", JudgeMaxTokens},
+		{models.ANTHROPIC, "claude-sonnet-4-6", JudgeMaxTokens},
+		{models.ANTHROPIC, "claude-opus-4-8", JudgeMaxTokens},
+		{models.ANTHROPIC, "claude-haiku-4-5-20251001", JudgeMaxTokens},
+		{models.ANTHROPIC, "claude-sonnet-50", JudgeMaxTokens},
 		{models.ANTHROPIC, "gpt-5", JudgeMaxTokens}, // the family is OpenAI's
 		{models.BEDROCK, "amazon.nova-lite-v1:0", JudgeMaxTokens},
 		{models.OLLAMA, "o3", JudgeMaxTokens},
