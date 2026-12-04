@@ -138,6 +138,9 @@ type edgeTokenBindings struct {
 	// pushing: a push to this edge is still being sent (pushTokenBindings
 	// sends at most one at a time per edge).
 	pushing atomic.Bool
+	// again: a push found the edge busy, so the sender sends once more
+	// when its send returns, then the edge holds the latest table.
+	again atomic.Bool
 }
 
 // liveTokenBindings reads the table of a canonical namespace
@@ -294,10 +297,11 @@ func (s *ControlServer) stopTokenBindingsPush() {
 //
 // Each edge is sent to in its own goroutine, so an edge whose stream is
 // slow (a send blocks on its gRPC flow control) delays no other edge's
-// revocation. An edge still sending the previous push is skipped: it never
-// holds more than one, and it catches up from the hash on its next
-// heartbeat (it asks for the full table) or at the next change. The
-// returned channel closes once the sends started here have ended.
+// revocation. An edge still sending the previous push is not sent to
+// twice: the push marks it, and its sender sends again, the table then
+// current, once the send returns. So one send at most is in flight per
+// edge, and none piles up. The returned channel closes once the sends
+// started here have ended.
 func (s *ControlServer) pushTokenBindings() <-chan struct{} {
 	type target struct {
 		edge   *EdgeInstanceConnection
@@ -328,17 +332,34 @@ func (s *ControlServer) pushTokenBindings() <-chan struct{} {
 	var wg sync.WaitGroup
 	for _, t := range targets {
 		edge, stream := t.edge, t.stream
-		if !edge.tokenBindings.pushing.CompareAndSwap(false, true) {
-			logger.Log.Warn().Str("edge_id", edge.EdgeID).Msg("Token binding push skipped: the previous one to this edge is still being sent; it catches up at its next heartbeat")
+		tb := &edge.tokenBindings
+		// Marked before the check: the sender in flight, if any, sees it
+		// after its send.
+		tb.again.Store(true)
+		if !tb.pushing.CompareAndSwap(false, true) {
 			continue
 		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			defer edge.tokenBindings.pushing.Store(false)
-			if err := s.sendTokenBindings(edge, stream, false, msgs); err != nil {
-				// The edge catches up from the heartbeat hash.
-				logger.Log.Warn().Err(err).Str("edge_id", edge.EdgeID).Msg("Failed to send the token binding table; the edge catches up at its next heartbeat")
+			stream, msgs := stream, msgs
+			for {
+				tb.again.Store(false)
+				if err := s.sendTokenBindings(edge, stream, false, msgs); err != nil {
+					// The edge catches up from the heartbeat hash.
+					logger.Log.Warn().Err(err).Str("edge_id", edge.EdgeID).Msg("Failed to send the token binding table; the edge catches up at its next heartbeat")
+				}
+				tb.pushing.Store(false)
+				// A push that found the edge busy: send the table now
+				// current, unless another sender has started.
+				if !tb.again.Load() || !tb.pushing.CompareAndSwap(false, true) {
+					return
+				}
+				if stream = s.activeEdgeStream(edge); stream == nil {
+					tb.pushing.Store(false)
+					return
+				}
+				msgs = &tokenBindingMsgs{}
 			}
 		}()
 	}
@@ -348,4 +369,15 @@ func (s *ControlServer) pushTokenBindings() <-chan struct{} {
 		close(done)
 	}()
 	return done
+}
+
+// activeEdgeStream is edge's stream while it is connected to this replica,
+// else nil.
+func (s *ControlServer) activeEdgeStream(edge *EdgeInstanceConnection) pb.ConfigurationSyncService_SubscribeToChangesServer {
+	s.edgeMutex.RLock()
+	defer s.edgeMutex.RUnlock()
+	if !s.isEdgeStreamActive(edge) {
+		return nil
+	}
+	return edge.Stream
 }

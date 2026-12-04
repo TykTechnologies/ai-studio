@@ -551,8 +551,9 @@ func (b *blockingEdgeStream) Send(m *pb.ControlMessage) error {
 }
 
 // A slow edge delays no other edge's push, and holds at most one push:
-// while it is still sending, later pushes skip it (it catches up from the
-// heartbeat hash). (Visor on #1256)
+// while it is still sending, later pushes mark it instead, and once its
+// send returns it is sent the table then current, without waiting for a
+// heartbeat or another push. (Visor on #1256; .54)
 func TestPushTokenBindingsSlowEdgeDelaysNoOther(t *testing.T) {
 	server, db := setupTestServer(t, nil)
 	t.Cleanup(server.Stop)
@@ -583,13 +584,18 @@ func TestPushTokenBindingsSlowEdgeDelaysNoOther(t *testing.T) {
 
 	close(slow.release)
 	<-first
-	require.Len(t, tokenBindingMessages(slow.fakeEdgeStream), 1)
-	assert.True(t, tokenBindingMessages(slow.fakeEdgeStream)[0].Full)
-	assert.NotEqual(t, server.tokenBindingHash("default"), tokenBindingMessages(slow.fakeEdgeStream)[0].Hash,
-		"behind: its next heartbeat hash differs, so it asks for the full table")
+	got := tokenBindingMessages(slow.fakeEdgeStream)
+	require.Len(t, got, 2, "the push in flight, then one catch-up for both changes")
+	assert.True(t, got[0].Full)
+	assert.False(t, got[1].Full, "the catch-up is the delta from what it holds")
+	assert.Equal(t, server.tokenBindingHash("default"), got[1].Hash, "current without a heartbeat or another push")
+	assert.False(t, server.edgeConnections["slow"].tokenBindings.pushing.Load(), "its sender has ended")
 
-	// Free again: the next push reaches it.
+	// Free again: the next change reaches it as before.
+	b := liveTestApp(t, db)
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: b.ID, IssuerID: 1, ClientID: "c4", ApprovalStatus: models.TokenBindingApproved}).Error)
+	server.tokenBindingTables.invalidate()
 	<-server.pushTokenBindings()
-	require.Len(t, tokenBindingMessages(slow.fakeEdgeStream), 2)
-	assert.Equal(t, server.tokenBindingHash("default"), tokenBindingMessages(slow.fakeEdgeStream)[1].Hash)
+	require.Len(t, tokenBindingMessages(slow.fakeEdgeStream), 3)
+	assert.Equal(t, server.tokenBindingHash("default"), tokenBindingMessages(slow.fakeEdgeStream)[2].Hash)
 }
