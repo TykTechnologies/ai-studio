@@ -94,6 +94,10 @@ type SimpleEdgeClient struct {
 	// tokenBindings, when set, holds the token binding table the control
 	// plane sends on the stream (SetTokenBindings); guarded by configMu.
 	tokenBindings TokenBindingSink
+	// tokenBindingsReady is closed once a full token binding table from
+	// the control plane has been applied (awaitTokenBindings).
+	tokenBindingsReady     chan struct{}
+	tokenBindingsReadyOnce sync.Once
 
 	// Build information
 	version   string
@@ -172,6 +176,8 @@ func NewSimpleEdgeClient(cfg *config.Config, version, buildHash, buildTime strin
 		reconnectInterval: 5 * time.Second, // 5 second retry interval
 		eventBus:          eventbridge.NewBus(),
 		stopCh:            make(chan struct{}),
+
+		tokenBindingsReady: make(chan struct{}),
 	}
 
 	// EDGE_RECONNECT_INTERVAL is the base of the reconnect backoff, which
@@ -247,6 +253,7 @@ func (c *SimpleEdgeClient) startOn(idx int) error {
 		conn.Close()
 		return fmt.Errorf("failed to establish streaming: %w", err)
 	}
+	c.awaitTokenBindings()
 
 	log.Debug().Msg("Successfully connected to control server with streaming")
 	c.logConnected(endpoint)
@@ -498,6 +505,9 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 		return nil
 	}
 	err := sink.Apply(msg)
+	if err == nil && msg.Full {
+		c.tokenBindingsReadyOnce.Do(func() { close(c.tokenBindingsReady) })
+	}
 	switch {
 	case errors.Is(err, tokenbinding.ErrNeedFull):
 		log.Info().Str("base_hash", msg.BaseHash).Str("hash", sink.Hash()).Msg("Token binding delta is for another table; asking for the full table")
@@ -506,6 +516,28 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 		log.Error().Err(err).Msg("Token binding table from the control plane")
 	}
 	return nil
+}
+
+// awaitTokenBindings holds the first start-up until the control plane's
+// token binding table has been applied, when token auth is in use (the
+// configuration has token issuers): the table stored on this edge may be
+// older than a revocation made while it was down, and must not serve the
+// first requests. The wait is bounded by EDGE_SYNC_TIMEOUT; a control plane
+// that sends no table (an older one) has no token issuers either.
+func (c *SimpleEdgeClient) awaitTokenBindings() {
+	cfg := c.GetCurrentConfiguration()
+	if c.tokenBindingSink() == nil || cfg == nil || len(cfg.TokenIssuers) == 0 {
+		return
+	}
+	timeout := 10 * time.Second
+	if c.config != nil && c.config.HubSpoke.SyncTimeout > 0 {
+		timeout = c.config.HubSpoke.SyncTimeout
+	}
+	select {
+	case <-c.tokenBindingsReady:
+	case <-time.After(timeout):
+		log.Warn().Dur("timeout", timeout).Msg("The control plane sent no token binding table in time; starting with the table stored on this edge")
+	}
 }
 
 // requestTokenBindings asks the control plane for the full table.

@@ -3,6 +3,7 @@ package grpc
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
@@ -123,4 +124,50 @@ func TestEdgeClient_TokenBindingsWithoutStore(t *testing.T) {
 	require.NoError(t, c.processControlMessage(bindingsMessage(tokenbinding.Full(tokenbinding.Table{}))))
 	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: "x"}))
 	assert.Empty(t, stream.tableRequests())
+}
+
+// The first start waits for the control plane's table when token auth is in
+// use, so a table stored before a revocation never serves; without token
+// issuers (or an older control plane) it does not wait.
+func TestEdgeClient_AwaitTokenBindings(t *testing.T) {
+	t.Run("no token issuers: no wait", func(t *testing.T) {
+		c, _, _ := edgeWithTokenBindings(t)
+		c.config.HubSpoke.SyncTimeout = time.Hour
+		c.configCache = &pb.ConfigurationSnapshot{}
+		done := make(chan struct{})
+		go func() { c.awaitTokenBindings(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("waited with no token issuers")
+		}
+	})
+	t.Run("waits for the full table", func(t *testing.T) {
+		c, store, _ := edgeWithTokenBindings(t)
+		c.config.HubSpoke.SyncTimeout = time.Hour
+		c.configCache = &pb.ConfigurationSnapshot{TokenIssuers: []*pb.TokenIssuerConfig{{Id: 1}}}
+		done := make(chan struct{})
+		go func() { c.awaitTokenBindings(); close(done) }()
+		select {
+		case <-done:
+			t.Fatal("did not wait for the table")
+		case <-time.After(100 * time.Millisecond):
+		}
+		table := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: 1}
+		require.NoError(t, c.processControlMessage(bindingsMessage(tokenbinding.Full(table))))
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("still waiting after the table was applied")
+		}
+		assert.Equal(t, table.Hash(), store.Hash())
+	})
+	t.Run("bounded by the sync timeout", func(t *testing.T) {
+		c, _, _ := edgeWithTokenBindings(t)
+		c.config.HubSpoke.SyncTimeout = 50 * time.Millisecond
+		c.configCache = &pb.ConfigurationSnapshot{TokenIssuers: []*pb.TokenIssuerConfig{{Id: 1}}}
+		start := time.Now()
+		c.awaitTokenBindings()
+		assert.Less(t, time.Since(start), 5*time.Second)
+	})
 }
