@@ -63,6 +63,8 @@ import PublishSwitch from "../rbac/PublishSwitch";
 import PrivacyLevelInput from "../common/privacy/PrivacyLevelInput";
 import { isValidPrivacyScore } from "../common/privacy/privacyLevels";
 import { P } from "../../rbac/permissions";
+import { useEdition } from "../../context/EditionContext";
+import { EndpointTokenAuthSection, useEndpointTokenAuthEditor } from "../token-auth/EndpointTokenAuthSection";
 import Can from "../rbac/Can";
 import WorkspaceSelect from "../workspaces/WorkspaceSelect";
 import { useCanMove, workspaceFieldError } from "../workspaces/workspaceFields";
@@ -324,6 +326,17 @@ const DatasourceForm = () => {
   const [governedMetadata, setGovernedMetadata] = useState({});
   const [metadataErrors, setMetadataErrors] = useState({});
 
+  // Token authentication (Enterprise): saved right after the data source.
+  const { isEnterprise } = useEdition();
+  const tokenAuth = useEndpointTokenAuthEditor({
+    resource: "datasources",
+    id,
+    active: isEnterprise,
+    permission: P.DATASOURCES_WRITE,
+    storedWorkspaceId: originalWorkspaceId,
+    chosenWorkspaceId: datasource.workspace_id ?? null,
+  });
+
   // Unsaved-changes tracking over the editable fields (the fetched record also
   // carries files and timestamps; file uploads commit on their own).
   const { markSaved } = useUnsavedForm(
@@ -345,8 +358,9 @@ const DatasourceForm = () => {
       namespace: datasource.namespace,
       allow_internal_host: datasource.allow_internal_host,
       governed_metadata: governedMetadata,
+      token_auth: tokenAuth.value,
     },
-    { ready: !id || loaded }
+    { ready: !id || (loaded && tokenAuth.ready) }
   );
   const confirmNavigation = useConfirmNavigation();
   const handleCancel = () => confirmNavigation(() => navigate("/admin/datasources"));
@@ -400,13 +414,19 @@ const DatasourceForm = () => {
       } else {
         dsResponse = await apiClient.post("/datasources", datasourceData);
       }
+      // The data source exists now: a refused token authentication is
+      // reported, not retried.
+      const tokenAuthError = await tokenAuth.save(id || dsResponse.data?.data?.id);
 
       markSaved();
-      const metadataWarning = governedMetadataSaveWarning(dsResponse);
+      const warnings = [
+        governedMetadataSaveWarning(dsResponse),
+        tokenAuthError && `token authentication was not saved: ${tokenAuthError}`,
+      ].filter(Boolean);
       navigate("/admin/datasources", {
         state: {
-          snackbar: metadataWarning
-            ? { message: `${id ? "Data source updated" : "Data source created"}, but ${metadataWarning}`, severity: "warning" }
+          snackbar: warnings.length
+            ? { message: `${id ? "Data source updated" : "Data source created"}, but ${warnings.join("; ")}`, severity: "warning" }
             : {
                 message: id
                   ? "Data source updated successfully"
@@ -852,6 +872,12 @@ const DatasourceForm = () => {
             contentModeMax={datasource.tracing_content_mode_max}
             onContentModeMaxChange={(v) => setDatasource((prev) => ({ ...prev, tracing_content_mode_max: v }))}
           />
+
+          {isEnterprise && (
+            <Box sx={{ mt: 3 }}>
+              <EndpointTokenAuthSection {...tokenAuth.sectionProps} />
+            </Box>
+          )}
 
           {/* Governance metadata (Enterprise; hidden when no schema applies) */}
           <GovernedMetadataFields

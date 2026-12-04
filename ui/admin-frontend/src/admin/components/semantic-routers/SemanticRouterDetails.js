@@ -3,6 +3,8 @@ import { useParams, useNavigate, Link } from "react-router-dom";
 import apiClient from "../../utils/apiClient";
 import Section from "../common/Section";
 import AuthPluginsSection from "../common/AuthPluginsSection";
+import { EndpointTokenAuthSummary } from "../token-auth/EndpointTokenAuthSection";
+import { useIsEnterprise } from "../../context/EditionContext";
 import UsedBySection from "../common/UsedBySection";
 import {
   Box,
@@ -65,6 +67,7 @@ const nameOf = (rows, id, fallback) =>
   (rows || []).find((row) => String(row.id) === String(id))?.attributes?.name || fallback;
 
 const SemanticRouterDetails = () => {
+  const isEnterprise = useIsEnterprise();
   const { id } = useParams();
   const navigate = useNavigate();
   const [router, setRouter] = useState(null);
@@ -346,6 +349,17 @@ const SemanticRouterDetails = () => {
               writePermission={P.SEMANTIC_ROUTERS_WRITE}
             />
           </Grid>
+
+          {isEnterprise && (
+            <Grid item xs={12}>
+              <EndpointTokenAuthSummary
+                resource="semantic-routers"
+                id={id}
+                permission={P.SEMANTIC_ROUTERS_WRITE}
+                workspaceId={attributes.workspace_id ?? null}
+              />
+            </Grid>
+          )}
 
           {/* Portal */}
           <Grid item xs={12}>
