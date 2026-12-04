@@ -39,6 +39,12 @@ var ErrNoChat = errors.New("this LLM's vendor does not provide chat completions"
 // judgeMaxTokens bounds the judge's answer: it only names a route.
 const judgeMaxTokens = 64
 
+// judgeReasoningMaxTokens is the judge's limit for a model that reasons by
+// default (ReasoningModel): its reasoning counts toward the limit, so with
+// judgeMaxTokens it could end before naming a route (Claude Sonnet 5.5).
+// The answer is still only a route name.
+const judgeReasoningMaxTokens = 2048
+
 // Decrypter turns an inline embedder's APIKeyEncrypted back into the key.
 // Edges set it (the hub encrypts the key for transit); on the hub the key
 // arrives resolved in ModelRef.APIKey instead.
@@ -191,8 +197,21 @@ func (c *Clients) Embed(ctx context.Context, ref sr.ModelRef, texts []string) ([
 // Complete asks the LLM for a short answer. No temperature is sent: current
 // Anthropic models (Claude Sonnet 5 and later) reject any sampling
 // parameter with a 400, so a judge on one of them failed every judgement.
+// A model that reasons by default gets judgeReasoningMaxTokens.
 func (c *Clients) Complete(ctx context.Context, ref sr.ModelRef, system, user string) (string, error) {
-	out, err := c.Generate(ctx, ref, system, user, judgeMaxTokens)
+	llm, err := c.resolved(ref.LLMID)
+	if err != nil {
+		return "", err
+	}
+	model := ref.Model
+	if model == "" {
+		model = llm.DefaultModel
+	}
+	limit := judgeMaxTokens
+	if ReasoningModel(llm.Vendor, model) {
+		limit = judgeReasoningMaxTokens
+	}
+	out, err := c.generate(ctx, llm, ref.Model, system, user, limit)
 	if err != nil {
 		return "", err
 	}
