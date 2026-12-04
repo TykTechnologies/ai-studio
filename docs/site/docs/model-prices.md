@@ -19,7 +19,7 @@ The **Model Prices View** allows administrators to manage and track the cost ass
 The table displays the following columns:
 
 1. **Model Name**:
-   - The name of the LLM model for which pricing is defined (e.g., `claude-3.5-sonnet-20240620`, `gpt-4o`).
+   - The name of the LLM model for which pricing is defined (e.g., `claude-sonnet-5-5`, `gpt-4o`).
 
 2. **Vendor**:
    - The organization providing the LLM (e.g., Anthropic, OpenAI).
@@ -120,7 +120,7 @@ The **Edit/Create Model Price Form** allows administrators to define or update t
 #### **Form Fields and Descriptions**
 
 1. **Model Name** *(Required)*:
-   - The exact name of the model this price configuration applies to (e.g., `claude-3.5-sonnet-20240620`).
+   - The exact name of the model this price configuration applies to (e.g., `claude-sonnet-5-5`).
    - **Important**: This name must match the name used in client API calls or the LLM settings in the portal for correct mapping.
 
 2. **Vendor** *(Dropdown)*:

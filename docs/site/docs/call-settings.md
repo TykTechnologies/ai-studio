@@ -19,7 +19,7 @@ The **LLM Call Settings** section allows administrators to configure default run
 The table lists all configured call settings for available LLMs with the following columns:
 
 1. **Model Name**:
-   The specific name or version of the LLM for which the call settings apply (e.g., `claude-3.5-sonnet-20240620`, `gpt-4o`).
+   The specific name or version of the LLM for which the call settings apply (e.g., `claude-sonnet-5-5`, `gpt-4o`).
 
 2. **Temperature**:
    A numerical value (e.g., `0.7`, `0.1`) that controls the randomness of the LLM's responses:
@@ -65,9 +65,10 @@ The **Edit/Create LLM Call Settings View** enables administrators to configure o
 
 1. **Model Preset** *(Dropdown)*:
    - Allows administrators to select a pre-configured preset for the LLM, or choose "Custom" to manually configure all settings.
+   - The Claude Sonnet 5.5 preset leaves Temperature, Top P and Top K at 0, which means they are not sent: Claude Sonnet 5.5 and other current Claude models reject them. Claude models that Anthropic has deprecated or retired are listed in a Legacy group.
 
 2. **Model Name** *(Required)*:
-   - Specifies the name of the LLM model these settings apply to (e.g., `claude-3.5-sonnet-20240620`).
+   - Specifies the name of the LLM model these settings apply to (e.g., `claude-sonnet-5-5`).
 
 3. **Temperature** *(Decimal, 0.0 to 1.0)*:
    - Controls the randomness of the model's responses:

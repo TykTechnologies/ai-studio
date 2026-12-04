@@ -29,7 +29,7 @@ Administrators can configure connections to different LLM providers through the 
     *   **Gemini Platform (Vertex):** the API endpoint is the Google Cloud project and location, `project:location` (for example `my-project:us-central1`, `my-project:eu` or `my-project:global`), or a URL ending in `/v1/projects/{project}/locations/{location}`. The API key is a Google credential JSON. See [Gemini Platform (Vertex) credentials](#gemini-platform-vertex-credentials).
 
 4.  **Model Selection:**
-    *   **Allowed Models:** Specify the exact model names from the vendor that can be used via this configuration (e.g., `gpt-4-turbo`, `claude-3-opus-20240229`).
+    *   **Allowed Models:** Specify the exact model names from the vendor that can be used via this configuration (e.g., `gpt-4-turbo`, `claude-sonnet-5-5`).
     *   **Default Model:** The model used if a request doesn't specify one.
 
 5.  **LLM Slug:** A unique identifier (auto-generated from the LLM name) used in API paths to target this specific LLM configuration. Two LLMs cannot share a slug, in any namespace. A name that differs from another LLM's only in case, spaces or punctuation is refused (`400` from the admin API, `AlreadyExists` from the plugin service API). The proxy endpoints use this slug:
