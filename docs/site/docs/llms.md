@@ -87,7 +87,7 @@ The **Edit/Create LLM Vendor View** allows administrators to configure or update
    The name of the vendor offering the LLM. This dropdown lists pre-configured vendors (e.g., Anthropic, OpenAI).
 
 5. **Default Model** *(Required)*:
-   The specific model to use by default for this LLM (e.g., "claude-3.5-sonnet-20240620"). Administrators can specify the exact model version.
+   The specific model to use by default for this LLM (e.g., "claude-sonnet-5-5"). Administrators can specify the exact model version. A new install seeds its Anthropic LLM with `claude-sonnet-5-5`; an install upgraded from an earlier version keeps the default model it had, which may be a Claude model Anthropic has since retired.
 
 6. **Privacy Level** *(Optional)*:
    The privacy capability of the LLM. Select from four levels (Public, Internal, Confidential, Restricted) to indicate what sensitivity of data the LLM can handle.
