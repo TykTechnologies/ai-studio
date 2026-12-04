@@ -225,7 +225,7 @@ func TestTokenAuth_AppUnreadableIs503(t *testing.T) {
 	failing.Store(true)
 	resp, body := h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer idp-token")
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "body: %s", body)
-	assert.Contains(t, string(body), tokenAuthAppUnreadableMessage)
+	assert.Contains(t, string(body), TokenAuthAppUnreadableMessage)
 	assert.NotContains(t, string(body), "database", "no detail")
 	assert.Empty(t, h.primaryVendor.calls())
 
@@ -334,4 +334,29 @@ func TestTokenAuth_Tool(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, serve(mcpRequest(t, f.toolA.Slug, f.appA.Credential.Secret, initializePayloadForTest())), "the app key is refused")
 	require.Equal(t, http.StatusUnauthorized, serve(mcpRequest(t, f.toolA.Slug, "token-b", initializePayloadForTest())), "an App without the tool")
 	require.NotEqual(t, http.StatusUnauthorized, serve(mcpRequest(t, f.toolB.Slug, f.appB.Credential.Secret, initializePayloadForTest())), "another tool keeps app keys")
+}
+
+// The App check every token-serving path shares (the proxy and the
+// Microgateway's plugin endpoints). (Visor on #1272)
+func TestTokenAuthAppCheck(t *testing.T) {
+	readErr := errors.New("db down")
+	for _, tc := range []struct {
+		name          string
+		found, active bool
+		err           error
+		reason        tokenauth.Reason
+		unavailable   bool
+	}{
+		{"found and active", true, true, nil, "", false},
+		{"inactive", true, false, nil, tokenauth.ReasonAppInactive, false},
+		{"missing", false, false, nil, tokenauth.ReasonUnknownClient, false},
+		{"unreadable", false, false, readErr, "", true},
+		{"found despite an error (a cached copy)", true, true, readErr, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reason, unavailable := TokenAuthAppCheck(tc.found, tc.active, tc.err)
+			assert.Equal(t, tc.reason, reason)
+			assert.Equal(t, tc.unavailable, unavailable)
+		})
+	}
 }

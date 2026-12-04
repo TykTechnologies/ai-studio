@@ -17,13 +17,6 @@ import (
 // The request is refused with a 503, never served with app keys.
 var ErrTokenAuthUnavailable = errors.New("token auth is on for this endpoint, but this gateway has no token validator")
 
-// tokenBindingStore is the edge's binding table (SetTokenBindingStore).
-var tokenBindingStore atomic.Pointer[TokenBindingStore]
-
-// SetTokenBindingStore makes store the table token auth looks clients up
-// in (cmd/microgateway, before the control plane answers).
-func SetTokenBindingStore(store *TokenBindingStore) { tokenBindingStore.Store(store) }
-
 // EndpointTokenAuthSetting is an endpoint's token auth (database.EndpointTokenAuth).
 type EndpointTokenAuthSetting struct {
 	IssuerIDs    []uint
@@ -34,8 +27,9 @@ type EndpointTokenAuthSetting struct {
 // endpoint's setting from the database, the validator fed the installed
 // issuers and settings, the client looked up in the binding table.
 type TokenAuthenticator struct {
-	db      *gorm.DB
-	decrypt func(string) (string, error)
+	db       *gorm.DB
+	decrypt  func(string) (string, error)
+	bindings *TokenBindingStore // nil: no table (not an edge), every client is unknown
 
 	validator tokenauth.Validator // nil: none registered (CE)
 
@@ -61,12 +55,13 @@ type endpointTokenAuths struct {
 }
 
 // NewTokenAuthenticator returns the edge's token authenticator. decrypt
-// decrypts the issuers' request header values.
-func NewTokenAuthenticator(db *gorm.DB, decrypt func(string) (string, error)) *TokenAuthenticator {
+// decrypts the issuers' request header values; bindings is the edge's
+// binding table.
+func NewTokenAuthenticator(db *gorm.DB, decrypt func(string) (string, error), bindings *TokenBindingStore) *TokenAuthenticator {
 	if db != nil {
 		_ = database.EnsureConfigGenerationCallbacks(db)
 	}
-	return &TokenAuthenticator{db: db, decrypt: decrypt, validator: tokenauth.New()}
+	return &TokenAuthenticator{db: db, decrypt: decrypt, bindings: bindings, validator: tokenauth.New()}
 }
 
 // endpointKey names an endpoint in endpointTokenAuths: a lookup builds no
@@ -126,7 +121,7 @@ func (a *TokenAuthenticator) Authenticate(ctx context.Context, credential string
 	if err != nil {
 		return nil, err
 	}
-	store := tokenBindingStore.Load()
+	store := a.bindings
 	if store == nil {
 		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonUnknownClient, IssuerSlug: res.IssuerSlug, Err: errors.New("no binding table")}
 	}

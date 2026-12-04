@@ -71,13 +71,13 @@ const (
 	attrAuthReason = "aistudio.auth.reason"
 )
 
-// tokenAuthUnavailableMessage is the 503 body for an endpoint whose token
+// TokenAuthUnavailableMessage is the 503 body for an endpoint whose token
 // auth cannot run on this gateway.
-const tokenAuthUnavailableMessage = "authentication is unavailable on this gateway"
+const TokenAuthUnavailableMessage = "authentication is unavailable on this gateway"
 
-// tokenAuthAppUnreadableMessage is the 503 body when an accepted token's App
+// TokenAuthAppUnreadableMessage is the 503 body when an accepted token's App
 // could not be read (a database failure, not a refusal).
-const tokenAuthAppUnreadableMessage = "authentication is temporarily unavailable"
+const TokenAuthAppUnreadableMessage = "authentication is temporarily unavailable"
 
 // tokenAuth runs native token auth for the endpoint the request addresses.
 // It reports whether it has answered the request (served or refused it);
@@ -109,7 +109,7 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 		log.Error().Ctx(r.Context()).Err(res.Err).Str("target_kind", target.Kind).Str("target_slug", target.Slug).
 			Msg("Token auth is on for this endpoint but cannot run on this gateway; refusing the request")
 		tokenAuthSpan(r, res.IssuerSlug, "")
-		respondWithError(w, http.StatusServiceUnavailable, tokenAuthUnavailableMessage, nil, false)
+		respondWithError(w, http.StatusServiceUnavailable, TokenAuthUnavailableMessage, nil, false)
 		return true
 	case TokenAuthAccepted:
 	default:
@@ -120,30 +120,24 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 	// A token authenticates; it does not authorise. The App its client is
 	// bound to must exist, be active and hold what the path addresses.
 	app, err := cv.service.GetAppByID(res.AppID)
+	readErr := err
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		cv.refuseToken(w, r, target, res.IssuerSlug, tokenauth.ReasonUnknownClient, err)
-		return true
+		readErr = nil
 	}
-	if err != nil {
-		// Not a refusal: the App could not be read.
+	reason, unavailable := TokenAuthAppCheck(err == nil, err == nil && app.IsActive, readErr)
+	if unavailable {
 		log.Error().Ctx(r.Context()).Err(err).Uint("app_id", res.AppID).Str("issuer", res.IssuerSlug).
 			Msg("Token auth: the App the client is bound to could not be read; answering 503")
 		tokenAuthSpan(r, res.IssuerSlug, "")
-		respondWithError(w, http.StatusServiceUnavailable, tokenAuthAppUnreadableMessage, nil, false)
+		respondWithError(w, http.StatusServiceUnavailable, TokenAuthAppUnreadableMessage, nil, false)
 		return true
 	}
-	if !app.IsActive {
-		cv.refuseToken(w, r, target, res.IssuerSlug, tokenauth.ReasonAppInactive, nil)
+	if reason != "" {
+		cv.refuseToken(w, r, target, res.IssuerSlug, reason, err)
 		return true
 	}
 
-	claims := map[string]string{ClaimTokenIssuer: res.IssuerSlug, ClaimTokenClientID: res.ClientID}
-	if res.Actor != "" {
-		claims[authidentity.ClaimActor] = res.Actor
-	}
-	if res.TenantID != "" {
-		claims[ClaimTokenTenantID] = res.TenantID
-	}
+	claims := TokenAuthClaims(res)
 	tokenAuthSpan(r, res.IssuerSlug, "")
 	log.Debug().Ctx(r.Context()).Uint("app_id", app.ID).Str("issuer", res.IssuerSlug).Str("client_id", res.ClientID).
 		Msg("Token auth: authenticated")
@@ -218,6 +212,38 @@ func (cv *CredentialValidator) tokenAuthUnsupported(w http.ResponseWriter, r *ht
 	}
 	log.Warn().Ctx(r.Context()).Err(err).Str("target_kind", target.Kind).Str("target_slug", target.Slug).
 		Msg("Token auth is on for this endpoint; only Microgateways run it, so this gateway refuses the request")
-	respondWithError(w, http.StatusServiceUnavailable, tokenAuthUnavailableMessage, nil, false)
+	respondWithError(w, http.StatusServiceUnavailable, TokenAuthUnavailableMessage, nil, false)
 	return true
+}
+
+// TokenAuthAppCheck judges the App an accepted token's client is bound to,
+// for every gateway path that serves a token (the proxy and the
+// Microgateway's plugin endpoints): found and active, it passes (reason
+// "", unavailable false); missing, it is a refusal for unknown_client;
+// inactive, for app_inactive. readErr is an error reading it other than
+// "not found": not a refusal, the request is answered 503 (unavailable).
+func TokenAuthAppCheck(found, active bool, readErr error) (reason tokenauth.Reason, unavailable bool) {
+	switch {
+	case !found && readErr != nil:
+		return "", true
+	case !found:
+		return tokenauth.ReasonUnknownClient, false
+	case !active:
+		return tokenauth.ReasonAppInactive, false
+	}
+	return "", false
+}
+
+// TokenAuthClaims are the claims a token-authenticated identity carries,
+// for post-auth plugins and audit: the issuer slug and client ID, the
+// actor and tenant ID when the token names them.
+func TokenAuthClaims(res TokenAuthResult) map[string]string {
+	claims := map[string]string{ClaimTokenIssuer: res.IssuerSlug, ClaimTokenClientID: res.ClientID}
+	if res.Actor != "" {
+		claims[authidentity.ClaimActor] = res.Actor
+	}
+	if res.TenantID != "" {
+		claims[ClaimTokenTenantID] = res.TenantID
+	}
+	return claims
 }

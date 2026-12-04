@@ -284,7 +284,7 @@ func TestTokenAuthenticator(t *testing.T) {
 
 	t.Run("no validator registered (CE): unavailable", func(t *testing.T) {
 		tokenauth.Register(nil)
-		a := NewTokenAuthenticator(db, tokenFakeDecrypt)
+		a := NewTokenAuthenticator(db, tokenFakeDecrypt, nil)
 		_, err := a.Authenticate(context.Background(), "Bearer good:c", EndpointTokenAuthSetting{})
 		assert.ErrorIs(t, err, ErrTokenAuthUnavailable)
 	})
@@ -292,7 +292,9 @@ func TestTokenAuthenticator(t *testing.T) {
 	stub := &stubValidator{}
 	tokenauth.Register(func() tokenauth.Validator { return stub })
 	t.Cleanup(func() { tokenauth.Register(nil) })
-	a := NewTokenAuthenticator(db, tokenFakeDecrypt)
+	store, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
 
 	t.Run("endpoints follow the database", func(t *testing.T) {
 		_, on, err := a.Endpoint(database.EndpointTypeLLM, 3)
@@ -307,10 +309,6 @@ func TestTokenAuthenticator(t *testing.T) {
 		assert.False(t, on, "another kind with the same id")
 	})
 
-	store, err := NewTokenBindingStore(db)
-	require.NoError(t, err)
-	SetTokenBindingStore(store)
-	t.Cleanup(func() { SetTokenBindingStore(nil) })
 	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "bound"}: 42})))
 
 	t.Run("bound, unknown and refused", func(t *testing.T) {

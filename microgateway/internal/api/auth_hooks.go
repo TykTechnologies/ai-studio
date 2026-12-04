@@ -33,7 +33,7 @@ func CreateAuthHooks(serviceContainer *services.ServiceContainer, pluginManager 
 	llms := newHookLLMLookup(serviceContainer)
 	return &proxy.AuthHooks{
 		PreAuth:    createPreAuthHook(serviceContainer, pluginManager, llms),
-		TokenAuth:  newTokenAuthHook(services.NewTokenAuthenticator(serviceContainer.DB, tokenAuthDecrypter(serviceContainer.Crypto))),
+		TokenAuth:  newTokenAuthHook(services.NewTokenAuthenticator(serviceContainer.DB, tokenAuthDecrypter(serviceContainer.Crypto), serviceContainer.TokenBindings)),
 		CustomAuth: createCustomAuthHook(serviceContainer, pluginManager, llms),
 		PostAuth:   createPostAuthHook(serviceContainer, pluginManager, llms),
 	}

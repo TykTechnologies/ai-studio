@@ -179,8 +179,7 @@ func setupTokenAuthEdge(t *testing.T, idp *testIDP) *tokenAuthEdge {
 		{IssuerId: 4, TenantId: "tenant-1", ClientId: "client-off", AppId: 8},
 	})
 	require.NoError(t, store.Apply(tokenbinding.Full(table)))
-	services.SetTokenBindingStore(store)
-	t.Cleanup(func() { services.SetTokenBindingStore(nil) })
+	container.TokenBindings = store
 
 	srv, err := server.New(cfg, container, "test", "test", "test")
 	require.NoError(t, err)

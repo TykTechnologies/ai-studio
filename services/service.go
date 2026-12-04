@@ -41,6 +41,9 @@ type Service struct {
 	// brandingAssets is this replica's copy of the uploaded logo and
 	// favicon (branding_assets.go).
 	brandingAssets brandingAssetCache
+	// tokenAuthEndpoints is this Service's copy of the endpoints with token
+	// auth on, for its embedded gateway (token_auth_embedded.go).
+	tokenAuthEndpoints embeddedTokenAuthCache
 	Budget budget.Service
 	// TeamBudget is the team (Group) budget feature (Enterprise). It takes
 	// part in every Budget check; see InitBudgets.

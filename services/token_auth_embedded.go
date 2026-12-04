@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // TokenAuthEndpoints is implemented by a service whose gateway does not run
@@ -30,34 +29,34 @@ const embeddedTokenAuthTTL = 2 * time.Second
 // endpoints with token auth.
 const embeddedTokenAuthReadTimeout = 5 * time.Second
 
-// embeddedTokenAuth is the embedded gateway's copy, read without a lock
-// while it is fresh; refreshMu lets one request read the database when it
-// is stale, and the others waiting take what it read.
-var embeddedTokenAuth struct {
+// embeddedTokenAuthCache is a Service's copy of the endpoints with token
+// auth on, read without a lock while it is fresh; refreshMu lets one
+// request read the database when it is stale, and the others waiting take
+// what it read. Each Service has its own, for its own database.
+type embeddedTokenAuthCache struct {
 	cur       atomic.Pointer[embeddedTokenAuthSet]
 	refreshMu sync.Mutex
 }
 
 type embeddedTokenAuthSet struct {
-	db  *gorm.DB
 	at  time.Time
 	set map[string]bool
 }
 
-func (e *embeddedTokenAuthSet) freshFor(db *gorm.DB) bool {
-	return e != nil && e.db == db && time.Since(e.at) < embeddedTokenAuthTTL
+func (e *embeddedTokenAuthSet) fresh() bool {
+	return e != nil && time.Since(e.at) < embeddedTokenAuthTTL
 }
 
 // EndpointsWithTokenAuth implements TokenAuthEndpoints for the embedded
 // gateway.
 func (s *Service) EndpointsWithTokenAuth(ctx context.Context) (map[string]bool, error) {
-	c := &embeddedTokenAuth
-	if cur := c.cur.Load(); cur.freshFor(s.DB) {
+	c := &s.tokenAuthEndpoints
+	if cur := c.cur.Load(); cur.fresh() {
 		return cur.set, nil
 	}
 	c.refreshMu.Lock()
 	defer c.refreshMu.Unlock()
-	if cur := c.cur.Load(); cur.freshFor(s.DB) {
+	if cur := c.cur.Load(); cur.fresh() {
 		return cur.set, nil
 	}
 	// Not cancelled with this request: the requests waiting here take
@@ -75,6 +74,6 @@ func (s *Service) EndpointsWithTokenAuth(ctx context.Context) (map[string]bool, 
 			set[models.EndpointKey(r.ObjectType, r.ObjectID)] = true
 		}
 	}
-	c.cur.Store(&embeddedTokenAuthSet{db: s.DB, at: time.Now(), set: set})
+	c.cur.Store(&embeddedTokenAuthSet{at: time.Now(), set: set})
 	return set, nil
 }

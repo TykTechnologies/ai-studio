@@ -142,6 +142,8 @@ func main() {
 	// starts from the snapshot stored in its database instead
 	// (EDGE_START_FROM_LAST_KNOWN_GOOD).
 	var lastKnownGood *services.LastKnownGood
+	// tokenBindings is the edge's token binding table (TAS-51).
+	var tokenBindings *services.TokenBindingStore
 	if cfg.IsEdge() {
 		log.Debug().
 			Strs("control_endpoints", cfg.HubSpoke.Endpoints()).
@@ -152,12 +154,11 @@ func main() {
 		// The token binding table (TAS-51): loaded from the database, so it
 		// is used before the control plane answers, and set before the
 		// stream opens, so the full table sent on it is applied.
-		tokenBindings, err := services.NewTokenBindingStore(db)
+		tokenBindings, err = services.NewTokenBindingStore(db)
 		if err != nil {
 			log.Fatal().Err(err).Msg("Failed to load the token binding table")
 		}
 		edgeClient.SetTokenBindings(tokenBindings)
-		services.SetTokenBindingStore(tokenBindings)
 		lastKnownGood = mustStartEdgeClient(edgeClient, db)
 		if lastKnownGood == nil {
 			log.Debug().Msg("Successfully connected to control server")
@@ -184,6 +185,7 @@ func main() {
 			log.Fatal().Err(err).Msg("Failed to initialize hub-spoke services")
 		}
 		serviceContainer = hubSpokeContainer.ServiceContainer
+		serviceContainer.TokenBindings = tokenBindings
 		wirePluginLicensing(serviceContainer.PluginManager, licensingService)
 		
 		// Connect edge client to provider if in edge mode

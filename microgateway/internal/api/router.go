@@ -18,10 +18,8 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
 	"github.com/TykTechnologies/midsommar/v2/pkg/aigateway"
-	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/middleware"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
-	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -534,7 +532,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 				switch res.Outcome {
 				case proxy.TokenAuthUnavailable:
 					log.Error().Err(res.Err).Uint("plugin_id", route.PluginID).Msg("Token auth is on for this plugin endpoint but cannot run on this gateway; refusing the request")
-					c.JSON(http.StatusServiceUnavailable, gin.H{"error": "authentication is unavailable on this gateway"})
+					c.JSON(http.StatusServiceUnavailable, gin.H{"error": proxy.TokenAuthUnavailableMessage})
 					return
 				case proxy.TokenAuthRefused:
 					proxy.RecordTokenAuthRefusal(c.Request, target, res.IssuerSlug, res.Reason, res.Err)
@@ -547,13 +545,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 					pluginAuthenticated = true
 					tokenIssuer = res.IssuerSlug
 					endpointReq.Subject = res.Subject
-					endpointReq.Claims = map[string]string{proxy.ClaimTokenIssuer: res.IssuerSlug, proxy.ClaimTokenClientID: res.ClientID}
-					if res.Actor != "" {
-						endpointReq.Claims[authidentity.ClaimActor] = res.Actor
-					}
-					if res.TenantID != "" {
-						endpointReq.Claims[proxy.ClaimTokenTenantID] = res.TenantID
-					}
+					endpointReq.Claims = proxy.TokenAuthClaims(res)
 				}
 			}
 			token := extractBearerToken(c)
@@ -702,19 +694,18 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			// A token's App that is missing or inactive is a token refusal:
 			// a 401 with its reason logged.
 			// The App could not be read: not a refusal, a 503.
-			if tokenIssuer != "" && endpointReq.App == nil && appLoadErr != nil {
-				log.Error().Err(appLoadErr).Uint("app_id", appID).Str("issuer", tokenIssuer).Msg("Token auth: the App the client is bound to could not be read; answering 503")
-				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "authentication is temporarily unavailable"})
-				return
-			}
-			if tokenIssuer != "" && (endpointReq.App == nil || !endpointReq.App.IsActive) {
-				reason := tokenauth.ReasonAppInactive
-				if endpointReq.App == nil {
-					reason = tokenauth.ReasonUnknownClient
+			if tokenIssuer != "" {
+				reason, unavailable := proxy.TokenAuthAppCheck(endpointReq.App != nil, endpointReq.App != nil && endpointReq.App.IsActive, appLoadErr)
+				if unavailable {
+					log.Error().Err(appLoadErr).Uint("app_id", appID).Str("issuer", tokenIssuer).Msg("Token auth: the App the client is bound to could not be read; answering 503")
+					c.JSON(http.StatusServiceUnavailable, gin.H{"error": proxy.TokenAuthAppUnreadableMessage})
+					return
 				}
-				proxy.RecordTokenAuthRefusal(c.Request, target, tokenIssuer, reason, nil)
-				c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credential"})
-				return
+				if reason != "" {
+					proxy.RecordTokenAuthRefusal(c.Request, target, tokenIssuer, reason, nil)
+					c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credential"})
+					return
+				}
 			}
 			if pluginAuthenticated {
 				if endpointReq.App == nil {
