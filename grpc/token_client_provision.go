@@ -74,6 +74,11 @@ func (s *ControlServer) ProvisionTokenClient(ctx context.Context, req *pb.Provis
 			log.Error().Err(err).Msg("Reading a token client's binding failed")
 			return nil, status.Error(codes.Internal, "reading the client's binding failed")
 		}
+		if res.Status == tokenauth.ProvisionReady {
+			// Approved but, as read above, not live here: nothing has
+			// changed it since, unlike after a provisioner.
+			return refused("the client's App is not live for this edge's namespace")
+		}
 	}
 
 	switch res.Status {

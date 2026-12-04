@@ -134,36 +134,89 @@ func (a *TokenAuthenticator) SetTokenClientResolver(r TokenClientResolver) {
 	a.clients.resolver = r
 }
 
-// hasApp reports whether the App is in this edge's database.
+// hasApp reports whether the App is in this edge's database. Both answers
+// are kept for the configuration generation (any configuration write
+// starts a new one), so a missing App is not looked up on every request.
 func (a *TokenAuthenticator) hasApp(appID uint32) (bool, error) {
+	if a.db == nil {
+		return true, nil
+	}
 	c := &a.clients
 	gen := database.ConfigGeneration()
 	c.mu.RLock()
-	current := c.gen == gen && c.present != nil
-	known := current && c.present[appID]
-	c.mu.RUnlock()
-	if !current {
-		c.mu.Lock()
-		if c.gen != gen || c.present == nil {
-			c.present, c.gen = map[uint32]bool{}, gen
-		}
-		c.mu.Unlock()
+	held, seen := false, false
+	if c.gen == gen && c.present != nil {
+		held, seen = c.present[appID]
 	}
-	if known || a.db == nil {
-		return known || a.db == nil, nil
+	c.mu.RUnlock()
+	if seen {
+		return held, nil
 	}
 	var n int64
 	if err := a.db.Model(&database.App{}).Where("id = ?", appID).Count(&n).Error; err != nil {
 		return false, err
 	}
-	if n > 0 {
-		c.mu.Lock()
-		if c.gen == gen {
-			c.present[appID] = true
-		}
-		c.mu.Unlock()
+	c.mu.Lock()
+	if c.present == nil || c.gen < gen {
+		c.present, c.gen = map[uint32]bool{}, gen
 	}
+	if c.gen == gen { // not when a newer generation is kept already
+		c.present[appID] = n > 0
+	}
+	c.mu.Unlock()
 	return n > 0, nil
+}
+
+// appStored records an App just stored from the control plane. The
+// generation is moved on first, after the store's commit: a lookup that
+// ran during the store (and found nothing) recorded its answer under an
+// older generation, so it cannot hide the App.
+func (a *TokenAuthenticator) appStored(appID uint32) {
+	database.BumpConfigGeneration()
+	c := &a.clients
+	gen := database.ConfigGeneration()
+	c.mu.Lock()
+	if c.present == nil || c.gen < gen {
+		c.present, c.gen = map[uint32]bool{}, gen
+	}
+	if c.gen == gen {
+		c.present[appID] = true
+	}
+	c.mu.Unlock()
+}
+
+// cachedAnswer is the kept answer about the client, if it still holds
+// (ok): the App to serve, or err to refuse it. Without one (ok false) the
+// control plane is asked.
+func (a *TokenAuthenticator) cachedAnswer(res *tokenauth.Result, key tokenbinding.Key, bound, requireApproval bool) (appID uint32, ok bool, err error) {
+	ans, found := a.clients.answer(key, time.Now())
+	if !found {
+		return 0, false, nil
+	}
+	version := a.bindings.Version()
+	// A pending or refused answer about a client the table did not name
+	// does not hold once it does (approved, bound since): the hub is asked.
+	// One given while the table named it holds while the table is
+	// unchanged, so a bound client whose App the hub refuses is not asked
+	// about on every request.
+	if !(!bound || ans.status == pb.ProvisionTokenClientResponse_READY || (ans.bound && ans.tableVersion == version)) ||
+		(ans.status == pb.ProvisionTokenClientResponse_PENDING && ans.requireApproval != requireApproval) {
+		return 0, false, nil
+	}
+	switch ans.status {
+	case pb.ProvisionTokenClientResponse_READY:
+		if ans.tableVersion != version {
+			return 0, false, nil // the table changed since: the hub is asked again
+		}
+		if held, err := a.hasApp(ans.appID); err == nil && held {
+			return ans.appID, true, nil
+		}
+		return 0, false, nil
+	case pb.ProvisionTokenClientResponse_PENDING:
+		return 0, true, &tokenauth.RefusalError{Reason: tokenauth.ReasonPendingApproval, IssuerSlug: res.IssuerSlug}
+	default:
+		return 0, true, &tokenauth.RefusalError{Reason: tokenauth.ReasonUnknownClient, IssuerSlug: res.IssuerSlug, Err: ans.err}
+	}
 }
 
 // resolveClient answers for a validated token whose client the binding
@@ -188,6 +241,10 @@ func (a *TokenAuthenticator) resolveClient(ctx context.Context, res *tokenauth.R
 		return refuse(tokenauth.ReasonUnknownClient, nil)
 	}
 
+	// A kept answer needs no flight.
+	if id, ok, err := a.cachedAnswer(res, key, bound, requireApproval); ok {
+		return id, err
+	}
 	flight := fmt.Sprintf("%d\x00%s\x00%s", key.IssuerID, key.TenantID, key.ClientID)
 	// The resolution runs to its own timeout (detached from any one
 	// request, so its answer is kept for the others); a request that ends
@@ -221,34 +278,15 @@ func (a *TokenAuthenticator) resolveClientOnce(ctx context.Context, res *tokenau
 			return id, nil
 		}
 	}
-	now := time.Now()
-	version := a.bindings.Version()
-	// A pending or refused answer about a client the table did not name
-	// does not hold once it does (approved, bound since): the hub is asked.
-	// One given while the table named it holds while the table is
-	// unchanged, so a bound client whose App the hub refuses is not asked
-	// about on every request.
-	if ans, ok := c.answer(key, now); ok &&
-		(!bound || ans.status == pb.ProvisionTokenClientResponse_READY || (ans.bound && ans.tableVersion == version)) &&
-		!(ans.status == pb.ProvisionTokenClientResponse_PENDING && ans.requireApproval != requireApproval) {
-		switch ans.status {
-		case pb.ProvisionTokenClientResponse_READY:
-			if ans.tableVersion != version {
-				break // the table changed since: the hub is asked again
-			}
-			if held, err := a.hasApp(ans.appID); err == nil && held {
-				return ans.appID, nil
-			}
-		case pb.ProvisionTokenClientResponse_PENDING:
-			return refuse(tokenauth.ReasonPendingApproval, nil)
-		default:
-			return refuse(tokenauth.ReasonUnknownClient, ans.err)
-		}
+	// Another request's answer, kept meanwhile.
+	if id, ok, err := a.cachedAnswer(res, key, bound, requireApproval); ok {
+		return id, err
 	}
 
-	// Read before asking (version), so a table change while the hub
-	// answers (a revocation) voids the answer.
-	tableVersion := version
+	// Read before asking, so a table change while the hub answers (a
+	// revocation) voids the answer.
+	now := time.Now()
+	tableVersion := a.bindings.Version()
 	callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	resp, err := c.resolver.ProvisionTokenClient(callCtx, &pb.ProvisionTokenClientRequest{
@@ -276,6 +314,7 @@ func (a *TokenAuthenticator) resolveClientOnce(ctx context.Context, res *tokenau
 		if err := storePulledApp(a.db, resp.App); err != nil {
 			return 0, err
 		}
+		a.appStored(resp.AppId)
 		c.remember(key, tokenClientAnswer{status: resp.Status, appID: resp.AppId, until: now.Add(tokenClientReadyTTL), tableVersion: tableVersion}, now)
 		log.Info().Uint32("app_id", resp.AppId).Uint32("issuer_id", key.IssuerID).Str("client_id", key.ClientID).
 			Msg("Token auth: the control plane resolved a token client")

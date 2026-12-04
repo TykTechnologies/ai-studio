@@ -3,7 +3,9 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -401,4 +404,61 @@ func TestTokenClients_EndedRequestStopsWaiting(t *testing.T) {
 		return err == nil && auth.AppID == 62
 	}, 2*time.Second, 10*time.Millisecond)
 	assert.Equal(t, 1, f.hub.count(), "the resolution's answer was kept")
+}
+
+// A missing App is looked up once per configuration generation, not on
+// every request; once the control plane's App is stored it is found.
+// (Visor #1286)
+func TestTokenClients_MissingAppIsLookedUpOnce(t *testing.T) {
+	f := newResolverFixture(t)
+	var lookups atomic.Int32
+	require.NoError(t, f.a.db.Callback().Query().After("gorm:query").Register("test:app_lookups", func(tx *gorm.DB) {
+		if tx.Statement.Table == "apps" {
+			lookups.Add(1)
+		}
+	}))
+	for range 5 {
+		held, err := f.a.hasApp(99)
+		require.NoError(t, err)
+		assert.False(t, held)
+	}
+	assert.EqualValues(t, 1, lookups.Load(), "the miss is kept")
+
+	require.NoError(t, storePulledApp(f.a.db, readyApp(99).App))
+	f.a.appStored(99)
+	held, err := f.a.hasApp(99)
+	require.NoError(t, err)
+	assert.True(t, held, "a kept miss never hides an App stored since")
+}
+
+// A kept refusal or pending answer is served without the client's flight:
+// a request that finds one does not wait on a resolution in progress.
+func TestTokenClients_KeptAnswerNeedsNoFlight(t *testing.T) {
+	f := newResolverFixture(t)
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		return &pb.ProvisionTokenClientResponse{Status: pb.ProvisionTokenClientResponse_PENDING}, nil
+	}
+	_, err := f.auth("good:held:support")
+	require.Equal(t, tokenauth.ReasonPendingApproval, tokenauth.ReasonOf(err))
+
+	// Hold the client's flight.
+	release := make(chan struct{})
+	flight := f.a.clients.flights.DoChan(fmt.Sprintf("%d\x00%s\x00%s", 7, "t", "held"), func() (any, error) {
+		<-release
+		return uint32(0), nil
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.auth("good:held:support")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		assert.Equal(t, tokenauth.ReasonPendingApproval, tokenauth.ReasonOf(err))
+	case <-time.After(2 * time.Second):
+		t.Fatal("a request with a kept answer waited on the flight")
+	}
+	close(release)
+	<-flight
+	assert.Equal(t, 1, f.hub.count())
 }
