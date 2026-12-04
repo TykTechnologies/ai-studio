@@ -17,6 +17,7 @@ import RequestIdCaption from "../common/RequestIdCaption";
 import ConfirmationDialog from "../common/ConfirmationDialog";
 import AppTeamBudgetRow from "./AppTeamBudgetRow";
 import AppGovernanceFlags from "./AppGovernanceFlags";
+import { AppTokenClientPanel } from "../token-auth/AppTokenClient";
 import AppGuardrails from "./AppGuardrails";
 import {
   Alert,
@@ -954,6 +955,17 @@ const AppDetails = () => {
             )}
           </Grid>
         </Section>
+
+        {isEnterprise && (
+          <AppTokenClientPanel
+            appId={id}
+            canWrite={canOnApp(P.APPS_WRITE)}
+            onApproved={fetchAppDetails}
+            onRejected={() =>
+              navigate("/admin/apps", { state: { snackbar: { message: "App rejected and deleted", severity: "success" } } })
+            }
+          />
+        )}
 
         <UsedBySection resourcePath="apps" id={id} objectLabel="app" />
 

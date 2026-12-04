@@ -3,7 +3,8 @@ import { useNavigate } from "react-router-dom";
 import apiClient from "../utils/apiClient";
 import { deactivateCredential } from "../services/appService";
 import { APP_STATUS, APP_STATUS_ORDER, getAppStatus } from "../../utils/appStatus";
-import { Typography, Alert, Box, Chip } from "@mui/material";
+import { Typography, Alert, Box, Chip, FormControlLabel, Switch } from "@mui/material";
+import { useIsEnterprise } from "../context/EditionContext";
 import AddIcon from "@mui/icons-material/Add";
 import WarningIcon from "@mui/icons-material/Warning";
 import SecurityIcon from "@mui/icons-material/Security";
@@ -36,11 +37,27 @@ import {
   WorkspaceFilter,
 } from "../components/workspaces/workspaceFields";
 
+// Badges of an App's token client (TAS-51): awaiting approval, and created
+// by auto-provisioning.
+const TokenClientBadges = ({ client }) =>
+  client ? (
+    <>
+      {client.approval_status === "pending" && (
+        <Chip label="Pending approval" color="warning" size="small" variant="outlined" sx={{ ml: 1 }} />
+      )}
+      {client.auto_provisioned && <Chip label="Auto-provisioned" size="small" variant="outlined" sx={{ ml: 1 }} />}
+    </>
+  ) : null;
+
 const AppList = () => {
   const navigate = useNavigate();
   const { canOn, canAnywhere } = useWorkspaceAccess();
   const workspaceColumn = useWorkspaceColumn();
   const { workspaceId, setWorkspaceId, params: workspaceParams } = useWorkspaceFilter();
+  // Enterprise: Apps auto-provisioned for a token client and awaiting
+  // approval (TAS-51) can be listed on their own.
+  const isEnterprise = useIsEnterprise();
+  const [pendingOnly, setPendingOnly] = useState(false);
   const [apps, setApps] = useState([]);
   const { isLocked } = useManagedListLock(apps);
   const [users, setUsers] = useState({});
@@ -53,7 +70,7 @@ const AppList = () => {
     appName: "",
   });
 
-  const { queryParams, sortConfig, updatePaginationData, searchTerm, tableProps } = useListQuery({
+  const { queryParams, sortConfig, updatePaginationData, searchTerm, tableProps, handlePageChange } = useListQuery({
     initialSort: { field: "id", direction: "desc" },
   });
 
@@ -61,7 +78,7 @@ const AppList = () => {
     try {
       setLoading(true);
 
-      const params = { ...queryParams, ...workspaceParams };
+      const params = { ...queryParams, ...workspaceParams, ...(pendingOnly && { token_approval: "pending" }) };
       // Approval status is calculated client-side, so the server sorts by id
       // and the page is re-ordered below.
       if (sortConfig?.field === "approval_status") {
@@ -96,7 +113,7 @@ const AppList = () => {
       setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queryParams, workspaceParams, sortConfig, updatePaginationData]);
+  }, [queryParams, workspaceParams, pendingOnly, sortConfig, updatePaginationData]);
 
   useEffect(() => {
     fetchApps();
@@ -237,6 +254,7 @@ const AppList = () => {
         <>
           {app.attributes.name}
           <ManagedBadge managedBy={managedByOf(app)} />
+          <TokenClientBadges client={app.attributes.token_client} />
         </>
       ),
     },
@@ -327,6 +345,16 @@ const AppList = () => {
         </Box>
         <ContentBox>
           <WorkspaceFilter value={workspaceId} onChange={setWorkspaceId} sx={{ mb: 2 }} />
+          {isEnterprise && (
+            <FormControlLabel
+              sx={{ mb: 2 }}
+              control={<Switch checked={pendingOnly} onChange={(e) => {
+                    setPendingOnly(e.target.checked);
+                    handlePageChange(1);
+                  }} />}
+              label="Pending approval"
+            />
+          )}
           <BulkResultAlert action={bulk.failures?.action} failures={bulk.failures?.failures} onClose={bulk.clearFailures} />
           <DataTable
             {...tableProps}
@@ -339,9 +367,11 @@ const AppList = () => {
             actions={canManage ? rowActions : undefined}
             {...(canBulk ? bulk.selectionProps : {})}
             bulkActions={canBulk ? bulkActions : undefined}
-            emptyMessage={searchTerm ? `No apps found matching "${searchTerm}"` : "No apps found"}
+            emptyMessage={
+              searchTerm ? `No apps found matching "${searchTerm}"` : pendingOnly ? "No apps await approval" : "No apps found"
+            }
             emptyState={
-              !searchTerm ? (
+              !searchTerm && !pendingOnly ? (
                 <EmptyStateWidget
                   title="No apps configured yet"
                   description="Apps are requests by users to access model providers and data sources in the AI Portal. An app with an active credential can access the gateway API to work directly with model providers, or use the portal data source API to search data sources. Click the button below to add a new app configuration."

@@ -1,0 +1,153 @@
+import React from "react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import "@testing-library/jest-dom";
+import { ThemeProvider } from "@mui/material/styles";
+import { MemoryRouter } from "react-router-dom";
+import testTheme from "../../utils/testTheme";
+import apiClient from "../../utils/apiClient";
+import { AppTokenClientPanel } from "./AppTokenClient";
+import { TOKEN_ISSUERS } from "../../../test-utils/tokenAuth";
+
+// The OAuth client panel of the App detail page (TAS-51): bind, change and
+// remove the client in place, the conflict with a link to the App holding
+// the client, and the approval banner of an auto-provisioned App.
+
+jest.mock("../../utils/apiClient", () => ({
+  __esModule: true,
+  default: { get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: jest.fn() },
+}));
+jest.mock("../../../components/common/Icon", () => (props) => <div data-testid="mock-icon">{props.name}</div>);
+
+const stored = {
+  app_id: 7,
+  issuer_id: 1,
+  tenant_id: "t1",
+  client_id: "c1",
+  approval_status: "approved",
+  auto_provisioned: false,
+  issuer: TOKEN_ISSUERS[0],
+};
+const pending = {
+  ...stored,
+  approval_status: "pending",
+  auto_provisioned: true,
+  provisioned_permissions: ["billing.read"],
+  provisioned_template_ids: [2, 3],
+};
+
+let binding;
+const notFound = () => Promise.reject({ response: { status: 404, data: { errors: [{ detail: "Not found" }] } } });
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  binding = stored;
+  apiClient.get.mockImplementation((url) => {
+    if (url === "/apps/7/token-binding") return binding ? Promise.resolve({ data: { data: binding } }) : notFound();
+    if (url === "/token-auth/issuer-options") return Promise.resolve({ data: { data: TOKEN_ISSUERS } });
+    if (url === "/apps/2") return Promise.resolve({ data: { data: { id: "2", attributes: { name: "Billing template" } } } });
+    if (url === "/apps/3") return Promise.reject({ response: { status: 403 } });
+    return Promise.resolve({ data: { data: [] } });
+  });
+  apiClient.put.mockImplementation((url, body) => Promise.resolve({ data: { data: { ...stored, ...body } } }));
+  apiClient.delete.mockResolvedValue({ status: 204 });
+  apiClient.post.mockResolvedValue({ data: { data: {} } });
+});
+
+const renderPanel = (props = {}) => {
+  const onApproved = jest.fn();
+  const onRejected = jest.fn();
+  render(
+    <ThemeProvider theme={testTheme}>
+      <MemoryRouter>
+        <AppTokenClientPanel appId="7" canWrite onApproved={onApproved} onRejected={onRejected} {...props} />
+      </MemoryRouter>
+    </ThemeProvider>,
+  );
+  return { onApproved, onRejected };
+};
+
+const panel = () => screen.getByTestId("token-client-panel");
+
+it("binds a client to an App without one", async () => {
+  binding = null;
+  renderPanel();
+  await waitFor(() => expect(within(panel()).getByLabelText("Client ID")).toBeEnabled());
+  fireEvent.mouseDown(within(panel()).getByLabelText("Issuer"));
+  fireEvent.click(await screen.findByRole("option", { name: "Okta" }));
+  fireEvent.change(within(panel()).getByLabelText("Tenant ID"), { target: { value: " t9 " } });
+  fireEvent.change(within(panel()).getByLabelText("Client ID"), { target: { value: "c9" } });
+  fireEvent.click(within(panel()).getByRole("button", { name: "Save client" }));
+  await waitFor(() =>
+    expect(apiClient.put).toHaveBeenCalledWith("/apps/7/token-binding", { issuer_id: 2, tenant_id: "t9", client_id: "c9" }),
+  );
+  expect(await within(panel()).findByText(/Saved\./)).toBeInTheDocument();
+});
+
+it("changes and removes the stored client", async () => {
+  renderPanel();
+  await waitFor(() => expect(within(panel()).getByLabelText("Client ID")).toHaveValue("c1"));
+  fireEvent.change(within(panel()).getByLabelText("Client ID"), { target: { value: "c2" } });
+  fireEvent.click(within(panel()).getByRole("button", { name: "Save client" }));
+  await waitFor(() =>
+    expect(apiClient.put).toHaveBeenCalledWith("/apps/7/token-binding", { issuer_id: 1, tenant_id: "t1", client_id: "c2" }),
+  );
+
+  await waitFor(() => expect(within(panel()).getByRole("button", { name: "Remove client" })).toBeEnabled());
+  fireEvent.click(within(panel()).getByRole("button", { name: "Remove client" }));
+  fireEvent.click(within(panel()).getByRole("button", { name: "Save client" }));
+  await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith("/apps/7/token-binding"));
+});
+
+it("names the App holding the client, with a link to it", async () => {
+  apiClient.put.mockRejectedValue({
+    response: { status: 409, data: { errors: [{ detail: 'the client is already bound to App "Billing" (id 12)', meta: { app_id: 12 } }] } },
+  });
+  renderPanel();
+  await waitFor(() => expect(within(panel()).getByLabelText("Client ID")).toHaveValue("c1"));
+  fireEvent.change(within(panel()).getByLabelText("Client ID"), { target: { value: "taken" } });
+  fireEvent.click(within(panel()).getByRole("button", { name: "Save client" }));
+  const error = await screen.findByTestId("token-client-error");
+  expect(error).toHaveTextContent('already bound to App "Billing"');
+  expect(within(error).getByRole("link", { name: "Open that App" })).toHaveAttribute("href", "/admin/apps/12");
+});
+
+it("shows a reader the client read-only, with the issuer's name", async () => {
+  renderPanel({ canWrite: false });
+  expect(await within(panel()).findByText("Entra, tenant t1, client c1")).toBeInTheDocument();
+  expect(within(panel()).queryByRole("button", { name: "Save client" })).not.toBeInTheDocument();
+  expect(apiClient.get).not.toHaveBeenCalledWith("/token-auth/issuer-options");
+});
+
+it("approves a pending App from its banner", async () => {
+  binding = pending;
+  const { onApproved } = renderPanel();
+  const banner = await screen.findByTestId("token-client-pending");
+  expect(within(banner).getByText("billing.read")).toBeInTheDocument();
+  expect(await within(banner).findByRole("link", { name: "Billing template" })).toHaveAttribute("href", "/admin/apps/2");
+  expect(within(banner).getByRole("link", { name: "App 3" })).toBeInTheDocument();
+
+  binding = { ...pending, approval_status: "approved" };
+  fireEvent.click(within(banner).getByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/apps/7/token-binding/approve"));
+  await waitFor(() => expect(onApproved).toHaveBeenCalled());
+  await waitFor(() => expect(screen.queryByTestId("token-client-pending")).not.toBeInTheDocument());
+});
+
+it("asks before rejecting, then rejects", async () => {
+  binding = pending;
+  const { onRejected } = renderPanel();
+  const banner = await screen.findByTestId("token-client-pending");
+  fireEvent.click(within(banner).getByRole("button", { name: "Reject" }));
+  expect(await screen.findByText("Reject this App?")).toBeInTheDocument();
+  expect(apiClient.post).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Reject and delete" }));
+  await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/apps/7/token-binding/reject"));
+  await waitFor(() => expect(onRejected).toHaveBeenCalled());
+});
+
+it("shows a pending App's banner without actions to a reader", async () => {
+  binding = pending;
+  renderPanel({ canWrite: false });
+  const banner = await screen.findByTestId("token-client-pending");
+  expect(within(banner).queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+});

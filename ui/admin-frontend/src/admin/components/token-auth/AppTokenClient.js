@@ -1,0 +1,403 @@
+import React, { useCallback, useEffect, useState } from "react";
+import { Link as RouterLink } from "react-router-dom";
+import { Alert, Box, Button, Chip, FormControl, InputLabel, Link, MenuItem, Select, Stack, TextField, Typography } from "@mui/material";
+import apiClient from "../../utils/apiClient";
+import Section from "../common/Section";
+import ConfirmationDialog from "../common/ConfirmationDialog";
+import { useIssuerOptions } from "./EndpointTokenAuthSection";
+import { apiErrorText } from "./tokenAuthApi";
+
+// An App's OAuth client (TAS-51): the issuer client it is bound to, so the
+// client's access tokens authenticate as the App on Microgateways, and the
+// approval of an App auto-provisioned for a client. API:
+// /apps/:id/token-binding (GET, PUT, DELETE) and .../approve, .../reject.
+
+export const EMPTY_CLIENT = { issuer_id: "", tenant_id: "", client_id: "" };
+
+const PENDING = "pending";
+
+const toDraft = (b) =>
+  b ? { issuer_id: b.issuer_id ?? "", tenant_id: b.tenant_id || "", client_id: b.client_id || "" } : EMPTY_CLIENT;
+
+const trimmed = (d) => ({ issuer_id: d.issuer_id === "" ? "" : Number(d.issuer_id), tenant_id: d.tenant_id.trim(), client_id: d.client_id.trim() });
+
+const isEmpty = (d) => {
+  const t = trimmed(d);
+  return t.issuer_id === "" && !t.tenant_id && !t.client_id;
+};
+
+const sameClient = (a, b) => JSON.stringify(trimmed(a)) === JSON.stringify(trimmed(b));
+
+/** A failed write: its text and, for a client another App holds, that App's id (meta.app_id). */
+const writeError = (err, fallback) => ({
+  text: apiErrorText(err, fallback),
+  appId: err?.response?.data?.errors?.[0]?.meta?.app_id ?? null,
+});
+
+/**
+ * An App's client binding as form state, for editors that save it with the
+ * App (Create included) and for the detail page. On an existing App it
+ * loads the stored binding (none is a 404); `ready` turns true once that
+ * has finished (always on Create or when inactive, e.g. in the Community
+ * Edition). When the load fails, `loadError` holds its text and `save`
+ * writes nothing, so the stored binding is never overwritten blind.
+ *
+ * `save(appId)` binds, changes or (with every field empty) removes the
+ * client when the draft differs from the stored one, and resolves to null
+ * or to the error ({ text, appId }), which `saveError` also holds.
+ */
+export const useAppTokenClient = ({ appId, active }) => {
+  const [binding, setBinding] = useState(null);
+  const [draft, setDraft] = useState(EMPTY_CLIENT);
+  const [loadedId, setLoadedId] = useState(null);
+  const [loadError, setLoadError] = useState("");
+  const [saveError, setSaveError] = useState(null);
+  const ready = !active || !appId || loadedId === appId;
+
+  const load = useCallback(() => {
+    if (!active || !appId) return () => {};
+    let live = true;
+    setLoadError("");
+    apiClient
+      .get(`/apps/${appId}/token-binding`)
+      .then((res) => {
+        if (!live) return;
+        setBinding(res.data?.data || null);
+        setDraft(toDraft(res.data?.data));
+      })
+      .catch((err) => {
+        if (!live) return;
+        if (err?.response?.status === 404) {
+          setBinding(null);
+          setDraft(EMPTY_CLIENT);
+        } else {
+          setLoadError(apiErrorText(err, "Could not load the App's OAuth client."));
+        }
+      })
+      .finally(() => live && setLoadedId(appId));
+    return () => {
+      live = false;
+    };
+  }, [active, appId]);
+
+  useEffect(() => load(), [load]);
+
+  const save = useCallback(
+    async (targetId) => {
+      if (!active || loadError) return null;
+      const stored = toDraft(binding);
+      if (sameClient(draft, stored)) return null;
+      let failure = null;
+      if (isEmpty(draft)) {
+        try {
+          await apiClient.delete(`/apps/${targetId}/token-binding`);
+          setBinding(null);
+        } catch (err) {
+          failure = writeError(err, "the client could not be removed");
+        }
+      } else {
+        const t = trimmed(draft);
+        if (t.issuer_id === "" || !t.client_id) {
+          failure = { text: "Choose the issuer and enter the client id.", appId: null };
+        } else {
+          try {
+            const res = await apiClient.put(`/apps/${targetId}/token-binding`, t);
+            setBinding(res.data?.data || null);
+          } catch (err) {
+            failure = writeError(err, "the server refused the client");
+          }
+        }
+      }
+      setSaveError(failure);
+      return failure;
+    },
+    [active, loadError, binding, draft],
+  );
+
+  return { binding, draft, setDraft, ready, loadError, saveError, save, reload: load };
+};
+
+/** The App holding the client, linked, after a refused binding. */
+export const ClientError = ({ error }) =>
+  error ? (
+    <Alert severity="error" data-testid="token-client-error">
+      {error.text}
+      {error.appId && (
+        <>
+          {" "}
+          <Link component={RouterLink} to={`/admin/apps/${error.appId}`}>
+            Open that App
+          </Link>
+        </>
+      )}
+    </Alert>
+  ) : null;
+
+const issuerLabel = (i) => (i.enabled ? i.name : `${i.name} (disabled)`);
+
+const DESCRIPTION =
+  "Bind an OAuth2 client of an identity provider to this App: Microgateways then accept the client's access tokens as this App on endpoints with token authentication.";
+
+/** The issuer, tenant and client fields. */
+const ClientFields = ({ draft, setDraft, disabled, issuers, storedIssuer }) => {
+  const options = [...(issuers || [])];
+  if (storedIssuer && !options.some((i) => i.id === storedIssuer.id)) options.push(storedIssuer);
+  const set = (field) => (e) => setDraft((d) => ({ ...d, [field]: e.target.value }));
+  return (
+    <Stack spacing={2} sx={{ maxWidth: 560 }}>
+      <FormControl fullWidth disabled={disabled}>
+        <InputLabel id="token-client-issuer-label">Issuer</InputLabel>
+        <Select labelId="token-client-issuer-label" label="Issuer" value={draft.issuer_id} onChange={set("issuer_id")}>
+          <MenuItem value="">
+            <em>None</em>
+          </MenuItem>
+          {options.map((i) => (
+            <MenuItem key={i.id} value={i.id}>
+              {issuerLabel(i)}
+            </MenuItem>
+          ))}
+        </Select>
+      </FormControl>
+      <TextField
+        label="Tenant ID"
+        value={draft.tenant_id}
+        onChange={set("tenant_id")}
+        disabled={disabled}
+        helperText="The token's tenant claim (for example Entra's tid). Leave empty when the issuer has no tenants."
+      />
+      <TextField
+        label="Client ID"
+        value={draft.client_id}
+        onChange={set("client_id")}
+        disabled={disabled}
+        helperText="The token's client id claim (for example azp)."
+      />
+    </Stack>
+  );
+};
+
+/**
+ * The "OAuth client" section of the App form. `client` is
+ * useAppTokenClient's state; the form calls client.save(appId) after the
+ * App is saved. Parents render it only in the Enterprise Edition.
+ */
+export const AppTokenClientSection = ({ client, appId }) => {
+  const issuers = useIssuerOptions(!client.loadError);
+  const disabled = Boolean(client.loadError) || !client.ready;
+  const pending = client.binding?.approval_status === PENDING;
+  return (
+    <Section title="OAuth client" description={DESCRIPTION} data-testid="token-client-section">
+      {client.loadError && (
+        <Alert severity="error">{client.loadError} The OAuth client cannot be changed until it loads.</Alert>
+      )}
+      {pending && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          This App awaits approval for its client.{" "}
+          <Link component={RouterLink} to={`/admin/apps/${appId}`}>
+            Approve or reject it on the App&apos;s page
+          </Link>
+          .
+        </Alert>
+      )}
+      <ClientError error={client.saveError} />
+      <Box sx={{ mt: 1 }}>
+        <ClientFields
+          draft={client.draft}
+          setDraft={client.setDraft}
+          disabled={disabled}
+          issuers={issuers}
+          storedIssuer={client.binding?.issuer}
+        />
+        {!isEmpty(client.draft) && (
+          <Button sx={{ mt: 1 }} disabled={disabled} onClick={() => client.setDraft(EMPTY_CLIENT)}>
+            Remove client
+          </Button>
+        )}
+      </Box>
+    </Section>
+  );
+};
+
+/** The template Apps' names, each linked; "App N" when it cannot be read. */
+const useAppNames = (ids) => {
+  const key = (ids || []).join(",");
+  const [names, setNames] = useState({});
+  useEffect(() => {
+    let live = true;
+    const list = key ? key.split(",").map(Number) : [];
+    Promise.all(
+      list.map((id) =>
+        apiClient
+          .get(`/apps/${id}`)
+          .then((res) => [id, res.data?.data?.attributes?.name])
+          .catch(() => [id, null]),
+      ),
+    ).then((pairs) => live && setNames(Object.fromEntries(pairs)));
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  return names;
+};
+
+/** The approval banner of an App awaiting approval for its client. */
+const PendingBanner = ({ appId, binding, canWrite, onApproved, onRejected }) => {
+  const templates = binding.provisioned_template_ids || [];
+  const names = useAppNames(templates);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [confirming, setConfirming] = useState(false);
+
+  const act = async (action) => {
+    setBusy(true);
+    setError("");
+    try {
+      await apiClient.post(`/apps/${appId}/token-binding/${action}`);
+      if (action === "approve") onApproved();
+      else onRejected();
+    } catch (err) {
+      setError(apiErrorText(err, `The App could not be ${action === "approve" ? "approved" : "rejected"}.`));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Alert severity="warning" data-testid="token-client-pending" sx={{ mb: 2 }}>
+      <Typography variant="body2" sx={{ mb: 1 }}>
+        This App was created for client {binding.client_id} from template mappings and awaits approval: the client
+        authenticates nothing until it is approved. Review what it was granted before approving.
+      </Typography>
+      <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center", mb: 1 }}>
+        <Typography variant="body2">Permissions:</Typography>
+        {(binding.provisioned_permissions || []).map((p) => (
+          <Chip key={p} label={p} size="small" />
+        ))}
+      </Box>
+      <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center", mb: 1 }}>
+        <Typography variant="body2">Templates:</Typography>
+        {templates.map((id) => (
+          <Link key={id} component={RouterLink} to={`/admin/apps/${id}`}>
+            {names[id] || `App ${id}`}
+          </Link>
+        ))}
+      </Box>
+      {error && <Typography color="error" variant="body2">{error}</Typography>}
+      {canWrite && (
+        <Box sx={{ display: "flex", gap: 1 }}>
+          <Button variant="contained" size="small" disabled={busy} onClick={() => act("approve")}>
+            Approve
+          </Button>
+          <Button variant="outlined" color="error" size="small" disabled={busy} onClick={() => setConfirming(true)}>
+            Reject
+          </Button>
+        </Box>
+      )}
+      <ConfirmationDialog
+        open={confirming}
+        title="Reject this App?"
+        message="Rejecting deletes the App. The client's tokens stay refused."
+        buttonLabel="Reject and delete"
+        onConfirm={() => {
+          setConfirming(false);
+          act("reject");
+        }}
+        onCancel={() => setConfirming(false)}
+        primaryButtonComponent="danger"
+      />
+    </Alert>
+  );
+};
+
+/**
+ * The "OAuth client" section of the App detail page: the approval banner of
+ * a pending App, and the client, editable in place by App writers. Loads its
+ * own data; parents render it only in the Enterprise Edition. `onApproved`
+ * reloads the App (it is now active); `onRejected` leaves the page (the App
+ * is gone).
+ */
+export const AppTokenClientPanel = ({ appId, canWrite, onApproved, onRejected }) => {
+  const client = useAppTokenClient({ appId, active: true });
+  const issuers = useIssuerOptions(canWrite && !client.loadError);
+  const [saved, setSaved] = useState(false);
+  const { binding } = client;
+  const changed = !sameClient(client.draft, toDraft(binding));
+
+  const save = async () => {
+    setSaved(false);
+    const failure = await client.save(appId);
+    if (!failure) {
+      setSaved(true);
+      client.reload();
+    }
+  };
+
+  return (
+    <Section title="OAuth client" description={DESCRIPTION} data-testid="token-client-panel">
+      {client.loadError && <Alert severity="error">{client.loadError}</Alert>}
+      {binding?.approval_status === PENDING && (
+        <PendingBanner
+          appId={appId}
+          binding={binding}
+          canWrite={canWrite}
+          onApproved={() => {
+            client.reload();
+            onApproved();
+          }}
+          onRejected={onRejected}
+        />
+      )}
+      {!canWrite &&
+        client.ready &&
+        !client.loadError &&
+        (binding ? (
+          <Typography variant="body2">
+            {binding.issuer ? issuerLabel(binding.issuer) : `Issuer ${binding.issuer_id}`}
+            {binding.tenant_id ? `, tenant ${binding.tenant_id}` : ""}, client {binding.client_id}
+          </Typography>
+        ) : (
+          <Typography variant="body2" color="text.secondary">
+            No OAuth client is bound to this App.
+          </Typography>
+        ))}
+      {canWrite && !client.loadError && (
+        <>
+          <ClientError error={client.saveError} />
+          {saved && !changed && (
+            <Alert severity="success" sx={{ mb: 1 }}>
+              Saved. Edges get it on their next binding push.
+            </Alert>
+          )}
+          <Box sx={{ mt: 1 }}>
+            <ClientFields
+              draft={client.draft}
+              setDraft={(fn) => {
+                setSaved(false);
+                client.setDraft(fn);
+              }}
+              disabled={!client.ready}
+              issuers={issuers}
+              storedIssuer={binding?.issuer}
+            />
+            <Box sx={{ display: "flex", gap: 1, mt: 1 }}>
+              <Button variant="contained" disabled={!client.ready || !changed} onClick={save}>
+                Save client
+              </Button>
+              {binding && (
+                <Button
+                  disabled={!client.ready}
+                  onClick={() => {
+                    setSaved(false);
+                    client.setDraft(EMPTY_CLIENT);
+                  }}
+                >
+                  Remove client
+                </Button>
+              )}
+            </Box>
+          </Box>
+        </>
+      )}
+    </Section>
+  );
+};
