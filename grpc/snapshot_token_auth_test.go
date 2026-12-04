@@ -372,7 +372,8 @@ func TestPushTokenBindingsSkipsDisconnectedEdges(t *testing.T) {
 	assert.True(t, tokenBindingMessages(live)[0].Full, "nothing sent before: the full table")
 }
 
-// tokenBindingReads observes the queries that read the binding table.
+// tokenBindingReads observes the queries that read the binding table
+// (liveTokenBindings reads with Scan: the row callbacks).
 type tokenBindingReads struct {
 	n atomic.Int32
 	// during, when set, runs inside each such query.
@@ -403,13 +404,30 @@ func tokenBindingReadsServer(t *testing.T) (*ControlServer, *gorm.DB, *tokenBind
 	return server, db, reads
 }
 
+// liveTestApp creates a global App whose binding would be live: the App
+// and its key active.
+func liveTestApp(t *testing.T, db *gorm.DB) *models.App {
+	t.Helper()
+	a := &models.App{Name: "a", IsActive: true}
+	require.NoError(t, a.Create(db))
+	require.NoError(t, db.Model(&models.Credential{}).Where("id = ?", a.CredentialID).Update("active", true).Error)
+	return a
+}
+
+// enabledTestIssuer creates the enabled issuer 1 that test bindings use: a
+// binding is live only with its issuer enabled.
+func enabledTestIssuer(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	require.NoError(t, db.Create(&models.TokenIssuer{ID: 1, Name: "IdP", Slug: "idp", IssuerURL: "https://idp.example.com", Enabled: true}).Error)
+}
+
 // A push reads each namespace's table once, whatever the number of its
 // edges. (Visor on #1256)
 func TestPushTokenBindingsReadsANamespaceOnce(t *testing.T) {
 	server, db, reads := tokenBindingReadsServer(t)
 	t.Cleanup(server.Stop)
-	a := &models.App{Name: "a", IsActive: true}
-	require.NoError(t, a.Create(db))
+	enabledTestIssuer(t, db)
+	a := liveTestApp(t, db)
 	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: a.ID, IssuerID: 1, ClientID: "c", ApprovalStatus: models.TokenBindingApproved}).Error)
 
 	streams := map[string]*fakeEdgeStream{}
@@ -433,8 +451,8 @@ func TestPushTokenBindingsReadsANamespaceOnce(t *testing.T) {
 func TestTokenBindingHashIsCachedUntilAChange(t *testing.T) {
 	server, db, reads := tokenBindingReadsServer(t)
 	t.Cleanup(server.Stop)
-	a := &models.App{Name: "a", IsActive: true}
-	require.NoError(t, a.Create(db))
+	enabledTestIssuer(t, db)
+	a := liveTestApp(t, db)
 	reads.n.Store(0)
 
 	empty := server.tokenBindingHash("default")
@@ -467,8 +485,8 @@ func TestTokenBindingHashIsCachedUntilAChange(t *testing.T) {
 func TestTokenBindingsWithheldFromUnlicensedNamespaces(t *testing.T) {
 	server, db := licensedTestServer(t, 1)
 	t.Cleanup(server.Stop)
-	a := &models.App{Name: "a", IsActive: true}
-	require.NoError(t, a.Create(db))
+	enabledTestIssuer(t, db)
+	a := liveTestApp(t, db)
 	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: a.ID, IssuerID: 1, ClientID: "c", ApprovalStatus: models.TokenBindingApproved}).Error)
 	admitted, err := server.entitlementsService().AdmitNamespace(db, "team-a")
 	require.NoError(t, err)
