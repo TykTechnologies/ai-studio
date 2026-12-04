@@ -47,6 +47,10 @@ type ServiceContainer struct {
 	// Utilities
 	Crypto CryptoServiceInterface
 
+	// TokenBindings is an edge's token binding table (TAS-51): the client
+	// a token authenticates as is looked up in it. Nil off an edge.
+	TokenBindings *TokenBindingStore
+
 	// Plugin management
 	PluginManager         *plugins.PluginManager
 	PluginSecurityService plugin_security.Service

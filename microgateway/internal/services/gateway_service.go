@@ -81,7 +81,7 @@ func (s *DatabaseGatewayService) GetAppByID(id uint) (interface{}, error) {
 
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			return nil, fmt.Errorf("app not found")
+			return nil, fmt.Errorf("app not found: %w", err)
 		}
 		return nil, fmt.Errorf("failed to get app: %w", err)
 	}

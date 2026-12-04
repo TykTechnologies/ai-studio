@@ -14,6 +14,7 @@ const (
 	AuthMethodAppKey = authidentity.MethodAppKey
 	AuthMethodOAuth  = authidentity.MethodOAuth
 	AuthMethodPlugin = authidentity.MethodPlugin
+	AuthMethodToken  = authidentity.MethodToken
 )
 
 // AuthIdentity is who authenticated a request and how. The credential

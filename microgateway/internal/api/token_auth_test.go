@@ -1,0 +1,213 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/proxy"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const testJWT = "Bearer eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.sig"
+
+// fakeAuthenticator is a tokenAuthenticator with fixed endpoints and
+// answers.
+type fakeAuthenticator struct {
+	endpoints   map[string]services.EndpointTokenAuthSetting
+	endpointErr error
+	auth        *services.TokenAuthentication
+	err         error
+	asked       []string
+	issuersSeen []uint
+}
+
+func (f *fakeAuthenticator) Endpoint(objectType string, id uint) (services.EndpointTokenAuthSetting, bool, error) {
+	if f.endpointErr != nil {
+		return services.EndpointTokenAuthSetting{}, false, f.endpointErr
+	}
+	s, ok := f.endpoints[objectType]
+	return s, ok, nil
+}
+
+func (f *fakeAuthenticator) Authenticate(_ context.Context, credential string, setting services.EndpointTokenAuthSetting) (*services.TokenAuthentication, error) {
+	f.asked = append(f.asked, credential)
+	f.issuersSeen = setting.IssuerIDs
+	return f.auth, f.err
+}
+
+func TestTokenAuthHook(t *testing.T) {
+	llm := proxy.AuthTarget{Kind: proxy.AuthTargetLLM, ID: 3, Slug: "gpt"}
+	req := httptest.NewRequest(http.MethodPost, "/llm/rest/gpt/v1/chat/completions", nil)
+	accepted := &services.TokenAuthentication{AppID: 9, Result: &tokenauth.Result{IssuerSlug: "idp", TenantID: "t", ClientID: "c", Subject: "s", Actor: "a"}}
+
+	t.Run("off", func(t *testing.T) {
+		f := &fakeAuthenticator{}
+		assert.Equal(t, proxy.TokenAuthOff, newTokenAuthHook(f)(req, llm, testJWT).Outcome)
+		assert.Empty(t, f.asked)
+	})
+	t.Run("accepted", func(t *testing.T) {
+		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": {IssuerIDs: []uint{4}}}, auth: accepted}
+		res := newTokenAuthHook(f)(req, llm, testJWT)
+		assert.Equal(t, proxy.TokenAuthResult{Outcome: proxy.TokenAuthAccepted, AppID: 9, IssuerSlug: "idp", TenantID: "t", ClientID: "c", Subject: "s", Actor: "a"}, res)
+		assert.Equal(t, []string{testJWT}, f.asked)
+		assert.Equal(t, []uint{4}, f.issuersSeen, "the endpoint's accepted issuers")
+	})
+	t.Run("refused carries the reason and issuer", func(t *testing.T) {
+		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": {}},
+			err: &tokenauth.RefusalError{Reason: tokenauth.ReasonExpired, IssuerSlug: "idp"}}
+		res := newTokenAuthHook(f)(req, llm, testJWT)
+		assert.Equal(t, proxy.TokenAuthRefused, res.Outcome)
+		assert.Equal(t, tokenauth.ReasonExpired, res.Reason)
+		assert.Equal(t, "idp", res.IssuerSlug)
+	})
+	t.Run("app keys allowed: a key goes to them, a JWT does not", func(t *testing.T) {
+		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": {AllowAppKeys: true}},
+			err: &tokenauth.RefusalError{Reason: tokenauth.ReasonBadSignature}}
+		assert.Equal(t, proxy.TokenAuthAppKeys, newTokenAuthHook(f)(req, llm, "Bearer sk-app-key").Outcome)
+		assert.Equal(t, proxy.TokenAuthAppKeys, newTokenAuthHook(f)(req, llm, "").Outcome, "a key in another header")
+		assert.Equal(t, proxy.TokenAuthRefused, newTokenAuthHook(f)(req, llm, testJWT).Outcome)
+	})
+	t.Run("app keys not allowed: a key is refused", func(t *testing.T) {
+		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": {}},
+			err: &tokenauth.RefusalError{Reason: tokenauth.ReasonMalformedToken}}
+		assert.Equal(t, proxy.TokenAuthRefused, newTokenAuthHook(f)(req, llm, "Bearer sk-app-key").Outcome)
+	})
+	t.Run("unavailable", func(t *testing.T) {
+		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": {}}, err: services.ErrTokenAuthUnavailable}
+		assert.Equal(t, proxy.TokenAuthUnavailable, newTokenAuthHook(f)(req, llm, testJWT).Outcome)
+		f = &fakeAuthenticator{endpointErr: errors.New("database is locked")}
+		assert.Equal(t, proxy.TokenAuthUnavailable, newTokenAuthHook(f)(req, llm, testJWT).Outcome, "fails closed")
+	})
+}
+
+// A custom endpoint whose plugin has token auth on: the token decides
+// before auth plugins and app tokens; the App must be active; a refusal is
+// a 401 with no detail.
+func TestPluginEndpoint_TokenAuth(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	endpointAppCache.set(7101, &pb.App{Id: 7101, Name: "active", IsActive: true})
+	endpointAppCache.set(7102, &pb.App{Id: 7102, Name: "inactive", IsActive: false})
+
+	tokenAuth := func(_ *http.Request, target proxy.AuthTarget, authorization string) proxy.TokenAuthResult {
+		if target.Kind != proxy.AuthTargetPlugin || target.ID != 34 {
+			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthOff}
+		}
+		switch authorization {
+		case "Bearer token-active":
+			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthAccepted, AppID: 7101, IssuerSlug: "idp", ClientID: "c", Subject: "alice", Actor: "bot"}
+		case "Bearer token-inactive":
+			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthAccepted, AppID: 7102, IssuerSlug: "idp"}
+		case "Bearer token-inactive-no-slug":
+			// An issuer with no slug: still a token, so still its App check.
+			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthAccepted, AppID: 7102}
+		case "Bearer down":
+			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthUnavailable}
+		}
+		return proxy.TokenAuthResult{Outcome: proxy.TokenAuthRefused, Reason: tokenauth.ReasonUnknownIssuer}
+	}
+	pluginCalls := 0
+	pluginAuth := func(*http.Request, proxy.AuthTarget, string, string) (proxy.AuthResult, error) {
+		pluginCalls++
+		return proxy.AuthResult{Outcome: proxy.AuthAccepted, AppID: 7101}, nil
+	}
+
+	serve := func(pm *endpointPluginManager, authorization string) *httptest.ResponseRecorder {
+		router := gin.New()
+		router.Any("/plugins/*path", handlePluginEndpoint(&RouterConfig{PluginManager: pm, PluginAuth: pluginAuth, TokenAuth: tokenAuth}))
+		req := httptest.NewRequest(http.MethodGet, "/plugins/tok-ep/things", nil)
+		if authorization != "" {
+			req.Header.Set("Authorization", authorization)
+		}
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		return rr
+	}
+	newPM := func() *endpointPluginManager {
+		return &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 34, PluginName: "tok-ep", RequireAuth: true}}
+	}
+
+	t.Run("accepted", func(t *testing.T) {
+		pm := newPM()
+		rr := serve(pm, "Bearer token-active")
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		require.NotNil(t, pm.got)
+		assert.EqualValues(t, 7101, pm.got.App.Id)
+		assert.Equal(t, "alice", pm.got.Subject)
+		assert.Equal(t, map[string]string{"auth_actor": "bot", proxy.ClaimTokenIssuer: "idp", proxy.ClaimTokenClientID: "c"}, pm.got.Claims)
+		assert.Zero(t, pluginCalls, "auth plugins are not asked")
+	})
+	for name, authorization := range map[string]string{"refused": "Bearer nope", "missing": "", "inactive app": "Bearer token-inactive", "inactive app, issuer with no slug": "Bearer token-inactive-no-slug"} {
+		t.Run(name, func(t *testing.T) {
+			pm := newPM()
+			rr := serve(pm, authorization)
+			require.Equal(t, http.StatusUnauthorized, rr.Code, rr.Body.String())
+			assert.JSONEq(t, `{"error":"invalid credential"}`, rr.Body.String())
+			assert.Nil(t, pm.got)
+		})
+	}
+	t.Run("unavailable", func(t *testing.T) {
+		pm := newPM()
+		rr := serve(pm, "Bearer down")
+		require.Equal(t, http.StatusServiceUnavailable, rr.Code, rr.Body.String())
+		assert.Nil(t, pm.got)
+	})
+	assert.Zero(t, pluginCalls)
+}
+
+// failingAppManagement answers GetApp with err.
+type failingAppManagement struct {
+	services.ManagementServiceInterface
+	err error
+}
+
+func (m *failingAppManagement) GetApp(uint) (*database.App, error) { return nil, m.err }
+
+// A custom endpoint whose token authenticated, but whose App could not be
+// read: a 503, not a refusal; an App that does not exist is a 401.
+func TestPluginEndpoint_TokenAuthAppUnreadable(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	tokenAuth := func(*http.Request, proxy.AuthTarget, string) proxy.TokenAuthResult {
+		return proxy.TokenAuthResult{Outcome: proxy.TokenAuthAccepted, AppID: 7111, IssuerSlug: "idp"}
+	}
+	// An App that does not exist, as the edge's ManagementService answers
+	// for it (the real error shape, on an empty edge database).
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, database.Migrate(db))
+	edgeManagement := services.NewManagementService(db, database.NewRepository(db), nil)
+
+	for name, tc := range map[string]struct {
+		management services.ManagementServiceInterface
+		want       int
+	}{
+		"database failure": {&failingAppManagement{err: errors.New("database is locked")}, http.StatusServiceUnavailable},
+		"no such App":      {edgeManagement, http.StatusUnauthorized},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 34, PluginName: "tok-ep", RequireAuth: true}}
+			router := gin.New()
+			router.Any("/plugins/*path", handlePluginEndpoint(&RouterConfig{
+				PluginManager: pm, TokenAuth: tokenAuth,
+				Services: &services.ServiceContainer{Management: tc.management},
+			}))
+			req := httptest.NewRequest(http.MethodGet, "/plugins/tok-ep/things", nil)
+			req.Header.Set("Authorization", "Bearer token")
+			rr := httptest.NewRecorder()
+			router.ServeHTTP(rr, req)
+			require.Equal(t, tc.want, rr.Code, rr.Body.String())
+			assert.NotContains(t, rr.Body.String(), "locked", "no detail")
+			assert.Nil(t, pm.got)
+		})
+	}
+}

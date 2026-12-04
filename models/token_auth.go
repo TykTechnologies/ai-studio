@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -425,6 +426,11 @@ func GetEndpointTokenAuth(db *gorm.DB, objectType string, objectID uint) (*Endpo
 		return nil, err
 	}
 	return &e, nil
+}
+
+// EndpointKey names an endpoint ("llm/3") in a set of endpoints.
+func EndpointKey(objectType string, objectID uint) string {
+	return objectType + "/" + strconv.FormatUint(uint64(objectID), 10)
 }
 
 // ListEndpointTokenAuth lists every row by endpoint (the configuration

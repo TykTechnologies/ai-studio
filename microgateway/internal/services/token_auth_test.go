@@ -1,12 +1,16 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
@@ -244,4 +248,141 @@ func TestInstalledTokenAuth_SkipsNilIssuers(t *testing.T) {
 	issuers := InstalledTokenAuth(tokenFakeDecrypt).Issuers
 	require.Len(t, issuers, 1)
 	assert.Equal(t, "a", issuers[0].Slug)
+}
+
+// stubValidator stands in for the enterprise validator: "good:<client>"
+// authenticates client "<client>" of issuer 7; anything else is refused.
+type stubValidator struct {
+	mu      sync.Mutex
+	updates []tokenauth.Config
+}
+
+func (v *stubValidator) Update(cfg tokenauth.Config) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.updates = append(v.updates, cfg)
+}
+
+func (v *stubValidator) Validate(_ context.Context, credential string, issuerIDs []uint) (*tokenauth.Result, error) {
+	c := tokenauth.BearerToken(credential)
+	if !strings.HasPrefix(c, "good:") {
+		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonUnknownIssuer}
+	}
+	return &tokenauth.Result{IssuerID: 7, IssuerSlug: "idp", TenantID: "t", ClientID: strings.TrimPrefix(c, "good:"), Subject: "sub"}, nil
+}
+
+func (v *stubValidator) updateCount() int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return len(v.updates)
+}
+
+func TestTokenAuthenticator(t *testing.T) {
+	resetInstalledTokenAuth(t)
+	db := setupEdgeSyncTestDB(t)
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
+
+	t.Run("no validator registered (CE): unavailable", func(t *testing.T) {
+		tokenauth.Register(nil)
+		a := NewTokenAuthenticator(db, tokenFakeDecrypt, nil)
+		_, err := a.Authenticate(context.Background(), "Bearer good:c", EndpointTokenAuthSetting{})
+		assert.ErrorIs(t, err, ErrTokenAuthUnavailable)
+	})
+
+	stub := &stubValidator{}
+	tokenauth.Register(func() tokenauth.Validator { return stub })
+	t.Cleanup(func() { tokenauth.Register(nil) })
+	store, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
+
+	t.Run("endpoints follow the database", func(t *testing.T) {
+		_, on, err := a.Endpoint(database.EndpointTypeLLM, 3)
+		require.NoError(t, err)
+		assert.False(t, on)
+		require.NoError(t, db.Create(&database.EndpointTokenAuth{ObjectType: database.EndpointTypeLLM, ObjectID: 3, IssuerIDs: []uint{7}, AllowAppKeys: true}).Error)
+		s, on, err := a.Endpoint(database.EndpointTypeLLM, 3)
+		require.NoError(t, err)
+		require.True(t, on, "a write invalidates the cache")
+		assert.Equal(t, EndpointTokenAuthSetting{IssuerIDs: []uint{7}, AllowAppKeys: true}, s)
+		_, on, _ = a.Endpoint(database.EndpointTypeTool, 3)
+		assert.False(t, on, "another kind with the same id")
+	})
+
+	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "bound"}: 42})))
+
+	t.Run("bound, unknown and refused", func(t *testing.T) {
+		auth, err := a.Authenticate(context.Background(), "Bearer good:bound", EndpointTokenAuthSetting{})
+		require.NoError(t, err)
+		assert.EqualValues(t, 42, auth.AppID)
+		assert.Equal(t, "idp", auth.IssuerSlug)
+
+		_, err = a.Authenticate(context.Background(), "Bearer good:stranger", EndpointTokenAuthSetting{})
+		assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err))
+
+		_, err = a.Authenticate(context.Background(), "Bearer bad", EndpointTokenAuthSetting{})
+		assert.Equal(t, tokenauth.ReasonUnknownIssuer, tokenauth.ReasonOf(err))
+	})
+
+	t.Run("the validator is fed each installed snapshot once", func(t *testing.T) {
+		n := stub.updateCount()
+		_, _ = a.Authenticate(context.Background(), "Bearer good:bound", EndpointTokenAuthSetting{})
+		assert.Equal(t, n, stub.updateCount(), "nothing new installed")
+		installTokenAuth([]*pb.TokenIssuerConfig{{Id: 7, Slug: "idp", IssuerUrl: "https://idp", Enabled: true}}, nil)
+		_, _ = a.Authenticate(context.Background(), "Bearer good:bound", EndpointTokenAuthSetting{})
+		_, _ = a.Authenticate(context.Background(), "Bearer good:bound", EndpointTokenAuthSetting{})
+		require.Equal(t, n+1, stub.updateCount())
+		stub.mu.Lock()
+		last := stub.updates[len(stub.updates)-1]
+		stub.mu.Unlock()
+		require.Len(t, last.Issuers, 1)
+		assert.Equal(t, "idp", last.Issuers[0].Slug)
+	})
+}
+
+// A failed reload of the endpoints' token auth is shared by the requests
+// that waited for it: they refuse together instead of each reading again
+// in turn; a later request reads again. (Visor on #1272)
+func TestTokenAuthenticator_FailedReloadShared(t *testing.T) {
+	db := setupEdgeSyncTestDB(t)
+	var mu sync.Mutex
+	reads, failing := 0, true
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:endpoint_token_auth_fails", func(tx *gorm.DB) {
+		if tx.Statement.Table != "endpoint_token_auths" {
+			return
+		}
+		mu.Lock()
+		reads++
+		fail := failing
+		mu.Unlock()
+		time.Sleep(50 * time.Millisecond) // the others queue meanwhile
+		if fail {
+			_ = tx.AddError(errors.New("database is unavailable"))
+		}
+	}))
+	a := NewTokenAuthenticator(db, tokenFakeDecrypt, nil)
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, _, err := a.Endpoint(database.EndpointTypeLLM, 3)
+			assert.Error(t, err, "refused")
+		}()
+	}
+	close(start)
+	wg.Wait()
+	mu.Lock()
+	assert.Equal(t, 1, reads, "one read for the requests that queued behind it")
+	failing = false
+	mu.Unlock()
+
+	_, _, err := a.Endpoint(database.EndpointTypeLLM, 3)
+	require.NoError(t, err, "a later request reads again")
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, 2, reads)
 }

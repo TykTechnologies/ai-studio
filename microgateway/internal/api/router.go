@@ -4,6 +4,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
 )
@@ -156,6 +158,10 @@ type RouterConfig struct {
 	// has auth plugins attached (the gateway's CustomAuth hook). Nil leaves
 	// those endpoints on app tokens.
 	PluginAuth func(r *http.Request, target proxy.AuthTarget, credential, credType string) (proxy.AuthResult, error)
+	// TokenAuth authenticates requests to a custom endpoint whose plugin has
+	// native token auth on (the gateway's TokenAuth hook), before auth
+	// plugins and app tokens (TAS-51).
+	TokenAuth func(r *http.Request, target proxy.AuthTarget, authorization string) proxy.TokenAuthResult
 }
 
 // SetupRouter configures and returns the main application router
@@ -515,20 +521,46 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 		// endpoint is; otherwise the same GatewayService.ValidateAPIToken path
 		// as the LLM/Tool/Datasource proxy applies.
 		if route.RequireAuth {
+			var appID uint
+			pluginAuthenticated := false
+			tokenAuthenticated := false // native token auth accepted the request
+			tokenIssuer := ""           // its issuer's slug
+			target := proxy.AuthTarget{Kind: proxy.AuthTargetPlugin, ID: route.PluginID, Slug: pluginName}
+			// Native token auth first, so that a missing token is refused
+			// with its reason too (missing_credential).
+			if config.TokenAuth != nil {
+				res := config.TokenAuth(c.Request, target, c.GetHeader("Authorization"))
+				switch res.Outcome {
+				case proxy.TokenAuthUnavailable:
+					log.Error().Err(res.Err).Uint("plugin_id", route.PluginID).Msg("Token auth is on for this plugin endpoint but cannot run on this gateway; refusing the request")
+					c.JSON(http.StatusServiceUnavailable, gin.H{"error": proxy.TokenAuthUnavailableMessage})
+					return
+				case proxy.TokenAuthRefused:
+					proxy.RecordTokenAuthRefusal(c.Request, target, res.IssuerSlug, res.Reason, res.Err)
+					c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credential"})
+					return
+				case proxy.TokenAuthAccepted:
+					// The App the client is bound to must exist and be
+					// active: checked below, once it is loaded.
+					appID = res.AppID
+					pluginAuthenticated = true
+					tokenAuthenticated = true
+					tokenIssuer = res.IssuerSlug
+					endpointReq.Subject = res.Subject
+					endpointReq.Claims = proxy.TokenAuthClaims(res)
+				}
+			}
 			token := extractBearerToken(c)
-			if token == "" {
+			if !pluginAuthenticated && token == "" {
 				c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
 				return
 			}
 
-			var appID uint
-			pluginAuthenticated := false
-			if config.PluginAuth != nil {
+			if !pluginAuthenticated && config.PluginAuth != nil {
 				credType := proxy.CredTypeAPIKey
 				if strings.HasPrefix(c.GetHeader("Authorization"), "Bearer ") {
 					credType = proxy.CredTypeBearer
 				}
-				target := proxy.AuthTarget{Kind: proxy.AuthTargetPlugin, ID: route.PluginID, Slug: pluginName}
 				result, err := config.PluginAuth(c.Request, target, token, credType)
 				switch {
 				case err != nil:
@@ -559,6 +591,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			capture.SetApp(appID)
 
 			// Fetch the full App object for the plugin (cached, 30s TTL)
+			var appLoadErr error // set when the App could not be read (not when it does not exist)
 			if appID > 0 {
 				if cached, ok := endpointAppCache.get(appID); ok {
 					endpointReq.App = cached
@@ -566,6 +599,9 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 					dbApp, err := config.Services.Management.GetApp(appID)
 					if err != nil {
 						log.Warn().Uint("app_id", appID).Err(err).Msg("Failed to fetch app for plugin endpoint auth context")
+						if !errors.Is(err, gorm.ErrRecordNotFound) {
+							appLoadErr = err
+						}
 					} else if dbApp != nil {
 						metadataMap := make(map[string]string)
 						if dbApp.Metadata != nil {
@@ -657,6 +693,22 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			// An auth plugin authenticates; the app it names must exist and be
 			// active. (App tokens of inactive apps are refused by
 			// ValidateAPIToken.)
+			// A token's App that is missing or inactive is a token refusal:
+			// a 401 with its reason logged.
+			// The App could not be read: not a refusal, a 503.
+			if tokenAuthenticated {
+				reason, unavailable := proxy.TokenAuthAppCheck(endpointReq.App != nil, endpointReq.App != nil && endpointReq.App.IsActive, appLoadErr)
+				if unavailable {
+					log.Error().Err(appLoadErr).Uint("app_id", appID).Str("issuer", tokenIssuer).Msg("Token auth: the App the client is bound to could not be read; answering 503")
+					c.JSON(http.StatusServiceUnavailable, gin.H{"error": proxy.TokenAuthAppUnreadableMessage})
+					return
+				}
+				if reason != "" {
+					proxy.RecordTokenAuthRefusal(c.Request, target, tokenIssuer, reason, nil)
+					c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credential"})
+					return
+				}
+			}
 			if pluginAuthenticated {
 				if endpointReq.App == nil {
 					c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credential"})
