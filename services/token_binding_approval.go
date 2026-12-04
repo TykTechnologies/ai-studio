@@ -20,9 +20,9 @@ import (
 // App carries while it awaits an approver.
 const TokenClientPendingApprovalFlag = "oauth2_pending_approval"
 
-// tokenClientPendingApprovalValue is the flag's value, as auto-provisioning
+// TokenClientPendingApprovalValue is the flag's value, as auto-provisioning
 // sets it.
-const tokenClientPendingApprovalValue = "awaiting approval"
+const TokenClientPendingApprovalValue = "awaiting approval"
 
 // tokenClientFlagSetter names the token auth approval in the governance
 // flags' set_by.
@@ -67,7 +67,7 @@ func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
 		}
 		inactive := false
 		if _, _, rerr := s.SetAppGovernanceState(appID, &inactive,
-			map[string]string{TokenClientPendingApprovalFlag: tokenClientPendingApprovalValue},
+			map[string]string{TokenClientPendingApprovalFlag: TokenClientPendingApprovalValue},
 			"Approval failed; still awaiting approval", tokenClientFlagSetter); rerr != nil {
 			logger.Error(fmt.Sprintf("App %d could not be made inactive and flagged again after a failed approval: %v", appID, rerr))
 		}

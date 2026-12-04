@@ -19,7 +19,7 @@ func pendingTokenClientApp(t *testing.T, svc *Service) *models.App {
 	app, err := svc.CreateApp("Auto: Support [client-1]", "", owner.ID, nil, nil, nil, nil, nil, nil)
 	require.NoError(t, err)
 	inactive := false
-	_, _, err = svc.SetAppGovernanceState(app.ID, &inactive, map[string]string{TokenClientPendingApprovalFlag: tokenClientPendingApprovalValue}, "pending", tokenClientFlagSetter)
+	_, _, err = svc.SetAppGovernanceState(app.ID, &inactive, map[string]string{TokenClientPendingApprovalFlag: TokenClientPendingApprovalValue}, "pending", tokenClientFlagSetter)
 	require.NoError(t, err)
 	require.NoError(t, svc.DB.Create(&models.TokenIssuer{ID: 1, Name: "IdP", Slug: "idp", IssuerURL: "https://idp.example.com", Enabled: true}).Error)
 	require.NoError(t, svc.DB.Create(&models.AppTokenBinding{AppID: app.ID, IssuerID: 1, TenantID: "t", ClientID: "client-1",
