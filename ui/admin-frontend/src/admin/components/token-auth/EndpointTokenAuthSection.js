@@ -49,8 +49,12 @@ export const useIssuerOptions = (active = true) => {
 /**
  * Form state for an endpoint's token authentication, for editors that save
  * it with the endpoint (Create included). On Edit it loads the stored value;
- * `ready` turns true once it is on screen (always true on Create or when
- * inactive, e.g. in the Community Edition).
+ * `ready` turns true once the load has finished (always true on Create or
+ * when inactive, e.g. in the Community Edition). When the load fails,
+ * `error` holds its text: the section shows it and stays disabled, and
+ * `save` writes nothing, so the stored value is never overwritten blind.
+ * `issuers` holds the accepted issuers' names from the stored value, for
+ * callers who may not list issuers.
  *
  * `save(objectId)` writes the value when it differs from the stored one
  * (from the default on Create) and resolves to null, or to the error text
@@ -59,6 +63,8 @@ export const useIssuerOptions = (active = true) => {
 export const useEndpointTokenAuth = ({ resource, id, active }) => {
   const [value, setValue] = useState(EMPTY_TOKEN_AUTH);
   const [ready, setReady] = useState(!active || !id);
+  const [error, setError] = useState("");
+  const [issuers, setIssuers] = useState([]);
   const stored = useRef(EMPTY_TOKEN_AUTH);
 
   useEffect(() => {
@@ -68,6 +74,7 @@ export const useEndpointTokenAuth = ({ resource, id, active }) => {
     }
     let live = true;
     setReady(false);
+    setError("");
     apiClient
       .get(`/${resource}/${id}/token-auth`)
       .then((res) => {
@@ -75,8 +82,9 @@ export const useEndpointTokenAuth = ({ resource, id, active }) => {
         const v = normalise(res.data?.data);
         stored.current = v;
         setValue(v);
+        setIssuers(res.data?.data?.issuers || []);
       })
-      .catch(() => {})
+      .catch((err) => live && setError(apiErrorText(err, "Could not load token authentication.")))
       .finally(() => live && setReady(true));
     return () => {
       live = false;
@@ -85,7 +93,7 @@ export const useEndpointTokenAuth = ({ resource, id, active }) => {
 
   const save = useCallback(
     async (objectId) => {
-      if (!active || same(value, stored.current)) return null;
+      if (!active || error || same(value, stored.current)) return null;
       try {
         await apiClient.put(`/${resource}/${objectId}/token-auth`, normalise(value));
         stored.current = normalise(value);
@@ -94,10 +102,10 @@ export const useEndpointTokenAuth = ({ resource, id, active }) => {
         return apiErrorText(err, "the server refused it");
       }
     },
-    [active, resource, value],
+    [active, error, resource, value],
   );
 
-  return { value, setValue, ready, save };
+  return { value, setValue, ready, error, issuers, save };
 };
 
 const issuerLabel = (i) => (i.enabled ? i.name : `${i.name} (disabled)`);
@@ -124,10 +132,14 @@ const DESCRIPTION =
 /**
  * The "Token authentication" section of an endpoint editor. Controlled:
  * the parent holds `value` (useEndpointTokenAuth) and saves it with the
- * endpoint. Parents render it only in the Enterprise Edition.
+ * endpoint; pass the hook's `error` and `issuers` too. Parents render it
+ * only in the Enterprise Edition. Read-only callers do not list issuers:
+ * they see the accepted ones named by the stored value.
  */
-export const EndpointTokenAuthSection = ({ value, onChange, readOnly = false }) => {
-  const issuers = useIssuerOptions();
+export const EndpointTokenAuthSection = ({ value, onChange, readOnly = false, error = "", issuers: named = [] }) => {
+  const listed = useIssuerOptions(!readOnly && !error);
+  const issuers = listed || (readOnly ? named : null);
+  const disabled = readOnly || Boolean(error);
 
   const v = normalise(value);
   const set = (patch) => onChange({ ...v, ...patch });
@@ -135,13 +147,18 @@ export const EndpointTokenAuthSection = ({ value, onChange, readOnly = false }) 
 
   return (
     <Section title="Token authentication" description={DESCRIPTION} data-testid="token-auth-section">
-      {issuers !== null && issuers.length === 0 && <NoIssuers />}
+      {error && (
+        <Alert severity="error" data-testid="token-auth-load-error">
+          {error} The setting cannot be changed until it loads.
+        </Alert>
+      )}
+      {!error && listed !== null && listed.length === 0 && <NoIssuers />}
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2, mt: 1 }}>
         <FormControlLabel
           control={
             <Switch
               checked={v.enabled}
-              disabled={readOnly}
+              disabled={disabled}
               onChange={(e) => set({ enabled: e.target.checked })}
             />
           }
@@ -151,7 +168,7 @@ export const EndpointTokenAuthSection = ({ value, onChange, readOnly = false }) 
           <>
             <Autocomplete
               multiple
-              disabled={readOnly}
+              disabled={disabled}
               options={issuers || []}
               loading={issuers === null}
               value={selected}
@@ -171,7 +188,7 @@ export const EndpointTokenAuthSection = ({ value, onChange, readOnly = false }) 
               control={
                 <Switch
                   checked={v.allow_app_keys}
-                  disabled={readOnly}
+                  disabled={disabled}
                   onChange={(e) => set({ allow_app_keys: e.target.checked })}
                 />
               }
@@ -186,10 +203,12 @@ export const EndpointTokenAuthSection = ({ value, onChange, readOnly = false }) 
 
 /**
  * Read-only summary for an endpoint's detail page. Loads its own data;
- * parents render it only in the Enterprise Edition.
+ * parents render it only in the Enterprise Edition. `canEdit` (write on
+ * the endpoint) is what lets it check for "no issuers configured yet";
+ * readers skip that call.
  */
-export const EndpointTokenAuthSummary = ({ resource, id }) => {
-  const issuers = useIssuerOptions();
+export const EndpointTokenAuthSummary = ({ resource, id, canEdit = false }) => {
+  const issuers = useIssuerOptions(canEdit);
   const [value, setValue] = useState(null);
   const [error, setError] = useState("");
 

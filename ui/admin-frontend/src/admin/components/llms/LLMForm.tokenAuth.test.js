@@ -41,6 +41,10 @@ const reader = identity({
   rbac_enabled: true,
   workspaces: [{ id: 2, name: "W1", permissions: ["llms:read"] }],
 });
+const workspaceEditor = identity({
+  rbac_enabled: true,
+  workspaces: [{ id: 2, name: "W1", permissions: ["llms:read", "llms:write"] }],
+});
 
 const issuers = [
   { id: 1, name: "Entra", slug: "entra", enabled: true },
@@ -132,6 +136,21 @@ describe("LLMForm token authentication", () => {
     expect(mockNavigate.mock.calls[0][1].state.snackbar.severity).toBe("success");
   });
 
+  it("lets a Workspace-only editor set token auth on Create", async () => {
+    renderForm(workspaceEditor);
+    await waitFor(() => expect(screen.getByTestId("workspace-select")).toHaveTextContent("W1"));
+    fireEvent.change(await screen.findByLabelText(/^Name/), { target: { value: "Claude" } });
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /Vendor/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /Anthropic/ }));
+
+    expect(tokenSwitch()).toBeEnabled();
+    fireEvent.click(tokenSwitch());
+    fireEvent.click(screen.getByRole("button", { name: "Add model provider" }));
+
+    await waitFor(() => expect(putCalls("/llms/9/token-auth")).toHaveLength(1));
+    expect(putCalls("/llms/9/token-auth")[0][1]).toEqual({ enabled: true, issuer_ids: [], allow_app_keys: false });
+  });
+
   it("does not write token auth on Create when it was left off", async () => {
     renderForm();
     fireEvent.change(await screen.findByLabelText(/^Name/), { target: { value: "Claude" } });
@@ -191,11 +210,40 @@ describe("LLMForm token authentication", () => {
 
   it("is read-only without llms write in the LLM's Workspace", async () => {
     mockParams = { id: "5" };
-    storedTokenAuth = { enabled: true, issuer_ids: [], allow_app_keys: false };
+    storedTokenAuth = {
+      enabled: true,
+      issuer_ids: [2],
+      allow_app_keys: false,
+      issuers: [{ id: 2, name: "Okta", slug: "okta", enabled: true }],
+    };
     renderForm(reader);
     await waitFor(() => expect(tokenSwitch()).toBeChecked());
     expect(tokenSwitch()).toBeDisabled();
     expect(within(section()).getByRole("checkbox", { name: "Accept App keys too" })).toBeDisabled();
+    // The accepted issuers are named from the stored value; readers skip
+    // the issuer list call.
+    expect(within(section()).getByRole("button", { name: "Okta" })).toBeInTheDocument();
+    expect(apiClient.get).not.toHaveBeenCalledWith("/token-auth/issuer-options");
+  });
+
+  it("shows a failed load on Edit, stays disabled and never overwrites the stored value", async () => {
+    mockParams = { id: "5" };
+    const base = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url) =>
+      url === "/llms/5/token-auth"
+        ? Promise.reject({ response: { status: 500, data: { errors: [{ detail: "database unavailable" }] } } })
+        : base(url),
+    );
+    renderForm();
+
+    const alert = await screen.findByTestId("token-auth-load-error");
+    expect(alert).toHaveTextContent("database unavailable");
+    expect(tokenSwitch()).not.toBeChecked();
+    expect(tokenSwitch()).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /update model provider/i }));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalled());
+    expect(putCalls("/llms/5/token-auth")).toHaveLength(0);
   });
 
   it("is hidden in the Community Edition and never calls the API", async () => {

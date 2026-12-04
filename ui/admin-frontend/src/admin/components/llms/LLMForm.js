@@ -187,13 +187,20 @@ const LLMForm = () => {
   // Plugins are global: someone with only a Workspace role cannot list them,
   // so the Plugins section is hidden and the model provider's plugin list is
   // left alone on save (it is not sent, so nothing attached is dropped).
-  const { can, canIn } = usePermissions();
+  const { can, canIn, canAnywhere } = usePermissions();
   const canReadPlugins = can(P.PLUGINS_READ);
   // Token authentication (Enterprise): held in form state and saved right
   // after the LLM, so it works on Create too.
+  // The write gate follows the LLM's Workspace: the stored one on Edit, the
+  // chosen one on Create (with none chosen, whoever may create the LLM may
+  // write it, as the landing rule places it where they hold llms write).
   const tokenAuth = useEndpointTokenAuth({ resource: "llms", id, active: isEnterprise });
-  const canWriteTokenAuth =
-    !id || originalWorkspaceId === null || !canIn ? can(P.LLMS_WRITE) : canIn(originalWorkspaceId, P.LLMS_WRITE);
+  const tokenAuthWorkspaceId = id ? originalWorkspaceId : llm.workspace_id ?? null;
+  let canWriteTokenAuth;
+  if (!canIn) canWriteTokenAuth = can(P.LLMS_WRITE);
+  else if (tokenAuthWorkspaceId !== null) canWriteTokenAuth = canIn(tokenAuthWorkspaceId, P.LLMS_WRITE);
+  else if (id) canWriteTokenAuth = can(P.LLMS_WRITE);
+  else canWriteTokenAuth = canAnywhere ? canAnywhere(P.LLMS_WRITE) : can(P.LLMS_WRITE);
 
   // Unsaved-changes tracking over everything the form saves (the LLM record,
   // its ordered plugins, governed metadata and the Bedrock credentials).
@@ -1026,6 +1033,8 @@ const LLMForm = () => {
                 <EndpointTokenAuthSection
                   value={tokenAuth.value}
                   onChange={tokenAuth.setValue}
+                  error={tokenAuth.error}
+                  issuers={tokenAuth.issuers}
                   readOnly={!canWriteTokenAuth}
                 />
               </Grid>

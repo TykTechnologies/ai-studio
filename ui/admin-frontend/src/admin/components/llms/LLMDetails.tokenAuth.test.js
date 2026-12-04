@@ -123,6 +123,8 @@ describe("LLMDetails token authentication", () => {
     expect(within(summary).getByText("App keys: accepted too")).toBeInTheDocument();
     expect(within(summary).queryByRole("checkbox")).not.toBeInTheDocument();
     expect(screen.queryByTestId("token-auth-no-issuers")).not.toBeInTheDocument();
+    // Readers skip the issuer list call (it would answer 403).
+    expect(apiClient.get).not.toHaveBeenCalledWith("/token-auth/issuer-options");
   });
 
   it("says every enabled issuer when none is chosen, and off when disabled", async () => {
