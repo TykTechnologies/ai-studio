@@ -118,6 +118,18 @@ type ToolCallResponse struct {
 
 func (ToolCallResponse) isPart() {}
 
+// ThinkingContent is a reasoning block a model returned before its answer
+// (Anthropic "thinking"). It is opaque: kept in history and passed back to
+// the same model unchanged, never shown. Thinking may be empty (Claude
+// Sonnet 5.5 omits it by default); Signature is what the vendor checks.
+// Drivers of other vendors do not accept it. Tyk: not in upstream.
+type ThinkingContent struct {
+	Thinking  string `json:"thinking"`
+	Signature string `json:"signature"`
+}
+
+func (ThinkingContent) isPart() {}
+
 // ContentResponse is the response returned by a GenerateContent call.
 // It can potentially return multiple content choices.
 type ContentResponse struct {

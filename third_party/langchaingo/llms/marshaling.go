@@ -54,6 +54,11 @@ func (mc *MessageContent) UnmarshalJSON(data []byte) error {
 				Name       string `json:"name"`
 				Content    string `json:"content"`
 			} `json:"tool_response"`
+			// Tyk: ThinkingContent.
+			Thinking struct {
+				Thinking  string `json:"thinking"`
+				Signature string `json:"signature"`
+			} `json:"thinking"`
 		} `json:"parts"`
 	}
 	if err := json.Unmarshal(data, &m); err != nil {
@@ -87,6 +92,11 @@ func (mc *MessageContent) UnmarshalJSON(data []byte) error {
 				ToolCallID: part.ToolResponse.ToolCallID,
 				Name:       part.ToolResponse.Name,
 				Content:    part.ToolResponse.Content,
+			})
+		case "thinking": // Tyk
+			mc.Parts = append(mc.Parts, ThinkingContent{
+				Thinking:  part.Thinking.Thinking,
+				Signature: part.Thinking.Signature,
 			})
 		default:
 			return fmt.Errorf("unknown content type: '%s'", part.Type)
@@ -299,4 +309,14 @@ func (tc *ToolCallResponse) UnmarshalJSON(data []byte) error {
 	tc.Name = name
 	tc.Content = content
 	return nil
+}
+
+// MarshalJSON stores a ThinkingContent part as
+// {"type":"thinking","thinking":{"thinking":...,"signature":...}}. Tyk.
+func (tc ThinkingContent) MarshalJSON() ([]byte, error) {
+	type plain ThinkingContent
+	return json.Marshal(struct {
+		Type     string `json:"type"`
+		Thinking plain  `json:"thinking"`
+	}{Type: "thinking", Thinking: plain(tc)})
 }

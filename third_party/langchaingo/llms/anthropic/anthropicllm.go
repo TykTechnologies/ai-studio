@@ -202,7 +202,7 @@ func processAnthropicResponse(result *anthropicclient.MessageResponsePayload) (*
 	// successful, billed response: return one empty choice that keeps the
 	// stop reason and the usage rather than an error.
 	if len(result.Content) == 0 {
-		return &llms.ContentResponse{
+		return withStopDetails(result, &llms.ContentResponse{
 			Choices: []*llms.ContentChoice{{
 				StopReason: result.StopReason,
 				GenerationInfo: map[string]any{
@@ -212,7 +212,7 @@ func processAnthropicResponse(result *anthropicclient.MessageResponsePayload) (*
 					"CacheReadInputTokens":     result.Usage.CacheReadInputTokens,
 				},
 			}},
-		}, nil
+		}), nil
 	}
 
 	choices := make([]*llms.ContentChoice, len(result.Content))
@@ -288,9 +288,25 @@ func processAnthropicResponse(result *anthropicclient.MessageResponsePayload) (*
 		}
 	}
 
-	return &llms.ContentResponse{
+	return withStopDetails(result, &llms.ContentResponse{
 		Choices: choices,
-	}, nil
+	}), nil
+}
+
+// withStopDetails adds a refusal's stop_details category to every choice's
+// GenerationInfo as "RefusalCategory" (present, possibly empty, only when
+// the API sent stop_details). Tyk: not in upstream.
+func withStopDetails(result *anthropicclient.MessageResponsePayload, resp *llms.ContentResponse) *llms.ContentResponse {
+	if result.StopDetails == nil {
+		return resp
+	}
+	for _, c := range resp.Choices {
+		if c.GenerationInfo == nil {
+			c.GenerationInfo = map[string]any{}
+		}
+		c.GenerationInfo["RefusalCategory"] = result.StopDetails.Category
+	}
+	return resp
 }
 
 // toolChoiceFromOptions maps the caller's tool_choice to Anthropic's:
@@ -487,6 +503,11 @@ func handleAIMessage(msg llms.MessageContent) (anthropicclient.ChatMessage, erro
 				return anthropicclient.ChatMessage{}, fmt.Errorf("anthropic: %w for AI message %T", err, part)
 			}
 			contentArr = append(contentArr, tp)
+		case llms.ThinkingContent:
+			// Tyk: a thinking block goes back exactly as the model returned
+			// it (empty text included); the API checks its signature.
+			tc := part.(llms.ThinkingContent)
+			contentArr = append(contentArr, &anthropicclient.ThinkingContent{Type: "thinking", Thinking: tc.Thinking, Signature: tc.Signature})
 		default:
 			return anthropicclient.ChatMessage{}, fmt.Errorf("anthropic: %w for AI message %T", ErrInvalidContentType, part)
 		}
