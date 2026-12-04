@@ -314,7 +314,8 @@ func (p *Proxy) buildConverseInputFromAnthropic(modelID string, req *AnthropicMe
 	if len(req.StopSequences) > 0 {
 		stop = req.StopSequences
 	}
-	inferenceConfig := bedrockVendor.BuildInferenceConfig(maxTokens, req.Temperature, req.TopP, stop)
+	temperature, topP := samplingFor(modelID, req.Temperature, req.TopP)
+	inferenceConfig := bedrockVendor.BuildInferenceConfig(maxTokens, temperature, topP, stop)
 
 	tools := anthropicToolsToVendor(req.Tools)
 	if !bedrockVendor.SupportsOneHourCacheTTL(modelID) {
