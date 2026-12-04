@@ -10,6 +10,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -65,6 +66,41 @@ func TestSerializeTokenIssuer_RedactsLiteralHeaders(t *testing.T) {
 	assert.Equal(t, models.CredentialRedacted, out.RequestHeaders["X-Lit"])
 	assert.Equal(t, "$SECRET/IDP_KEY", out.RequestHeaders["X-Ref"])
 	assert.NotNil(t, out.AdditionalClaims)
+}
+
+// statusesService returns fixed issuer statuses; the other methods are not
+// used by serializeTokenIssuersWithStatus.
+type statusesService struct {
+	tokenauth.Service
+	statuses []tokenauth.IssuerStatus
+}
+
+func (s statusesService) IssuerStatuses([]models.TokenIssuer) ([]tokenauth.IssuerStatus, error) {
+	return s.statuses, nil
+}
+
+// A service that returns fewer statuses than issuers (or none) gives the
+// issuers without one an empty status instead of panicking.
+func TestSerializeTokenIssuersWithStatus_ShortOrNilStatuses(t *testing.T) {
+	issuers := []models.TokenIssuer{{Name: "A"}, {Name: "B"}}
+	for name, statuses := range map[string][]tokenauth.IssuerStatus{
+		"nil":   nil,
+		"short": {{UsedBy: []string{"LLM gpt-4o"}, Problem: "bad"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := (&API{tokenAuth: statusesService{statuses: statuses}}).serializeTokenIssuersWithStatus(issuers)
+			require.NoError(t, err)
+			require.Len(t, out, 2)
+			for i, r := range out {
+				require.NotNil(t, r.Status, "issuer %d", i)
+				assert.NotNil(t, r.Status.UsedBy, "issuer %d", i)
+			}
+			assert.Equal(t, tokenauth.IssuerStatus{UsedBy: []string{}}, *out[1].Status)
+			if name == "short" {
+				assert.Equal(t, statuses[0], *out[0].Status)
+			}
+		})
+	}
 }
 
 // An App that template mappings clone cannot be deleted (409 naming the

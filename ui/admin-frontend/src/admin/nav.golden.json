@@ -269,6 +269,12 @@
           "permission": "tyk-connections:read"
         },
         {
+          "id": "token-authentication",
+          "text": "Token authentication",
+          "path": "/admin/token-authentication",
+          "permission": "*"
+        },
+        {
           "id": "license",
           "text": "License",
           "path": "/admin/license"

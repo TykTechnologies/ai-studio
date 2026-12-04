@@ -181,6 +181,9 @@ func adminNav(in navInputs) []NavItem {
 				page("rate-limiting", "Rate limiting", "/admin/rate-limiting", authz.FullAdmin),
 			},
 			when(f("feature_tyk_mcp"), page("tyk-connections", "Tyk Connections", "/admin/tyk-connections", r("tyk-connections"))),
+			// Token issuers, validation and auto-provisioning (TAS-51,
+			// Enterprise); its API is for full administrators.
+			when(in.enterprise, page("token-authentication", "Token authentication", "/admin/token-authentication", authz.FullAdmin)),
 			// Owner only, which no permission expresses.
 			when(in.isOwner, NavItem{ID: "license", Text: "License", Path: "/admin/license"}),
 		),

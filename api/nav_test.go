@@ -155,6 +155,17 @@ func TestFilterNavByPermission(t *testing.T) {
 	require.NotNil(t, find(full, "rate-limiting"))
 	assert.Equal(t, "/admin/rate-limiting", find(full, "rate-limiting").Path)
 
+	// Token authentication (TAS-51): full administrators, Enterprise only.
+	ent := filterNav(adminNav(navInputs{features: features(allFeatures()), enterprise: true}), func(it NavItem) bool {
+		return it.Permission == "" || it.Permission == string(authz.FullAdmin)
+	})
+	require.NotNil(t, find(ent, "token-authentication"))
+	assert.Equal(t, "/admin/token-authentication", find(ent, "token-authentication").Path)
+	assert.Nil(t, find(full, "token-authentication"), "Community Edition")
+	assert.Nil(t, find(filterNav(adminNav(navInputs{features: features(allFeatures()), enterprise: true}), func(it NavItem) bool {
+		return it.Permission == "llms:read"
+	}), "token-authentication"))
+
 	// A plugin section's own permission gates the whole section.
 	plugins := []services.SidebarMenuItem{{ID: "p", Label: "P", RequiredPermission: "p:read", SubItems: []services.SidebarSubItem{{ID: "p1", Text: "One", Path: "/admin/p", RequiredPermission: "x:read"}}}}
 	nav = filterNav(pluginNav(plugins), func(it NavItem) bool { return it.Permission == "x:read" })

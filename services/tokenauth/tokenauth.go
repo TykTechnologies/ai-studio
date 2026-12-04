@@ -70,6 +70,16 @@ type TestResult struct {
 	Error    string `json:"error,omitempty"`
 }
 
+// IssuerStatus is what uses an issuer and whether edges can use it.
+type IssuerStatus struct {
+	// UsedBy names the App bindings and endpoints that name the issuer
+	// ("App Billing", "LLM gpt-4o"), as InUseError.
+	UsedBy []string `json:"used_by"`
+	// Problem says why edges cannot use the issuer (a reference that does
+	// not resolve, a header that cannot be decrypted); empty when they can.
+	Problem string `json:"problem,omitempty"`
+}
+
 // Service manages token authentication. userID is the acting user, for
 // events.
 type Service interface {
@@ -82,6 +92,10 @@ type Service interface {
 	// a JWKS fetch as an edge would, with the issuer's request headers and
 	// CA bundle. A failed fetch is a TestResult, not an error.
 	TestIssuer(ctx context.Context, id uint) (*TestResult, error)
+	// IssuerStatuses reports, for each issuer in order, what uses it and
+	// whether edges can use it (its references resolve, its URLs are
+	// https). It reads the uses of all the issuers at once.
+	IssuerStatuses(issuers []models.TokenIssuer) ([]IssuerStatus, error)
 
 	GetSettings() (*models.TokenAuthSettings, error)
 	SaveSettings(settings *models.TokenAuthSettings, userID uint) error

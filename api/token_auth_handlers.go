@@ -88,6 +88,32 @@ type TokenIssuerInput struct {
 // read "[redacted]"; references are shown as written.
 type TokenIssuerResponse struct {
 	models.TokenIssuer
+	// Status (list and get) names what uses the issuer and says why edges
+	// cannot use it, if they cannot.
+	Status *tokenauth.IssuerStatus `json:"status,omitempty"`
+}
+
+// serializeTokenIssuersWithStatus is serializeTokenIssuer with Status,
+// read for all the issuers at once. An issuer the service returns no status
+// for gets an empty one.
+func (a *API) serializeTokenIssuersWithStatus(issuers []models.TokenIssuer) ([]TokenIssuerResponse, error) {
+	statuses, err := a.tokenAuth.IssuerStatuses(issuers)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]TokenIssuerResponse, len(issuers))
+	for i := range issuers {
+		out[i] = serializeTokenIssuer(issuers[i])
+		var st tokenauth.IssuerStatus
+		if i < len(statuses) {
+			st = statuses[i]
+		}
+		if st.UsedBy == nil {
+			st.UsedBy = []string{}
+		}
+		out[i].Status = &st
+	}
+	return out, nil
 }
 
 func serializeTokenIssuer(i models.TokenIssuer) TokenIssuerResponse {
@@ -102,7 +128,7 @@ func serializeTokenIssuer(i models.TokenIssuer) TokenIssuerResponse {
 	if i.AdditionalClaims == nil {
 		i.AdditionalClaims = map[string]string{}
 	}
-	return TokenIssuerResponse{i}
+	return TokenIssuerResponse{TokenIssuer: i}
 }
 
 // tokenIssuerCredentials are the issuer's fields that may hold references,
@@ -155,7 +181,7 @@ func (a *API) bindTokenIssuer(c *gin.Context, stored *models.TokenIssuer) (*mode
 }
 
 // @Summary List token issuers
-// @Description Lists the external identity providers whose access tokens Microgateways accept (token authentication). Literal request header values read "[redacted]". Full administrators; Enterprise (402 otherwise).
+// @Description Lists the external identity providers whose access tokens Microgateways accept (token authentication), each with status: what uses it (used_by) and why edges cannot use it (problem), if they cannot. Literal request header values read "[redacted]". Full administrators; Enterprise (402 otherwise).
 // @Tags token-auth
 // @Produce json
 // @Success 200 {array} TokenIssuerResponse
@@ -168,9 +194,10 @@ func (a *API) listTokenIssuers(c *gin.Context) {
 		respondTokenAuthError(c, err)
 		return
 	}
-	out := make([]TokenIssuerResponse, len(issuers))
-	for i := range issuers {
-		out[i] = serializeTokenIssuer(issuers[i])
+	out, err := a.serializeTokenIssuersWithStatus(issuers)
+	if err != nil {
+		respondTokenAuthError(c, err)
+		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": out})
 }
@@ -193,7 +220,12 @@ func (a *API) getTokenIssuer(c *gin.Context) {
 		respondTokenAuthError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": serializeTokenIssuer(*issuer)})
+	out, err := a.serializeTokenIssuersWithStatus([]models.TokenIssuer{*issuer})
+	if err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": out[0]})
 }
 
 // @Summary Create a token issuer

@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { Routes, Route, useLocation } from "react-router-dom";
-import { mainAdminRoutes, ssoRoutes, groupRoutes, catalogRoutes, modelRouterRoutes, semanticRouterRoutes, roleRoutes, workspaceRoutes } from "../admin/routes";
+import { mainAdminRoutes, ssoRoutes, groupRoutes, catalogRoutes, modelRouterRoutes, semanticRouterRoutes, roleRoutes, workspaceRoutes, tokenAuthRoutes } from "../admin/routes";
 import { usePluginRoutes } from "../admin/components/plugins/DynamicPluginRoute";
+import { useIsEnterprise } from "../admin/context/EditionContext";
 import useSystemFeatures from "../admin/hooks/useSystemFeatures";
 import { withPermission } from "../admin/components/rbac/RequirePermission";
 import NotFound from "../admin/pages/NotFound";
@@ -103,6 +104,7 @@ const PluginRouteHandler = () => {
 const AdminRoutes = ({ uiOptions }) => {
   const { routes: pluginRoutes, isLoading: pluginRoutesLoading } = usePluginRoutes();
   const { features } = useSystemFeatures();
+  const isEnterprise = useIsEnterprise();
 
   console.log(`DEBUG ADMIN ROUTES: Rendering with ${pluginRoutes.length} plugin routes:`, pluginRoutes);
 
@@ -119,6 +121,7 @@ const AdminRoutes = ({ uiOptions }) => {
       {features.feature_groups && renderRoutes(catalogRoutes)}
       {features.feature_model_router && renderRoutes(modelRouterRoutes)}
       {features.feature_semantic_router && renderRoutes(semanticRouterRoutes)}
+      {isEnterprise && renderRoutes(tokenAuthRoutes)}
       {renderRoutes(roleRoutes)}
       {renderRoutes(workspaceRoutes)}
 
