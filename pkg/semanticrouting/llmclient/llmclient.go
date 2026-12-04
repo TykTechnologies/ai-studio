@@ -254,16 +254,40 @@ func (c *Clients) generate(ctx context.Context, llm *models.LLM, model, system, 
 	if err != nil {
 		return Completion{}, err
 	}
-	if resp == nil || len(resp.Choices) == 0 || resp.Choices[0] == nil {
+	choice := answerChoice(resp)
+	if choice == nil {
 		return Completion{}, errors.New("the LLM returned no answer")
 	}
-	_, prompt, completion := switches.GetTokenCounts(resp.Choices[0], llm.Vendor)
+	_, prompt, completion := switches.GetTokenCounts(choice, llm.Vendor)
 	return Completion{
-		Text:             strings.TrimSpace(resp.Choices[0].Content),
+		Text:             strings.TrimSpace(choice.Content),
 		Model:            model,
 		PromptTokens:     prompt,
 		CompletionTokens: completion,
 	}, nil
+}
+
+// answerChoice returns the choice that holds the answer: the first with
+// text. A model that thinks first (Claude Sonnet 5.5 and others) returns its
+// thinking block as an earlier choice with no text. With no text anywhere it
+// is the first choice; nil when there is none.
+func answerChoice(resp *llms.ContentResponse) *llms.ContentChoice {
+	if resp == nil {
+		return nil
+	}
+	var first *llms.ContentChoice
+	for _, c := range resp.Choices {
+		if c == nil {
+			continue
+		}
+		if first == nil {
+			first = c
+		}
+		if strings.TrimSpace(c.Content) != "" {
+			return c
+		}
+	}
+	return first
 }
 
 // driver returns the chat driver for llm, building it on a miss. The key
