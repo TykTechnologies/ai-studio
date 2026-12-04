@@ -145,9 +145,9 @@ var optionIssuers = []models.TokenIssuer{
 	{ID: 2, Name: "Okta", Slug: "okta", Enabled: false, IssuerURL: "https://okta.example.com"},
 }
 
-// GET /token-auth/issuer-options: 403 without write on any endpoint
-// resource; a writer in one Workspace only gets the names, and never an
-// issuer's configuration.
+// GET /token-auth/issuer-options: 403 without write on an endpoint resource
+// or on Apps; an App writer (who binds an App's client) and a writer in one
+// Workspace only get the names, and never an issuer's configuration.
 func TestListTokenIssuerOptions(t *testing.T) {
 	run := func(g authz.Grants) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -158,8 +158,13 @@ func TestListTokenIssuerOptions(t *testing.T) {
 		return w
 	}
 
-	w := run(authz.GlobalGrants(authz.NewSet(authz.Read("llms"), authz.Write("apps"))))
-	assert.Equal(t, http.StatusForbidden, w.Code, "read on endpoints and write on Apps are not enough")
+	w := run(authz.GlobalGrants(authz.NewSet(authz.Read("llms"), authz.Read("apps"))))
+	assert.Equal(t, http.StatusForbidden, w.Code, "read on endpoints and Apps is not enough")
+
+	w = run(authz.GlobalGrants(authz.NewSet(authz.Write("apps"))))
+	require.Equal(t, http.StatusOK, w.Code, "an App writer picks the issuer of the App's client: %s", w.Body.String())
+	assert.NotContains(t, w.Body.String(), "s3cret")
+	assert.NotContains(t, w.Body.String(), "login.example.com")
 
 	w = run(authz.Grants{Global: authz.NewSet(), Workspaces: map[uint]authz.Set{3: authz.NewSet(authz.Write("tools"))}})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
