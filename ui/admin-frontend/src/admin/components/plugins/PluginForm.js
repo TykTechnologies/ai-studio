@@ -48,6 +48,8 @@ import usePluginPolicy from '../../hooks/usePluginPolicy';
 import EdgeAvailabilitySection from '../common/EdgeAvailabilitySection';
 import PublishSwitch from "../rbac/PublishSwitch";
 import { P } from "../../rbac/permissions";
+import { useIsEnterprise } from "../../context/EditionContext";
+import { EndpointTokenAuthSection, useEndpointTokenAuthEditor } from "../token-auth/EndpointTokenAuthSection";
 import PluginConfigurationSection from './PluginConfigurationSection';
 import ScopeReviewSection from './ScopeReviewSection';
 import AllowInternalHostSwitch from '../common/AllowInternalHostSwitch';
@@ -87,11 +89,23 @@ const PluginForm = ({ mode = 'create' }) => {
   const [configError, setConfigError] = useState(null);
   const [loaded, setLoaded] = useState(false);
 
+  // Token authentication (Enterprise) on the plugin's custom endpoints:
+  // shown for a plugin with the custom_endpoint hook, saved after the plugin.
+  const isEnterprise = useIsEnterprise();
+  const hasCustomEndpoints =
+    formData.hookType === 'custom_endpoint' || formData.hookTypes.includes('custom_endpoint');
+  const tokenAuth = useEndpointTokenAuthEditor({
+    resource: 'plugins',
+    id: isEdit ? id : undefined,
+    active: isEnterprise && hasCustomEndpoints,
+    permission: P.PLUGINS_WRITE,
+  });
+
   // Unsaved-changes tracking. The raw configuration text is included so an
   // edit that is not (yet) valid JSON still counts as a change.
   const { markSaved } = useUnsavedForm(
-    { ...formData, configJson },
-    { ready: !isEdit || loaded }
+    { ...formData, configJson, tokenAuth: tokenAuth.value },
+    { ready: !isEdit || (loaded && tokenAuth.ready) }
   );
   const confirmNavigation = useConfirmNavigation();
   const handleCancel = () => confirmNavigation(() => navigate('/admin/plugins'));
@@ -290,11 +304,15 @@ const PluginForm = ({ mode = 'create' }) => {
         allowInternalHost: formData.allowInternalHost,
       };
 
+      let pluginId = isEdit ? id : null;
       if (isEdit) {
         await pluginService.updatePlugin(id, submissionData);
       } else {
-        await pluginService.createPlugin(submissionData);
+        pluginId = (await pluginService.createPlugin(submissionData))?.id;
       }
+      // The plugin exists now: a refused token authentication is reported,
+      // not retried. Only a plugin with custom endpoints has any.
+      const tokenAuthError = pluginId ? await tokenAuth.save(pluginId) : null;
 
       markSaved();
       if (isEdit && formData.command !== originalCommand) {
@@ -304,13 +322,19 @@ const PluginForm = ({ mode = 'create' }) => {
         await reviewScopesAfterCommandChange();
         setSnackbar({
           open: true,
-          message: 'Plugin saved. Its command changed, so review and approve its scopes.',
-          severity: 'info',
+          message: tokenAuthError
+            ? `Plugin saved, but token authentication was not saved: ${tokenAuthError}. Its command changed, so review and approve its scopes.`
+            : 'Plugin saved. Its command changed, so review and approve its scopes.',
+          severity: tokenAuthError ? 'warning' : 'info',
         });
         return;
       }
       navigate('/admin/plugins', {
-        state: { snackbar: { message: isEdit ? 'Plugin updated successfully' : 'Plugin created successfully', severity: 'success' } },
+        state: {
+          snackbar: tokenAuthError
+            ? { message: `${isEdit ? 'Plugin updated' : 'Plugin created'}, but token authentication was not saved: ${tokenAuthError}`, severity: 'warning' }
+            : { message: isEdit ? 'Plugin updated successfully' : 'Plugin created successfully', severity: 'success' },
+        },
       });
     } catch (error) {
       console.error('Error saving plugin:', error);
@@ -582,6 +606,12 @@ const PluginForm = ({ mode = 'create' }) => {
                 loading={scopeLoading}
                 disabled={scopeLoading}
               />
+            </Box>
+          )}
+
+          {isEnterprise && hasCustomEndpoints && (
+            <Box sx={{ mb: 3 }}>
+              <EndpointTokenAuthSection {...tokenAuth.sectionProps} />
             </Box>
           )}
 

@@ -62,18 +62,18 @@ export const useIssuerOptions = (active = true) => {
  */
 export const useEndpointTokenAuth = ({ resource, id, active }) => {
   const [value, setValue] = useState(EMPTY_TOKEN_AUTH);
-  const [ready, setReady] = useState(!active || !id);
+  // The endpoint whose load finished; ready is derived from it, so turning
+  // active on (e.g. once a plugin's hooks are known) is not ready at once.
+  const [loadedKey, setLoadedKey] = useState(null);
   const [error, setError] = useState("");
   const [issuers, setIssuers] = useState([]);
   const stored = useRef(EMPTY_TOKEN_AUTH);
+  const key = `${resource}/${id}`;
+  const ready = !active || !id || loadedKey === key;
 
   useEffect(() => {
-    if (!active || !id) {
-      setReady(true);
-      return undefined;
-    }
+    if (!active || !id) return undefined;
     let live = true;
-    setReady(false);
     setError("");
     apiClient
       .get(`/${resource}/${id}/token-auth`)
@@ -85,7 +85,7 @@ export const useEndpointTokenAuth = ({ resource, id, active }) => {
         setIssuers(res.data?.data?.issuers || []);
       })
       .catch((err) => live && setError(apiErrorText(err, "Could not load token authentication.")))
-      .finally(() => live && setReady(true));
+      .finally(() => live && setLoadedKey(`${resource}/${id}`));
     return () => {
       live = false;
     };
@@ -106,6 +106,45 @@ export const useEndpointTokenAuth = ({ resource, id, active }) => {
   );
 
   return { value, setValue, ready, error, issuers, save };
+};
+
+/**
+ * Whether the caller may write an endpoint's token authentication, which
+ * follows write on the endpoint in its Workspace: on Edit the stored one
+ * (globally for an endpoint without one, e.g. a plugin), on Create the
+ * chosen one; with none chosen, whoever may create the endpoint may write
+ * it (the landing rule places it where they hold write).
+ */
+export const useCanWriteEndpointTokenAuth = (permission, { id, storedWorkspaceId = null, chosenWorkspaceId = null }) => {
+  const { can, canIn, canAnywhere } = usePermissions();
+  const workspaceId = id ? storedWorkspaceId : chosenWorkspaceId;
+  if (!canIn) return can(permission);
+  if (workspaceId !== null && workspaceId !== undefined) return canIn(workspaceId, permission);
+  if (id || !canAnywhere) return can(permission);
+  return canAnywhere(permission);
+};
+
+/**
+ * Everything an endpoint editor needs for its Token authentication section:
+ * the form state (useEndpointTokenAuth), the write gate and the section's
+ * props. `active` is the Enterprise Edition. Render
+ * <EndpointTokenAuthSection {...editor.sectionProps} /> when it is active,
+ * include editor.value and editor.ready in the unsaved-changes tracking, and
+ * call editor.save(objectId) after the endpoint is saved.
+ */
+export const useEndpointTokenAuthEditor = ({ resource, id, active, permission, storedWorkspaceId, chosenWorkspaceId }) => {
+  const state = useEndpointTokenAuth({ resource, id, active });
+  const canWrite = useCanWriteEndpointTokenAuth(permission, { id, storedWorkspaceId, chosenWorkspaceId });
+  return {
+    ...state,
+    sectionProps: {
+      value: state.value,
+      onChange: state.setValue,
+      error: state.error,
+      issuers: state.issuers,
+      readOnly: !canWrite,
+    },
+  };
 };
 
 const issuerLabel = (i) => (i.enabled ? i.name : `${i.name} (disabled)`);
@@ -203,11 +242,14 @@ export const EndpointTokenAuthSection = ({ value, onChange, readOnly = false, er
 
 /**
  * Read-only summary for an endpoint's detail page. Loads its own data;
- * parents render it only in the Enterprise Edition. `canEdit` (write on
- * the endpoint) is what lets it check for "no issuers configured yet";
- * readers skip that call.
+ * parents render it only in the Enterprise Edition. Callers with
+ * `permission` (write on the endpoint) in `workspaceId` (omitted for a
+ * global endpoint such as a plugin) are told when no issuer is configured
+ * yet; readers skip that call.
  */
-export const EndpointTokenAuthSummary = ({ resource, id, canEdit = false }) => {
+export const EndpointTokenAuthSummary = ({ resource, id, permission, workspaceId }) => {
+  const { can, canIn } = usePermissions();
+  const canEdit = workspaceId !== undefined && canIn ? canIn(workspaceId, permission) : can(permission);
   const issuers = useIssuerOptions(canEdit);
   const [value, setValue] = useState(null);
   const [error, setError] = useState("");

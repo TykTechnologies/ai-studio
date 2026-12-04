@@ -58,6 +58,8 @@ import { isValidPrivacyScore } from "../common/privacy/privacyLevels";
 import PublishSwitch from "../rbac/PublishSwitch";
 import { P } from "../../rbac/permissions";
 import { usePermissions } from "../../context/PermissionsContext";
+import { useEdition } from "../../context/EditionContext";
+import { EndpointTokenAuthSection, useEndpointTokenAuthEditor } from "../token-auth/EndpointTokenAuthSection";
 import WorkspaceSelect from "../workspaces/WorkspaceSelect";
 import { useCanMove, workspaceFieldError } from "../workspaces/workspaceFields";
 import { parseOpenAPIOperations } from "../../utils/openapiOperations";
@@ -640,6 +642,17 @@ const ToolForm = () => {
     setLoadedFilterIds(selectedIds);
   };
 
+  // Token authentication (Enterprise): saved right after the tool.
+  const { isEnterprise } = useEdition();
+  const tokenAuth = useEndpointTokenAuthEditor({
+    resource: "tools",
+    id,
+    active: isEnterprise,
+    permission: P.TOOLS_WRITE,
+    storedWorkspaceId: originalWorkspaceId,
+    chosenWorkspaceId: tool.workspace_id ?? null,
+  });
+
   // Unsaved-changes tracking over everything the form saves. Uploaded files
   // are excluded: the upload itself commits on selection.
   const { markSaved } = useUnsavedForm(
@@ -648,8 +661,9 @@ const ToolForm = () => {
       governedMetadata,
       dependencyIds: toolDependencies.map((dep) => String(dep.id)),
       filterIds: toolFilters.map((filter) => String(filter.id)),
+      tokenAuth: tokenAuth.value,
     },
-    { ready: !id || loaded },
+    { ready: !id || (loaded && tokenAuth.ready) },
   );
   const confirmNavigation = useConfirmNavigation();
   const handleCancel = () => confirmNavigation(() => navigate("/admin/tools"));
@@ -710,13 +724,19 @@ const ToolForm = () => {
 
       await syncDependencies(savedToolId);
       await syncFilters(savedToolId);
+      // The tool exists now: a refused token authentication is reported,
+      // not retried.
+      const tokenAuthError = await tokenAuth.save(savedToolId);
 
       markSaved();
-      const metadataWarning = governedMetadataSaveWarning(toolResponse);
+      const warnings = [
+        governedMetadataSaveWarning(toolResponse),
+        tokenAuthError && `token authentication was not saved: ${tokenAuthError}`,
+      ].filter(Boolean);
       navigate("/admin/tools", {
         state: {
-          snackbar: metadataWarning
-            ? { message: `${id ? "Tool updated" : "Tool created"}, but ${metadataWarning}`, severity: "warning" }
+          snackbar: warnings.length
+            ? { message: `${id ? "Tool updated" : "Tool created"}, but ${warnings.join("; ")}`, severity: "warning" }
             : { message: id ? "Tool updated successfully" : "Tool created successfully", severity: "success" },
         },
       });
@@ -1209,6 +1229,12 @@ const ToolForm = () => {
             contentModeMax={tool.tracing_content_mode_max}
             onContentModeMaxChange={(v) => setTool((prev) => ({ ...prev, tracing_content_mode_max: v }))}
           />
+
+          {isEnterprise && (
+            <Box sx={{ mt: 3 }}>
+              <EndpointTokenAuthSection {...tokenAuth.sectionProps} />
+            </Box>
+          )}
 
           {/* Governance metadata (Enterprise; hidden when no schema applies) */}
           <GovernedMetadataFields
