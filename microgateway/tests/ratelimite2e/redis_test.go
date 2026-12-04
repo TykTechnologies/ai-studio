@@ -68,11 +68,16 @@ func TestTwoEdgesShareOneRedis(t *testing.T) {
 	up := newUpstream(t)
 	const runs = 20
 	t.Run("requests", func(t *testing.T) {
-		rules := []*pb.RateLimitRule{rule("shared-rpm", "requests", 20, "app_id")}
+		// An hour's window, and no burst across a bucket boundary (see
+		// clearOfBucketEdge).
+		r := rule("shared-rpm", "requests", 20, "app_id")
+		r.WindowSeconds = 3600
+		rules := []*pb.RateLimitRule{r}
 		a := startEdge(t, up, edgeOptions{rules: rules, settings: redisSettings(t, url)})
 		b := startEdge(t, up, edgeOptions{rules: rules, settings: redisSettings(t, url)})
 		for run := 0; run < runs; run++ {
 			redisURL(t) // flushed: a fresh window each run
+			clearOfBucketEdge(r.WindowSeconds, 10*time.Second)
 			admitted, refused := burst(t, []*edge{a, b}, 30)
 			require.Equal(t, 20, admitted, "run %d: refused %d", run, refused)
 		}
@@ -113,6 +118,7 @@ func TestTwoEdgesShareOneRedis(t *testing.T) {
 		// One by one, alternating the edges, each response's tokens counted
 		// in Redis before the next request: exactly 10 admitted in total.
 		redisURL(t)
+		clearOfBucketEdge(r.WindowSeconds, 30*time.Second)
 		admitted, refused := 0, 0
 		for i := 0; i < 14; i++ {
 			e := []*edge{a, b}[i%2]
@@ -140,12 +146,30 @@ func TestTwoEdgesShareOneRedis(t *testing.T) {
 		worst := 0
 		for run := 0; run < runs; run++ {
 			redisURL(t)
+			clearOfBucketEdge(r.WindowSeconds, 10*time.Second)
 			admitted, _ := burst(t, []*edge{a, b}, 15)
 			require.GreaterOrEqual(t, admitted, 10, "run %d", run)
 			worst = max(worst, admitted)
+			// Tokens are counted after the response is sent, so wait for
+			// all of them before the next run's flush, or a late count
+			// lands in that run's fresh window.
+			require.Eventually(t, func() bool { return redisWindowTotal(t) == 10*admitted }, 5*time.Second, 50*time.Millisecond,
+				"run %d: the tokens of the %d admitted responses were not counted in Redis", run, admitted)
 		}
 		t.Logf("tokens rule, limit 100 (10 per request), 30 concurrent requests over two edges: at most %d admitted in %d runs (exactly 10 one by one)", worst, runs)
 	})
+}
+
+// clearOfBucketEdge waits for the next window bucket when less than need is
+// left in the current one. A burst across a bucket boundary is counted over
+// both buckets, and the sliding window rounds the previous bucket's weighted
+// count down, which can admit one request more than the limit.
+func clearOfBucketEdge(windowSeconds int32, need time.Duration) {
+	w := time.Duration(windowSeconds) * time.Second
+	now := time.Now()
+	if left := w - time.Duration(now.UnixNano()%int64(w)); left < need {
+		time.Sleep(left + 100*time.Millisecond)
+	}
 }
 
 // redisWindowTotal is the sum of the window counters in Redis.
