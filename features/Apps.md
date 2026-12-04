@@ -76,6 +76,10 @@ The Apps feature in Midsommar provides a way to create, configure, and manage AI
   * `POST /apps/{app_id}/tools/{tool_id}`: Associate a tool with an app.
   * `DELETE /apps/{app_id}/tools/{tool_id}`: Disassociate a tool from an app.
 
+* **Token client approval (Enterprise, TAS-51):**
+  * `POST /apps/{id}/token-binding/approve`: Approve an App awaiting approval for its token client. All or nothing: the App and its key are activated, the governance flag is cleared and the binding approved; on failure the binding stays pending and the App inactive and flagged. 409 if the App is not awaiting approval; 402 in the Community Edition.
+  * `POST /apps/{id}/token-binding/reject`: Reject it; the App is deleted (with its binding). Same 409 and 402.
+
 **4. UI Components**
 
 * **App List Page:**
@@ -115,3 +119,13 @@ The Apps feature in Midsommar provides a way to create, configure, and manage AI
 * **App-Specific Tool Configurations:** Allow apps to have custom configurations for subscribed tools.
 
 **Declarative management:** Apps can be created, updated and deleted by a caller-defined `external_id` (`PUT /api/v1/apps/by-external-id/{external_id}`); see [External IDs](ExternalIDs.md).
+
+**Auto-provisioned Apps (Enterprise, TAS-51):** a token client with no App binding can be given one on its first request. The edge asks the control plane over the config-sync gRPC call `ProvisionTokenClient` (answers READY with the App, PENDING or REFUSED), bounded by the token auth settings' `provision_timeout_seconds`. One call per client at a time is made; a pending answer is cached for 10 minutes and a refusal for 1 minute. On the control plane:
+
+* A client already live in the edge's namespace is READY with its App.
+* Otherwise the template mappings are matched against the token's permissions. The edge's own matching is never used. The App gets the union of the matched templates' LLMs, tools and data sources and the largest budget, and the system user as its owner. It is named `Auto: <first template> [<first 8 characters of the client ID>]`, and is global, in the default Workspace.
+* If approval is required (the settings' default, or any matched mapping's override), the App is made inactive and flagged (`oauth2_pending_approval`) before the binding is written, and the binding is pending. If it cannot be deactivated, it is deleted. Admins are notified once. Activating the App counts as approval.
+* Otherwise the App's key is activated before the binding is written, and the client is served at once.
+* An approved client whose App is inactive, or whose key is inactive, is refused.
+* Turning approval off approves a waiting App on its client's next request, judged on what it was provisioned with, unless a mapping it came from was removed.
+* Across replicas, the binding's unique client index makes one App win.
