@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -107,4 +108,54 @@ func TestEndpointsWithTokenAuth_NoDatabase(t *testing.T) {
 	var nilService *Service
 	_, err = nilService.EndpointsWithTokenAuth(context.Background())
 	assert.Error(t, err)
+}
+
+// A failed read is shared by the requests that waited for it: they fail
+// closed together instead of each reading again in turn (a lock convoy);
+// a later request reads again. (Visor on #1272)
+func TestEndpointsWithTokenAuth_FailedReadShared(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, studiodb.Migrate(db))
+	svc := NewService(db)
+
+	var mu sync.Mutex
+	reads, failing := 0, true
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:endpoint_token_auth_fails", func(tx *gorm.DB) {
+		if tx.Statement.Table != "endpoint_token_auths" {
+			return
+		}
+		mu.Lock()
+		reads++
+		fail := failing
+		mu.Unlock()
+		time.Sleep(50 * time.Millisecond) // the others queue meanwhile
+		if fail {
+			_ = tx.AddError(errors.New("database is unavailable"))
+		}
+	}))
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, err := svc.EndpointsWithTokenAuth(context.Background())
+			assert.Error(t, err, "fails closed")
+		}()
+	}
+	close(start)
+	wg.Wait()
+	mu.Lock()
+	assert.Equal(t, 1, reads, "one read for the requests that queued behind it")
+	failing = false
+	mu.Unlock()
+
+	_, err = svc.EndpointsWithTokenAuth(context.Background())
+	require.NoError(t, err, "a later request reads again")
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, 2, reads)
 }

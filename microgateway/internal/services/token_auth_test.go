@@ -339,3 +339,50 @@ func TestTokenAuthenticator(t *testing.T) {
 		assert.Equal(t, "idp", last.Issuers[0].Slug)
 	})
 }
+
+// A failed reload of the endpoints' token auth is shared by the requests
+// that waited for it: they refuse together instead of each reading again
+// in turn; a later request reads again. (Visor on #1272)
+func TestTokenAuthenticator_FailedReloadShared(t *testing.T) {
+	db := setupEdgeSyncTestDB(t)
+	var mu sync.Mutex
+	reads, failing := 0, true
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:endpoint_token_auth_fails", func(tx *gorm.DB) {
+		if tx.Statement.Table != "endpoint_token_auths" {
+			return
+		}
+		mu.Lock()
+		reads++
+		fail := failing
+		mu.Unlock()
+		time.Sleep(50 * time.Millisecond) // the others queue meanwhile
+		if fail {
+			_ = tx.AddError(errors.New("database is unavailable"))
+		}
+	}))
+	a := NewTokenAuthenticator(db, tokenFakeDecrypt, nil)
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, _, err := a.Endpoint(database.EndpointTypeLLM, 3)
+			assert.Error(t, err, "refused")
+		}()
+	}
+	close(start)
+	wg.Wait()
+	mu.Lock()
+	assert.Equal(t, 1, reads, "one read for the requests that queued behind it")
+	failing = false
+	mu.Unlock()
+
+	_, _, err := a.Endpoint(database.EndpointTypeLLM, 3)
+	require.NoError(t, err, "a later request reads again")
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, 2, reads)
+}

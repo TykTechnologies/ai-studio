@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
@@ -42,6 +43,11 @@ type TokenAuthenticator struct {
 	// read without a lock on every request; reloadMu serialises reloads.
 	endpoints atomic.Pointer[endpointTokenAuths]
 	reloadMu  sync.Mutex
+	// reloadErrAt and reloadErr are the last failed reload (under
+	// reloadMu): the requests that waited for it share its error instead
+	// of each reading again in turn.
+	reloadErrAt time.Time
+	reloadErr   error
 }
 
 // fedTokenAuth names the installed snapshot the validator was fed (from
@@ -82,11 +88,21 @@ func (a *TokenAuthenticator) Endpoint(objectType string, id uint) (setting Endpo
 	gen := database.ConfigGeneration()
 	cur := a.endpoints.Load()
 	if cur == nil || cur.gen != gen {
+		start := time.Now()
 		a.reloadMu.Lock()
 		defer a.reloadMu.Unlock()
+		// Read again under the lock (and before the Find): a reload never
+		// stores an older generation over a newer one.
+		gen = database.ConfigGeneration()
 		if cur = a.endpoints.Load(); cur == nil || cur.gen != gen {
+			if a.reloadErrAt.After(start) {
+				// A reload that began after this request arrived failed:
+				// refuse with it. A later request reads again.
+				return EndpointTokenAuthSetting{}, false, a.reloadErr
+			}
 			var rows []database.EndpointTokenAuth
 			if err := a.db.Find(&rows).Error; err != nil {
+				a.reloadErrAt, a.reloadErr = time.Now(), err
 				return EndpointTokenAuthSetting{}, false, err
 			}
 			m := make(map[endpointKey]EndpointTokenAuthSetting, len(rows))
@@ -143,6 +159,9 @@ func (a *TokenAuthenticator) feed() {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// Read again under the lock: a feed that ran while this one waited
+	// may already have fed the newer snapshot.
+	snap = installedTokenAuth.Load()
 	if f := a.fed.Load(); f != nil && f.from == snap {
 		return
 	}

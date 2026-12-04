@@ -37,6 +37,11 @@ const embeddedTokenAuthReadTimeout = 5 * time.Second
 type embeddedTokenAuthCache struct {
 	cur       atomic.Pointer[embeddedTokenAuthSet]
 	refreshMu sync.Mutex
+	// errAt and err are the last failed read (under refreshMu): the
+	// requests that waited for it share its error instead of each reading
+	// again in turn.
+	errAt time.Time
+	err   error
 }
 
 type embeddedTokenAuthSet struct {
@@ -63,10 +68,16 @@ func (s *Service) EndpointsWithTokenAuth(ctx context.Context) (map[string]bool, 
 	if cur := c.cur.Load(); cur.fresh() {
 		return cur.set, nil
 	}
+	start := time.Now()
 	c.refreshMu.Lock()
 	defer c.refreshMu.Unlock()
 	if cur := c.cur.Load(); cur.fresh() {
 		return cur.set, nil
+	}
+	if c.errAt.After(start) {
+		// A read that began after this request arrived failed: fail
+		// closed with it. A later request reads again.
+		return nil, c.err
 	}
 	// Not cancelled with this request: the requests waiting here take
 	// what it reads. Bounded, so a stalled database fails these requests
@@ -75,6 +86,7 @@ func (s *Service) EndpointsWithTokenAuth(ctx context.Context) (map[string]bool, 
 	defer cancel()
 	rows, err := models.ListEndpointTokenAuth(s.DB.WithContext(readCtx))
 	if err != nil {
+		c.errAt, c.err = time.Now(), err
 		return nil, err
 	}
 	set := make(map[string]bool, len(rows))
