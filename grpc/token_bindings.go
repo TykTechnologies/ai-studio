@@ -99,6 +99,11 @@ func (s *ControlServer) namespaceTokenBindings(namespace string) (tokenbinding.T
 	return table, hash, nil
 }
 
+// tokenBindingMsgKey names a binding table message: a namespace's table
+// with hash to, in full (from "") or as the delta from the table with hash
+// from.
+type tokenBindingMsgKey struct{ namespace, from, to string }
+
 // edgeTokenBindings is what this replica last sent one edge.
 type edgeTokenBindings struct {
 	mu   sync.Mutex
@@ -172,7 +177,11 @@ func liveTokenBindings(db *gorm.DB, namespace string) (tokenbinding.Table, error
 // from what was sent, and nothing when that is unchanged. The table is read
 // under the edge's lock, so a full table and a delta sent at the same time
 // leave in the order they were read.
-func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream pb.ConfigurationSyncService_SubscribeToChangesServer, full bool) error {
+//
+// msgs, when given (a push), keeps the messages built for this call's
+// edges: edges of a namespace that hold the same table get the same
+// message, built once. Only one goroutine uses it.
+func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream pb.ConfigurationSyncService_SubscribeToChangesServer, full bool, msgs map[tokenBindingMsgKey]*pb.TokenBindingTable) error {
 	if stream == nil {
 		return fmt.Errorf("edge %s has no stream", edge.EdgeID)
 	}
@@ -183,14 +192,22 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 	if err != nil {
 		return fmt.Errorf("read the token binding table: %w", err)
 	}
-	var msg *pb.TokenBindingTable
-	switch {
-	case full || tb.sent == nil:
-		msg = tokenbinding.Full(table)
-	case tb.hash == hash:
+	key := tokenBindingMsgKey{namespace: models.CanonicalNamespace(edge.Namespace), from: tb.hash, to: hash}
+	if full || tb.sent == nil {
+		key.from = "" // the full table
+	} else if tb.hash == hash {
 		return nil
-	default:
-		msg = tokenbinding.Delta(tb.sent, tb.hash, table)
+	}
+	msg := msgs[key]
+	if msg == nil {
+		if key.from == "" {
+			msg = tokenbinding.Full(table)
+		} else {
+			msg = tokenbinding.Delta(tb.sent, tb.hash, table)
+		}
+		if msgs != nil {
+			msgs[key] = msg
+		}
 	}
 	if err := stream.Send(&pb.ControlMessage{Message: &pb.ControlMessage_TokenBindings{TokenBindings: msg}}); err != nil {
 		// Unknown to us now: the next send is in full.
@@ -264,9 +281,10 @@ func (s *ControlServer) pushTokenBindings() {
 	}
 	s.edgeMutex.RUnlock()
 
+	msgs := map[tokenBindingMsgKey]*pb.TokenBindingTable{}
 	for _, t := range targets {
 		edge := t.edge
-		if err := s.sendTokenBindings(edge, t.stream, false); err != nil {
+		if err := s.sendTokenBindings(edge, t.stream, false, msgs); err != nil {
 			// The edge catches up from the heartbeat hash.
 			logger.Log.Warn().Err(err).Str("edge_id", edge.EdgeID).Msg("Failed to send the token binding table; the edge catches up at its next heartbeat")
 		}

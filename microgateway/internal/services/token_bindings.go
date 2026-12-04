@@ -74,7 +74,12 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 		return err
 	}
 	// In use at once (a revocation must not wait on the disk), then stored.
-	hash := next.Hash()
+	// tokenbinding.Apply checked the message's hash against the table; only
+	// a full table sent without one is hashed here.
+	hash := msg.Hash
+	if hash == "" {
+		hash = next.Hash()
+	}
 	s.mu.Lock()
 	s.table, s.hash = next, hash
 	s.mu.Unlock()

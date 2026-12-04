@@ -444,6 +444,19 @@ func TestPushTokenBindingsReadsANamespaceOnce(t *testing.T) {
 		require.Len(t, tokenBindingMessages(st), 1, id)
 	}
 	assert.EqualValues(t, 2, reads.n.Load(), "one read per namespace (default and eu), not per edge")
+	assert.Same(t, tokenBindingMessages(streams["d1"])[0], tokenBindingMessages(streams["d2"])[0], "one full table built per namespace")
+
+	// A change: the delta is built once for the namespace's edges too.
+	b := liveTestApp(t, db)
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: b.ID, IssuerID: 1, ClientID: "c2", ApprovalStatus: models.TokenBindingApproved}).Error)
+	server.tokenBindingTables.invalidate()
+	server.pushTokenBindings()
+	for id, st := range streams {
+		require.Len(t, tokenBindingMessages(st), 2, id)
+		assert.False(t, tokenBindingMessages(st)[1].Full, id)
+	}
+	assert.Same(t, tokenBindingMessages(streams["d1"])[1], tokenBindingMessages(streams["d2"])[1], "one delta built per namespace")
+	assert.NotSame(t, tokenBindingMessages(streams["d1"])[1], tokenBindingMessages(streams["eu1"])[1])
 }
 
 // Heartbeats read the cached hash; a change event drops it, so the next
