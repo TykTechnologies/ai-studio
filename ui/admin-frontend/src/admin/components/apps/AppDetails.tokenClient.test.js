@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
@@ -104,6 +104,21 @@ it("returns to the Apps list once the App is rejected", async () => {
       state: { snackbar: { message: "App rejected and deleted", severity: "success" } },
     }),
   );
+});
+
+it("gates Approve on apps:publish and Reject on apps:delete", async () => {
+  mockGranted = (p) => p !== "apps:publish";
+  renderDetails();
+  let banner = await screen.findByTestId("token-client-pending");
+  expect(within(banner).queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+  expect(within(banner).getByRole("button", { name: "Reject" })).toBeInTheDocument();
+  cleanup();
+
+  mockGranted = (p) => p !== "apps:delete";
+  renderDetails();
+  banner = await screen.findByTestId("token-client-pending");
+  expect(within(banner).getByRole("button", { name: "Approve" })).toBeInTheDocument();
+  expect(within(banner).queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
 });
 
 it("has no OAuth client panel in the Community Edition", async () => {

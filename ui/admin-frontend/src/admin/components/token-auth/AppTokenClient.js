@@ -244,7 +244,7 @@ const useAppNames = (ids) => {
 };
 
 /** The approval banner of an App awaiting approval for its client. */
-const PendingBanner = ({ appId, binding, canWrite, onApproved, onRejected }) => {
+const PendingBanner = ({ appId, binding, canApprove, canReject, onApproved, onRejected }) => {
   const templates = binding.provisioned_template_ids || [];
   const names = useAppNames(templates);
   const [busy, setBusy] = useState(false);
@@ -286,14 +286,18 @@ const PendingBanner = ({ appId, binding, canWrite, onApproved, onRejected }) => 
         ))}
       </Box>
       {error && <Typography color="error" variant="body2">{error}</Typography>}
-      {canWrite && (
+      {(canApprove || canReject) && (
         <Box sx={{ display: "flex", gap: 1 }}>
-          <Button variant="contained" size="small" disabled={busy} onClick={() => act("approve")}>
-            Approve
-          </Button>
-          <Button variant="outlined" color="error" size="small" disabled={busy} onClick={() => setConfirming(true)}>
-            Reject
-          </Button>
+          {canApprove && (
+            <Button variant="contained" size="small" disabled={busy} onClick={() => act("approve")}>
+              Approve
+            </Button>
+          )}
+          {canReject && (
+            <Button variant="outlined" color="error" size="small" disabled={busy} onClick={() => setConfirming(true)}>
+              Reject
+            </Button>
+          )}
         </Box>
       )}
       <ConfirmationDialog
@@ -315,11 +319,12 @@ const PendingBanner = ({ appId, binding, canWrite, onApproved, onRejected }) => 
 /**
  * The "OAuth client" section of the App detail page: the approval banner of
  * a pending App, and the client, editable in place by App writers. Loads its
- * own data; parents render it only in the Enterprise Edition. `onApproved`
- * reloads the App (it is now active); `onRejected` leaves the page (the App
- * is gone).
+ * own data; parents render it only in the Enterprise Edition. Approving needs
+ * `canApprove` (apps:publish, as activating an App) and rejecting `canReject`
+ * (apps:delete, as the App is deleted). `onApproved` reloads the App (it is
+ * now active); `onRejected` leaves the page (the App is gone).
  */
-export const AppTokenClientPanel = ({ appId, canWrite, onApproved, onRejected }) => {
+export const AppTokenClientPanel = ({ appId, canWrite, canApprove, canReject, onApproved, onRejected }) => {
   const client = useAppTokenClient({ appId, active: true });
   const issuers = useIssuerOptions(canWrite && !client.loadError);
   const [saved, setSaved] = useState(false);
@@ -342,7 +347,8 @@ export const AppTokenClientPanel = ({ appId, canWrite, onApproved, onRejected })
         <PendingBanner
           appId={appId}
           binding={binding}
-          canWrite={canWrite}
+          canApprove={canApprove}
+          canReject={canReject}
           onApproved={() => {
             client.reload();
             onApproved();

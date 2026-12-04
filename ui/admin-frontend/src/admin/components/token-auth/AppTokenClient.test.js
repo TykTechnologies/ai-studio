@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter } from "react-router-dom";
@@ -59,7 +59,7 @@ const renderPanel = (props = {}) => {
   render(
     <ThemeProvider theme={testTheme}>
       <MemoryRouter>
-        <AppTokenClientPanel appId="7" canWrite onApproved={onApproved} onRejected={onRejected} {...props} />
+        <AppTokenClientPanel appId="7" canWrite canApprove canReject onApproved={onApproved} onRejected={onRejected} {...props} />
       </MemoryRouter>
     </ThemeProvider>,
   );
@@ -160,7 +160,22 @@ it("asks before rejecting, then rejects", async () => {
 
 it("shows a pending App's banner without actions to a reader", async () => {
   binding = pending;
-  renderPanel({ canWrite: false });
+  renderPanel({ canWrite: false, canApprove: false, canReject: false });
   const banner = await screen.findByTestId("token-client-pending");
   expect(within(banner).queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+  expect(within(banner).queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
+});
+
+it("offers Approve only with canApprove and Reject only with canReject", async () => {
+  binding = pending;
+  renderPanel({ canApprove: false });
+  let banner = await screen.findByTestId("token-client-pending");
+  expect(within(banner).queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+  expect(within(banner).getByRole("button", { name: "Reject" })).toBeInTheDocument();
+  cleanup();
+
+  renderPanel({ canReject: false });
+  banner = await screen.findByTestId("token-client-pending");
+  expect(within(banner).getByRole("button", { name: "Approve" })).toBeInTheDocument();
+  expect(within(banner).queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
 });

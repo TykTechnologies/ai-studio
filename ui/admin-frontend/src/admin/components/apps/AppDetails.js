@@ -960,6 +960,8 @@ const AppDetails = () => {
           <AppTokenClientPanel
             appId={id}
             canWrite={canOnApp(P.APPS_WRITE)}
+            canApprove={canOnApp(P.APPS_PUBLISH)}
+            canReject={canOnApp(P.APPS_DELETE)}
             onApproved={fetchAppDetails}
             onRejected={() =>
               navigate("/admin/apps", { state: { snackbar: { message: "App rejected and deleted", severity: "success" } } })
