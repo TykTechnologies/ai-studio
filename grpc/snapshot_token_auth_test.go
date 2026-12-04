@@ -332,7 +332,7 @@ func testTokenBindingTableOnTheStream(t *testing.T, server *ControlServer, db *g
 	assert.Equal(t, delta.Hash, applied.Hash())
 
 	// Nothing changed: nothing is sent.
-	server.pushTokenBindings()
+	<-server.pushTokenBindings()
 	assert.Len(t, tokenBindingMessages(stream), 2)
 
 	// Asked for: the full table.
@@ -366,7 +366,7 @@ func TestPushTokenBindingsSkipsDisconnectedEdges(t *testing.T) {
 	server.edgeConnections["live"] = &EdgeInstanceConnection{EdgeID: "live", Namespace: "default", Stream: live, LastHeartbeat: time.Now()}
 	server.edgeMutex.Unlock()
 
-	assert.NotPanics(t, server.pushTokenBindings)
+	assert.NotPanics(t, func() { <-server.pushTokenBindings() })
 	assert.Empty(t, tokenBindingMessages(ended))
 	require.Len(t, tokenBindingMessages(live), 1)
 	assert.True(t, tokenBindingMessages(live)[0].Full, "nothing sent before: the full table")
@@ -439,7 +439,7 @@ func TestPushTokenBindingsReadsANamespaceOnce(t *testing.T) {
 	server.edgeMutex.Unlock()
 	reads.n.Store(0)
 
-	server.pushTokenBindings()
+	<-server.pushTokenBindings()
 	for id, st := range streams {
 		require.Len(t, tokenBindingMessages(st), 1, id)
 	}
@@ -450,7 +450,7 @@ func TestPushTokenBindingsReadsANamespaceOnce(t *testing.T) {
 	b := liveTestApp(t, db)
 	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: b.ID, IssuerID: 1, ClientID: "c2", ApprovalStatus: models.TokenBindingApproved}).Error)
 	server.tokenBindingTables.invalidate()
-	server.pushTokenBindings()
+	<-server.pushTokenBindings()
 	for id, st := range streams {
 		require.Len(t, tokenBindingMessages(st), 2, id)
 		assert.False(t, tokenBindingMessages(st)[1].Full, id)
@@ -514,7 +514,7 @@ func TestTokenBindingsWithheldFromUnlicensedNamespaces(t *testing.T) {
 	server.edgeConnections["a"] = &EdgeInstanceConnection{EdgeID: "a", Namespace: "team-a", Stream: licensed, LastHeartbeat: time.Now()}
 	server.edgeConnections["b"] = &EdgeInstanceConnection{EdgeID: "b", Namespace: "team-b", Stream: unlicensed, LastHeartbeat: time.Now()}
 	server.edgeMutex.Unlock()
-	server.pushTokenBindings()
+	<-server.pushTokenBindings()
 	require.Len(t, tokenBindingMessages(licensed), 1)
 	assert.Equal(t, want, tokenbinding.FromProto(tokenBindingMessages(licensed)[0].Bindings))
 	require.Len(t, tokenBindingMessages(unlicensed), 1)
@@ -534,4 +534,62 @@ func TestStopCancelsTheTokenBindingsPush(t *testing.T) {
 	server.tokenBindingsPushMu.Lock()
 	assert.Nil(t, server.tokenBindingsPushTimer, "nothing scheduled once stopping")
 	server.tokenBindingsPushMu.Unlock()
+}
+
+// blockingEdgeStream is an edge stream whose sends block until released,
+// like a slow edge whose gRPC flow-control window is full.
+type blockingEdgeStream struct {
+	*fakeEdgeStream
+	release chan struct{}
+	sends   atomic.Int32
+}
+
+func (b *blockingEdgeStream) Send(m *pb.ControlMessage) error {
+	b.sends.Add(1)
+	<-b.release
+	return b.fakeEdgeStream.Send(m)
+}
+
+// A slow edge delays no other edge's push, and holds at most one push:
+// while it is still sending, later pushes skip it (it catches up from the
+// heartbeat hash). (Visor on #1256)
+func TestPushTokenBindingsSlowEdgeDelaysNoOther(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	t.Cleanup(server.Stop)
+	enabledTestIssuer(t, db)
+	a := liveTestApp(t, db)
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: a.ID, IssuerID: 1, ClientID: "c", ApprovalStatus: models.TokenBindingApproved}).Error)
+
+	slow := &blockingEdgeStream{fakeEdgeStream: newFakeEdgeStream(), release: make(chan struct{})}
+	fast := newFakeEdgeStream()
+	server.edgeMutex.Lock()
+	server.edgeConnections["slow"] = &EdgeInstanceConnection{EdgeID: "slow", Namespace: "default", Stream: slow, LastHeartbeat: time.Now()}
+	server.edgeConnections["fast"] = &EdgeInstanceConnection{EdgeID: "fast", Namespace: "default", Stream: fast, LastHeartbeat: time.Now()}
+	server.edgeMutex.Unlock()
+
+	first := server.pushTokenBindings()
+	require.Eventually(t, func() bool { return len(tokenBindingMessages(fast)) == 1 }, time.Second, 5*time.Millisecond,
+		"the fast edge gets the push while the slow one blocks")
+
+	// Two more changes while the slow edge is still sending its first.
+	for i, client := range []string{"c2", "c3"} {
+		b := liveTestApp(t, db)
+		require.NoError(t, db.Create(&models.AppTokenBinding{AppID: b.ID, IssuerID: 1, ClientID: client, ApprovalStatus: models.TokenBindingApproved}).Error)
+		server.tokenBindingTables.invalidate()
+		<-server.pushTokenBindings() // the slow edge is skipped, so this returns
+		require.Len(t, tokenBindingMessages(fast), i+2)
+	}
+	assert.EqualValues(t, 1, slow.sends.Load(), "one push in flight to the slow edge, none piled up")
+
+	close(slow.release)
+	<-first
+	require.Len(t, tokenBindingMessages(slow.fakeEdgeStream), 1)
+	assert.True(t, tokenBindingMessages(slow.fakeEdgeStream)[0].Full)
+	assert.NotEqual(t, server.tokenBindingHash("default"), tokenBindingMessages(slow.fakeEdgeStream)[0].Hash,
+		"behind: its next heartbeat hash differs, so it asks for the full table")
+
+	// Free again: the next push reaches it.
+	<-server.pushTokenBindings()
+	require.Len(t, tokenBindingMessages(slow.fakeEdgeStream), 2)
+	assert.Equal(t, server.tokenBindingHash("default"), tokenBindingMessages(slow.fakeEdgeStream)[1].Hash)
 }

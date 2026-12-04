@@ -3,6 +3,7 @@ package grpc
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
@@ -104,11 +105,39 @@ func (s *ControlServer) namespaceTokenBindings(namespace string) (tokenbinding.T
 // from.
 type tokenBindingMsgKey struct{ namespace, from, to string }
 
+// tokenBindingMsgs keeps the messages built for one push's edges, which
+// are sent concurrently.
+type tokenBindingMsgs struct {
+	mu   sync.Mutex
+	msgs map[tokenBindingMsgKey]*pb.TokenBindingTable
+}
+
+// get returns the message for key, built once; a nil set builds each time.
+func (m *tokenBindingMsgs) get(key tokenBindingMsgKey, build func() *pb.TokenBindingTable) *pb.TokenBindingTable {
+	if m == nil {
+		return build()
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	msg := m.msgs[key]
+	if msg == nil {
+		msg = build()
+		if m.msgs == nil {
+			m.msgs = map[tokenBindingMsgKey]*pb.TokenBindingTable{}
+		}
+		m.msgs[key] = msg
+	}
+	return msg
+}
+
 // edgeTokenBindings is what this replica last sent one edge.
 type edgeTokenBindings struct {
 	mu   sync.Mutex
 	sent tokenbinding.Table // nil: nothing sent yet
 	hash string
+	// pushing: a push to this edge is still being sent (pushTokenBindings
+	// sends at most one at a time per edge).
+	pushing atomic.Bool
 }
 
 // liveTokenBindings reads the table of a canonical namespace
@@ -178,10 +207,10 @@ func liveTokenBindings(db *gorm.DB, namespace string) (tokenbinding.Table, error
 // under the edge's lock, so a full table and a delta sent at the same time
 // leave in the order they were read.
 //
-// msgs, when given (a push), keeps the messages built for this call's
+// msgs, when given (a push), keeps the messages built for the push's
 // edges: edges of a namespace that hold the same table get the same
-// message, built once. Only one goroutine uses it.
-func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream pb.ConfigurationSyncService_SubscribeToChangesServer, full bool, msgs map[tokenBindingMsgKey]*pb.TokenBindingTable) error {
+// message, built once.
+func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream pb.ConfigurationSyncService_SubscribeToChangesServer, full bool, msgs *tokenBindingMsgs) error {
 	if stream == nil {
 		return fmt.Errorf("edge %s has no stream", edge.EdgeID)
 	}
@@ -198,17 +227,12 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 	} else if tb.hash == hash {
 		return nil
 	}
-	msg := msgs[key]
-	if msg == nil {
+	msg := msgs.get(key, func() *pb.TokenBindingTable {
 		if key.from == "" {
-			msg = tokenbinding.Full(table)
-		} else {
-			msg = tokenbinding.Delta(tb.sent, tb.hash, table)
+			return tokenbinding.Full(table)
 		}
-		if msgs != nil {
-			msgs[key] = msg
-		}
-	}
+		return tokenbinding.Delta(tb.sent, tb.hash, table)
+	})
 	if err := stream.Send(&pb.ControlMessage{Message: &pb.ControlMessage_TokenBindings{TokenBindings: msg}}); err != nil {
 		// Unknown to us now: the next send is in full.
 		tb.sent, tb.hash = nil, ""
@@ -267,7 +291,14 @@ func (s *ControlServer) stopTokenBindingsPush() {
 // in its namespace's table, read once per namespace (the cache). A
 // disconnected edge (its Stream nil until the stale sweep removes it) is
 // skipped: it gets the full table when it registers again.
-func (s *ControlServer) pushTokenBindings() {
+//
+// Each edge is sent to in its own goroutine, so an edge whose stream is
+// slow (a send blocks on its gRPC flow control) delays no other edge's
+// revocation. An edge still sending the previous push is skipped: it never
+// holds more than one, and it catches up from the hash on its next
+// heartbeat (it asks for the full table) or at the next change. The
+// returned channel closes once the sends started here have ended.
+func (s *ControlServer) pushTokenBindings() <-chan struct{} {
 	type target struct {
 		edge   *EdgeInstanceConnection
 		stream pb.ConfigurationSyncService_SubscribeToChangesServer
@@ -281,12 +312,40 @@ func (s *ControlServer) pushTokenBindings() {
 	}
 	s.edgeMutex.RUnlock()
 
-	msgs := map[tokenBindingMsgKey]*pb.TokenBindingTable{}
+	// Each namespace's table is read once, here, so the concurrent sends
+	// below find it in the cache.
+	read := map[string]bool{}
 	for _, t := range targets {
-		edge := t.edge
-		if err := s.sendTokenBindings(edge, t.stream, false, msgs); err != nil {
-			// The edge catches up from the heartbeat hash.
-			logger.Log.Warn().Err(err).Str("edge_id", edge.EdgeID).Msg("Failed to send the token binding table; the edge catches up at its next heartbeat")
+		if ns := models.CanonicalNamespace(t.edge.Namespace); !read[ns] {
+			read[ns] = true
+			if _, _, err := s.namespaceTokenBindings(ns); err != nil {
+				logger.Log.Warn().Err(err).Str("namespace", ns).Msg("Failed to read the token binding table for a push")
+			}
 		}
 	}
+
+	msgs := &tokenBindingMsgs{}
+	var wg sync.WaitGroup
+	for _, t := range targets {
+		edge, stream := t.edge, t.stream
+		if !edge.tokenBindings.pushing.CompareAndSwap(false, true) {
+			logger.Log.Warn().Str("edge_id", edge.EdgeID).Msg("Token binding push skipped: the previous one to this edge is still being sent; it catches up at its next heartbeat")
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer edge.tokenBindings.pushing.Store(false)
+			if err := s.sendTokenBindings(edge, stream, false, msgs); err != nil {
+				// The edge catches up from the heartbeat hash.
+				logger.Log.Warn().Err(err).Str("edge_id", edge.EdgeID).Msg("Failed to send the token binding table; the edge catches up at its next heartbeat")
+			}
+		}()
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	return done
 }
