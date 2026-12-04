@@ -232,3 +232,46 @@ func TestCapabilities_ForcedToolChoice(t *testing.T) {
 		t.Fatalf("tool_choice sent %s, want {\"type\":\"any\"}", got)
 	}
 }
+
+// The thinking decision follows the capability table, so a model it lists
+// keeps its thinking budget in every ID form (Visor on #1259): Haiku 5.5 and
+// a Bedrock ARN for it get adaptive thinking; an older model on a Bedrock ID
+// keeps budget thinking; a model that never thinks sends none.
+func TestCapabilities_ThinkingKeptForTableModels(t *testing.T) {
+	budget := llms.WithMetadata(map[string]any{"thinking_config": &llms.ThinkingConfig{BudgetTokens: 2048}})
+	for _, tc := range []struct {
+		model string
+		want  string
+	}{
+		{"claude-haiku-5-5", `{"type":"adaptive"}`},
+		{"claude-fable-5-2", `{"type":"adaptive"}`},
+		{"arn:aws:bedrock:us-east-1:123:inference-profile/us.anthropic.claude-haiku-5-5", `{"type":"adaptive"}`},
+		{"au.anthropic.claude-sonnet-5-5", `{"type":"adaptive"}`},
+		{"us.anthropic.claude-sonnet-4-5-20250929-v1:0", `{"budget_tokens":2048,"type":"enabled"}`},
+		{"claude-3-7-sonnet-20250219", `{"budget_tokens":2048,"type":"enabled"}`},
+		{"claude-3-5-haiku-20241022", `null`},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			srv, bodies := capturingServer(t)
+			if _, err := capLLM(t, srv.URL, tc.model).GenerateContent(context.Background(), capMsgs, budget, llms.WithMaxTokens(4096)); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := json.Marshal((*bodies)[0]["thinking"])
+			if string(got) != tc.want {
+				t.Fatalf("thinking sent %s, want %s", got, tc.want)
+			}
+		})
+	}
+	for model, want := range map[string]bool{
+		"claude-haiku-5-5":              true,
+		"claude-mythos-5-1":             true,
+		"us.anthropic.claude-haiku-5-5": true,
+		"claude-sonnet-4-5-20250929":    true,
+		"claude-3-5-haiku-20241022":     false,
+		"":                              false,
+	} {
+		if got := supportsReasoningForModel(model); got != want {
+			t.Errorf("supportsReasoningForModel(%q) = %v, want %v", model, got, want)
+		}
+	}
+}
