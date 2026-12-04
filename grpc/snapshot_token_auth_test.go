@@ -434,3 +434,47 @@ func TestTokenBindingHashIsCachedUntilAChange(t *testing.T) {
 	server.tokenBindingHash("default")
 	assert.EqualValues(t, before+2, reads.Load(), "the read that met a change was not cached")
 }
+
+// An unlicensed namespace's edges get the empty binding table, in pushes
+// and in the heartbeat hash, like no configuration; the same App's binding
+// reaches a licensed namespace. (Visor on #1256)
+func TestTokenBindingsWithheldFromUnlicensedNamespaces(t *testing.T) {
+	server, db := licensedTestServer(t, 1)
+	t.Cleanup(server.Stop)
+	a := &models.App{Name: "a", IsActive: true}
+	require.NoError(t, a.Create(db))
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: a.ID, IssuerID: 1, ClientID: "c", ApprovalStatus: models.TokenBindingApproved}).Error)
+	admitted, err := server.entitlementsService().AdmitNamespace(db, "team-a")
+	require.NoError(t, err)
+	require.True(t, admitted)
+
+	want := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: uint32(a.ID)}
+	assert.Equal(t, want.Hash(), server.tokenBindingHash("team-a"))
+	assert.Equal(t, tokenbinding.Table{}.Hash(), server.tokenBindingHash("team-b"), "unlicensed: the empty table's hash")
+
+	licensed, unlicensed := newFakeEdgeStream(), newFakeEdgeStream()
+	server.edgeMutex.Lock()
+	server.edgeConnections["a"] = &EdgeInstanceConnection{EdgeID: "a", Namespace: "team-a", Stream: licensed, LastHeartbeat: time.Now()}
+	server.edgeConnections["b"] = &EdgeInstanceConnection{EdgeID: "b", Namespace: "team-b", Stream: unlicensed, LastHeartbeat: time.Now()}
+	server.edgeMutex.Unlock()
+	server.pushTokenBindings()
+	require.Len(t, tokenBindingMessages(licensed), 1)
+	assert.Equal(t, want, tokenbinding.FromProto(tokenBindingMessages(licensed)[0].Bindings))
+	require.Len(t, tokenBindingMessages(unlicensed), 1)
+	assert.Empty(t, tokenBindingMessages(unlicensed)[0].Bindings)
+}
+
+// Stop cancels a scheduled push, and no push is scheduled after it.
+// (Visor on #1256)
+func TestStopCancelsTheTokenBindingsPush(t *testing.T) {
+	server, _ := setupTestServer(t, nil)
+	server.tokenBindingsChanged()
+	server.Stop()
+	server.tokenBindingsPushMu.Lock()
+	assert.Nil(t, server.tokenBindingsPushTimer)
+	server.tokenBindingsPushMu.Unlock()
+	server.tokenBindingsChanged()
+	server.tokenBindingsPushMu.Lock()
+	assert.Nil(t, server.tokenBindingsPushTimer, "nothing scheduled once stopping")
+	server.tokenBindingsPushMu.Unlock()
+}

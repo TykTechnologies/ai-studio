@@ -61,10 +61,18 @@ func (c *tokenBindingTables) invalidate() {
 	c.tables = nil
 }
 
+// emptyTokenBindingsHash is the hash of the empty table.
+var emptyTokenBindingsHash = tokenbinding.Table{}.Hash()
+
 // namespaceTokenBindings is the table of a namespace (as sent to its edges)
-// and its hash, from the cache or read and cached.
+// and its hash, from the cache or read and cached. An unlicensed
+// namespace's edges get the empty table, like no configuration: checked on
+// every call, as a licensing change drops no cache.
 func (s *ControlServer) namespaceTokenBindings(namespace string) (tokenbinding.Table, string, error) {
 	ns := models.CanonicalNamespace(namespace)
+	if !s.namespaceLicensed(ns) {
+		return tokenbinding.Table{}, emptyTokenBindingsHash, nil
+	}
 	c := &s.tokenBindingTables
 	c.mu.Lock()
 	if e, ok := c.tables[ns]; ok && time.Since(e.at) < tokenBindingsCacheMaxAge {
@@ -175,12 +183,28 @@ func (s *ControlServer) tokenBindingsChanged() {
 	if s.tokenBindingsPushTimer != nil {
 		return
 	}
+	select {
+	case <-s.stopping:
+		return
+	default:
+	}
 	s.tokenBindingsPushTimer = time.AfterFunc(tokenBindingsDebounce, func() {
 		s.tokenBindingsPushMu.Lock()
 		s.tokenBindingsPushTimer = nil
 		s.tokenBindingsPushMu.Unlock()
 		s.pushTokenBindings()
 	})
+}
+
+// stopTokenBindingsPush cancels a scheduled push (Stop): none is scheduled
+// after s.stopping closes.
+func (s *ControlServer) stopTokenBindingsPush() {
+	s.tokenBindingsPushMu.Lock()
+	defer s.tokenBindingsPushMu.Unlock()
+	if s.tokenBindingsPushTimer != nil {
+		s.tokenBindingsPushTimer.Stop()
+		s.tokenBindingsPushTimer = nil
+	}
 }
 
 // pushTokenBindings sends each edge connected to this replica what changed

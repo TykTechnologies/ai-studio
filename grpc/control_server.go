@@ -522,6 +522,7 @@ func (s *ControlServer) Stop() {
 	// one. (No ShutdownRequested notice: the edge client stops for good on
 	// it, which is wrong when only this replica is going away.)
 	s.stoppingOnce.Do(func() { close(s.stopping) })
+	s.stopTokenBindingsPush()
 
 	s.serverMu.Lock()
 	server := s.grpcServer
