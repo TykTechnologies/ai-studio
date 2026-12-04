@@ -416,7 +416,8 @@ const DatasourceForm = () => {
       }
       // The data source exists now: a refused token authentication is
       // reported, not retried.
-      const tokenAuthError = await tokenAuth.save(id || dsResponse.data?.data?.id);
+      const datasourceId = id || dsResponse.data?.data?.id;
+      const tokenAuthError = datasourceId ? await tokenAuth.save(datasourceId) : null;
 
       markSaved();
       const warnings = [

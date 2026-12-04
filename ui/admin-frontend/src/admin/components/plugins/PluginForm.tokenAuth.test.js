@@ -10,6 +10,9 @@ import { PermissionsProvider } from '../../context/PermissionsContext';
 import { clearIdentity } from '../../utils/identityStore';
 
 // TAS-51 task 11: Token authentication on a plugin's custom endpoints.
+// Edit only: the form offers no custom_endpoint hook on Create (a plugin's
+// custom endpoints come from its manifest once it is loaded), so the
+// section first appears when editing a plugin that has them.
 
 jest.mock('../../utils/apiClient', () => ({
   __esModule: true,
