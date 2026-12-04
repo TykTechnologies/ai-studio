@@ -126,3 +126,82 @@ func TestDeleteApp_TemplateOfMappingIsRefused(t *testing.T) {
 	w = performRequest(api.router, "DELETE", "/api/v1/apps/"+uintStr(app.ID), nil)
 	assert.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
 }
+
+// issuersService serves fixed issuers and one endpoint's token auth; the
+// other methods are not used by the handlers under test.
+type issuersService struct {
+	tokenauth.Service
+	issuers  []models.TokenIssuer
+	endpoint *models.EndpointTokenAuth
+}
+
+func (s issuersService) ListIssuers() ([]models.TokenIssuer, error) { return s.issuers, nil }
+func (s issuersService) GetEndpoint(string, uint) (*models.EndpointTokenAuth, error) {
+	return s.endpoint, nil
+}
+
+var optionIssuers = []models.TokenIssuer{
+	{ID: 1, Name: "Entra", Slug: "entra", Enabled: true, IssuerURL: "https://login.example.com/t1", Audience: "api://x", RequestHeaders: map[string]string{"X-Key": "s3cret"}},
+	{ID: 2, Name: "Okta", Slug: "okta", Enabled: false, IssuerURL: "https://okta.example.com"},
+}
+
+// GET /token-auth/issuer-options: 403 without write on any endpoint
+// resource; a writer in one Workspace only gets the names, and never an
+// issuer's configuration.
+func TestListTokenIssuerOptions(t *testing.T) {
+	run := func(g authz.Grants) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+		authz.WithContext(c, authz.NewGrantsContext(7, false, func() (authz.Grants, error) { return g, nil }))
+		(&API{tokenAuth: issuersService{issuers: optionIssuers}}).listTokenIssuerOptions(c)
+		return w
+	}
+
+	w := run(authz.GlobalGrants(authz.NewSet(authz.Read("llms"), authz.Write("apps"))))
+	assert.Equal(t, http.StatusForbidden, w.Code, "read on endpoints and write on Apps are not enough")
+
+	w = run(authz.Grants{Global: authz.NewSet(), Workspaces: map[uint]authz.Set{3: authz.NewSet(authz.Write("tools"))}})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var body struct {
+		Data []map[string]any `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	require.Len(t, body.Data, 2)
+	for _, o := range body.Data {
+		keys := make([]string, 0, len(o))
+		for k := range o {
+			keys = append(keys, k)
+		}
+		assert.ElementsMatch(t, []string{"id", "name", "slug", "enabled"}, keys)
+	}
+	assert.Equal(t, "entra", body.Data[0]["slug"])
+	assert.NotContains(t, w.Body.String(), "s3cret")
+	assert.NotContains(t, w.Body.String(), "login.example.com")
+}
+
+// An endpoint's token-auth GET names its accepted issuers, skipping ids that
+// no longer exist, and names none when it accepts every enabled issuer.
+func TestGetEndpointTokenAuth_NamesIssuers(t *testing.T) {
+	run := func(e *models.EndpointTokenAuth) map[string]any {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+		c.Params = gin.Params{{Key: "id", Value: "5"}}
+		(&API{tokenAuth: issuersService{issuers: optionIssuers, endpoint: e}}).getEndpointTokenAuth("llm")(c)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.NotContains(t, w.Body.String(), "s3cret")
+		var body struct {
+			Data map[string]any `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		return body.Data
+	}
+
+	out := run(&models.EndpointTokenAuth{ObjectType: "llm", ObjectID: 5, Enabled: true, IssuerIDs: []uint{2, 99}})
+	require.Len(t, out["issuers"], 1, "the deleted issuer 99 is skipped")
+	assert.Equal(t, map[string]any{"id": float64(2), "name": "Okta", "slug": "okta", "enabled": false}, out["issuers"].([]any)[0])
+
+	out = run(&models.EndpointTokenAuth{ObjectType: "llm", ObjectID: 5, Enabled: true})
+	assert.NotContains(t, out, "issuers", "every enabled issuer: none named")
+}

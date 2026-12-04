@@ -75,6 +75,7 @@ import Stack from "@mui/material/Stack";
 import SettingsIcon from "@mui/icons-material/Settings";
 import LLMFailoverSection, { validateFailover } from "./LLMFailoverSection";
 import RateLimitsSection from "./rate-limits/RateLimitsSection";
+import { EndpointTokenAuthSection, useEndpointTokenAuth } from "../token-auth/EndpointTokenAuthSection";
 import { rateLimitModelOptions } from "./rate-limits/rateLimitRules";
 import { listAll } from "../../utils/listAll";
 import BudgetField from "../common/BudgetField";
@@ -186,15 +187,27 @@ const LLMForm = () => {
   // Plugins are global: someone with only a Workspace role cannot list them,
   // so the Plugins section is hidden and the model provider's plugin list is
   // left alone on save (it is not sent, so nothing attached is dropped).
-  const { can } = usePermissions();
+  const { can, canIn, canAnywhere } = usePermissions();
   const canReadPlugins = can(P.PLUGINS_READ);
+  // Token authentication (Enterprise): held in form state and saved right
+  // after the LLM, so it works on Create too.
+  // The write gate follows the LLM's Workspace: the stored one on Edit, the
+  // chosen one on Create (with none chosen, whoever may create the LLM may
+  // write it, as the landing rule places it where they hold llms write).
+  const tokenAuth = useEndpointTokenAuth({ resource: "llms", id, active: isEnterprise });
+  const tokenAuthWorkspaceId = id ? originalWorkspaceId : llm.workspace_id ?? null;
+  let canWriteTokenAuth;
+  if (!canIn) canWriteTokenAuth = can(P.LLMS_WRITE);
+  else if (tokenAuthWorkspaceId !== null) canWriteTokenAuth = canIn(tokenAuthWorkspaceId, P.LLMS_WRITE);
+  else if (id) canWriteTokenAuth = can(P.LLMS_WRITE);
+  else canWriteTokenAuth = canAnywhere ? canAnywhere(P.LLMS_WRITE) : can(P.LLMS_WRITE);
 
   // Unsaved-changes tracking over everything the form saves (the LLM record,
   // its ordered plugins, governed metadata and the Bedrock credentials).
   // markSaved() runs before the post-save redirect so the guard stays quiet.
   const { markSaved } = useUnsavedForm(
-    { llm, governedMetadata, awsCreds },
-    { ready: !id || loaded },
+    { llm, governedMetadata, awsCreds, tokenAuth: tokenAuth.value },
+    { ready: !id || (loaded && tokenAuth.ready) },
   );
   const confirmNavigation = useConfirmNavigation();
   const handleCancel = () => confirmNavigation(() => navigate("/admin/llms"));
@@ -551,12 +564,20 @@ const LLMForm = () => {
         });
       }
 
+      // The LLM exists now: a refused token authentication is reported, not
+      // retried, and the user fixes it from the editor.
+      const tokenAuthError = llmId ? await tokenAuth.save(llmId) : null;
+
       markSaved();
       const metadataWarning = governedMetadataSaveWarning(llmResponse);
+      const warnings = [
+        metadataWarning,
+        tokenAuthError && `token authentication was not saved: ${tokenAuthError}`,
+      ].filter(Boolean);
       navigate("/admin/llms", {
         state: {
-          snackbar: metadataWarning
-            ? { message: `${id ? "Model provider updated" : "Model provider created"}, but ${metadataWarning}`, severity: "warning" }
+          snackbar: warnings.length
+            ? { message: `${id ? "Model provider updated" : "Model provider created"}, but ${warnings.join("; ")}`, severity: "warning" }
             : { message: id ? "Model provider updated successfully" : "Model provider created successfully", severity: "success" },
         },
       });
@@ -1004,6 +1025,17 @@ const LLMForm = () => {
                   workspaceId={originalWorkspaceId}
                   modelOptions={rateLimitModelOptions(llm)}
                   hasAllowedModels={(llm.allowed_models || []).length > 0}
+                />
+              </Grid>
+            )}
+            {isEnterprise && (
+              <Grid item xs={12}>
+                <EndpointTokenAuthSection
+                  value={tokenAuth.value}
+                  onChange={tokenAuth.setValue}
+                  error={tokenAuth.error}
+                  issuers={tokenAuth.issuers}
+                  readOnly={!canWriteTokenAuth}
                 />
               </Grid>
             )}

@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -178,6 +179,57 @@ func (a *API) bindTokenIssuer(c *gin.Context, stored *models.TokenIssuer) (*mode
 		return nil, false
 	}
 	return issuer, true
+}
+
+// TokenIssuerOption names a token issuer for the endpoint and App pickers,
+// without its configuration.
+type TokenIssuerOption struct {
+	ID      uint   `json:"id"`
+	Name    string `json:"name"`
+	Slug    string `json:"slug"`
+	Enabled bool   `json:"enabled"`
+}
+
+// tokenAuthEndpointResources are the permission resources of the endpoints
+// that take token authentication (models.TokenAuthEndpointTypes).
+var tokenAuthEndpointResources = []string{"llms", "tools", "datasources", "model-routers", "semantic-routers", "plugins"}
+
+// canEditEndpointTokenAuth reports whether the caller can set token
+// authentication on some endpoint: write on an endpoint resource, globally
+// or in any Workspace.
+func canEditEndpointTokenAuth(c *gin.Context) bool {
+	for _, r := range tokenAuthEndpointResources {
+		if authz.CanAnywhere(c, authz.Write(r)) {
+			return true
+		}
+	}
+	return false
+}
+
+// @Summary List token issuer names
+// @Description Names the token issuers (id, name, slug, enabled) for the issuer picker of the endpoint editors, with no configuration. Open to callers who can set token authentication on some endpoint: write on llms, tools, datasources, model-routers, semantic-routers or plugins, globally or in any Workspace (403 otherwise). Enterprise (402 otherwise).
+// @Tags token-auth
+// @Produce json
+// @Success 200 {array} TokenIssuerOption
+// @Failure 402 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Router /token-auth/issuer-options [get]
+// @Security BearerAuth
+func (a *API) listTokenIssuerOptions(c *gin.Context) {
+	if !canEditEndpointTokenAuth(c) {
+		jsonError(c, http.StatusForbidden, "Forbidden", "setting token authentication on an endpoint needs write on it")
+		return
+	}
+	issuers, err := a.tokenAuth.ListIssuers()
+	if err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	out := make([]TokenIssuerOption, len(issuers))
+	for i, iss := range issuers {
+		out[i] = TokenIssuerOption{ID: iss.ID, Name: iss.Name, Slug: iss.Slug, Enabled: iss.Enabled}
+	}
+	c.JSON(http.StatusOK, gin.H{"data": out})
 }
 
 // @Summary List token issuers
@@ -499,6 +551,9 @@ type EndpointTokenAuthResponse struct {
 	Enabled      bool   `json:"enabled"`
 	IssuerIDs    []uint `json:"issuer_ids"`
 	AllowAppKeys bool   `json:"allow_app_keys"`
+	// Issuers names the accepted issuers (issuer_ids) for readers of the
+	// endpoint, who may not list issuers themselves. Only on GET.
+	Issuers []TokenIssuerOption `json:"issuers,omitempty"`
 }
 
 func serializeEndpointTokenAuth(e *models.EndpointTokenAuth) EndpointTokenAuthResponse {
@@ -522,7 +577,20 @@ func (a *API) getEndpointTokenAuth(objectType string) gin.HandlerFunc {
 			respondTokenAuthError(c, err)
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"data": serializeEndpointTokenAuth(e)})
+		out := serializeEndpointTokenAuth(e)
+		if len(out.IssuerIDs) > 0 {
+			issuers, err := a.tokenAuth.ListIssuers()
+			if err != nil {
+				respondTokenAuthError(c, err)
+				return
+			}
+			for _, iss := range issuers {
+				if slices.Contains(out.IssuerIDs, iss.ID) {
+					out.Issuers = append(out.Issuers, TokenIssuerOption{ID: iss.ID, Name: iss.Name, Slug: iss.Slug, Enabled: iss.Enabled})
+				}
+			}
+		}
+		c.JSON(http.StatusOK, gin.H{"data": out})
 	}
 }
 

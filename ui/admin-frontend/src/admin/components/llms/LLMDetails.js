@@ -34,12 +34,14 @@ import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import { CredentialStatusNotice } from "./CredentialStatusIndicator";
 import ResourceSigningKeySection, { NATIVE_RESOURCE_VENDORS } from "./ResourceSigningKeySection";
 import RateLimitsSection from "./rate-limits/RateLimitsSection";
+import { EndpointTokenAuthSummary } from "../token-auth/EndpointTokenAuthSection";
 import { rateLimitModelOptions } from "./rate-limits/rateLimitRules";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
 import DownloadIcon from "@mui/icons-material/Download";
 import ExportProxyLogsModal from "../common/ExportProxyLogsModal";
 import { useEdition } from "../../context/EditionContext";
 import Can from "../rbac/Can";
+import { usePermissions } from "../../context/PermissionsContext";
 import { P } from "../../rbac/permissions";
 import {
   Chart as ChartJS,
@@ -156,6 +158,7 @@ ChartJS.register(
 
 const LLMDetails = () => {
   const { isEnterprise } = useEdition();
+  const { canIn } = usePermissions();
   const [llm, setLLM] = useState(null);
   const [loading, setLoading] = useState(true);
   const [copySuccess, setCopySuccess] = useState("");
@@ -755,6 +758,14 @@ const LLMDetails = () => {
           modelOptions={rateLimitModelOptions(llm.attributes)}
           hasAllowedModels={(llm.attributes.allowed_models || []).length > 0}
         />
+
+        {isEnterprise && (
+          <EndpointTokenAuthSummary
+            resource="llms"
+            id={id}
+            canEdit={canIn(llm.attributes.workspace_id, P.LLMS_WRITE)}
+          />
+        )}
 
         <Section title="Model Configuration">
           <Typography variant="body2" color="text.secondary" paragraph>

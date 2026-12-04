@@ -1083,10 +1083,12 @@ func (a *API) setupRoutes() error {
 	v1.DELETE("/rate-limit-settings/:namespace", authz.FullAdmin, a.deleteRateLimitSettings)
 
 	// Native token authentication (TAS-51, Enterprise; 402 otherwise):
-	// issuers, settings and template mappings for full administrators; an
+	// issuers, settings and template mappings for full administrators (issuer
+	// names for the picker to whoever can write some endpoint); an
 	// endpoint's attachment under the endpoint's permissions; an App's
 	// client binding under the apps permissions.
 	ta := a.requireTokenAuth
+	v1.GET("/token-auth/issuer-options", authz.AnyAdmin, ta, a.listTokenIssuerOptions)
 	v1.GET("/token-auth/issuers", authz.FullAdmin, ta, a.listTokenIssuers)
 	v1.POST("/token-auth/issuers", authz.FullAdmin, ta, a.createTokenIssuer)
 	v1.GET("/token-auth/issuers/:id", authz.FullAdmin, ta, a.getTokenIssuer)
