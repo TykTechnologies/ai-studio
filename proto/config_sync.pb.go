@@ -307,6 +307,7 @@ type EdgeMessage struct {
 	//	*EdgeMessage_Unregistration
 	//	*EdgeMessage_ReloadResponse
 	//	*EdgeMessage_Event
+	//	*EdgeMessage_TokenBindingRequest
 	Message       isEdgeMessage_Message `protobuf_oneof:"message"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -403,6 +404,15 @@ func (x *EdgeMessage) GetEvent() *EventFrame {
 	return nil
 }
 
+func (x *EdgeMessage) GetTokenBindingRequest() *TokenBindingTableRequest {
+	if x != nil {
+		if x, ok := x.Message.(*EdgeMessage_TokenBindingRequest); ok {
+			return x.TokenBindingRequest
+		}
+	}
+	return nil
+}
+
 type isEdgeMessage_Message interface {
 	isEdgeMessage_Message()
 }
@@ -431,6 +441,10 @@ type EdgeMessage_Event struct {
 	Event *EventFrame `protobuf:"bytes,6,opt,name=event,proto3,oneof"` // Event bridge: events from edge to control
 }
 
+type EdgeMessage_TokenBindingRequest struct {
+	TokenBindingRequest *TokenBindingTableRequest `protobuf:"bytes,7,opt,name=token_binding_request,json=tokenBindingRequest,proto3,oneof"` // Asks for the full binding table (TAS-51)
+}
+
 func (*EdgeMessage_Registration) isEdgeMessage_Message() {}
 
 func (*EdgeMessage_Heartbeat) isEdgeMessage_Message() {}
@@ -442,6 +456,8 @@ func (*EdgeMessage_Unregistration) isEdgeMessage_Message() {}
 func (*EdgeMessage_ReloadResponse) isEdgeMessage_Message() {}
 
 func (*EdgeMessage_Event) isEdgeMessage_Message() {}
+
+func (*EdgeMessage_TokenBindingRequest) isEdgeMessage_Message() {}
 
 // ControlMessage is sent from control to edge
 type ControlMessage struct {
@@ -455,6 +471,7 @@ type ControlMessage struct {
 	//	*ControlMessage_Error
 	//	*ControlMessage_ReloadRequest
 	//	*ControlMessage_Event
+	//	*ControlMessage_TokenBindings
 	Message       isControlMessage_Message `protobuf_oneof:"message"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -560,6 +577,15 @@ func (x *ControlMessage) GetEvent() *EventFrame {
 	return nil
 }
 
+func (x *ControlMessage) GetTokenBindings() *TokenBindingTable {
+	if x != nil {
+		if x, ok := x.Message.(*ControlMessage_TokenBindings); ok {
+			return x.TokenBindings
+		}
+	}
+	return nil
+}
+
 type isControlMessage_Message interface {
 	isControlMessage_Message()
 }
@@ -592,6 +618,10 @@ type ControlMessage_Event struct {
 	Event *EventFrame `protobuf:"bytes,7,opt,name=event,proto3,oneof"` // Event bridge: events from control to edge
 }
 
+type ControlMessage_TokenBindings struct {
+	TokenBindings *TokenBindingTable `protobuf:"bytes,8,opt,name=token_bindings,json=tokenBindings,proto3,oneof"` // The binding table, full or a delta (TAS-51)
+}
+
 func (*ControlMessage_RegistrationResponse) isControlMessage_Message() {}
 
 func (*ControlMessage_Configuration) isControlMessage_Message() {}
@@ -605,6 +635,8 @@ func (*ControlMessage_Error) isControlMessage_Message() {}
 func (*ControlMessage_ReloadRequest) isControlMessage_Message() {}
 
 func (*ControlMessage_Event) isControlMessage_Message() {}
+
+func (*ControlMessage_TokenBindings) isControlMessage_Message() {}
 
 // EventFrame represents an event for the event bridge system.
 // Events are routed based on their direction (dir field):
@@ -825,8 +857,11 @@ type HeartbeatResponse struct {
 	ShutdownRequested bool   `protobuf:"varint,4,opt,name=shutdown_requested,json=shutdownRequested,proto3" json:"shutdown_requested,omitempty"` // Request graceful shutdown
 	ExpectedChecksum  string `protobuf:"bytes,5,opt,name=expected_checksum,json=expectedChecksum,proto3" json:"expected_checksum,omitempty"`     // Expected configuration checksum for edge's namespace
 	IsInSync          bool   `protobuf:"varint,6,opt,name=is_in_sync,json=isInSync,proto3" json:"is_in_sync,omitempty"`                          // Whether edge's loaded checksum matches expected
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// The hash of the token binding table for the edge's namespace (TAS-51).
+	// An edge holding another asks for the full table.
+	TokenBindingHash string `protobuf:"bytes,7,opt,name=token_binding_hash,json=tokenBindingHash,proto3" json:"token_binding_hash,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *HeartbeatResponse) Reset() {
@@ -901,6 +936,208 @@ func (x *HeartbeatResponse) GetIsInSync() bool {
 	return false
 }
 
+func (x *HeartbeatResponse) GetTokenBindingHash() string {
+	if x != nil {
+		return x.TokenBindingHash
+	}
+	return ""
+}
+
+// TokenBinding maps an issuer's client to the App it authenticates as
+// (TAS-51). Only live bindings are sent.
+type TokenBinding struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	IssuerId      uint32                 `protobuf:"varint,1,opt,name=issuer_id,json=issuerId,proto3" json:"issuer_id,omitempty"`
+	TenantId      string                 `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	ClientId      string                 `protobuf:"bytes,3,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
+	AppId         uint32                 `protobuf:"varint,4,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"` // 0 in TokenBindingTable.removed
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TokenBinding) Reset() {
+	*x = TokenBinding{}
+	mi := &file_proto_config_sync_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TokenBinding) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TokenBinding) ProtoMessage() {}
+
+func (x *TokenBinding) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_config_sync_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TokenBinding.ProtoReflect.Descriptor instead.
+func (*TokenBinding) Descriptor() ([]byte, []int) {
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *TokenBinding) GetIssuerId() uint32 {
+	if x != nil {
+		return x.IssuerId
+	}
+	return 0
+}
+
+func (x *TokenBinding) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *TokenBinding) GetClientId() string {
+	if x != nil {
+		return x.ClientId
+	}
+	return ""
+}
+
+func (x *TokenBinding) GetAppId() uint32 {
+	if x != nil {
+		return x.AppId
+	}
+	return 0
+}
+
+// TokenBindingTable is the token binding table of an edge's namespace, or a
+// change to it. hash is the SHA-256 of the whole table after it applies
+// (sorted entries). A delta applies only to an edge whose table has
+// base_hash; any other edge asks for the full table.
+type TokenBindingTable struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Full          bool                   `protobuf:"varint,1,opt,name=full,proto3" json:"full,omitempty"`                        // bindings is the whole table
+	Bindings      []*TokenBinding        `protobuf:"bytes,2,rep,name=bindings,proto3" json:"bindings,omitempty"`                 // full: every binding; delta: added or changed
+	Removed       []*TokenBinding        `protobuf:"bytes,3,rep,name=removed,proto3" json:"removed,omitempty"`                   // delta only: keys no longer bound
+	BaseHash      string                 `protobuf:"bytes,4,opt,name=base_hash,json=baseHash,proto3" json:"base_hash,omitempty"` // delta only
+	Hash          string                 `protobuf:"bytes,5,opt,name=hash,proto3" json:"hash,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TokenBindingTable) Reset() {
+	*x = TokenBindingTable{}
+	mi := &file_proto_config_sync_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TokenBindingTable) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TokenBindingTable) ProtoMessage() {}
+
+func (x *TokenBindingTable) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_config_sync_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TokenBindingTable.ProtoReflect.Descriptor instead.
+func (*TokenBindingTable) Descriptor() ([]byte, []int) {
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *TokenBindingTable) GetFull() bool {
+	if x != nil {
+		return x.Full
+	}
+	return false
+}
+
+func (x *TokenBindingTable) GetBindings() []*TokenBinding {
+	if x != nil {
+		return x.Bindings
+	}
+	return nil
+}
+
+func (x *TokenBindingTable) GetRemoved() []*TokenBinding {
+	if x != nil {
+		return x.Removed
+	}
+	return nil
+}
+
+func (x *TokenBindingTable) GetBaseHash() string {
+	if x != nil {
+		return x.BaseHash
+	}
+	return ""
+}
+
+func (x *TokenBindingTable) GetHash() string {
+	if x != nil {
+		return x.Hash
+	}
+	return ""
+}
+
+// TokenBindingTableRequest asks for the full token binding table.
+type TokenBindingTableRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Hash          string                 `protobuf:"bytes,1,opt,name=hash,proto3" json:"hash,omitempty"` // the edge's current hash, for the logs
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TokenBindingTableRequest) Reset() {
+	*x = TokenBindingTableRequest{}
+	mi := &file_proto_config_sync_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TokenBindingTableRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TokenBindingTableRequest) ProtoMessage() {}
+
+func (x *TokenBindingTableRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_config_sync_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TokenBindingTableRequest.ProtoReflect.Descriptor instead.
+func (*TokenBindingTableRequest) Descriptor() ([]byte, []int) {
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *TokenBindingTableRequest) GetHash() string {
+	if x != nil {
+		return x.Hash
+	}
+	return ""
+}
+
 // EdgeUnregistrationRequest is sent when edge is shutting down
 type EdgeUnregistrationRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -913,7 +1150,7 @@ type EdgeUnregistrationRequest struct {
 
 func (x *EdgeUnregistrationRequest) Reset() {
 	*x = EdgeUnregistrationRequest{}
-	mi := &file_proto_config_sync_proto_msgTypes[8]
+	mi := &file_proto_config_sync_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -925,7 +1162,7 @@ func (x *EdgeUnregistrationRequest) String() string {
 func (*EdgeUnregistrationRequest) ProtoMessage() {}
 
 func (x *EdgeUnregistrationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[8]
+	mi := &file_proto_config_sync_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -938,7 +1175,7 @@ func (x *EdgeUnregistrationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EdgeUnregistrationRequest.ProtoReflect.Descriptor instead.
 func (*EdgeUnregistrationRequest) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{8}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *EdgeUnregistrationRequest) GetEdgeId() string {
@@ -977,7 +1214,7 @@ type EdgeMetrics struct {
 
 func (x *EdgeMetrics) Reset() {
 	*x = EdgeMetrics{}
-	mi := &file_proto_config_sync_proto_msgTypes[9]
+	mi := &file_proto_config_sync_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -989,7 +1226,7 @@ func (x *EdgeMetrics) String() string {
 func (*EdgeMetrics) ProtoMessage() {}
 
 func (x *EdgeMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[9]
+	mi := &file_proto_config_sync_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1002,7 +1239,7 @@ func (x *EdgeMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EdgeMetrics.ProtoReflect.Descriptor instead.
 func (*EdgeMetrics) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{9}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *EdgeMetrics) GetRequestsProcessed() uint64 {
@@ -1059,7 +1296,7 @@ type ErrorMessage struct {
 
 func (x *ErrorMessage) Reset() {
 	*x = ErrorMessage{}
-	mi := &file_proto_config_sync_proto_msgTypes[10]
+	mi := &file_proto_config_sync_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1071,7 +1308,7 @@ func (x *ErrorMessage) String() string {
 func (*ErrorMessage) ProtoMessage() {}
 
 func (x *ErrorMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[10]
+	mi := &file_proto_config_sync_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1084,7 +1321,7 @@ func (x *ErrorMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErrorMessage.ProtoReflect.Descriptor instead.
 func (*ErrorMessage) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{10}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ErrorMessage) GetCode() string {
@@ -1120,7 +1357,7 @@ type AuthenticationRequest struct {
 
 func (x *AuthenticationRequest) Reset() {
 	*x = AuthenticationRequest{}
-	mi := &file_proto_config_sync_proto_msgTypes[11]
+	mi := &file_proto_config_sync_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1132,7 +1369,7 @@ func (x *AuthenticationRequest) String() string {
 func (*AuthenticationRequest) ProtoMessage() {}
 
 func (x *AuthenticationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[11]
+	mi := &file_proto_config_sync_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1145,7 +1382,7 @@ func (x *AuthenticationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthenticationRequest.ProtoReflect.Descriptor instead.
 func (*AuthenticationRequest) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{11}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *AuthenticationRequest) GetToken() string {
@@ -1181,7 +1418,7 @@ type AuthenticationResponse struct {
 
 func (x *AuthenticationResponse) Reset() {
 	*x = AuthenticationResponse{}
-	mi := &file_proto_config_sync_proto_msgTypes[12]
+	mi := &file_proto_config_sync_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1193,7 +1430,7 @@ func (x *AuthenticationResponse) String() string {
 func (*AuthenticationResponse) ProtoMessage() {}
 
 func (x *AuthenticationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[12]
+	mi := &file_proto_config_sync_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1206,7 +1443,7 @@ func (x *AuthenticationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthenticationResponse.ProtoReflect.Descriptor instead.
 func (*AuthenticationResponse) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{12}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *AuthenticationResponse) GetAuthenticated() bool {
@@ -1249,7 +1486,7 @@ type TokenValidationRequest struct {
 
 func (x *TokenValidationRequest) Reset() {
 	*x = TokenValidationRequest{}
-	mi := &file_proto_config_sync_proto_msgTypes[13]
+	mi := &file_proto_config_sync_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1261,7 +1498,7 @@ func (x *TokenValidationRequest) String() string {
 func (*TokenValidationRequest) ProtoMessage() {}
 
 func (x *TokenValidationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[13]
+	mi := &file_proto_config_sync_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1274,7 +1511,7 @@ func (x *TokenValidationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TokenValidationRequest.ProtoReflect.Descriptor instead.
 func (*TokenValidationRequest) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{13}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *TokenValidationRequest) GetToken() string {
@@ -1316,7 +1553,7 @@ type TokenValidationResponse struct {
 
 func (x *TokenValidationResponse) Reset() {
 	*x = TokenValidationResponse{}
-	mi := &file_proto_config_sync_proto_msgTypes[14]
+	mi := &file_proto_config_sync_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1328,7 +1565,7 @@ func (x *TokenValidationResponse) String() string {
 func (*TokenValidationResponse) ProtoMessage() {}
 
 func (x *TokenValidationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[14]
+	mi := &file_proto_config_sync_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1341,7 +1578,7 @@ func (x *TokenValidationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TokenValidationResponse.ProtoReflect.Descriptor instead.
 func (*TokenValidationResponse) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{14}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *TokenValidationResponse) GetValid() bool {
@@ -1415,7 +1652,7 @@ type ConfigurationReloadRequest struct {
 
 func (x *ConfigurationReloadRequest) Reset() {
 	*x = ConfigurationReloadRequest{}
-	mi := &file_proto_config_sync_proto_msgTypes[15]
+	mi := &file_proto_config_sync_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1427,7 +1664,7 @@ func (x *ConfigurationReloadRequest) String() string {
 func (*ConfigurationReloadRequest) ProtoMessage() {}
 
 func (x *ConfigurationReloadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[15]
+	mi := &file_proto_config_sync_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1440,7 +1677,7 @@ func (x *ConfigurationReloadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigurationReloadRequest.ProtoReflect.Descriptor instead.
 func (*ConfigurationReloadRequest) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{15}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ConfigurationReloadRequest) GetOperationId() string {
@@ -1504,7 +1741,7 @@ type ConfigurationReloadResponse struct {
 
 func (x *ConfigurationReloadResponse) Reset() {
 	*x = ConfigurationReloadResponse{}
-	mi := &file_proto_config_sync_proto_msgTypes[16]
+	mi := &file_proto_config_sync_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1516,7 +1753,7 @@ func (x *ConfigurationReloadResponse) String() string {
 func (*ConfigurationReloadResponse) ProtoMessage() {}
 
 func (x *ConfigurationReloadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[16]
+	mi := &file_proto_config_sync_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1529,7 +1766,7 @@ func (x *ConfigurationReloadResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigurationReloadResponse.ProtoReflect.Descriptor instead.
 func (*ConfigurationReloadResponse) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{16}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ConfigurationReloadResponse) GetOperationId() string {
@@ -1634,7 +1871,7 @@ type AnalyticsPulse struct {
 
 func (x *AnalyticsPulse) Reset() {
 	*x = AnalyticsPulse{}
-	mi := &file_proto_config_sync_proto_msgTypes[17]
+	mi := &file_proto_config_sync_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1646,7 +1883,7 @@ func (x *AnalyticsPulse) String() string {
 func (*AnalyticsPulse) ProtoMessage() {}
 
 func (x *AnalyticsPulse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[17]
+	mi := &file_proto_config_sync_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1659,7 +1896,7 @@ func (x *AnalyticsPulse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnalyticsPulse.ProtoReflect.Descriptor instead.
 func (*AnalyticsPulse) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{17}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *AnalyticsPulse) GetEdgeId() string {
@@ -1797,7 +2034,7 @@ type AnalyticsPulseResponse struct {
 
 func (x *AnalyticsPulseResponse) Reset() {
 	*x = AnalyticsPulseResponse{}
-	mi := &file_proto_config_sync_proto_msgTypes[18]
+	mi := &file_proto_config_sync_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1809,7 +2046,7 @@ func (x *AnalyticsPulseResponse) String() string {
 func (*AnalyticsPulseResponse) ProtoMessage() {}
 
 func (x *AnalyticsPulseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[18]
+	mi := &file_proto_config_sync_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1822,7 +2059,7 @@ func (x *AnalyticsPulseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnalyticsPulseResponse.ProtoReflect.Descriptor instead.
 func (*AnalyticsPulseResponse) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{18}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *AnalyticsPulseResponse) GetSuccess() bool {
@@ -1885,7 +2122,7 @@ type AnalyticsPulseConfig struct {
 
 func (x *AnalyticsPulseConfig) Reset() {
 	*x = AnalyticsPulseConfig{}
-	mi := &file_proto_config_sync_proto_msgTypes[19]
+	mi := &file_proto_config_sync_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1897,7 +2134,7 @@ func (x *AnalyticsPulseConfig) String() string {
 func (*AnalyticsPulseConfig) ProtoMessage() {}
 
 func (x *AnalyticsPulseConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[19]
+	mi := &file_proto_config_sync_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1910,7 +2147,7 @@ func (x *AnalyticsPulseConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnalyticsPulseConfig.ProtoReflect.Descriptor instead.
 func (*AnalyticsPulseConfig) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{19}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *AnalyticsPulseConfig) GetEnabled() bool {
@@ -2057,7 +2294,7 @@ type AnalyticsEvent struct {
 
 func (x *AnalyticsEvent) Reset() {
 	*x = AnalyticsEvent{}
-	mi := &file_proto_config_sync_proto_msgTypes[20]
+	mi := &file_proto_config_sync_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2069,7 +2306,7 @@ func (x *AnalyticsEvent) String() string {
 func (*AnalyticsEvent) ProtoMessage() {}
 
 func (x *AnalyticsEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[20]
+	mi := &file_proto_config_sync_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2082,7 +2319,7 @@ func (x *AnalyticsEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AnalyticsEvent.ProtoReflect.Descriptor instead.
 func (*AnalyticsEvent) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{20}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *AnalyticsEvent) GetRequestId() string {
@@ -2468,7 +2705,7 @@ type BudgetUsageEvent struct {
 
 func (x *BudgetUsageEvent) Reset() {
 	*x = BudgetUsageEvent{}
-	mi := &file_proto_config_sync_proto_msgTypes[21]
+	mi := &file_proto_config_sync_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2480,7 +2717,7 @@ func (x *BudgetUsageEvent) String() string {
 func (*BudgetUsageEvent) ProtoMessage() {}
 
 func (x *BudgetUsageEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[21]
+	mi := &file_proto_config_sync_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2493,7 +2730,7 @@ func (x *BudgetUsageEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BudgetUsageEvent.ProtoReflect.Descriptor instead.
 func (*BudgetUsageEvent) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{21}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *BudgetUsageEvent) GetAppId() uint32 {
@@ -2590,7 +2827,7 @@ type ProxyLogSummary struct {
 
 func (x *ProxyLogSummary) Reset() {
 	*x = ProxyLogSummary{}
-	mi := &file_proto_config_sync_proto_msgTypes[22]
+	mi := &file_proto_config_sync_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2602,7 +2839,7 @@ func (x *ProxyLogSummary) String() string {
 func (*ProxyLogSummary) ProtoMessage() {}
 
 func (x *ProxyLogSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[22]
+	mi := &file_proto_config_sync_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2615,7 +2852,7 @@ func (x *ProxyLogSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProxyLogSummary.ProtoReflect.Descriptor instead.
 func (*ProxyLogSummary) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{22}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ProxyLogSummary) GetAppId() uint32 {
@@ -2738,7 +2975,7 @@ type ComplianceEventProto struct {
 
 func (x *ComplianceEventProto) Reset() {
 	*x = ComplianceEventProto{}
-	mi := &file_proto_config_sync_proto_msgTypes[23]
+	mi := &file_proto_config_sync_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2750,7 +2987,7 @@ func (x *ComplianceEventProto) String() string {
 func (*ComplianceEventProto) ProtoMessage() {}
 
 func (x *ComplianceEventProto) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[23]
+	mi := &file_proto_config_sync_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2763,7 +3000,7 @@ func (x *ComplianceEventProto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ComplianceEventProto.ProtoReflect.Descriptor instead.
 func (*ComplianceEventProto) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{23}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ComplianceEventProto) GetAppId() uint32 {
@@ -2866,7 +3103,7 @@ type ToolCallProto struct {
 
 func (x *ToolCallProto) Reset() {
 	*x = ToolCallProto{}
-	mi := &file_proto_config_sync_proto_msgTypes[24]
+	mi := &file_proto_config_sync_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2878,7 +3115,7 @@ func (x *ToolCallProto) String() string {
 func (*ToolCallProto) ProtoMessage() {}
 
 func (x *ToolCallProto) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[24]
+	mi := &file_proto_config_sync_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2891,7 +3128,7 @@ func (x *ToolCallProto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolCallProto.ProtoReflect.Descriptor instead.
 func (*ToolCallProto) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{24}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ToolCallProto) GetToolId() uint32 {
@@ -2968,7 +3205,7 @@ type CaptureEventProto struct {
 
 func (x *CaptureEventProto) Reset() {
 	*x = CaptureEventProto{}
-	mi := &file_proto_config_sync_proto_msgTypes[25]
+	mi := &file_proto_config_sync_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2980,7 +3217,7 @@ func (x *CaptureEventProto) String() string {
 func (*CaptureEventProto) ProtoMessage() {}
 
 func (x *CaptureEventProto) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[25]
+	mi := &file_proto_config_sync_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2993,7 +3230,7 @@ func (x *CaptureEventProto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureEventProto.ProtoReflect.Descriptor instead.
 func (*CaptureEventProto) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{25}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *CaptureEventProto) GetKind() string {
@@ -3235,7 +3472,7 @@ type CaptureIdentityProto struct {
 
 func (x *CaptureIdentityProto) Reset() {
 	*x = CaptureIdentityProto{}
-	mi := &file_proto_config_sync_proto_msgTypes[26]
+	mi := &file_proto_config_sync_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3247,7 +3484,7 @@ func (x *CaptureIdentityProto) String() string {
 func (*CaptureIdentityProto) ProtoMessage() {}
 
 func (x *CaptureIdentityProto) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[26]
+	mi := &file_proto_config_sync_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3260,7 +3497,7 @@ func (x *CaptureIdentityProto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureIdentityProto.ProtoReflect.Descriptor instead.
 func (*CaptureIdentityProto) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{26}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *CaptureIdentityProto) GetAppId() uint64 {
@@ -3323,7 +3560,7 @@ type CaptureResourceProto struct {
 
 func (x *CaptureResourceProto) Reset() {
 	*x = CaptureResourceProto{}
-	mi := &file_proto_config_sync_proto_msgTypes[27]
+	mi := &file_proto_config_sync_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3335,7 +3572,7 @@ func (x *CaptureResourceProto) String() string {
 func (*CaptureResourceProto) ProtoMessage() {}
 
 func (x *CaptureResourceProto) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[27]
+	mi := &file_proto_config_sync_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3348,7 +3585,7 @@ func (x *CaptureResourceProto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureResourceProto.ProtoReflect.Descriptor instead.
 func (*CaptureResourceProto) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{27}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *CaptureResourceProto) GetType() string {
@@ -3387,7 +3624,7 @@ type CaptureUsageProto struct {
 
 func (x *CaptureUsageProto) Reset() {
 	*x = CaptureUsageProto{}
-	mi := &file_proto_config_sync_proto_msgTypes[28]
+	mi := &file_proto_config_sync_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3399,7 +3636,7 @@ func (x *CaptureUsageProto) String() string {
 func (*CaptureUsageProto) ProtoMessage() {}
 
 func (x *CaptureUsageProto) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[28]
+	mi := &file_proto_config_sync_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3412,7 +3649,7 @@ func (x *CaptureUsageProto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureUsageProto.ProtoReflect.Descriptor instead.
 func (*CaptureUsageProto) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{28}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *CaptureUsageProto) GetInputTokens() int64 {
@@ -3497,7 +3734,7 @@ type CaptureDeclaredContextProto struct {
 
 func (x *CaptureDeclaredContextProto) Reset() {
 	*x = CaptureDeclaredContextProto{}
-	mi := &file_proto_config_sync_proto_msgTypes[29]
+	mi := &file_proto_config_sync_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3509,7 +3746,7 @@ func (x *CaptureDeclaredContextProto) String() string {
 func (*CaptureDeclaredContextProto) ProtoMessage() {}
 
 func (x *CaptureDeclaredContextProto) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[29]
+	mi := &file_proto_config_sync_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3522,7 +3759,7 @@ func (x *CaptureDeclaredContextProto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureDeclaredContextProto.ProtoReflect.Descriptor instead.
 func (*CaptureDeclaredContextProto) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{29}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *CaptureDeclaredContextProto) GetTraceId() []byte {
@@ -3691,7 +3928,7 @@ type CaptureToolCallProto struct {
 
 func (x *CaptureToolCallProto) Reset() {
 	*x = CaptureToolCallProto{}
-	mi := &file_proto_config_sync_proto_msgTypes[30]
+	mi := &file_proto_config_sync_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3703,7 +3940,7 @@ func (x *CaptureToolCallProto) String() string {
 func (*CaptureToolCallProto) ProtoMessage() {}
 
 func (x *CaptureToolCallProto) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[30]
+	mi := &file_proto_config_sync_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3716,7 +3953,7 @@ func (x *CaptureToolCallProto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureToolCallProto.ProtoReflect.Descriptor instead.
 func (*CaptureToolCallProto) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{30}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *CaptureToolCallProto) GetId() string {
@@ -3762,7 +3999,7 @@ type CaptureToolResultProto struct {
 
 func (x *CaptureToolResultProto) Reset() {
 	*x = CaptureToolResultProto{}
-	mi := &file_proto_config_sync_proto_msgTypes[31]
+	mi := &file_proto_config_sync_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3774,7 +4011,7 @@ func (x *CaptureToolResultProto) String() string {
 func (*CaptureToolResultProto) ProtoMessage() {}
 
 func (x *CaptureToolResultProto) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[31]
+	mi := &file_proto_config_sync_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3787,7 +4024,7 @@ func (x *CaptureToolResultProto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureToolResultProto.ProtoReflect.Descriptor instead.
 func (*CaptureToolResultProto) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{31}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *CaptureToolResultProto) GetId() string {
@@ -3845,7 +4082,7 @@ type CaptureExtractsProto struct {
 
 func (x *CaptureExtractsProto) Reset() {
 	*x = CaptureExtractsProto{}
-	mi := &file_proto_config_sync_proto_msgTypes[32]
+	mi := &file_proto_config_sync_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3857,7 +4094,7 @@ func (x *CaptureExtractsProto) String() string {
 func (*CaptureExtractsProto) ProtoMessage() {}
 
 func (x *CaptureExtractsProto) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[32]
+	mi := &file_proto_config_sync_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3870,7 +4107,7 @@ func (x *CaptureExtractsProto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureExtractsProto.ProtoReflect.Descriptor instead.
 func (*CaptureExtractsProto) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{32}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *CaptureExtractsProto) GetToolCalls() []*CaptureToolCallProto {
@@ -3970,7 +4207,7 @@ type CaptureGatewayEventProto struct {
 
 func (x *CaptureGatewayEventProto) Reset() {
 	*x = CaptureGatewayEventProto{}
-	mi := &file_proto_config_sync_proto_msgTypes[33]
+	mi := &file_proto_config_sync_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3982,7 +4219,7 @@ func (x *CaptureGatewayEventProto) String() string {
 func (*CaptureGatewayEventProto) ProtoMessage() {}
 
 func (x *CaptureGatewayEventProto) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[33]
+	mi := &file_proto_config_sync_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3995,7 +4232,7 @@ func (x *CaptureGatewayEventProto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureGatewayEventProto.ProtoReflect.Descriptor instead.
 func (*CaptureGatewayEventProto) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{33}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *CaptureGatewayEventProto) GetType() string {
@@ -4049,7 +4286,7 @@ type CapturePayloadPartProto struct {
 
 func (x *CapturePayloadPartProto) Reset() {
 	*x = CapturePayloadPartProto{}
-	mi := &file_proto_config_sync_proto_msgTypes[34]
+	mi := &file_proto_config_sync_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4061,7 +4298,7 @@ func (x *CapturePayloadPartProto) String() string {
 func (*CapturePayloadPartProto) ProtoMessage() {}
 
 func (x *CapturePayloadPartProto) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[34]
+	mi := &file_proto_config_sync_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4074,7 +4311,7 @@ func (x *CapturePayloadPartProto) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CapturePayloadPartProto.ProtoReflect.Descriptor instead.
 func (*CapturePayloadPartProto) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{34}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *CapturePayloadPartProto) GetPart() string {
@@ -4149,7 +4386,7 @@ type PluginControlPayload struct {
 
 func (x *PluginControlPayload) Reset() {
 	*x = PluginControlPayload{}
-	mi := &file_proto_config_sync_proto_msgTypes[35]
+	mi := &file_proto_config_sync_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4161,7 +4398,7 @@ func (x *PluginControlPayload) String() string {
 func (*PluginControlPayload) ProtoMessage() {}
 
 func (x *PluginControlPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[35]
+	mi := &file_proto_config_sync_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4174,7 +4411,7 @@ func (x *PluginControlPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginControlPayload.ProtoReflect.Descriptor instead.
 func (*PluginControlPayload) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{35}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *PluginControlPayload) GetPluginId() uint32 {
@@ -4241,7 +4478,7 @@ type PluginControlBatch struct {
 
 func (x *PluginControlBatch) Reset() {
 	*x = PluginControlBatch{}
-	mi := &file_proto_config_sync_proto_msgTypes[36]
+	mi := &file_proto_config_sync_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4253,7 +4490,7 @@ func (x *PluginControlBatch) String() string {
 func (*PluginControlBatch) ProtoMessage() {}
 
 func (x *PluginControlBatch) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[36]
+	mi := &file_proto_config_sync_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4266,7 +4503,7 @@ func (x *PluginControlBatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginControlBatch.ProtoReflect.Descriptor instead.
 func (*PluginControlBatch) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{36}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *PluginControlBatch) GetEdgeId() string {
@@ -4326,7 +4563,7 @@ type PluginControlBatchResponse struct {
 
 func (x *PluginControlBatchResponse) Reset() {
 	*x = PluginControlBatchResponse{}
-	mi := &file_proto_config_sync_proto_msgTypes[37]
+	mi := &file_proto_config_sync_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4338,7 +4575,7 @@ func (x *PluginControlBatchResponse) String() string {
 func (*PluginControlBatchResponse) ProtoMessage() {}
 
 func (x *PluginControlBatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[37]
+	mi := &file_proto_config_sync_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4351,7 +4588,7 @@ func (x *PluginControlBatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginControlBatchResponse.ProtoReflect.Descriptor instead.
 func (*PluginControlBatchResponse) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{37}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *PluginControlBatchResponse) GetSuccess() bool {
@@ -4414,7 +4651,7 @@ type PluginPayloadError struct {
 
 func (x *PluginPayloadError) Reset() {
 	*x = PluginPayloadError{}
-	mi := &file_proto_config_sync_proto_msgTypes[38]
+	mi := &file_proto_config_sync_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4426,7 +4663,7 @@ func (x *PluginPayloadError) String() string {
 func (*PluginPayloadError) ProtoMessage() {}
 
 func (x *PluginPayloadError) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[38]
+	mi := &file_proto_config_sync_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4439,7 +4676,7 @@ func (x *PluginPayloadError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginPayloadError.ProtoReflect.Descriptor instead.
 func (*PluginPayloadError) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{38}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *PluginPayloadError) GetPluginId() uint32 {
@@ -4490,7 +4727,7 @@ type CredentialSyncRequest struct {
 
 func (x *CredentialSyncRequest) Reset() {
 	*x = CredentialSyncRequest{}
-	mi := &file_proto_config_sync_proto_msgTypes[39]
+	mi := &file_proto_config_sync_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4502,7 +4739,7 @@ func (x *CredentialSyncRequest) String() string {
 func (*CredentialSyncRequest) ProtoMessage() {}
 
 func (x *CredentialSyncRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[39]
+	mi := &file_proto_config_sync_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4515,7 +4752,7 @@ func (x *CredentialSyncRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CredentialSyncRequest.ProtoReflect.Descriptor instead.
 func (*CredentialSyncRequest) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{39}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *CredentialSyncRequest) GetEdgeId() string {
@@ -4562,7 +4799,7 @@ type SyncedCredential struct {
 
 func (x *SyncedCredential) Reset() {
 	*x = SyncedCredential{}
-	mi := &file_proto_config_sync_proto_msgTypes[40]
+	mi := &file_proto_config_sync_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4574,7 +4811,7 @@ func (x *SyncedCredential) String() string {
 func (*SyncedCredential) ProtoMessage() {}
 
 func (x *SyncedCredential) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[40]
+	mi := &file_proto_config_sync_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4587,7 +4824,7 @@ func (x *SyncedCredential) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncedCredential.ProtoReflect.Descriptor instead.
 func (*SyncedCredential) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{40}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *SyncedCredential) GetCredentialId() uint32 {
@@ -4654,7 +4891,7 @@ type CredentialSyncPage struct {
 
 func (x *CredentialSyncPage) Reset() {
 	*x = CredentialSyncPage{}
-	mi := &file_proto_config_sync_proto_msgTypes[41]
+	mi := &file_proto_config_sync_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4666,7 +4903,7 @@ func (x *CredentialSyncPage) String() string {
 func (*CredentialSyncPage) ProtoMessage() {}
 
 func (x *CredentialSyncPage) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_config_sync_proto_msgTypes[41]
+	mi := &file_proto_config_sync_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4679,7 +4916,7 @@ func (x *CredentialSyncPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CredentialSyncPage.ProtoReflect.Descriptor instead.
 func (*CredentialSyncPage) Descriptor() ([]byte, []int) {
-	return file_proto_config_sync_proto_rawDescGZIP(), []int{41}
+	return file_proto_config_sync_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *CredentialSyncPage) GetCredentials() []*SyncedCredential {
@@ -4749,15 +4986,16 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x14ConfigurationRequest\x12%\n" +
 	"\x0eedge_namespace\x18\x01 \x01(\tR\redgeNamespace\x12@\n" +
 	"\x0elast_sync_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\flastSyncTime\x12\x17\n" +
-	"\aedge_id\x18\x03 \x01(\tR\x06edgeId\"\xcd\x03\n" +
+	"\aedge_id\x18\x03 \x01(\tR\x06edgeId\"\xab\x04\n" +
 	"\vEdgeMessage\x12K\n" +
 	"\fregistration\x18\x01 \x01(\v2%.microgateway.EdgeRegistrationRequestH\x00R\fregistration\x12>\n" +
 	"\theartbeat\x18\x02 \x01(\v2\x1e.microgateway.HeartbeatRequestH\x00R\theartbeat\x12K\n" +
 	"\x0econfig_request\x18\x03 \x01(\v2\".microgateway.ConfigurationRequestH\x00R\rconfigRequest\x12Q\n" +
 	"\x0eunregistration\x18\x04 \x01(\v2'.microgateway.EdgeUnregistrationRequestH\x00R\x0eunregistration\x12T\n" +
 	"\x0freload_response\x18\x05 \x01(\v2).microgateway.ConfigurationReloadResponseH\x00R\x0ereloadResponse\x120\n" +
-	"\x05event\x18\x06 \x01(\v2\x18.microgateway.EventFrameH\x00R\x05eventB\t\n" +
-	"\amessage\"\x8f\x04\n" +
+	"\x05event\x18\x06 \x01(\v2\x18.microgateway.EventFrameH\x00R\x05event\x12\\\n" +
+	"\x15token_binding_request\x18\a \x01(\v2&.microgateway.TokenBindingTableRequestH\x00R\x13tokenBindingRequestB\t\n" +
+	"\amessage\"\xd9\x04\n" +
 	"\x0eControlMessage\x12]\n" +
 	"\x15registration_response\x18\x01 \x01(\v2&.microgateway.EdgeRegistrationResponseH\x00R\x14registrationResponse\x12K\n" +
 	"\rconfiguration\x18\x02 \x01(\v2#.microgateway.ConfigurationSnapshotH\x00R\rconfiguration\x12;\n" +
@@ -4765,7 +5003,8 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x12heartbeat_response\x18\x04 \x01(\v2\x1f.microgateway.HeartbeatResponseH\x00R\x11heartbeatResponse\x122\n" +
 	"\x05error\x18\x05 \x01(\v2\x1a.microgateway.ErrorMessageH\x00R\x05error\x12Q\n" +
 	"\x0ereload_request\x18\x06 \x01(\v2(.microgateway.ConfigurationReloadRequestH\x00R\rreloadRequest\x120\n" +
-	"\x05event\x18\a \x01(\v2\x18.microgateway.EventFrameH\x00R\x05eventB\t\n" +
+	"\x05event\x18\a \x01(\v2\x18.microgateway.EventFrameH\x00R\x05event\x12H\n" +
+	"\x0etoken_bindings\x18\b \x01(\v2\x1f.microgateway.TokenBindingTableH\x00R\rtokenBindingsB\t\n" +
 	"\amessage\"v\n" +
 	"\n" +
 	"EventFrame\x12\x0e\n" +
@@ -4789,7 +5028,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	" \x03(\v2?.microgateway.HeartbeatRequest.GuardrailExceptionHitCountsEntryR\x1bguardrailExceptionHitCounts\x1aN\n" +
 	" GuardrailExceptionHitCountsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\rR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01\"\xf7\x01\n" +
+	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01\"\xa5\x02\n" +
 	"\x11HeartbeatResponse\x12\"\n" +
 	"\facknowledged\x18\x01 \x01(\bR\facknowledged\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12*\n" +
@@ -4797,7 +5036,21 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x12shutdown_requested\x18\x04 \x01(\bR\x11shutdownRequested\x12+\n" +
 	"\x11expected_checksum\x18\x05 \x01(\tR\x10expectedChecksum\x12\x1c\n" +
 	"\n" +
-	"is_in_sync\x18\x06 \x01(\bR\bisInSync\"k\n" +
+	"is_in_sync\x18\x06 \x01(\bR\bisInSync\x12,\n" +
+	"\x12token_binding_hash\x18\a \x01(\tR\x10tokenBindingHash\"|\n" +
+	"\fTokenBinding\x12\x1b\n" +
+	"\tissuer_id\x18\x01 \x01(\rR\bissuerId\x12\x1b\n" +
+	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1b\n" +
+	"\tclient_id\x18\x03 \x01(\tR\bclientId\x12\x15\n" +
+	"\x06app_id\x18\x04 \x01(\rR\x05appId\"\xc6\x01\n" +
+	"\x11TokenBindingTable\x12\x12\n" +
+	"\x04full\x18\x01 \x01(\bR\x04full\x126\n" +
+	"\bbindings\x18\x02 \x03(\v2\x1a.microgateway.TokenBindingR\bbindings\x124\n" +
+	"\aremoved\x18\x03 \x03(\v2\x1a.microgateway.TokenBindingR\aremoved\x12\x1b\n" +
+	"\tbase_hash\x18\x04 \x01(\tR\bbaseHash\x12\x12\n" +
+	"\x04hash\x18\x05 \x01(\tR\x04hash\".\n" +
+	"\x18TokenBindingTableRequest\x12\x12\n" +
+	"\x04hash\x18\x01 \x01(\tR\x04hash\"k\n" +
 	"\x19EdgeUnregistrationRequest\x12\x17\n" +
 	"\aedge_id\x18\x01 \x01(\tR\x06edgeId\x12\x1d\n" +
 	"\n" +
@@ -5248,7 +5501,7 @@ func file_proto_config_sync_proto_rawDescGZIP() []byte {
 }
 
 var file_proto_config_sync_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_proto_config_sync_proto_msgTypes = make([]protoimpl.MessageInfo, 49)
+var file_proto_config_sync_proto_msgTypes = make([]protoimpl.MessageInfo, 52)
 var file_proto_config_sync_proto_goTypes = []any{
 	(ReloadPhase)(0),                    // 0: microgateway.ReloadPhase
 	(*EdgeRegistrationRequest)(nil),     // 1: microgateway.EdgeRegistrationRequest
@@ -5259,145 +5512,152 @@ var file_proto_config_sync_proto_goTypes = []any{
 	(*EventFrame)(nil),                  // 6: microgateway.EventFrame
 	(*HeartbeatRequest)(nil),            // 7: microgateway.HeartbeatRequest
 	(*HeartbeatResponse)(nil),           // 8: microgateway.HeartbeatResponse
-	(*EdgeUnregistrationRequest)(nil),   // 9: microgateway.EdgeUnregistrationRequest
-	(*EdgeMetrics)(nil),                 // 10: microgateway.EdgeMetrics
-	(*ErrorMessage)(nil),                // 11: microgateway.ErrorMessage
-	(*AuthenticationRequest)(nil),       // 12: microgateway.AuthenticationRequest
-	(*AuthenticationResponse)(nil),      // 13: microgateway.AuthenticationResponse
-	(*TokenValidationRequest)(nil),      // 14: microgateway.TokenValidationRequest
-	(*TokenValidationResponse)(nil),     // 15: microgateway.TokenValidationResponse
-	(*ConfigurationReloadRequest)(nil),  // 16: microgateway.ConfigurationReloadRequest
-	(*ConfigurationReloadResponse)(nil), // 17: microgateway.ConfigurationReloadResponse
-	(*AnalyticsPulse)(nil),              // 18: microgateway.AnalyticsPulse
-	(*AnalyticsPulseResponse)(nil),      // 19: microgateway.AnalyticsPulseResponse
-	(*AnalyticsPulseConfig)(nil),        // 20: microgateway.AnalyticsPulseConfig
-	(*AnalyticsEvent)(nil),              // 21: microgateway.AnalyticsEvent
-	(*BudgetUsageEvent)(nil),            // 22: microgateway.BudgetUsageEvent
-	(*ProxyLogSummary)(nil),             // 23: microgateway.ProxyLogSummary
-	(*ComplianceEventProto)(nil),        // 24: microgateway.ComplianceEventProto
-	(*ToolCallProto)(nil),               // 25: microgateway.ToolCallProto
-	(*CaptureEventProto)(nil),           // 26: microgateway.CaptureEventProto
-	(*CaptureIdentityProto)(nil),        // 27: microgateway.CaptureIdentityProto
-	(*CaptureResourceProto)(nil),        // 28: microgateway.CaptureResourceProto
-	(*CaptureUsageProto)(nil),           // 29: microgateway.CaptureUsageProto
-	(*CaptureDeclaredContextProto)(nil), // 30: microgateway.CaptureDeclaredContextProto
-	(*CaptureToolCallProto)(nil),        // 31: microgateway.CaptureToolCallProto
-	(*CaptureToolResultProto)(nil),      // 32: microgateway.CaptureToolResultProto
-	(*CaptureExtractsProto)(nil),        // 33: microgateway.CaptureExtractsProto
-	(*CaptureGatewayEventProto)(nil),    // 34: microgateway.CaptureGatewayEventProto
-	(*CapturePayloadPartProto)(nil),     // 35: microgateway.CapturePayloadPartProto
-	(*PluginControlPayload)(nil),        // 36: microgateway.PluginControlPayload
-	(*PluginControlBatch)(nil),          // 37: microgateway.PluginControlBatch
-	(*PluginControlBatchResponse)(nil),  // 38: microgateway.PluginControlBatchResponse
-	(*PluginPayloadError)(nil),          // 39: microgateway.PluginPayloadError
-	(*CredentialSyncRequest)(nil),       // 40: microgateway.CredentialSyncRequest
-	(*SyncedCredential)(nil),            // 41: microgateway.SyncedCredential
-	(*CredentialSyncPage)(nil),          // 42: microgateway.CredentialSyncPage
-	nil,                                 // 43: microgateway.EdgeRegistrationRequest.MetadataEntry
-	nil,                                 // 44: microgateway.HeartbeatRequest.GuardrailExceptionHitCountsEntry
-	nil,                                 // 45: microgateway.EdgeMetrics.CustomMetricsEntry
-	nil,                                 // 46: microgateway.AnalyticsPulse.CaptureDroppedEntry
-	nil,                                 // 47: microgateway.CaptureEventProto.AttributesEntry
-	nil,                                 // 48: microgateway.CaptureDeclaredContextProto.BaggageEntry
-	nil,                                 // 49: microgateway.PluginControlPayload.MetadataEntry
-	(*HealthStatus)(nil),                // 50: microgateway.HealthStatus
-	(*ConfigurationSnapshot)(nil),       // 51: microgateway.ConfigurationSnapshot
-	(*timestamppb.Timestamp)(nil),       // 52: google.protobuf.Timestamp
-	(*ConfigurationChange)(nil),         // 53: microgateway.ConfigurationChange
-	(*AppConfig)(nil),                   // 54: microgateway.AppConfig
-	(*emptypb.Empty)(nil),               // 55: google.protobuf.Empty
+	(*TokenBinding)(nil),                // 9: microgateway.TokenBinding
+	(*TokenBindingTable)(nil),           // 10: microgateway.TokenBindingTable
+	(*TokenBindingTableRequest)(nil),    // 11: microgateway.TokenBindingTableRequest
+	(*EdgeUnregistrationRequest)(nil),   // 12: microgateway.EdgeUnregistrationRequest
+	(*EdgeMetrics)(nil),                 // 13: microgateway.EdgeMetrics
+	(*ErrorMessage)(nil),                // 14: microgateway.ErrorMessage
+	(*AuthenticationRequest)(nil),       // 15: microgateway.AuthenticationRequest
+	(*AuthenticationResponse)(nil),      // 16: microgateway.AuthenticationResponse
+	(*TokenValidationRequest)(nil),      // 17: microgateway.TokenValidationRequest
+	(*TokenValidationResponse)(nil),     // 18: microgateway.TokenValidationResponse
+	(*ConfigurationReloadRequest)(nil),  // 19: microgateway.ConfigurationReloadRequest
+	(*ConfigurationReloadResponse)(nil), // 20: microgateway.ConfigurationReloadResponse
+	(*AnalyticsPulse)(nil),              // 21: microgateway.AnalyticsPulse
+	(*AnalyticsPulseResponse)(nil),      // 22: microgateway.AnalyticsPulseResponse
+	(*AnalyticsPulseConfig)(nil),        // 23: microgateway.AnalyticsPulseConfig
+	(*AnalyticsEvent)(nil),              // 24: microgateway.AnalyticsEvent
+	(*BudgetUsageEvent)(nil),            // 25: microgateway.BudgetUsageEvent
+	(*ProxyLogSummary)(nil),             // 26: microgateway.ProxyLogSummary
+	(*ComplianceEventProto)(nil),        // 27: microgateway.ComplianceEventProto
+	(*ToolCallProto)(nil),               // 28: microgateway.ToolCallProto
+	(*CaptureEventProto)(nil),           // 29: microgateway.CaptureEventProto
+	(*CaptureIdentityProto)(nil),        // 30: microgateway.CaptureIdentityProto
+	(*CaptureResourceProto)(nil),        // 31: microgateway.CaptureResourceProto
+	(*CaptureUsageProto)(nil),           // 32: microgateway.CaptureUsageProto
+	(*CaptureDeclaredContextProto)(nil), // 33: microgateway.CaptureDeclaredContextProto
+	(*CaptureToolCallProto)(nil),        // 34: microgateway.CaptureToolCallProto
+	(*CaptureToolResultProto)(nil),      // 35: microgateway.CaptureToolResultProto
+	(*CaptureExtractsProto)(nil),        // 36: microgateway.CaptureExtractsProto
+	(*CaptureGatewayEventProto)(nil),    // 37: microgateway.CaptureGatewayEventProto
+	(*CapturePayloadPartProto)(nil),     // 38: microgateway.CapturePayloadPartProto
+	(*PluginControlPayload)(nil),        // 39: microgateway.PluginControlPayload
+	(*PluginControlBatch)(nil),          // 40: microgateway.PluginControlBatch
+	(*PluginControlBatchResponse)(nil),  // 41: microgateway.PluginControlBatchResponse
+	(*PluginPayloadError)(nil),          // 42: microgateway.PluginPayloadError
+	(*CredentialSyncRequest)(nil),       // 43: microgateway.CredentialSyncRequest
+	(*SyncedCredential)(nil),            // 44: microgateway.SyncedCredential
+	(*CredentialSyncPage)(nil),          // 45: microgateway.CredentialSyncPage
+	nil,                                 // 46: microgateway.EdgeRegistrationRequest.MetadataEntry
+	nil,                                 // 47: microgateway.HeartbeatRequest.GuardrailExceptionHitCountsEntry
+	nil,                                 // 48: microgateway.EdgeMetrics.CustomMetricsEntry
+	nil,                                 // 49: microgateway.AnalyticsPulse.CaptureDroppedEntry
+	nil,                                 // 50: microgateway.CaptureEventProto.AttributesEntry
+	nil,                                 // 51: microgateway.CaptureDeclaredContextProto.BaggageEntry
+	nil,                                 // 52: microgateway.PluginControlPayload.MetadataEntry
+	(*HealthStatus)(nil),                // 53: microgateway.HealthStatus
+	(*ConfigurationSnapshot)(nil),       // 54: microgateway.ConfigurationSnapshot
+	(*timestamppb.Timestamp)(nil),       // 55: google.protobuf.Timestamp
+	(*ConfigurationChange)(nil),         // 56: microgateway.ConfigurationChange
+	(*AppConfig)(nil),                   // 57: microgateway.AppConfig
+	(*emptypb.Empty)(nil),               // 58: google.protobuf.Empty
 }
 var file_proto_config_sync_proto_depIdxs = []int32{
-	43, // 0: microgateway.EdgeRegistrationRequest.metadata:type_name -> microgateway.EdgeRegistrationRequest.MetadataEntry
-	50, // 1: microgateway.EdgeRegistrationRequest.health:type_name -> microgateway.HealthStatus
-	51, // 2: microgateway.EdgeRegistrationResponse.initial_config:type_name -> microgateway.ConfigurationSnapshot
-	52, // 3: microgateway.ConfigurationRequest.last_sync_time:type_name -> google.protobuf.Timestamp
+	46, // 0: microgateway.EdgeRegistrationRequest.metadata:type_name -> microgateway.EdgeRegistrationRequest.MetadataEntry
+	53, // 1: microgateway.EdgeRegistrationRequest.health:type_name -> microgateway.HealthStatus
+	54, // 2: microgateway.EdgeRegistrationResponse.initial_config:type_name -> microgateway.ConfigurationSnapshot
+	55, // 3: microgateway.ConfigurationRequest.last_sync_time:type_name -> google.protobuf.Timestamp
 	1,  // 4: microgateway.EdgeMessage.registration:type_name -> microgateway.EdgeRegistrationRequest
 	7,  // 5: microgateway.EdgeMessage.heartbeat:type_name -> microgateway.HeartbeatRequest
 	3,  // 6: microgateway.EdgeMessage.config_request:type_name -> microgateway.ConfigurationRequest
-	9,  // 7: microgateway.EdgeMessage.unregistration:type_name -> microgateway.EdgeUnregistrationRequest
-	17, // 8: microgateway.EdgeMessage.reload_response:type_name -> microgateway.ConfigurationReloadResponse
+	12, // 7: microgateway.EdgeMessage.unregistration:type_name -> microgateway.EdgeUnregistrationRequest
+	20, // 8: microgateway.EdgeMessage.reload_response:type_name -> microgateway.ConfigurationReloadResponse
 	6,  // 9: microgateway.EdgeMessage.event:type_name -> microgateway.EventFrame
-	2,  // 10: microgateway.ControlMessage.registration_response:type_name -> microgateway.EdgeRegistrationResponse
-	51, // 11: microgateway.ControlMessage.configuration:type_name -> microgateway.ConfigurationSnapshot
-	53, // 12: microgateway.ControlMessage.change:type_name -> microgateway.ConfigurationChange
-	8,  // 13: microgateway.ControlMessage.heartbeat_response:type_name -> microgateway.HeartbeatResponse
-	11, // 14: microgateway.ControlMessage.error:type_name -> microgateway.ErrorMessage
-	16, // 15: microgateway.ControlMessage.reload_request:type_name -> microgateway.ConfigurationReloadRequest
-	6,  // 16: microgateway.ControlMessage.event:type_name -> microgateway.EventFrame
-	50, // 17: microgateway.HeartbeatRequest.health:type_name -> microgateway.HealthStatus
-	10, // 18: microgateway.HeartbeatRequest.metrics:type_name -> microgateway.EdgeMetrics
-	52, // 19: microgateway.HeartbeatRequest.timestamp:type_name -> google.protobuf.Timestamp
-	44, // 20: microgateway.HeartbeatRequest.guardrail_exception_hit_counts:type_name -> microgateway.HeartbeatRequest.GuardrailExceptionHitCountsEntry
-	45, // 21: microgateway.EdgeMetrics.custom_metrics:type_name -> microgateway.EdgeMetrics.CustomMetricsEntry
-	52, // 22: microgateway.TokenValidationResponse.expires_at:type_name -> google.protobuf.Timestamp
-	54, // 23: microgateway.TokenValidationResponse.app:type_name -> microgateway.AppConfig
-	52, // 24: microgateway.ConfigurationReloadRequest.initiated_at:type_name -> google.protobuf.Timestamp
-	0,  // 25: microgateway.ConfigurationReloadResponse.phase:type_name -> microgateway.ReloadPhase
-	52, // 26: microgateway.ConfigurationReloadResponse.timestamp:type_name -> google.protobuf.Timestamp
-	52, // 27: microgateway.AnalyticsPulse.pulse_timestamp:type_name -> google.protobuf.Timestamp
-	52, // 28: microgateway.AnalyticsPulse.data_from:type_name -> google.protobuf.Timestamp
-	52, // 29: microgateway.AnalyticsPulse.data_to:type_name -> google.protobuf.Timestamp
-	21, // 30: microgateway.AnalyticsPulse.analytics_events:type_name -> microgateway.AnalyticsEvent
-	22, // 31: microgateway.AnalyticsPulse.budget_events:type_name -> microgateway.BudgetUsageEvent
-	23, // 32: microgateway.AnalyticsPulse.proxy_summaries:type_name -> microgateway.ProxyLogSummary
-	24, // 33: microgateway.AnalyticsPulse.compliance_events:type_name -> microgateway.ComplianceEventProto
-	25, // 34: microgateway.AnalyticsPulse.tool_calls:type_name -> microgateway.ToolCallProto
-	26, // 35: microgateway.AnalyticsPulse.capture_events:type_name -> microgateway.CaptureEventProto
-	46, // 36: microgateway.AnalyticsPulse.capture_dropped:type_name -> microgateway.AnalyticsPulse.CaptureDroppedEntry
-	52, // 37: microgateway.AnalyticsPulseResponse.processed_at:type_name -> google.protobuf.Timestamp
-	20, // 38: microgateway.AnalyticsPulseResponse.updated_config:type_name -> microgateway.AnalyticsPulseConfig
-	52, // 39: microgateway.AnalyticsEvent.timestamp:type_name -> google.protobuf.Timestamp
-	52, // 40: microgateway.BudgetUsageEvent.timestamp:type_name -> google.protobuf.Timestamp
-	52, // 41: microgateway.BudgetUsageEvent.period_start:type_name -> google.protobuf.Timestamp
-	52, // 42: microgateway.BudgetUsageEvent.period_end:type_name -> google.protobuf.Timestamp
-	52, // 43: microgateway.ProxyLogSummary.first_request:type_name -> google.protobuf.Timestamp
-	52, // 44: microgateway.ProxyLogSummary.last_request:type_name -> google.protobuf.Timestamp
-	52, // 45: microgateway.ComplianceEventProto.timestamp:type_name -> google.protobuf.Timestamp
-	52, // 46: microgateway.ToolCallProto.timestamp:type_name -> google.protobuf.Timestamp
-	27, // 47: microgateway.CaptureEventProto.identity:type_name -> microgateway.CaptureIdentityProto
-	28, // 48: microgateway.CaptureEventProto.resource:type_name -> microgateway.CaptureResourceProto
-	29, // 49: microgateway.CaptureEventProto.usage:type_name -> microgateway.CaptureUsageProto
-	30, // 50: microgateway.CaptureEventProto.declared:type_name -> microgateway.CaptureDeclaredContextProto
-	33, // 51: microgateway.CaptureEventProto.extracts:type_name -> microgateway.CaptureExtractsProto
-	34, // 52: microgateway.CaptureEventProto.gateway_events:type_name -> microgateway.CaptureGatewayEventProto
-	35, // 53: microgateway.CaptureEventProto.parts:type_name -> microgateway.CapturePayloadPartProto
-	47, // 54: microgateway.CaptureEventProto.attributes:type_name -> microgateway.CaptureEventProto.AttributesEntry
-	48, // 55: microgateway.CaptureDeclaredContextProto.baggage:type_name -> microgateway.CaptureDeclaredContextProto.BaggageEntry
-	31, // 56: microgateway.CaptureExtractsProto.tool_calls:type_name -> microgateway.CaptureToolCallProto
-	32, // 57: microgateway.CaptureExtractsProto.tool_results:type_name -> microgateway.CaptureToolResultProto
-	52, // 58: microgateway.PluginControlPayload.timestamp:type_name -> google.protobuf.Timestamp
-	49, // 59: microgateway.PluginControlPayload.metadata:type_name -> microgateway.PluginControlPayload.MetadataEntry
-	36, // 60: microgateway.PluginControlBatch.payloads:type_name -> microgateway.PluginControlPayload
-	52, // 61: microgateway.PluginControlBatch.batch_timestamp:type_name -> google.protobuf.Timestamp
-	52, // 62: microgateway.PluginControlBatchResponse.processed_at:type_name -> google.protobuf.Timestamp
-	39, // 63: microgateway.PluginControlBatchResponse.errors:type_name -> microgateway.PluginPayloadError
-	52, // 64: microgateway.SyncedCredential.updated_at:type_name -> google.protobuf.Timestamp
-	41, // 65: microgateway.CredentialSyncPage.credentials:type_name -> microgateway.SyncedCredential
-	54, // 66: microgateway.CredentialSyncPage.apps:type_name -> microgateway.AppConfig
-	1,  // 67: microgateway.ConfigurationSyncService.RegisterEdge:input_type -> microgateway.EdgeRegistrationRequest
-	3,  // 68: microgateway.ConfigurationSyncService.GetFullConfiguration:input_type -> microgateway.ConfigurationRequest
-	4,  // 69: microgateway.ConfigurationSyncService.SubscribeToChanges:input_type -> microgateway.EdgeMessage
-	7,  // 70: microgateway.ConfigurationSyncService.SendHeartbeat:input_type -> microgateway.HeartbeatRequest
-	9,  // 71: microgateway.ConfigurationSyncService.UnregisterEdge:input_type -> microgateway.EdgeUnregistrationRequest
-	14, // 72: microgateway.ConfigurationSyncService.ValidateToken:input_type -> microgateway.TokenValidationRequest
-	18, // 73: microgateway.ConfigurationSyncService.SendAnalyticsPulse:input_type -> microgateway.AnalyticsPulse
-	37, // 74: microgateway.ConfigurationSyncService.SendPluginControlBatch:input_type -> microgateway.PluginControlBatch
-	40, // 75: microgateway.ConfigurationSyncService.SyncCredentials:input_type -> microgateway.CredentialSyncRequest
-	2,  // 76: microgateway.ConfigurationSyncService.RegisterEdge:output_type -> microgateway.EdgeRegistrationResponse
-	51, // 77: microgateway.ConfigurationSyncService.GetFullConfiguration:output_type -> microgateway.ConfigurationSnapshot
-	5,  // 78: microgateway.ConfigurationSyncService.SubscribeToChanges:output_type -> microgateway.ControlMessage
-	8,  // 79: microgateway.ConfigurationSyncService.SendHeartbeat:output_type -> microgateway.HeartbeatResponse
-	55, // 80: microgateway.ConfigurationSyncService.UnregisterEdge:output_type -> google.protobuf.Empty
-	15, // 81: microgateway.ConfigurationSyncService.ValidateToken:output_type -> microgateway.TokenValidationResponse
-	19, // 82: microgateway.ConfigurationSyncService.SendAnalyticsPulse:output_type -> microgateway.AnalyticsPulseResponse
-	38, // 83: microgateway.ConfigurationSyncService.SendPluginControlBatch:output_type -> microgateway.PluginControlBatchResponse
-	42, // 84: microgateway.ConfigurationSyncService.SyncCredentials:output_type -> microgateway.CredentialSyncPage
-	76, // [76:85] is the sub-list for method output_type
-	67, // [67:76] is the sub-list for method input_type
-	67, // [67:67] is the sub-list for extension type_name
-	67, // [67:67] is the sub-list for extension extendee
-	0,  // [0:67] is the sub-list for field type_name
+	11, // 10: microgateway.EdgeMessage.token_binding_request:type_name -> microgateway.TokenBindingTableRequest
+	2,  // 11: microgateway.ControlMessage.registration_response:type_name -> microgateway.EdgeRegistrationResponse
+	54, // 12: microgateway.ControlMessage.configuration:type_name -> microgateway.ConfigurationSnapshot
+	56, // 13: microgateway.ControlMessage.change:type_name -> microgateway.ConfigurationChange
+	8,  // 14: microgateway.ControlMessage.heartbeat_response:type_name -> microgateway.HeartbeatResponse
+	14, // 15: microgateway.ControlMessage.error:type_name -> microgateway.ErrorMessage
+	19, // 16: microgateway.ControlMessage.reload_request:type_name -> microgateway.ConfigurationReloadRequest
+	6,  // 17: microgateway.ControlMessage.event:type_name -> microgateway.EventFrame
+	10, // 18: microgateway.ControlMessage.token_bindings:type_name -> microgateway.TokenBindingTable
+	53, // 19: microgateway.HeartbeatRequest.health:type_name -> microgateway.HealthStatus
+	13, // 20: microgateway.HeartbeatRequest.metrics:type_name -> microgateway.EdgeMetrics
+	55, // 21: microgateway.HeartbeatRequest.timestamp:type_name -> google.protobuf.Timestamp
+	47, // 22: microgateway.HeartbeatRequest.guardrail_exception_hit_counts:type_name -> microgateway.HeartbeatRequest.GuardrailExceptionHitCountsEntry
+	9,  // 23: microgateway.TokenBindingTable.bindings:type_name -> microgateway.TokenBinding
+	9,  // 24: microgateway.TokenBindingTable.removed:type_name -> microgateway.TokenBinding
+	48, // 25: microgateway.EdgeMetrics.custom_metrics:type_name -> microgateway.EdgeMetrics.CustomMetricsEntry
+	55, // 26: microgateway.TokenValidationResponse.expires_at:type_name -> google.protobuf.Timestamp
+	57, // 27: microgateway.TokenValidationResponse.app:type_name -> microgateway.AppConfig
+	55, // 28: microgateway.ConfigurationReloadRequest.initiated_at:type_name -> google.protobuf.Timestamp
+	0,  // 29: microgateway.ConfigurationReloadResponse.phase:type_name -> microgateway.ReloadPhase
+	55, // 30: microgateway.ConfigurationReloadResponse.timestamp:type_name -> google.protobuf.Timestamp
+	55, // 31: microgateway.AnalyticsPulse.pulse_timestamp:type_name -> google.protobuf.Timestamp
+	55, // 32: microgateway.AnalyticsPulse.data_from:type_name -> google.protobuf.Timestamp
+	55, // 33: microgateway.AnalyticsPulse.data_to:type_name -> google.protobuf.Timestamp
+	24, // 34: microgateway.AnalyticsPulse.analytics_events:type_name -> microgateway.AnalyticsEvent
+	25, // 35: microgateway.AnalyticsPulse.budget_events:type_name -> microgateway.BudgetUsageEvent
+	26, // 36: microgateway.AnalyticsPulse.proxy_summaries:type_name -> microgateway.ProxyLogSummary
+	27, // 37: microgateway.AnalyticsPulse.compliance_events:type_name -> microgateway.ComplianceEventProto
+	28, // 38: microgateway.AnalyticsPulse.tool_calls:type_name -> microgateway.ToolCallProto
+	29, // 39: microgateway.AnalyticsPulse.capture_events:type_name -> microgateway.CaptureEventProto
+	49, // 40: microgateway.AnalyticsPulse.capture_dropped:type_name -> microgateway.AnalyticsPulse.CaptureDroppedEntry
+	55, // 41: microgateway.AnalyticsPulseResponse.processed_at:type_name -> google.protobuf.Timestamp
+	23, // 42: microgateway.AnalyticsPulseResponse.updated_config:type_name -> microgateway.AnalyticsPulseConfig
+	55, // 43: microgateway.AnalyticsEvent.timestamp:type_name -> google.protobuf.Timestamp
+	55, // 44: microgateway.BudgetUsageEvent.timestamp:type_name -> google.protobuf.Timestamp
+	55, // 45: microgateway.BudgetUsageEvent.period_start:type_name -> google.protobuf.Timestamp
+	55, // 46: microgateway.BudgetUsageEvent.period_end:type_name -> google.protobuf.Timestamp
+	55, // 47: microgateway.ProxyLogSummary.first_request:type_name -> google.protobuf.Timestamp
+	55, // 48: microgateway.ProxyLogSummary.last_request:type_name -> google.protobuf.Timestamp
+	55, // 49: microgateway.ComplianceEventProto.timestamp:type_name -> google.protobuf.Timestamp
+	55, // 50: microgateway.ToolCallProto.timestamp:type_name -> google.protobuf.Timestamp
+	30, // 51: microgateway.CaptureEventProto.identity:type_name -> microgateway.CaptureIdentityProto
+	31, // 52: microgateway.CaptureEventProto.resource:type_name -> microgateway.CaptureResourceProto
+	32, // 53: microgateway.CaptureEventProto.usage:type_name -> microgateway.CaptureUsageProto
+	33, // 54: microgateway.CaptureEventProto.declared:type_name -> microgateway.CaptureDeclaredContextProto
+	36, // 55: microgateway.CaptureEventProto.extracts:type_name -> microgateway.CaptureExtractsProto
+	37, // 56: microgateway.CaptureEventProto.gateway_events:type_name -> microgateway.CaptureGatewayEventProto
+	38, // 57: microgateway.CaptureEventProto.parts:type_name -> microgateway.CapturePayloadPartProto
+	50, // 58: microgateway.CaptureEventProto.attributes:type_name -> microgateway.CaptureEventProto.AttributesEntry
+	51, // 59: microgateway.CaptureDeclaredContextProto.baggage:type_name -> microgateway.CaptureDeclaredContextProto.BaggageEntry
+	34, // 60: microgateway.CaptureExtractsProto.tool_calls:type_name -> microgateway.CaptureToolCallProto
+	35, // 61: microgateway.CaptureExtractsProto.tool_results:type_name -> microgateway.CaptureToolResultProto
+	55, // 62: microgateway.PluginControlPayload.timestamp:type_name -> google.protobuf.Timestamp
+	52, // 63: microgateway.PluginControlPayload.metadata:type_name -> microgateway.PluginControlPayload.MetadataEntry
+	39, // 64: microgateway.PluginControlBatch.payloads:type_name -> microgateway.PluginControlPayload
+	55, // 65: microgateway.PluginControlBatch.batch_timestamp:type_name -> google.protobuf.Timestamp
+	55, // 66: microgateway.PluginControlBatchResponse.processed_at:type_name -> google.protobuf.Timestamp
+	42, // 67: microgateway.PluginControlBatchResponse.errors:type_name -> microgateway.PluginPayloadError
+	55, // 68: microgateway.SyncedCredential.updated_at:type_name -> google.protobuf.Timestamp
+	44, // 69: microgateway.CredentialSyncPage.credentials:type_name -> microgateway.SyncedCredential
+	57, // 70: microgateway.CredentialSyncPage.apps:type_name -> microgateway.AppConfig
+	1,  // 71: microgateway.ConfigurationSyncService.RegisterEdge:input_type -> microgateway.EdgeRegistrationRequest
+	3,  // 72: microgateway.ConfigurationSyncService.GetFullConfiguration:input_type -> microgateway.ConfigurationRequest
+	4,  // 73: microgateway.ConfigurationSyncService.SubscribeToChanges:input_type -> microgateway.EdgeMessage
+	7,  // 74: microgateway.ConfigurationSyncService.SendHeartbeat:input_type -> microgateway.HeartbeatRequest
+	12, // 75: microgateway.ConfigurationSyncService.UnregisterEdge:input_type -> microgateway.EdgeUnregistrationRequest
+	17, // 76: microgateway.ConfigurationSyncService.ValidateToken:input_type -> microgateway.TokenValidationRequest
+	21, // 77: microgateway.ConfigurationSyncService.SendAnalyticsPulse:input_type -> microgateway.AnalyticsPulse
+	40, // 78: microgateway.ConfigurationSyncService.SendPluginControlBatch:input_type -> microgateway.PluginControlBatch
+	43, // 79: microgateway.ConfigurationSyncService.SyncCredentials:input_type -> microgateway.CredentialSyncRequest
+	2,  // 80: microgateway.ConfigurationSyncService.RegisterEdge:output_type -> microgateway.EdgeRegistrationResponse
+	54, // 81: microgateway.ConfigurationSyncService.GetFullConfiguration:output_type -> microgateway.ConfigurationSnapshot
+	5,  // 82: microgateway.ConfigurationSyncService.SubscribeToChanges:output_type -> microgateway.ControlMessage
+	8,  // 83: microgateway.ConfigurationSyncService.SendHeartbeat:output_type -> microgateway.HeartbeatResponse
+	58, // 84: microgateway.ConfigurationSyncService.UnregisterEdge:output_type -> google.protobuf.Empty
+	18, // 85: microgateway.ConfigurationSyncService.ValidateToken:output_type -> microgateway.TokenValidationResponse
+	22, // 86: microgateway.ConfigurationSyncService.SendAnalyticsPulse:output_type -> microgateway.AnalyticsPulseResponse
+	41, // 87: microgateway.ConfigurationSyncService.SendPluginControlBatch:output_type -> microgateway.PluginControlBatchResponse
+	45, // 88: microgateway.ConfigurationSyncService.SyncCredentials:output_type -> microgateway.CredentialSyncPage
+	80, // [80:89] is the sub-list for method output_type
+	71, // [71:80] is the sub-list for method input_type
+	71, // [71:71] is the sub-list for extension type_name
+	71, // [71:71] is the sub-list for extension extendee
+	0,  // [0:71] is the sub-list for field type_name
 }
 
 func init() { file_proto_config_sync_proto_init() }
@@ -5413,6 +5673,7 @@ func file_proto_config_sync_proto_init() {
 		(*EdgeMessage_Unregistration)(nil),
 		(*EdgeMessage_ReloadResponse)(nil),
 		(*EdgeMessage_Event)(nil),
+		(*EdgeMessage_TokenBindingRequest)(nil),
 	}
 	file_proto_config_sync_proto_msgTypes[4].OneofWrappers = []any{
 		(*ControlMessage_RegistrationResponse)(nil),
@@ -5422,15 +5683,16 @@ func file_proto_config_sync_proto_init() {
 		(*ControlMessage_Error)(nil),
 		(*ControlMessage_ReloadRequest)(nil),
 		(*ControlMessage_Event)(nil),
+		(*ControlMessage_TokenBindings)(nil),
 	}
-	file_proto_config_sync_proto_msgTypes[20].OneofWrappers = []any{}
+	file_proto_config_sync_proto_msgTypes[23].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_config_sync_proto_rawDesc), len(file_proto_config_sync_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   49,
+			NumMessages:   52,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

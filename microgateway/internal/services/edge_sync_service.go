@@ -204,6 +204,7 @@ func (s *EdgeSyncService) SyncConfigurationReport(raw *pb.ConfigurationSnapshot)
 	installGuardrailExceptions(config.GuardrailExceptions)
 	installGuardrailCapabilities(config.GuardrailCapabilities)
 	installRateLimitSettings(config.RateLimitSettings)
+	installTokenAuth(config.TokenIssuers, config.TokenAuthSettings)
 	for _, line := range skipped {
 		log.Error().Str("version", config.Version).Str("namespace", s.namespace).
 			Msg("Configuration entry not applied: " + line)
@@ -292,6 +293,11 @@ func (s *EdgeSyncService) apply(config *pb.ConfigurationSnapshot, beforeCommit f
 		return fmt.Errorf("failed to sync endpoint auth plugins: %w", err)
 	}
 
+	// 7c. Token auth of LLMs, datasources, tools, routers and plugin endpoints
+	if err := s.syncEndpointTokenAuth(tx, config); err != nil {
+		return fmt.Errorf("failed to sync endpoint token auth: %w", err)
+	}
+
 	// 8. Sync OAuth Clients (for MCP authentication on edge)
 	if err := s.syncOAuthClients(tx, config.OauthClients); err != nil {
 		return fmt.Errorf("failed to sync OAuthClients: %w", err)
@@ -371,6 +377,10 @@ func (s *EdgeSyncService) clearExistingData(tx *gorm.DB) error {
 		if err := tx.Exec("DELETE FROM endpoint_auth_plugins WHERE object_type = ? AND object_id IN (SELECT id FROM "+table+" WHERE namespace = ? OR namespace = '')", objectType, s.namespace).Error; err != nil {
 			return fmt.Errorf("failed to clear %s auth plugins: %w", objectType, err)
 		}
+	}
+	// Their token auth, likewise.
+	if err := s.clearEndpointTokenAuth(tx); err != nil {
+		return fmt.Errorf("failed to clear endpoint token auth: %w", err)
 	}
 
 	if err := tx.Exec("DELETE FROM app_model_routers WHERE app_id IN (SELECT id FROM apps WHERE namespace = ? OR namespace = '')", s.namespace).Error; err != nil {

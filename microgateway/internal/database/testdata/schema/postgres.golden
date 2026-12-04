@@ -280,6 +280,13 @@ TABLE endpoint_auth_plugins
   column plugin_id bigint(int8) nullable=NO precision=64 scale=0
   column order_index bigint(int8) nullable=YES precision=64 scale=0 default=0
   column created_at timestamp with time zone(timestamptz) nullable=YES
+TABLE endpoint_token_auths
+  constraint endpoint_token_auths_pkey PRIMARY KEY (object_type, object_id)
+  index CREATE UNIQUE INDEX endpoint_token_auths_pkey ON endpoint_token_auths USING btree (object_type, object_id)
+  column object_type character varying(varchar) nullable=NO len=32
+  column object_id bigint(int8) nullable=NO precision=64 scale=0
+  column issuer_ids text(text) nullable=YES
+  column allow_app_keys boolean(bool) nullable=NO
 TABLE filters
   constraint filters_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX filters_pkey ON filters USING btree (id)
@@ -575,6 +582,13 @@ TABLE synced_credentials
   column deleted boolean(bool) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
   column synced_at timestamp with time zone(timestamptz) nullable=YES
+TABLE token_bindings
+  constraint token_bindings_pkey PRIMARY KEY (issuer_id, tenant_id, client_id)
+  index CREATE UNIQUE INDEX token_bindings_pkey ON token_bindings USING btree (issuer_id, tenant_id, client_id)
+  column issuer_id bigint(int8) nullable=NO precision=64 scale=0
+  column tenant_id character varying(varchar) nullable=NO len=255
+  column client_id character varying(varchar) nullable=NO len=255
+  column app_id bigint(int8) nullable=NO precision=64 scale=0
 TABLE tool_filters
   constraint tool_filters_pkey PRIMARY KEY (tool_id, filter_id)
   index CREATE UNIQUE INDEX tool_filters_pkey ON tool_filters USING btree (tool_id, filter_id)
