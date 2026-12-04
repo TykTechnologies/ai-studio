@@ -32,9 +32,9 @@ import (
 const tokenBindingsDebounce = time.Second
 
 // tokenBindingsCacheMaxAge bounds how long a cached namespace table is
-// used without a change event: a backstop for a change that reaches no
-// event on this replica. Under the 30 s heartbeat, so such a change still
-// reaches an edge within a heartbeat, as before the cache.
+// used without a change event (tokenBindingTopics): a backstop for a change
+// that reaches no event on this replica. Such a change reaches an edge
+// within this plus a heartbeat (30 s), about 55 s at worst.
 const tokenBindingsCacheMaxAge = 25 * time.Second
 
 // tokenBindingTables caches each namespace's live table and its hash, so a
