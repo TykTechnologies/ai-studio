@@ -17,8 +17,8 @@ Each LLM has an ordered list of rules. A rule has:
 | Limit | The number allowed, above 0. |
 | Window | Seconds, 10 to 3600, default 60. A sliding window. Not used by `concurrent` rules. |
 | Action | `enforce` refuses a request over the limit with 429. `log` lets it through, marks the response with `X-RateLimit-Shadow-Breach` and logs it, so a new limit can be tried out first. |
-| Models | The model names the rule covers, as the caller asks for them (for example `gpt-4o`). Empty covers every model. Names are compared exactly, not as patterns. |
-| Count separately for each | The dimensions that split the counter: one counter per distinct value. |
+| Models | Which requested models the rule applies to: a filter, not a split. Names as the caller asks for them (for example `gpt-4o`), compared exactly, not as patterns. Empty covers every model. |
+| Count separately for each | How the limit is split: one counter for each distinct value of the ticked dimensions. Nothing ticked, with a match condition, is one shared counter. Tick **Requested model** for a separate limit per model; otherwise the listed models share one limit. In the form, **Global (one counter)** excludes the other dimensions. |
 | Match conditions | The rule applies only when every condition holds (for example `app_id = 12`). |
 | Enabled | A disabled rule is kept but not checked. |
 
@@ -27,13 +27,15 @@ Dimensions, usable to split counters and, except `global`, in match conditions:
 | Dimension | Value |
 |---|---|
 | `app_id` | The App making the request. |
-| `user_id` | The App's owner. |
-| `api_key` | The App credential used: its id when known, else a hash of the credential in the `Authorization` header (the text after `Bearer`). |
+| `user_id` | The App's owner (**User (App owner)** in the form). |
+| `api_key` | The App credential used: its id when known, else a hash of the credential in the `Authorization` header (the text after `Bearer`). A match condition on `api_key` takes that id or the SHA-256 hex of the credential, never the key itself. |
 | `global` | One counter for every request the rule covers. |
-| `llm_slug` | The LLM. |
+| `llm_slug` | The LLM. Rules live on one LLM, so splitting by it changes nothing; the form offers it only on rules that already have it (imported from the plugin). |
 | `model` | The model the caller asked for. |
 
 A rule needs at least one dimension or one match condition. A rule whose dimension a request does not have (no App, say) is skipped for that request.
+
+The rule form warns, without blocking, about a rule that can never apply (a match on `llm_slug` for another LLM, or a match on `model` for a model not in a non-empty Models list), and about counting per requested model on an LLM with no allowed models when Models is empty: callers can then name any model, and each name gets its own counter.
 
 ### How a request is checked
 
@@ -45,7 +47,7 @@ Rules are checked on the gateway's inner call to the LLM, beside the budget chec
 
 ### Setting rules
 
-Open an LLM (Model providers, then the LLM) and choose **Manage rate limits** in its **Rate limits** section, on the detail page or the edit form. The drawer lists the rules in order. Drag a rule, or use the arrows, to change the order; switch rules on and off; add, edit and delete rules. **Save** stores the whole list. If someone else saved the LLM's rules since you opened them, nothing is saved, your changes stay on screen and **Reload** shows the current rules. Users who may read but not write the LLM see the rules read-only.
+Open an LLM (Model providers, then the LLM) and choose **Manage rate limits** in its **Rate limits** section, on the detail page or the edit form. For users who may write the LLM, an LLM with no rules also offers **Add rate limit**, which opens the drawer straight into the new-rule form. The drawer lists the rules in order. Drag a rule, or use the arrows, to change the order; switch rules on and off; add, edit and delete rules. **Save** stores the whole list. If someone else saved the LLM's rules since you opened them, nothing is saved, your changes stay on screen and **Reload** shows the current rules. Users who may read but not write the LLM see the rules read-only.
 
 The model picker suggests the LLM's default and selectable models and the allowed-model patterns that name a single model (`^gpt-4o$` is offered as `gpt-4o`); any other name can be typed.
 
@@ -82,7 +84,7 @@ Full administrators set where Microgateways keep the counters, per namespace, on
 | Redis password | A stored secret (chosen from the Secrets list, saved as `$SECRET/name`) or a typed value. A stored value is shown as set, never in clear. Choosing a secret needs permission to read secrets. |
 | Fail open | When the counters cannot be read or written (Redis down): on, requests are let through with `X-RateLimit-Error: storage_unavailable`; off, they are refused with 503. On by default. |
 
-The **Default** settings apply to every namespace without settings of its own. The page shows a fieldset for Default and for each namespace the LLMs use, and warns about a namespace without settings of its own: its gateways use the Default, or, when the Default is not Redis, count in memory each. With no settings at all, gateways count in memory and fail open.
+The **Default** settings apply to every namespace without settings of its own. The page shows a fieldset for Default and for each namespace the LLMs use, and warns about a namespace without settings of its own: its gateways use the Default, or, when the Default is not Redis, count in memory each. A namespace the LLMs use stays listed after **Delete settings** removes its own settings. **Add namespace** adds one that no LLM uses yet; until it is saved, **Remove** takes it off the page again. With no settings at all, gateways count in memory and fail open.
 
 Use one Redis endpoint per namespace: a standalone Redis, or a Sentinel or managed primary reached at one URL. Redis Cluster is not supported (as with the Rate Limiter plugin): the limiter's sliding-window script uses two keys that can be on different cluster slots.
 
