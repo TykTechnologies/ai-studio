@@ -10,7 +10,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace/extract"
-	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 )
 
 // goAnalyzeFor is goAnalyze for the analysis of a request's response: it
@@ -71,7 +70,6 @@ func captureLLM(r *http.Request, llm *models.LLM, app *models.App, status int, r
 	if req, err := extract.ParseRequestExtracts(format, reqBody, fp); err == nil {
 		req.Apply(&x)
 	}
-	id := authidentity.From(r.Context())
 	requested := requestedModel(r)
 	rec.Update(func(ev *agenttrace.Event) {
 		ev.Kind = agenttrace.KindLLMInference
@@ -79,10 +77,7 @@ func captureLLM(r *http.Request, llm *models.LLM, app *models.App, status int, r
 		ev.Operation = metrics.OperationChat
 		ev.RequestModel = firstNonEmptyString(requested, llm.DefaultModel)
 		ev.Resource = agenttrace.Resource{Type: agenttrace.ResourceLLM, ID: uintString(llm.ID), Name: llm.Name}
-		fillAppIdentity(ev, app)
-		if id != nil {
-			ev.Identity.OnBehalfOf, ev.Identity.ActingAgent = id.OnBehalfOf(), id.ActingAgent()
-		}
+		fillAppIdentity(r.Context(), ev, app)
 		ev.EndTime = time.Now()
 		ev.HTTPStatus = status
 		if status >= http.StatusBadRequest {
@@ -171,7 +166,7 @@ func (p *Proxy) captureOuterCallAs(r *http.Request, format string, served llmAtt
 			ev.Operation = metrics.OperationChat
 			ev.RequestModel, ev.ResponseModel = served.model, served.model
 			ev.Resource = agenttrace.Resource{Type: agenttrace.ResourceLLM, ID: uintString(served.conf.ID), Name: served.conf.Name}
-			fillAppIdentity(ev, app)
+			fillAppIdentity(r.Context(), ev, app)
 			ev.Attempt = uint32(tried)
 			ev.HTTPStatus = status
 			ev.EndTime = time.Now()
@@ -220,7 +215,7 @@ func (p *Proxy) captureOuterFailure(r *http.Request, format string, attempted ll
 			ev.Operation = metrics.OperationChat
 			ev.RequestModel = attempted.model
 			ev.Resource = agenttrace.Resource{Type: agenttrace.ResourceLLM, ID: uintString(attempted.conf.ID), Name: attempted.conf.Name}
-			fillAppIdentity(ev, app)
+			fillAppIdentity(r.Context(), ev, app)
 			ev.Attempt = uint32(tried)
 			ev.HTTPStatus, ev.Status = status, agenttrace.StatusError
 			if ev.ErrorType == "" {
