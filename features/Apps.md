@@ -120,7 +120,7 @@ The Apps feature in Midsommar provides a way to create, configure, and manage AI
 
 **Declarative management:** Apps can be created, updated and deleted by a caller-defined `external_id` (`PUT /api/v1/apps/by-external-id/{external_id}`); see [External IDs](ExternalIDs.md).
 
-**Auto-provisioned Apps (Enterprise, TAS-51):** a token client with no App binding can be given one on its first request. The edge asks the control plane over the config-sync gRPC call `ProvisionTokenClient` (answers READY with the App, PENDING or REFUSED), bounded by the token auth settings' `provision_timeout_seconds`. One call per client at a time is made; a pending answer is cached for 10 minutes and a refusal for 1 minute. On the control plane:
+**Auto-provisioned Apps (Enterprise, TAS-51):** a token client ([Token Authentication](TokenAuth.md)) with no App binding can be given one on its first request. The edge asks the control plane over the config-sync gRPC call `ProvisionTokenClient` (answers READY with the App, PENDING or REFUSED), bounded by the token auth settings' `provision_timeout_seconds`. One call per client at a time is made; a pending answer is cached for 10 minutes and a refusal for 1 minute. On the control plane:
 
 * A client already live in the edge's namespace is READY with its App.
 * Otherwise the template mappings are matched against the token's permissions. The edge's own matching is never used. The App gets the union of the matched templates' LLMs, tools and data sources and the largest budget, and the system user as its owner. It is named `Auto: <first template> [<first 8 characters of the client ID>]`, and is global, in the default Workspace.

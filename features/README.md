@@ -153,12 +153,6 @@ Each feature specification below provides detailed documentation on the individu
 - Rules in the LLM Editor, storage on Settings > Rate limiting; delivered in the config snapshot
 - One-time import of the Rate Limiter plugin's rules on upgrade
 
-### [Token Authentication](TokenAuth.md) (Enterprise)
-- OAuth2 client-credentials access tokens (JWTs) from external identity providers on Microgateways (not the embedded gateway)
-- Token issuers, validation defaults, auto-provisioning and template mappings on Settings > Token authentication
-- Per-endpoint switch on LLMs, tools, datasources, routers and plugin endpoints; one client bound to one App
-- Binding table pushed to edges with revocation in about 1 s; replaces the deprecated OAuth2 Client Credentials plugin
-
 ### [Chat Session System](Chat.md)
 - Stateful conversation management with LLMs
 - Real-time streaming responses via Server-Sent Events

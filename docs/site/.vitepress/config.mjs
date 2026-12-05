@@ -70,8 +70,6 @@ export default defineConfig({
           { text: 'Secrets Management', link: '/docs/secrets' }, // Keep secrets
           { text: 'Budget Control', link: '/docs/budgeting' }, // New
           { text: 'Rate Limiting', link: '/docs/rate-limiting' }, // Built-in, Microgateways (TAS-50)
-          { text: 'Token Authentication (Enterprise)', link: '/docs/token-authentication' }, // OAuth2 client-credentials JWTs on Microgateways (TAS-51)
-          { text: 'Migrating from the OAuth2 Plugin', link: '/docs/token-authentication-migration' }, // Deprecated OAuth2 Client Credentials plugin 1.3.x
           { text: 'License & Quotas (Enterprise)', link: '/docs/license' }, // License page, limits, App quota
           { text: 'Analytics & Monitoring', link: '/docs/analytics' }, // New (replace dashboard)
           { text: 'Compliance Events', link: '/docs/compliance-events' }, // v2.1
