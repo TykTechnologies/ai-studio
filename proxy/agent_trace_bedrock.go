@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -169,17 +170,13 @@ func captureBedrock(r *http.Request, llm *models.LLM, app *models.App, modelID s
 	if proxyLog != nil && proxyLog.ResponseCode != 0 {
 		status = proxyLog.ResponseCode
 	}
-	id := authidentity.From(r.Context())
 	bt.rec.Update(func(ev *agenttrace.Event) {
 		ev.Kind = agenttrace.KindLLMInference
 		ev.Provider = metrics.GenAIProviderName(string(llm.Vendor))
 		ev.Operation = metrics.OperationChat
 		ev.RequestModel, ev.ResponseModel = modelID, modelID
 		ev.Resource = agenttrace.Resource{Type: agenttrace.ResourceLLM, ID: uintString(llm.ID), Name: llm.Name}
-		fillAppIdentity(ev, app)
-		if id != nil {
-			ev.Identity.OnBehalfOf, ev.Identity.ActingAgent = id.OnBehalfOf(), id.ActingAgent()
-		}
+		fillAppIdentity(r.Context(), ev, app)
 		ev.EndTime = time.Now()
 		ev.TTFT = bt.ttft
 		ev.HTTPStatus = status
@@ -212,8 +209,14 @@ func usageFromRecord(rec *models.LLMChatRecord) agenttrace.Usage {
 	}
 }
 
-// fillAppIdentity stamps the App, its team, owner and credential.
-func fillAppIdentity(ev *agenttrace.Event, app *models.App) {
+// fillAppIdentity stamps the App, its team, owner and credential, and who
+// the call was for and the agent acting for them, as recorded on ctx by
+// whatever authenticated the request (a token or an auth plugin), so every
+// event kind carries them (midsommar-clean-ddge.61).
+func fillAppIdentity(ctx context.Context, ev *agenttrace.Event, app *models.App) {
+	if id := authidentity.From(ctx); id != nil {
+		ev.Identity.OnBehalfOf, ev.Identity.ActingAgent = id.OnBehalfOf(), id.ActingAgent()
+	}
 	if app == nil {
 		return
 	}

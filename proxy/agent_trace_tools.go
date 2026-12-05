@@ -49,12 +49,12 @@ func (p *Proxy) captureTool(ctx context.Context, c toolCapture) {
 		return
 	}
 	app, _ := ctx.Value("app").(*models.App)
-	p.analyzeTool(rec, app, c)
+	p.analyzeTool(ctx, rec, app, c)
 }
 
 // analyzeTool is captureTool's work on the analytics goroutine, kept apart
 // so c escapes to the heap only while tracing is on.
-func (p *Proxy) analyzeTool(rec *agenttrace.Recorder, app *models.App, c toolCapture) {
+func (p *Proxy) analyzeTool(ctx context.Context, rec *agenttrace.Recorder, app *models.App, c toolCapture) {
 	release := rec.Hold()
 	p.goAnalyze(func() {
 		defer release()
@@ -77,7 +77,7 @@ func (p *Proxy) analyzeTool(rec *agenttrace.Recorder, app *models.App, c toolCap
 			ev.ToolName = c.toolName
 			ev.Operation = c.operation
 			ev.Provider = "tyk.studio"
-			fillAppIdentity(ev, app)
+			fillAppIdentity(ctx, ev, app)
 			ev.EndTime = time.Now()
 			if c.status != 0 {
 				ev.HTTPStatus = c.status

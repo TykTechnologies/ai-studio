@@ -73,7 +73,8 @@ func recordGatewayEvent(ctx context.Context, ge agenttrace.GatewayEvent) {
 	rec.AddGatewayEvent(ge)
 }
 
-// captureApp stamps the authenticated App on the request's capture, so an
+// captureApp stamps the authenticated App (and the identity on ctx, when
+// authentication put one there first) on the request's capture, so an
 // event the request ends with (even a denial before any upstream call) is
 // attributable to its App. Called where authentication puts the App on the
 // context. An App with tracing switched off ends the capture here: nothing
@@ -87,7 +88,7 @@ func captureApp(ctx context.Context, app *models.App) {
 		rec.Discard()
 		return
 	}
-	rec.Update(func(ev *agenttrace.Event) { fillAppIdentity(ev, app) })
+	rec.Update(func(ev *agenttrace.Event) { fillAppIdentity(ctx, ev, app) })
 }
 
 // finishCapture completes a request's capture when no hook filled it: a
