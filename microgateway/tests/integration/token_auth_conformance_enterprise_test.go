@@ -290,6 +290,87 @@ func (b *confLog) lines(msg string) []map[string]any {
 	return out
 }
 
+// confSink is the package's log writer: it writes to the current test's
+// log, or nowhere.
+type confSink struct {
+	mu sync.Mutex
+	to io.Writer
+}
+
+func (c *confSink) set(w io.Writer) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.to = w
+}
+
+func (c *confSink) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.to == nil {
+		return len(p), nil
+	}
+	return c.to.Write(p)
+}
+
+// confSpanSink is the package's span processor: it forwards to the current
+// test's recorder, or nowhere.
+type confSpanSink struct {
+	mu sync.Mutex
+	to sdktrace.SpanProcessor
+}
+
+func (c *confSpanSink) set(p sdktrace.SpanProcessor) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.to = p
+}
+
+func (c *confSpanSink) current() sdktrace.SpanProcessor {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.to
+}
+
+func (c *confSpanSink) OnStart(ctx context.Context, s sdktrace.ReadWriteSpan) {
+	if p := c.current(); p != nil {
+		p.OnStart(ctx, s)
+	}
+}
+
+func (c *confSpanSink) OnEnd(s sdktrace.ReadOnlySpan) {
+	if p := c.current(); p != nil {
+		p.OnEnd(s)
+	}
+}
+
+func (c *confSpanSink) Shutdown(context.Context) error   { return nil }
+func (c *confSpanSink) ForceFlush(context.Context) error { return nil }
+
+var (
+	confSinksOnce sync.Once
+	confLogs      confSink
+	confSpans     confSpanSink
+)
+
+// sentTokens are the tokens a test sent, which the log may not hold; the
+// timed subtests add to it in parallel.
+type sentTokens struct {
+	mu   sync.Mutex
+	list []string
+}
+
+func (s *sentTokens) add(tok ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.list = append(s.list, tok...)
+}
+
+func (s *sentTokens) all() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.list...)
+}
+
 // pendingResolver is the hub's ProvisionTokenClient: client-pending's App
 // awaits approval, any other client is refused.
 type pendingResolver struct{ asked atomic.Int32 }
@@ -323,14 +404,24 @@ func newConfEdge(t *testing.T, capture bool) *confEdge {
 	e := &confEdge{logs: &confLog{}, resolver: &pendingResolver{}, idps: map[uint32]*confIDP{}}
 
 	// The gateway's log, in JSON, and its spans.
-	prevLogger, prevLevel := log.Logger, zerolog.GlobalLevel()
-	log.Logger = zerolog.New(e.logs).With().Timestamp().Logger()
+	// The global logger and tracer provider are installed once and never
+	// written again: gateway goroutines (a stream's completion) may still
+	// log after a test's server has shut down. Each test points them at
+	// its own sinks.
+	confSinksOnce.Do(func() {
+		log.Logger = zerolog.New(&confLogs).With().Timestamp().Logger()
+		otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(&confSpans)))
+	})
+	prevLevel := zerolog.GlobalLevel()
 	zerolog.SetGlobalLevel(zerolog.InfoLevel)
-	t.Cleanup(func() { log.Logger = prevLogger; zerolog.SetGlobalLevel(prevLevel) })
 	e.spans = tracetest.NewSpanRecorder()
-	prevTP := otel.GetTracerProvider()
-	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(e.spans)))
-	t.Cleanup(func() { otel.SetTracerProvider(prevTP) })
+	confLogs.set(e.logs)
+	confSpans.set(e.spans)
+	t.Cleanup(func() {
+		confLogs.set(nil)
+		confSpans.set(nil)
+		zerolog.SetGlobalLevel(prevLevel)
+	})
 
 	for _, id := range []uint32{confIssuerMain, confIssuerRotation, confIssuerOutage, confIssuerDown} {
 		e.idps[id] = newConfIDP(t)
@@ -597,7 +688,7 @@ func TestTokenAuthConformance(t *testing.T) {
 	}()
 	main := e.idps[confIssuerMain]
 	valid := main.token(nil)
-	var tokens []string // every token sent, none may be logged
+	var tokens sentTokens // every token sent, none may be logged
 
 	t.Run("criterion 2: every refusal is a 401 with its reason logged", func(t *testing.T) {
 		main.addEC("ec1") // a key the JWKS does not serve
@@ -623,7 +714,7 @@ func TestTokenAuthConformance(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				tokens = append(tokens, tc.token)
+				tokens.add(tc.token)
 				before := len(e.logs.lines("Token auth refused the request"))
 				upstream := e.backend.GetRequestCount()
 				status, body := e.chat(t, tc.token)
@@ -641,7 +732,7 @@ func TestTokenAuthConformance(t *testing.T) {
 		}
 		t.Run("HS256 and alg none are refused", func(t *testing.T) {
 			for _, tok := range []string{main.sign("k1", "HS256", nil), main.sign("k1", "none", nil), main.sign("", "none", nil)} {
-				tokens = append(tokens, tok)
+				tokens.add(tok)
 				status, body := e.chat(t, tok)
 				assert.Equal(t, http.StatusUnauthorized, status, "%s", body)
 			}
@@ -690,7 +781,7 @@ func TestTokenAuthConformance(t *testing.T) {
 				assert.Equal(t, http.StatusUnauthorized, status, "no credential")
 			})
 		}
-		tokens = append(tokens, expired)
+		tokens.add(expired)
 	})
 
 	t.Run("criterion 5: a body over 4 MiB authenticates and is proxied", func(t *testing.T) {
@@ -756,6 +847,7 @@ func TestTokenAuthConformance(t *testing.T) {
 			rot.addRSA("k2", 2048)
 			rot.publish("k1", "k2")
 			k2 := rot.sign("k2", "", nil)
+			tokens.add(k2, rot.token(nil))
 			status, _ = e.chat(t, k2)
 			if status == http.StatusOK {
 				t.Logf("rotation: new key k2 served at once (%s after the first fetch)", time.Since(start).Round(time.Millisecond))
@@ -783,7 +875,9 @@ func TestTokenAuthConformance(t *testing.T) {
 		t.Run("criterion 4: JWKS outage within the cache lifetime", func(t *testing.T) {
 			t.Parallel()
 			out := e.idps[confIssuerOutage]
-			status, body := e.chat(t, out.token(nil))
+			outToken := out.token(nil)
+			tokens.add(outToken)
+			status, body := e.chat(t, outToken)
 			require.Equal(t, http.StatusOK, status, "%s", body)
 			fetched := time.Now()
 			out.setDown(true)
@@ -810,7 +904,7 @@ func TestTokenAuthConformance(t *testing.T) {
 
 	t.Run("no token is logged", func(t *testing.T) {
 		logs := e.logs.String()
-		for _, tok := range append(tokens, valid) {
+		for _, tok := range append(tokens.all(), valid) {
 			if tok == "" {
 				continue
 			}
