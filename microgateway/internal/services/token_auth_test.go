@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"path/filepath"
@@ -16,6 +17,8 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -82,6 +85,36 @@ func TestInstalledTokenAuth(t *testing.T) {
 	cfg = InstalledTokenAuth(tokenFakeDecrypt)
 	assert.Empty(t, cfg.Issuers)
 	assert.Nil(t, cfg.Settings.Leeway)
+}
+
+// An issuer the edge cannot use is logged by slug and the field at fault,
+// never with a header value (TAS-51 ddge.3: "marked unusable with a log line").
+func TestInstalledTokenAuth_UnusableIsLogged(t *testing.T) {
+	resetInstalledTokenAuth(t)
+	var buf bytes.Buffer
+	prev := log.Logger
+	log.Logger = zerolog.New(&buf)
+	t.Cleanup(func() { log.Logger = prev })
+
+	installTokenAuth([]*pb.TokenIssuerConfig{
+		{Id: 1, Slug: "good", IssuerUrl: "https://a", JwksUri: "https://a/j", Enabled: true,
+			RequestHeadersEncrypted: map[string]string{"X-Key": "enc:s3cret-value"}},
+		{Id: 2, Slug: "refused", IssuerUrl: "https://a", JwksUri: "https://a/j", Enabled: true,
+			RequestHeadersEncrypted: map[string]string{"X-Key": "enc:" + secrets.RefusedCredential, "X-Other": "enc:other-s3cret"}},
+		{Id: 3, Slug: "unresolved", IssuerUrl: "$ENV/", JwksUri: "https://a/j", Enabled: true},
+	}, nil)
+	cfg := InstalledTokenAuth(tokenFakeDecrypt)
+	require.Len(t, cfg.Issuers, 3)
+
+	out := buf.String()
+	assert.NotContains(t, out, `"issuer":"good"`, "a usable issuer is not reported")
+	assert.Contains(t, out, `"issuer":"refused"`)
+	assert.Contains(t, out, `"field":"request header X-Key"`)
+	assert.Contains(t, out, `"issuer":"unresolved"`)
+	assert.Contains(t, out, `"field":"issuer_url"`)
+	assert.Contains(t, out, "issuer_unusable")
+	assert.NotContains(t, out, "s3cret", "header values are never logged")
+	assert.NotContains(t, out, secrets.RefusedCredential)
 }
 
 // The snapshot's issuers are installed on apply; the request header values
