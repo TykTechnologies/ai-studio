@@ -576,6 +576,14 @@ type AppInput struct {
 	} `json:"data"`
 }
 
+// AppTokenClientSummary is an App's token client binding as the Apps list
+// shows it.
+type AppTokenClientSummary struct {
+	// ApprovalStatus is approved or pending (awaiting an approver).
+	ApprovalStatus  string `json:"approval_status"`
+	AutoProvisioned bool   `json:"auto_provisioned"`
+}
+
 // AppResponse represents the response for app-related operations
 // @Description App response model
 type AppResponse struct {
@@ -598,6 +606,9 @@ type AppResponse struct {
 		TeamID           *uint                  `json:"team_id"`
 		IsActive         bool                   `json:"is_active"` // live switch (apps:publish)
 		IsOrphaned       bool                   `json:"is_orphaned"`
+		// TokenClient summarises the App's token client binding (TAS-51) in
+		// the Apps list, for its badges; absent without one, and elsewhere.
+		TokenClient *AppTokenClientSummary `json:"token_client,omitempty"`
 		Metadata         map[string]interface{} `json:"metadata,omitempty"`
 		Namespace        string                 `json:"namespace,omitempty"`
 		// WorkspaceID is the Workspace that owns the App (Enterprise

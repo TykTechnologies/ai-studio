@@ -50,6 +50,9 @@ type ServiceContainer struct {
 	// TokenBindings is an edge's token binding table (TAS-51): the client
 	// a token authenticates as is looked up in it. Nil off an edge.
 	TokenBindings *TokenBindingStore
+	// TokenClients asks the control plane about token clients the edge
+	// cannot serve itself (TAS-51 auto-provisioning); nil off an edge.
+	TokenClients TokenClientResolver
 
 	// Plugin management
 	PluginManager         *plugins.PluginManager

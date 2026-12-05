@@ -2798,6 +2798,12 @@ const docTemplate = `{
                         "description": "Only the object with this caller-defined external_id (declarative management)",
                         "name": "external_id",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "pending: only Apps whose token client awaits approval (TAS-51)",
+                        "name": "token_approval",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -2808,6 +2814,12 @@ const docTemplate = `{
                             "items": {
                                 "$ref": "#/definitions/api.AppResponse"
                             }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
                     "500": {
@@ -4387,7 +4399,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The issuer client the App is bound to (404 when none). Enterprise.",
+                "description": "The issuer client the App is bound to (404 when none), with its issuer's name. Enterprise.",
                 "produces": [
                     "application/json"
                 ],
@@ -4408,7 +4420,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/models.AppTokenBinding"
+                            "$ref": "#/definitions/api.AppTokenBindingResponse"
                         }
                     },
                     "404": {
@@ -4425,7 +4437,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Creates or changes the App's binding. A client bound to another App answers 409, naming that App when the caller can read it. A new binding is approved; a changed one keeps its approval state.",
+                "description": "Creates or changes the App's binding. A client bound to another App answers 409, naming that App (and its id in meta.app_id) when the caller can read it. A new binding is approved; a changed one keeps its approval state.",
                 "consumes": [
                     "application/json"
                 ],
@@ -4506,6 +4518,92 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/apps/{id}/token-binding/approve": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Accepts an App auto-provisioned for a token client while approval was required: the App and its key are activated and the binding approved, so the client authenticates within the binding push. Activating the App also approves it. 409 when the App is not awaiting approval. Needs the publish permission on apps, as activating an App does. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "apps"
+                ],
+                "summary": "Approve an App awaiting approval for its token client",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "App ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.AppTokenBinding"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/apps/{id}/token-binding/reject": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Refuses an App auto-provisioned for a token client while approval was required: the App is deleted. 409 when the App is not awaiting approval. Needs the delete permission on apps, as deleting an App does. Enterprise.",
+                "tags": [
+                    "apps"
+                ],
+                "summary": "Reject an App awaiting approval for its token client",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "App ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -25438,7 +25536,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Names the token issuers (id, name, slug, enabled) for the issuer picker of the endpoint editors, with no configuration. Open to callers who can set token authentication on some endpoint: write on llms, tools, datasources, model-routers, semantic-routers or plugins, globally or in any Workspace (403 otherwise). Enterprise (402 otherwise).",
+                "description": "Names the token issuers (id, name, slug, enabled) for the issuer pickers of the endpoint editors and the App client binding, with no configuration. Open to callers who can set token authentication on some endpoint or bind an App's client: write on llms, tools, datasources, model-routers, semantic-routers, plugins or apps, globally or in any Workspace (403 otherwise). Enterprise (402 otherwise).",
                 "produces": [
                     "application/json"
                 ],
@@ -33293,6 +33391,14 @@ const docTemplate = `{
                         "team_id": {
                             "type": "integer"
                         },
+                        "token_client": {
+                            "description": "TokenClient summarises the App's token client binding (TAS-51) in\nthe Apps list, for its badges; absent without one, and elsewhere.",
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/api.AppTokenClientSummary"
+                                }
+                            ]
+                        },
                         "tool_ids": {
                             "type": "array",
                             "items": {
@@ -33356,6 +33462,72 @@ const docTemplate = `{
                 "tenant_id": {
                     "description": "TenantID and ClientID are the token's tenant and client id claims.",
                     "type": "string"
+                }
+            }
+        },
+        "api.AppTokenBindingResponse": {
+            "type": "object",
+            "properties": {
+                "app_id": {
+                    "type": "integer"
+                },
+                "approval_status": {
+                    "description": "ApprovalStatus is approved or pending (an auto-provisioned App\nwaiting for an approver).",
+                    "type": "string"
+                },
+                "auto_provisioned": {
+                    "type": "boolean"
+                },
+                "client_id": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "issuer": {
+                    "description": "Issuer names the binding's issuer for readers of the App, who may not\nlist issuers themselves.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.TokenIssuerOption"
+                        }
+                    ]
+                },
+                "issuer_id": {
+                    "type": "integer"
+                },
+                "provisioned_permissions": {
+                    "description": "Provisioning record of an auto-provisioned App: the token's\npermissions and the template mappings it matched.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "provisioned_template_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.AppTokenClientSummary": {
+            "type": "object",
+            "properties": {
+                "approval_status": {
+                    "description": "ApprovalStatus is approved or pending (awaiting an approver).",
+                    "type": "string"
+                },
+                "auto_provisioned": {
+                    "type": "boolean"
                 }
             }
         },

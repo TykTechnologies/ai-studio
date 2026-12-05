@@ -145,9 +145,9 @@ var optionIssuers = []models.TokenIssuer{
 	{ID: 2, Name: "Okta", Slug: "okta", Enabled: false, IssuerURL: "https://okta.example.com"},
 }
 
-// GET /token-auth/issuer-options: 403 without write on any endpoint
-// resource; a writer in one Workspace only gets the names, and never an
-// issuer's configuration.
+// GET /token-auth/issuer-options: 403 without write on an endpoint resource
+// or on Apps; an App writer (who binds an App's client) and a writer in one
+// Workspace only get the names, and never an issuer's configuration.
 func TestListTokenIssuerOptions(t *testing.T) {
 	run := func(g authz.Grants) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -158,8 +158,13 @@ func TestListTokenIssuerOptions(t *testing.T) {
 		return w
 	}
 
-	w := run(authz.GlobalGrants(authz.NewSet(authz.Read("llms"), authz.Write("apps"))))
-	assert.Equal(t, http.StatusForbidden, w.Code, "read on endpoints and write on Apps are not enough")
+	w := run(authz.GlobalGrants(authz.NewSet(authz.Read("llms"), authz.Read("apps"))))
+	assert.Equal(t, http.StatusForbidden, w.Code, "read on endpoints and Apps is not enough")
+
+	w = run(authz.GlobalGrants(authz.NewSet(authz.Write("apps"))))
+	require.Equal(t, http.StatusOK, w.Code, "an App writer picks the issuer of the App's client: %s", w.Body.String())
+	assert.NotContains(t, w.Body.String(), "s3cret")
+	assert.NotContains(t, w.Body.String(), "login.example.com")
 
 	w = run(authz.Grants{Global: authz.NewSet(), Workspaces: map[uint]authz.Set{3: authz.NewSet(authz.Write("tools"))}})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -204,4 +209,136 @@ func TestGetEndpointTokenAuth_NamesIssuers(t *testing.T) {
 
 	out = run(&models.EndpointTokenAuth{ObjectType: "llm", ObjectID: 5, Enabled: true})
 	assert.NotContains(t, out, "issuers", "every enabled issuer: none named")
+}
+
+// GET /apps: token_approval=pending lists only Apps whose client awaits
+// approval, any other value is a 400, and every listed App with a client
+// carries its token_client summary (none without one).
+func TestListApps_TokenApprovalAndClientSummaries(t *testing.T) {
+	api, db := setupTestAPI(t)
+	user := &models.User{Email: "probe-list@tyk.io", Name: "Probe"}
+	require.NoError(t, db.Create(user).Error)
+	iss := &models.TokenIssuer{Name: "Entra", Slug: "entra", IssuerURL: "https://login.example.com/t1"}
+	require.NoError(t, db.Create(iss).Error)
+	app := func(name, client, status string, auto bool) {
+		a := &models.App{Name: name, UserID: user.ID}
+		require.NoError(t, db.Create(a).Error)
+		if client != "" {
+			require.NoError(t, db.Create(&models.AppTokenBinding{AppID: a.ID, IssuerID: iss.ID, ClientID: client,
+				ApprovalStatus: status, AutoProvisioned: auto}).Error)
+		}
+	}
+	app("Pending", "c1", models.TokenBindingPending, true)
+	app("Live", "c2", models.TokenBindingApproved, false)
+	app("Plain", "", "", false)
+
+	list := func(query string) map[string]any {
+		w := performRequest(api.router, "GET", "/api/v1/apps?all=true"+query, nil)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var body struct {
+			Data []struct {
+				Attributes map[string]any `json:"attributes"`
+			} `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		out := map[string]any{}
+		for _, a := range body.Data {
+			out[a.Attributes["name"].(string)] = a.Attributes["token_client"]
+		}
+		return out
+	}
+
+	assert.Equal(t, map[string]any{
+		"Pending": map[string]any{"approval_status": models.TokenBindingPending, "auto_provisioned": true},
+		"Live":    map[string]any{"approval_status": models.TokenBindingApproved, "auto_provisioned": false},
+		"Plain":   nil,
+	}, list(""))
+	assert.Equal(t, map[string]any{
+		"Pending": map[string]any{"approval_status": models.TokenBindingPending, "auto_provisioned": true},
+	}, list("&token_approval=pending"))
+
+	w := performRequest(api.router, "GET", "/api/v1/apps?token_approval=approved", nil)
+	assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+}
+
+// addTokenClientSummaries sets the summary only on the Apps that have a
+// binding, matching by App id whatever the order, and is a no-op on an
+// empty page.
+func TestAddTokenClientSummaries(t *testing.T) {
+	api, db := setupTestAPI(t)
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: 12, IssuerID: 1, ClientID: "c",
+		ApprovalStatus: models.TokenBindingApproved}).Error)
+	apps := []models.App{{ID: 11}, {ID: 12}}
+	out := make([]AppResponse, 2)
+	require.NoError(t, api.addTokenClientSummaries(out, apps))
+	assert.Nil(t, out[0].Attributes.TokenClient)
+	assert.Equal(t, &AppTokenClientSummary{ApprovalStatus: models.TokenBindingApproved}, out[1].Attributes.TokenClient)
+	require.NoError(t, api.addTokenClientSummaries(nil, nil))
+}
+
+// bindingService serves one App's binding and fixed issuers, and refuses
+// SetBinding with taken; the other methods are not used.
+type bindingService struct {
+	tokenauth.Service
+	binding *models.AppTokenBinding
+	taken   *tokenauth.ClientTakenError
+}
+
+func (s bindingService) GetBinding(uint) (*models.AppTokenBinding, error) { return s.binding, nil }
+func (s bindingService) GetIssuer(id uint) (*models.TokenIssuer, error) {
+	for i := range optionIssuers {
+		if optionIssuers[i].ID == id {
+			return &optionIssuers[i], nil
+		}
+	}
+	return nil, tokenauth.ErrNotFound
+}
+func (s bindingService) SetBinding(uint, tokenauth.Binding, uint) (*models.AppTokenBinding, error) {
+	return nil, s.taken
+}
+
+// GET /apps/:id/token-binding names the binding's issuer (names only, no
+// configuration), for readers who cannot list issuers.
+func TestGetAppTokenBinding_NamesIssuer(t *testing.T) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+	c.Params = gin.Params{{Key: "id", Value: "7"}}
+	b := &models.AppTokenBinding{AppID: 7, IssuerID: 1, TenantID: "t1", ClientID: "c1", ApprovalStatus: models.TokenBindingApproved}
+	(&API{tokenAuth: bindingService{binding: b}}).getAppTokenBinding(c)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var body struct {
+		Data map[string]any `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	assert.Equal(t, "c1", body.Data["client_id"])
+	assert.Equal(t, map[string]any{"id": float64(1), "name": "Entra", "slug": "entra", "enabled": true}, body.Data["issuer"])
+	assert.NotContains(t, w.Body.String(), "s3cret")
+	assert.NotContains(t, w.Body.String(), "login.example.com")
+}
+
+// PUT /apps/:id/token-binding with a client another App holds: 409 naming
+// that App with meta.app_id (for a link) when the caller can read Apps in
+// its Workspace; otherwise 409 with neither.
+func TestSetAppTokenBinding_TakenClientConflict(t *testing.T) {
+	run := func(readIn uint) string {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPut, "/", bytes.NewReader([]byte(`{"issuer_id":1,"tenant_id":"t1","client_id":"c1"}`)))
+		c.Params = gin.Params{{Key: "id", Value: "8"}}
+		g := authz.Grants{Global: authz.NewSet(), Workspaces: map[uint]authz.Set{readIn: authz.NewSet(authz.Read("apps"))}}
+		authz.WithContext(c, authz.NewGrantsContext(7, false, func() (authz.Grants, error) { return g, nil }))
+		taken := &tokenauth.ClientTakenError{AppID: 5, AppName: "Billing", WorkspaceID: 3}
+		(&API{tokenAuth: bindingService{taken: taken}}).setAppTokenBinding(c)
+		require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+
+	named := run(3)
+	assert.Contains(t, named, "Billing")
+	assert.Contains(t, named, `"meta":{"app_id":5}`)
+
+	hidden := run(4)
+	assert.NotContains(t, hidden, "Billing")
+	assert.NotContains(t, hidden, "app_id")
 }

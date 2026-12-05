@@ -186,6 +186,9 @@ func main() {
 		}
 		serviceContainer = hubSpokeContainer.ServiceContainer
 		serviceContainer.TokenBindings = tokenBindings
+		if edgeClient != nil {
+			serviceContainer.TokenClients = edgeClient
+		}
 		wirePluginLicensing(serviceContainer.PluginManager, licensingService)
 		
 		// Connect edge client to provider if in edge mode

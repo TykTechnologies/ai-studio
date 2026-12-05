@@ -9,6 +9,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
@@ -190,15 +191,16 @@ type TokenIssuerOption struct {
 	Enabled bool   `json:"enabled"`
 }
 
-// tokenAuthEndpointResources are the permission resources of the endpoints
-// that take token authentication (models.TokenAuthEndpointTypes).
-var tokenAuthEndpointResources = []string{"llms", "tools", "datasources", "model-routers", "semantic-routers", "plugins"}
+// tokenIssuerPickerResources are the permission resources whose writers
+// pick token issuers: the endpoints that take token authentication
+// (models.TokenAuthEndpointTypes) and Apps (their client binding).
+var tokenIssuerPickerResources = []string{"llms", "tools", "datasources", "model-routers", "semantic-routers", "plugins", "apps"}
 
-// canEditEndpointTokenAuth reports whether the caller can set token
-// authentication on some endpoint: write on an endpoint resource, globally
-// or in any Workspace.
-func canEditEndpointTokenAuth(c *gin.Context) bool {
-	for _, r := range tokenAuthEndpointResources {
+// canPickTokenIssuers reports whether the caller can set token
+// authentication on some endpoint or bind an App's client: write on one of
+// tokenIssuerPickerResources, globally or in any Workspace.
+func canPickTokenIssuers(c *gin.Context) bool {
+	for _, r := range tokenIssuerPickerResources {
 		if authz.CanAnywhere(c, authz.Write(r)) {
 			return true
 		}
@@ -207,7 +209,7 @@ func canEditEndpointTokenAuth(c *gin.Context) bool {
 }
 
 // @Summary List token issuer names
-// @Description Names the token issuers (id, name, slug, enabled) for the issuer picker of the endpoint editors, with no configuration. Open to callers who can set token authentication on some endpoint: write on llms, tools, datasources, model-routers, semantic-routers or plugins, globally or in any Workspace (403 otherwise). Enterprise (402 otherwise).
+// @Description Names the token issuers (id, name, slug, enabled) for the issuer pickers of the endpoint editors and the App client binding, with no configuration. Open to callers who can set token authentication on some endpoint or bind an App's client: write on llms, tools, datasources, model-routers, semantic-routers, plugins or apps, globally or in any Workspace (403 otherwise). Enterprise (402 otherwise).
 // @Tags token-auth
 // @Produce json
 // @Success 200 {array} TokenIssuerOption
@@ -216,8 +218,8 @@ func canEditEndpointTokenAuth(c *gin.Context) bool {
 // @Router /token-auth/issuer-options [get]
 // @Security BearerAuth
 func (a *API) listTokenIssuerOptions(c *gin.Context) {
-	if !canEditEndpointTokenAuth(c) {
-		jsonError(c, http.StatusForbidden, "Forbidden", "setting token authentication on an endpoint needs write on it")
+	if !canPickTokenIssuers(c) {
+		jsonError(c, http.StatusForbidden, "Forbidden", "listing token issuers needs write on an endpoint or an App")
 		return
 	}
 	issuers, err := a.tokenAuth.ListIssuers()
@@ -790,12 +792,20 @@ type AppTokenBindingInput struct {
 	ClientID string `json:"client_id"`
 }
 
+// AppTokenBindingResponse is an App's token binding with its issuer's name.
+type AppTokenBindingResponse struct {
+	models.AppTokenBinding
+	// Issuer names the binding's issuer for readers of the App, who may not
+	// list issuers themselves.
+	Issuer *TokenIssuerOption `json:"issuer,omitempty"`
+}
+
 // @Summary Get an App's token binding
-// @Description The issuer client the App is bound to (404 when none). Enterprise.
+// @Description The issuer client the App is bound to (404 when none), with its issuer's name. Enterprise.
 // @Tags apps
 // @Produce json
 // @Param id path int true "App ID"
-// @Success 200 {object} models.AppTokenBinding
+// @Success 200 {object} AppTokenBindingResponse
 // @Failure 404 {object} ErrorResponse
 // @Router /apps/{id}/token-binding [get]
 // @Security BearerAuth
@@ -809,11 +819,18 @@ func (a *API) getAppTokenBinding(c *gin.Context) {
 		respondTokenAuthError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": b})
+	out := AppTokenBindingResponse{AppTokenBinding: *b}
+	iss, err := a.tokenAuth.GetIssuer(b.IssuerID)
+	if err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	out.Issuer = &TokenIssuerOption{ID: iss.ID, Name: iss.Name, Slug: iss.Slug, Enabled: iss.Enabled}
+	c.JSON(http.StatusOK, gin.H{"data": out})
 }
 
 // @Summary Bind an App to an issuer's client
-// @Description Creates or changes the App's binding. A client bound to another App answers 409, naming that App when the caller can read it. A new binding is approved; a changed one keeps its approval state.
+// @Description Creates or changes the App's binding. A client bound to another App answers 409, naming that App (and its id in meta.app_id) when the caller can read it. A new binding is approved; a changed one keeps its approval state.
 // @Tags apps
 // @Accept json
 // @Produce json
@@ -837,11 +854,16 @@ func (a *API) setAppTokenBinding(c *gin.Context) {
 	}
 	b, err := a.tokenAuth.SetBinding(id, tokenauth.Binding{IssuerID: in.IssuerID, TenantID: in.TenantID, ClientID: in.ClientID}, currentUserID(c))
 	var taken *tokenauth.ClientTakenError
-	if errors.As(err, &taken) && !a.holdsIn(c, taken.WorkspaceID, authz.Read("apps")) {
-		// Do not name an App in a Workspace the caller cannot read.
-		if !c.IsAborted() {
-			jsonError(c, http.StatusConflict, "Conflict", "the client is already bound to another App")
+	if errors.As(err, &taken) {
+		// Do not name an App in a Workspace the caller cannot read; one they
+		// can read is named, with its id (meta app_id) for a link.
+		if !a.holdsIn(c, taken.WorkspaceID, authz.Read("apps")) {
+			if !c.IsAborted() {
+				jsonError(c, http.StatusConflict, "Conflict", "the client is already bound to another App")
+			}
+			return
 		}
+		writeExternalIDErrorBody(c, http.StatusConflict, "Conflict", taken.Error(), map[string]interface{}{"app_id": taken.AppID})
 		return
 	}
 	if err != nil {
@@ -865,6 +887,66 @@ func (a *API) deleteAppTokenBinding(c *gin.Context) {
 	}
 	if err := a.tokenAuth.DeleteBinding(id, currentUserID(c)); err != nil {
 		respondTokenAuthError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// respondTokenBindingApprovalError maps an approve or reject failure.
+func respondTokenBindingApprovalError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, services.ErrTokenBindingNotPending):
+		jsonError(c, http.StatusConflict, "Conflict", err.Error())
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonError(c, http.StatusNotFound, "Not Found", "Not found")
+	default:
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Could not process the approval")
+	}
+}
+
+// @Summary Approve an App awaiting approval for its token client
+// @Description Accepts an App auto-provisioned for a token client while approval was required: the App and its key are activated and the binding approved, so the client authenticates within the binding push. Activating the App also approves it. 409 when the App is not awaiting approval. Needs the publish permission on apps, as activating an App does. Enterprise.
+// @Tags apps
+// @Produce json
+// @Param id path int true "App ID"
+// @Success 200 {object} models.AppTokenBinding
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
+// @Router /apps/{id}/token-binding/approve [post]
+// @Security BearerAuth
+func (a *API) approveAppTokenBinding(c *gin.Context) {
+	id, ok := tokenAuthID(c)
+	if !ok {
+		return
+	}
+	if _, err := a.service.ApproveTokenBinding(id, currentUserID(c)); err != nil {
+		respondTokenBindingApprovalError(c, err)
+		return
+	}
+	b, err := a.tokenAuth.GetBinding(id)
+	if err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": b})
+}
+
+// @Summary Reject an App awaiting approval for its token client
+// @Description Refuses an App auto-provisioned for a token client while approval was required: the App is deleted. 409 when the App is not awaiting approval. Needs the delete permission on apps, as deleting an App does. Enterprise.
+// @Tags apps
+// @Param id path int true "App ID"
+// @Success 204
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
+// @Router /apps/{id}/token-binding/reject [post]
+// @Security BearerAuth
+func (a *API) rejectAppTokenBinding(c *gin.Context) {
+	id, ok := tokenAuthID(c)
+	if !ok {
+		return
+	}
+	if err := a.service.RejectTokenBinding(id, currentUserID(c)); err != nil {
+		respondTokenBindingApprovalError(c, err)
 		return
 	}
 	c.Status(http.StatusNoContent)

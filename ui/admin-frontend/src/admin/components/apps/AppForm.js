@@ -37,6 +37,7 @@ import { useEdition } from "../../context/EditionContext";
 import {
   useUnsavedForm,
   useConfirmNavigation,
+  useUnsavedChangesGuard,
 } from "../../../components/unsaved-changes";
 import { listAll } from "../../utils/listAll";
 import AppTeamField from "./AppTeamField";
@@ -49,6 +50,7 @@ import { useCanMove, workspaceFieldError } from "../workspaces/workspaceFields";
 import NotFound from "../../pages/NotFound";
 import { getGuardrailCapability } from "../../services/guardrailCapabilityService";
 import ConfirmationDialog from "../common/ConfirmationDialog";
+import { AppTokenClientSection, useAppTokenClient } from "../token-auth/AppTokenClient";
 import {
   AppTracingSection,
   appTracingFromResponse,
@@ -157,6 +159,8 @@ const AppForm = () => {
   const { id } = useParams();
   const { isEnterprise } = useEdition(); // Get edition info
 
+  // The App's OAuth client (Enterprise), saved right after the App.
+  const tokenClient = useAppTokenClient({ appId: id, active: isEnterprise });
   // Unsaved-changes tracking over every field the form saves. The credential
   // "Active" switch is deliberately absent: it PATCHes on click and is
   // labelled as such, so it must never make the form look dirty.
@@ -165,6 +169,9 @@ const AppForm = () => {
     [app, metadataJSON, pluginResourceSelections],
   );
   const { markSaved } = useUnsavedForm(dirtyValues, { ready: !id || loaded });
+  // The client has its own guard: it stays dirty until the client is saved,
+  // even after the App itself was (a refused client on Edit).
+  useUnsavedChangesGuard(tokenClient.ready && tokenClient.changed);
   const confirmNavigation = useConfirmNavigation();
   const handleCancel = () => confirmNavigation(() => navigate("/admin/apps"));
 
@@ -492,7 +499,21 @@ const AppForm = () => {
         response = await apiClient.post("/apps", appData);
       }
 
+      // The OAuth client is saved once the App exists. When it is refused
+      // (for example a client another App holds), Edit stays to show why;
+      // Create opens the new App, where the client can be bound.
+      const appId = id || response?.data?.data?.id;
+      const clientError = appId ? await tokenClient.save(appId) : null;
       markSaved();
+      if (clientError) {
+        const message = `${id ? "App updated" : "App created"}, but the OAuth client was not saved: ${clientError.text}`;
+        if (id) {
+          setSnackbar({ open: true, message, severity: "warning" });
+        } else {
+          navigate(`/admin/apps/${appId}`, { state: { snackbar: { message, severity: "warning" } } });
+        }
+        return;
+      }
       const reset = Boolean(response?.data?.data?.attributes?.guardrail_capability_reset);
       navigate("/admin/apps", {
         state: {
@@ -980,6 +1001,8 @@ const AppForm = () => {
           </StyledAccordion>
 
           <AppTracingSection value={tracing} onChange={setTracing} errors={errors} />
+
+          {isEnterprise && <AppTokenClientSection client={tokenClient} appId={id} />}
 
           <Box mt={4} display="flex" gap={2}>
             <SecondaryOutlineButton onClick={handleCancel}>

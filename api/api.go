@@ -217,16 +217,7 @@ func New(service *services.Service, disableCORS bool, authService *auth.AuthServ
 		licensingService: licensingService,
 	}
 	if service != nil {
-		api.tokenAuth = tokenauth.NewService(tokenauth.Deps{
-			DB: service.DB,
-			Events: func() tokenauth.Events {
-				if service.SystemEvents == nil {
-					return nil
-				}
-				return service.SystemEvents
-			},
-			CheckEndpoint: service.PluginService.CheckEndpoint,
-		})
+		api.tokenAuth = tokenauth.NewService(tokenauth.DepsFor(service))
 	}
 
 	// Add telemetry middleware (ENT: tracks API actions, CE: no-op)
@@ -1116,6 +1107,8 @@ func (a *API) setupRoutes() error {
 	v1.InWorkspace().GET("/apps/:id/token-binding", authz.Read("apps"), ta, a.onObject(&models.App{}, authz.Read("apps"), appNotFound), a.getAppTokenBinding)
 	v1.InWorkspace().PUT("/apps/:id/token-binding", authz.Write("apps"), ta, a.onObject(&models.App{}, authz.Write("apps"), appNotFound), a.setAppTokenBinding)
 	v1.InWorkspace().DELETE("/apps/:id/token-binding", authz.Write("apps"), ta, a.onObject(&models.App{}, authz.Write("apps"), appNotFound), a.deleteAppTokenBinding)
+	v1.InWorkspace().POST("/apps/:id/token-binding/approve", authz.Publish("apps"), ta, a.onObject(&models.App{}, authz.Publish("apps"), appNotFound), a.approveAppTokenBinding)
+	v1.InWorkspace().POST("/apps/:id/token-binding/reject", authz.Delete("apps"), ta, a.onObject(&models.App{}, authz.Delete("apps"), appNotFound), a.rejectAppTokenBinding)
 
 	// LLM-Plugin configuration routes
 	// Raw plugin config (config_override) may hold secrets: write in the
