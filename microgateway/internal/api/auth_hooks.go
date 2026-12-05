@@ -31,9 +31,13 @@ import (
 // CreateAuthHooks creates authentication lifecycle hooks for microgateway plugins
 func CreateAuthHooks(serviceContainer *services.ServiceContainer, pluginManager *plugins.PluginManager) *proxy.AuthHooks {
 	llms := newHookLLMLookup(serviceContainer)
+	tokens := services.NewTokenAuthenticator(serviceContainer.DB, tokenAuthDecrypter(serviceContainer.Crypto), serviceContainer.TokenBindings)
+	if serviceContainer.TokenClients != nil {
+		tokens.SetTokenClientResolver(serviceContainer.TokenClients)
+	}
 	return &proxy.AuthHooks{
 		PreAuth:    createPreAuthHook(serviceContainer, pluginManager, llms),
-		TokenAuth:  newTokenAuthHook(services.NewTokenAuthenticator(serviceContainer.DB, tokenAuthDecrypter(serviceContainer.Crypto), serviceContainer.TokenBindings)),
+		TokenAuth:  newTokenAuthHook(tokens),
 		CustomAuth: createCustomAuthHook(serviceContainer, pluginManager, llms),
 		PostAuth:   createPostAuthHook(serviceContainer, pluginManager, llms),
 	}

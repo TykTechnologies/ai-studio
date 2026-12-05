@@ -599,3 +599,35 @@ func TestPushTokenBindingsSlowEdgeDelaysNoOther(t *testing.T) {
 	require.Len(t, tokenBindingMessages(slow.fakeEdgeStream), 3)
 	assert.Equal(t, server.tokenBindingHash("default"), tokenBindingMessages(slow.fakeEdgeStream)[2].Hash)
 }
+
+// A sender whose edge reconnected while it was sending sends its catch-up
+// to no superseded stream: the new connection was sent the full table when
+// it registered, and later pushes reach it. (Visor on #1280)
+func TestPushTokenBindingsCatchUpSkipsASupersededStream(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	t.Cleanup(server.Stop)
+	enabledTestIssuer(t, db)
+	a := liveTestApp(t, db)
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: a.ID, IssuerID: 1, ClientID: "c", ApprovalStatus: models.TokenBindingApproved}).Error)
+
+	old := &blockingEdgeStream{fakeEdgeStream: newFakeEdgeStream(), release: make(chan struct{})}
+	server.edgeMutex.Lock()
+	server.edgeConnections["e"] = &EdgeInstanceConnection{EdgeID: "e", Namespace: "default", Stream: old, LastHeartbeat: time.Now()}
+	server.edgeMutex.Unlock()
+	first := server.pushTokenBindings()
+	require.Eventually(t, func() bool { return old.sends.Load() == 1 }, time.Second, 5*time.Millisecond)
+
+	// A change marks the busy sender; then the edge reconnects on a new
+	// stream while the old one is still open.
+	b := liveTestApp(t, db)
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: b.ID, IssuerID: 1, ClientID: "c2", ApprovalStatus: models.TokenBindingApproved}).Error)
+	server.tokenBindingTables.invalidate()
+	<-server.pushTokenBindings()
+	server.edgeMutex.Lock()
+	server.edgeConnections["e"] = &EdgeInstanceConnection{EdgeID: "e", Namespace: "default", Stream: newFakeEdgeStream(), LastHeartbeat: time.Now()}
+	server.edgeMutex.Unlock()
+
+	close(old.release)
+	<-first
+	assert.Len(t, tokenBindingMessages(old.fakeEdgeStream), 1, "no catch-up on the superseded stream")
+}

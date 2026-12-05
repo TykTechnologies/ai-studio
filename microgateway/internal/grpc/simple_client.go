@@ -523,7 +523,8 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 // configuration has token issuers): the table stored on this edge may be
 // older than a revocation made while it was down, and must not serve the
 // first requests. The wait is bounded by EDGE_SYNC_TIMEOUT; a control plane
-// that sends no table (an older one) has no token issuers either.
+// that sends no table (an older one) has no token issuers either. Stop
+// ends the wait at once.
 func (c *SimpleEdgeClient) awaitTokenBindings() {
 	cfg := c.GetCurrentConfiguration()
 	if c.tokenBindingSink() == nil || cfg == nil || len(cfg.TokenIssuers) == 0 {
@@ -533,9 +534,12 @@ func (c *SimpleEdgeClient) awaitTokenBindings() {
 	if c.config != nil && c.config.HubSpoke.SyncTimeout > 0 {
 		timeout = c.config.HubSpoke.SyncTimeout
 	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 	select {
 	case <-c.tokenBindingsReady:
-	case <-time.After(timeout):
+	case <-c.stopCh:
+	case <-timer.C:
 		log.Warn().Dur("timeout", timeout).Msg("The control plane sent no token binding table in time; starting with the table stored on this edge")
 	}
 }
@@ -617,6 +621,19 @@ func (c *SimpleEdgeClient) ValidateTokenOnDemandContext(ctx context.Context, tok
 		Msg("SimpleEdgeClient: received token validation response from control")
 
 	return resp, nil
+}
+
+// ProvisionTokenClient asks the control plane to resolve a token client
+// (TAS-51): an App for an unbound client, or the App of a bound one this
+// edge does not hold. ctx bounds the call (the provisioning timeout).
+func (c *SimpleEdgeClient) ProvisionTokenClient(ctx context.Context, req *pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+	_, client := c.connection()
+	if client == nil {
+		return nil, fmt.Errorf("not connected to control instance")
+	}
+	req.EdgeId = c.config.HubSpoke.EdgeID
+	req.EdgeNamespace = c.config.HubSpoke.EdgeNamespace
+	return client.ProvisionTokenClient(c.createAuthContext(ctx), req)
 }
 
 // maxHeldReloads bounds the pushes held while no reload handler is set.

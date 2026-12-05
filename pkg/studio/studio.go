@@ -54,6 +54,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/scripting"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services/edition"
 	_ "github.com/TykTechnologies/midsommar/v2/services/grpc" // Registers the AIStudioManagementServer factory
 	"github.com/TykTechnologies/midsommar/v2/services/licensing"
@@ -876,6 +877,12 @@ func (s *Studio) wireControlPlane(version string, tlsConfig *tls.Config) error {
 	service.EntitlementsService().OnNamespacesAdmitted(pushAdmittedNamespaces(s.pushes))
 	if err := s.pushes.Start(context.Background()); err != nil {
 		return fmt.Errorf("studio: start edge push delivery: %w", err)
+	}
+
+	// Token clients an edge cannot resolve are auto-provisioned an App
+	// here (Enterprise, TAS-51).
+	if ta := tokenauth.NewService(tokenauth.DepsFor(service)); ta != nil {
+		control.SetTokenClientProvisioner(ta)
 	}
 
 	if service.AIStudioPluginManager != nil {

@@ -45,6 +45,8 @@ var tokenAuthRoutes = []struct{ method, path string }{
 	{"GET", "/api/v1/apps/1/token-binding"},
 	{"PUT", "/api/v1/apps/1/token-binding"},
 	{"DELETE", "/api/v1/apps/1/token-binding"},
+	{"POST", "/api/v1/apps/1/token-binding/approve"},
+	{"POST", "/api/v1/apps/1/token-binding/reject"},
 }
 
 func TestTokenAuthCommunity_EveryRouteAnswers402(t *testing.T) {

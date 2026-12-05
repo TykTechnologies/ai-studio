@@ -12242,6 +12242,66 @@ paths:
       summary: Bind an App to an issuer's client
       tags:
       - apps
+  /apps/{id}/token-binding/approve:
+    post:
+      description: 'Accepts an App auto-provisioned for a token client while approval
+        was required: the App and its key are activated and the binding approved,
+        so the client authenticates within the binding push. Activating the App also
+        approves it. 409 when the App is not awaiting approval. Needs the publish
+        permission on apps, as activating an App does. Enterprise.'
+      parameters:
+      - description: App ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.AppTokenBinding'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Approve an App awaiting approval for its token client
+      tags:
+      - apps
+  /apps/{id}/token-binding/reject:
+    post:
+      description: 'Refuses an App auto-provisioned for a token client while approval
+        was required: the App is deleted. 409 when the App is not awaiting approval.
+        Needs the delete permission on apps, as deleting an App does. Enterprise.'
+      parameters:
+      - description: App ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Reject an App awaiting approval for its token client
+      tags:
+      - apps
   /apps/{id}/tools:
     get:
       description: Retrieve all tools associated with a specific app

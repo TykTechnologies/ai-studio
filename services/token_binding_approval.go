@@ -1,0 +1,154 @@
+package services
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// Approval of Apps auto-provisioned for a token client (TAS-51). An App
+// provisioned while approval is required is created inactive, flagged
+// TokenClientPendingApprovalFlag, and its binding is pending: its client
+// authenticates nothing until an approver accepts it (ApproveTokenBinding,
+// or activating the App: SetAppActive) or rejects it (RejectTokenBinding,
+// which deletes it).
+
+// TokenClientPendingApprovalFlag is the governance flag an auto-provisioned
+// App carries while it awaits an approver.
+const TokenClientPendingApprovalFlag = "oauth2_pending_approval"
+
+// TokenClientPendingApprovalValue is the flag's value, as auto-provisioning
+// sets it.
+const TokenClientPendingApprovalValue = "awaiting approval"
+
+// tokenClientFlagSetter names the token auth approval in the governance
+// flags' set_by.
+const tokenClientFlagSetter = "token-auth"
+
+// ErrTokenBindingNotPending: the App has no binding awaiting approval.
+var ErrTokenBindingNotPending = errors.New("the App is not awaiting approval")
+
+// setTokenBindingStatus moves an App's binding from one approval status to
+// another; false when it was not in from (or there is none).
+func (s *Service) setTokenBindingStatus(appID uint, from, to string) (bool, error) {
+	res := s.DB.Model(&models.AppTokenBinding{}).
+		Where("app_id = ? AND approval_status = ?", appID, from).
+		Update("approval_status", to)
+	return res.RowsAffected > 0, res.Error
+}
+
+// ApproveTokenBinding accepts an App awaiting approval: its binding is
+// approved, the flag cleared, and the App and its key activated, so its
+// client authenticates within the binding push. The binding is approved
+// first and the App activated after, so the App is never live while
+// pending. It is all or nothing: if any step fails, the binding is pending
+// again and the App inactive and flagged, so it stays in the approvals list.
+func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
+	if _, err := s.GetAppByID(appID); err != nil {
+		return nil, err
+	}
+	moved, err := s.setTokenBindingStatus(appID, models.TokenBindingPending, models.TokenBindingApproved)
+	if err != nil {
+		return nil, err
+	}
+	if !moved {
+		return nil, ErrTokenBindingNotPending
+	}
+	app, err := s.activateApprovedTokenClient(appID, true)
+	if err != nil {
+		// The binding first, so the client authenticates nothing, then the
+		// App as it was: activation may have stopped after clearing the flag
+		// or activating the App.
+		if _, rerr := s.setTokenBindingStatus(appID, models.TokenBindingApproved, models.TokenBindingPending); rerr != nil {
+			logger.Error(fmt.Sprintf("App %d could not be marked pending again after a failed approval: %v", appID, rerr))
+		}
+		inactive := false
+		if _, _, rerr := s.SetAppGovernanceState(appID, &inactive,
+			map[string]string{TokenClientPendingApprovalFlag: TokenClientPendingApprovalValue},
+			"Approval failed; still awaiting approval", tokenClientFlagSetter); rerr != nil {
+			logger.Error(fmt.Sprintf("App %d could not be made inactive and flagged again after a failed approval: %v", appID, rerr))
+		}
+		return nil, fmt.Errorf("activating App %d: %w", appID, err)
+	}
+	s.emitTokenBindingChanged(appID, userID)
+	return app, nil
+}
+
+// activateApprovedTokenClient clears the pending flag and activates the
+// App's key and, when activate is set, the App.
+func (s *Service) activateApprovedTokenClient(appID uint, activate bool) (*models.App, error) {
+	var active *bool
+	if activate {
+		t := true
+		active = &t
+	}
+	app, _, err := s.SetAppGovernanceState(appID, active, map[string]string{TokenClientPendingApprovalFlag: ""}, "Approved", tokenClientFlagSetter)
+	if err != nil {
+		return nil, err
+	}
+	if app.Credential.ID != 0 && !app.Credential.Active {
+		if err := s.ActivateAppCredential(appID); err != nil {
+			return nil, err
+		}
+		if app, err = s.GetAppByID(appID); err != nil {
+			return nil, err
+		}
+	}
+	return app, nil
+}
+
+// approveTokenBindingOnActivation is SetAppActive's: an approver may accept
+// an App awaiting approval by activating it in the Apps UI.
+func (s *Service) approveTokenBindingOnActivation(appID, userID uint) {
+	moved, err := s.setTokenBindingStatus(appID, models.TokenBindingPending, models.TokenBindingApproved)
+	if err != nil {
+		logger.Error(fmt.Sprintf("App %d was activated, but its token binding could not be approved: %v", appID, err))
+		return
+	}
+	if !moved {
+		return
+	}
+	logger.Info(fmt.Sprintf("App %d was activated while awaiting approval; its token binding is approved", appID))
+	if _, err := s.activateApprovedTokenClient(appID, false); err != nil {
+		logger.Error(fmt.Sprintf("App %d was approved by activation, but its key could not be activated: %v", appID, err))
+	}
+	s.emitTokenBindingChanged(appID, userID)
+}
+
+// RejectTokenBinding refuses an App awaiting approval: it is deleted, with
+// its binding.
+func (s *Service) RejectTokenBinding(appID, userID uint) error {
+	if _, err := s.GetAppByID(appID); err != nil {
+		return err
+	}
+	var b models.AppTokenBinding
+	err := s.DB.Where("app_id = ? AND approval_status = ?", appID, models.TokenBindingPending).First(&b).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrTokenBindingNotPending
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.DeleteApp(appID); err != nil {
+		return err
+	}
+	s.emitTokenBindingChanged(appID, userID)
+	return nil
+}
+
+func (s *Service) emitTokenBindingChanged(appID, userID uint) {
+	if s.SystemEvents != nil {
+		s.SystemEvents.EmitTokenBindingChanged(appID, userID)
+	}
+}
+
+// NotifyAdmins notifies the administrators, once per notificationID.
+func (s *Service) NotifyAdmins(notificationID, title, content string, opts NotifyOptions) error {
+	if s.NotificationService == nil {
+		return nil
+	}
+	return s.NotificationService.NotifyWithOptions(notificationID, title, content, models.NotifyAdmins, opts)
+}

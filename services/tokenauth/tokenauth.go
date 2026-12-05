@@ -12,8 +12,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -115,6 +117,46 @@ type Service interface {
 	// approved; a changed one keeps its approval state.
 	SetBinding(appID uint, b Binding, userID uint) (*models.AppTokenBinding, error)
 	DeleteBinding(appID, userID uint) error
+
+	// ProvisionClient resolves a token client an edge asked about
+	// (ProvisionTokenClient, TAS-51 auto-provisioning). A bound client is
+	// left as it is: ready when approved; pending while its App awaits
+	// approval, unless approval is no longer required for what the App was
+	// provisioned with, when it is approved now. An unbound client whose
+	// permissions match template mappings is provisioned an App from them,
+	// live at once or pending approval. Anything else is refused.
+	ProvisionClient(ctx context.Context, req ProvisionRequest) (*ProvisionResult, error)
+}
+
+// ProvisionRequest names a client whose token validated on an edge.
+// Permissions are the token's; the templates are matched from them here,
+// never taken from the edge.
+type ProvisionRequest struct {
+	IssuerID    uint
+	TenantID    string
+	ClientID    string
+	Permissions []string
+}
+
+// ProvisionStatus is what ProvisionClient decided.
+type ProvisionStatus int
+
+const (
+	// ProvisionRefused: no App for the client; Reason says why.
+	ProvisionRefused ProvisionStatus = iota
+	// ProvisionReady: the client is bound to AppID and approved.
+	ProvisionReady
+	// ProvisionPending: the client's App (AppID) awaits an approver.
+	ProvisionPending
+)
+
+// ProvisionResult is the outcome of ProvisionClient.
+type ProvisionResult struct {
+	Status ProvisionStatus
+	AppID  uint
+	// Reason says why a client was refused, for logs; never sent to the
+	// client.
+	Reason string
 }
 
 // Events are the system events the service emits
@@ -133,6 +175,36 @@ type Deps struct {
 	// (PluginService.CheckEndpoint, services.ErrEndpointNotFound); the
 	// service reports it as ErrNotFound.
 	CheckEndpoint func(objectType string, objectID uint) error
+	// Apps creates, approves and removes auto-provisioned Apps
+	// (*services.Service).
+	Apps Apps
+}
+
+// Apps is what auto-provisioning needs of the App service
+// (*services.Service).
+type Apps interface {
+	CreateApp(name, description string, userID uint, datasourceIDs, llmIDs, toolIDs []uint, monthlyBudget *float64, budgetStartDate *time.Time, metadata map[string]interface{}, opts ...services.AppOption) (*models.App, error)
+	DeleteApp(id uint) error
+	SetAppGovernanceState(appID uint, active *bool, flags map[string]string, reason, setBy string) (*models.App, map[string]interface{}, error)
+	ActivateAppCredential(appID uint) error
+	ApproveTokenBinding(appID, userID uint) (*models.App, error)
+	NotifyAdmins(notificationID, title, content string, opts services.NotifyOptions) error
+}
+
+// DepsFor is the Deps of a Studio with svc: the API's service and the
+// control server's provisioner (ProvisionTokenClient) are built from it.
+func DepsFor(svc *services.Service) Deps {
+	return Deps{
+		DB: svc.DB,
+		Events: func() Events {
+			if svc.SystemEvents == nil {
+				return nil
+			}
+			return svc.SystemEvents
+		},
+		CheckEndpoint: svc.PluginService.CheckEndpoint,
+		Apps:          svc,
+	}
 }
 
 // FactoryFunc builds the Enterprise service.

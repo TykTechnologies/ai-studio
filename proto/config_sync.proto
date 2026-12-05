@@ -42,6 +42,39 @@ service ConfigurationSyncService {
   // (EDGE_CREDENTIAL_SYNC=full, Enterprise). A Community or older control
   // plane answers Unimplemented.
   rpc SyncCredentials(CredentialSyncRequest) returns (stream CredentialSyncPage);
+
+  // ProvisionTokenClient resolves a token client (TAS-51) the edge cannot
+  // serve from its binding table and database: a client with no binding is
+  // auto-provisioned an App when the token's permissions match a template
+  // mapping; a bound client whose App the edge does not hold gets the App.
+  // Synchronous, bounded by the edge's provision_timeout_seconds. A
+  // Community or older control plane answers Unimplemented.
+  rpc ProvisionTokenClient(ProvisionTokenClientRequest) returns (ProvisionTokenClientResponse);
+}
+
+// ProvisionTokenClientRequest names a client whose token validated on the
+// edge. The control plane matches the permissions to template mappings
+// itself; the edge proposes nothing.
+message ProvisionTokenClientRequest {
+  string edge_id = 1;
+  string edge_namespace = 2;
+  uint32 issuer_id = 3;
+  string tenant_id = 4;
+  string client_id = 5;
+  repeated string permissions = 6;  // the token's permissions claim
+}
+
+// ProvisionTokenClientResponse says what the edge does with the client.
+message ProvisionTokenClientResponse {
+  enum Status {
+    REFUSED = 0;  // no live App for the client here (reason says why); refuse it
+    READY = 1;    // bound to app_id, live for the edge's namespace; app is the App
+    PENDING = 2;  // its App awaits an approver; refuse it with pending_approval
+  }
+  Status status = 1;
+  uint32 app_id = 2;
+  AppConfig app = 3;
+  string reason = 4;  // for the edge's log
 }
 
 // EdgeRegistrationRequest is sent when an edge instance connects

@@ -9,6 +9,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
@@ -865,6 +866,66 @@ func (a *API) deleteAppTokenBinding(c *gin.Context) {
 	}
 	if err := a.tokenAuth.DeleteBinding(id, currentUserID(c)); err != nil {
 		respondTokenAuthError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// respondTokenBindingApprovalError maps an approve or reject failure.
+func respondTokenBindingApprovalError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, services.ErrTokenBindingNotPending):
+		jsonError(c, http.StatusConflict, "Conflict", err.Error())
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonError(c, http.StatusNotFound, "Not Found", "Not found")
+	default:
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Could not process the approval")
+	}
+}
+
+// @Summary Approve an App awaiting approval for its token client
+// @Description Accepts an App auto-provisioned for a token client while approval was required: the App and its key are activated and the binding approved, so the client authenticates within the binding push. Activating the App also approves it. 409 when the App is not awaiting approval. Needs the publish permission on apps, as activating an App does. Enterprise.
+// @Tags apps
+// @Produce json
+// @Param id path int true "App ID"
+// @Success 200 {object} models.AppTokenBinding
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
+// @Router /apps/{id}/token-binding/approve [post]
+// @Security BearerAuth
+func (a *API) approveAppTokenBinding(c *gin.Context) {
+	id, ok := tokenAuthID(c)
+	if !ok {
+		return
+	}
+	if _, err := a.service.ApproveTokenBinding(id, currentUserID(c)); err != nil {
+		respondTokenBindingApprovalError(c, err)
+		return
+	}
+	b, err := a.tokenAuth.GetBinding(id)
+	if err != nil {
+		respondTokenAuthError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": b})
+}
+
+// @Summary Reject an App awaiting approval for its token client
+// @Description Refuses an App auto-provisioned for a token client while approval was required: the App is deleted. 409 when the App is not awaiting approval. Needs the delete permission on apps, as deleting an App does. Enterprise.
+// @Tags apps
+// @Param id path int true "App ID"
+// @Success 204
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
+// @Router /apps/{id}/token-binding/reject [post]
+// @Security BearerAuth
+func (a *API) rejectAppTokenBinding(c *gin.Context) {
+	id, ok := tokenAuthID(c)
+	if !ok {
+		return
+	}
+	if err := a.service.RejectTokenBinding(id, currentUserID(c)); err != nil {
+		respondTokenBindingApprovalError(c, err)
 		return
 	}
 	c.Status(http.StatusNoContent)
