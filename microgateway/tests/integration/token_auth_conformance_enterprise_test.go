@@ -889,11 +889,13 @@ func TestTokenAuthConformance(t *testing.T) {
 			require.Equal(t, http.StatusOK, status, "stale keys serve after the TTL")
 			assert.NotEmpty(t, e.logs.lines("token auth: JWKS refresh failed"), "the failed refresh is logged")
 			assert.NotEmpty(t, e.logs.lines("token auth: using a stale JWKS key, the JWKS could not be refreshed"), "each stale use is logged")
+			refused := len(e.logs.lines("Token auth refused the request"))
 			require.Eventually(t, func() bool { s, _ := e.chat(t, out.token(nil)); return s == http.StatusUnauthorized },
 				70*time.Second, 500*time.Millisecond, "refused once TTL + max staleness has passed")
 			t.Logf("outage: cached keys served for %s after the last fetch (TTL 60 s + max stale 60 s)", time.Since(fetched).Round(time.Second))
 			assert.GreaterOrEqual(t, time.Since(fetched), 119*time.Second)
-			e.refusalLogged(t, 0, "jwks_unavailable")
+			line := e.refusalLogged(t, refused, "jwks_unavailable")
+			assert.Equal(t, "outage", line["issuer"])
 
 			// Back up: discovery and the JWKS are retried on the refresh
 			// schedule (no sooner than 5 minutes after a failure); not waited
