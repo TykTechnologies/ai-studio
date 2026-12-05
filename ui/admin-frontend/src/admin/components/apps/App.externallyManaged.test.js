@@ -33,6 +33,7 @@ jest.mock("../../services/agentService", () => ({
 }));
 jest.mock("../../context/EditionContext", () => ({
   useEdition: () => ({ isEnterprise: false }),
+  useIsEnterprise: () => false,
 }));
 jest.mock("../../hooks/useSystemFeatures", () => ({ __esModule: true, default: () => ({ features: {} }) }));
 jest.mock("../../../components/common/Icon", () => (props) => <div data-testid="mock-icon">{props.name}</div>);

@@ -1033,7 +1033,9 @@ func (a *API) resetAppBudget(c *gin.Context) {
 // @Param page_size query int false "Page size"
 // @Param search query string false "Search term (searches name, description, and user)"
 // @Param external_id query string false "Only the object with this caller-defined external_id (declarative management)"
+// @Param token_approval query string false "pending: only Apps whose token client awaits approval (TAS-51)"
 // @Success 200 {array} AppResponse
+// @Failure 400 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /apps [get]
 // @Security BearerAuth
@@ -1054,6 +1056,17 @@ func (a *API) listApps(c *gin.Context) {
 	}
 	if extFilter != nil {
 		scopes = append(scopes, extFilter)
+	}
+	switch c.Query("token_approval") {
+	case "":
+	case models.TokenBindingPending:
+		scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
+			return db.Where("apps.id IN (?)", a.service.DB.Model(&models.AppTokenBinding{}).
+				Select("app_id").Where("approval_status = ?", models.TokenBindingPending))
+		})
+	default:
+		jsonError(c, http.StatusBadRequest, "Bad Request", "token_approval must be pending")
+		return
 	}
 
 	var apps models.Apps
@@ -1077,9 +1090,39 @@ func (a *API) listApps(c *gin.Context) {
 		return
 	}
 
+	out := a.serializeAppsIn(apps)
+	if err := a.addTokenClientSummaries(out, apps); err != nil {
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "could not load the Apps' token clients")
+		return
+	}
+
 	c.Header("X-Total-Count", strconv.FormatInt(totalCount, 10))
 	c.Header("X-Total-Pages", strconv.Itoa(totalPages))
-	c.JSON(http.StatusOK, gin.H{"data": a.serializeAppsIn(apps)})
+	c.JSON(http.StatusOK, gin.H{"data": out})
+}
+
+// addTokenClientSummaries sets TokenClient on the listed Apps that have a
+// token client binding, with one query for the page.
+func (a *API) addTokenClientSummaries(out []AppResponse, apps []models.App) error {
+	if len(apps) == 0 {
+		return nil
+	}
+	ids := make([]uint, len(apps))
+	for i := range apps {
+		ids[i] = apps[i].ID
+	}
+	var bindings []models.AppTokenBinding
+	if err := a.service.DB.Where("app_id IN ?", ids).Find(&bindings).Error; err != nil {
+		return err
+	}
+	byApp := make(map[uint]*AppTokenClientSummary, len(bindings))
+	for _, b := range bindings {
+		byApp[b.AppID] = &AppTokenClientSummary{ApprovalStatus: b.ApprovalStatus, AutoProvisioned: b.AutoProvisioned}
+	}
+	for i := range apps {
+		out[i].Attributes.TokenClient = byApp[apps[i].ID]
+	}
+	return nil
 }
 
 // @Summary Search apps

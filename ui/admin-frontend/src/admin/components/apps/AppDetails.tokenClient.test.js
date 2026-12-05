@@ -1,0 +1,130 @@
+import React from "react";
+import { render, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react";
+import "@testing-library/jest-dom";
+import { ThemeProvider } from "@mui/material/styles";
+import { MemoryRouter, Routes, Route } from "react-router-dom";
+import testTheme from "../../utils/testTheme";
+import AppDetails from "./AppDetails";
+
+// The App detail page's OAuth client panel (TAS-51): shown in the
+// Enterprise Edition only; approving reloads the App, rejecting leaves for
+// the Apps list. The panel itself is tested in token-auth/AppTokenClient.
+
+jest.mock("react-chartjs-2", () => ({ Line: () => null }));
+jest.mock("../common/UsedBySection", () => () => null);
+jest.mock("../../services/agentService", () => ({
+  __esModule: true,
+  default: { getAgents: jest.fn(), listAgents: jest.fn() },
+}));
+jest.mock("../../utils/apiClient", () => ({
+  __esModule: true,
+  default: { get: jest.fn(), patch: jest.fn(), post: jest.fn() },
+  appToolAPI: { getAppTools: jest.fn() },
+}));
+let mockEnterprise = true;
+jest.mock("../../context/EditionContext", () => ({
+  useEdition: () => ({ isEnterprise: mockEnterprise }),
+}));
+let mockGranted = () => true;
+jest.mock("../../context/PermissionsContext", () => ({
+  usePermissions: () => ({ can: (p) => mockGranted(p), canAny: () => true, canAll: () => true }),
+}));
+const mockNavigate = jest.fn();
+jest.mock("react-router-dom", () => ({
+  ...jest.requireActual("react-router-dom"),
+  useNavigate: () => mockNavigate,
+}));
+
+const apiClient = require("../../utils/apiClient").default;
+const { appToolAPI } = require("../../utils/apiClient");
+const agentService = require("../../services/agentService").default;
+
+const app = {
+  id: "7",
+  attributes: { name: "Billing Copilot", user_id: 2, llm_ids: [], datasource_ids: [], tools: [] },
+};
+
+const renderDetails = () =>
+  render(
+    <ThemeProvider theme={testTheme}>
+      <MemoryRouter initialEntries={["/admin/apps/7"]}>
+        <Routes>
+          <Route path="/admin/apps/:id" element={<AppDetails />} />
+        </Routes>
+      </MemoryRouter>
+    </ThemeProvider>
+  );
+
+const pending = {
+  app_id: 7, issuer_id: 1, tenant_id: "", client_id: "c1", approval_status: "pending",
+  provisioned_permissions: ["billing.read"], provisioned_template_ids: [], issuer: { id: 1, name: "Entra", slug: "entra", enabled: true },
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockEnterprise = true;
+  mockGranted = () => true;
+  apiClient.get.mockImplementation((url) => {
+    if (url === "/apps/7") return Promise.resolve({ data: { data: app } });
+    if (url === "/apps/7/token-binding") return Promise.resolve({ data: { data: pending } });
+    if (url === "/users/2") return Promise.resolve({ data: { data: { id: "2", attributes: { name: "Dev" } } } });
+    if (url.startsWith("/analytics/") && url !== "/analytics/proxy-logs-for-app") {
+      return Promise.resolve({ data: { labels: [], datasets: [] } });
+    }
+    return Promise.resolve({ data: { data: [] }, headers: {} });
+  });
+  apiClient.post.mockResolvedValue({ data: { data: {} } });
+  appToolAPI.getAppTools.mockResolvedValue({ data: { data: [] } });
+  agentService.getAgents.mockResolvedValue({ data: [] });
+  agentService.listAgents.mockResolvedValue({ data: [] });
+  jest.spyOn(console, "error").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  console.error.mockRestore();
+});
+
+const appLoads = () => apiClient.get.mock.calls.filter((c) => c[0] === "/apps/7").length;
+
+it("reloads the App once its client is approved", async () => {
+  renderDetails();
+  const banner = await screen.findByTestId("token-client-pending");
+  const before = appLoads();
+  fireEvent.click(within(banner).getByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/apps/7/token-binding/approve"));
+  await waitFor(() => expect(appLoads()).toBeGreaterThan(before));
+});
+
+it("returns to the Apps list once the App is rejected", async () => {
+  renderDetails();
+  fireEvent.click(within(await screen.findByTestId("token-client-pending")).getByRole("button", { name: "Reject" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Reject and delete" }));
+  await waitFor(() =>
+    expect(mockNavigate).toHaveBeenCalledWith("/admin/apps", {
+      state: { snackbar: { message: "App rejected and deleted", severity: "success" } },
+    }),
+  );
+});
+
+it("gates Approve on apps:publish and Reject on apps:delete", async () => {
+  mockGranted = (p) => p !== "apps:publish";
+  renderDetails();
+  let banner = await screen.findByTestId("token-client-pending");
+  expect(within(banner).queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+  expect(within(banner).getByRole("button", { name: "Reject" })).toBeInTheDocument();
+  cleanup();
+
+  mockGranted = (p) => p !== "apps:delete";
+  renderDetails();
+  banner = await screen.findByTestId("token-client-pending");
+  expect(within(banner).getByRole("button", { name: "Approve" })).toBeInTheDocument();
+  expect(within(banner).queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
+});
+
+it("has no OAuth client panel in the Community Edition", async () => {
+  mockEnterprise = false;
+  renderDetails();
+  await screen.findByText("Billing Copilot");
+  expect(screen.queryByTestId("token-client-panel")).not.toBeInTheDocument();
+  expect(apiClient.get).not.toHaveBeenCalledWith("/apps/7/token-binding");
+});
