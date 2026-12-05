@@ -142,7 +142,7 @@ A provisioned App gets the union of the matched templates' LLMs, tools and data 
 - **No approval needed** (no matched mapping requires it): the App is live at once and the client's first request is served.
 - **Approval required** (any matched mapping requires it): the App is created inactive and flagged, and its client is refused (`pending_approval`) until an approver acts. Administrators get one notification, linking to the App. The Apps list has a **Pending approval** filter. On the App's page, **Approve** activates it (needs permission to publish Apps; activating the App from Apps also approves it) and **Reject** deletes it (needs permission to delete Apps). Review and edit the App's grants and budget before approving.
 
-A waiting client is not asked about on every request: Microgateways remember a pending answer for 10 minutes and a refusal for 1 minute. Whether a waiting App still needs approval is judged on what it was provisioned with, never on a later token. Turning approval off approves waiting Apps on their client's next request, unless a mapping they came from has been removed.
+A waiting client is not asked about on every request: Microgateways remember a pending answer for 10 minutes and a refusal for 1 minute. Whether a waiting App still needs approval is judged on what it was provisioned with, never on a later token. Turning approval off approves a waiting App on its client's next request once none of the mappings it came from require approval. If one of those mappings has been removed, it stays waiting for an approver.
 
 ## Revocation
 
@@ -160,9 +160,9 @@ A refused token always gets a plain 401, with no detail for the caller. The Micr
 |---|---|
 | `missing_credential` | No bearer token. |
 | `malformed_token` | Not a well-formed JWT. |
-| `unknown_issuer` | No enabled issuer accepted by the endpoint matches the token's `iss` (and audience). |
+| `unknown_issuer` | No enabled issuer accepted by the endpoint matches the token's `iss`. |
 | `bad_signature` | The signature does not verify, or the algorithm or key is not accepted. |
-| `unknown_key` | No signing key matches the token's `kid`, even after a fetch. |
+| `unknown_key` | No signing key matches the token's `kid` (keys are fetched again at most once every 5 minutes). |
 | `wrong_audience` | The token's `aud` does not contain the issuer's audience. |
 | `expired`, `not_yet_valid` | `exp` or `nbf`, after the clock leeway. |
 | `claim_mismatch` | An additional claim does not match, or the tenant or client ID claim is missing. |
