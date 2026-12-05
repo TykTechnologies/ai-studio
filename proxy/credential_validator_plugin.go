@@ -185,9 +185,9 @@ func (cv *CredentialValidator) completeAuth(w http.ResponseWriter, r *http.Reque
 		if !ok {
 			return
 		}
-		ctx = context.WithValue(ctx, "app", app)
+		ctx = WithAuthIdentity(context.WithValue(ctx, "app", app), id)
 		captureApp(ctx, app)
-		next.ServeHTTP(w, r.WithContext(WithAuthIdentity(ctx, id)))
+		next.ServeHTTP(w, r.WithContext(ctx))
 		return
 	}
 
@@ -195,10 +195,10 @@ func (cv *CredentialValidator) completeAuth(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	ctx := context.WithValue(r.Context(), "app", app)
+	ctx := WithAuthIdentity(context.WithValue(r.Context(), "app", app), id)
 
 	captureApp(ctx, app)
-	r = r.WithContext(WithAuthIdentity(ctx, id))
+	r = r.WithContext(ctx)
 
 	if cv.authHooks != nil && cv.authHooks.PostAuth != nil {
 		if blocked := runAuthHook(r, spanPostAuth, "post_auth", func() bool { return cv.authHooks.PostAuth(w, r, app.ID) }); blocked {
