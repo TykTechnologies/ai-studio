@@ -943,13 +943,6 @@ func TestTokenAuthConformance_AgentTraceIdentity(t *testing.T) {
 	require.Eventually(t, func() bool { return len(e.hub.received()) >= want }, 10*time.Second, 25*time.Millisecond,
 		"the capture pulse carried the calls: %s", e.hub.summary())
 
-	// knownGap: events that do not carry the identity yet
-	// (midsommar-clean-ddge.61): the tool and datasource calls and a
-	// router's outer event. The fix removes this.
-	knownGap := func(ev *agenttrace.Event, p *pb.CaptureEventProto) bool {
-		return ev.Kind == agenttrace.KindToolCall || ev.Kind == agenttrace.KindDatasourceCall ||
-			(ev.Kind == agenttrace.KindLLMInference && ev.Attempt > 0 && len(p.GetAttemptOf()) == 0)
-	}
 	direct := 0
 	for _, p := range e.hub.received() {
 		ev := agenttrace.FromProto(p)
@@ -957,13 +950,9 @@ func TestTokenAuthConformance_AgentTraceIdentity(t *testing.T) {
 		id := p.GetIdentity()
 		require.NotNil(t, id, "%s has an identity", kind)
 		assert.EqualValues(t, confAppID, id.AppId, "%s: the App the client is bound to", kind)
-		if knownGap(ev, p) {
-			t.Logf("%s: on_behalf_of=%q acting_agent=%q (known gap, ddge.61)", kind, id.OnBehalfOf, id.ActingAgent)
-			continue
-		}
 		direct++
 		assert.Equal(t, "dana@example.test", id.OnBehalfOf, "%s: on_behalf_of is the token's subject", kind)
 		assert.Equal(t, "agent-y", id.ActingAgent, "%s: acting_agent is act.sub", kind)
 	}
-	assert.Equal(t, 3, direct, "the LLM call and both routers' inner hops carry the identity")
+	assert.Equal(t, want, direct, "every call, tool, datasource and both routers' outer and inner events, carries the identity")
 }
