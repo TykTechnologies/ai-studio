@@ -653,13 +653,14 @@ func (e *confEdge) refusalLogged(t *testing.T, before int, reason string) map[st
 	return line
 }
 
-// authSpanReason waits for an ended auth span with reason and returns its
-// attributes.
-func (e *confEdge) authSpan(t *testing.T, reason string) map[string]string {
+// authSpan waits for an ended auth span with reason (after the spans
+// ended before the request) and returns its attributes.
+func (e *confEdge) authSpan(t *testing.T, before int, reason string) map[string]string {
 	t.Helper()
 	var attrs map[string]string
 	require.Eventually(t, func() bool {
-		for _, s := range e.spans.Ended() {
+		ended := e.spans.Ended()
+		for _, s := range ended[min(before, len(ended)):] {
 			if s.Name() != "aistudio.auth" {
 				continue
 			}
@@ -716,6 +717,7 @@ func TestTokenAuthConformance(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				tokens.add(tc.token)
 				before := len(e.logs.lines("Token auth refused the request"))
+				spans := len(e.spans.Ended())
 				upstream := e.backend.GetRequestCount()
 				status, body := e.chat(t, tc.token)
 				require.Equal(t, http.StatusUnauthorized, status, "%s", body)
@@ -726,7 +728,7 @@ func TestTokenAuthConformance(t *testing.T) {
 					assert.Equal(t, tc.issuer, line["issuer"])
 				}
 				assert.Equal(t, "llm", line["target_kind"])
-				span := e.authSpan(t, tc.reason)
+				span := e.authSpan(t, spans, tc.reason)
 				assert.Equal(t, "token", span["aistudio.auth.method"])
 			})
 		}

@@ -75,6 +75,9 @@ func TestPluginEndpoint_TokenAuthRealTokens(t *testing.T) {
 
 	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:plugin_token_%d?mode=memory&cache=shared", time.Now().UnixNano())), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { sqlDB.Close() })
 	require.NoError(t, database.Migrate(db))
 	created := timestamppb.New(time.Now().Add(-time.Hour))
 	require.NoError(t, services.NewEdgeSyncService(db, "").SyncConfiguration(&pb.ConfigurationSnapshot{
