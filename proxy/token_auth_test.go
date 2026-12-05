@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -384,4 +387,34 @@ func TestTokenAuthAppResult(t *testing.T) {
 			assert.Equal(t, tc.unavailable, unavailable)
 		})
 	}
+}
+
+// The auth span carries method=token, the issuer slug and, on a refusal,
+// the reason; the edge log carries the reason code but never the token
+// (TAS-51 ddge.5: auth span attributes; criterion 2 reason in the log).
+func TestTokenAuth_SpanAndRefusalLog(t *testing.T) {
+	rec := withSpanRecorder(t)
+	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
+	h := phaseHarness(t, &AuthHooks{TokenAuth: tokens.hook})
+	tokens.results["Bearer expired-token-value"] = TokenAuthResult{Outcome: TokenAuthRefused, Reason: tokenauth.ReasonExpired, IssuerSlug: "span-idp"}
+
+	var buf bytes.Buffer
+	prev := log.Logger
+	log.Logger = zerolog.New(&buf)
+	t.Cleanup(func() { log.Logger = prev })
+
+	resp, body := h.post("/llm/rest/primary/v1/chat/completions", phaseBody, "traceparent", phaseInbound, "Authorization", "Bearer expired-token-value")
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "body: %s", body)
+	assert.NotContains(t, string(body), "expired", "no detail to the client")
+
+	auth := phaseSpans(t, rec, spanRequest)[spanAuth]
+	require.NotNil(t, auth)
+	assert.Equal(t, AuthMethodToken, phaseAttr(auth, attrAuthMethod))
+	assert.Equal(t, "span-idp", phaseAttr(auth, attrAuthIssuer))
+	assert.Equal(t, string(tokenauth.ReasonExpired), phaseAttr(auth, attrAuthReason))
+
+	out := buf.String()
+	assert.Contains(t, out, `"reason":"expired"`)
+	assert.Contains(t, out, `"issuer":"span-idp"`)
+	assert.NotContains(t, out, "expired-token-value", "the token is never logged")
 }
