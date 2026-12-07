@@ -420,6 +420,18 @@ func (s *NotificationService) Send(notification *models.Notification) error {
 	return s.deliver(notification, notification.Content, false)
 }
 
+// SendOne records n for n.UserID under exactly n.NotificationID (nothing
+// happens when that ID exists), and emails its content unless skipEmail is
+// set. Unlike NotifyWithOptions it adds no suffix to the ID and does not
+// choose recipients: the caller decides who receives what (spend anomaly
+// notifications, cost_anomaly:<event_id>:<user_id>). Markup is stripped from
+// the title and content as in NotifyWithOptions.
+func (s *NotificationService) SendOne(n *models.Notification, skipEmail bool) error {
+	n.Title = stripMarkup(n.Title)
+	n.Content = stripMarkup(n.Content)
+	return s.deliver(n, n.Content, skipEmail)
+}
+
 // deliver stores the notification and, unless skipEmail is set, emails
 // emailBody to the recipient. emailBody may differ from the stored content:
 // the in-app record carries a plain summary while the email keeps the full
