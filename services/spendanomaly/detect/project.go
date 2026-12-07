@@ -51,14 +51,16 @@ type EarlyInput struct {
 // EvaluateEarly projects the day total as so_far / expected_share and judges
 // it against the daily band. It is a candidate when projected ≥ daily
 // band_upper and so_far ≥ the hourly floor. It returns false (no verdict)
-// while expected_share < 0.15 (AC4).
+// while expected_share < 0.15 (AC4). The verdict's Actual is so_far and
+// Projected the projection; Expected, BandUpper, Excess, DeviationPct and
+// Severity refer to the projected day total.
 func EvaluateEarly(d Detector, in EarlyInput) (Verdict, bool, error) {
+	if !finite(in.SoFar) {
+		return Verdict{}, false, fmt.Errorf("%w: so_far must be finite", ErrInvalidInput)
+	}
 	share := ExpectedShare(in.Profile, in.ElapsedHours)
 	if share < minExpectedShare {
 		return Verdict{}, false, nil
-	}
-	if !finite(in.SoFar) {
-		return Verdict{}, false, fmt.Errorf("%w: so_far must be finite", ErrInvalidInput)
 	}
 	projected := in.SoFar / share
 	v, err := d.Evaluate(Input{

@@ -126,11 +126,22 @@ func TestEvaluateEarlyNeedsHourlyFloorSoFar(t *testing.T) {
 	assert.InDelta(t, usd(1.2), v.Projected, 1e-6)
 }
 
+func TestNewSpenderInvalid(t *testing.T) {
+	for _, floor := range []float64{0, -1, math.NaN()} {
+		_, err := NewSpender(time.Hour, usd(60), floor, false)
+		require.ErrorIs(t, err, ErrInvalidInput, "floor %v", floor)
+	}
+	_, err := NewSpender(time.Hour, math.Inf(1), usd(5), false)
+	require.ErrorIs(t, err, ErrInvalidInput)
+}
+
 func TestEvaluateEarlyErrors(t *testing.T) {
-	_, _, err := EvaluateEarly(Robust{}, EarlyInput{SoFar: math.NaN(), Profile: flat(), ElapsedHours: 12, Floors: Floors{Hourly: 1, Daily: 1}, Sensitivity: SensitivityMedium})
+	_, _, err := EvaluateEarly(Robust{}, EarlyInput{SoFar: math.NaN(), Profile: flat(), ElapsedHours: 1, Floors: Floors{Hourly: 1, Daily: 1}, Sensitivity: SensitivityMedium})
 	require.ErrorIs(t, err, ErrInvalidInput)
-	_, _, err = EvaluateEarly(Robust{}, EarlyInput{SoFar: 1, Profile: flat(), ElapsedHours: 12, Floors: Floors{Hourly: 1, Daily: 1}, Sensitivity: "x"})
+	_, _, err = EvaluateEarly(Robust{}, EarlyInput{SoFar: 1, Profile: flat(), ElapsedHours: 12, DailySamples: []float64{1}, Floors: Floors{Hourly: 1, Daily: 1}, Sensitivity: "x"})
 	require.ErrorIs(t, err, ErrInvalidInput)
+	_, _, err = EvaluateEarly(Robust{}, EarlyInput{SoFar: 1, Profile: flat(), ElapsedHours: 12, Floors: Floors{Hourly: 1, Daily: 1}, Sensitivity: SensitivityMedium})
+	require.ErrorIs(t, err, ErrInvalidInput, "no daily baseline")
 }
 
 // AC9 / EC-39: the new-spender rule.
@@ -149,11 +160,11 @@ func TestNewSpender(t *testing.T) {
 		{name: "far over the floor", history: time.Hour, spend: usd(60), floor: usd(5), candidate: true, severity: SeverityCritical},
 		{name: "history reached 24h", history: 24 * time.Hour, spend: usd(60), floor: usd(5)},
 		{name: "at most once per scope", history: time.Hour, spend: usd(60), floor: usd(5), already: true},
-		{name: "zero floor never raises", history: time.Hour, spend: usd(60)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			v := NewSpender(tc.history, tc.spend, tc.floor, tc.already)
+			v, err := NewSpender(tc.history, tc.spend, tc.floor, tc.already)
+			require.NoError(t, err)
 			assert.Equal(t, tc.candidate, v.Candidate)
 			assert.Equal(t, tc.severity, v.Severity)
 			assert.True(t, v.NewActivity)

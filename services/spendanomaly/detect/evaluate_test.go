@@ -32,6 +32,7 @@ func TestRobustEvaluateInvalidInput(t *testing.T) {
 		{"NaN floor", func(in *Input) { in.Floor = math.NaN() }},
 		{"NaN actual", func(in *Input) { in.Actual = math.NaN() }},
 		{"Inf sample", func(in *Input) { in.Samples = []float64{1, math.Inf(1)} }},
+		{"no samples is not an idle scope", func(in *Input) { in.Samples = nil }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -116,11 +117,6 @@ func TestRobustEvaluate(t *testing.T) {
 			in:        Input{Actual: usd(2), Samples: repeat(0, 4), Floor: usd(1), Sensitivity: SensitivityMedium},
 			candidate: true, newActivity: true, band: usd(2), excess: usd(2),
 			severity: SeverityMedium, confidence: ConfidenceNormal,
-		},
-		{
-			name:        "no samples behaves as idle",
-			in:          Input{Actual: 0, Floor: 1, Sensitivity: SensitivityMedium},
-			newActivity: true, band: 2, confidence: ConfidenceNormal,
 		},
 	}
 	for _, tc := range cases {

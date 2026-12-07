@@ -75,26 +75,25 @@ func TestAC5NoiseGivesNoCandidates(t *testing.T) {
 			}
 			for i := 24; i < days*24; i++ {
 				w := s.start.Add(time.Duration(i) * time.Hour)
-				b, ok, err := SelectBaseline(BaselineInput{Granularity: GranularityHour, Window: w, History: w.Sub(s.start), Value: s.hour})
+				b, err := SelectBaseline(BaselineInput{Granularity: GranularityHour, Window: w, FirstSeen: s.start, Value: s.hour})
 				require.NoError(t, err)
-				require.True(t, ok)
+				require.Equal(t, BaselineReady, b.Status)
 				v, err := Robust{}.Evaluate(Input{Actual: s.hour(w), Samples: b.Samples, Floor: floors.Hourly, Sensitivity: sens, Confidence: b.Confidence})
 				require.NoError(t, err)
 				judge(v)
 			}
 			for d := 1; d < days; d++ {
 				w := s.start.Add(time.Duration(d) * day)
-				hist := w.Sub(s.start)
-				b, ok, err := SelectBaseline(BaselineInput{Granularity: GranularityDay, Window: w, History: hist, Value: s.day})
+				b, err := SelectBaseline(BaselineInput{Granularity: GranularityDay, Window: w, FirstSeen: s.start, Value: s.day})
 				require.NoError(t, err)
-				require.True(t, ok)
+				require.Equal(t, BaselineReady, b.Status)
 				v, err := Robust{}.Evaluate(Input{Actual: s.day(w), Samples: b.Samples, Floor: floors.Daily, Sensitivity: sens, Confidence: b.Confidence})
 				require.NoError(t, err)
 				judge(v)
 
 				var hourSamples [24][]float64
 				for h := 0; h < 24; h++ {
-					hb, _, err := SelectBaseline(BaselineInput{Granularity: GranularityHour, Window: w.Add(time.Duration(h) * time.Hour), History: hist, Value: s.hour})
+					hb, err := SelectBaseline(BaselineInput{Granularity: GranularityHour, Window: w.Add(time.Duration(h) * time.Hour), FirstSeen: s.start, Value: s.hour})
 					require.NoError(t, err)
 					hourSamples[h] = hb.Samples
 				}

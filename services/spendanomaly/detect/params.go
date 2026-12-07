@@ -64,17 +64,15 @@ const (
 	MinHistory = day
 	// FullHistory: younger scopes use the 7-day fallback baseline.
 	FullHistory = 14 * day
-	// MaxHistory caps a scope's history (rollup retention).
-	MaxHistory = 35 * day
 	// ExclusionWindow: an anomalous, expected or muted window is left out of
 	// a baseline while its start is at most this far before the evaluated
-	// window's start (TAS-63 AC13, TAS-66 AC3, EC-13). One weekly cycle plus
-	// slack for the hour, the grace period and run timing, so the window
-	// drops out of exactly the next same-slot (hour-of-week or weekday)
-	// baseline and of every 7-day fallback sample, then re-enters. A plain
-	// 7-day cutoff would never exclude a same-slot sample, which is always
-	// 7 days old or more. Lead decision pending product sign-off
-	// (midsommar-clean-rnnk.19).
+	// window's start (TAS-63 AC13, TAS-66 AC3, EC-13). Sample ages are exact
+	// multiples of a day or a week on the window clock, so any cutoff in
+	// [7d, 14d) behaves the same: the window drops out of exactly the next
+	// same-slot (hour-of-week or weekday) baseline and of every 7-day
+	// fallback sample, then re-enters. 8 days sits safely inside that range.
+	// A cutoff under 7 days would never exclude a same-slot sample. Lead
+	// decision pending product sign-off (midsommar-clean-rnnk.19).
 	ExclusionWindow = 8 * day
 )
 

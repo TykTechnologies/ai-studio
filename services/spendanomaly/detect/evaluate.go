@@ -1,9 +1,3 @@
-// Package detect holds the pure statistics of spend anomaly detection: the
-// baseline sample selection, the median/MAD band, floors, sensitivity, the
-// early-signal projection, the new-spender rule, the driver and severity.
-// It has no database access; the evaluator in services/spendanomaly loads the
-// rollups and calls it. All values of one call share a unit (cost ×10000,
-// tokens or requests) and a currency.
 package detect
 
 import (
@@ -17,7 +11,8 @@ type Input struct {
 	// Actual is the window's value (or the projected day total for the early
 	// signal).
 	Actual float64
-	// Samples are the baseline values (see SelectBaseline).
+	// Samples are the baseline values of a BaselineReady baseline (see
+	// SelectBaseline); at least one is required. All zeros is an idle scope.
 	Samples []float64
 	// Floor is the absolute floor for the window's granularity; it must be > 0.
 	Floor       float64
@@ -39,8 +34,8 @@ type Detector interface {
 //	band_upper = expected + max(z·1.4826·MAD_eff, expected, floor)
 //
 // A window is a candidate when actual ≥ band_upper, so it must clear the
-// robust score, a ≥100% deviation and the floor at once. A scope with
-// expected 0 is idle and needs actual ≥ 2·floor ("new activity"). Only
+// robust score, a ≥100% deviation and the floor at once. A scope whose
+// samples are all 0 (expected 0) is idle and needs actual ≥ 2·floor ("new activity"). Only
 // upward moves are candidates.
 type Robust struct{}
 
@@ -57,6 +52,9 @@ func (Robust) Evaluate(in Input) (Verdict, error) {
 	}
 	if !finite(in.Floor) || in.Floor <= 0 {
 		return Verdict{}, fmt.Errorf("%w: floor %v must be a positive number", ErrInvalidInput, in.Floor)
+	}
+	if len(in.Samples) == 0 {
+		return Verdict{}, fmt.Errorf("%w: no baseline samples", ErrInvalidInput)
 	}
 	if !finite(in.Actual) || !finite(in.Samples...) {
 		return Verdict{}, fmt.Errorf("%w: actual and samples must be finite", ErrInvalidInput)
