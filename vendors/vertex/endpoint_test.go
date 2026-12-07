@@ -102,16 +102,17 @@ func TestParseProjectLocation(t *testing.T) {
 
 func TestProxyScreenRequest(t *testing.T) {
 	v := &Vertex{}
-	base := "/llm/rest/v/v1/projects/p/locations/l/publishers/google/models/gemini-2.5-flash"
+	llm := &models.LLM{APIEndpoint: "p:us-central1"}
+	base := "/llm/rest/v/v1/projects/p/locations/us-central1/publishers/google/models/gemini-2.5-flash"
 	buffered := httptest.NewRequest("POST", base+":generateContent", nil)
 	stream := httptest.NewRequest("POST", base+":streamGenerateContent?alt=sse", nil)
 	count := httptest.NewRequest("POST", base+":countTokens", nil)
 
-	assert.NoError(t, v.ProxyScreenRequest(nil, buffered, false))
-	assert.NoError(t, v.ProxyScreenRequest(nil, count, false))
-	assert.NoError(t, v.ProxyScreenRequest(nil, stream, true))
-	assert.Error(t, v.ProxyScreenRequest(nil, stream, false), "a stream on the REST route")
-	assert.Error(t, v.ProxyScreenRequest(nil, buffered, true), "a buffered call on the stream route")
+	assert.NoError(t, v.ProxyScreenRequest(llm, buffered, false))
+	assert.NoError(t, v.ProxyScreenRequest(llm, count, false))
+	assert.NoError(t, v.ProxyScreenRequest(llm, stream, true))
+	assert.Error(t, v.ProxyScreenRequest(llm, stream, false), "a stream on the REST route")
+	assert.Error(t, v.ProxyScreenRequest(llm, buffered, true), "a buffered call on the stream route")
 }
 
 func TestAnalyzeStreamingResponse(t *testing.T) {

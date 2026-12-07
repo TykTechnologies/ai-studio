@@ -550,3 +550,36 @@ func TestEdgeVertex_WIFCredentialFollowsADCSetting(t *testing.T) {
 		})
 	}
 }
+
+// On the edge, as in Studio, a synced Vertex LLM's native routes reach only
+// its own project and location: a path naming another project or location,
+// or carrying an encoded slash, is refused with 403 and nothing reaches the
+// upstream; the configured pair still passes (TAS-56).
+func TestEdgeVertex_NativePathScope(t *testing.T) {
+	t.Cleanup(vertexVendor.AllowLoopbackCredentialEndpointsForTests())
+	tokenFake := newFakeGoogleToken(t)
+	saJSON, pub := testServiceAccount(t, tokenFake.tokenURL())
+	tokenFake.trust(pub)
+	upstream := newFakeVertexUpstream(t)
+	edge := startVertexEdge(t, upstream.srv.URL, saJSON, 4106)
+
+	native := `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
+	model := "/publishers/google/models/" + vertexEdgeModel
+	for _, path := range []string{
+		"/v1/projects/other/locations/us-central1" + model,
+		"/v1/projects/p/locations/europe-west4" + model,
+		"/v1/projects%2Fother%2Flocations%2Fus-central1" + model,
+		"/v1/projects/p/regions/us-central1" + model,
+	} {
+		status, body := gatewayPost(t, edge.baseURL+"/llm/rest/"+vertexEdgeSlug+path+":generateContent", vertexEdgeToken, native)
+		assert.Equal(t, http.StatusForbidden, status, "%s: %s", path, body)
+		assert.Contains(t, string(body), "vertex path refused", path)
+		status, body = gatewayPost(t, edge.baseURL+"/llm/stream/"+vertexEdgeSlug+path+":streamGenerateContent?alt=sse", vertexEdgeToken, native)
+		assert.Equal(t, http.StatusForbidden, status, "%s: %s", path, body)
+	}
+	assert.Empty(t, upstream.received(), "nothing reached the upstream")
+
+	status, body := gatewayPost(t, edge.baseURL+"/llm/rest/"+vertexEdgeSlug+vertexNativePath+":generateContent", vertexEdgeToken, native)
+	require.Equal(t, http.StatusOK, status, "%s", body)
+	require.Len(t, upstream.received(), 1)
+}

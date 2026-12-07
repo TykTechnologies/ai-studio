@@ -13,6 +13,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
 	"github.com/TykTechnologies/midsommar/v2/responses"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/embeddings"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
@@ -117,6 +118,8 @@ func (v *Vertex) ProxySetAuthHeader(r *http.Request, llm *models.LLM) error {
 // ProxyScreenRequest checks the request suits the route: Vertex's REST API is
 // JSON over HTTPS, and a :streamGenerateContent path is a stream, so it
 // belongs on /llm/stream and every other path on /llm/rest, as for Google AI.
+// The path after /llm/{rest|stream}/{slug} must name only the LLM's own
+// project and location (CheckNativePath).
 func (v *Vertex) ProxyScreenRequest(llm *models.LLM, r *http.Request, isStreamingChannel bool) error {
 	isStream := strings.Contains(strings.ToLower(r.URL.Path), ":streamgeneratecontent")
 	if isStreamingChannel && !isStream {
@@ -125,7 +128,17 @@ func (v *Vertex) ProxyScreenRequest(llm *models.LLM, r *http.Request, isStreamin
 	if !isStreamingChannel && isStream {
 		return fmt.Errorf("streaming is not allowed for this endpoint")
 	}
-	return nil
+	return CheckNativePath(llm, afterRoutePrefix(r.URL.EscapedPath()), afterRoutePrefix(r.URL.Path))
+}
+
+// afterRoutePrefix is a /llm/{mode}/{slug}/... path less that prefix, so a
+// slug that reads "projects" is not taken for a resource. Any other path is
+// checked whole.
+func afterRoutePrefix(path string) string {
+	if _, _, rest, ok := requestformat.SplitNativePath(path); ok {
+		return rest
+	}
+	return path
 }
 
 func (v *Vertex) ProvidesEmbedder() bool {
