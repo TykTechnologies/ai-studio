@@ -125,6 +125,8 @@ func (a *API) featureSet() map[string]interface{} {
 	// Agent Call Tracing: true only when the start gate passed (Enterprise,
 	// valid licence, AGENT_TRACING_ENABLED). Its nav entry is hidden otherwise.
 	featureSet["feature_agent_tracing"] = a.service.AgentTracing != nil && a.service.AgentTracing.Running()
+	// Spend anomaly detection: SPEND_ANOMALIES_ENABLED (CE and Enterprise).
+	featureSet["feature_spend_anomalies"] = spendAnomaliesEnabled()
 
 	// New assistant-ui chat front end; CHAT_UI_V2_ENABLED=false falls back to the v1 chat UI.
 	featureSet["chat_ui_v2"] = chatUIV2Enabled()

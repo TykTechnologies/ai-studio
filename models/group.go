@@ -18,6 +18,10 @@ type Group struct {
 	Catalogues     []Catalogue     `json:"catalogues" gorm:"many2many:group_catalogues;"`
 	DataCatalogues []DataCatalogue `json:"data_catalogues" gorm:"many2many:group_datacatalogues;"`
 	ToolCatalogues []ToolCatalogue `json:"tool_catalogues" gorm:"many2many:group_toolcatalogues;"`
+	// Owners are the members who own the team (group_owners): they receive
+	// its spend anomaly notifications and may view and acknowledge its
+	// anomalies. An owner must be a member. Loaded only when preloaded.
+	Owners []User `json:"owners,omitempty" gorm:"many2many:group_owners;"`
 }
 
 type Groups []Group

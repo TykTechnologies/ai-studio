@@ -1,0 +1,116 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://tyk.io/schemas/ai-studio/cost_anomaly_v1.json",
+  "title": "cost.anomaly.* event payload, schema_version 1",
+  "description": "Payload of the cost.anomaly.opened, .escalated, .status_changed and .resolved events. Cost amounts are in currency units; token and request amounts are counts. It never carries prompt or response content or credentials.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "event_id", "anomaly_id", "topic", "occurred_at",
+    "type", "status", "scope", "window", "metric", "currency",
+    "expected", "band_upper", "actual", "deviation_pct", "new_activity", "excess",
+    "severity", "confidence", "driver", "contributors", "related_scopes", "budget",
+    "edition", "url"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "event_id": { "type": "string", "minLength": 1, "description": "Unique per event; consumers deduplicate on it." },
+    "anomaly_id": { "type": "integer", "minimum": 1 },
+    "topic": {
+      "enum": ["cost.anomaly.opened", "cost.anomaly.escalated", "cost.anomaly.status_changed", "cost.anomaly.resolved"]
+    },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "type": { "enum": ["hourly", "daily", "early_signal", "new_spender"] },
+    "status": { "enum": ["open", "acknowledged", "expected", "resolved"] },
+    "resolve_reason": {
+      "enum": ["back_in_band", "projection_not_met", "manual", "scope_removed", "edition_changed"],
+      "description": "Set on cost.anomaly.resolved."
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id", "name", "external_id"],
+      "properties": {
+        "type": { "enum": ["app", "team", "llm", "org"] },
+        "id": { "type": "integer", "minimum": 0, "description": "0 for the org scope." },
+        "name": { "type": "string" },
+        "external_id": { "type": "string" }
+      }
+    },
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["granularity", "start", "end", "early_signal"],
+      "properties": {
+        "granularity": { "enum": ["hour", "day"] },
+        "start": { "type": "string", "format": "date-time" },
+        "end": { "type": "string", "format": "date-time" },
+        "early_signal": { "type": "boolean" }
+      }
+    },
+    "metric": { "enum": ["cost", "tokens", "requests"] },
+    "currency": { "type": "string" },
+    "expected": { "type": "number", "minimum": 0 },
+    "band_upper": { "type": "number", "minimum": 0 },
+    "actual": { "type": "number", "minimum": 0 },
+    "projected": { "type": "number", "minimum": 0, "description": "The projected day total of an early signal." },
+    "deviation_pct": { "type": ["number", "null"], "description": "null when the scope was idle (new_activity)." },
+    "new_activity": { "type": "boolean" },
+    "excess": { "type": "number", "minimum": 0 },
+    "severity": { "enum": ["medium", "high", "critical"] },
+    "confidence": { "enum": ["normal", "low"] },
+    "driver": { "enum": ["volume", "size", "mix", ""] },
+    "contributors": {
+      "type": ["array", "null"],
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["dimension", "value", "expected", "actual"],
+        "properties": {
+          "dimension": { "type": "string" },
+          "value": { "type": "string" },
+          "expected": { "type": "number" },
+          "actual": { "type": "number" }
+        }
+      }
+    },
+    "related_scopes": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "id", "name"],
+        "properties": {
+          "type": { "enum": ["app", "team", "llm", "org"] },
+          "id": { "type": "integer", "minimum": 0 },
+          "name": { "type": "string" }
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["has_budget", "limit", "pct_used"],
+      "properties": {
+        "has_budget": { "type": "boolean" },
+        "limit": { "type": ["number", "null"] },
+        "pct_used": { "type": ["number", "null"] }
+      }
+    },
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "actor_id", "reason"],
+      "properties": {
+        "action": { "enum": ["acknowledged", "expected", "resolved", "muted"] },
+        "actor_id": { "type": "integer", "minimum": 0, "description": "0 for the system." },
+        "reason": { "type": "string" },
+        "starts_at": { "type": "string", "format": "date-time" },
+        "ends_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "edition": { "enum": ["community", "enterprise"] },
+    "url": { "type": "string" }
+  }
+}

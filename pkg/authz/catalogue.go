@@ -462,6 +462,12 @@ func init() {
 		Description: "Agent sessions, traces and spans: timings, tokens, cost, tool names and gateway events. End users and external ids appear as pseudonyms. Write changes tracing settings, delete purges sessions, execute exports."})
 	Register(Resource{Key: "trace-content", Label: "Agent trace content", Group: "Analytics", Actions: readOnly, Sensitive: true,
 		Description: "Raw end-user and external ids, plus captured prompts, responses and tool data in agent traces (subject to each App's content mode). Every view is audited."})
+	// Spend anomalies (TAS-64). Global: Team and org anomalies have no
+	// Workspace; App and LLM anomalies are further hidden (404) when their
+	// object is not visible to the caller.
+	Register(Resource{Key: "spend-anomalies", Label: "Spend anomalies", Group: "Analytics",
+		Actions:     []Action{ActionRead, ActionWrite},
+		Description: "Detected spend anomalies, mutes and detection settings. Write acknowledges, resolves and marks anomalies expected, and manages mutes and settings."})
 
 	// Plugins. Global although plugin rows carry a workspace_id stamp: an
 	// enabled plugin acts on every Workspace's objects, so a Workspace cannot
