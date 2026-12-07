@@ -315,7 +315,7 @@ func (rc *runContext) muted(k Key, from, to time.Time) bool {
 		if m.CancelledAt != nil && m.CancelledAt.Before(end) {
 			end = *m.CancelledAt
 		}
-		if m.StartsAt.Before(to) && end.After(from) {
+		if m.StartsAt.Before(to) && end.After(from) && end.After(m.StartsAt) {
 			return true
 		}
 	}

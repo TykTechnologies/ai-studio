@@ -240,11 +240,15 @@ func (b *breakdown) add(dim, value string, bucket int, v float64) {
 func (a *breakdownAcc) expected() float64 { return detect.Median(a.samples) }
 
 // top returns the 3 values with the largest excess (actual − expected)
-// across the dimensions that apply to the scope.
+// across the dimensions that apply to the scope. A dimension with one value
+// (every request on the same model, say) carries the whole excess and
+// explains nothing, so values of dimensions with several values come first;
+// one-value dimensions only fill the remaining places.
 func (b *breakdown) top(rc *runContext, scope ScopeType) []Contributor {
 	type item struct {
-		c      Contributor
-		excess float64
+		c           Contributor
+		excess      float64
+		informative bool
 	}
 	var items []item
 	for dim, values := range b.dims {
@@ -254,18 +258,22 @@ func (b *breakdown) top(rc *runContext, scope ScopeType) []Contributor {
 		for v, a := range values {
 			exp := a.expected()
 			if excess := a.actual - exp; excess > 0 {
-				items = append(items, item{Contributor{Dimension: dim, Value: displayValue(rc, dim, v), Expected: exp, Actual: a.actual}, excess})
+				items = append(items, item{Contributor{Dimension: dim, Value: displayValue(rc, dim, v), Expected: exp, Actual: a.actual}, excess, len(values) > 1})
 			}
 		}
 	}
 	sort.Slice(items, func(i, j int) bool {
-		if items[i].excess != items[j].excess {
-			return items[i].excess > items[j].excess
+		a, b := items[i], items[j]
+		if a.informative != b.informative {
+			return a.informative
 		}
-		if items[i].c.Dimension != items[j].c.Dimension {
-			return items[i].c.Dimension < items[j].c.Dimension
+		if a.excess != b.excess {
+			return a.excess > b.excess
 		}
-		return items[i].c.Value < items[j].c.Value
+		if a.c.Dimension != b.c.Dimension {
+			return a.c.Dimension < b.c.Dimension
+		}
+		return a.c.Value < b.c.Value
 	})
 	var out []Contributor
 	for i := 0; i < len(items) && i < maxContributors; i++ {
