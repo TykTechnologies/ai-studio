@@ -33,6 +33,16 @@ func New(ctx context.Context, opts ...googleai.Option) (*Vertex, error) {
 		opt(&clientOptions)
 	}
 
+	if clientOptions.ThoughtSignatures {
+		// Tyk: carry Gemini 3 thought signatures (WithThoughtSignatures):
+		// gRPC interceptors, or an HTTP client for REST.
+		o, err := signatureOptions(ctx, clientOptions.ClientOptions)
+		if err != nil {
+			return nil, err
+		}
+		clientOptions.ClientOptions = append(clientOptions.ClientOptions, o...)
+	}
+
 	client, err := genai.NewClient(
 		ctx,
 		clientOptions.CloudProject,
