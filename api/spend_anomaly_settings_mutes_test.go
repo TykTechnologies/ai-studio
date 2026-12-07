@@ -90,10 +90,11 @@ func TestSpendAnomalySettingsHandlers(t *testing.T) {
 	assert.Equal(t, SpendAnomalyFloorsResponse{Hourly: 1, Daily: 5, Source: "scaled"}, s.Attributes.FloorsInEffect["USD"])
 
 	for _, bad := range []map[string]any{
-		{"sensitivity": "extreme"},
-		{"floor_overrides": map[string]any{"USD": map[string]any{"hourly": 0}}},
-		{"floor_overrides": map[string]any{"USD": map[string]any{"daily": -2}}},
-		{"floor_overrides": map[string]any{"usd": map[string]any{"daily": 2}}},
+		{"enabled": true, "sensitivity": "extreme"},
+		{"enabled": true, "floor_overrides": map[string]any{"USD": map[string]any{"hourly": 0}}},
+		{"enabled": true, "floor_overrides": map[string]any{"USD": map[string]any{"daily": -2}}},
+		{"enabled": true, "floor_overrides": map[string]any{"usd": map[string]any{"daily": 2}}},
+		{"sensitivity": "low"}, // enabled is required
 	} {
 		w = performRequest(a.router, http.MethodPut, "/api/v1/spend-anomaly-settings", settingsBody(bad))
 		assert.Equal(t, http.StatusBadRequest, w.Code, "%v: %s", bad, w.Body.String())
@@ -107,6 +108,18 @@ func TestSpendAnomalySettingsHandlers(t *testing.T) {
 	assert.False(t, s.Attributes.Enabled)
 	assert.Equal(t, "high", s.Attributes.Sensitivity)
 	assert.Equal(t, SpendAnomalyFloorsResponse{Hourly: 3, Daily: 5, Source: "override"}, s.Attributes.FloorsInEffect["USD"])
+
+	// A PUT without enabled is refused, by external_id too: it must not
+	// switch detection back on.
+	for _, path := range []string{"/api/v1/spend-anomaly-settings", "/api/v1/spend-anomaly-settings/by-external-id/ops/settings"} {
+		w = performRequest(a.router, http.MethodPut, path, settingsBody(map[string]any{"sensitivity": "low"}))
+		assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+		assert.Contains(t, w.Body.String(), "enabled is required")
+	}
+	w = performRequest(a.router, http.MethodGet, "/api/v1/spend-anomaly-settings", nil)
+	s = decodeSettings(t, w.Body.Bytes())
+	assert.False(t, s.Attributes.Enabled, "detection stays off")
+	assert.Equal(t, "high", s.Attributes.Sensitivity)
 
 	// Detection evaluated while off ... then switched on: watermarks reset.
 	mark := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
@@ -132,7 +145,7 @@ func TestSpendAnomalySettingsHandlers(t *testing.T) {
 func TestSpendAnomalySettingsByExternalID(t *testing.T) {
 	a, _ := spendAPI(t)
 	path := "/api/v1/spend-anomaly-settings/by-external-id/ops/settings"
-	body := settingsBody(map[string]any{"sensitivity": "low", "managed_by": "terraform"})
+	body := settingsBody(map[string]any{"enabled": true, "sensitivity": "low", "managed_by": "terraform"})
 
 	w := performRequest(a.router, http.MethodPut, path, body)
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
@@ -145,7 +158,7 @@ func TestSpendAnomalySettingsByExternalID(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, first.Attributes.ResourceVersion, decodeSettings(t, w.Body.Bytes()).Attributes.ResourceVersion, "unchanged")
 
-	w = performRequest(a.router, http.MethodPut, path, settingsBody(map[string]any{"sensitivity": "high"}))
+	w = performRequest(a.router, http.MethodPut, path, settingsBody(map[string]any{"enabled": true, "sensitivity": "high"}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	got := decodeSettings(t, w.Body.Bytes())
 	assert.Equal(t, "high", got.Attributes.Sensitivity)
@@ -157,7 +170,7 @@ func TestSpendAnomalySettingsByExternalID(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
 
 	// PUT /spend-anomaly-settings keeps the external_id.
-	w = performRequest(a.router, http.MethodPut, "/api/v1/spend-anomaly-settings", settingsBody(map[string]any{"sensitivity": "medium"}))
+	w = performRequest(a.router, http.MethodPut, "/api/v1/spend-anomaly-settings", settingsBody(map[string]any{"enabled": true, "sensitivity": "medium"}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, "ops/settings", decodeSettings(t, w.Body.Bytes()).Attributes.ExternalID)
 

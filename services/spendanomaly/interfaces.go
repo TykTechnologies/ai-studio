@@ -31,8 +31,12 @@ type Runner interface {
 	RunAt(ctx context.Context, at time.Time) ([]RunResult, error)
 }
 
-// MuteSource lists the mutes, not cancelled, that overlap [from, to). A scope
-// with any of them is not evaluated for that window.
+// MuteSource lists the mutes in force at some time in [from, to). A mute is
+// in force over [starts_at, min(ends_at, cancelled_at)): a cancelled mute
+// still covers the time before its cancellation, which was not evaluated
+// and stays out of the baselines (EC-20), and one cancelled before it
+// started covers nothing. Each mute is returned with EndsAt set to that
+// effective end. A scope with any of them is not evaluated for that window.
 type MuteSource interface {
 	Overlapping(ctx context.Context, from, to time.Time) ([]models.SpendAnomalyMute, error)
 }

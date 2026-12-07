@@ -55,7 +55,7 @@ type SpendAnomalyFloorOverrideInput struct {
 type SpendAnomalySettingsAttributes struct {
 	ExternalRefInput
 	// Enabled switches evaluation; switching it on starts at the latest
-	// window, with no alerts for the time it was off (EC-23). Default true.
+	// window, with no alerts for the time it was off (EC-23). Required.
 	Enabled *bool `json:"enabled"`
 	// Sensitivity is low, medium (default) or high.
 	Sensitivity string `json:"sensitivity"`
@@ -65,8 +65,8 @@ type SpendAnomalySettingsAttributes struct {
 }
 
 // SpendAnomalySettingsInput is the body of PUT /spend-anomaly-settings and
-// of the by-external-id PUT. It replaces the settings: an omitted field
-// takes its default.
+// of the by-external-id PUT. It replaces the settings: enabled is required,
+// and any other omitted field takes its default.
 type SpendAnomalySettingsInput struct {
 	Data struct {
 		Attributes SpendAnomalySettingsAttributes `json:"attributes"`
@@ -106,10 +106,14 @@ func decodeSpendAnomalySettings(c *gin.Context) (*models.SpendAnomalySettings, b
 		return nil, false
 	}
 	attrs := in.Data.Attributes
-	s := spendanomaly.DefaultSettings()
-	if attrs.Enabled != nil {
-		s.Enabled = *attrs.Enabled
+	// A PUT declares the whole settings, and enabled has no safe default:
+	// omitting it must not switch detection back on.
+	if attrs.Enabled == nil {
+		simpleError(c, http.StatusBadRequest, "Bad Request", "data.attributes.enabled is required")
+		return nil, false
 	}
+	s := spendanomaly.DefaultSettings()
+	s.Enabled = *attrs.Enabled
 	if attrs.Sensitivity != "" {
 		s.Sensitivity = attrs.Sensitivity
 	}
@@ -194,7 +198,7 @@ func (a *API) getSpendAnomalySettings(c *gin.Context) {
 
 // updateSpendAnomalySettings godoc
 // @Summary Replace the spend anomaly detection settings
-// @Description Replaces the settings; an omitted field takes its default. A floor override must be greater than 0, and null clears it (the scaled floor applies again). Switching detection on starts at the latest window, with no alerts for the time it was off. The settings' external_id and managed_by are kept.
+// @Description Replaces the settings; enabled is required (400 if absent), and any other omitted field takes its default. A floor override must be greater than 0, and null clears it (the scaled floor applies again). Switching detection on starts at the latest window, with no alerts for the time it was off. The settings' external_id and managed_by are kept.
 // @Tags spend-anomalies
 // @Accept json
 // @Produce json

@@ -146,21 +146,64 @@ func TestMuteStoreOverlapping_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		ctx := context.Background()
 		at := func(h int) time.Time { return t0.Add(time.Duration(h) * time.Hour) }
-		cancelled := at(0)
+		ptrAt := func(h int) *time.Time { v := at(h); return &v }
 		rows := []models.SpendAnomalyMute{
-			{ScopeType: "org", StartsAt: at(0), EndsAt: at(2), Reason: "a"},                          // overlaps
-			{ScopeType: "org", StartsAt: at(-3), EndsAt: at(1), Reason: "b"},                         // ends at the window start
-			{ScopeType: "org", StartsAt: at(3), EndsAt: at(5), Reason: "c"},                          // starts at the window end
-			{ScopeType: "org", StartsAt: at(1), EndsAt: at(2), Reason: "d", CancelledAt: &cancelled}, // cancelled
-			{ScopeType: "app", ScopeID: 7, StartsAt: at(2), EndsAt: at(9), Reason: "e"},              // overlaps
+			{ScopeType: "org", StartsAt: at(0), EndsAt: at(2), Reason: "a"},                         // overlaps
+			{ScopeType: "org", StartsAt: at(-3), EndsAt: at(1), Reason: "b"},                        // ends at the window start
+			{ScopeType: "org", StartsAt: at(3), EndsAt: at(5), Reason: "c"},                         // starts at the window end
+			{ScopeType: "org", StartsAt: at(0), EndsAt: at(9), Reason: "d", CancelledAt: ptrAt(2)},  // cancelled mid-window
+			{ScopeType: "app", ScopeID: 7, StartsAt: at(2), EndsAt: at(9), Reason: "e"},             // overlaps
+			{ScopeType: "org", StartsAt: at(-5), EndsAt: at(9), Reason: "f", CancelledAt: ptrAt(1)}, // cancelled at the window start
+			{ScopeType: "org", StartsAt: at(2), EndsAt: at(9), Reason: "g", CancelledAt: ptrAt(0)},  // cancelled before it started
+			{ScopeType: "org", StartsAt: at(1), EndsAt: at(2), Reason: "h", CancelledAt: ptrAt(8)},  // cancelled after it ended
 		}
 		require.NoError(t, db.Create(&rows).Error)
 		got, err := NewMuteStore(db).Overlapping(ctx, at(1), at(3))
 		require.NoError(t, err)
+		ends := map[string]time.Time{}
 		var reasons []string
 		for _, m := range got {
 			reasons = append(reasons, m.Reason)
+			ends[m.Reason] = m.EndsAt
 		}
-		assert.Equal(t, []string{"a", "e"}, reasons)
+		assert.Equal(t, []string{"a", "d", "e", "h"}, reasons)
+		assert.True(t, ends["d"].Equal(at(2)), "a cancelled mute ends at its cancellation")
+		assert.True(t, ends["h"].Equal(at(2)), "a later cancellation leaves the end")
+	})
+}
+
+// A mute cancelled mid-way keeps its elapsed part out of evaluation; the
+// remainder is evaluated. One cancelled before it started covers nothing.
+func TestCancelledMuteCoversTheTimeInForce_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, clk := newTestStore(db)
+		ctx := context.Background()
+		appID, _, _ := muteFixture(t, db)
+		hour := func(h int) time.Time { return t0.Add(time.Duration(h) * time.Hour) }
+		mid := models.SpendAnomalyMute{ScopeType: "app", ScopeID: appID, StartsAt: hour(0), EndsAt: hour(6), Reason: "mid"}
+		require.NoError(t, s.CreateMute(ctx, &mid))
+		early := models.SpendAnomalyMute{ScopeType: "app", ScopeID: appID, StartsAt: hour(8), EndsAt: hour(10), Reason: "early"}
+		require.NoError(t, s.CreateMute(ctx, &early))
+		clk.t = hour(2).Add(30 * time.Minute)
+		_, err := s.CancelMute(ctx, mid.ID)
+		require.NoError(t, err)
+		_, err = s.CancelMute(ctx, early.ID)
+		require.NoError(t, err)
+
+		src := NewMuteStore(db)
+		inForce := func(h int) []string {
+			got, err := src.Overlapping(ctx, hour(h), hour(h+1))
+			require.NoError(t, err)
+			var r []string
+			for _, m := range got {
+				r = append(r, m.Reason)
+			}
+			return r
+		}
+		assert.Equal(t, []string{"mid"}, inForce(1), "elapsed hour stays muted")
+		assert.Equal(t, []string{"mid"}, inForce(2), "the hour of the cancellation is partly muted")
+		assert.Empty(t, inForce(3), "the remainder is evaluated")
+		assert.Empty(t, inForce(8), "cancelled before it started")
+		assert.Empty(t, inForce(9))
 	})
 }

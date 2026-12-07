@@ -165,8 +165,9 @@ func (s *Store) UpdateMute(ctx context.Context, id uint, revive bool, rules Mute
 	return out, err
 }
 
-// CancelMute ends a mute now (cancelled_at); a cancelled mute no longer
-// silences its scope. Cancelling a cancelled mute changes nothing.
+// CancelMute ends a mute now (cancelled_at): it no longer silences its scope,
+// but still covers the time it was in force (MuteSource). Cancelling a
+// cancelled mute changes nothing.
 func (s *Store) CancelMute(ctx context.Context, id uint) (models.SpendAnomalyMute, error) {
 	var out models.SpendAnomalyMute
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -199,14 +200,22 @@ var _ MuteSource = (*MuteStore)(nil)
 // NewMuteStore returns the MuteSource on db.
 func NewMuteStore(db *gorm.DB) *MuteStore { return &MuteStore{db: db} }
 
-// Overlapping implements MuteSource: the mutes, not cancelled, with
-// starts_at < to and ends_at > from.
+// Overlapping implements MuteSource: the mutes with starts_at < to and an
+// effective end (ends_at, or cancelled_at when earlier) after both from and
+// starts_at, with EndsAt set to that effective end.
 func (m *MuteStore) Overlapping(ctx context.Context, from, to time.Time) ([]models.SpendAnomalyMute, error) {
 	var out []models.SpendAnomalyMute
+	from, to = from.UTC(), to.UTC()
 	if err := m.db.WithContext(ctx).
-		Where("cancelled_at IS NULL AND starts_at < ? AND ends_at > ?", to.UTC(), from.UTC()).
+		Where("starts_at < ? AND ends_at > ?", to, from).
+		Where("cancelled_at IS NULL OR (cancelled_at > ? AND cancelled_at > starts_at)", from).
 		Order("id").Find(&out).Error; err != nil {
 		return nil, fmt.Errorf("list spend anomaly mutes: %w", err)
+	}
+	for i := range out {
+		if c := out[i].CancelledAt; c != nil && c.Before(out[i].EndsAt) {
+			out[i].EndsAt = *c
+		}
 	}
 	return out, nil
 }
