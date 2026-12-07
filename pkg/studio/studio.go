@@ -293,6 +293,10 @@ func New(opts Options) (_ *Studio, err error) {
 	if opts.Logger != nil {
 		logger.Use(*opts.Logger)
 	}
+	if opts.Logger != nil || opts.TracerProvider != nil || opts.MeterProvider != nil {
+		// The host owns the OpenTelemetry globals, error handler included.
+		otelsetup.LeaveErrorHandlerToHost()
+	}
 	api.SetBuildInfo(opts.Version, opts.BuildHash, opts.BuildTime)
 
 	if err := edition.CheckRegistered(); err != nil {
