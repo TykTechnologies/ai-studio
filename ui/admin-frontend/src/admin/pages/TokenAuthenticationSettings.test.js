@@ -277,11 +277,48 @@ describe("Settings", () => {
   });
 });
 
+describe("Auto-provisioning options", () => {
+  it("shows only the switch while auto-provisioning is off, with a note on kept mappings", async () => {
+    renderPage();
+    const section = await screen.findByTestId("token-auth-provisioning");
+    expect(within(section).getByLabelText("Provision Apps for unknown clients")).not.toBeChecked();
+    expect(within(section).queryByLabelText(/Require approval/)).not.toBeInTheDocument();
+    expect(within(section).queryByRole("combobox", { name: "System user" })).not.toBeInTheDocument();
+    expect(within(section).queryByLabelText("Provisioning timeout (seconds)")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("token-auth-mappings")).not.toBeInTheDocument();
+    expect(within(section).getByTestId("token-auth-mappings-kept")).toHaveTextContent("1 template mapping is kept");
+  });
+
+  it("reveals the options and the template mappings when the switch is turned on, before saving", async () => {
+    renderPage();
+    const section = await screen.findByTestId("token-auth-provisioning");
+    fireEvent.click(within(section).getByLabelText("Provision Apps for unknown clients"));
+    expect(within(section).getByLabelText(/Require approval/)).toBeInTheDocument();
+    expect(within(section).getByRole("combobox", { name: "System user" })).toBeInTheDocument();
+    expect(within(section).getByLabelText("Provisioning timeout (seconds)")).toBeInTheDocument();
+    const mappings = within(section).getByTestId("token-auth-mappings");
+    expect(within(mappings).getByRole("row", { name: /billing\.read/ })).toBeInTheDocument();
+    expect(within(section).queryByTestId("token-auth-mappings-kept")).not.toBeInTheDocument();
+    expect(apiClient.put).not.toHaveBeenCalled();
+  });
+
+  it("shows no kept-mappings note when there are no mappings", async () => {
+    state.mappings = [];
+    renderPage();
+    const section = await screen.findByTestId("token-auth-provisioning");
+    expect(within(section).queryByTestId("token-auth-mappings-kept")).not.toBeInTheDocument();
+  });
+});
+
 describe("Template mappings", () => {
+  beforeEach(() => {
+    state.settings = { ...defaultSettings, auto_provision_enabled: true, system_user_id: 3 };
+  });
+
   it("explains what a mapping does, on the page and in the dialog", async () => {
     renderPage();
     const section = await screen.findByTestId("token-auth-mappings");
-    expect(within(section).getByText(/Decide which App auto-provisioning creates for a client/)).toBeInTheDocument();
+    expect(within(section).getByText(/Decide which App a client gets/)).toBeInTheDocument();
     expect(within(section).getByText(/A client that matches no mapping gets no App and is refused/)).toBeInTheDocument();
 
     fireEvent.click(within(section).getByRole("button", { name: "Add mapping" }));
