@@ -23,6 +23,10 @@ type Options struct {
 	DefaultTopP           float64
 	HarmThreshold         HarmBlockThreshold
 
+	// Tyk: REST records WithRest, so the Vertex embeddings client (which is
+	// not a genai client and cannot read genai.WithREST) uses REST too.
+	REST bool
+
 	ClientOptions []option.ClientOption
 }
 
@@ -90,6 +94,7 @@ func WithCredentialsFile(credentialsFile string) Option {
 func WithRest() Option {
 	return func(opts *Options) {
 		opts.ClientOptions = append(opts.ClientOptions, genai.WithREST())
+		opts.REST = true // Tyk: see Options.REST.
 	}
 }
 
