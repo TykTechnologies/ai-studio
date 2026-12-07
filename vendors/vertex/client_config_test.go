@@ -180,16 +180,18 @@ func TestClientConfig_URLEndpointRESTRoundTrip(t *testing.T) {
 	key := mustJSON(t, serviceAccountJSON(t, g.srv.URL+"/token"))
 	endpoint := f.srv.URL + "/gw/v1/projects/my-proj/locations/eu"
 
-	chat, err := setupVertexDriver(&models.LLM{ID: 50, Name: "chat", Vendor: models.VERTEX, APIEndpoint: endpoint, APIKey: key}, nil)
+	// The chat's model comes from its LLM settings (Studio Chat passes no
+	// per-call model).
+	chat, err := setupVertexDriver(&models.LLM{ID: 50, Name: "chat", Vendor: models.VERTEX, APIEndpoint: endpoint, APIKey: key}, &models.LLMSettings{ModelName: "gemini-2.5-flash"})
 	require.NoError(t, err)
-	resp, err := chat.GenerateContent(context.Background(), []llms.MessageContent{llms.TextParts(llms.ChatMessageTypeHuman, "hi")}, llms.WithModel("gemini-2.5-flash"))
+	resp, err := chat.GenerateContent(context.Background(), []llms.MessageContent{llms.TextParts(llms.ChatMessageTypeHuman, "hi")})
 	require.NoError(t, err)
 	require.NotEmpty(t, resp.Choices)
 	assert.Equal(t, "hello", resp.Choices[0].Content)
 
 	// Studio Chat streams.
 	var chunks []string
-	resp, err = chat.GenerateContent(context.Background(), []llms.MessageContent{llms.TextParts(llms.ChatMessageTypeHuman, "hi")}, llms.WithModel("gemini-2.5-flash"),
+	resp, err = chat.GenerateContent(context.Background(), []llms.MessageContent{llms.TextParts(llms.ChatMessageTypeHuman, "hi")},
 		llms.WithStreamingFunc(func(_ context.Context, chunk []byte) error {
 			chunks = append(chunks, string(chunk))
 			return nil

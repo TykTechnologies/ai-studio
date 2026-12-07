@@ -158,13 +158,15 @@ func setupVertexDriver(connDef *models.LLM, llmSettings *models.LLMSettings) (ll
 		return nil, err
 	}
 
-	llm, err := vertex.New(
-		ctx,
-		append([]googleai.Option{
-			googleai.WithCloudProject(project),
-			googleai.WithCloudLocation(location),
-		}, append(endpointOpts, auth...)...)...,
-	)
+	opts := []googleai.Option{
+		googleai.WithCloudProject(project),
+		googleai.WithCloudLocation(location),
+	}
+	if llmSettings != nil && llmSettings.ModelName != "" {
+		// The chat's model, as for Google AI; otherwise the client default.
+		opts = append(opts, googleai.WithDefaultModel(llmSettings.ModelName))
+	}
+	llm, err := vertex.New(ctx, append(opts, append(endpointOpts, auth...)...)...)
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to create vertex driver: %v", err)
