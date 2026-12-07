@@ -660,12 +660,18 @@ func setupEarlyLogging(w io.Writer) {
 	log.Logger = buildLogger(os.Getenv("LOG_FORMAT"), w)
 
 	// Apply log level early from environment variable
-	// This ensures logs during config.Load() respect the configured level
+	// This ensures logs during config.Load() respect the configured level;
+	// unset or invalid, it is LOG_LEVEL's default, info.
+	level := zerolog.InfoLevel
 	if logLevel := os.Getenv("LOG_LEVEL"); logLevel != "" {
-		if level, err := zerolog.ParseLevel(logLevel); err == nil {
-			zerolog.SetGlobalLevel(level)
+		if parsed, err := zerolog.ParseLevel(logLevel); err == nil {
+			level = parsed
 		}
 	}
+	zerolog.SetGlobalLevel(level)
+	// Studio packages log through the logger package; without Use their
+	// lines are discarded on the edge. Same level as the edge's own lines.
+	logger.Use(log.Logger.Level(level))
 }
 
 // setupLogging configures the global logger from configuration, writing to w.
@@ -678,6 +684,10 @@ func setupLogging(cfg config.ObservabilityConfig, w io.Writer) {
 	zerolog.SetGlobalLevel(level)
 
 	log.Logger = buildLogger(cfg.LogFormat, w)
+	// The explicit level matters: Use takes the logger package's level from
+	// GetLevel, which is trace on a logger without one, and would make
+	// logger.IsDebugEnabled true on an info edge.
+	logger.Use(log.Logger.Level(level))
 }
 
 // buildLogger returns the edge logger for format ("json"; anything else is

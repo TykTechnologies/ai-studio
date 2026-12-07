@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/tracing"
@@ -18,11 +17,7 @@ import (
 // logged with a traced context carries trace_id and span_id, one without
 // carries neither.
 func TestSetupEarlyLoggingInstallsTraceHook(t *testing.T) {
-	prevLogger, prevLevel := log.Logger, zerolog.GlobalLevel()
-	t.Cleanup(func() {
-		log.Logger = prevLogger
-		zerolog.SetGlobalLevel(prevLevel)
-	})
+	restoreLogging(t)
 	t.Setenv("LOG_LEVEL", "")
 	t.Setenv("LOG_FORMAT", "")
 	setupEarlyLogging(io.Discard)
