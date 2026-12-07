@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/config"
@@ -128,6 +129,12 @@ func (s *Store) Apply(ctx context.Context, run RunResult) error {
 				return err
 			}
 		}
+		// After the candidates, so an anomaly opened by this run is found.
+		for _, r := range run.Related {
+			if err := w.relate(r); err != nil {
+				return err
+			}
+		}
 		// Early signal runs judge a day in progress: being on track is not
 		// a window back in band.
 		if run.Kind != RunEarlySignal {
@@ -139,6 +146,33 @@ func (s *Store) Apply(ctx context.Context, run RunResult) error {
 		}
 		return w.advanceWatermark(run, at)
 	})
+}
+
+// relate adds r.Related to the open or acknowledged anomaly of r.Scope in
+// r.Currency, once; without one it does nothing. It emits no event.
+func (w *writer) relate(r Relation) error {
+	a, err := w.openAnomaly(r.Scope, r.Currency)
+	if err != nil || a == nil {
+		return err
+	}
+	merged := unionRelated(a.RelatedScopes, []RelatedScope{r.Related})
+	if len(merged) == len(a.RelatedScopes) {
+		return nil
+	}
+	a.RelatedScopes = merged
+	return w.save(a)
+}
+
+// unionRelated appends the scopes of add not already in have (by type and
+// id).
+func unionRelated(have, add []RelatedScope) []RelatedScope {
+	out := append([]RelatedScope{}, have...)
+	for _, r := range add {
+		if !slices.ContainsFunc(out, func(h RelatedScope) bool { return h.Type == r.Type && h.ID == r.ID }) {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // ErrDuplicateCandidate is returned for a run with more than one candidate
@@ -377,8 +411,10 @@ func setWindow(a *models.SpendAnomaly, c Candidate) {
 }
 
 // setNumbers copies a candidate's evaluation onto an anomaly. Contributors,
-// related scopes, budget and the scope snapshots are kept when the candidate
-// does not carry them (contributors are filled on a later run).
+// budget and the scope snapshots are kept when the candidate does not carry
+// them (contributors are filled on a later run, and an empty list keeps the
+// stored ones). Related scopes are merged:
+// a later breach does not drop a parent listed earlier.
 func setNumbers(a *models.SpendAnomaly, c Candidate, at time.Time) {
 	v := c.Verdict
 	a.Metric = string(c.Metric)
@@ -397,11 +433,13 @@ func setNumbers(a *models.SpendAnomaly, c Candidate, at time.Time) {
 		a.DeviationPct = &d
 	}
 	a.Driver = string(v.Driver)
-	if c.Contributors != nil {
+	// An empty list is "not computed" (a mass event past the contributor
+	// cap), not "none": it never replaces contributors already stored.
+	if len(c.Contributors) > 0 || c.Contributors != nil && a.Contributors == nil {
 		a.Contributors = c.Contributors
 	}
 	if c.RelatedScopes != nil {
-		a.RelatedScopes = c.RelatedScopes
+		a.RelatedScopes = unionRelated(a.RelatedScopes, c.RelatedScopes)
 	}
 	if c.Budget != nil {
 		a.Budget = c.Budget
