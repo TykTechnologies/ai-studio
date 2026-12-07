@@ -374,3 +374,45 @@ func TestRollupsOfNonUTCRecords_Postgres(t *testing.T) {
 		assertRollupsMatch(t, expectedRollups(append(recs, more...)), storedRollups(t, db))
 	})
 }
+
+// Studio never runs ANALYZE on SQLite: the recompute must still read
+// llm_chat_records through the time index for every scope.
+func TestRecomputeUsesTheTimeIndexOnSQLite(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	insertRecords(t, db, randomRecords(rand.New(rand.NewSource(7)), 200, rollNow, 48))
+	from := rollNow.Truncate(time.Hour).Add(-3 * time.Hour)
+	for _, sc := range rollupScopes {
+		var rows []rollupRow
+		sql := db.ToSQL(func(tx *gorm.DB) *gorm.DB {
+			return recomputeQuery(tx, sc, from, from.Add(time.Hour)).Scan(&rows)
+		})
+		var plan []struct {
+			ID, Parent, Notused int
+			Detail              string
+		}
+		require.NoError(t, db.Raw("EXPLAIN QUERY PLAN "+sql).Scan(&plan).Error)
+		var details []string
+		for _, p := range plan {
+			details = append(details, p.Detail)
+		}
+		joined := strings.Join(details, " | ")
+		assert.Contains(t, joined, "USING INDEX idx_llm_chat_records_time", "%s scope plan: %s", sc.typ, joined)
+	}
+}
+
+// Soft-deleted chat records are not rolled up, on either engine.
+func TestSoftDeletedRecordsAreNotRolled_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		recs := randomRecords(rand.New(rand.NewSource(8)), 60, rollNow, 24)
+		insertRecords(t, db, recs)
+		var gone models.LLMChatRecord
+		require.NoError(t, db.Order("id").First(&gone).Error)
+		require.NoError(t, db.Delete(&gone).Error)
+
+		require.NoError(t, testRoller(db, rollNow).CatchUp(context.Background()))
+		var kept []models.LLMChatRecord
+		require.NoError(t, db.Find(&kept).Error)
+		require.Len(t, kept, len(recs)-1)
+		assertRollupsMatch(t, expectedRollups(kept), storedRollups(t, db))
+	})
+}

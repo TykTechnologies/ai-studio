@@ -382,24 +382,9 @@ func (r *Roller) recompute(ctx context.Context, from, to time.Time) error {
 	now := r.now().UTC()
 	var out []models.SpendRollupHour
 	for _, sc := range rollupScopes {
-		group := "1, 2, 3"
-		if sc.id == "0" {
-			group = "1, 2"
-		}
-		q := db.Model(&models.LLMChatRecord{}).
-			Select(hourBucketSQL(db)+" AS hour, "+budget.CurrencySQL+" AS currency, "+sc.id+" AS scope_id, "+
-				"COALESCE(SUM(cost), 0) AS cost, "+
-				"COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, "+
-				"COALESCE(SUM(response_tokens), 0) AS response_tokens, "+
-				"COALESCE(SUM(cache_read_prompt_tokens), 0) AS cache_read_tokens, "+
-				"COALESCE(SUM(cache_write_prompt_tokens), 0) AS cache_write_tokens, "+
-				"COUNT(*) AS requests").
-			Where(hourRangeSQL(db), hourRangeArgs(db, from, to)...)
-		if sc.where != "" {
-			q = q.Where(sc.where)
-		}
+		q := recomputeQuery(db, sc, from, to)
 		var rows []rollupRow
-		if err := q.Group(group).Scan(&rows).Error; err != nil {
+		if err := q.Scan(&rows).Error; err != nil {
 			return fmt.Errorf("rolling up %s spend: %w", sc.typ, err)
 		}
 		for _, row := range rows {
@@ -454,6 +439,34 @@ func hourBucketSQL(db *gorm.DB) string {
 		return `to_char(date_trunc('hour', time_stamp AT TIME ZONE 'UTC'), 'YYYY-MM-DD"T"HH24:00:00"Z"')`
 	}
 	return `strftime('%Y-%m-%dT%H:00:00Z', time_stamp)`
+}
+
+// recomputeQuery sums one scope's chat records per hour and currency in the
+// hours [from, to). On SQLite the soft-delete predicate is written as
+// +deleted_at so it can't use an index: without ANALYZE (Studio never runs it)
+// the planner would otherwise pick idx_llm_chat_records_deleted_at over the
+// time index, a full scan.
+func recomputeQuery(db *gorm.DB, sc rollupScope, from, to time.Time) *gorm.DB {
+	group := "1, 2, 3"
+	if sc.id == "0" {
+		group = "1, 2"
+	}
+	q := db.Model(&models.LLMChatRecord{})
+	if db.Dialector.Name() != "postgres" {
+		q = db.Unscoped().Model(&models.LLMChatRecord{}).Where("+deleted_at IS NULL")
+	}
+	q = q.Select(hourBucketSQL(db)+" AS hour, "+budget.CurrencySQL+" AS currency, "+sc.id+" AS scope_id, "+
+		"COALESCE(SUM(cost), 0) AS cost, "+
+		"COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, "+
+		"COALESCE(SUM(response_tokens), 0) AS response_tokens, "+
+		"COALESCE(SUM(cache_read_prompt_tokens), 0) AS cache_read_tokens, "+
+		"COALESCE(SUM(cache_write_prompt_tokens), 0) AS cache_write_tokens, "+
+		"COUNT(*) AS requests").
+		Where(hourRangeSQL(db), hourRangeArgs(db, from, to)...)
+	if sc.where != "" {
+		q = q.Where(sc.where)
+	}
+	return q.Group(group)
 }
 
 // hourRangeSQL selects the chat records in the hours [from, to). On
