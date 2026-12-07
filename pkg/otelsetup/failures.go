@@ -119,8 +119,9 @@ func LeaveErrorHandlerToHost() { errorHandlerHost.Store(true) }
 var urlPattern = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s"'<>]+`)
 
 // credentialPairPattern matches a credential-looking "name: value" or
-// "name=value" pair (Authorization: Bearer ..., api-key=..., token=...).
-var credentialPairPattern = regexp.MustCompile(`(?i)([\w\-]*(?:authorization|api[\-_]?key|token|secret|password|cookie|x-honeycomb-team)[\w\-]*)(\s*[:=]\s*)(?:(?:bearer|basic)\s+)?[^\s,;"']+`)
+// "name=value" pair (Authorization: Bearer ..., api-key=..., token=...),
+// with the value bare or quoted (token="...", {"api_key": "..."}).
+var credentialPairPattern = regexp.MustCompile(`(?i)([\w\-]*(?:authorization|api[\-_]?key|token|secret|password|cookie|x-honeycomb-team)[\w\-]*)(["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|(?:(?:bearer|basic)\s+)?[^\s,;"']+)`)
 
 // redacted replaces removed values.
 const redacted = "[REDACTED]"

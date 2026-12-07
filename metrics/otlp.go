@@ -43,11 +43,11 @@ func OTLPOptions(ctx context.Context, id otelsetup.Identity) ([]Option, error) {
 // on.
 type warnOnFailure struct {
 	sdkmetric.Exporter
-	failures otelsetup.FailureReporter
+	failures *otelsetup.FailureReporter
 }
 
 func newWarnOnFailure(exp sdkmetric.Exporter) *warnOnFailure {
-	return &warnOnFailure{Exporter: exp, failures: otelsetup.FailureReporter{
+	return &warnOnFailure{Exporter: exp, failures: &otelsetup.FailureReporter{
 		Msg:      "metrics: OTLP metrics export failed; retrying at the next interval",
 		FinalMsg: "metrics: OTLP metrics export failed; the last interval was not delivered",
 	}}

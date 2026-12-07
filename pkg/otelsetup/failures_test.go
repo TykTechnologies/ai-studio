@@ -139,6 +139,7 @@ func TestRedact(t *testing.T) {
 		`Post "https://alice:CANARY-PW@otlp.example.com:4318/v1/traces?tenant=CANARY-TENANT&x=1#CANARY-FRAG": dial tcp: refused`,
 		`grpc dial otlp://bob@collector:4317?CANARY-BARE`,
 		`headers: Authorization: Bearer CANARY-BEARER, x-api-key=CANARY-APIKEY; token=CANARY-TOKEN`,
+		`quoted: token="CANARY QUOTED", Authorization: 'Bearer CANARY-SQ', {"api_key": "CANARY-JSON"}`,
 		`echoed org CANARY-ORG and CANARY SPACED`,
 		`exporter is on`,
 	}, "\n")
