@@ -197,14 +197,16 @@ type signatureCarrier struct {
 	// the rest of it is passed on as it is, unbuffered.
 	passthrough bool
 	err         error
+	// thoughts, when set, records each object's thinking tokens.
+	thoughts *geminiThoughts
 }
 
 // maxCarriedObject bounds one buffered response object. A Gemini chunk is far
 // smaller; a larger one is passed on unchanged rather than held in memory.
 const maxCarriedObject = 16 << 20
 
-func newSignatureCarrier(body io.ReadCloser) *signatureCarrier {
-	return &signatureCarrier{src: bufio.NewReader(body), body: body, objDepth: -1}
+func newSignatureCarrier(body io.ReadCloser, thoughts *geminiThoughts) *signatureCarrier {
+	return &signatureCarrier{src: bufio.NewReader(body), body: body, objDepth: -1, thoughts: thoughts}
 }
 
 func (s *signatureCarrier) Read(p []byte) (int, error) {
@@ -279,6 +281,7 @@ func (s *signatureCarrier) step(b byte) {
 		s.depth--
 		if s.depth == s.objDepth {
 			if !s.passthrough {
+				s.thoughts.observe(s.obj.Bytes())
 				s.out.Write(carryThoughtSignatures(s.obj.Bytes()))
 			}
 			s.obj.Reset()

@@ -139,9 +139,20 @@ func (p *Proxy) runDriverAttempt(ctx context.Context, r *http.Request, a llmAtte
 		ctx = withLoopbackRelay(ctx, relay)
 	}
 
+	// The Google AI client drops Gemini's thinking tokens; the loopback
+	// transport records them here for the OpenAI-shaped usage.
+	var thoughts *geminiThoughts
+	if a.conf.Vendor == models.GOOGLEAI || a.conf.Vendor == models.VERTEX {
+		ctx, thoughts = withGeminiThoughts(ctx)
+	}
+
 	// SDK call routes through /llm/call/ which executes all plugin hooks
 	// Auth, plugins, budget, analytics all happen on the /llm/call/ hop
-	return llm.GenerateContent(ctx, messages, opts...)
+	resp, err := llm.GenerateContent(ctx, messages, opts...)
+	if err == nil && thoughts != nil {
+		thoughts.recordOn(resp)
+	}
+	return resp, err
 }
 
 // noteFailover records one hop down the waterfall: a warning naming both
@@ -489,11 +500,18 @@ func extractTokenUsageFromContentResponse(resp *llms.ContentResponse, vendor mod
 		totalCompletion += completion
 	}
 
-	return CompletionUsage{
-		PromptTokens:     totalPrompt,
-		CompletionTokens: totalCompletion,
-		TotalTokens:      totalPrompt + totalCompletion,
+	usage := CompletionUsage{}
+	// Gemini's thinking tokens (recorded by the loopback transport, once for
+	// the whole response) count as completion tokens and are reported as
+	// reasoning tokens, as OpenAI reports a reasoning model's.
+	if reasoning, _ := resp.Choices[0].GenerationInfo[reasoningTokensKey].(int); reasoning > 0 {
+		totalCompletion += reasoning
+		usage.CompletionTokensDetails = &CompletionTokensDetails{ReasoningTokens: reasoning}
 	}
+	usage.PromptTokens = totalPrompt
+	usage.CompletionTokens = totalCompletion
+	usage.TotalTokens = totalPrompt + totalCompletion
+	return usage
 }
 
 // getAppFromContext retrieves the App from request context (set by credential validator middleware)

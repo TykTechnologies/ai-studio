@@ -28,7 +28,8 @@ type InternalRoutingTransport struct {
 	// rides here so the inner hop can grant inherited access to a fallback.
 	extra http.Header
 	// thoughtSignatures carries Gemini thought signatures past the Google AI
-	// client (gemini_thought_signatures.go); set for Google AI and Vertex.
+	// client (gemini_thought_signatures.go), and records the thinking tokens
+	// for the request context's geminiThoughts; set for Google AI and Vertex.
 	thoughtSignatures bool
 }
 
@@ -140,7 +141,7 @@ func (t *InternalRoutingTransport) RoundTrip(req *http.Request) (*http.Response,
 		}
 	}
 	if t.thoughtSignatures && err == nil && resp.StatusCode < http.StatusMultipleChoices && resp.Body != nil {
-		resp.Body = newSignatureCarrier(resp.Body)
+		resp.Body = newSignatureCarrier(resp.Body, geminiThoughtsFrom(req.Context()))
 		resp.ContentLength = -1 // the rewrite changes the length
 		resp.Header.Del("Content-Length")
 	}
