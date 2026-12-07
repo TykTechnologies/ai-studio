@@ -2,6 +2,7 @@ package spendanomaly
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -107,5 +108,67 @@ func TestGroupingPastTheContributorCap_Postgres(t *testing.T) {
 				assert.Empty(t, c.RelatedScopes)
 			}
 		}
+	})
+}
+
+// .55, EC-15 with the real lifecycle: an App anomaly opened in run 1 takes
+// the LLM and org it explains; in run 2 the App is muted, so it is no
+// candidate, but its open anomaly still explains a second LLM, which is
+// suppressed and added to the anomaly's related scopes.
+func TestParentRelatedToAnOpenAppAnomaly_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		apps, llm1 := handFixtures(t, db, 1)
+		llm2 := models.LLM{Name: "hand-llm-2", Vendor: "openai"}
+		require.NoError(t, db.Create(&llm2).Error)
+		app, ev := apps[0], handEvent()
+		rec := func(llm uint, at time.Time, cost float64) models.LLMChatRecord {
+			return models.LLMChatRecord{TimeStamp: at, AppID: app, LLMID: llm, Name: "hand-model", Vendor: "openai",
+				PromptTokens: 100, ResponseTokens: 50, TotalTokens: 150, Cost: cost, Currency: "USD", InteractionType: models.ProxyInteraction}
+		}
+		insertRecords(t, db, []models.LLMChatRecord{
+			rec(llm1, ev.Add(-8*day), 1), rec(llm2.ID, ev.Add(-8*day), 1),
+			rec(llm1, ev.Add(10*time.Minute), 500000),
+			rec(llm2.ID, ev.Add(130*time.Minute), 500000),
+		})
+		r := NewRoller(db)
+		r.isLeader = func() bool { return true }
+		mutes := &mutesFake{}
+		e := NewEvaluator(EvaluatorConfig{DB: db, Lifecycle: NewStore(db), Roller: r, Mutes: mutes})
+		ctx := context.Background()
+
+		res, err := e.RunAt(ctx, ev.Add(time.Hour+EvalGrace))
+		require.NoError(t, err)
+		run1 := res[0]
+		require.Equal(t, RunHourly, run1.Kind)
+		require.Len(t, run1.Candidates, 1, "%+v", run1.Candidates)
+		assert.Len(t, run1.Related, 2)
+
+		// Run 2 evaluates hour ev+2h, when only the second LLM is used.
+		mutes.mutes = []models.SpendAnomalyMute{{ScopeType: string(ScopeApp), ScopeID: app,
+			StartsAt: ev.Add(2 * time.Hour), EndsAt: ev.Add(3 * time.Hour)}}
+		res, err = e.RunAt(ctx, ev.Add(3*time.Hour+EvalGrace))
+		require.NoError(t, err)
+		var run2 RunResult
+		for _, r := range res {
+			assert.Empty(t, r.Candidates, "%s: the LLM and org are explained by the open App anomaly", r.Kind)
+			if r.Kind == RunHourly && r.Window.Start.Equal(ev.Add(2*time.Hour)) {
+				run2 = r
+			}
+		}
+		assert.ElementsMatch(t, []Relation{
+			{Scope: Key{Type: ScopeApp, ID: app}, Currency: "USD", Related: RelatedScope{Type: string(ScopeLLM), ID: llm2.ID, Name: llm2.Name}},
+			{Scope: Key{Type: ScopeApp, ID: app}, Currency: "USD", Related: RelatedScope{Type: string(ScopeOrg), Name: OrgName}},
+		}, run2.Related)
+
+		var rows []models.SpendAnomaly
+		require.NoError(t, db.Find(&rows).Error)
+		require.Len(t, rows, 1)
+		var related []string
+		for _, s := range rows[0].RelatedScopes {
+			related = append(related, s.Type+"/"+strconv.FormatUint(uint64(s.ID), 10))
+		}
+		assert.ElementsMatch(t, []string{
+			"llm/" + strconv.FormatUint(uint64(llm1), 10), "org/0", "llm/" + strconv.FormatUint(uint64(llm2.ID), 10),
+		}, related)
 	})
 }

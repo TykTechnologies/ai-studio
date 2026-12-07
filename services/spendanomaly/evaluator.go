@@ -400,6 +400,8 @@ type judged struct {
 	topApp       uint
 	topAppExcess float64
 	hasTopApp    bool
+	// groupExcess is the excess the top App's share is measured against.
+	groupExcess float64
 }
 
 func (e *Evaluator) evaluateWindow(ctx context.Context, rc *runContext, kind RunKind, win Window) (RunResult, error) {
@@ -475,8 +477,7 @@ func (e *Evaluator) evaluateWindow(ctx context.Context, rc *runContext, kind Run
 			res.InBand = append(res.InBand, inBand...)
 		}
 	}
-	res.Candidates, res.ContributorsSkipped, err = e.enrich(ctx, rc, cands)
-	return res, err
+	return res, e.enrich(ctx, rc, cands, &res)
 }
 
 // judge evaluates one series in a window: cost for a priced scope, tokens
@@ -656,8 +657,7 @@ func (e *Evaluator) evaluateEarly(ctx context.Context, rc *runContext, win Windo
 		c := Candidate{Scope: rc.scope(s.Scope), Currency: s.Currency, Metric: detect.MetricCost, Type: TypeEarlySignal, Window: win, Verdict: v}
 		cands = append(cands, judged{cand: c, starts: bl.Starts, length: soFarEnd.Sub(win.Start), from: win.Start, to: soFarEnd})
 	}
-	res.Candidates, res.ContributorsSkipped, err = e.enrich(ctx, rc, cands)
-	return res, err
+	return res, e.enrich(ctx, rc, cands, &res)
 }
 
 func (rc *runContext) floorsFor(currency string, m Metric) (Floors, error) {

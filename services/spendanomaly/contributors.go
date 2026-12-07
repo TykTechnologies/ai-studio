@@ -124,10 +124,12 @@ func loadPrices(ctx context.Context, db *gorm.DB) (map[priceKey]models.ModelPric
 // its top App; there are at most as many as Teams and LLMs plus one. Apps
 // fill the rest of MaxContributors, largest excess first. Apps past the
 // cap (a mass event) are recorded without contributors.
-// It returns the candidates and how many were left without contributors.
-func (e *Evaluator) enrich(ctx context.Context, rc *runContext, cands []judged) ([]Candidate, int, error) {
+// It sets res.Candidates, res.ContributorsSkipped and res.Related: every
+// suppressed parent is related to the App's anomaly, open or opened by
+// this run, through the lifecycle.
+func (e *Evaluator) enrich(ctx context.Context, rc *runContext, cands []judged, res *RunResult) error {
 	if len(cands) == 0 {
-		return nil, 0, nil
+		return nil
 	}
 	apps := map[appKey]int{}
 	var parents, appIdx []int
@@ -157,35 +159,43 @@ func (e *Evaluator) enrich(ctx context.Context, rc *runContext, cands []judged) 
 	for _, i := range append(parents, appIdx...) {
 		br, err := e.breakdown(ctx, rc, &cands[i])
 		if err != nil {
-			return nil, 0, err
+			return err
 		}
 		cands[i].cand.Contributors = br.top(rc, cands[i].cand.Scope.Type)
 		cands[i].topApp, cands[i].topAppExcess, cands[i].hasTopApp = br.topApp()
+		cands[i].groupExcess = cands[i].cand.Verdict.Excess
+		if cands[i].cand.Type == TypeEarlySignal {
+			// The verdict's excess is on the projected day; the breakdown
+			// compares the day so far.
+			cands[i].groupExcess = br.excess(DimApp)
+		}
 	}
 
 	var open map[appKey]bool
 	suppressed := make([]bool, len(cands))
 	for _, i := range parents {
 		j := &cands[i]
-		if !j.hasTopApp || j.cand.Verdict.Excess <= 0 || j.topAppExcess < groupShare*j.cand.Verdict.Excess {
+		if !j.hasTopApp || j.groupExcess <= 0 || j.topAppExcess < groupShare*j.groupExcess {
 			continue
 		}
 		parent := RelatedScope{Type: string(j.cand.Scope.Type), ID: j.cand.Scope.ID, Name: j.cand.Scope.Name}
 		app := appKey{j.topApp, j.cand.Currency}
 		if k, ok := apps[app]; ok {
+			// On the candidate too, so the opened event carries it.
 			cands[k].cand.RelatedScopes = append(cands[k].cand.RelatedScopes, parent)
-			suppressed[i] = true
-			continue
-		}
-		if open == nil {
-			var err error
-			if open, err = e.openApps(ctx); err != nil {
-				return nil, 0, err
+		} else {
+			if open == nil {
+				var err error
+				if open, err = e.openApps(ctx); err != nil {
+					return err
+				}
+			}
+			if !open[app] {
+				continue
 			}
 		}
-		if open[app] {
-			suppressed[i] = true
-		}
+		suppressed[i] = true
+		res.Related = append(res.Related, Relation{Scope: Key{Type: ScopeApp, ID: app.ID}, Currency: app.Currency, Related: parent})
 	}
 	out := make([]Candidate, 0, len(cands))
 	for i, j := range cands {
@@ -194,12 +204,13 @@ func (e *Evaluator) enrich(ctx context.Context, rc *runContext, cands []judged) 
 		}
 		b, err := e.budgetFor(ctx, rc, j.cand)
 		if err != nil {
-			return nil, 0, err
+			return err
 		}
 		j.cand.Budget = b
 		out = append(out, j.cand)
 	}
-	return out, skipped, nil
+	res.Candidates, res.ContributorsSkipped = out, skipped
+	return nil
 }
 
 // appKey is an App in a currency.
@@ -302,6 +313,16 @@ func (b *breakdown) top(rc *runContext, scope ScopeType) []Contributor {
 		out = append(out, items[i].c)
 	}
 	return out
+}
+
+// excess is the dimension's total excess: its values' actual minus their
+// expected.
+func (b *breakdown) excess(dim string) float64 {
+	var sum float64
+	for _, a := range b.dims[dim] {
+		sum += a.actual - a.expected()
+	}
+	return sum
 }
 
 // topApp is the App with the largest excess in the breakdown (not Studio
