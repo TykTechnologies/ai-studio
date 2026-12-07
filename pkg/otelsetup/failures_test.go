@@ -96,6 +96,9 @@ func resetErrorHandler(t *testing.T) {
 	t.Cleanup(reset)
 }
 
+// The installed handler logs through the logger package's current logger,
+// which is the host's when it passed studio.Options.Logger (logger.Use, as
+// captureLogs does here).
 func TestErrorHandlerIsRateLimitedAndRedacted(t *testing.T) {
 	resetErrorHandler(t)
 	zl, std := captureLogs(t)
