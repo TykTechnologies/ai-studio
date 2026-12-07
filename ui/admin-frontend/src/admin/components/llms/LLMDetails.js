@@ -429,6 +429,35 @@ const LLMDetails = () => {
   if (loading) return <CircularProgress />;
   if (!llm) return <Typography>Model provider not found</Typography>;
 
+  // Deactivate/Activate and Edit, shown in the header and again at the foot
+  // of the page, as on the App details page.
+  const actionButtons = (
+    <>
+      <Can permission={P.LLMS_PUBLISH} workspaceId={llm.attributes.workspace_id}>
+        <ManagedLock locked={managedLocked} managedBy={managedBy}>
+          <PrimaryButton
+            variant="outlined"
+            onClick={handleToggleActive}
+            disabled={toggling}
+          >
+            {llm.attributes.active ? "Deactivate model provider" : "Activate model provider"}
+          </PrimaryButton>
+        </ManagedLock>
+      </Can>
+      <Can permission={P.LLMS_WRITE} workspaceId={llm.attributes.workspace_id}>
+        <ManagedLock locked={managedLocked} managedBy={managedBy}>
+          <PrimaryButton
+            variant="contained"
+            startIcon={<EditIcon />}
+            onClick={() => navigate(`/admin/llms/edit/${id}`)}
+          >
+            Edit model provider
+          </PrimaryButton>
+        </ManagedLock>
+      </Can>
+    </>
+  );
+
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
@@ -436,15 +465,26 @@ const LLMDetails = () => {
           Model provider details
           <ManagedBadge managedBy={managedBy} />
         </Typography>
-        <SecondaryLinkButton
-          startIcon={<ArrowBackIcon />}
-          onClick={() => navigate("/admin/llms")}
-          color="inherit"
+        <Box
+          sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap", gap: 2 }}
+          data-testid="llm-details-header-actions"
         >
-          Back to model providers
-        </SecondaryLinkButton>
+          <SecondaryLinkButton
+            startIcon={<ArrowBackIcon />}
+            onClick={() => navigate("/admin/llms")}
+            color="inherit"
+          >
+            Back to model providers
+          </SecondaryLinkButton>
+          {actionButtons}
+        </Box>
       </TitleBox>
       <ContentBox>
+        {toggleError && (
+          <Typography color="error.main" sx={{ mb: 2 }}>
+            {toggleError}
+          </Typography>
+        )}
         <Section title="Token Usage">
           <Box height={300} mb={4}>
             <Line options={tokenChartOptions} data={tokenChartData} />
@@ -1045,30 +1085,7 @@ const LLMDetails = () => {
             <Typography color="success.main">{copySuccess}</Typography>
             {toggleError && <Typography color="error.main">{toggleError}</Typography>}
           </Box>
-          <Box sx={{ display: "flex", gap: 2 }}>
-            <Can permission={P.LLMS_PUBLISH} workspaceId={llm.attributes.workspace_id}>
-              <ManagedLock locked={managedLocked} managedBy={managedBy}>
-                <PrimaryButton
-                  variant="outlined"
-                  onClick={handleToggleActive}
-                  disabled={toggling}
-                >
-                  {llm.attributes.active ? "Deactivate model provider" : "Activate model provider"}
-                </PrimaryButton>
-              </ManagedLock>
-            </Can>
-            <Can permission={P.LLMS_WRITE} workspaceId={llm.attributes.workspace_id}>
-              <ManagedLock locked={managedLocked} managedBy={managedBy}>
-                <PrimaryButton
-                  variant="contained"
-                  startIcon={<EditIcon />}
-                  onClick={() => navigate(`/admin/llms/edit/${id}`)}
-                >
-                  Edit model provider
-                </PrimaryButton>
-              </ManagedLock>
-            </Can>
-          </Box>
+          <Box sx={{ display: "flex", gap: 2 }}>{actionButtons}</Box>
         </Box>
       </ContentBox>
 
