@@ -63,19 +63,24 @@ func TestVertexCall_AllowedModels(t *testing.T) {
 }
 
 // A bare URL endpoint names no project or location, so a Gemini API path is
-// refused with the reason rather than sent where Vertex cannot serve it.
+// refused with the reason rather than sent where Vertex cannot serve it, and
+// a Vertex path naming a project is refused (403): the LLM has no project to
+// hold it to (TAS-56, fail closed).
 func TestVertexCall_URLEndpointRefusesGeminiPath(t *testing.T) {
 	t.Parallel()
-	h := newFailoverHarness(t, serveVertex, serveOpenAIText("never"), vertexPrimary(vertexTestToken))
+	h := newFailoverHarness(t, serveVertex, serveOpenAIText("never"), func(primary, fallback *models.LLM) {
+		vertexPrimary(vertexTestToken)(primary, fallback)
+		primary.APIEndpoint = strings.TrimSuffix(primary.APIEndpoint, vertexEndpointSuffix)
+	})
 
 	resp, body := h.post("/llm/call/primary/v1beta/models/gemini-2.5-flash:generateContent", vertexNativeBody)
 	assert.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
 	assert.Contains(t, string(body), "project:location")
-	assert.Empty(t, h.primaryVendor.calls())
 
-	// The Vertex path still works on it.
 	resp, body = h.post("/llm/call/primary"+vertexNativePath, vertexNativeBody)
-	assert.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode, string(body))
+	assert.Contains(t, string(body), "endpoint names no project and location")
+	assert.Empty(t, h.primaryVendor.calls())
 }
 
 // Other vendors' paths are not touched.

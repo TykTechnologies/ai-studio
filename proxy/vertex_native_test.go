@@ -40,10 +40,12 @@ func serveVertex(w http.ResponseWriter, r *http.Request) {
 }
 
 // vertexPrimary makes the harness's primary a Vertex LLM whose endpoint is
-// the fake upstream's URL (a URL endpoint passes through UpstreamBaseURL).
+// the fake upstream's URL (a URL endpoint passes through UpstreamBaseURL),
+// naming project p in us-central1, the pair the test paths use.
 func vertexPrimary(key string, allowed ...string) func(primary, fallback *models.LLM) {
 	return func(primary, _ *models.LLM) {
 		primary.Vendor = models.VERTEX
+		primary.APIEndpoint += vertexEndpointSuffix
 		primary.APIKey = key
 		primary.DefaultModel = "gemini-2.5-flash"
 		primary.AllowedModels = allowed
@@ -180,7 +182,10 @@ func TestVertexNative_EndpointHostAndOverride(t *testing.T) {
 			if tc.override != "" {
 				h.proxy.SetAuthHooks(overridePostAuth(tc.override))
 			}
+			// The path names the endpoint's own location (TAS-56).
+			loc := "/locations/" + tc.endpoint[strings.LastIndex(tc.endpoint, ":")+1:] + "/"
 			for _, route := range []string{"/llm/rest/primary" + vertexNativePath, "/llm/stream/primary" + vertexStreamPath + "?alt=sse"} {
+				route = strings.Replace(route, "/locations/us-central1/", loc, 1)
 				resp, body := h.post(route, vertexNativeBody)
 				require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", route, body)
 				assert.Equal(t, tc.wantHost, host(), route)

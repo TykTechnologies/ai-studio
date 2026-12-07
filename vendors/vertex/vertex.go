@@ -117,6 +117,8 @@ func (v *Vertex) ProxySetAuthHeader(r *http.Request, llm *models.LLM) error {
 // ProxyScreenRequest checks the request suits the route: Vertex's REST API is
 // JSON over HTTPS, and a :streamGenerateContent path is a stream, so it
 // belongs on /llm/stream and every other path on /llm/rest, as for Google AI.
+// The path after /llm/{rest|stream}/{slug} must name only the LLM's own
+// project and location (CheckNativePath).
 func (v *Vertex) ProxyScreenRequest(llm *models.LLM, r *http.Request, isStreamingChannel bool) error {
 	isStream := strings.Contains(strings.ToLower(r.URL.Path), ":streamgeneratecontent")
 	if isStreamingChannel && !isStream {
@@ -125,7 +127,17 @@ func (v *Vertex) ProxyScreenRequest(llm *models.LLM, r *http.Request, isStreamin
 	if !isStreamingChannel && isStream {
 		return fmt.Errorf("streaming is not allowed for this endpoint")
 	}
-	return nil
+	return CheckNativePath(llm, afterRoutePrefix(r.URL.EscapedPath()), afterRoutePrefix(r.URL.Path))
+}
+
+// afterRoutePrefix is a /llm/{mode}/{slug}/... path less its first three
+// segments, so a slug that reads "projects" is not taken for a resource.
+func afterRoutePrefix(path string) string {
+	parts := strings.SplitN(path, "/", 5)
+	if len(parts) < 5 {
+		return ""
+	}
+	return "/" + parts[4]
 }
 
 func (v *Vertex) ProvidesEmbedder() bool {
