@@ -422,7 +422,7 @@ func TestVertexUnified_RequestModel(t *testing.T) {
 // and thought signature replaced): two chunks, the first with a
 // usageMetadata of only trafficType, the counts on the last; gzip-encoded
 // when the client accepts it, as Vertex sends it. Both the caller's usage
-// and the chat record carry the counts.
+// and the chat record carry the counts, thinking tokens included.
 func TestVertexUnified_RecordedVertexStream(t *testing.T) {
 	t.Parallel()
 	recorded, err := os.ReadFile("testdata/vertex_stream_live.json")
@@ -453,7 +453,12 @@ func TestVertexUnified_RecordedVertexStream(t *testing.T) {
 	require.Len(t, got.Choices, 1)
 	assert.Equal(t, "x", got.Choices[0].Message.Content)
 	assert.Equal(t, 7, got.Usage.PromptTokens, string(out))
-	assert.Equal(t, 1, got.Usage.CompletionTokens, string(out))
+	// The 95 thinking tokens count as completion tokens and are reported
+	// as reasoning tokens (TAS-58), matching Vertex's totalTokenCount.
+	assert.Equal(t, 96, got.Usage.CompletionTokens, string(out))
+	assert.Equal(t, 103, got.Usage.TotalTokens, string(out))
+	require.NotNil(t, got.Usage.CompletionTokensDetails, string(out))
+	assert.Equal(t, 95, got.Usage.CompletionTokensDetails.ReasoningTokens, string(out))
 
 	recs := waitForChatRecords(t, h)
 	assert.Equal(t, 7, recs[0].PromptTokens)
