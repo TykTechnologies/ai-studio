@@ -80,6 +80,9 @@ type Record struct {
 	ResponseTokens int
 	// Cost is in stored units (dollars x 10000); 0 for an unpriced model.
 	Cost float64
+	// Seq is the record's position in Dataset.Records; edge pulses number
+	// their request ids by it, so no two records share one.
+	Seq int
 }
 
 // Dataset is a generated scenario.
@@ -301,6 +304,9 @@ func (g *gen) finish() {
 		}
 		return a.Model < b.Model
 	})
+	for i := range g.ds.Records {
+		g.ds.Records[i].Seq = i
+	}
 }
 
 // steadily is the base rate in every hour.

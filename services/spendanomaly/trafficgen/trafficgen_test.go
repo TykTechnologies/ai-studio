@@ -301,16 +301,49 @@ func TestLargeRequestShape(t *testing.T) {
 	assert.Equal(t, ds.EventStart.Add(30*time.Minute), big[0].Time)
 }
 
-func TestUnpricedShape(t *testing.T) {
-	ds := gen28(t, "unpriced")
+// unpricedBands are the unpriced bands of the scenarios' baseline (10
+// requests of 1,200 tokens an hour): expected + max(expected, floor), with
+// the proposed floors of 50 requests and 50k tokens an hour (the MAD term
+// is small next to them with +-10% noise).
+const (
+	unpricedRequestBand = 10 + 50
+	unpricedTokenBand   = 12000 + 50000
+)
+
+func unpricedHour(t *testing.T, name string) (spike, base hourAgg) {
+	t.Helper()
+	ds := gen28(t, name)
 	app := ds.Fixtures.Apps[0]
 	assert.Empty(t, ds.Fixtures.Prices, "no price row")
 	for _, r := range ds.Records {
 		require.Zero(t, r.Cost)
 	}
 	m := hourly(ds)
-	assert.Equal(t, 200, m[hourKey{app, "USD", ds.EventStart}].requests)
-	assert.Equal(t, 10.0, baseline(m, app, "USD", ds.EventStart, requests))
+	base = hourAgg{
+		requests: int(baseline(m, app, "USD", ds.EventStart, requests)),
+		tokens:   int(baseline(m, app, "USD", ds.EventStart, func(a hourAgg) float64 { return float64(a.tokens) })),
+	}
+	return m[hourKey{app, "USD", ds.EventStart}], base
+}
+
+// Only requests breach: under the metric precedence (cost, tokens,
+// requests) the candidate is a requests one.
+func TestUnpricedShape(t *testing.T) {
+	spike, base := unpricedHour(t, "unpriced")
+	assert.Equal(t, 10, base.requests)
+	assert.InDelta(t, 12000, base.tokens, 1500)
+	assert.Equal(t, 200, spike.requests)
+	assert.Greater(t, spike.requests, unpricedRequestBand, "requests breach")
+	assert.Less(t, spike.tokens, unpricedTokenBand/2, "tokens stay well in band")
+}
+
+// Only tokens breach.
+func TestUnpricedTokensShape(t *testing.T) {
+	spike, base := unpricedHour(t, "unpriced_tokens")
+	assert.Equal(t, 10, spike.requests, "requests in band")
+	assert.Less(t, spike.requests, unpricedRequestBand)
+	assert.Greater(t, spike.tokens, 3*unpricedTokenBand, "tokens breach")
+	assert.InDelta(t, 20, float64(spike.tokens)/float64(base.tokens), 4)
 }
 
 func TestNoNoiseShape(t *testing.T) {

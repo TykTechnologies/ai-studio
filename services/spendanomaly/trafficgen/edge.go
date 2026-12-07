@@ -61,7 +61,7 @@ func Pulses(ds *Dataset, ids *IDs, records []Record, opts PulseOptions) ([]*pb.A
 		events := make([]*pb.AnalyticsEvent, len(part))
 		for j, r := range part {
 			events[j] = &pb.AnalyticsEvent{
-				RequestId:       fmt.Sprintf("%s-%d", opts.BootID, i+j),
+				RequestId:       fmt.Sprintf("%s-%d", opts.BootID, r.Seq),
 				AppId:           uint32(ids.Apps[r.App]),
 				LlmId:           uint32(ids.LLMs[r.LLM]),
 				UserId:          uint32(ds.owner),

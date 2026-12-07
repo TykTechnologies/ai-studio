@@ -77,3 +77,10 @@ func TestRunDryRunAndWrite(t *testing.T) {
 	// The same scenario and seed again would double the spend.
 	assert.ErrorContains(t, run(context.Background(), o, &out), "written before")
 }
+
+// A SQLite path that has its own query string keeps it.
+func TestOpenDBKeepsASQLiteQuery(t *testing.T) {
+	db, err := openDB(filepath.Join(t.TempDir(), "q.db") + "?cache=shared")
+	require.NoError(t, err)
+	require.NoError(t, db.Exec("CREATE TABLE t (x int)").Error)
+}

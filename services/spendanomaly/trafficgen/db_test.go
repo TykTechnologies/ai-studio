@@ -147,3 +147,25 @@ func TestSendPulsesStopsAtARefusal(t *testing.T) {
 	assert.ErrorContains(t, err, "pulse 1 not accepted: nope")
 	assert.Equal(t, 1, calls)
 }
+
+// A late flush's pulses continue the request ids of the first part: no two
+// records share one, as no two Microgateway requests do.
+func TestPulsesRequestIDsAreUniqueAcrossALateFlush(t *testing.T) {
+	ds := small(t, "spike", 1)
+	ids := &trafficgen.IDs{Apps: map[string]uint{}, LLMs: map[string]uint{}}
+	onTime, late := ds.Split(ds.EventStart)
+	opts := trafficgen.PulseOptions{BootID: "b", BatchSize: 50}
+	first, err := trafficgen.Pulses(ds, ids, onTime, opts)
+	require.NoError(t, err)
+	opts.FirstSeq = uint64(len(first)) + 1
+	second, err := trafficgen.Pulses(ds, ids, late, opts)
+	require.NoError(t, err)
+	seen := map[string]bool{}
+	for _, p := range append(first, second...) {
+		for _, e := range p.AnalyticsEvents {
+			require.False(t, seen[e.RequestId], "request id %s repeated", e.RequestId)
+			seen[e.RequestId] = true
+		}
+	}
+	assert.Len(t, seen, len(ds.Records))
+}

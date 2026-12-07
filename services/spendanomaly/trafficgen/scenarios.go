@@ -195,14 +195,41 @@ func init() {
 			g.evaluateHours(hour, hour.Add(time.Hour))
 		})
 
+	// Unpriced traffic is judged on tokens, then requests (cost is 0 in
+	// the window and the baseline); one candidate per window keeps the
+	// first metric that breaches: cost, then tokens, then requests. Each
+	// scenario breaches one metric only. Baseline: 10 requests an hour of
+	// 1,200 tokens (12k tokens an hour); bands with the proposed floors:
+	// about 60 requests and 62k tokens an hour.
 	register("unpriced",
-		"A request anomaly on the App at event+12h: cost is 0 in the window and the baseline (no price), 200 requests against 10 clears the 50 requests/h floor.",
+		"A requests anomaly on the App at event+12h (cost 0 in the window and baseline, no price): 200 small requests against 10 clear the 50 requests/h floor, while tokens (about 24k against 12k) stay under their 50k/h floor.",
 		func(g *gen) {
 			p := g.price(priceNone)
 			s := stream{app: g.app("app"), llm: g.llm("llm", p), price: p, requests: 10, prompt: 1000, output: 200, noise: 0.1}
 			g.history(s)
 			spike := g.event.Add(12 * time.Hour)
-			g.run(s, g.event, spike.Add(time.Hour), volumeAt(spike, spike.Add(time.Hour), 20))
+			g.run(s, g.event, spike.Add(time.Hour), func(h time.Time) hourShape {
+				if h.Equal(spike) {
+					return hourShape{volume: 20, size: 0.1}
+				}
+				return normal
+			})
+			g.evaluateHours(spike, spike.Add(time.Hour))
+		})
+
+	register("unpriced_tokens",
+		"A tokens anomaly on the App at event+12h (cost 0 in the window and baseline, no price): the usual 10 requests at 20x the size, about 240k tokens against 12k, clear the 50k tokens/h floor; requests stay in band.",
+		func(g *gen) {
+			p := g.price(priceNone)
+			s := stream{app: g.app("app"), llm: g.llm("llm", p), price: p, requests: 10, prompt: 1000, output: 200, noise: 0.1}
+			g.history(s)
+			spike := g.event.Add(12 * time.Hour)
+			g.run(s, g.event, spike.Add(time.Hour), func(h time.Time) hourShape {
+				if h.Equal(spike) {
+					return hourShape{volume: 1, size: 20}
+				}
+				return normal
+			})
 			g.evaluateHours(spike, spike.Add(time.Hour))
 		})
 

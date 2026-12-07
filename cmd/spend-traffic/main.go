@@ -8,7 +8,9 @@
 //	    --via-edge --grpc localhost:50051 --edge-token "$TOKEN" --late-flush \
 //	    --api http://localhost:8080 --api-token "$API_KEY"
 //
-// Without --db it prints what it would write. The evaluate call needs Studio
+// Without --db it prints what it would write. --via-edge needs --db as
+// well: the sim Apps, LLMs and prices are created there, and the pulses
+// refer to their IDs. The evaluate call needs Studio
 // started with SPEND_ANOMALIES_ENABLED=true and SPEND_ANOMALIES_TEST_HARNESS=true
 // and an administrator's API key.
 package main
@@ -64,7 +66,7 @@ func main() {
 	flag.UintVar(&o.owner, "owner-id", 0, "user ID that owns the sim Apps (0: none)")
 	flag.StringVar(&o.db, "db", "", "Studio database: a postgres:// DSN or a SQLite file path (empty: dry run)")
 	flag.IntVar(&o.batch, "batch", trafficgen.DefaultBatchSize, "rows per insert, events per pulse")
-	flag.BoolVar(&o.viaEdge, "via-edge", false, "send the records as edge analytics pulses to the hub's gRPC receiver instead of inserting them")
+	flag.BoolVar(&o.viaEdge, "via-edge", false, "send the records as edge analytics pulses to the hub's gRPC receiver instead of inserting them (--db is still needed: it creates the sim Apps, LLMs and prices)")
 	flag.StringVar(&o.grpcAddr, "grpc", "localhost:50051", "hub gRPC address for --via-edge")
 	flag.StringVar(&o.edgeToken, "edge-token", os.Getenv("SPEND_TRAFFIC_EDGE_TOKEN"), "edge auth token for --via-edge (env SPEND_TRAFFIC_EDGE_TOKEN)")
 	flag.BoolVar(&o.grpcTLS, "grpc-tls", false, "use TLS to the hub")
@@ -216,7 +218,11 @@ func openDB(dsn string) (*gorm.DB, error) {
 	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
 		d = postgres.Open(dsn)
 	} else {
-		d = sqlite.Open(dsn + "?_busy_timeout=10000&_journal_mode=WAL")
+		sep := "?"
+		if strings.Contains(dsn, "?") {
+			sep = "&"
+		}
+		d = sqlite.Open(dsn + sep + "_busy_timeout=10000&_journal_mode=WAL")
 	}
 	db, err := gorm.Open(d, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
