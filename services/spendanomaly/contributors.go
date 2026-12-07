@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/spendanomaly/detect"
@@ -115,53 +116,74 @@ func loadPrices(ctx context.Context, db *gorm.DB) (map[priceKey]models.ModelPric
 	return out, nil
 }
 
-// enrich computes the candidates' contributors (at most MaxContributors
-// candidates, Apps first), groups them (a parent explained by an anomalous
-// App is suppressed into the App's related scopes, EC-15/EC-16) and adds
-// the budget block.
-func (e *Evaluator) enrich(ctx context.Context, rc *runContext, cands []judged) ([]Candidate, error) {
+// enrich computes the candidates' contributors, groups them (a parent
+// explained by an anomalous App is suppressed into the App's related
+// scopes, EC-15/EC-16) and adds the budget block.
+//
+// Every parent (Team, LLM, org) gets its breakdown, since grouping needs
+// its top App; there are at most as many as Teams and LLMs plus one. Apps
+// fill the rest of MaxContributors, largest excess first. Apps past the
+// cap (a mass event) are recorded without contributors.
+// It returns the candidates and how many were left without contributors.
+func (e *Evaluator) enrich(ctx context.Context, rc *runContext, cands []judged) ([]Candidate, int, error) {
 	if len(cands) == 0 {
-		return nil, nil
+		return nil, 0, nil
 	}
 	apps := map[appKey]int{}
+	var parents, appIdx []int
 	for i, j := range cands {
 		if j.cand.Scope.Type == ScopeApp {
 			apps[appKey{j.cand.Scope.ID, j.cand.Currency}] = i
+			appIdx = append(appIdx, i)
+		} else {
+			parents = append(parents, i)
 		}
 	}
+	sort.SliceStable(appIdx, func(a, b int) bool {
+		return cands[appIdx[a]].cand.Verdict.Excess > cands[appIdx[b]].cand.Verdict.Excess
+	})
+	room := max(e.cfg.MaxContributors-len(parents), 0)
+	skipped := 0
+	if len(appIdx) > room {
+		skipped = len(appIdx) - room
+		for _, i := range appIdx[room:] {
+			cands[i].cand.Contributors = []Contributor{}
+		}
+		logger.Log.Warn().Int("candidates", skipped).Int("cap", e.cfg.MaxContributors).
+			Time("window_start", cands[appIdx[0]].cand.Window.Start).
+			Msg("Spend anomaly App candidates past the contributor cap are recorded without contributors")
+		appIdx = appIdx[:room]
+	}
+	for _, i := range append(parents, appIdx...) {
+		br, err := e.breakdown(ctx, rc, &cands[i])
+		if err != nil {
+			return nil, 0, err
+		}
+		cands[i].cand.Contributors = br.top(rc, cands[i].cand.Scope.Type)
+		cands[i].topApp, cands[i].topAppExcess, cands[i].hasTopApp = br.topApp()
+	}
+
 	var open map[appKey]bool
 	suppressed := make([]bool, len(cands))
-	computed := 0
-	for i := range cands {
+	for _, i := range parents {
 		j := &cands[i]
-		if computed >= e.cfg.MaxContributors {
-			break
-		}
-		computed++
-		br, err := e.breakdown(ctx, rc, j)
-		if err != nil {
-			return nil, err
-		}
-		j.cand.Contributors = br.top(rc, j.cand.Scope.Type)
-		if j.cand.Scope.Type == ScopeApp || j.cand.Verdict.Excess <= 0 {
-			continue
-		}
-		appID, appExcess, ok := br.topApp()
-		if !ok || appExcess < groupShare*j.cand.Verdict.Excess {
+		if !j.hasTopApp || j.cand.Verdict.Excess <= 0 || j.topAppExcess < groupShare*j.cand.Verdict.Excess {
 			continue
 		}
 		parent := RelatedScope{Type: string(j.cand.Scope.Type), ID: j.cand.Scope.ID, Name: j.cand.Scope.Name}
-		if k, ok := apps[appKey{appID, j.cand.Currency}]; ok {
+		app := appKey{j.topApp, j.cand.Currency}
+		if k, ok := apps[app]; ok {
 			cands[k].cand.RelatedScopes = append(cands[k].cand.RelatedScopes, parent)
 			suppressed[i] = true
 			continue
 		}
 		if open == nil {
+			var err error
 			if open, err = e.openApps(ctx); err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 		}
-		if open[appKey{appID, j.cand.Currency}] {
+		if open[app] {
 			suppressed[i] = true
 		}
 	}
@@ -172,12 +194,12 @@ func (e *Evaluator) enrich(ctx context.Context, rc *runContext, cands []judged) 
 		}
 		b, err := e.budgetFor(ctx, rc, j.cand)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		j.cand.Budget = b
 		out = append(out, j.cand)
 	}
-	return out, nil
+	return out, skipped, nil
 }
 
 // appKey is an App in a currency.

@@ -21,8 +21,9 @@ const (
 	EvalGrace = 5 * time.Minute
 	// EarlySignalEvery is the early signal's cadence.
 	EarlySignalEvery = 15 * time.Minute
-	// DefaultMaxContributors caps how many candidates of a run get
-	// contributors (each is a scan of raw records); the rest have none.
+	// DefaultMaxContributors caps how many candidates of a window get
+	// contributors (each is a scan of raw records). Parents always get
+	// them (grouping needs them); Apps past the cap have none.
 	DefaultMaxContributors = 200
 	// groupShare: a parent candidate whose top App carries at least this
 	// share of its excess is suppressed into the App's related scopes
@@ -150,6 +151,7 @@ func (e *Evaluator) run(ctx context.Context, at time.Time) ([]RunResult, error) 
 			return out, fmt.Errorf("spend anomaly %s run for %s: %w", d.kind, d.win.Start.Format(time.RFC3339), err)
 		}
 		metrics.RecordSpendAnomalyEvaluation(ctx, string(d.kind), res.Evaluated, len(res.Candidates))
+		metrics.RecordSpendAnomalyContributorsSkipped(ctx, string(d.kind), res.ContributorsSkipped)
 		out = append(out, res)
 	}
 	return out, nil
@@ -394,6 +396,10 @@ type judged struct {
 	length time.Duration
 	from   time.Time // window range the contributors compare
 	to     time.Time
+	// The App with the largest excess in the breakdown (enrich).
+	topApp       uint
+	topAppExcess float64
+	hasTopApp    bool
 }
 
 func (e *Evaluator) evaluateWindow(ctx context.Context, rc *runContext, kind RunKind, win Window) (RunResult, error) {
@@ -469,7 +475,7 @@ func (e *Evaluator) evaluateWindow(ctx context.Context, rc *runContext, kind Run
 			res.InBand = append(res.InBand, inBand...)
 		}
 	}
-	res.Candidates, err = e.enrich(ctx, rc, cands)
+	res.Candidates, res.ContributorsSkipped, err = e.enrich(ctx, rc, cands)
 	return res, err
 }
 
@@ -650,7 +656,7 @@ func (e *Evaluator) evaluateEarly(ctx context.Context, rc *runContext, win Windo
 		c := Candidate{Scope: rc.scope(s.Scope), Currency: s.Currency, Metric: detect.MetricCost, Type: TypeEarlySignal, Window: win, Verdict: v}
 		cands = append(cands, judged{cand: c, starts: bl.Starts, length: soFarEnd.Sub(win.Start), from: win.Start, to: soFarEnd})
 	}
-	res.Candidates, err = e.enrich(ctx, rc, cands)
+	res.Candidates, res.ContributorsSkipped, err = e.enrich(ctx, rc, cands)
 	return res, err
 }
 

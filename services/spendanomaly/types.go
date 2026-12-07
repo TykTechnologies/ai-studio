@@ -156,8 +156,9 @@ type Candidate struct {
 	// Unpriced: a token or request candidate of a scope with no cost.
 	Unpriced bool
 	Verdict  Verdict
-	// Contributors are the top 3 by excess; nil until computed (at most N
-	// candidates per run get them, the rest on a later run).
+	// Contributors are the top 3 by excess. A window's App candidates past
+	// the contributor cap (a mass event) carry an empty, non-nil list: not
+	// computed. They are not filled later.
 	Contributors  []Contributor
 	RelatedScopes []RelatedScope
 	Budget        *Budget
@@ -227,7 +228,10 @@ type RunResult struct {
 	// Evaluated is how many scope and currency pairs were evaluated.
 	Evaluated  int
 	Candidates []Candidate
-	InBand     []InBand
+	// ContributorsSkipped is how many candidates were recorded without
+	// contributors because the window was past the contributor cap.
+	ContributorsSkipped int
+	InBand              []InBand
 	// Related are parents explained by an App that already has an open
 	// anomaly (EC-15): each is added to that anomaly's related scopes.
 	Related []Relation

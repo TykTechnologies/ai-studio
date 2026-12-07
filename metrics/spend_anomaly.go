@@ -17,6 +17,7 @@ var (
 	spendAnomalyLateRows        otelmetric.Int64Counter
 	spendAnomalyOutboxBacklog   otelmetric.Int64Gauge
 	spendAnomalySkippedRuns     otelmetric.Int64Counter
+	spendAnomalyNoContributors  otelmetric.Int64Counter
 )
 
 func initSpendAnomaly(meter failSoftMeter) {
@@ -38,6 +39,9 @@ func initSpendAnomaly(meter failSoftMeter) {
 	)
 	spendAnomalySkippedRuns, _ = meter.Int64Counter("aistudio_spend_anomaly_skipped_runs_total",
 		otelmetric.WithDescription("Spend anomaly ticks skipped because the previous run was still in flight"),
+	)
+	spendAnomalyNoContributors, _ = meter.Int64Counter("aistudio_spend_anomaly_contributors_skipped_total",
+		otelmetric.WithDescription("Spend anomaly candidates recorded without contributors because a window had more than the cap, by kind"),
 	)
 }
 
@@ -87,4 +91,13 @@ func RecordSpendAnomalySkippedRun(ctx context.Context, kind string) {
 		return
 	}
 	spendAnomalySkippedRuns.Add(ctx, 1, kindAttr(kind))
+}
+
+// RecordSpendAnomalyContributorsSkipped counts candidates recorded without
+// contributors because their window was past the contributor cap.
+func RecordSpendAnomalyContributorsSkipped(ctx context.Context, kind string, n int) {
+	if !initialized.Load() || n <= 0 {
+		return
+	}
+	spendAnomalyNoContributors.Add(ctx, int64(n), kindAttr(kind))
 }
