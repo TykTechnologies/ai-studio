@@ -349,8 +349,23 @@ as well if you need them.
 ### When the collector is unavailable
 
 Export never blocks or fails a request. A collector that cannot be reached
-costs a warning in the log (for metrics, at most one a minute, with the count
-of failed exports), and the gateway keeps serving.
+costs a warning in the log, and the gateway keeps serving:
+
+- Failed span and metric exports are logged as warnings (`tracing: OTLP span
+  export failed` and `metrics: OTLP metrics export failed`), at most once a
+  minute for each, with `failed_exports`, the count of failures since the last
+  warning. A final count is logged on shutdown.
+- Other OpenTelemetry errors, such as a full span queue, are logged the same
+  way, at most once a minute with an `otel_errors` count.
+- These lines go through the node's configured logger, in its format and
+  level, not through Go's standard log.
+- Credentials are removed before logging: the user and password, query string
+  and fragment of any URL, the values of `OTEL_EXPORTER_OTLP_*_HEADERS`, and
+  credential-looking values such as `Authorization: Bearer ...`.
+
+If you embed AI Studio and pass your own `TracerProvider` or `MeterProvider`,
+the OpenTelemetry error handler stays yours. Passing only a `Logger` keeps AI
+Studio's handler, which then logs through your logger.
 
 On graceful shutdown the last metrics interval and the pending spans are
 flushed, each bounded by 5 seconds, so a stopping node with an unreachable
