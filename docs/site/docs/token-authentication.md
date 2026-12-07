@@ -80,18 +80,26 @@ Okta tokens carry no tenant claim, so the issuer serves as the tenant: bind the 
 
 ### Auth0
 
-Create an API (its identifier is the audience) and a Machine to Machine application authorized for it. To map permissions, turn on **Enable RBAC** and **Add Permissions in the Access Token** for the API.
+Create an API (its identifier is the audience) with the **RS256** signing algorithm, and a Machine to Machine application authorized for it. HS256 tokens are always refused (`bad_signature`).
+
+The client ID claim depends on the API's **JSON Web Token (JWT) Profile** setting:
+
+- **RFC 9068** (`typ` `at+jwt`): the client is in `client_id`, `sub` is `<client-id>@clients`, and there is no `azp` claim.
+- **Auth0** (the default): the client is in `azp`.
+
+Neither profile has a `tid` claim, so the default tenant claim (`tid`) refuses every Auth0 token with `claim_mismatch` (`tenant claim "tid" missing`); set the claims as below.
 
 | Field | Value |
 |---|---|
 | Issuer URL | `https://<tenant>.<region>.auth0.com/` (or your custom domain) |
 | JWKS URI | Empty (discovered) |
-| Audience | The API's identifier |
+| Audience | The API's identifier, the `audience` the client sends in its token request |
 | Tenant claim | `iss` |
-| Client ID claim | `azp` (`client_id` if the API uses the RFC 9068 token profile) |
-| Permissions claim | `permissions` |
+| Client ID claim | `client_id` (RFC 9068 profile) or `azp` (Auth0 profile) |
+| Subject claim | `sub` (the default) |
+| Permissions claim | `scope` (the granted scopes), or `permissions` when the API has **Enable RBAC** and **Add Permissions in the Access Token** turned on |
 
-Auth0 tokens carry no tenant claim, so bind the client with **Tenant ID** = the issuer exactly as it appears in the token's `iss`, including the trailing slash, and **Client ID** = the application's client ID.
+Auth0 tokens carry no tenant claim, so the issuer serves as the tenant: bind the client with **Tenant ID** = the issuer exactly as it appears in the token's `iss`, including the trailing slash, and **Client ID** = the Machine to Machine application's client ID. The acting agent is recorded as `azp` when present, else `client_id`.
 
 ## Validation defaults
 
