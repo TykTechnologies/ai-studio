@@ -19,9 +19,9 @@ func (c *chainRecorder) ExecutePluginChain(uint, interfaces.HookType, interface{
 	return nil, nil
 }
 
-// A post-auth input without the nested request map fails the request with an
-// error (the caller answers 500) instead of log.Fatal exiting the gateway, and
-// the error line carries no input values.
+// A post-auth input without the nested request map makes the adapter return
+// an error, without running the plugin chain, instead of log.Fatal exiting the
+// gateway; the error line carries no input values.
 func TestPostAuthInputWithoutNestedRequestFailsTheRequest(t *testing.T) {
 	cases := map[string]map[string]interface{}{
 		"missing":    {"user_id": "user-1", "auth_claims": map[string]string{"sub": canaryClaim}},
