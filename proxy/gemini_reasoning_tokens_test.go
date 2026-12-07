@@ -129,8 +129,11 @@ func TestGeminiReasoningTokens_OpenAIUsage(t *testing.T) {
 				}
 
 				// The inner hop's records are as before: thinking tokens
-				// count as response tokens there already.
-				h.proxy.waitForAnalyzers()
+				// count as response tokens there already. Poll the records
+				// rather than call waitForAnalyzers here: the client has read
+				// the last stream before its outer handler starts its analysis,
+				// and an Add during that Wait is a data race. The harness's
+				// cleanup waits for every handler and analyzer.
 				require.Eventually(t, func() bool { return len(h.chatRecords()) == calls }, 5*time.Second, 20*time.Millisecond)
 				recs := h.chatRecords()
 				for _, rec := range recs {
