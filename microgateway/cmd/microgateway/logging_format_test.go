@@ -181,3 +181,25 @@ func TestSetupEarlyLoggingInstallsStudioLogger(t *testing.T) {
 		t.Fatalf("want one warn studio line, got %q", buf.String())
 	}
 }
+
+// With LOG_LEVEL unset, early logging is at LOG_LEVEL's default, info, for
+// the edge's own lines and Studio's alike.
+func TestSetupEarlyLoggingDefaultsToInfo(t *testing.T) {
+	restoreLogging(t)
+	t.Setenv("LOG_FORMAT", "json")
+	t.Setenv("LOG_LEVEL", "")
+	var buf bytes.Buffer
+	setupEarlyLogging(&buf)
+
+	if zerolog.GlobalLevel() != zerolog.InfoLevel || logger.GetLevel() != zerolog.InfoLevel || logger.IsDebugEnabled() {
+		t.Fatalf("global level = %v, logger level = %v, IsDebugEnabled = %v; want info, info, false",
+			zerolog.GlobalLevel(), logger.GetLevel(), logger.IsDebugEnabled())
+	}
+	log.Debug().Msg("edge debug")
+	logger.Debug("studio debug")
+	log.Info().Msg("edge info")
+	lines := jsonLines(t, buf.String())
+	if len(lines) != 1 || lines[0]["message"] != "edge info" {
+		t.Fatalf("want only the info line, got %q", buf.String())
+	}
+}
