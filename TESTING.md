@@ -369,6 +369,8 @@ account, never your own login (one session per user).
    ```bash
    export SPEND_TRAFFIC_API_TOKEN=<the service account's key>
    export DB='postgres://postgres:postgres@localhost:55432/midsommar?sslmode=disable'
+   # Studio's key, so the sim LLMs' secrets are stored encrypted, as Studio stores them
+   export TYK_AI_SECRET_KEY=$(grep '^TYK_AI_SECRET_KEY=' dev/.env | cut -d= -f2)
    go build -o /tmp/spend-traffic ./cmd/spend-traffic
    ```
 
@@ -446,9 +448,9 @@ account, never your own login (one session per user).
    too.
    - Every sim object is named `sim-<scenario>-s<seed>-<part>`, so each
      seed has Apps of its own.
-   - A scenario and seed is written once: writing it again over its own
-     rows is refused, as it would double the spend. After the reset above,
-     the same seed can be written again.
+   - A scenario and seed is written once, through either path: writing it
+     again over its own rows is refused, as it would double the spend.
+     After the reset above, the same seed can be written again.
    - By default the event day is yesterday. `--start YYYY-MM-DD` fixes the
      first history day instead, and `--days` sets the history length.
 
@@ -463,11 +465,14 @@ account, never your own login (one session per user).
      --via-edge --edge-token "$EDGE_TOKEN" --api http://localhost:8080
    ```
 
-   - `--replay` sends every pulse twice. The hub must store each one once.
-     The pulses carry a boot ID made from the scenario and seed, so a rerun
-     of the same command is deduplicated too, and adds no rows. After the
-     reset above, pass a new `--boot-id`, or the hub acknowledges the pulses
-     as already stored and writes nothing.
+   - `--replay` sends every pulse twice. The hub must store each one once,
+     so the row count equals the records the command reports.
+   - The pulses carry a boot ID made from the scenario and seed. After the
+     reset above, pass a new `--boot-id` to send the scenario again: the hub
+     remembers the pulses it stored, and would acknowledge them without
+     writing anything.
+   - A wrong `--edge-token` fails on the first pulse with
+     `Unauthenticated`.
    - `--late-flush` holds back the pulses for the event window. It sends
      them only after the evaluation, as an edge that was offline would. The
      late rows must be counted as late and must not re-evaluate a window
