@@ -143,10 +143,21 @@ func TestRedact(t *testing.T) {
 		`grpc dial otlp://bob@collector:4317?CANARY-BARE`,
 		`headers: Authorization: Bearer CANARY-BEARER, x-api-key=CANARY-APIKEY; token=CANARY-TOKEN`,
 		`quoted: token="CANARY QUOTED", Authorization: 'Bearer CANARY-SQ', {"api_key": "CANARY-JSON"}`,
+		`escaped: token="abc\"CANARY-ESC" body: {\"token\":\"CANARY-ESCJSON\"}`,
+		`unclosed: token="CANARY-UNCLOSED`,
+		`header map: map[Authorization:[Bearer CANARY-HDRMAP]]`,
+		`json array: "Authorization": ["Bearer CANARY-JSONARR"]`,
+		`more: token="CANARY,with;sep"; password='CANARY-SQ2'; secret = "CANARY-SPACED"; token=""`,
+		`keep: other="KEEP1", note='KEEP2', {"api_key": "CANARY-J2", "model": "KEEP3"}, status: "KEEP4"`,
 		`echoed org CANARY-ORG and CANARY SPACED`,
 		`exporter is on`,
 	}, "\n")
-	out := Redact(in)
+	// Each line on its own, so a quoted match cannot run into the next case.
+	var lines []string
+	for _, line := range strings.Split(in, "\n") {
+		lines = append(lines, Redact(line))
+	}
+	out := strings.Join(lines, "\n")
 
 	if strings.Contains(out, "CANARY") || strings.Contains(out, "alice") || strings.Contains(out, "bob@") {
 		t.Errorf("Redact left a credential:\n%s", out)
@@ -157,6 +168,10 @@ func TestRedact(t *testing.T) {
 		"Authorization: [REDACTED]",
 		"x-api-key=[REDACTED]",
 		"dial tcp: refused",
+		`other="KEEP1"`,
+		`note='KEEP2'`,
+		`"model": "KEEP3"`,
+		`status: "KEEP4"`,
 		"exporter is on", // a short header value ("on") is not replaced
 	} {
 		if !strings.Contains(out, keep) {

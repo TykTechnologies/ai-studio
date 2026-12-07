@@ -119,9 +119,12 @@ func LeaveErrorHandlerToHost() { errorHandlerHost.Store(true) }
 var urlPattern = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s"'<>]+`)
 
 // credentialPairPattern matches a credential-looking "name: value" or
-// "name=value" pair (Authorization: Bearer ..., api-key=..., token=...),
-// with the value bare or quoted (token="...", {"api_key": "..."}).
-var credentialPairPattern = regexp.MustCompile(`(?i)([\w\-]*(?:authorization|api[\-_]?key|token|secret|password|cookie|x-honeycomb-team)[\w\-]*)(["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|(?:(?:bearer|basic)\s+)?[^\s,;"']+)`)
+// "name=value" pair and its value: bare (token=abc), quoted with escapes
+// (token="a\"b", 'x'), escaped JSON ({\"token\":\"abc\"}), unclosed
+// (token="abc), after a "[" as Go prints an http.Header or JSON an array
+// (map[Authorization:[Bearer abc]], "Authorization": ["Bearer abc"]), and
+// with a Bearer or Basic scheme. Over-matching (max_tokens=5) is safe.
+var credentialPairPattern = regexp.MustCompile(`(?i)([\w\-]*(?:authorization|api[\-_]?key|token|secret|password|cookie|x-honeycomb-team)[\w\-]*)(\\?["']?\s*[:=]\s*)\[?(?:\\"(?:[^\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:\\?["'])?(?:(?:bearer|basic)\s+)?[^\s,;"'\]\\]+)`)
 
 // redacted replaces removed values.
 const redacted = "[REDACTED]"
