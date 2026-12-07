@@ -13,6 +13,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
 	"github.com/TykTechnologies/midsommar/v2/responses"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/embeddings"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
@@ -130,14 +131,14 @@ func (v *Vertex) ProxyScreenRequest(llm *models.LLM, r *http.Request, isStreamin
 	return CheckNativePath(llm, afterRoutePrefix(r.URL.EscapedPath()), afterRoutePrefix(r.URL.Path))
 }
 
-// afterRoutePrefix is a /llm/{mode}/{slug}/... path less its first three
-// segments, so a slug that reads "projects" is not taken for a resource.
+// afterRoutePrefix is a /llm/{mode}/{slug}/... path less that prefix, so a
+// slug that reads "projects" is not taken for a resource. Any other path is
+// checked whole.
 func afterRoutePrefix(path string) string {
-	parts := strings.SplitN(path, "/", 5)
-	if len(parts) < 5 {
-		return ""
+	if _, _, rest, ok := requestformat.SplitNativePath(path); ok {
+		return rest
 	}
-	return "/" + parts[4]
+	return path
 }
 
 func (v *Vertex) ProvidesEmbedder() bool {

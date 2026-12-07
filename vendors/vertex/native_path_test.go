@@ -94,7 +94,11 @@ func TestCheckNativePath_DecodedFormChecked(t *testing.T) {
 // The route's own slug is not part of the checked path.
 func TestAfterRoutePrefix(t *testing.T) {
 	assert.Equal(t, "/v1/x", afterRoutePrefix("/llm/rest/projects/v1/x"))
-	assert.Equal(t, "", afterRoutePrefix("/llm/rest/projects"))
-	r := httptest.NewRequest("POST", "/llm/rest/projects/v1/projects/p/locations/eu"+gen, nil)
+	assert.Equal(t, "/llm/rest/projects", afterRoutePrefix("/llm/rest/projects"))
+	// A path without the route prefix is checked whole, never shortened.
+	assert.Equal(t, "/v1/projects/other/locations/eu", afterRoutePrefix("/v1/projects/other/locations/eu"))
+	r := httptest.NewRequest("POST", "/v1/projects/other/locations/eu"+gen, nil)
+	assert.ErrorIs(t, (&Vertex{}).ProxyScreenRequest(&models.LLM{APIEndpoint: "p:eu"}, r, false), ErrNativePathScope)
+	r = httptest.NewRequest("POST", "/llm/rest/projects/v1/projects/p/locations/eu"+gen, nil)
 	assert.NoError(t, (&Vertex{}).ProxyScreenRequest(&models.LLM{APIEndpoint: "p:eu"}, r, false))
 }
