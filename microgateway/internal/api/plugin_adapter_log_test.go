@@ -173,8 +173,8 @@ func TestConvertMapToPluginRequest_LogsMetadataOnly(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			buf := captureDebugLogs(t)
 
-			if got := convertMapToPluginRequest(tc.input, tc.hookType); got == nil {
-				t.Fatal("convertMapToPluginRequest returned nil")
+			if got, err := convertMapToPluginRequest(tc.input, tc.hookType); err != nil || got == nil {
+				t.Fatalf("convertMapToPluginRequest = %v, %v", got, err)
 			}
 
 			out := buf.String()
