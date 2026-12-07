@@ -84,6 +84,52 @@ func ShortSignatureID(id string) string {
 	return signatureIDPrefix + random
 }
 
+// ToolCallIDFromArgs takes the thought signature a transport put in a
+// function call's args (under ThoughtSignatureArg) and returns the args
+// without it and the call's tool call ID: one carrying the signature
+// (EncodeSignatureID), or a plain one (NewToolCallID) when there is none.
+// Used by the Google AI and the Vertex driver.
+func ToolCallIDFromArgs(args map[string]any) (map[string]any, string) {
+	id := ""
+	if sig, ok := args[ThoughtSignatureArg].(string); ok {
+		rest := make(map[string]any, len(args))
+		for k, a := range args {
+			if k != ThoughtSignatureArg {
+				rest[k] = a
+			}
+		}
+		args = rest
+		if sig != "" {
+			id = EncodeSignatureID(sig)
+		}
+	}
+	if id == "" {
+		id = NewToolCallID()
+	}
+	return args, id
+}
+
+// ArgsWithSignature returns a function call's args for the request, with the
+// thought signature its tool call ID carries under ThoughtSignatureArg, for
+// the transport to restore on the part. A value a client put under the
+// reserved key itself counts only if it is a usable signature, and an ID's
+// signature takes precedence. Used by the Google AI and the Vertex driver.
+func ArgsWithSignature(id string, args map[string]any) map[string]any {
+	if v, present := args[ThoughtSignatureArg]; present {
+		delete(args, ThoughtSignatureArg)
+		if sig, ok := usableSignature(v); ok {
+			args[ThoughtSignatureArg] = sig
+		}
+	}
+	if sig, ok := DecodeSignatureID(id); ok {
+		if args == nil {
+			args = map[string]any{}
+		}
+		args[ThoughtSignatureArg] = sig
+	}
+	return args
+}
+
 // usableSignature reports whether sig may be sent as a thought signature: a
 // non-empty string of at most MaxThoughtSignatureBytes.
 func usableSignature(v any) (string, bool) {
@@ -112,4 +158,14 @@ func StripThoughtSignatureArg(arguments string) string {
 		return arguments
 	}
 	return string(out)
+}
+
+// NewToolCallID returns an ID for a tool call that carries no thought
+// signature (call_{16 hex}). The Gemini API gives function calls no ID, and
+// callers such as Studio Chat pair a call with its result by ID and skip a
+// call without one.
+func NewToolCallID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return "call_" + hex.EncodeToString(b[:])
 }

@@ -33,6 +33,16 @@ func New(ctx context.Context, opts ...googleai.Option) (*Vertex, error) {
 		opt(&clientOptions)
 	}
 
+	if clientOptions.ThoughtSignatures {
+		// Tyk: carry Gemini 3 thought signatures (WithThoughtSignatures):
+		// gRPC interceptors, or an HTTP client for REST.
+		o, err := signatureOptions(ctx, clientOptions.ClientOptions)
+		if err != nil {
+			return nil, err
+		}
+		clientOptions.ClientOptions = append(clientOptions.ClientOptions, o...)
+	}
+
 	client, err := genai.NewClient(
 		ctx,
 		clientOptions.CloudProject,
@@ -45,6 +55,10 @@ func New(ctx context.Context, opts ...googleai.Option) (*Vertex, error) {
 	palmOpts := []palmclient.Option{
 		palmclient.WithEmbeddingModelName(clientOptions.DefaultEmbeddingModel),
 		palmclient.WithClientOptions(clientOptions.ClientOptions...),
+	}
+	if clientOptions.REST {
+		// Tyk: embeddings follow the chat client onto REST (URL endpoints).
+		palmOpts = append(palmOpts, palmclient.WithREST())
 	}
 	palmClient, err := palmclient.New(
 		ctx,

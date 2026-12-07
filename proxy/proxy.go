@@ -1167,6 +1167,13 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 	w, r = rlc.w, rlc.r
 	defer rlc.res.Release() // every exit from here gives the concurrent slots back
 	if err := p.screenProxyRequestByVendor(llm, r, false); err != nil {
+		// A Vertex path naming another project or location: refused before
+		// any vendor call, so nothing is recorded (no chat record, no price).
+		if errors.Is(err, vertexVendor.ErrNativePathScope) {
+			respStatus = http.StatusForbidden
+			respondWithError(w, http.StatusForbidden, err.Error(), nil, false)
+			return
+		}
 		respStatus = http.StatusBadRequest
 		recordPolicyBlock(r.Context(), "request_filter", "firewall")
 		p.goAnalyzeFor(r, func() {
@@ -2102,6 +2109,11 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	w, r = rlc.w, rlc.r
 	defer rlc.res.Release() // every exit from here gives the concurrent slots back
 	if err := p.screenProxyRequestByVendor(llm, r, true); err != nil {
+		if errors.Is(err, vertexVendor.ErrNativePathScope) {
+			respStatus = http.StatusForbidden
+			respondWithError(w, http.StatusForbidden, err.Error(), nil, false)
+			return
+		}
 		respStatus = http.StatusBadRequest
 		recordPolicyBlock(r.Context(), "request_filter", "firewall")
 		p.goAnalyzeFor(r, func() {

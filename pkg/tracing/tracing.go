@@ -59,6 +59,10 @@ func noopShutdown(context.Context) error { return nil }
 //
 // The sampler comes from OTEL_TRACES_SAMPLER / OTEL_TRACES_SAMPLER_ARG (read
 // by the SDK); unset, it is parent-based always-on, as before.
+//
+// With export on, failed exports are logged as a warning at most once a
+// minute with a count, and the rate-limited OpenTelemetry error handler is
+// installed (otelsetup.InstallErrorHandler).
 func Init(ctx context.Context, cfg Config) (Shutdown, error) {
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
 		propagation.TraceContext{},
@@ -86,8 +90,9 @@ func Init(ctx context.Context, cfg Config) (Shutdown, error) {
 		return noopShutdown, fmt.Errorf("building the trace resource: %w", err)
 	}
 
+	otelsetup.InstallErrorHandler()
 	provider := sdktrace.NewTracerProvider(
-		sdktrace.WithBatcher(exporter),
+		sdktrace.WithBatcher(newWarnOnFailure(exporter)),
 		sdktrace.WithResource(res),
 	)
 	otel.SetTracerProvider(provider)
@@ -102,6 +107,40 @@ func Init(ctx context.Context, cfg Config) (Shutdown, error) {
 		defer cancel()
 		return provider.Shutdown(ctx)
 	}, nil
+}
+
+// exportReportInterval is how often failing span exports are reported;
+// tests shorten it.
+var exportReportInterval = otelsetup.DefaultReportInterval
+
+// warnOnFailure reports failed span exports as a warning, at most once per
+// exportReportInterval with a count, and returns nil so the batch processor
+// does not hand each failure to the OpenTelemetry error handler.
+type warnOnFailure struct {
+	sdktrace.SpanExporter
+	failures *otelsetup.FailureReporter
+}
+
+func newWarnOnFailure(exp sdktrace.SpanExporter) *warnOnFailure {
+	return &warnOnFailure{SpanExporter: exp, failures: &otelsetup.FailureReporter{
+		Interval: exportReportInterval,
+		Msg:      "tracing: OTLP span export failed; retrying with the next batch",
+		FinalMsg: "tracing: OTLP span export failed; the last spans were not delivered",
+	}}
+}
+
+func (w *warnOnFailure) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
+	if err := w.SpanExporter.ExportSpans(ctx, spans); err != nil {
+		w.failures.Fail(err)
+	}
+	return nil
+}
+
+// Shutdown reports failures not yet warned about (such as the final flush,
+// which the provider exports just before this), then shuts the exporter down.
+func (w *warnOnFailure) Shutdown(ctx context.Context) error {
+	w.failures.Flush()
+	return w.SpanExporter.Shutdown(ctx)
 }
 
 // injected holds the provider and propagator installed with Use.

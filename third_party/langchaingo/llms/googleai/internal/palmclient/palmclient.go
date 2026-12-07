@@ -8,6 +8,8 @@ import (
 
 	aiplatform "cloud.google.com/go/aiplatform/apiv1"
 	"cloud.google.com/go/aiplatform/apiv1/aiplatformpb"
+	aiplatformbeta "cloud.google.com/go/aiplatform/apiv1beta1"
+	aiplatformbetapb "cloud.google.com/go/aiplatform/apiv1beta1/aiplatformpb"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
 	"google.golang.org/api/option"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -33,8 +35,9 @@ const (
 
 // PaLMClient represents a Vertex AI based PaLM API client.
 type PaLMClient struct {
-	client             *aiplatform.PredictionClient
+	predict            predictor // Tyk: was client *aiplatform.PredictionClient.
 	projectID          string
+	location           string // Tyk: the configured location, used in model paths.
 	embeddingModelName string
 	textModelName      string
 	chatModelName      string
@@ -52,25 +55,66 @@ func New(ctx context.Context, projectID, location string, opts ...Option) (*PaLM
 		o(&pOpt)
 	}
 
-	o := []option.ClientOption{
-		option.WithGRPCConnectionPool(numConns),
-		option.WithEndpoint(fmt.Sprintf("%s-aiplatform.googleapis.com:443", location)),
-	}
-	pOpt.ClientOptions = append(o, pOpt.ClientOptions...)
-	// PredictionClient only support GRPC.
-	pOpt.ClientOptions = append(pOpt.ClientOptions, option.WithHTTPClient(nil))
+	var predict predictor
+	if pOpt.REST {
+		// Tyk: REST (see WithREST); the caller's endpoint is the base URL.
+		c, err := aiplatformbeta.NewPredictionRESTClient(ctx, pOpt.ClientOptions...)
+		if err != nil {
+			return nil, err
+		}
+		predict = betaPredict(c)
+	} else {
+		// Tyk: an option.WithEndpoint in the caller's ClientOptions comes after
+		// this default and wins: {location}-aiplatform.googleapis.com does not
+		// exist for global or the multi-regions (us, eu).
+		o := []option.ClientOption{
+			option.WithGRPCConnectionPool(numConns),
+			option.WithEndpoint(fmt.Sprintf("%s-aiplatform.googleapis.com:443", location)),
+		}
+		pOpt.ClientOptions = append(o, pOpt.ClientOptions...)
+		// PredictionClient only support GRPC.
+		pOpt.ClientOptions = append(pOpt.ClientOptions, option.WithHTTPClient(nil))
 
-	client, err := aiplatform.NewPredictionClient(ctx, pOpt.ClientOptions...)
-	if err != nil {
-		return nil, err
+		c, err := aiplatform.NewPredictionClient(ctx, pOpt.ClientOptions...)
+		if err != nil {
+			return nil, err
+		}
+		predict = func(ctx context.Context, req *aiplatformpb.PredictRequest) (*aiplatformpb.PredictResponse, error) {
+			return c.Predict(ctx, req)
+		}
 	}
 	return &PaLMClient{
-		client:             client,
+		predict:            predict,
 		projectID:          projectID,
+		location:           location,
 		embeddingModelName: pOpt.EmbeddingModelName,
 		textModelName:      pOpt.TextModelName,
 		chatModelName:      pOpt.ChatModelName,
 	}, nil
+}
+
+// predictor is the Predict call of the v1 (gRPC) or v1beta1 (REST) client.
+//
+// Tyk: added for the REST transport (see WithREST).
+type predictor func(ctx context.Context, req *aiplatformpb.PredictRequest) (*aiplatformpb.PredictResponse, error)
+
+// betaPredict sends a v1 PredictRequest through the v1beta1 client. Only the
+// fields the client sets (endpoint, instances, parameters) and the
+// predictions are carried over.
+//
+// Tyk: added for the REST transport (see WithREST).
+func betaPredict(c *aiplatformbeta.PredictionClient) predictor {
+	return func(ctx context.Context, req *aiplatformpb.PredictRequest) (*aiplatformpb.PredictResponse, error) {
+		resp, err := c.Predict(ctx, &aiplatformbetapb.PredictRequest{
+			Endpoint:   req.GetEndpoint(),
+			Instances:  req.GetInstances(),
+			Parameters: req.GetParameters(),
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &aiplatformpb.PredictResponse{Predictions: resp.GetPredictions()}, nil
+	}
 }
 
 // ErrEmptyResponse is returned when the OpenAI API returns an empty response.
@@ -295,8 +339,9 @@ func (c *PaLMClient) batchPredict(ctx context.Context, model string, prompts []s
 		})
 		instances = append(instances, structpb.NewStructValue(content))
 	}
-	resp, err := c.client.Predict(ctx, &aiplatformpb.PredictRequest{
-		Endpoint:   c.projectLocationPublisherModelPath(c.projectID, "us-central1", "google", model),
+	// Tyk: the configured location (upstream hard-coded us-central1).
+	resp, err := c.predict(ctx, &aiplatformpb.PredictRequest{
+		Endpoint:   c.projectLocationPublisherModelPath(c.projectID, c.location, "google", model),
 		Instances:  instances,
 		Parameters: structpb.NewStructValue(mergedParams),
 	})
@@ -334,8 +379,9 @@ func (c *PaLMClient) chat(ctx context.Context, r *ChatRequest) ([]*structpb.Valu
 	instances := []*structpb.Value{
 		structpb.NewStructValue(instance),
 	}
-	resp, err := c.client.Predict(ctx, &aiplatformpb.PredictRequest{
-		Endpoint:   c.projectLocationPublisherModelPath(c.projectID, "us-central1", "google", c.chatModelName),
+	// Tyk: the configured location (upstream hard-coded us-central1).
+	resp, err := c.predict(ctx, &aiplatformpb.PredictRequest{
+		Endpoint:   c.projectLocationPublisherModelPath(c.projectID, c.location, "google", c.chatModelName),
 		Instances:  instances,
 		Parameters: structpb.NewStructValue(mergedParams),
 	})
