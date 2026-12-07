@@ -91,6 +91,18 @@ type writer struct {
 	events int
 }
 
+// locked starts a query that row-locks the rows it reads until the
+// transaction ends (SELECT ... FOR UPDATE). Every read of an anomaly or of
+// the watermark row that the transaction may change goes through it: the
+// scheduler, the admin actions, the deletion subscriber and the sweeps write
+// the same rows from different replicas, and a plain read would let a later
+// save overwrite an earlier commit. On Postgres a waiting reader gets the committed row and skips it
+// when it no longer matches (a resolved anomaly is not open); SQLite
+// ignores the clause because its writers are serialised (_txlock=immediate).
+func (w *writer) locked() *gorm.DB {
+	return w.tx.Clauses(clause.Locking{Strength: "UPDATE"})
+}
+
 // Apply commits a run (Lifecycle): per scope and currency it opens,
 // reopens, escalates or updates anomalies for the candidates, counts the
 // in-band windows towards resolving them, writes anomalous windows to the
@@ -151,7 +163,7 @@ func checkCandidates(cands []Candidate) error {
 // openAnomaly loads the scope's open or acknowledged anomaly in a currency.
 func (w *writer) openAnomaly(scope Key, currency string) (*models.SpendAnomaly, error) {
 	var a models.SpendAnomaly
-	err := w.tx.Where("scope_type = ? AND scope_id = ? AND currency = ? AND status IN ?",
+	err := w.locked().Where("scope_type = ? AND scope_id = ? AND currency = ? AND status IN ?",
 		string(scope.Type), scope.ID, currency, openStatuses).Take(&a).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
@@ -179,7 +191,7 @@ func (w *writer) applyCandidate(c Candidate, at time.Time) error {
 	// The same window was already recorded: marked expected by an
 	// administrator (an early signal of the day, again), or resolved.
 	var same models.SpendAnomaly
-	err = w.tx.Where("scope_type = ? AND scope_id = ? AND granularity = ? AND window_start = ? AND currency = ?",
+	err = w.locked().Where("scope_type = ? AND scope_id = ? AND granularity = ? AND window_start = ? AND currency = ?",
 		string(c.Scope.Type), c.Scope.ID, string(c.Window.Granularity), c.Window.Start, c.Currency).Take(&same).Error
 	switch {
 	case err == nil && same.Status == models.SpendAnomalyStatusExpected:
@@ -191,7 +203,7 @@ func (w *writer) applyCandidate(c Candidate, at time.Time) error {
 	}
 
 	var recent models.SpendAnomaly
-	err = w.tx.Where("scope_type = ? AND scope_id = ? AND currency = ? AND status = ? AND resolved_at >= ?",
+	err = w.locked().Where("scope_type = ? AND scope_id = ? AND currency = ? AND status = ? AND resolved_at >= ?",
 		string(c.Scope.Type), c.Scope.ID, c.Currency, models.SpendAnomalyStatusResolved, at.Add(-reopenWithin)).
 		Order("resolved_at DESC").Take(&recent).Error
 	switch {
@@ -328,7 +340,7 @@ func (w *writer) advanceWatermark(run RunResult, at time.Time) error {
 	if err := w.tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&st).Error; err != nil {
 		return fmt.Errorf("create spend anomaly state: %w", err)
 	}
-	if err := w.tx.Take(&st, models.SpendAnomalyStateID).Error; err != nil {
+	if err := w.locked().Take(&st, models.SpendAnomalyStateID).Error; err != nil {
 		return fmt.Errorf("load spend anomaly state: %w", err)
 	}
 	var col string

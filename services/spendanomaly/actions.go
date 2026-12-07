@@ -41,7 +41,7 @@ func (s *Store) Resolve(ctx context.Context, id, actorID uint, reason string) (*
 func (s *Store) act(ctx context.Context, id, actorID uint, reason string, action Action, from []string) (*models.SpendAnomaly, error) {
 	var a models.SpendAnomaly
 	err := s.tx(ctx, func(w *writer) error {
-		if err := w.tx.Take(&a, id).Error; err != nil {
+		if err := w.locked().Take(&a, id).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrNotFound
 			}
@@ -84,8 +84,8 @@ func (s *Store) act(ctx context.Context, id, actorID uint, reason string, action
 func (s *Store) MuteCreated(ctx context.Context, mute models.SpendAnomalyMute) error {
 	return s.tx(ctx, func(w *writer) error {
 		var open []models.SpendAnomaly
-		if err := w.tx.Where("scope_type = ? AND scope_id = ? AND status IN ?",
-			mute.ScopeType, mute.ScopeID, openStatuses).Find(&open).Error; err != nil {
+		if err := w.locked().Where("scope_type = ? AND scope_id = ? AND status IN ?",
+			mute.ScopeType, mute.ScopeID, openStatuses).Order("id").Find(&open).Error; err != nil {
 			return fmt.Errorf("load open spend anomalies: %w", err)
 		}
 		at := s.now().UTC()
@@ -104,10 +104,12 @@ func (s *Store) MuteCreated(ctx context.Context, mute models.SpendAnomalyMute) e
 }
 
 // resolveOpen resolves every open or acknowledged anomaly matching where
-// with reason (scope removal, edition change).
+// with reason (scope removal, edition change). Rows are locked in id order,
+// so two sweeps over overlapping scopes do not deadlock; one resolved by a
+// concurrent writer is skipped (one cost.anomaly.resolved per anomaly).
 func (w *writer) resolveOpen(reason ResolveReason, at time.Time, where string, args ...any) (int, error) {
 	var open []models.SpendAnomaly
-	q := w.tx.Where("status IN ?", openStatuses).Where(where, args...)
+	q := w.locked().Where("status IN ?", openStatuses).Where(where, args...).Order("id")
 	if err := q.Find(&open).Error; err != nil {
 		return 0, fmt.Errorf("load open spend anomalies: %w", err)
 	}
