@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strconv"
@@ -65,7 +66,7 @@ func main() {
 
 	// Set up early console logging before config is loaded
 	// This ensures consistent log format from the very start
-	setupEarlyLogging()
+	setupEarlyLogging(os.Stdout)
 
 	// Show version if requested
 	if *version {
@@ -82,7 +83,7 @@ func main() {
 	}
 
 	// Reconfigure logging based on config (may switch to JSON if explicitly requested)
-	setupLogging(cfg.Observability)
+	setupLogging(cfg.Observability, os.Stdout)
 
 	// An edge serves no /api/v1 management API, so an admin token minted
 	// there could never be used. Refuse before touching the database.
@@ -651,16 +652,12 @@ func runShutdown(ctx context.Context, s shutdownSteps) {
 	}
 }
 
-// setupEarlyLogging sets up console logging before config is loaded
-// This ensures consistent log format from the very start of the application
-// Also applies LOG_LEVEL from environment so config-loading logs respect it
-func setupEarlyLogging() {
-	zerolog.TimeFieldFormat = zerolog.TimeFormatUnix
-	log.Logger = log.Output(zerolog.ConsoleWriter{
-		Out:        os.Stdout,
-		TimeFormat: "2006-01-02T15:04:05.000-0700",
-		NoColor:    false,
-	}).Hook(logger.TraceHook) // trace_id/span_id on lines logged with a traced context
+// setupEarlyLogging sets up logging before config is loaded, writing to w.
+// It applies LOG_FORMAT and LOG_LEVEL from the environment (main pre-loads
+// the .env file) so config-loading lines already use the configured format
+// and level.
+func setupEarlyLogging(w io.Writer) {
+	log.Logger = buildLogger(os.Getenv("LOG_FORMAT"), w)
 
 	// Apply log level early from environment variable
 	// This ensures logs during config.Load() respect the configured level
@@ -671,8 +668,8 @@ func setupEarlyLogging() {
 	}
 }
 
-// setupLogging configures the global logger based on configuration
-func setupLogging(cfg config.ObservabilityConfig) {
+// setupLogging configures the global logger from configuration, writing to w.
+func setupLogging(cfg config.ObservabilityConfig, w io.Writer) {
 	// Set log level
 	level, err := zerolog.ParseLevel(cfg.LogLevel)
 	if err != nil {
@@ -680,14 +677,24 @@ func setupLogging(cfg config.ObservabilityConfig) {
 	}
 	zerolog.SetGlobalLevel(level)
 
-	// Configure output format
-	if cfg.LogFormat == "json" {
-		// JSON format for structured logging (machine-readable)
+	log.Logger = buildLogger(cfg.LogFormat, w)
+}
+
+// buildLogger returns the edge logger for format ("json"; anything else is
+// console text) writing to w. Both carry the trace hook, so lines logged with
+// a traced context get trace_id and span_id.
+func buildLogger(format string, w io.Writer) zerolog.Logger {
+	if format == "json" {
+		// One JSON object per line (machine-readable)
 		zerolog.TimeFieldFormat = time.RFC3339Nano
-		log.Logger = log.With().Timestamp().Logger()
+		return zerolog.New(w).With().Timestamp().Logger().Hook(logger.TraceHook)
 	}
-	// For text format, we already set up console logging in setupEarlyLogging()
-	// so no need to reconfigure unless switching to JSON
+	zerolog.TimeFieldFormat = zerolog.TimeFormatUnix
+	return zerolog.New(zerolog.ConsoleWriter{
+		Out:        w,
+		TimeFormat: "2006-01-02T15:04:05.000-0700",
+		NoColor:    false,
+	}).With().Timestamp().Logger().Hook(logger.TraceHook)
 }
 
 // adminTokenAllowed refuses -create-admin-token where no management API
