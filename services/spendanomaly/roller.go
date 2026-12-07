@@ -465,15 +465,24 @@ func hourRangeSQL(db *gorm.DB) string {
 	if db.Dialector.Name() == "postgres" {
 		return "time_stamp >= ? AND time_stamp < ?"
 	}
+	// SQLite keeps time_stamp as text in the writer's zone. The bucket range
+	// is exact; the text range, widened by sqliteZoneSlack on each side,
+	// keeps idx_llm_chat_records_time in use.
 	b := hourBucketSQL(db)
-	return b + " >= ? AND " + b + " < ?"
+	return "time_stamp >= ? AND time_stamp < ? AND " + b + " >= ? AND " + b + " < ?"
 }
+
+// sqliteZoneSlack covers every UTC offset (-12h to +14h) with a margin.
+const sqliteZoneSlack = 15 * time.Hour
 
 func hourRangeArgs(db *gorm.DB, from, to time.Time) []any {
 	if db.Dialector.Name() == "postgres" {
 		return []any{from, to}
 	}
-	return []any{from.UTC().Format(hourBucketLayout), to.UTC().Format(hourBucketLayout)}
+	return []any{
+		from.UTC().Add(-sqliteZoneSlack), to.UTC().Add(sqliteZoneSlack),
+		from.UTC().Format(hourBucketLayout), to.UTC().Format(hourBucketLayout),
+	}
 }
 
 func parseHourBucket(s string) (time.Time, error) {
