@@ -168,6 +168,11 @@ func convertCandidates(candidates []*genai.Candidate, usage *genai.UsageMetadata
 							id = EncodeSignatureID(sig)
 						}
 					}
+					if id == "" {
+						// Tyk: a call without a signature still gets an ID
+						// (NewToolCallID).
+						id = NewToolCallID()
+					}
 					b, err := json.Marshal(v.Args)
 					if err != nil {
 						return nil, err
