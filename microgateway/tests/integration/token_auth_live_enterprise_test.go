@@ -3,9 +3,10 @@
 // tests/integration/token_auth_live_enterprise_test.go
 //
 // TAS-51 criterion 1 against real identity providers: a client-credentials
-// token from Auth0 or Microsoft Entra ID authenticates on an assembled microgateway with no
-// plugins and resolves to the App its client is bound to, and the refusals
-// a real token can produce are 401s with their reason logged.
+// token from Auth0 or Microsoft Entra ID authenticates on an assembled
+// microgateway with no plugins and resolves to the App its client is bound
+// to, and the refusals a real token can produce are 401s with their reason
+// logged.
 //
 // Credentials come from the environment, never the tree. Load them from
 // test-secrets/vendors.env:
@@ -86,7 +87,8 @@ func auth0IDP(t *testing.T) liveIDP {
 // entraIDP is the Entra ID app registration (ENTRA_*). Its v2.0 tokens fit
 // the default claims (tenant tid, client azp); aud is the API's bare app ID,
 // so the audience is ENTRA_SCOPE (api://<app id>/.default) without its URI
-// parts.
+// parts, which assumes the default App ID URI. ENTRA_TENANT_ID is the tenant
+// GUID (the tid claim), not a domain.
 func entraIDP(t *testing.T) liveIDP {
 	t.Helper()
 	tenant, id, secret, scope := os.Getenv("ENTRA_TENANT_ID"), os.Getenv("ENTRA_CLIENT_ID"), os.Getenv("ENTRA_CLIENT_SECRET"), os.Getenv("ENTRA_SCOPE")
