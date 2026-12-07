@@ -44,6 +44,16 @@ func New(ctx context.Context, opts ...Option) (*GoogleAI, error) {
 		model: clientOptions.DefaultModel, // Store the default model
 	}
 
+	if clientOptions.ThoughtSignatures {
+		// Tyk: carry Gemini 3 thought signatures (WithThoughtSignatures).
+		o, err := SignatureHTTPClientOption(ctx, clientOptions.ClientOptions)
+		if err != nil {
+			return gi, err
+		}
+		clientOptions.ClientOptions = append(clientOptions.ClientOptions, o)
+		gi.opts = clientOptions
+	}
+
 	client, err := genai.NewClient(ctx, clientOptions.ClientOptions...)
 	if err != nil {
 		return gi, err

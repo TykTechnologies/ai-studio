@@ -31,7 +31,7 @@ func TestSignatureCarrier(t *testing.T) {
 		"half chunks": iotest.HalfReader(strings.NewReader(stream)),
 	} {
 		t.Run(name, func(t *testing.T) {
-			out, err := io.ReadAll(newSignatureCarrier(io.NopCloser(r)))
+			out, err := io.ReadAll(newSignatureCarrier(io.NopCloser(r), nil))
 			require.NoError(t, err)
 			var chunks []map[string]any
 			require.NoError(t, json.Unmarshal(out, &chunks), string(out))
@@ -51,13 +51,13 @@ func TestSignatureCarrier(t *testing.T) {
 	// An object over the buffer limit is passed on unchanged, and the next
 	// one is carried again.
 	big := `{"candidates":[{"content":{"parts":[{"text":"` + strings.Repeat("x", maxCarriedObject) + `"},{"functionCall":{"name":"f"},"thoughtSignature":"SIG"}]}}]}`
-	out2, err := io.ReadAll(newSignatureCarrier(io.NopCloser(strings.NewReader("[" + big + "," + signed + "]"))))
+	out2, err := io.ReadAll(newSignatureCarrier(io.NopCloser(strings.NewReader("["+big+","+signed+"]")), nil))
 	require.NoError(t, err)
 	assert.Equal(t, "["+big+",", string(out2[:len(big)+2]))
 	assert.Contains(t, string(out2[len(big)+2:]), googleai.ThoughtSignatureArg)
 
 	// A single object (not an array) is carried too.
-	out, err := io.ReadAll(newSignatureCarrier(io.NopCloser(strings.NewReader(signed))))
+	out, err := io.ReadAll(newSignatureCarrier(io.NopCloser(strings.NewReader(signed)), nil))
 	require.NoError(t, err)
 	assert.Contains(t, string(out), googleai.ThoughtSignatureArg)
 }

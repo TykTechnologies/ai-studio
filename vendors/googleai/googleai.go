@@ -223,6 +223,9 @@ func setupGoogleDriver(connDef *models.LLM, llmSettings *models.LLMSettings) (ll
 	// Always passed, even when empty: the client must refuse an empty key,
 	// never fill it from the host environment.
 	opts = append(opts, googleai.WithAPIKey(connDef.APIKey))
+	// Studio's own calls (chat) do not go through the proxy's loopback
+	// transport, so the client carries Gemini 3 thought signatures itself.
+	opts = append(opts, googleai.WithThoughtSignatures())
 
 	if llmSettings != nil {
 		opts = append(opts, googleai.WithDefaultModel(llmSettings.ModelName))

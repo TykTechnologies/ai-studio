@@ -3,6 +3,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
@@ -59,7 +60,10 @@ func (a *PluginManagerAdapter) ExecutePluginChain(llmID uint, hookType string, i
 	ctx := convertMapToPluginContext(pluginCtx)
 
 	// Convert input map to appropriate interface type
-	convertedInput := convertMapToPluginRequest(input, hookType)
+	convertedInput, err := convertMapToPluginRequest(input, hookType)
+	if err != nil {
+		return nil, err
+	}
 
 	result, err := a.manager.ExecutePluginChain(llmID, ht, convertedInput, ctx)
 	if err != nil {
@@ -258,11 +262,19 @@ func convertPluginResultToMap(result interface{}, hookType string) map[string]in
 // convertMapToPluginRequest converts a hook input to the plugin request type
 // for hookType and logs its metadata. Hook inputs carry the caller's
 // credential, headers and bodies, so the logs hold metadata only (TAS-67).
-func convertMapToPluginRequest(input interface{}, hookType string) interface{} {
-	req := buildPluginRequest(input, hookType)
+// A malformed input is an error, which fails the request, not the gateway.
+func convertMapToPluginRequest(input interface{}, hookType string) (interface{}, error) {
+	req, err := buildPluginRequest(input, hookType)
+	if err != nil {
+		return nil, err
+	}
 	logPluginRequestMetadata(hookType, req)
-	return req
+	return req, nil
 }
+
+// errPostAuthNoRequest is returned for a post-auth hook input without the
+// nested request map.
+var errPostAuthNoRequest = errors.New("post-auth plugin input has no nested request")
 
 // logPluginRequestMetadata logs a converted hook input without any credential,
 // header name or value, or body: only sizes, counts and routing fields.
@@ -310,7 +322,7 @@ func pluginRequestMetadata(ev *zerolog.Event, r *interfaces.PluginRequest) *zero
 	return ev
 }
 
-func buildPluginRequest(input interface{}, hookType string) interface{} {
+func buildPluginRequest(input interface{}, hookType string) (interface{}, error) {
 	if inputMap, ok := input.(map[string]interface{}); ok {
 		log.Debug().Str("hook_type", hookType).Msg("Input is a map, proceeding with conversion")
 		switch hookType {
@@ -336,7 +348,7 @@ func buildPluginRequest(input interface{}, hookType string) interface{} {
 			if ctx, ok := inputMap["context"].(map[string]interface{}); ok {
 				req.Context = convertMapToPluginContext(ctx)
 			}
-			return req
+			return req, nil
 			
 		case "post_auth":
 			// For post-auth plugins, extract the nested request data and preserve auth context
@@ -383,10 +395,12 @@ func buildPluginRequest(input interface{}, hookType string) interface{} {
 				
 				enriched.PluginRequest = req
 			} else {
-				log.Fatal().Msg("FATAL: Post-auth plugin missing nested request data")
+				log.Error().Str("hook_type", hookType).Str("request_type", fmt.Sprintf("%T", inputMap["request"])).
+					Msg("Post-auth plugin input has no nested request; failing the request")
+				return nil, errPostAuthNoRequest
 			}
 
-			return enriched
+			return enriched, nil
 
 		case "auth":
 			// For auth plugins, create AuthRequest structure
@@ -421,7 +435,7 @@ func buildPluginRequest(input interface{}, hookType string) interface{} {
 				}
 				authReq.Request = pluginReq
 			}
-			return authReq
+			return authReq, nil
 
 		case "on_response":
 			resp := &interfaces.ResponseData{}
@@ -443,11 +457,11 @@ func buildPluginRequest(input interface{}, hookType string) interface{} {
 			if ctx, ok := inputMap["context"].(map[string]interface{}); ok {
 				resp.Context = convertMapToPluginContext(ctx)
 			}
-			return resp
+			return resp, nil
 
 		default:
-			return input
+			return input, nil
 		}
 	}
-	return input
+	return input, nil
 }

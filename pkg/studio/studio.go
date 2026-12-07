@@ -293,6 +293,9 @@ func New(opts Options) (_ *Studio, err error) {
 	if opts.Logger != nil {
 		logger.Use(*opts.Logger)
 	}
+	if hostOwnsOTel(opts) {
+		otelsetup.LeaveErrorHandlerToHost()
+	}
 	api.SetBuildInfo(opts.Version, opts.BuildHash, opts.BuildTime)
 
 	if err := edition.CheckRegistered(); err != nil {
@@ -1135,4 +1138,12 @@ func (s *Studio) LicenseStatus() LicenseStatus {
 		sort.Strings(st.Entitlements)
 	}
 	return st
+}
+
+// hostOwnsOTel reports whether the host supplied an OpenTelemetry provider,
+// so the OpenTelemetry globals, error handler included, are the host's.
+// A host Logger alone does not count: Studio then sets up its own export,
+// and its rate-limited error handler logs through that Logger.
+func hostOwnsOTel(opts Options) bool {
+	return opts.TracerProvider != nil || opts.MeterProvider != nil
 }
