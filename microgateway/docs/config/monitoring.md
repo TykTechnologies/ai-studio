@@ -144,7 +144,7 @@ HEALTH_CHECK_TIMEOUT=30s
 ```bash
 # Logging configuration
 LOG_LEVEL=info              # debug, info, warn, error
-LOG_FORMAT=json             # json, text
+LOG_FORMAT=json             # json, text (default text)
 LOG_OUTPUT=stdout           # stdout, file, both
 
 # Log file configuration
@@ -184,18 +184,12 @@ LOG_FORMAT=json
 LOG_FORMAT=text
 # Human-readable logging for development
 
-# Example JSON log entry:
-{
-  "timestamp": "2024-01-01T12:00:00Z",
-  "level": "info",
-  "service": "microgateway",
-  "request_id": "req_abc123",
-  "app_id": 1,
-  "message": "LLM request processed",
-  "latency_ms": 1250,
-  "status_code": 200
-}
+# Example JSON log line (trace_id and span_id appear on lines logged
+# for a traced request):
+{"level":"error","time":"2026-12-07T05:48:36.089909174Z","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7","message":"Upstream URL blocked by SSRF policy: upstream host \"172.20.0.251\" is an internal address — blocked by LLM_UPSTREAM_BLOCK_INTERNAL"}
 ```
+
+`LOG_FORMAT` defaults to `text`. In `json` mode every line from the Microgateway's logger is one JSON object with `level`, `time` (RFC 3339 with nanoseconds) and `message`, including lines logged while configuration loads and lines from the AI Studio packages it runs, such as the proxy. Some lines from the database, licensing and request error paths still print as plain text.
 
 ## Distributed Tracing
 
