@@ -228,6 +228,10 @@ type Studio struct {
 	// clusterParts is this replica's cluster membership: node, event log,
 	// relay, leader lease and replica signals.
 	clusterParts
+	// nodeID identifies this replica (cluster node, event origin).
+	nodeID string
+	// spendAnomalies runs spend anomaly detection (nil when it is off).
+	spendAnomalies *spendAnomalies
 	// relayed applies other replicas' changes to this replica's caches.
 	relayed *relayedChanges
 	// edgePayloads hands this replica's plugins the edge payloads headless
@@ -553,6 +557,7 @@ func New(opts Options) (_ *Studio, err error) {
 	if nodeID == "" {
 		nodeID = cluster.NewNodeID()
 	}
+	s.nodeID = nodeID
 	if err := s.joinCluster(backgroundCtx, s.db, nodeID, opts.Version, cluster.NodeOptions{
 		Label: nodeLabel(opts.NodeLabel, DefaultNodeLabel),
 		Secrets: cluster.SharedSecrets{
@@ -921,6 +926,8 @@ func (s *Studio) wireEventBus(bus eventbridge.Bus) {
 	// events, and this replica about theirs.
 	s.watchRelayedChanges(bus)
 	s.startRelay(bus, cluster.RelayOptions{})
+
+	s.spendAnomalies = startSpendAnomalies(s.conf.SpendAnomalies, s.db, bus, s.nodeID)
 }
 
 // controlServerConfig is the gRPC control server's configuration, for a full
@@ -1043,6 +1050,7 @@ func (s *Studio) stop(ctx context.Context) error {
 		s.pushes.Stop()
 	}
 	s.edgePayloads.stop()
+	s.spendAnomalies.stop()
 	s.relayed.stop()
 	s.stopCluster(ctx)
 	if s.analyticsTee != nil {

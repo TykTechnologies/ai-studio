@@ -209,3 +209,28 @@ func TestRelay_SkipsUndecodableEvents(t *testing.T) {
 	require.Eventually(t, func() bool { return len(b.seen.byTopic("system.app.updated")) == 1 }, 10*time.Second, 20*time.Millisecond)
 	assert.Equal(t, uint64(1), b.relay.Stats().Received)
 }
+
+// Spend anomaly events (cost.anomaly.*) are published locally by the
+// leader's outbox and relayed so plugins on every replica receive them,
+// once, with the same event ID and marked relayed (subscribers that act
+// once per event skip relayed copies); one an edge sent is not.
+func TestRelay_CarriesCostAnomalyEvents(t *testing.T) {
+	c := newTestCluster(t)
+	a := c.startRelayReplica("a", RelayOptions{})
+	b := c.startRelayReplica("b", RelayOptions{})
+	ev := busPublish(t, a.bus, "cost.anomaly.opened", eventbridge.DirLocal)
+	require.Eventually(t, func() bool { return len(b.seen.byTopic("cost.anomaly.opened")) == 1 },
+		10*time.Second, 20*time.Millisecond)
+	got := b.seen.byTopic("cost.anomaly.opened")[0]
+	assert.Equal(t, ev.ID, got.ID)
+	assert.Equal(t, "a", got.RelayedFrom)
+	time.Sleep(200 * time.Millisecond)
+	assert.Len(t, a.seen.byTopic("cost.anomaly.opened"), 1, "not relayed back to its origin")
+}
+
+func TestRelayedByDefault_CostAnomalyEvents(t *testing.T) {
+	assert.True(t, RelayedByDefault(eventbridge.Event{Topic: "cost.anomaly.opened", Dir: eventbridge.DirLocal}))
+	assert.True(t, RelayedByDefault(eventbridge.Event{Topic: "cost.anomaly.resolved", Dir: eventbridge.DirLocal}))
+	assert.False(t, RelayedByDefault(eventbridge.Event{Topic: "cost.anomaly.opened", Dir: eventbridge.DirLocal, FromEdge: true}))
+	assert.False(t, RelayedByDefault(eventbridge.Event{Topic: "cost.anomalyx", Dir: eventbridge.DirLocal}))
+}
