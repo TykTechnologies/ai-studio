@@ -12,7 +12,7 @@ Most people never need to open the Embedders page: when you configure a data sou
 | Privacy score | The LLM provider's | Its own |
 | Good for | Reusing a provider you already configured (for example OpenAI) | A dedicated embedding service, such as a local model behind an OpenAI-compatible API |
 
-**API compatibility** is the client AI Studio uses, not who serves the model. A Hugging Face model served through an OpenAI-compatible endpoint uses `openai`. The choices are the vendors whose drivers support embeddings: OpenAI, Ollama, Google AI, Vertex and Hugging Face. For Vertex, the endpoint is `project:location`.
+**API compatibility** is the client AI Studio uses, not who serves the model. A Hugging Face model served through an OpenAI-compatible endpoint uses `openai`. The choices are the vendors whose drivers support embeddings: OpenAI, Ollama, Google AI, Vertex and Hugging Face. For Vertex, the endpoint is `project:location` (a region, `us`, `eu` or `global`; a domain-scoped project such as `example.com:my-project` works) or a URL ending in `/v1/projects/{project}/locations/{location}`, the same forms as a [Vertex LLM](llm-management.md). Embeddings are computed in that location. Google does not serve every embedding model in every location (when this was tested, the `eu` multi-region served neither `gemini-embedding-001` nor `text-embedding-005`), so pick a location that serves the embedding model.
 
 API keys can be [Secrets](./secrets.md) references (`$SECRET/NAME`), as on LLM providers. An embedder that needs a key and has none is refused; the key is never read from the host environment.
 

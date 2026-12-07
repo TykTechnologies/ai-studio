@@ -137,7 +137,7 @@ Complete reference for all microgateway environment variables organized by funct
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `LOG_LEVEL` | info | Logging level: debug, info, warn, error |
-| `LOG_FORMAT` | json | Log format: json or text |
+| `LOG_FORMAT` | text | Log format: `json` (one JSON object per line) or `text` (console). The Docker image and the Compose files set `json` |
 | `LOG_FILE_PATH` | - | Log file path (empty = stdout only) |
 
 ### Proxy Logging
