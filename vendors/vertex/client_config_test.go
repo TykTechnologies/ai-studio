@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -146,7 +147,16 @@ func newFakeVertexREST(t *testing.T) *fakeVertexREST {
 		w.Header().Set("Content-Type", "application/json")
 		var body any
 		switch {
-		case len(r.URL.Path) > 8 && r.URL.Path[len(r.URL.Path)-8:] == ":predict":
+		case strings.HasSuffix(r.URL.Path, ":streamGenerateContent"):
+			// REST streams are a JSON array of responses.
+			body = []any{
+				map[string]any{"candidates": []any{map[string]any{"content": map[string]any{"role": "model", "parts": []any{map[string]any{"text": "hel"}}}}}},
+				map[string]any{
+					"candidates":    []any{map[string]any{"content": map[string]any{"role": "model", "parts": []any{map[string]any{"text": "lo"}}}, "finishReason": 1}},
+					"usageMetadata": map[string]any{"promptTokenCount": 1, "candidatesTokenCount": 1, "totalTokenCount": 2},
+				},
+			}
+		case strings.HasSuffix(r.URL.Path, ":predict"):
 			body = map[string]any{"predictions": []any{map[string]any{"embeddings": map[string]any{"values": []float64{0.25, 0.5}}}}}
 		default:
 			body = map[string]any{
@@ -177,6 +187,18 @@ func TestClientConfig_URLEndpointRESTRoundTrip(t *testing.T) {
 	require.NotEmpty(t, resp.Choices)
 	assert.Equal(t, "hello", resp.Choices[0].Content)
 
+	// Studio Chat streams.
+	var chunks []string
+	resp, err = chat.GenerateContent(context.Background(), []llms.MessageContent{llms.TextParts(llms.ChatMessageTypeHuman, "hi")}, llms.WithModel("gemini-2.5-flash"),
+		llms.WithStreamingFunc(func(_ context.Context, chunk []byte) error {
+			chunks = append(chunks, string(chunk))
+			return nil
+		}))
+	require.NoError(t, err)
+	require.NotEmpty(t, resp.Choices)
+	assert.Equal(t, "hello", resp.Choices[0].Content)
+	assert.Equal(t, []string{"hel", "lo"}, chunks)
+
 	emb, err := setupVertexEmbedClient(&models.EmbedderSpec{EmbedderID: 51, Vendor: models.VERTEX, Endpoint: endpoint, Model: "text-embedding-005", APIKey: key})
 	require.NoError(t, err)
 	vecs, err := emb.CreateEmbedding(context.Background(), []string{"hi"})
@@ -187,9 +209,10 @@ func TestClientConfig_URLEndpointRESTRoundTrip(t *testing.T) {
 	defer f.mu.Unlock()
 	assert.Equal(t, []string{
 		"/gw/v1beta1/projects/my-proj/locations/eu/publishers/google/models/gemini-2.5-flash:generateContent",
+		"/gw/v1beta1/projects/my-proj/locations/eu/publishers/google/models/gemini-2.5-flash:streamGenerateContent",
 		"/gw/v1beta1/projects/my-proj/locations/eu/publishers/google/models/text-embedding-005:predict",
 	}, f.paths, "configured project and location (no us-central1), under the URL's path prefix")
-	require.Len(t, f.auth, 2)
+	require.Len(t, f.auth, 3)
 	for _, a := range f.auth {
 		assert.Regexp(t, `^Bearer sa-\d+$`, a, "the credential chain's token")
 	}
