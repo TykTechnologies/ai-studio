@@ -1,0 +1,119 @@
+# .github/workflows/claude-review-tests.yml
+#
+# Runs the tests for the packages a PR touches, for the Claude review
+# (claude-review.yml) to read. This is the only part of the review that runs
+# the PR's code, so it gets no secrets and a read-only token.
+#
+# Why a separate pull_request workflow: a pull_request_target job runs in the
+# base branch's context, so PR code running there could reach that job's
+# secrets (through the runner's memory) and write to main's Actions cache. A
+# pull_request run gets neither: its cache scope is the PR's, and nothing here
+# references a secret. A PR can edit this file, so it is not trusted: its
+# results are data for Claude, never a gate. CI (ci-test.yml) stays the test
+# gate.
+#
+# Community Edition only: the enterprise submodule is private and would need
+# a token.
+
+name: Claude Review Tests
+
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened]
+
+concurrency:
+  group: claude-review-tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    # Same filter as claude-review.yml (this copy saves runner time; the
+    # copy there is the one that matters).
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.id == 2444409
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The same stub CI uses for Community Edition builds (ci-test.yml): the
+      # microgateway module imports the enterprise module directly.
+      - name: Create enterprise stub
+        run: |
+          mkdir -p enterprise
+          cat > enterprise/go.mod << 'EOF'
+          module github.com/TykTechnologies/ai-studio-enterprise/v2
+
+          go 1.26.5
+          EOF
+
+      - name: Create placeholders for embeds
+        run: |
+          mkdir -p docs/site/dist ui/admin-frontend/build
+          echo "placeholder" > docs/site/dist/index.html
+          echo "placeholder" > ui/admin-frontend/build/index.html
+          cp dev/.env.dev .env
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # Packages with changed .go files, split by module. Directories under
+      # the submodules and deleted directories are skipped.
+      - name: Run tests for the changed packages
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir -p review-tests
+          out=review-tests
+          base=$(git merge-base "$BASE_SHA" HEAD)
+          git diff --name-only "$base" HEAD -- '*.go' > "$out/changed-go-files.txt"
+
+          root=() mg=()
+          while read -r d; do
+            [ -d "$d" ] || continue
+            case "$d" in
+              enterprise|enterprise/*|community|community/*|tyk-internal|tyk-internal/*) ;;
+              microgateway) mg+=(".") ;;
+              microgateway/*) mg+=("./${d#microgateway/}") ;;
+              *) root+=("./$d") ;;
+            esac
+          done < <(xargs -r -n1 dirname < "$out/changed-go-files.txt" | sort -u)
+
+          status=0
+          {
+            echo "# Tests for the changed packages (CE, -short)"
+            echo
+            echo "Changed Go files: $(wc -l < "$out/changed-go-files.txt")"
+          } > "$out/summary.md"
+
+          if [ ${#root[@]} -gt 0 ]; then
+            GOWORK=off go test -short -timeout 20m "${root[@]}" > "$out/root.txt" 2>&1 || status=1
+            echo "Root module (${#root[@]} dirs): $([ -s "$out/root.txt" ] && tail -n1 "$out/root.txt")" >> "$out/summary.md"
+          fi
+          if [ ${#mg[@]} -gt 0 ]; then
+            (cd microgateway && go test -short -timeout 20m "${mg[@]}") > "$out/microgateway.txt" 2>&1 || status=1
+            echo "Microgateway module (${#mg[@]} dirs): $([ -s "$out/microgateway.txt" ] && tail -n1 "$out/microgateway.txt")" >> "$out/summary.md"
+          fi
+          echo "Exit status: $status" >> "$out/summary.md"
+          cat "$out/summary.md"
+          exit $status
+
+      - name: Upload results for the review
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-tests
+          path: review-tests/
+          retention-days: 3
