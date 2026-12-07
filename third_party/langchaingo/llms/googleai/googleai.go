@@ -154,25 +154,10 @@ func convertCandidates(candidates []*genai.Candidate, usage *genai.UsageMetadata
 					}
 				case genai.FunctionCall:
 					// Tyk: a thought signature the transport put in the args
-					// moves to the tool call's ID (thought_signature.go).
-					id := ""
-					if sig, ok := v.Args[ThoughtSignatureArg].(string); ok {
-						args := make(map[string]any, len(v.Args))
-						for k, a := range v.Args {
-							if k != ThoughtSignatureArg {
-								args[k] = a
-							}
-						}
-						v.Args = args
-						if sig != "" {
-							id = EncodeSignatureID(sig)
-						}
-					}
-					if id == "" {
-						// Tyk: a call without a signature still gets an ID
-						// (NewToolCallID).
-						id = NewToolCallID()
-					}
+					// moves to the tool call's ID; a call without one still
+					// gets an ID (thought_signature.go).
+					var id string
+					v.Args, id = ToolCallIDFromArgs(v.Args)
 					b, err := json.Marshal(v.Args)
 					if err != nil {
 						return nil, err
@@ -255,21 +240,9 @@ func convertParts(parts []llms.ContentPart) ([]genai.Part, error) {
 				return convertedParts, err
 			}
 			// Tyk: a tool call ID carrying a thought signature hands it back
-			// in the args, for the transport to restore on the part. A value a
-			// client put under the reserved key itself counts only if it is
-			// a usable signature, and an ID's signature takes precedence.
-			if v, present := argsMap[ThoughtSignatureArg]; present {
-				delete(argsMap, ThoughtSignatureArg)
-				if sig, ok := usableSignature(v); ok {
-					argsMap[ThoughtSignatureArg] = sig
-				}
-			}
-			if sig, ok := DecodeSignatureID(p.ID); ok {
-				if argsMap == nil {
-					argsMap = map[string]any{}
-				}
-				argsMap[ThoughtSignatureArg] = sig
-			}
+			// in the args, for the transport to restore on the part
+			// (thought_signature.go).
+			argsMap = ArgsWithSignature(p.ID, argsMap)
 			out = genai.FunctionCall{
 				Name: fc.Name,
 				Args: argsMap,

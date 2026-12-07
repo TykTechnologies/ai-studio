@@ -23,6 +23,9 @@ type Options struct {
 	DefaultTopP           float64
 	HarmThreshold         HarmBlockThreshold
 
+	// Tyk: ThoughtSignatures is set by WithThoughtSignatures.
+	ThoughtSignatures bool
+
 	// Tyk: REST records WithRest, so the Vertex embeddings client (which is
 	// not a genai client and cannot read genai.WithREST) uses REST too.
 	REST bool

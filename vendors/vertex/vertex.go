@@ -174,6 +174,9 @@ func setupVertexDriver(connDef *models.LLM, llmSettings *models.LLMSettings) (ll
 	opts := []googleai.Option{
 		googleai.WithCloudProject(project),
 		googleai.WithCloudLocation(location),
+		// Studio's own calls (chat) do not go through the proxy's loopback
+		// transport, so the client carries Gemini 3 thought signatures itself.
+		googleai.WithThoughtSignatures(),
 	}
 	if llmSettings != nil && llmSettings.ModelName != "" {
 		// The chat's model, as for Google AI; otherwise the client default.
