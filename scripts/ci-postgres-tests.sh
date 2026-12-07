@@ -91,8 +91,9 @@ mgw-cluster|microgateway||||./tests/cluster/
 # full-sync test runs on Postgres only. Token revocation, owner disable and
 # token auto-provisioning (TAS-51) run their Postgres variants (revocation
 # and owner disable with a change through the other replica) only with
-# DATABASE_URL set.
-ent-mgw-cluster|microgateway|enterprise|TestE2E_CredentialSync_|TestE2E_CredentialChanged_|TestE2E_TokenRevocation|TestE2E_OwnerDisableRevokesTheAppKey|TestE2E_TokenAutoProvisioning||./tests/cluster/
+# DATABASE_URL set; so do the issuer-disable and two-edge provisioning
+# timings.
+ent-mgw-cluster|microgateway|enterprise|TestE2E_CredentialSync_|TestE2E_CredentialChanged_|TestE2E_TokenRevocation|TestE2E_OwnerDisableRevokesTheAppKey|TestE2E_TokenAutoProvisioning|TestE2E_TokenIssuerDisable|TestE2E_TokenProvisioningTwoEdges||./tests/cluster/
 # FIPS 140-3 cross-build migration (std -> FIPS -> std, on SQLite and
 # Postgres, with fips140=on and fips140=only): each test builds its package
 # as a standard and a GOFIPS140=v1.0.0 test binary and runs them in turn on
