@@ -121,6 +121,12 @@ func (p *URLPolicy) Validate(raw string) (*url.URL, error) {
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
+		// url.Parse's error quotes the whole URL, credentials and query
+		// included; keep only the reason.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
 		return nil, p.fail("url is not valid: %v", err)
 	}
 	scheme := strings.ToLower(u.Scheme)

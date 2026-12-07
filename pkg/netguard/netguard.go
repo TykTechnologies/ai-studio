@@ -243,7 +243,7 @@ func validateUpstreamURL(u *url.URL, checkInternal bool, exempt Exemption) error
 
 	host := strings.ToLower(u.Hostname())
 	if host == "" {
-		return fmt.Errorf("upstream URL %q has no host", u.String())
+		return fmt.Errorf("upstream URL %q has no host", redactURL(u))
 	}
 
 	// An explicitly exempted internal host is permitted whatever else is
@@ -445,6 +445,14 @@ func ValidatingHTTPTransport() http.RoundTripper {
 type RefusalError struct{ msg string }
 
 func (e *RefusalError) Error() string { return e.msg }
+
+// redactURL is u without userinfo, query or fragment, for error messages:
+// these reach logs and clients, and an endpoint URL can carry a key.
+func redactURL(u *url.URL) string {
+	r := *u
+	r.User, r.RawQuery, r.ForceQuery, r.Fragment, r.RawFragment = nil, "", false, "", ""
+	return r.String()
+}
 
 func refusedf(format string, args ...any) error {
 	return &RefusalError{msg: fmt.Sprintf(format, args...)}
