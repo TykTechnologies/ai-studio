@@ -113,3 +113,13 @@ func StripThoughtSignatureArg(arguments string) string {
 	}
 	return string(out)
 }
+
+// NewToolCallID returns an ID for a tool call that carries no thought
+// signature (call_{16 hex}). The Gemini API gives function calls no ID, and
+// callers such as Studio Chat pair a call with its result by ID and skip a
+// call without one.
+func NewToolCallID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return "call_" + hex.EncodeToString(b[:])
+}

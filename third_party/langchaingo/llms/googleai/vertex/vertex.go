@@ -15,6 +15,7 @@ import (
 	"cloud.google.com/go/vertexai/genai"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/internal/imageutil"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
+	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms/googleai"
 	"google.golang.org/api/iterator"
 )
 
@@ -149,6 +150,9 @@ func convertCandidates(candidates []*genai.Candidate, usage *genai.UsageMetadata
 						return nil, err
 					}
 					toolCall := llms.ToolCall{
+						// Tyk: Gemini gives calls no ID; callers pair a call
+						// with its result by ID (googleai.NewToolCallID).
+						ID: googleai.NewToolCallID(),
 						FunctionCall: &llms.FunctionCall{
 							Name:      v.Name,
 							Arguments: string(b),

@@ -46,7 +46,12 @@ func TestThoughtSignatureThroughTheDriver(t *testing.T) {
 	sig, ok := DecodeSignatureID(calls[0].ID)
 	require.True(t, ok)
 	assert.Equal(t, "SIG", sig)
-	assert.Empty(t, calls[1].ID)
+	// An unsigned call gets a plain ID (callers pair calls and results by
+	// ID), which is neither a signature ID nor shortened for other vendors.
+	assert.Regexp(t, `^call_[0-9a-f]{16}$`, calls[1].ID)
+	_, signed := DecodeSignatureID(calls[1].ID)
+	assert.False(t, signed)
+	assert.Equal(t, calls[1].ID, ShortSignatureID(calls[1].ID))
 
 	parts, err := convertParts([]llms.ContentPart{calls[0], calls[1]})
 	require.NoError(t, err)
