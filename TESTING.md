@@ -370,7 +370,7 @@ account, never your own login (one session per user).
    export SPEND_TRAFFIC_API_TOKEN=<the service account's key>
    export DB='postgres://postgres:postgres@localhost:55432/midsommar?sslmode=disable'
    # Studio's key, so the sim LLMs' secrets are stored encrypted, as Studio stores them
-   export TYK_AI_SECRET_KEY=$(grep '^TYK_AI_SECRET_KEY=' dev/.env | cut -d= -f2)
+   export TYK_AI_SECRET_KEY=$(grep '^TYK_AI_SECRET_KEY=' dev/.env | cut -d= -f2-)
    go build -o /tmp/spend-traffic ./cmd/spend-traffic
    ```
 
@@ -460,7 +460,7 @@ account, never your own login (one session per user).
    created there, and the pulses refer to their IDs.
 
    ```bash
-   EDGE_TOKEN=$(grep '^GRPC_AUTH_TOKEN=' dev/.env | cut -d= -f2)
+   EDGE_TOKEN=$(grep '^GRPC_AUTH_TOKEN=' dev/.env | cut -d= -f2-)
    /tmp/spend-traffic --scenario spike --seed 2 --db "$DB" \
      --via-edge --edge-token "$EDGE_TOKEN" --api http://localhost:8080
    ```
