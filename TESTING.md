@@ -436,6 +436,9 @@ account, never your own login (one session per user).
    DELETE FROM spend_anomaly_state;
    ```
 
+   Mutes and settings are kept. Cancel any mute you created on a sim scope
+   if the next scenario must not see it.
+
    With no state row, the next roll-up starts afresh: it rebuilds 35 days
    of rollups (real traffic included) from the remaining records, and the
    next evaluation behaves as on a fresh stack. The sim Apps, LLMs, Team and
