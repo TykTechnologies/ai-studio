@@ -141,14 +141,10 @@ func (v *Vertex) DecisionEndpoint() string {
 }
 
 func setupVertexDriver(connDef *models.LLM, llmSettings *models.LLMSettings) (llms.Model, error) {
-	// format for project and location is split with a colon
-	split := strings.Split(connDef.APIEndpoint, ":")
-	if len(split) != 2 {
-		return nil, fmt.Errorf("invalid API endpoint format (must be project:location)")
+	project, location, endpointOpts, err := clientConfig(connDef.APIEndpoint)
+	if err != nil {
+		return nil, err
 	}
-
-	project := split[0]
-	location := split[1]
 
 	// The returned client is long-lived and its context is retained by the
 	// underlying Google credential/token source for refreshes, so it must not
@@ -167,7 +163,7 @@ func setupVertexDriver(connDef *models.LLM, llmSettings *models.LLMSettings) (ll
 		append([]googleai.Option{
 			googleai.WithCloudProject(project),
 			googleai.WithCloudLocation(location),
-		}, auth...)...,
+		}, append(endpointOpts, auth...)...)...,
 	)
 
 	if err != nil {
@@ -178,14 +174,10 @@ func setupVertexDriver(connDef *models.LLM, llmSettings *models.LLMSettings) (ll
 }
 
 func setupVertexEmbedClient(spec *models.EmbedderSpec) (embeddings.EmbedderClient, error) {
-	// The endpoint names the project and location, split with a colon.
-	split := strings.Split(spec.Endpoint, ":")
-	if len(split) != 2 {
-		return nil, fmt.Errorf("Connection string endpoint format (must be project:location)")
+	project, location, endpointOpts, err := clientConfig(spec.Endpoint)
+	if err != nil {
+		return nil, err
 	}
-
-	project := split[0]
-	location := split[1]
 	// The returned client is long-lived and its context is retained by the
 	// underlying Google credential/token source for refreshes, so it must not
 	// be bound to a short timeout.
@@ -203,7 +195,8 @@ func setupVertexEmbedClient(spec *models.EmbedderSpec) (embeddings.EmbedderClien
 		append([]googleai.Option{
 			googleai.WithCloudProject(project),
 			googleai.WithCloudLocation(location),
-		}, auth...)...,
+			googleai.WithDefaultEmbeddingModel(spec.Model),
+		}, append(endpointOpts, auth...)...)...,
 	)
 
 	if err != nil {

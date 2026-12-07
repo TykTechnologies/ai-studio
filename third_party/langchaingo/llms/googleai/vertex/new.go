@@ -46,6 +46,10 @@ func New(ctx context.Context, opts ...googleai.Option) (*Vertex, error) {
 		palmclient.WithEmbeddingModelName(clientOptions.DefaultEmbeddingModel),
 		palmclient.WithClientOptions(clientOptions.ClientOptions...),
 	}
+	if clientOptions.REST {
+		// Tyk: embeddings follow the chat client onto REST (URL endpoints).
+		palmOpts = append(palmOpts, palmclient.WithREST())
+	}
 	palmClient, err := palmclient.New(
 		ctx,
 		clientOptions.CloudProject,
