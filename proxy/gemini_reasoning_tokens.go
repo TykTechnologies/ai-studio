@@ -60,9 +60,21 @@ func (g *geminiThoughts) recordOn(resp *llms.ContentResponse) {
 		return
 	}
 	for _, c := range resp.Choices {
+		if c == nil {
+			continue
+		}
 		if c.GenerationInfo == nil {
 			c.GenerationInfo = map[string]any{}
 		}
 		c.GenerationInfo[reasoningTokensKey] = n
 	}
+}
+
+// reasoningTokensOf is the count recordOn put on c, or 0.
+func reasoningTokensOf(c *llms.ContentChoice) int {
+	if c == nil {
+		return 0
+	}
+	n, _ := c.GenerationInfo[reasoningTokensKey].(int)
+	return n
 }

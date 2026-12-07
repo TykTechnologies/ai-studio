@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
 )
 
 // serveGeminiUsage answers generateContent and streamGenerateContent (a JSON
@@ -145,8 +146,35 @@ func TestGeminiReasoningTokens_OpenAIUsage(t *testing.T) {
 	}
 }
 
-// observe keeps the last thoughtsTokenCount it sees and ignores objects
-// without one; a request with no holder records nothing.
+// A failed attempt's thinking tokens never reach the attempt that serves:
+// each driver attempt has its own holder. The Gemini primary's answer carries
+// 90 thinking tokens and then breaks off, so the driver fails after the
+// transport has read them; the Gemini fallback did not think. (A stream
+// fails over only before its first frame, which the driver sends on the
+// first object, so the buffered call is the one that can show it.)
+func TestGeminiReasoningTokens_FailedAttemptDoesNotLeak(t *testing.T) {
+	t.Parallel()
+	broken := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"candidates":[{"content":{"role":"model","parts":[{"text":""}]}}],"usageMetadata":{"promptTokenCount":7,"thoughtsTokenCount":90,"totalTokenCount":97}},{"candidates":`))
+	}
+	h := newFailoverHarness(t, broken, serveGeminiUsage(false), func(primary, fallback *models.LLM) {
+		primary.Vendor = models.GOOGLEAI
+		primary.DefaultModel = "gemini-2.5-flash"
+		primary.Failover.Targets[0].Model = "gemini-2.5-flash"
+		fallback.Vendor = models.GOOGLEAI
+		fallback.DefaultModel = "gemini-2.5-flash"
+	})
+	resp, out := h.post("/ai/primary/v1/chat/completions", `{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hi"}]}`)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(out))
+	require.Equal(t, "fallback", resp.Header.Get(hdrServedLLM), string(out))
+	usage := usageOf(t, out, false)
+	assert.Equal(t, 1, usage.CompletionTokens)
+	assert.Nil(t, usage.CompletionTokensDetails, string(out))
+}
+
+// observe keeps the last thoughtsTokenCount it reads and ignores objects
+// without a usable one; a request with no holder records nothing.
 func TestGeminiThoughts_Observe(t *testing.T) {
 	var g geminiThoughts
 	g.observe([]byte(`{"usageMetadata":{"promptTokenCount":7}}`))
@@ -154,6 +182,22 @@ func TestGeminiThoughts_Observe(t *testing.T) {
 	g.observe([]byte(`{"usageMetadata":{"thoughtsTokenCount":5}}`))
 	g.observe([]byte(`{"usageMetadata":{"thoughtsTokenCount":12}}`))
 	assert.EqualValues(t, 12, g.n.Load(), "the last count wins")
+	for _, bad := range []string{
+		`{"usageMetadata":{"thoughtsTokenCount":`,          // malformed JSON
+		`{"usageMetadata":{"thoughtsTokenCount":"7"}}`,     // a string
+		`{"usageMetadata":{"thoughtsTokenCount":7.5}}`,     // not an integer
+		`{"usageMetadata":{"thoughtsTokenCount":null}}`,    // null
+		`{"text":"thoughtsTokenCount","usageMetadata":{}}`, // only the name in a value
+	} {
+		g.observe([]byte(bad))
+		assert.EqualValues(t, 12, g.n.Load(), "ignored: %s", bad)
+	}
+	g.observe([]byte(`{"usageMetadata":{"thoughtsTokenCount":0}}`))
+	assert.Zero(t, g.n.Load(), "a later 0 replaces the count")
+	resp := &llms.ContentResponse{Choices: []*llms.ContentChoice{nil, {}}}
+	g.recordOn(resp) // 0: nothing recorded, no panic on a nil choice
+	assert.Zero(t, reasoningTokensOf(resp.Choices[0]))
+	assert.Zero(t, reasoningTokensOf(resp.Choices[1]))
 	var none *geminiThoughts
 	none.observe([]byte(`{"usageMetadata":{"thoughtsTokenCount":5}}`)) // no holder: no panic
 }

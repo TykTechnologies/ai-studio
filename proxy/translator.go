@@ -504,7 +504,7 @@ func extractTokenUsageFromContentResponse(resp *llms.ContentResponse, vendor mod
 	// Gemini's thinking tokens (recorded by the loopback transport, once for
 	// the whole response) count as completion tokens and are reported as
 	// reasoning tokens, as OpenAI reports a reasoning model's.
-	if reasoning, _ := resp.Choices[0].GenerationInfo[reasoningTokensKey].(int); reasoning > 0 {
+	if reasoning := reasoningTokensOf(resp.Choices[0]); reasoning > 0 {
 		totalCompletion += reasoning
 		usage.CompletionTokensDetails = &CompletionTokensDetails{ReasoningTokens: reasoning}
 	}
