@@ -12,7 +12,9 @@
 // well: the sim Apps, LLMs and prices are created there, and the pulses
 // refer to their IDs. The evaluate call needs Studio
 // started with SPEND_ANOMALIES_ENABLED=true and SPEND_ANOMALIES_TEST_HARNESS=true
-// and an administrator's API key.
+// and an administrator's API key. Run it with Studio's TYK_AI_SECRET_KEY in
+// the environment, so the sim LLMs' secrets are stored encrypted as Studio
+// stores them.
 package main
 
 import (
@@ -71,7 +73,7 @@ func main() {
 	flag.StringVar(&o.edgeToken, "edge-token", os.Getenv("SPEND_TRAFFIC_EDGE_TOKEN"), "edge auth token for --via-edge (env SPEND_TRAFFIC_EDGE_TOKEN)")
 	flag.BoolVar(&o.grpcTLS, "grpc-tls", false, "use TLS to the hub")
 	flag.StringVar(&o.edgeID, "edge-id", "spend-traffic", "edge ID in the pulses")
-	flag.StringVar(&o.bootID, "boot-id", "", "boot ID in the pulses (default: from the scenario and seed, so a rerun is deduplicated)")
+	flag.StringVar(&o.bootID, "boot-id", "", "boot ID in the pulses (default: from the scenario and seed; pass a new one to send a scenario again after deleting its records)")
 	flag.BoolVar(&o.lateFlush, "late-flush", false, "with --via-edge: hold back the event window's pulses and send them after the evaluation")
 	flag.BoolVar(&o.replay, "replay", false, "with --via-edge: send every pulse twice (the hub must store it once)")
 	flag.StringVar(&o.apiURL, "api", "", "Studio base URL: evaluate at each of the scenario's instants after writing (needs SPEND_ANOMALIES_TEST_HARNESS=true)")
@@ -136,6 +138,12 @@ func run(ctx context.Context, o options, out io.Writer) error {
 
 	ids, err := trafficgen.EnsureFixtures(ctx, db, ds)
 	if err != nil {
+		return err
+	}
+	// Written once, as WriteDB: a rerun with another --batch or
+	// --late-flush numbers its pulses differently, and the hub would store
+	// the pulses whose numbers are new a second time.
+	if err := trafficgen.RefuseRewrite(ctx, db, ids); err != nil {
 		return err
 	}
 	send, closeConn, err := dialHub(o)

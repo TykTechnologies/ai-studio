@@ -74,7 +74,10 @@ func TestRunDryRunAndWrite(t *testing.T) {
 	require.NoError(t, db.Model(&models.LLMChatRecord{}).Count(&n).Error)
 	assert.Positive(t, n)
 
-	// The same scenario and seed again would double the spend.
+	// The same scenario and seed again would double the spend, through
+	// either path; the refusal comes before the hub is dialled.
+	assert.ErrorContains(t, run(context.Background(), o, &out), "written before")
+	o.viaEdge, o.edgeToken, o.grpcAddr = true, "t", "127.0.0.1:1"
 	assert.ErrorContains(t, run(context.Background(), o, &out), "written before")
 }
 

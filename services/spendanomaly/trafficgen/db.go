@@ -98,7 +98,7 @@ func WriteDB(ctx context.Context, db *gorm.DB, ds *Dataset, batchSize int) (*IDs
 	if err != nil {
 		return nil, err
 	}
-	if err := refuseRewrite(ctx, db, ids); err != nil {
+	if err := RefuseRewrite(ctx, db, ids); err != nil {
 		return nil, err
 	}
 	rows := ChatRecords(ds, ids)
@@ -111,7 +111,10 @@ func WriteDB(ctx context.Context, db *gorm.DB, ds *Dataset, batchSize int) (*IDs
 	return ids, nil
 }
 
-func refuseRewrite(ctx context.Context, db *gorm.DB, ids *IDs) error {
+// RefuseRewrite fails when the Dataset's Apps already have records: the
+// scenario and seed were written before, through either path, and a second
+// copy would double the spend.
+func RefuseRewrite(ctx context.Context, db *gorm.DB, ids *IDs) error {
 	appIDs := make([]uint, 0, len(ids.Apps))
 	for _, id := range ids.Apps {
 		appIDs = append(appIDs, id)

@@ -25,7 +25,7 @@ type PulseOptions struct {
 }
 
 // DefaultBootID is the boot ID for a scenario and seed: the same on every
-// run, so a run sent again (or a --replay) is acknowledged without being
+// run, so a pulse sent again (a --replay) is acknowledged without being
 // stored a second time.
 func DefaultBootID(ds *Dataset) string {
 	return fmt.Sprintf("spend-traffic-%s-%d", ds.Scenario, ds.Seed)
