@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"encoding/base64"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,7 +22,13 @@ const (
 	canaryClaim      = "CANARY-CLAIM-0c7e"
 )
 
-var canaries = []string{canaryCredential, canaryHeaderName, canaryHeaderVal, canaryReqBody, canaryRespBody, canaryClaim}
+// canaries also holds the base64 form of the bodies: zerolog's Interface()
+// marshals a []byte body as base64, so a plain-text check alone would miss it.
+var canaries = []string{
+	canaryCredential, canaryHeaderName, canaryHeaderVal, canaryReqBody, canaryRespBody, canaryClaim,
+	base64.StdEncoding.EncodeToString([]byte(canaryReqBody)),
+	base64.StdEncoding.EncodeToString([]byte(canaryRespBody)),
+}
 
 // captureDebugLogs swaps the global logger for a debug-level buffer logger and
 // restores it when the test ends. Not safe with t.Parallel.
