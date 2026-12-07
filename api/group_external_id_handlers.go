@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
@@ -30,11 +31,12 @@ import (
 // list. References are checked before anything is written: one the caller
 // cannot see is a 404 (as on POST and PATCH), an unknown one a 422.
 //
-// The name and the catalogue lists are fully replaced: an omitted list
-// empties it. As on PATCH, links to catalogues the caller cannot see are
-// kept. Membership (members) is not operator-owned in phase 1: a PUT never
-// changes it, and a body that sends members is refused (400); members are
-// managed with /groups/{id}/users.
+// The name, the catalogue lists and owner_ids (the members who own the
+// team) are fully replaced: an omitted list empties it. As on PATCH, links
+// to catalogues the caller cannot see are kept. Membership (members) is not
+// operator-owned in phase 1: a PUT never changes it, and a body that sends
+// members is refused (400); members are managed with /groups/{id}/users.
+// Every owner must be a member already (400), so a create takes no owners.
 //
 // The Default group is never adopted by a PUT: a PUT naming it (or any
 // existing group's name) is a 409 with its id. Only PATCH /groups/{id} can
@@ -46,6 +48,8 @@ const groupApplyRequestKey = "group_apply_request"
 
 type groupApplyRequest struct {
 	name string
+	// owners are the submitted owner_ids, sorted, without duplicates.
+	owners []uint
 	// The submitted catalogue links (visible to the caller, live).
 	links groupLinks
 	// final holds, per stored group id, the links after the hidden stored
@@ -72,8 +76,9 @@ func (l groupLinks) sorted() groupLinks {
 
 // groupSpec is a group's operator-owned view.
 type groupSpec struct {
-	Name  string     `json:"name"`
-	Links groupLinks `json:"links"`
+	Name   string     `json:"name"`
+	Links  groupLinks `json:"links"`
+	Owners []uint     `json:"owner_ids"`
 }
 
 // groupLinkForms are a group's catalogue lists, by id and by external_id.
@@ -120,9 +125,7 @@ func (a *API) groupExternalIDRoutes() externalIDRoutes[models.Group] {
 		// The catalogues the caller cannot see were dropped where the group
 		// was read (load, the apply adapter), where the request is known.
 		serializeCtx: func(c *gin.Context, g *models.Group) interface{} {
-			resp := serializeGroup(g)
-			a.finishGroupRoles(c, &resp)
-			return resp
+			return a.finishGroup(c, serializeGroup(g))
 		},
 		idOf:      func(g *models.Group) uint { return g.ID },
 		updatedAt: func(g *models.Group) time.Time { return g.UpdatedAt },
@@ -152,7 +155,12 @@ func (a *API) decodeGroupApply(c *gin.Context) (*models.Group, bool) {
 			"members are not managed by PUT by external_id; use /groups/{id}/users")
 		return nil, false
 	}
-	req := &groupApplyRequest{name: input.Data.Attributes.Name, final: map[uint]groupLinks{}, stored: map[uint]groupSpec{}}
+	owners, _, ok := bindGroupOwners(c)
+	if !ok {
+		return nil, false
+	}
+	req := &groupApplyRequest{name: input.Data.Attributes.Name, owners: slices.Compact(sortedCopy(owners)),
+		final: map[uint]groupLinks{}, stored: map[uint]groupSpec{}}
 	byID := groupLinks{input.Data.Attributes.Catalogues, input.Data.Attributes.DataCatalogues, input.Data.Attributes.ToolCatalogues}
 	for _, f := range groupLinkForms {
 		dst := f.ids(&req.links)
@@ -240,8 +248,12 @@ func (a *API) groupApplyAdapter(c *gin.Context, req *groupApplyRequest, ref mode
 				}
 				*f.ids(&final) = merged
 			}
+			owners, err := a.service.GroupOwnerIDs(id)
+			if err != nil {
+				return nil, err
+			}
 			req.final[id] = final
-			req.stored[id] = groupSpec{Name: g.Name, Links: stored.sorted()}
+			req.stored[id] = groupSpec{Name: g.Name, Links: stored.sorted(), Owners: owners}
 			req.loaded = id
 			a.hideTeamCatalogues(c, g)
 			return g, nil
@@ -252,10 +264,10 @@ func (a *API) groupApplyAdapter(c *gin.Context, req *groupApplyRequest, ref mode
 			if g.ID != 0 {
 				return req.stored[g.ID]
 			}
-			return groupSpec{Name: req.name, Links: req.finalFor(req.loaded).sorted()}
+			return groupSpec{Name: req.name, Links: req.finalFor(req.loaded).sorted(), Owners: req.owners}
 		},
 		Create: func(db *gorm.DB, _ *models.Group) (*models.Group, error) {
-			if !a.refuseTakenGroupName(c, req.name, 0) {
+			if !a.refuseTakenGroupName(c, req.name, 0) || !ownersAreMembers(c, req.owners, nil) {
 				return nil, errGroupResponseWritten
 			}
 			l := req.links
@@ -278,8 +290,14 @@ func (a *API) groupApplyAdapter(c *gin.Context, req *groupApplyRequest, ref mode
 			if err := a.service.DB.Table("user_groups").Where("group_id = ?", stored.ID).Pluck("user_id", &members).Error; err != nil {
 				return nil, err
 			}
+			if !ownersAreMembers(c, req.owners, members) {
+				return nil, errGroupResponseWritten
+			}
 			l := req.finalFor(stored.ID)
 			if _, err := a.service.UpdateGroupWithRef(stored.ID, ref, req.name, members, l.Catalogues, l.DataCatalogues, l.ToolCatalogues); err != nil {
+				return nil, err
+			}
+			if err := a.service.SetGroupOwners(stored.ID, req.owners); err != nil {
 				return nil, err
 			}
 			return a.reloadTeam(c, stored.ID)
