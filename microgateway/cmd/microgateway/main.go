@@ -682,7 +682,8 @@ func setupLogging(cfg config.ObservabilityConfig, w io.Writer) {
 
 // buildLogger returns the edge logger for format ("json"; anything else is
 // console text) writing to w. Both carry the trace hook, so lines logged with
-// a traced context get trace_id and span_id.
+// a traced context get trace_id and span_id. It also sets the global
+// zerolog.TimeFieldFormat to suit the format.
 func buildLogger(format string, w io.Writer) zerolog.Logger {
 	if format == "json" {
 		// One JSON object per line (machine-readable)
