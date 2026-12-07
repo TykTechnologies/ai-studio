@@ -326,7 +326,7 @@ instants to evaluate at. `spend-traffic --list` shows them all.
 | `spike` | 4x the requests from 12:00 to 13:00 | One hourly anomaly on the App (driver volume). The org and LLM candidates are suppressed into its related scopes |
 | `model_switch` | The same requests from 00:00 to 06:00, on a model 10x the price | Hourly anomalies on the App from the first hour (driver mix) |
 | `loop` | 8x the requests from 00:00 to 06:00 at the usual size | Hourly anomalies on the App (driver volume) |
-| `idle` | A second App, idle since one request on day one, spends about $5 from 12:00 to 13:00 | An hourly anomaly on the idle App, reported as new activity (expected 0). The busy App stays in band |
+| `idle` | A second App, idle since one request on day one, spends about $6.80 (the usual App's noon rate) from 12:00 to 13:00 | An hourly anomaly on the idle App, reported as new activity (expected 0). The busy App stays in band |
 | `flapping` | 4x and normal hours alternate from 08:00 to 16:00 | One anomaly opens at 08:00 and is updated, never reopened. It does not resolve, because in-band hours never come 3 in a row |
 | `multi_currency` | One App spends in USD and EUR; EUR is 4x from 12:00 to 13:00 | One EUR hourly anomaly; USD stays in band. Currencies are never added together |
 | `new_app` | A new App first seen at 09:00, at $3/h | A `new_spender` anomaly (confidence low) once its spend reaches the $5 daily floor, raised at most once |
@@ -362,8 +362,9 @@ account, never your own login (one session per user).
    ```
 
 2. **Get an administrator API key.** In the admin UI, under Users, create
-   a service account with Administrator ticked. Its API key is shown once;
-   copy it.
+   a service account with administrator rights (Administrator, or the
+   administrator role where Enterprise roles are in use). Its API key is
+   shown once; copy it.
 
    ```bash
    export SPEND_TRAFFIC_API_TOKEN=<the service account's key>
@@ -383,7 +384,8 @@ account, never your own login (one session per user).
 
    The command prints the scenario's expected result, the event window and
    the instants to evaluate at. It writes the rows, then calls the evaluate
-   endpoint at each instant in order and prints each response:
+   endpoint at each instant in order and prints each response (abridged
+   here):
 
    ```json
    {"at": "...", "runs": [{"kind": "hourly", "granularity": "hour",
