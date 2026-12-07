@@ -145,14 +145,18 @@ func convertCandidates(candidates []*genai.Candidate, usage *genai.UsageMetadata
 						return nil, err
 					}
 				case genai.FunctionCall:
+					// Tyk: a thought signature the interceptor or transport
+					// put in the args moves to the tool call's ID; a call
+					// without one still gets an ID, since callers pair a call
+					// with its result by ID (googleai.ToolCallIDFromArgs).
+					var id string
+					v.Args, id = googleai.ToolCallIDFromArgs(v.Args)
 					b, err := json.Marshal(v.Args)
 					if err != nil {
 						return nil, err
 					}
 					toolCall := llms.ToolCall{
-						// Tyk: Gemini gives calls no ID; callers pair a call
-						// with its result by ID (googleai.NewToolCallID).
-						ID: googleai.NewToolCallID(),
+						ID: id,
 						FunctionCall: &llms.FunctionCall{
 							Name:      v.Name,
 							Arguments: string(b),
@@ -209,6 +213,9 @@ func convertParts(parts []llms.ContentPart) ([]genai.Part, error) {
 			if err := json.Unmarshal([]byte(fc.Arguments), &argsMap); err != nil {
 				return convertedParts, err
 			}
+			// Tyk: the signature the tool call ID carries goes back in the
+			// args, for the interceptor or transport to restore on the part.
+			argsMap = googleai.ArgsWithSignature(p.ID, argsMap)
 			out = genai.FunctionCall{
 				Name: fc.Name,
 				Args: argsMap,
