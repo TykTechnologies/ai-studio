@@ -433,13 +433,14 @@ account, never your own login (one session per user).
    DELETE FROM spend_anomaly_exclusions;
    DELETE FROM spend_anomaly_outbox;
    DELETE FROM spend_anomalies;
-   UPDATE spend_anomaly_state SET hour_watermark = NULL, day_watermark = NULL, last_early_signal_at = NULL;
+   DELETE FROM spend_anomaly_state;
    ```
 
-   The sim Apps, LLMs, Team and prices stay, and are reused. Deleting every
-   rollup also drops the rollups of any real traffic on the dev stack. They
-   are not rebuilt, which does not matter for these checks. `make dev-clean`
-   (an empty database) works too.
+   With no state row, the next roll-up starts afresh: it rebuilds 35 days
+   of rollups (real traffic included) from the remaining records, and the
+   next evaluation behaves as on a fresh stack. The sim Apps, LLMs, Team and
+   prices stay, and are reused. `make dev-clean` (an empty database) works
+   too.
    - Every sim object is named `sim-<scenario>-s<seed>-<part>`, so each
      seed has Apps of its own.
    - A scenario and seed is written once: writing it again over its own
