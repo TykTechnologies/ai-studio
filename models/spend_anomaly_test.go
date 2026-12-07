@@ -1,6 +1,7 @@
 package models_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -93,5 +94,27 @@ func TestSpendAnomalyTablesRoundTrip_Postgres(t *testing.T) {
 		}
 		require.NoError(t, db.Create(mute()).Error)
 		assert.Error(t, db.Create(mute()).Error, "external_id is unique among mutes")
+	})
+}
+
+// Saving a group never writes its Owners: no group_owners rows and no user
+// rows, whatever the struct holds (owners are set on their own, .11).
+func TestGroupSaveDoesNotWriteOwners_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		member := models.User{Email: fmt.Sprintf("owner-%d@example.com", time.Now().UnixNano()), Name: "Owner"}
+		require.NoError(t, db.Create(&member).Error)
+		var users int64
+		require.NoError(t, db.Model(&models.User{}).Count(&users).Error)
+
+		g := &models.Group{Name: "owned", Owners: []models.User{member, {Email: "new@example.com", Name: "New"}}}
+		require.NoError(t, g.Create(db))
+		g.Name = "owned, renamed"
+		require.NoError(t, g.Update(db))
+
+		var owners, after int64
+		require.NoError(t, db.Table("group_owners").Count(&owners).Error)
+		require.NoError(t, db.Model(&models.User{}).Count(&after).Error)
+		assert.Zero(t, owners, "no group_owners rows")
+		assert.Equal(t, users, after, "no user rows created")
 	})
 }
