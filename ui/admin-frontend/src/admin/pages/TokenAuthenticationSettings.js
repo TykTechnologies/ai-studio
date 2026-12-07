@@ -332,6 +332,16 @@ const TokenAuthenticationSettings = () => {
 
         <Section
           title="Template mappings"
+          description={
+            <>
+              Decide which App auto-provisioning creates for a client. When a client with no App sends its first
+              token, the values in the token's permissions claim (set on each issuer) are compared with the Permission
+              of each mapping. The new App copies the template Apps of every mapping that matches: all of their LLMs,
+              tools and data sources, and the largest of their budgets. A client that matches no mapping gets no App
+              and is refused. Mappings are used only while auto-provisioning is on, and never change a client that
+              already has an App.
+            </>
+          }
           sx={{ mb: 2 }}
           data-testid="token-auth-mappings"
           actions={<Button onClick={() => setEditingMapping(null)}>Add mapping</Button>}
@@ -339,7 +349,8 @@ const TokenAuthenticationSettings = () => {
           <SectionMessage message={messages.mappings} onClose={() => say("mappings", null, null)} />
           {mappings.length === 0 ? (
             <Typography variant="body2" color="text.secondary">
-              No template mappings yet.
+              No template mappings yet. Add one to turn on auto-provisioning: map a permission your identity provider
+              grants to clients, such as billing.read, to an App set up as the template for those clients.
             </Typography>
           ) : (
             <Table size="small" aria-label="Template mappings">

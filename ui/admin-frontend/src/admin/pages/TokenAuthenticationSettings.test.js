@@ -278,6 +278,18 @@ describe("Settings", () => {
 });
 
 describe("Template mappings", () => {
+  it("explains what a mapping does, on the page and in the dialog", async () => {
+    renderPage();
+    const section = await screen.findByTestId("token-auth-mappings");
+    expect(within(section).getByText(/Decide which App auto-provisioning creates for a client/)).toBeInTheDocument();
+    expect(within(section).getByText(/A client that matches no mapping gets no App and is refused/)).toBeInTheDocument();
+
+    fireEvent.click(within(section).getByRole("button", { name: "Add mapping" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/gets a new App copied from the template App/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/If any matching mapping requires approval, the App waits/)).toBeInTheDocument();
+  });
+
   it("adds, edits and removes mappings with the approval override", async () => {
     renderPage();
     const section = await screen.findByTestId("token-auth-mappings");
