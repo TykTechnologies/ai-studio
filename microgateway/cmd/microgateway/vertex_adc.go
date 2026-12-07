@@ -5,6 +5,7 @@ import (
 	"time"
 
 	vertexVendor "github.com/TykTechnologies/midsommar/v2/vendors/vertex"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
 
@@ -17,11 +18,15 @@ func logVertexADCState() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	st := vertexVendor.CheckADC(ctx)
-	ev := log.Info()
+	logADCState(log.Logger, st)
+}
+
+// logADCState writes the startup line for st to l: info when the setting is
+// off or the credentials resolve, warn when they do not.
+func logADCState(l zerolog.Logger, st vertexVendor.ADCState) {
+	ev := l.Info()
 	if st.Enabled && !st.Resolved {
-		ev = log.Warn()
-	} else if !st.Enabled {
-		ev = log.Debug()
+		ev = l.Warn()
 	}
 	ev.Str("setting", vertexVendor.ADCSetting).Bool("enabled", st.Enabled).Bool("resolved", st.Resolved).
 		Str("source", st.Source).Str("error", st.Error).Msg("Vertex host credentials")
