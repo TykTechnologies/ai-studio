@@ -92,7 +92,7 @@ func (p liveIDP) token(t *testing.T) string {
 	}
 	body, err := json.Marshal(req)
 	require.NoError(t, err)
-	resp, err := http.Post(p.tokenURL, "application/json", bytes.NewReader(body))
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Post(p.tokenURL, "application/json", bytes.NewReader(body))
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	// The error body is not logged: it can echo the request.
@@ -278,23 +278,8 @@ func runLiveIDP(t *testing.T, idp liveIDP) {
 		assert.EqualValues(t, liveAppID, ev.AppID, "the App the client is bound to")
 		assert.Equal(t, idp.clientID, ev.ActingAgent, "the acting agent is the client")
 
-		var accepted map[string]string
-		require.Eventually(t, func() bool {
-			for _, s := range e.spans.Ended() {
-				if s.Name() != "aistudio.auth" {
-					continue
-				}
-				a := map[string]string{}
-				for _, kv := range s.Attributes() {
-					a[string(kv.Key)] = kv.Value.Emit()
-				}
-				if a["aistudio.auth.method"] == "token" && a["aistudio.auth.reason"] == "" {
-					accepted = a
-					return true
-				}
-			}
-			return false
-		}, 2*time.Second, 10*time.Millisecond, "an auth span for the accepted token")
+		accepted := e.authSpan(t, 0, "")
+		assert.Equal(t, "token", accepted["aistudio.auth.method"])
 		assert.Equal(t, "live", accepted["aistudio.auth.issuer"])
 		assert.NotContains(t, e.logs.String(), tok, "the token in the log")
 
