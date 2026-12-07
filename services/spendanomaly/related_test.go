@@ -108,3 +108,41 @@ func TestEmptyContributorsKeepStored_Postgres(t *testing.T) {
 		}
 	})
 }
+
+// A reopen for a new window takes the new candidate's contributors (an
+// empty list too) and related scopes: nothing of the resolved window's is
+// carried (EC-21).
+func TestReopenTakesNewWindowContributorsAndRelated_Postgres(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		next []Contributor
+	}{
+		{"empty list", []Contributor{}},
+		{"new list", []Contributor{{Dimension: "model", Value: "gpt-5", Expected: 10, Actual: 900}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+				s, _ := newTestStore(db)
+				ctx := context.Background()
+				old := breach(app7, TypeHourly, hourWindow(t0), 10000)
+				old.Contributors = []Contributor{{Dimension: "user", Value: "dev", Expected: 100, Actual: 9100}}
+				old.RelatedScopes = []RelatedScope{{Type: "team", ID: 3, Name: "Support"}}
+				require.NoError(t, s.Apply(ctx, hourly(t0, []Candidate{old})))
+				_, err := s.Resolve(ctx, anomalies(t, db)[0].ID, 1, "fixed")
+				require.NoError(t, err)
+
+				h := t0.Add(5 * time.Hour)
+				c := breach(app7, TypeHourly, hourWindow(h), 10000)
+				c.Contributors = tc.next
+				llm := RelatedScope{Type: "llm", ID: 9, Name: "gpt"}
+				c.RelatedScopes = []RelatedScope{llm}
+				require.NoError(t, s.Apply(ctx, hourly(h, []Candidate{c})))
+				got := anomalies(t, db)
+				require.Len(t, got, 1)
+				assert.Equal(t, StatusOpen, Status(got[0].Status))
+				assert.Equal(t, tc.next, got[0].Contributors)
+				assert.Equal(t, []RelatedScope{llm}, got[0].RelatedScopes)
+			})
+		})
+	}
+}

@@ -269,6 +269,9 @@ func (w *writer) reopen(a *models.SpendAnomaly, c Candidate, at time.Time) error
 	a.InBandCount = 0
 	a.LastAlertedExcess = c.Verdict.Excess
 	a.ActorID, a.ActionReason = 0, ""
+	// A new window's contributors and related scopes, as the candidate
+	// carries them: nothing of the resolved window's is kept.
+	a.Contributors, a.RelatedScopes = nil, nil
 	setWindow(a, c)
 	setNumbers(a, c, at)
 	if err := w.save(a); err != nil {
@@ -412,9 +415,9 @@ func setWindow(a *models.SpendAnomaly, c Candidate) {
 
 // setNumbers copies a candidate's evaluation onto an anomaly. Contributors,
 // budget and the scope snapshots are kept when the candidate does not carry
-// them (contributors are filled on a later run, and an empty list keeps the
-// stored ones). Related scopes are merged:
-// a later breach does not drop a parent listed earlier.
+// them; an empty contributors list ("not computed", past the cap) keeps the
+// stored ones too. Related scopes are merged: a later breach does not drop a
+// parent listed earlier. A reopen clears both first (reopen).
 func setNumbers(a *models.SpendAnomaly, c Candidate, at time.Time) {
 	v := c.Verdict
 	a.Metric = string(c.Metric)
