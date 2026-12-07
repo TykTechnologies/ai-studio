@@ -17,8 +17,8 @@ type BaselineInput struct {
 	// (0 when there is no rollup).
 	Value func(start time.Time) float64
 	// Excluded reports whether the window starting at start is excluded
-	// (anomalous, expected or muted). Exclusions apply only while the window
-	// is less than ExclusionMaxAge older than Window (EC-13). Nil means none.
+	// (anomalous, expected or muted). Exclusions apply only while start is
+	// at most ExclusionWindow before Window (EC-13). Nil means none.
 	Excluded func(start time.Time) bool
 }
 
@@ -70,7 +70,7 @@ func (in BaselineInput) collect(n int, step, history time.Duration, conf Confide
 			break
 		}
 		start := in.Window.Add(-age)
-		if age < ExclusionMaxAge && in.Excluded != nil && in.Excluded(start) {
+		if age <= ExclusionWindow && in.Excluded != nil && in.Excluded(start) {
 			continue
 		}
 		b.Starts = append(b.Starts, start)

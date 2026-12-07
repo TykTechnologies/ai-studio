@@ -71,14 +71,26 @@ func TestSelectBaseline(t *testing.T) {
 			ok: true, starts: daysAgo(1, 2, 3), conf: ConfidenceLow,
 		},
 		{
-			name: "exclusions 7+ days old re-enter the primary baseline (EC-13)", gran: GranularityHour, history: 35 * day,
+			// AC13: the 7-day-old window leaves the next same-slot baseline;
+			// at 14 days it is back (EC-13).
+			name: "hourly: 7-day-old exclusion left out, 14-day-old re-enters (AC13, EC-13)", gran: GranularityHour, history: 35 * day,
 			excluded: excludeDaysAgo(7, 14, 21, 28),
-			ok:       true, starts: daysAgo(7, 14, 21, 28), conf: ConfidenceNormal,
+			ok:       true, starts: daysAgo(14, 21, 28), conf: ConfidenceNormal,
 		},
 		{
-			name: "fallback skips recent exclusions, re-admits at 7 days (EC-13)", gran: GranularityHour, history: 10 * day,
+			name: "daily: 7-day-old exclusion left out, 14-day-old re-enters (AC13, EC-13)", gran: GranularityDay, history: 35 * day,
+			excluded: excludeDaysAgo(7, 14),
+			ok:       true, starts: daysAgo(14, 21, 28), conf: ConfidenceNormal,
+		},
+		{
+			name: "excluding the 7-day-old sample of 3 drops to the fallback", gran: GranularityHour, history: 21 * day,
+			excluded: excludeDaysAgo(7),
+			ok:       true, starts: daysAgo(1, 2, 3, 4, 5, 6), conf: ConfidenceLow,
+		},
+		{
+			name: "fallback samples are all excluded while flagged (EC-13)", gran: GranularityHour, history: 10 * day,
 			excluded: excludeDaysAgo(2, 5, 7),
-			ok:       true, starts: daysAgo(1, 3, 4, 6, 7), conf: ConfidenceLow,
+			ok:       true, starts: daysAgo(1, 3, 4, 6), conf: ConfidenceLow,
 		},
 	}
 	for _, tc := range cases {

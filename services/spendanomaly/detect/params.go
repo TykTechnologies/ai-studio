@@ -66,9 +66,16 @@ const (
 	FullHistory = 14 * day
 	// MaxHistory caps a scope's history (rollup retention).
 	MaxHistory = 35 * day
-	// ExclusionMaxAge: excluded windows re-enter the baseline once they are
-	// this old relative to the evaluated window (EC-13).
-	ExclusionMaxAge = week
+	// ExclusionWindow: an anomalous, expected or muted window is left out of
+	// a baseline while its start is at most this far before the evaluated
+	// window's start (TAS-63 AC13, TAS-66 AC3, EC-13). One weekly cycle plus
+	// slack for the hour, the grace period and run timing, so the window
+	// drops out of exactly the next same-slot (hour-of-week or weekday)
+	// baseline and of every 7-day fallback sample, then re-enters. A plain
+	// 7-day cutoff would never exclude a same-slot sample, which is always
+	// 7 days old or more. Lead decision pending product sign-off
+	// (midsommar-clean-rnnk.19).
+	ExclusionWindow = 8 * day
 )
 
 // Z returns the robust z threshold for the sensitivity and false for an
