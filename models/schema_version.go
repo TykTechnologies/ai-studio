@@ -212,7 +212,13 @@ const (
 	//     authentication on Microgateways (TAS-51, midsommar-clean-ddge.1).
 	//     Older code ignores them; the binding of an App it deletes stays
 	//     behind, and holds its client until removed.
-	SchemaVersion          = 54
+	// 55: spend_rollup_hours, spend_anomaly_exclusions,
+	//     spend_anomaly_state, spend_anomalies, spend_anomaly_outbox,
+	//     spend_anomaly_mutes, spend_anomaly_settings and group_owners (new
+	//     tables; additive): spend anomaly detection (TAS-64,
+	//     midsommar-clean-rnnk.2). Older code ignores them; team owners it
+	//     removes from a team stay in group_owners.
+	SchemaVersion          = 55
 	MinReaderSchemaVersion = 42
 )
 

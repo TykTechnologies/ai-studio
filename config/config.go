@@ -188,6 +188,9 @@ type AppConf struct {
 	// Agent Call Tracing (Enterprise)
 	AgentTracing AgentTracingConfig
 
+	// Spend anomaly detection (TAS-64)
+	SpendAnomalies SpendAnomaliesConfig
+
 	// Marketplace Configuration
 	MarketplaceEnabled      bool
 	MarketplaceIndexURL     string
@@ -946,6 +949,7 @@ func loadFrom(fromEnv bool, getenv func(string) string) *AppConf {
 	conf.Webhooks = getWebhooksConfig(getenv)
 	conf.TykMCP = getTykMCPConfig(getenv)
 	conf.AgentTracing = getAgentTracingConfig(getenv)
+	conf.SpendAnomalies = getSpendAnomaliesConfig(getenv)
 
 	// Marketplace configuration
 	conf.MarketplaceEnabled = true // Enabled by default

@@ -950,6 +950,13 @@ TABLE group_datacatalogues
   index CREATE UNIQUE INDEX group_datacatalogues_pkey ON group_datacatalogues USING btree (group_id, data_catalogue_id)
   column group_id bigint(int8) nullable=NO precision=64 scale=0
   column data_catalogue_id bigint(int8) nullable=NO precision=64 scale=0
+TABLE group_owners
+  constraint fk_group_owners_group FOREIGN KEY (group_id) REFERENCES groups(id)
+  constraint fk_group_owners_user FOREIGN KEY (user_id) REFERENCES users(id)
+  constraint group_owners_pkey PRIMARY KEY (group_id, user_id)
+  index CREATE UNIQUE INDEX group_owners_pkey ON group_owners USING btree (group_id, user_id)
+  column group_id bigint(int8) nullable=NO precision=64 scale=0
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
 TABLE group_plugin_resources
   constraint fk_group_plugin_resources_group FOREIGN KEY (group_id) REFERENCES groups(id)
   constraint fk_group_plugin_resources_plugin_resource_type FOREIGN KEY (plugin_resource_type_id) REFERENCES plugin_resource_types(id)
@@ -2147,6 +2154,129 @@ TABLE semantic_routers
   column settings text(text) nullable=YES
   column routes text(text) nullable=YES
   column embedder_id bigint(int8) nullable=YES precision=64 scale=0
+TABLE spend_anomalies
+  constraint spend_anomalies_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_spend_anomalies_open ON spend_anomalies USING btree (scope_type, scope_id, currency) WHERE (((status)::text = 'open'::text) OR ((status)::text = 'acknowledged'::text))
+  index CREATE INDEX idx_spend_anomalies_status_opened ON spend_anomalies USING btree (status, opened_at)
+  index CREATE UNIQUE INDEX idx_spend_anomalies_window ON spend_anomalies USING btree (scope_type, scope_id, granularity, window_start, currency)
+  index CREATE UNIQUE INDEX spend_anomalies_pkey ON spend_anomalies USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('spend_anomalies_id_seq'::regclass)
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+  column scope_type character varying(varchar) nullable=NO len=16
+  column scope_id bigint(int8) nullable=NO precision=64 scale=0
+  column scope_name character varying(varchar) nullable=NO len=255 default=''::character varying
+  column scope_external_id character varying(varchar) nullable=NO len=253 default=''::character varying
+  column currency character varying(varchar) nullable=NO len=8
+  column metric character varying(varchar) nullable=NO len=16 default='cost'::character varying
+  column type character varying(varchar) nullable=NO len=16
+  column granularity character varying(varchar) nullable=NO len=8
+  column window_start timestamp with time zone(timestamptz) nullable=NO
+  column window_end timestamp with time zone(timestamptz) nullable=NO
+  column status character varying(varchar) nullable=NO len=16 default='open'::character varying
+  column resolve_reason character varying(varchar) nullable=NO len=32 default=''::character varying
+  column severity character varying(varchar) nullable=NO len=16
+  column confidence character varying(varchar) nullable=NO len=16
+  column expected numeric(numeric) nullable=NO default=0
+  column band_upper numeric(numeric) nullable=NO default=0
+  column floor numeric(numeric) nullable=NO default=0
+  column actual numeric(numeric) nullable=NO default=0
+  column projected numeric(numeric) nullable=NO default=0
+  column deviation_pct numeric(numeric) nullable=YES
+  column excess numeric(numeric) nullable=NO default=0
+  column last_alerted_excess numeric(numeric) nullable=NO default=0
+  column driver character varying(varchar) nullable=NO len=16 default=''::character varying
+  column contributors text(text) nullable=YES
+  column related_scopes text(text) nullable=YES
+  column budget text(text) nullable=YES
+  column unpriced boolean(bool) nullable=NO default=false
+  column in_band_count bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column opened_at timestamp with time zone(timestamptz) nullable=NO
+  column resolved_at timestamp with time zone(timestamptz) nullable=YES
+  column last_evaluated_at timestamp with time zone(timestamptz) nullable=YES
+  column actor_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column action_reason text(text) nullable=YES
+TABLE spend_anomaly_exclusions
+  constraint spend_anomaly_exclusions_pkey PRIMARY KEY (scope_type, scope_id, granularity, window_start)
+  index CREATE UNIQUE INDEX spend_anomaly_exclusions_pkey ON spend_anomaly_exclusions USING btree (scope_type, scope_id, granularity, window_start)
+  column scope_type character varying(varchar) nullable=NO len=16
+  column scope_id bigint(int8) nullable=NO precision=64 scale=0
+  column granularity character varying(varchar) nullable=NO len=8
+  column window_start timestamp with time zone(timestamptz) nullable=NO
+  column reason character varying(varchar) nullable=NO len=16
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+TABLE spend_anomaly_mutes
+  constraint spend_anomaly_mutes_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_spend_anomaly_mutes_ends_at ON spend_anomaly_mutes USING btree (ends_at)
+  index CREATE UNIQUE INDEX idx_spend_anomaly_mutes_external_id ON spend_anomaly_mutes USING btree (external_id) WHERE ((external_id)::text <> ''::text)
+  index CREATE INDEX idx_spend_anomaly_mutes_scope ON spend_anomaly_mutes USING btree (scope_type, scope_id)
+  index CREATE UNIQUE INDEX spend_anomaly_mutes_pkey ON spend_anomaly_mutes USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('spend_anomaly_mutes_id_seq'::regclass)
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+  column external_id character varying(varchar) nullable=YES len=253 default=''::character varying
+  column managed_by character varying(varchar) nullable=YES len=64 default=''::character varying
+  column scope_type character varying(varchar) nullable=NO len=16
+  column scope_id bigint(int8) nullable=NO precision=64 scale=0
+  column starts_at timestamp with time zone(timestamptz) nullable=NO
+  column ends_at timestamp with time zone(timestamptz) nullable=NO
+  column reason text(text) nullable=NO
+  column created_by bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cancelled_at timestamp with time zone(timestamptz) nullable=YES
+TABLE spend_anomaly_outbox
+  constraint spend_anomaly_outbox_pkey PRIMARY KEY (event_id)
+  index CREATE INDEX idx_spend_anomaly_outbox_anomaly_id ON spend_anomaly_outbox USING btree (anomaly_id)
+  index CREATE INDEX idx_spend_anomaly_outbox_pending ON spend_anomaly_outbox USING btree (published_at, created_at)
+  index CREATE UNIQUE INDEX spend_anomaly_outbox_pkey ON spend_anomaly_outbox USING btree (event_id)
+  column event_id character varying(varchar) nullable=NO len=36
+  column anomaly_id bigint(int8) nullable=NO precision=64 scale=0
+  column topic character varying(varchar) nullable=NO len=64
+  column payload text(text) nullable=NO
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column claimed_by character varying(varchar) nullable=NO len=255 default=''::character varying
+  column claimed_until timestamp with time zone(timestamptz) nullable=YES
+  column published_at timestamp with time zone(timestamptz) nullable=YES
+  column attempts bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column last_error text(text) nullable=YES
+TABLE spend_anomaly_settings
+  constraint spend_anomaly_settings_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_spend_anomaly_settings_external_id ON spend_anomaly_settings USING btree (external_id) WHERE ((external_id)::text <> ''::text)
+  index CREATE UNIQUE INDEX spend_anomaly_settings_pkey ON spend_anomaly_settings USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+  column external_id character varying(varchar) nullable=YES len=253 default=''::character varying
+  column managed_by character varying(varchar) nullable=YES len=64 default=''::character varying
+  column enabled boolean(bool) nullable=NO
+  column sensitivity character varying(varchar) nullable=NO len=8 default='medium'::character varying
+  column floor_overrides text(text) nullable=YES
+TABLE spend_anomaly_state
+  constraint spend_anomaly_state_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX spend_anomaly_state_pkey ON spend_anomaly_state USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0
+  column roll_cursor_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column backfill_from timestamp with time zone(timestamptz) nullable=YES
+  column backfill_done_at timestamp with time zone(timestamptz) nullable=YES
+  column hour_watermark timestamp with time zone(timestamptz) nullable=YES
+  column day_watermark timestamp with time zone(timestamptz) nullable=YES
+  column last_early_signal_at timestamp with time zone(timestamptz) nullable=YES
+  column enabled_since timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE spend_rollup_hours
+  constraint spend_rollup_hours_pkey PRIMARY KEY (scope_type, scope_id, hour, currency)
+  index CREATE INDEX idx_spend_rollup_hours_hour ON spend_rollup_hours USING btree (hour)
+  index CREATE UNIQUE INDEX spend_rollup_hours_pkey ON spend_rollup_hours USING btree (scope_type, scope_id, hour, currency)
+  column scope_type character varying(varchar) nullable=NO len=16
+  column scope_id bigint(int8) nullable=NO precision=64 scale=0
+  column hour timestamp with time zone(timestamptz) nullable=NO
+  column currency character varying(varchar) nullable=NO len=8
+  column cost numeric(numeric) nullable=NO default=0
+  column prompt_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column response_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_read_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_write_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column requests bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE studio_schema
   constraint studio_schema_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX studio_schema_pkey ON studio_schema USING btree (id)
