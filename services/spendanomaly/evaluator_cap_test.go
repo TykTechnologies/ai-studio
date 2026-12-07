@@ -49,11 +49,12 @@ func hourlyRun(t *testing.T, lc *recordingLifecycle, ev time.Time) RunResult {
 // list, counted on the run result. The LLM and org parents always get
 // theirs, so 198 or 199 Apps make 200 or 201 candidates.
 func TestContributorCapBoundary_Postgres(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		apps    int
 		skipped int
 	}{{198, 0}, {199, 1}} {
-		pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 			apps, llm := handFixtures(t, db, tc.apps)
 			ev := handEvent()
 			costs := make([]float64, len(apps))
@@ -85,7 +86,8 @@ func TestContributorCapBoundary_Postgres(t *testing.T) {
 // and org parents still get their breakdown, and the App carrying most of
 // their excess takes them as related scopes (EC-15).
 func TestGroupingPastTheContributorCap_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		apps, llm := handFixtures(t, db, 3)
 		ev := handEvent()
 		idleSpikes(t, db, apps, llm, ev, []float64{500000, 30000, 30000})
@@ -116,7 +118,8 @@ func TestGroupingPastTheContributorCap_Postgres(t *testing.T) {
 // candidate, but its open anomaly still explains a second LLM, which is
 // suppressed and added to the anomaly's related scopes.
 func TestParentRelatedToAnOpenAppAnomaly_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		apps, llm1 := handFixtures(t, db, 1)
 		llm2 := models.LLM{Name: "hand-llm-2", Vendor: "openai"}
 		require.NoError(t, db.Create(&llm2).Error)

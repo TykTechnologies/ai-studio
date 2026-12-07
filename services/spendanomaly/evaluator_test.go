@@ -15,7 +15,25 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/spendanomaly/trafficgen"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
+	gormlogger "github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
 )
+
+// forEachEngine is pgtest.ForEachEngine for the evaluator tests, which call
+// t.Parallel (each engine run has a database of its own) and bulk-insert
+// traffic. The database skips gorm's statement logger, which builds the
+// full SQL text of every statement even when it does not log
+// (midsommar-clean-7wjg) and took most of an insert's time under -race,
+// and keeps at most 2 idle connections, so parallel tests do not each hold
+// pgtest's 10 warm ones.
+func forEachEngine(t *testing.T, body func(t *testing.T, e pgtest.Engine, db *gorm.DB)) {
+	t.Helper()
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		sqlDB, err := db.DB()
+		require.NoError(t, err)
+		sqlDB.SetMaxIdleConns(2)
+		body(t, e, db.Session(&gorm.Session{Logger: gormlogger.Discard}))
+	})
+}
 
 // recordingLifecycle stands in for the S2 lifecycle: it refuses duplicate
 // candidates, records every run, writes the anomalous exclusions, keeps one
@@ -179,7 +197,8 @@ func relatedTypes(c Candidate) []string {
 // TAS-63 AC1, AC11, AC12; EC-15: a spike on one App gives one App candidate
 // with its Team, LLM and the org in related scopes, and no budget.
 func TestSpikeRaisesOneAppCandidate_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s := newScenario(t, db, "spike", 1, func(c *EvaluatorConfig) { c.TeamScopeActive = func() bool { return true } })
 		s.run(t)
 		cs := s.lc.candidates()
@@ -204,7 +223,8 @@ func TestSpikeRaisesOneAppCandidate_Postgres(t *testing.T) {
 // TAS-63 AC5: 28 days of ±30% noise, evaluated every hour of the last day,
 // raise nothing (hourly, daily or early signal).
 func TestNoNoiseRaisesNothing_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s := newScenario(t, db, "no_noise", 1, nil)
 		s.run(t)
 		assert.Empty(t, s.lc.candidates())
@@ -221,7 +241,8 @@ func TestNoNoiseRaisesNothing_Postgres(t *testing.T) {
 
 // EC-7: currencies are judged apart.
 func TestMultiCurrencyRaisesOnlyTheSpikingCurrency_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s := newScenario(t, db, "multi_currency", 1, nil)
 		s.run(t)
 		cs := s.lc.candidates()
@@ -233,7 +254,8 @@ func TestMultiCurrencyRaisesOnlyTheSpikingCurrency_Postgres(t *testing.T) {
 
 // EC-11: an idle App waking up is new activity, with no division by zero.
 func TestIdleAppIsNewActivity_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s := newScenario(t, db, "idle", 1, nil)
 		s.run(t)
 		cs := s.lc.candidates()
@@ -253,9 +275,10 @@ func TestIdleAppIsNewActivity_Postgres(t *testing.T) {
 
 // EC-1: unpriced traffic is judged on requests and tokens, one candidate.
 func TestUnpricedScopesAreJudgedOnRequestsAndTokens_Postgres(t *testing.T) {
+	t.Parallel()
 	for name, metric := range map[string]Metric{"unpriced": detect.MetricRequests, "unpriced_tokens": detect.MetricTokens} {
 		t.Run(name, func(t *testing.T) {
-			pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+			forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 				s := newScenario(t, db, name, 1, nil)
 				s.run(t)
 				var app []Candidate
@@ -275,7 +298,8 @@ func TestUnpricedScopesAreJudgedOnRequestsAndTokens_Postgres(t *testing.T) {
 // AC9, EC-9, EC-39: a new App reaching the daily floor raises new_spender
 // once, with low confidence; nothing while it is under the floor.
 func TestNewSpenderRaisedOnce_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s := newScenario(t, db, "new_app", 1, nil)
 		s.run(t)
 		ns := ofType(s.lc.candidates(), TypeNewSpender)
@@ -293,7 +317,8 @@ func TestNewSpenderRaisedOnce_Postgres(t *testing.T) {
 
 // AC4: the early signal fires before the day ends.
 func TestEarlySignalBeforeDayEnd_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s := newScenario(t, db, "early_signal", 1, nil)
 		s.run(t)
 		cs := s.lc.candidates()
@@ -314,7 +339,8 @@ func TestEarlySignalBeforeDayEnd_Postgres(t *testing.T) {
 
 // AC6: $0.20/h to $1.50/h raises (the $1 floor).
 func TestTinyOrgClearsTheMinimumFloor_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s := newScenario(t, db, "tiny_org", 1, nil)
 		s.run(t)
 		var app bool
@@ -328,7 +354,8 @@ func TestTinyOrgClearsTheMinimumFloor_Postgres(t *testing.T) {
 // AC8, EC-38: an override above the excess silences it; floors in effect
 // report the override.
 func TestFloorOverrideReplacesTheScaledFloor_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		five := 5.0
 		set := &settingsFake{s: models.SpendAnomalySettings{Enabled: true, Sensitivity: "medium",
 			FloorOverrides: map[string]models.SpendAnomalyFloorOverride{"usd": {Hourly: &five}}}}
@@ -345,7 +372,8 @@ func TestFloorOverrideReplacesTheScaledFloor_Postgres(t *testing.T) {
 // AC7: in a large org, the 6x App raises and the 2x App (excess under the
 // scaled floor) does not; no org candidate.
 func TestLargeOrgScalesTheFloor_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s := newScenario(t, db, "large_org", 1, nil)
 		s.run(t)
 		hourly := ofType(s.lc.candidates(), TypeHourly)
@@ -356,10 +384,11 @@ func TestLargeOrgScalesTheFloor_Postgres(t *testing.T) {
 
 // AC2, AC3, EC-6: the driver and top contributors explain the anomaly.
 func TestDriversAndContributors_Postgres(t *testing.T) {
+	t.Parallel()
 	cases := map[string]Driver{"model_switch": detect.DriverMix, "loop": detect.DriverVolume, "large_request": detect.DriverSize}
 	for name, driver := range cases {
 		t.Run(name, func(t *testing.T) {
-			pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+			forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 				s := newScenario(t, db, name, 1, nil)
 				s.run(t)
 				var app *Candidate
@@ -383,7 +412,8 @@ func TestDriversAndContributors_Postgres(t *testing.T) {
 
 // CE: Team scopes are never evaluated without the Team edition.
 func TestTeamScopeOnlyWhenActive_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s := newScenario(t, db, "spike", 1, nil)
 		s.run(t)
 		for _, r := range s.lc.runs {
@@ -400,7 +430,8 @@ func TestTeamScopeOnlyWhenActive_Postgres(t *testing.T) {
 
 // AC13, EC-20: a scope muted for part of the window is not evaluated.
 func TestMutedWindowIsNotEvaluated_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		mutes := &mutesFake{}
 		s := newScenario(t, db, "spike", 1, func(c *EvaluatorConfig) { c.Mutes = mutes })
 		app := s.app("app")
@@ -432,7 +463,8 @@ func TestMutedWindowIsNotEvaluated_Postgres(t *testing.T) {
 // a disabled detector clears the watermarks and a re-enable starts at the
 // latest due window (EC-23).
 func TestRunAtIsIdempotentAndReenableSkipsTheBacklog_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		set := &settingsFake{s: models.SpendAnomalySettings{Enabled: true, Sensitivity: "medium"}}
 		s := newScenario(t, db, "no_noise", 1, func(c *EvaluatorConfig) { c.Settings = set })
 		ctx := context.Background()
@@ -478,7 +510,8 @@ func countKind(rs []RunResult, k RunKind) int {
 
 // EC-30: a tick while a run is in flight is skipped.
 func TestSchedulerSkipsAnOverlappingTick_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s := newScenario(t, db, "steady", 1, nil)
 		s.lc.block = make(chan struct{})
 		sch := NewScheduler(s.ev)

@@ -80,7 +80,8 @@ func handEvent() time.Time { return time.Now().UTC().Truncate(day).Add(-3*day + 
 // EC-16: an LLM spike spread over many Apps, none anomalous alone, is an
 // LLM anomaly with Apps as contributors.
 func TestLLMSpreadOverAppsStaysOnTheLLM_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		apps, llm := handFixtures(t, db, 10)
 		ev := handEvent()
 		var recs []models.LLMChatRecord
@@ -118,7 +119,8 @@ func TestLLMSpreadOverAppsStaysOnTheLLM_Postgres(t *testing.T) {
 // EC-17, AC3: Studio Chat traffic counts towards the LLM and org and shows
 // as the contributor "Studio Chat"; an acting agent shows as a contributor.
 func TestStudioChatAndActingAgentContributors_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		_, llm := handFixtures(t, db, 0)
 		ev := handEvent()
 		s := hand{app: 0, llm: llm, perHour: 10, costPerReq: 5000, agent: "looping-agent", interaction: models.ChatInteraction}
@@ -151,7 +153,8 @@ func TestStudioChatAndActingAgentContributors_Postgres(t *testing.T) {
 // EC-12: a weekly burst in the same hour of week is absorbed by the
 // hour-of-week baseline; EC-14: a sharp fall raises nothing.
 func TestWeeklyBurstAndFallRaiseNothing_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		apps, llm := handFixtures(t, db, 2)
 		ev := handEvent()
 		burst := hand{app: apps[0], llm: llm, perHour: 10, costPerReq: 5000}
@@ -176,7 +179,8 @@ func TestWeeklyBurstAndFallRaiseNothing_Postgres(t *testing.T) {
 // EC-10, EC-32: under 14 days of history the 7-day fallback is used, with
 // low confidence.
 func TestShortHistoryUsesTheFallbackWithLowConfidence_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		ds, err := trafficgen.Generate("spike", trafficgen.Options{Seed: 1, Days: 10,
 			Start: time.Now().UTC().Truncate(day).Add(-13 * day)})
 		require.NoError(t, err)
@@ -196,7 +200,8 @@ func TestShortHistoryUsesTheFallbackWithLowConfidence_Postgres(t *testing.T) {
 // EC-5: failed and zero-token requests count towards requests and add no
 // cost.
 func TestFailedRequestsCountAsRequestsOnly_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		apps, llm := handFixtures(t, db, 1)
 		ev := handEvent()
 		ok := hand{app: apps[0], llm: llm, perHour: 2, costPerReq: 5000}
@@ -220,7 +225,8 @@ func TestFailedRequestsCountAsRequestsOnly_Postgres(t *testing.T) {
 // EC-19 (documented, not corrected): records keep the team they were
 // stamped with, so an App's history stays with its old Team.
 func TestHistoryStaysWithTheOldTeam_Postgres(t *testing.T) {
-	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		apps, llm := handFixtures(t, db, 1)
 		ev := handEvent()
 		oldTeam, newTeam := uint(41), uint(42)
