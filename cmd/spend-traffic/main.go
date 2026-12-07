@@ -232,8 +232,9 @@ func openDB(dsn string) (*gorm.DB, error) {
 		}
 		d = sqlite.Open(dsn + sep + "_busy_timeout=10000&_journal_mode=WAL")
 	}
-	// Studio's gorm logger: failed and slow statements go to stderr without
-	// their values.
+	// Studio's gorm config, as the logger package's guard test requires of
+	// every connection. This CLI never calls logger.Init, so nothing is logged;
+	// a failed statement comes back as the returned error.
 	db, err := gorm.Open(d, logger.GetGormConfig())
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
