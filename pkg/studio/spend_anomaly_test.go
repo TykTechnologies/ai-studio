@@ -3,13 +3,16 @@
 package studio
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/spendanomaly"
 )
 
 // The spend rollups run only with SPEND_ANOMALIES_ENABLED: off, no roller
@@ -37,4 +40,25 @@ func TestSpendRollerFollowsFlag(t *testing.T) {
 		}, 30*time.Second, 50*time.Millisecond)
 		stopStudio(t, s)
 	})
+}
+
+type runnerRecorder struct{ r spendanomaly.Runner }
+
+func (r *runnerRecorder) SetSpendAnomalyRunner(x spendanomaly.Runner) { r.r = x }
+
+type noLifecycle struct{}
+
+func (noLifecycle) Apply(context.Context, spendanomaly.RunResult) error { return nil }
+
+// The evaluator always backs the harness endpoint; the scheduler runs only
+// outside harness mode.
+func TestSpendDetectionSchedulerOffInHarnessMode(t *testing.T) {
+	cfg := spendanomaly.EvaluatorConfig{Lifecycle: noLifecycle{}}
+	for _, harness := range []bool{true, false} {
+		api := &runnerRecorder{}
+		d := startSpendDetection(config.SpendAnomaliesConfig{Enabled: true, TestHarness: harness}, cfg, api)
+		assert.Same(t, d.evaluator, api.r)
+		assert.Equal(t, !harness, d.scheduler != nil)
+		d.Stop()
+	}
 }
