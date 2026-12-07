@@ -17,6 +17,9 @@ type Clock func() time.Time
 // anomalies per the state machine, writes their outbox events, and advances
 // the run's watermark, all in one transaction. An error leaves nothing
 // committed, and the same window is evaluated again on the next tick.
+// A run with two candidates for one CandidateKey breaks the contract (the
+// evaluator keeps one, by MetricPrecedes): Apply refuses it with an error
+// before writing anything.
 type Lifecycle interface {
 	Apply(ctx context.Context, run RunResult) error
 }

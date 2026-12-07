@@ -90,8 +90,9 @@ const (
 	EditionEnterprise Edition = "enterprise"
 )
 
-// The event topics. TopicPrefix is reserved: plugins and edges cannot
-// publish under it, and the cluster relays it to every replica.
+// The event topics, all under TopicPrefix. The lifecycle (S2) reserves the
+// prefix, so plugins and edges cannot publish under it, and has the cluster
+// relay it to every replica.
 const (
 	TopicPrefix        = "cost.anomaly."
 	TopicOpened        = TopicPrefix + "opened"
@@ -139,6 +140,13 @@ type (
 // Candidate is one breach found by a run, after grouping: a parent whose
 // excess is explained by an anomalous App is not a candidate, and is listed
 // in that App's RelatedScopes instead.
+//
+// A run has at most one candidate per scope, currency and window
+// (CandidateKey): the anomaly tables are keyed without the metric, since a
+// scope has one open anomaly per currency. When more than one metric
+// breaches, the evaluator keeps the one MetricPrecedes ranks first (cost,
+// then tokens, then requests); the others show in its driver and
+// contributors, not as rows of their own.
 type Candidate struct {
 	Scope    Scope
 	Currency string
@@ -153,6 +161,39 @@ type Candidate struct {
 	Contributors  []Contributor
 	RelatedScopes []RelatedScope
 	Budget        *Budget
+}
+
+// CandidateKey is what a run has at most one candidate for.
+type CandidateKey struct {
+	Scope       Key
+	Currency    string
+	Granularity Granularity
+	WindowStart time.Time
+}
+
+// Key returns the candidate's CandidateKey.
+func (c Candidate) Key() CandidateKey {
+	return CandidateKey{Scope: c.Scope.Key(), Currency: c.Currency, Granularity: c.Window.Granularity, WindowStart: c.Window.Start.UTC()}
+}
+
+// metricRank orders the metrics for MetricPrecedes; lower wins.
+var metricRank = map[Metric]int{detect.MetricCost: 0, detect.MetricTokens: 1, detect.MetricRequests: 2}
+
+// MetricPrecedes reports whether a candidate on metric a is kept over one on
+// metric b for the same CandidateKey: cost over tokens over requests. Cost
+// is only evaluated for priced scopes, so an unpriced scope breaching on
+// both tokens and requests reports tokens. An unknown metric never
+// precedes a known one.
+func MetricPrecedes(a, b Metric) bool {
+	ra, oka := metricRank[a]
+	rb, okb := metricRank[b]
+	switch {
+	case !oka:
+		return false
+	case !okb:
+		return true
+	}
+	return ra < rb
 }
 
 // InBand is a scope evaluated in a run and found within its band. The
@@ -174,6 +215,7 @@ const (
 )
 
 // RunResult is the outcome of evaluating one window of every active scope.
+// Candidates hold at most one candidate per CandidateKey (see Candidate).
 // Muted scopes appear in neither Candidates nor InBand. Lifecycle.Apply
 // commits it, with the run's watermark (Window.Start for hourly and daily
 // runs, At for early signal), in one transaction.

@@ -55,7 +55,8 @@ const (
 
 // SpendAnomalyExclusion keeps a window out of later baselines: it was
 // anomalous, or an administrator marked it expected. Separate from the
-// rollups so a rollup rebuild never clears it.
+// rollups so a rollup rebuild never clears it. It has no currency: the
+// window is excluded for every currency of the scope.
 type SpendAnomalyExclusion struct {
 	ScopeType   string    `json:"scope_type" gorm:"primaryKey;size:16"`
 	ScopeID     uint      `json:"scope_id" gorm:"primaryKey;autoIncrement:false"`
