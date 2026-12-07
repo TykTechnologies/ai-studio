@@ -6,6 +6,7 @@ import {
   Dialog,
   DialogActions,
   DialogContent,
+  DialogContentText,
   DialogTitle,
   MenuItem,
   Stack,
@@ -73,13 +74,17 @@ const MappingDialog = ({ mapping, apps, onClose, onSaved }) => {
             {apiError}
           </Alert>
         )}
+        <DialogContentText variant="body2" sx={{ mb: 1 }}>
+          A client with no App whose token carries this permission gets a new App copied from the template App. When a
+          token matches several mappings, the App combines all of their templates.
+        </DialogContentText>
         <Stack spacing={2} sx={{ mt: 1 }}>
           <TextField
             label="Permission"
             value={draft.permission_tag}
             onChange={(e) => set("permission_tag", e.target.value)}
             error={!!errors.permission_tag}
-            helperText={errors.permission_tag || "A value of the token's permissions claim, e.g. billing.read."}
+            helperText={errors.permission_tag || "A value of the token's permissions claim, e.g. billing.read. The issuer sets which claim that is (permissions, roles, scp or scope)."}
           />
           <Autocomplete
             options={apps}
@@ -92,12 +97,25 @@ const MappingDialog = ({ mapping, apps, onClose, onSaved }) => {
                 {...params}
                 label="Template App"
                 error={!!errors.template_app_id}
-                helperText={errors.template_app_id || "Its LLMs, tools, datasources and budget are copied to the new App."}
+                helperText={errors.template_app_id || "Its LLMs, tools, data sources and budget are copied to the new App. Later changes to the template do not reach Apps already created from it."}
               />
             )}
           />
-          <TextField label="Description" value={draft.description} onChange={(e) => set("description", e.target.value)} multiline minRows={2} />
-          <TextField select label="Approval" value={draft.approval} onChange={(e) => set("approval", e.target.value)}>
+          <TextField
+            label="Description"
+            value={draft.description}
+            onChange={(e) => set("description", e.target.value)}
+            multiline
+            minRows={2}
+            helperText="For administrators only: what this mapping is for."
+          />
+          <TextField
+            select
+            label="Approval"
+            value={draft.approval}
+            onChange={(e) => set("approval", e.target.value)}
+            helperText="Whether an App created from this mapping waits for an approver before its client can use it. If any matching mapping requires approval, the App waits."
+          >
             {APPROVAL_OPTIONS.map((o) => (
               <MenuItem key={o.value} value={o.value}>
                 {o.value === "default" ? "Default (follow the auto-provisioning setting)" : o.label}
