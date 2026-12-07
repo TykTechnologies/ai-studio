@@ -80,7 +80,9 @@ type Floors struct {
 }
 
 // Verdict is the evaluation of one window of one scope. Amounts are in the
-// metric's unit (cost in currency × 10000).
+// metric's unit (cost in currency × 10000). For an early signal, Actual is
+// the spend so far, and Expected, BandUpper, Excess, DeviationPct and
+// Severity refer to the projected day total (Projected).
 type Verdict struct {
 	// Candidate: the window breaches the band.
 	Candidate bool
