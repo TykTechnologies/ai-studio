@@ -29,12 +29,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services/spendanomaly/trafficgen"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -232,7 +232,9 @@ func openDB(dsn string) (*gorm.DB, error) {
 		}
 		d = sqlite.Open(dsn + sep + "_busy_timeout=10000&_journal_mode=WAL")
 	}
-	db, err := gorm.Open(d, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	// Studio's gorm logger: failed and slow statements go to stderr without
+	// their values.
+	db, err := gorm.Open(d, logger.GetGormConfig())
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
