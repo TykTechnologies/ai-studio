@@ -37,8 +37,23 @@ func TestValidationErrorsRedactURL(t *testing.T) {
 		}
 	})
 
-	t.Run("outbound policy, unparseable URL", func(t *testing.T) {
-		_, err := NewURLPolicy(PolicyOptions{}).Validate("http://CANARY-USER:CANARY-PW@exa mple.com/v1?key=CANARY-KEY#CANARY-FRAG")
-		check(t, err, `url is not valid: invalid character " " in host name`)
+	t.Run("opaque upstream URL (missing slashes)", func(t *testing.T) {
+		u, err := url.Parse("http:CANARY-USER:CANARY-PW@host/v1?key=CANARY-KEY")
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, ValidateUpstreamURL(u), `upstream URL "http:" has no host`)
 	})
+
+	for name, raw := range map[string]string{
+		"bad host":   "http://CANARY-USER:CANARY-PW@exa mple.com/v1?key=CANARY-KEY#CANARY-FRAG",
+		"bad port":   "http://user:CANARY-PW/v1",
+		"bad escape": "http://host/CANARY-KEY%zz",
+		"bad scheme": "1http://CANARY-USER:CANARY-PW@host/",
+	} {
+		t.Run("outbound policy, unparseable URL, "+name, func(t *testing.T) {
+			_, err := NewURLPolicy(PolicyOptions{}).Validate(raw)
+			check(t, err, "url is not valid")
+		})
+	}
 }

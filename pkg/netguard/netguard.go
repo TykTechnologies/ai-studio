@@ -446,11 +446,12 @@ type RefusalError struct{ msg string }
 
 func (e *RefusalError) Error() string { return e.msg }
 
-// redactURL is u without userinfo, query or fragment, for error messages:
-// these reach logs and clients, and an endpoint URL can carry a key.
+// redactURL is u without userinfo, query, fragment or opaque part, for error
+// messages: these reach logs and clients, and an endpoint URL can carry a
+// key. A URL missing its slashes ("http:user:key@host") parses as opaque.
 func redactURL(u *url.URL) string {
 	r := *u
-	r.User, r.RawQuery, r.ForceQuery, r.Fragment, r.RawFragment = nil, "", false, "", ""
+	r.User, r.RawQuery, r.ForceQuery, r.Fragment, r.RawFragment, r.Opaque = nil, "", false, "", "", ""
 	return r.String()
 }
 
