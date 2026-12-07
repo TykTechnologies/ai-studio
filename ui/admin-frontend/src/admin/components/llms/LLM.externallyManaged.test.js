@@ -211,25 +211,30 @@ describe("LLM details", () => {
     expect(await screen.findByTestId("managed-badge")).toHaveTextContent("Externally managed (tyk-operator)");
     expect(screen.getByTestId("external-id-field")).toHaveTextContent("llms/prod-openai");
     await waitFor(() => expect(pubClient.get).toHaveBeenCalledWith("/auth/config"));
-    expect(screen.getByRole("button", { name: /Edit model provider/ })).toBeEnabled();
+    screen.getAllByRole("button", { name: /Edit model provider/ }).forEach((b) => expect(b).toBeEnabled());
   });
 
   it("read-only mode disables Edit and Deactivate", async () => {
     setReadOnly(true);
     renderAt("/admin/llms/7");
     await screen.findByTestId("managed-badge");
-    await waitFor(() => expect(screen.getByRole("button", { name: /Edit model provider/ })).toBeDisabled());
-    expect(screen.getByRole("button", { name: /Deactivate model provider/ })).toBeDisabled();
+    await waitFor(() =>
+      screen.getAllByRole("button", { name: /Edit model provider/ }).forEach((b) => expect(b).toBeDisabled()),
+    );
+    expect(screen.getAllByRole("button", { name: /Edit model provider/ })).toHaveLength(2);
+    const deactivate = screen.getAllByRole("button", { name: /Deactivate model provider/ });
+    expect(deactivate).toHaveLength(2);
+    deactivate.forEach((b) => expect(b).toBeDisabled());
   });
 
   it("an unmanaged provider shows neither badge nor external_id, even in read-only mode", async () => {
     setReadOnly(true);
     renderAt("/admin/llms/8");
     await screen.findByText("Model provider details");
-    await screen.findByRole("button", { name: /Edit model provider/ });
+    await screen.findAllByRole("button", { name: /Edit model provider/ });
     expect(screen.queryByTestId("managed-badge")).not.toBeInTheDocument();
     expect(screen.queryByTestId("external-id-field")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Edit model provider/ })).toBeEnabled();
+    screen.getAllByRole("button", { name: /Edit model provider/ }).forEach((b) => expect(b).toBeEnabled());
     expect(pubClient.get).not.toHaveBeenCalled();
   });
 });

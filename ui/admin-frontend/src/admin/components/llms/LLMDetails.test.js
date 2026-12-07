@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
@@ -100,7 +100,8 @@ describe("LLMDetails edit/activate affordances", () => {
   it("write-only: Edit LLM but no activate/deactivate", async () => {
     renderWith(["llms:write"]);
     await screen.findByText("Model provider details");
-    expect(screen.getByRole("button", { name: /Edit model provider/ })).toBeInTheDocument();
+    // In the header and at the foot of the page.
+    expect(screen.getAllByRole("button", { name: /Edit model provider/ })).toHaveLength(2);
     expect(screen.queryByRole("button", { name: /Deactivate model provider/ })).not.toBeInTheDocument();
   });
 
@@ -110,7 +111,8 @@ describe("LLMDetails edit/activate affordances", () => {
     expect(screen.queryByRole("button", { name: /Edit model provider/ })).not.toBeInTheDocument();
 
     const fetchesBefore = apiClient.get.mock.calls.filter(([url]) => url === "/llms/7").length;
-    fireEvent.click(screen.getByRole("button", { name: "Deactivate model provider" }));
+    expect(screen.getAllByRole("button", { name: "Deactivate model provider" })).toHaveLength(2);
+    fireEvent.click(screen.getAllByRole("button", { name: "Deactivate model provider" })[1]);
     await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/llms/7/deactivate"));
     await waitFor(() =>
       expect(apiClient.get.mock.calls.filter(([url]) => url === "/llms/7").length).toBeGreaterThan(fetchesBefore),
@@ -121,8 +123,18 @@ describe("LLMDetails edit/activate affordances", () => {
     mockGets(false);
     renderWith(["llms:publish"]);
     await screen.findByText("Model provider details");
-    fireEvent.click(screen.getByRole("button", { name: "Activate model provider" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Activate model provider" })[1]);
     await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/llms/7/activate"));
+  });
+
+  it("the header repeats Deactivate and Edit, and they act like the ones at the foot", async () => {
+    renderWith(["llms:write", "llms:publish"]);
+    await screen.findByText("Model provider details");
+    const header = screen.getByTestId("llm-details-header-actions");
+    expect(within(header).getByRole("button", { name: /Back to model providers/ })).toBeInTheDocument();
+    expect(within(header).getByRole("button", { name: /Edit model provider/ })).toBeInTheDocument();
+    fireEvent.click(within(header).getByRole("button", { name: "Deactivate model provider" }));
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/llms/7/deactivate"));
   });
 });
 
