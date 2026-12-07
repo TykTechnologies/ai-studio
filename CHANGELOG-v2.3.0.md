@@ -156,7 +156,7 @@ This changes what plugins and filter scripts see for Bedrock traffic. Read the [
 
 ### Gemini Platform (Vertex) on every endpoint
 
-Vertex LLMs, now shown as **Gemini Platform (Vertex)**, work on every gateway endpoint. That covers the vendor-native routes (`/llm/call`, `/llm/rest`, `/llm/stream`), the OpenAI-compatible `/ai/{slug}/v1`, the unified `/v1` and routers, on AI Studio's embedded gateway and on edges. Before, the native routes answered `400` for Vertex LLMs and the OpenAI-compatible endpoints refused them.
+Vertex LLMs, now shown as **Gemini Platform (Vertex)**, work on every gateway endpoint. That covers the vendor-native routes (`/llm/call`, `/llm/rest`, `/llm/stream`), the OpenAI-compatible `/ai/{slug}/v1` and the unified `/v1`, on AI Studio's embedded gateway and on edges, and routers, which run on edges only. Before, the native routes answered `400` for Vertex LLMs and the OpenAI-compatible endpoints refused them.
 
 - **Their own Google credential.** Each Vertex LLM carries a Google credential JSON in its API key: a service account key, or a Workload Identity Federation config. The gateway mints short-lived access tokens from it, caches them and refreshes them, on AI Studio and on every edge. An App's key never reaches Google.
 - **Host credentials, only if you opt in.** `AI_STUDIO_VERTEX_ADC=true` lets a key-less Vertex LLM use the host's Application Default Credentials (GKE Workload Identity, Cloud Run, the metadata server). It also allows Workload Identity Federation credentials, which act with the host's identity. Off by default.
