@@ -321,6 +321,9 @@ func (t signatureTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	resp, err := t.base.RoundTrip(req)
 	if err == nil && resp.StatusCode < http.StatusMultipleChoices && resp.Body != nil {
 		resp.Body = NewSignatureCarrier(resp.Body, nil)
+		// The carried body's length differs from the upstream's.
+		resp.ContentLength = -1
+		resp.Header.Del("Content-Length")
 	}
 	return resp, err
 }
