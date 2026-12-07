@@ -2,10 +2,11 @@
 
 // tests/integration/token_auth_live_enterprise_test.go
 //
-// TAS-51 criterion 1 against a real identity provider: a client-credentials
-// token from Auth0 authenticates on an assembled microgateway with no
-// plugins and resolves to the App its client is bound to, and the refusals
-// a real token can produce are 401s with their reason logged.
+// TAS-51 criterion 1 against real identity providers: a client-credentials
+// token from Auth0 or Microsoft Entra ID authenticates on an assembled
+// microgateway with no plugins and resolves to the App its client is bound
+// to, and the refusals a real token can produce are 401s with their reason
+// logged.
 //
 // Credentials come from the environment, never the tree. Load them from
 // test-secrets/vendors.env:
@@ -17,7 +18,6 @@
 package integration
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,16 +84,35 @@ func auth0IDP(t *testing.T) liveIDP {
 	}
 }
 
+// entraIDP is the Entra ID app registration (ENTRA_*). Its v2.0 tokens fit
+// the default claims (tenant tid, client azp); aud is the API's bare app ID,
+// so the audience is ENTRA_SCOPE (api://<app id>/.default) without its URI
+// parts, which assumes the default App ID URI. ENTRA_TENANT_ID is the tenant
+// GUID (the tid claim), not a domain.
+func entraIDP(t *testing.T) liveIDP {
+	t.Helper()
+	tenant, id, secret, scope := os.Getenv("ENTRA_TENANT_ID"), os.Getenv("ENTRA_CLIENT_ID"), os.Getenv("ENTRA_CLIENT_SECRET"), os.Getenv("ENTRA_SCOPE")
+	if tenant == "" || id == "" || secret == "" || scope == "" {
+		t.Skip("ENTRA_TENANT_ID, ENTRA_CLIENT_ID, ENTRA_CLIENT_SECRET and ENTRA_SCOPE must be set")
+	}
+	base := "https://login.microsoftonline.com/" + tenant
+	return liveIDP{
+		slug: "entra", issuer: base + "/v2.0", tokenURL: base + "/oauth2/v2.0/token",
+		audience: strings.TrimSuffix(strings.TrimPrefix(scope, "api://"), "/.default"),
+		clientID: id, clientSecret: secret, form: map[string]string{"scope": scope},
+		tenant: tenant,
+	}
+}
+
 // token gets a client-credentials access token.
 func (p liveIDP) token(t *testing.T) string {
 	t.Helper()
-	req := map[string]string{"grant_type": "client_credentials", "client_id": p.clientID, "client_secret": p.clientSecret}
+	// Form-encoded (RFC 6749 4.4.2): Entra accepts nothing else.
+	req := url.Values{"grant_type": {"client_credentials"}, "client_id": {p.clientID}, "client_secret": {p.clientSecret}}
 	for k, v := range p.form {
-		req[k] = v
+		req.Set(k, v)
 	}
-	body, err := json.Marshal(req)
-	require.NoError(t, err)
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Post(p.tokenURL, "application/json", bytes.NewReader(body))
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).PostForm(p.tokenURL, req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	// The error body is not logged: it can echo the request.
@@ -233,7 +253,7 @@ func TestTokenAuthLive(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		get  func(*testing.T) liveIDP
-	}{{"auth0", auth0IDP}} {
+	}{{"auth0", auth0IDP}, {"entra", entraIDP}} {
 		t.Run(tc.name, func(t *testing.T) { runLiveIDP(t, tc.get(t)) })
 	}
 }
@@ -310,6 +330,11 @@ func runLiveIDP(t *testing.T, idp liveIDP) {
 		t.Run("unbound client", func(t *testing.T) {
 			o := mapped
 			o.client = "some-other-client"
+			refused(t, o, tok, "unknown_client")
+		})
+		t.Run("client bound in another tenant", func(t *testing.T) {
+			o := mapped
+			o.tenant = "some-other-tenant"
 			refused(t, o, tok, "unknown_client")
 		})
 		t.Run("inactive App", func(t *testing.T) {

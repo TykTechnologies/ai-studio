@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 
@@ -23,7 +24,8 @@ func TestSetupEarlyLoggingInstallsTraceHook(t *testing.T) {
 		zerolog.SetGlobalLevel(prevLevel)
 	})
 	t.Setenv("LOG_LEVEL", "")
-	setupEarlyLogging()
+	t.Setenv("LOG_FORMAT", "")
+	setupEarlyLogging(io.Discard)
 
 	var buf bytes.Buffer
 	l := log.Logger.Output(&buf) // keeps the hooks
