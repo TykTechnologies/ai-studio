@@ -321,3 +321,56 @@ func TestNonLeaderOnlyPrunes_Postgres(t *testing.T) {
 		assert.True(t, hours[0].Equal(kept.Hour))
 	})
 }
+
+// The lifecycle can create the state row first (advancing a watermark,
+// with no cursor or backfill): the roller still initialises its part,
+// backfills the retention, rolls nothing unbounded and counts no history as
+// late.
+func TestRollerInitialisesARowCreatedByTheLifecycle_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		recs := randomRecords(rand.New(rand.NewSource(4)), 200, rollNow, 48)
+		insertRecords(t, db, recs)
+		wm := rollNow.Truncate(time.Hour).Add(-2 * time.Hour)
+		require.NoError(t, db.Create(&models.SpendAnomalyState{ID: models.SpendAnomalyStateID, HourWatermark: &wm}).Error)
+
+		r := testRoller(db, rollNow)
+		require.NoError(t, r.CatchUp(ctx))
+		st := loadState(t, db)
+		require.NotNil(t, st.BackfillDoneAt, "the backfill ran")
+		assert.Greater(t, st.RollCursorID, uint(0))
+		require.NotNil(t, st.HourWatermark)
+		assert.True(t, st.HourWatermark.Equal(wm), "the lifecycle's watermark is kept")
+		assert.Zero(t, r.LateRows(), "history is not late")
+		assertRollupsMatch(t, expectedRollups(recs), storedRollups(t, db))
+	})
+}
+
+// Chat records written in a non-UTC zone (Studio writes local time) land in
+// their UTC hour on both engines, including rows near hour boundaries.
+func TestRollupsOfNonUTCRecords_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		ctx := context.Background()
+		zone := time.FixedZone("UTC+5:30", 5*3600+1800)
+		recs := randomRecords(rand.New(rand.NewSource(5)), 300, rollNow, 48)
+		for i := range recs {
+			if i%5 == 0 { // on an hour boundary, and just before one
+				recs[i].TimeStamp = recs[i].TimeStamp.Truncate(time.Hour).Add(-time.Duration(i%2) * time.Millisecond)
+			}
+			recs[i].TimeStamp = recs[i].TimeStamp.In(zone)
+		}
+		insertRecords(t, db, recs)
+
+		r := testRoller(db, rollNow)
+		require.NoError(t, r.CatchUp(ctx))
+		assertRollupsMatch(t, expectedRollups(recs), storedRollups(t, db))
+
+		more := randomRecords(rand.New(rand.NewSource(6)), 50, rollNow, 48)
+		for i := range more {
+			more[i].TimeStamp = more[i].TimeStamp.In(zone)
+		}
+		insertRecords(t, db, more)
+		require.NoError(t, r.Cycle(ctx))
+		assertRollupsMatch(t, expectedRollups(append(recs, more...)), storedRollups(t, db))
+	})
+}

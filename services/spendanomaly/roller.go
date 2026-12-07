@@ -15,6 +15,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 const (
@@ -198,32 +199,44 @@ func (r *Roller) cycle(ctx context.Context, backfillBudget time.Duration) error 
 	return r.backfill(ctx, &st, now, backfillBudget)
 }
 
-// loadState reads the state row, creating it on first start: the cursor at
-// the current last chat record, and a backfill of everything before it.
+// loadState reads the state row, initialising the roller's part of it on
+// first start: the cursor at the current last chat record, and a backfill
+// of everything before it. The lifecycle may have created the row first
+// (with a watermark only), so a row with neither backfill_from nor
+// backfill_done_at counts as not started, whoever created it.
 func (r *Roller) loadState(ctx context.Context, now time.Time) (models.SpendAnomalyState, error) {
 	db := r.db.WithContext(ctx)
 	var st models.SpendAnomalyState
-	err := db.First(&st, models.SpendAnomalyStateID).Error
-	if err == nil {
-		if r.seenMax < st.RollCursorID {
-			r.seenMax = st.RollCursorID
+	if err := db.Clauses(clause.OnConflict{DoNothing: true}).
+		Create(&models.SpendAnomalyState{ID: models.SpendAnomalyStateID, UpdatedAt: now}).Error; err != nil {
+		return st, err
+	}
+	if err := db.First(&st, models.SpendAnomalyStateID).Error; err != nil {
+		return st, err
+	}
+	if st.BackfillFrom == nil && st.BackfillDoneAt == nil {
+		maxID, err := r.maxChatRecordID(db)
+		if err != nil {
+			return st, err
 		}
-		return st, nil
+		from := nextHour(now)
+		// Conditional, so only one initialisation wins.
+		res := db.Model(&models.SpendAnomalyState{}).
+			Where("id = ? AND backfill_from IS NULL AND backfill_done_at IS NULL", models.SpendAnomalyStateID).
+			Updates(map[string]any{"roll_cursor_id": maxID, "backfill_from": from, "updated_at": now})
+		if res.Error != nil {
+			return st, res.Error
+		}
+		if res.RowsAffected > 0 {
+			logger.Log.Info().Uint("cursor", maxID).Msg("Spend rollups: backfilling the last 35 days in the background")
+		}
+		if err := db.First(&st, models.SpendAnomalyStateID).Error; err != nil {
+			return st, err
+		}
 	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return st, err
+	if r.seenMax < st.RollCursorID {
+		r.seenMax = st.RollCursorID
 	}
-	maxID, err := r.maxChatRecordID(db)
-	if err != nil {
-		return st, err
-	}
-	from := nextHour(now)
-	st = models.SpendAnomalyState{ID: models.SpendAnomalyStateID, RollCursorID: maxID, BackfillFrom: &from, UpdatedAt: now}
-	if err := db.Create(&st).Error; err != nil {
-		return st, err
-	}
-	r.seenMax = maxID
-	logger.Log.Info().Uint("cursor", maxID).Msg("Spend rollups: backfilling the last 35 days in the background")
 	return st, nil
 }
 
@@ -381,7 +394,7 @@ func (r *Roller) recompute(ctx context.Context, from, to time.Time) error {
 				"COALESCE(SUM(cache_read_prompt_tokens), 0) AS cache_read_tokens, "+
 				"COALESCE(SUM(cache_write_prompt_tokens), 0) AS cache_write_tokens, "+
 				"COUNT(*) AS requests").
-			Where("time_stamp >= ? AND time_stamp < ?", from, to)
+			Where(hourRangeSQL(db), hourRangeArgs(db, from, to)...)
 		if sc.where != "" {
 			q = q.Where(sc.where)
 		}
@@ -441,6 +454,26 @@ func hourBucketSQL(db *gorm.DB) string {
 		return `to_char(date_trunc('hour', time_stamp AT TIME ZONE 'UTC'), 'YYYY-MM-DD"T"HH24:00:00"Z"')`
 	}
 	return `strftime('%Y-%m-%dT%H:00:00Z', time_stamp)`
+}
+
+// hourRangeSQL selects the chat records in the hours [from, to). On
+// Postgres it is a time_stamp range (indexed). SQLite stores time_stamp as
+// text in the writer's zone, so a text range on it disagrees with the UTC
+// hour (EC: Studio writes local time); there the range is on the rendered
+// UTC hour, whose layout sorts as time does.
+func hourRangeSQL(db *gorm.DB) string {
+	if db.Dialector.Name() == "postgres" {
+		return "time_stamp >= ? AND time_stamp < ?"
+	}
+	b := hourBucketSQL(db)
+	return b + " >= ? AND " + b + " < ?"
+}
+
+func hourRangeArgs(db *gorm.DB, from, to time.Time) []any {
+	if db.Dialector.Name() == "postgres" {
+		return []any{from, to}
+	}
+	return []any{from.UTC().Format(hourBucketLayout), to.UTC().Format(hourBucketLayout)}
 }
 
 func parseHourBucket(s string) (time.Time, error) {
