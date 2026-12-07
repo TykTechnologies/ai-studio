@@ -3,10 +3,12 @@ package api
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
 
@@ -32,7 +34,7 @@ func NewPluginManagerAdapter(manager interface{}) PluginManagerInterface {
 	if pm, ok := manager.(pluginManagerFull); ok {
 		return &PluginManagerAdapter{manager: pm}
 	}
-	log.Fatal().Interface("manager_type", manager).Msg("FATAL: Plugin manager type assertion failed - interface mismatch")
+	log.Fatal().Str("manager_type", fmt.Sprintf("%T", manager)).Msg("FATAL: Plugin manager type assertion failed - interface mismatch")
 	return nil // Never reached
 }
 
@@ -253,9 +255,62 @@ func convertPluginResultToMap(result interface{}, hookType string) map[string]in
 	}
 }
 
+// convertMapToPluginRequest converts a hook input to the plugin request type
+// for hookType and logs its metadata. Hook inputs carry the caller's
+// credential, headers and bodies, so the logs hold metadata only (TAS-67).
 func convertMapToPluginRequest(input interface{}, hookType string) interface{} {
-	log.Debug().Str("hook_type", hookType).Interface("input", input).Msg("convertMapToPluginRequest called")
-	
+	req := buildPluginRequest(input, hookType)
+	logPluginRequestMetadata(hookType, req)
+	return req
+}
+
+// logPluginRequestMetadata logs a converted hook input without any credential,
+// header name or value, or body: only sizes, counts and routing fields.
+func logPluginRequestMetadata(hookType string, req interface{}) {
+	ev := log.Debug()
+	if ev == nil {
+		return
+	}
+	ev = ev.Str("hook_type", hookType)
+	switch r := req.(type) {
+	case *interfaces.PluginRequest:
+		ev = pluginRequestMetadata(ev, r)
+	case *interfaces.EnrichedRequest:
+		ev = pluginRequestMetadata(ev, r.PluginRequest).Bool("authenticated", r.Authenticated)
+	case *interfaces.AuthRequest:
+		ev = pluginRequestMetadata(ev, r.Request).
+			Bool("has_credential", r.Credential != "").
+			Str("auth_type", r.AuthType)
+	case *interfaces.ResponseData:
+		ev = ev.Int("status_code", r.StatusCode).
+			Int("body_len", len(r.Body)).
+			Int("header_count", len(r.Headers))
+		if r.RequestID != "" {
+			ev = ev.Str("request_id", r.RequestID)
+		}
+	default:
+		ev = ev.Str("input_type", fmt.Sprintf("%T", req))
+	}
+	ev.Msg("Plugin hook input converted")
+}
+
+// pluginRequestMetadata adds a request's method, path, body length, header
+// count and request ID to ev. r may be nil.
+func pluginRequestMetadata(ev *zerolog.Event, r *interfaces.PluginRequest) *zerolog.Event {
+	if r == nil {
+		return ev.Int("body_len", 0)
+	}
+	ev = ev.Str("method", r.Method).
+		Str("path", r.Path).
+		Int("body_len", len(r.Body)).
+		Int("header_count", len(r.Headers))
+	if r.Context != nil && r.Context.RequestID != "" {
+		ev = ev.Str("request_id", r.Context.RequestID)
+	}
+	return ev
+}
+
+func buildPluginRequest(input interface{}, hookType string) interface{} {
 	if inputMap, ok := input.(map[string]interface{}); ok {
 		log.Debug().Str("hook_type", hookType).Msg("Input is a map, proceeding with conversion")
 		switch hookType {
@@ -303,7 +358,6 @@ func convertMapToPluginRequest(input interface{}, hookType string) interface{} {
 			
 			// Extract the nested request data
 			if requestData, ok := inputMap["request"].(map[string]interface{}); ok {
-				log.Debug().Interface("nested_request", requestData).Msg("Post-auth: Extracting nested request data")
 				req := &interfaces.PluginRequest{}
 				if method, ok := requestData["method"].(string); ok {
 					req.Method = method
@@ -318,7 +372,7 @@ func convertMapToPluginRequest(input interface{}, hookType string) interface{} {
 					req.Body = body
 					log.Debug().Int("body_len", len(body)).Msg("Post-auth: Successfully extracted body from nested request")
 				} else {
-					log.Error().Interface("body_value", requestData["body"]).Msg("Post-auth: Failed to extract body from nested request")
+					log.Error().Str("body_type", fmt.Sprintf("%T", requestData["body"])).Msg("Post-auth: Failed to extract body from nested request")
 				}
 				if remoteAddr, ok := requestData["remote_addr"].(string); ok {
 					req.RemoteAddr = remoteAddr
@@ -329,10 +383,9 @@ func convertMapToPluginRequest(input interface{}, hookType string) interface{} {
 				
 				enriched.PluginRequest = req
 			} else {
-				log.Fatal().Interface("request_value", inputMap["request"]).Msg("FATAL: Post-auth plugin missing nested request data")
+				log.Fatal().Msg("FATAL: Post-auth plugin missing nested request data")
 			}
-			
-			log.Debug().Interface("enriched_request", enriched).Int("body_len", len(enriched.PluginRequest.Body)).Msg("Post-auth: EnrichedRequest created with full context")
+
 			return enriched
 
 		case "auth":
@@ -368,7 +421,6 @@ func convertMapToPluginRequest(input interface{}, hookType string) interface{} {
 				}
 				authReq.Request = pluginReq
 			}
-			log.Debug().Interface("auth_request", authReq).Str("credential", authReq.Credential).Msg("Auth: AuthRequest created with credential")
 			return authReq
 
 		case "on_response":
