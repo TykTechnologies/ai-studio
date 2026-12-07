@@ -13,7 +13,7 @@ Embedders are managed in the admin UI and API only. They are not exposed in the 
 | `name` | Unique. Hard delete, so a name can be reused after its embedder is deleted. |
 | `llm_id` | Set = **linked**: vendor, endpoint, key and privacy score come from that LLM, live. |
 | `vendor` | Standalone only. The **API compatibility** (the client used), not necessarily who serves the model: an OpenAI-compatible endpoint in front of a Hugging Face model is `openai`. |
-| `endpoint` | Standalone only. Base URL; for Vertex, `project:location`. |
+| `endpoint` | Standalone only. Base URL; for Vertex, `project:location` or a URL naming `/projects/{p}/locations/{l}` (as for a Vertex LLM). |
 | `api_key` | Standalone only. Plain value or `$SECRET/` / `$ENV/` reference, as on LLMs. Indexed in `secret_references` (object type `embedder`). |
 | `model` | Always required (column `model`, Go field `ModelName`). |
 | `privacy_score` | Standalone only; a linked embedder uses its LLM's. |
@@ -28,7 +28,7 @@ Runtime code never reads embedder fields directly. It takes a resolved `models.E
 
 - Every datasource loader preloads `Embedder.LLM` (`models/datasource.go`, chat default datasource, portal catalogue).
 - `data_session.getEmbedder` builds the client from the datasource's embedder and errors clearly when there is none.
-- `switches.GetEmbedder(spec)` and the vendor interface `GetEmbedder(*EmbedderSpec)` take the spec. The Vertex embedder reads `project:location` from the endpoint (it used to read the vector store's connection string, so it only worked with a Vertex store).
+- `switches.GetEmbedder(spec)` and the vendor interface `GetEmbedder(*EmbedderSpec)` take the spec. The Vertex embedder reads its endpoint with the same rules as a Vertex LLM (`vendors/vertex/client_config.go`, `clientConfig`; it used to read the vector store's connection string, so it only worked with a Vertex store): `project:location` dials the location's host over gRPC, a URL with a project and location uses REST (the fork's palmclient then uses the aiplatform v1beta1 REST `PredictionClient`, because v1 is gRPC-only), and a URL without them is refused (`ErrClientNoProjectLocation`). Predict calls use the configured location (the fork hard-coded `us-central1`) and the embedder's model (it used to send the client default `embedding-001`).
 - Secrets resolve when the spec is taken, so the Studio gateway's `/datasource/*` endpoints now reach the vendor with a `$SECRET/` key's value (they used to pass the reference string).
 
 ## Legacy datasource fields (facade)
