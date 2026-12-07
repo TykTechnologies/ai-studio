@@ -332,7 +332,7 @@ instants to evaluate at. `spend-traffic --list` shows them all.
 | `new_app` | A new App first seen at 09:00, at $3/h | A `new_spender` anomaly (confidence low) once its spend reaches the $5 daily floor, raised at most once |
 | `tiny_org` | An org at $0.20/h reaches $1.50 from 12:00 to 13:00 | An hourly anomaly: $1.50 clears the $1 hourly floor (TAS-63 AC6) |
 | `large_org` | 40 Apps at about $50/h each (about $48k a day, hourly floor about $100); at 12:00 app-01 doubles and app-02 goes 6x | Only app-02 raises. app-01's excess (about $50) stays under the floor, and there is no org anomaly |
-| `early_signal` | 5x the requests from 00:00, generated up to 08:00 | At 08:00, an `early_signal` anomaly projects about 5x the day's expected spend. The hours also raise hourly anomalies |
+| `early_signal` | 5x the requests from 00:00, generated up to 08:00 | At 08:00, an `early_signal` anomaly projects about 5x the day's expected spend. The latest complete hour (06:00, due at 07:05) also raises an hourly anomaly |
 | `large_request` | One 2M-token request ($20) at 12:30 among the usual traffic | An hourly anomaly (driver size) |
 | `unpriced` | A model with no price: 10 requests of 1,200 tokens an hour; 200 small requests from 12:00 to 13:00 | A requests anomaly: 200 clears the 50 requests/h floor, while tokens (about 24k) stay under their band (about 62k) |
 | `unpriced_tokens` | The same model and baseline; the usual 10 requests at 20x the size from 12:00 to 13:00 | A tokens anomaly: about 240k tokens clears the 50k tokens/h floor, while requests stay in band |
@@ -397,6 +397,15 @@ account, never your own login (one session per user).
        "driver": "volume"}]}]}
    ```
 
+   `at` is treated as the current time. A run first rolls up, then
+   evaluates every window due at `at` after the last evaluated one: an hour
+   H is due at H+1h05, a day D at D+24h05, and an early signal 15 minutes
+   after the last one. On a fresh stack the first run evaluates only the
+   latest window due (one hour, plus one day if one is due), never the
+   history before it. Later runs catch up on every window due since. So
+   run the instants in increasing order: an `at` at or before the last
+   evaluated window is a no-op.
+
    Compare the candidates with the scenario's expected result. Then check
    the anomaly on the Spend anomalies page, the notifications and the audit
    log.
@@ -410,12 +419,32 @@ account, never your own login (one session per user).
 
    Without `--db`, the command is a dry run: it only prints the plan.
 
-4. **Repeat with other seeds and scenarios.**
+4. **Reset between scenarios.** Run one scenario at a time. The floors
+   are scaled from the whole installation's spend, the org scope adds up
+   every App, and the evaluated windows are tracked for the whole
+   installation. A second scenario on the same days would therefore change
+   the first one's floors and org totals, and its instants would be no-ops.
+   Before the next scenario, remove the sim spend and the detection state:
+
+   ```sql
+   DELETE FROM llm_chat_records WHERE app_id IN (SELECT id FROM apps WHERE name LIKE 'sim-%');
+   DELETE FROM proxy_logs WHERE app_id IN (SELECT id FROM apps WHERE name LIKE 'sim-%');
+   DELETE FROM spend_rollup_hours;
+   DELETE FROM spend_anomaly_exclusions;
+   DELETE FROM spend_anomaly_outbox;
+   DELETE FROM spend_anomalies;
+   UPDATE spend_anomaly_state SET hour_watermark = NULL, day_watermark = NULL, last_early_signal_at = NULL;
+   ```
+
+   The sim Apps, LLMs, Team and prices stay, and are reused. Deleting every
+   rollup also drops the rollups of any real traffic on the dev stack. They
+   are not rebuilt, which does not matter for these checks. `make dev-clean`
+   (an empty database) works too.
    - Every sim object is named `sim-<scenario>-s<seed>-<part>`, so each
      seed has Apps of its own.
-   - A scenario and seed is written once: writing it again is refused, as it
-     would double the spend. Use another `--seed`, or `make dev-clean` for an
-     empty database.
+   - A scenario and seed is written once: writing it again over its own
+     rows is refused, as it would double the spend. After the reset above,
+     the same seed can be written again.
    - By default the event day is yesterday. `--start YYYY-MM-DD` fixes the
      first history day instead, and `--days` sets the history length.
 
@@ -432,7 +461,9 @@ account, never your own login (one session per user).
 
    - `--replay` sends every pulse twice. The hub must store each one once.
      The pulses carry a boot ID made from the scenario and seed, so a rerun
-     of the same command is deduplicated too, and adds no rows.
+     of the same command is deduplicated too, and adds no rows. After the
+     reset above, pass a new `--boot-id`, or the hub acknowledges the pulses
+     as already stored and writes nothing.
    - `--late-flush` holds back the pulses for the event window. It sends
      them only after the evaluation, as an edge that was offline would. The
      late rows must be counted as late and must not re-evaluate a window
