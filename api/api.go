@@ -91,10 +91,18 @@ type API struct {
 	frontend fs.FS
 	// basePath is the path prefix the API and UI are served under ("" for
 	// the root); see Handler.
-	basePath                     string
-	setupChatRoutesFunc          func(*gin.RouterGroup)
-	ssoService                   sso.Service
-	licensingService             licensing.Service
+	basePath            string
+	setupChatRoutesFunc func(*gin.RouterGroup)
+	ssoService          sso.Service
+	licensingService    licensing.Service
+
+	// Spend anomalies (TAS-64): the running lifecycle store and floors
+	// (SetSpendAnomalies), and a store on the API's database when Studio
+	// did not hand one over.
+	spendStore                   *spendanomaly.Store
+	spendFloors                  spendanomaly.FloorProvider
+	spendStoreOnce               sync.Once
+	spendStoreFallback           *spendanomaly.Store
 	pluginSecurityService        plugin_security.Service
 	marketplaceManagementService marketplace_management.Service
 	// Audit trail (ENT: records management API activity, CE: no-op)
@@ -1088,6 +1096,19 @@ func (a *API) setupRoutes() error {
 	v1.GET("/rate-limit-settings", authz.FullAdmin, a.listRateLimitSettings)
 	v1.PUT("/rate-limit-settings/:namespace", authz.FullAdmin, a.upsertRateLimitSettings)
 	v1.DELETE("/rate-limit-settings/:namespace", authz.FullAdmin, a.deleteRateLimitSettings)
+
+	// Spend anomaly detection settings and mutes (TAS-64): 404 while
+	// SPEND_ANOMALIES_ENABLED is off.
+	spend := v1.Group("", a.requireSpendAnomaliesEnabled())
+	spend.GET("/spend-anomaly-settings", authz.Read("spend-anomalies"), a.getSpendAnomalySettings)
+	spend.PUT("/spend-anomaly-settings", authz.Write("spend-anomalies"), a.updateSpendAnomalySettings)
+	registerExternalIDRoutes(spend, a.spendAnomalySettingsExternalIDRoutes())
+	spend.GET("/spend-anomaly-mutes", authz.Read("spend-anomalies"), a.listSpendAnomalyMutes)
+	spend.POST("/spend-anomaly-mutes", authz.Write("spend-anomalies"), a.createSpendAnomalyMute)
+	spend.GET("/spend-anomaly-mutes/:id", authz.Read("spend-anomalies"), a.getSpendAnomalyMute)
+	spend.PATCH("/spend-anomaly-mutes/:id", authz.Write("spend-anomalies"), a.updateSpendAnomalyMute)
+	spend.DELETE("/spend-anomaly-mutes/:id", authz.Write("spend-anomalies"), a.cancelSpendAnomalyMute)
+	registerExternalIDRoutes(spend, a.spendAnomalyMuteExternalIDRoutes())
 
 	// Native token authentication (TAS-51, Enterprise; 402 otherwise):
 	// issuers, settings and template mappings for full administrators (issuer

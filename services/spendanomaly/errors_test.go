@@ -27,7 +27,7 @@ func TestDatabaseErrorsSurface(t *testing.T) {
 	_, err = s.Acknowledge(ctx, 1, 1, "x")
 	assert.Error(t, err)
 	assert.NotErrorIs(t, err, ErrNotFound)
-	assert.Error(t, s.MuteCreated(ctx, models.SpendAnomalyMute{ScopeType: "app", ScopeID: 7}))
+	assert.Error(t, s.CreateMute(ctx, &models.SpendAnomalyMute{ScopeType: "app", ScopeID: 7}))
 	_, err = s.ResolveScopeRemoved(ctx, app7.Key())
 	assert.Error(t, err)
 	_, err = s.SweepRemovedScopes(ctx)
