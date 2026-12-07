@@ -61,6 +61,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/log_export"
 	"github.com/TykTechnologies/midsommar/v2/services/pushes"
 	"github.com/TykTechnologies/midsommar/v2/services/scheduler"
+	"github.com/TykTechnologies/midsommar/v2/services/spendanomaly"
 	"github.com/TykTechnologies/midsommar/v2/services/sso"
 	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
 	"github.com/TykTechnologies/midsommar/v2/ui"
@@ -260,6 +261,9 @@ type Studio struct {
 	// stopNative stops the native resource reconciler (message batches
 	// nobody downloaded), which runs on the leader replica.
 	stopNative func()
+	// spendRoller keeps the hourly spend rollups of spend anomaly
+	// detection (SPEND_ANOMALIES_ENABLED only; nil otherwise).
+	spendRoller *spendanomaly.Roller
 
 	stopOnce sync.Once
 	stopErr  error
@@ -815,6 +819,12 @@ func New(opts Options) (_ *Studio, err error) {
 	// Account native batches whose results nobody downloads. The ledger is
 	// shared by the replicas; only the leader polls the vendor.
 	s.stopNative = startNativeWorkers(s.proxy, backgroundCtx, s.leadership.IsLeader)
+	// Spend anomaly detection: the leader rolls chat records up by hour
+	// (and backfills 35 days in the background); every replica prunes.
+	if conf.SpendAnomalies.Enabled {
+		s.spendRoller = spendanomaly.NewRoller(s.db)
+		s.spendRoller.Start()
+	}
 
 	if conf.GatewayMode == "control" {
 		if err := s.wireControlPlane(opts.Version, opts.GRPCTLSConfig); err != nil {
@@ -1051,6 +1061,10 @@ func (s *Studio) stop(ctx context.Context) error {
 		if err := s.proxy.WaitForAnalytics(ctx); err != nil {
 			logger.Warnf("Stopped waiting for gateway analytics to finish: %v", err)
 		}
+	}
+	if s.spendRoller != nil {
+		// Before the cluster: the leader lease gates its writes.
+		s.spendRoller.Stop()
 	}
 	if s.control != nil {
 		// Streams close here; pushes sent on them and not yet answered go
