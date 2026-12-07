@@ -548,10 +548,23 @@ span when export is on, or the caller's `traceparent` when it is off. With
 export off, `span_id` is then the caller's span.
 
 - **Where the hook is installed:** Studio's `logger.Init` adds it to Studio's
-  logger and zerolog's global logger. The microgateway's `setupEarlyLogging`
-  adds it to the global logger. A host that embeds Studio and passes its own
-  logger to `logger.Use` keeps that logger unchanged; it can add
-  `logger.TraceHook` itself.
+  logger and zerolog's global logger. The microgateway's `buildLogger`
+  (`cmd/microgateway/main.go`) adds it to the logger it builds in both
+  `LOG_FORMAT`s. `setupEarlyLogging` and `setupLogging` make that the global
+  logger and pass it to `logger.Use`, so Studio-package lines on the edge
+  carry the fields too. A host that embeds Studio and passes its own logger
+  to `logger.Use` keeps that logger unchanged; it can add `logger.TraceHook`
+  itself.
+- **Studio-package lines on the edge (TAS-68):** the microgateway installs its
+  logger with `logger.Use(log.Logger.Level(level))` at the end of
+  `setupEarlyLogging` and of `setupLogging`, so lines that `proxy/` and other
+  Studio packages log through the `logger` package appear in the edge's log,
+  in its `LOG_FORMAT` and at its `LOG_LEVEL` (info when unset). The level is
+  explicit because `logger.Use` takes the package's level from the logger's
+  own, which is trace on a logger without one; `logger.IsDebugEnabled()`
+  would then be true on an info edge. At info the newly visible lines are
+  errors, such as "Upstream URL blocked by SSRF policy", not per-request
+  lines.
 - **Scope (D4):** request path only. That means `proxy/` and the microgateway's
   request handling: the auth hooks (`internal/api/auth_hooks.go`), the
   response-hook adapter, the request ID middleware and `internal/auth`. Request
@@ -566,8 +579,6 @@ export off, `span_id` is then the caller's span.
     `traceparent` and opens the hop span: request ID lines. Authentication
     runs after it, under the hop (or gateway) span, so its lines correlate.
   - Helpers that have no request in scope, such as `respondWithError`.
-  - Lines logged through the `logger` package on the microgateway, which drops
-    them there (`logger.Log` is a zero value on the edge).
 
 ### Hub and edge RPCs
 

@@ -235,7 +235,7 @@ GRPC_AUTH_TOKEN="new-secure-token"
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
 | `LOG_LEVEL` | string | `info` | Logging level (`trace`, `debug`, `info`, `warn`, `error`) |
-| `LOG_FORMAT` | string | `json` | Log format (`json` or `text`) |
+| `LOG_FORMAT` | string | `text` | Log format: `json` (one JSON object per line) or `text` (console). The Docker image and the Compose files set `json` |
 | `LOG_OUTPUT` | string | `stdout` | Log output destination |
 | `LOG_FILE_PATH` | string | - | Path to log file (if `LOG_OUTPUT=file`) |
 | `LOG_MAX_SIZE` | int | `100` | Maximum log file size in MB |
