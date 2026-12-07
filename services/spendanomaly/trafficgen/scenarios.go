@@ -174,7 +174,7 @@ func init() {
 		})
 
 	register("early_signal",
-		"At event+8h an early_signal anomaly projects about 5x the day's expected spend (the hours themselves also raise hourly anomalies).",
+		"At event+8h an early_signal anomaly projects about 5x the day's expected spend; the latest complete hour (event+6h, due at event+7h05) also raises an hourly anomaly.",
 		func(g *gen) {
 			s := base(g.app("app"), g.llm("llm", g.price(priceStandard)), priceStandard)
 			g.history(s)
