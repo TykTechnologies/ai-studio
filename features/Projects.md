@@ -4,7 +4,7 @@ Projects charge AI spend to a **budget code** (a charge number). A project has i
 
 The story: an administrator creates a project with a budget code, a budget and a set of portal assets, and invites people. A member accepts the invite and gets a ready-to-use project key, with no App to build and no approval to wait for. Every request made with that key is charged to the project's budget code. Someone who works on several projects can (when an administrator allows it) use one **personal key** and pick the project per request with the `X-Tyk-Project` header. Finance and administrators see and enforce spend per project and per member, and export it for chargeback, knowing that no request is counted twice.
 
-Projects are an Enterprise feature. In Community Edition the tables exist but stay empty, every project endpoint answers **402** `enterprise_required`, spend records carry no project, and a request that sends `X-Tyk-Project` is refused (400 `enterprise_required`) rather than charged to nothing (see [Community Edition](#community-edition)).
+Projects are an Enterprise feature. In Community Edition the tables exist but stay empty, every project endpoint answers **402** `enterprise_required`, spend records carry no project, and a request that sends `X-Tyk-Project` is refused (400 `enterprise_required`) rather than charged to nothing (see [Community Edition](#8-community-edition)).
 
 ## 1. Concepts
 
