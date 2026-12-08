@@ -122,6 +122,10 @@ type User struct {
 	Disabled   bool       `json:"disabled" gorm:"not null;default:false;index"`
 	DisabledAt *time.Time `json:"disabled_at"`
 
+	// SessionExpiresAt is when SessionToken stops authenticating
+	// (SESSION_DURATION after sign-in). Nil: no live session.
+	SessionExpiresAt *time.Time `json:"-"`
+
 	// Plugin-stored metadata
 	Metadata JSONMap `json:"metadata" gorm:"type:json"`
 
