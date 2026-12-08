@@ -33871,6 +33871,10 @@ const docTemplate = `{
                                         "$ref": "#/definitions/api.PluginResourceInput"
                                     }
                                 },
+                                "project_id": {
+                                    "description": "ProjectID pins an ordinary App to a project for charging only\n(Enterprise projects; needs apps:publish and projects:read).\nOmitted = none on create, unchanged on update; null unpins.\nA member App's project cannot change (409 managed_by_project).",
+                                    "type": "integer"
+                                },
                                 "semantic_router_ids": {
                                     "description": "SemanticRouterIDs grants Semantic Routers (Enterprise), with\nthe same omitted/empty rules.",
                                     "type": "array",
@@ -34077,6 +34081,9 @@ const docTemplate = `{
                 "attributes": {
                     "type": "object",
                     "properties": {
+                        "budget_code": {
+                            "type": "string"
+                        },
                         "budget_period": {
                             "type": "string"
                         },
@@ -34126,6 +34133,9 @@ const docTemplate = `{
                         "managed_by": {
                             "type": "string"
                         },
+                        "managed_by_project": {
+                            "type": "boolean"
+                        },
                         "mcp_server_ids": {
                             "description": "Tyk-managed MCP servers bound to the app (Enterprise).",
                             "type": "array",
@@ -34170,6 +34180,10 @@ const docTemplate = `{
                             "items": {
                                 "$ref": "#/definitions/api.PluginResourceOutput"
                             }
+                        },
+                        "project_id": {
+                            "description": "ProjectID and BudgetCode are the project the App's spend is\ncharged to (Enterprise projects), null and \"\" for none.\nManagedByProject marks a member App, managed by its project.",
+                            "type": "integer"
                         },
                         "resource_version": {
                             "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
