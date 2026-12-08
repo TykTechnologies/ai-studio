@@ -1521,6 +1521,26 @@ definitions:
       type:
         type: string
     type: object
+  api.ChatSessionProjectBody:
+    properties:
+      data:
+        $ref: '#/definitions/api.ChatSessionProjectView'
+    type: object
+  api.ChatSessionProjectInput:
+    properties:
+      project_id:
+        description: |-
+          ProjectID is one of the caller's active memberships; null charges no
+          project.
+        type: integer
+    type: object
+  api.ChatSessionProjectView:
+    properties:
+      project_id:
+        type: integer
+      session_id:
+        type: string
+    type: object
   api.CloneRoleInput:
     description: Clone role input
     properties:
@@ -15690,6 +15710,80 @@ paths:
       summary: Update the name of a chat history record
       tags:
       - chat-history
+  /common/chat-sessions/{session_id}/project:
+    get:
+      description: The project the session's chat spend is charged to (null for none).
+      parameters:
+      - description: Chat session ID
+        in: path
+        name: session_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ChatSessionProjectBody'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: A chat session's project
+      tags:
+      - chat
+    put:
+      consumes:
+      - application/json
+      description: Charges the session's chat spend from now on to one of the caller's
+        projects (an active membership of an active project), or to none with project_id
+        null. Chat is not budget-checked; the project only attributes the chat records.
+        A project the caller is not a member of answers 403 project_not_allowed (also
+        project_archived, membership_suspended). Enterprise for a project (402 in
+        Community Edition); null is always accepted.
+      parameters:
+      - description: Chat session ID
+        in: path
+        name: session_id
+        required: true
+        type: string
+      - description: The project
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.ChatSessionProjectInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ChatSessionProjectBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Charge a chat session to a project
+      tags:
+      - chat
   /common/chats/{id}/defaults:
     get:
       consumes:
