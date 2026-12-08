@@ -534,5 +534,6 @@ func amount(m Metric, v float64, currency string) string {
 	case detect.MetricRequests:
 		return strconv.FormatFloat(v, 'f', 0, 64) + " requests"
 	}
-	return strconv.FormatFloat(v/10000, 'f', 2, 64) + " " + currency
+	// Cost amounts are in currency units already (Store.payload scales them).
+	return strconv.FormatFloat(v, 'f', 2, 64) + " " + currency
 }

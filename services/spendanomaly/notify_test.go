@@ -101,7 +101,7 @@ func appEvent(id string, topic string, appID uint, name string) EventV1 {
 		Type: TypeHourly, Status: StatusOpen,
 		Scope:  EventScope{Type: ScopeApp, ID: appID, Name: name},
 		Window: EventWindow{Granularity: hourWindow(t0).Granularity, Start: t0, End: t0.Add(time.Hour)},
-		Metric: "cost", Currency: "USD", Expected: 20000, BandUpper: 50000, Actual: 125000, Excess: 75000,
+		Metric: "cost", Currency: "USD", Expected: 2, BandUpper: 5, Actual: 12.5, Excess: 7.5,
 		Severity: "high", Confidence: "normal", Driver: "volume",
 		URL: "https://studio.example.com/admin/spend-anomalies/42",
 	}
@@ -322,7 +322,7 @@ func TestNotificationLabels(t *testing.T) {
 
 	ev := appEvent("e", TopicOpened, 7, "Support bot")
 	ev.Window = EventWindow{Granularity: "day", Start: day.Start, EarlySignal: true}
-	projected := 300000.0
+	projected := 30.0
 	ev.Projected = &projected
 	n, err := NewNotifications(nil, nil, false)
 	require.NoError(t, err)
@@ -436,4 +436,19 @@ func TestNotificationEmailNeverBlocksThePublisher(t *testing.T) {
 	bus.mu.Unlock()
 	assert.Len(t, notificationsFor(t, db, p.admin), 5, "the in-app records are written")
 	assert.Len(t, notificationsFor(t, db, p.owner), 5)
+}
+
+// The body shows the event's cost amounts as the payload carries them, in
+// currency units: an anomaly stored as cost ×10000 reads in USD.
+func TestNotificationBodyAmountsFromPayload(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	s, _ := newTestStore(db)
+	require.NoError(t, s.Apply(context.Background(), hourly(t0, []Candidate{breach(app7, TypeHourly, hourWindow(t0), 10000)})))
+	ev := decode(t, outbox(t, db)[0])
+	n, err := NewNotifications(nil, nil, false)
+	require.NoError(t, err)
+	body, err := n.body(ev, true)
+	require.NoError(t, err)
+	assert.Contains(t, body, "Actual: 1.20 USD")
+	assert.Contains(t, body, "Expected: 0.20 USD, upper bound 1.20 USD")
 }
