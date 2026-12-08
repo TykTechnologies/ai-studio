@@ -98,6 +98,8 @@ describe('ProjectAssetsTab', () => {
     renderTab({ canEdit: true });
     fireEvent.click(await screen.findByTestId('edit-project-assets'));
     await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith('/llms'));
+    // The MCP server list allows at most 200 a page.
+    expect(apiClient.get).toHaveBeenCalledWith('/mcp-servers', { params: { page_size: 200 } });
     const labels = await offered('model provider');
     expect(labels.join(' ')).toContain('Secret LLM');
   });

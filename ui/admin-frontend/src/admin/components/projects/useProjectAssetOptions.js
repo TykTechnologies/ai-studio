@@ -53,7 +53,8 @@ const loadAdmin = async () => {
     ),
     safe(
       apiClient
-        .get('/mcp-servers', { params: { page_size: 500 } })
+        // 200 is the MCP server list's largest page.
+        .get('/mcp-servers', { params: { page_size: 200 } })
         .then((r) => (r.data?.servers || []).map((s) => ({ id: String(s.id), name: s.name, privacy_score: s.privacy_score ?? null })))
     ),
     safe(pubClient.get('/common/accessible-plugin-resources').then((r) => fromPluginTypes(r.data))),
