@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import apiClient from "../utils/apiClient";
 import {
@@ -28,8 +28,40 @@ import { isEnterpriseFeature, isPermissionDenied } from "../utils/apiErrors";
 // FILTER_EVENTS_TAB is the Filter Events tab's index.
 const FILTER_EVENTS_TAB = 3;
 
+// PANELS are the page's data requests. Each panel loads, fails and renders
+// on its own, so the slowest request no longer holds back the rest.
+const PANELS = {
+  summary: { url: "/compliance/summary", label: "the compliance summary" },
+  highRisk: { url: "/compliance/high-risk-apps", params: { limit: 10 }, label: "high risk applications" },
+  policy: { url: "/compliance/policy-violations", label: "policy violations" },
+  budget: { url: "/compliance/budget-alerts", label: "budget compliance" },
+  errors: { url: "/compliance/errors", label: "errors" },
+};
+
+// TAB_PANELS maps a tab index to the panel it shows. These load when their
+// tab is first opened, not with the page (Filter Events loads its own data).
+const TAB_PANELS = ["policy", "budget", "errors"];
+
+const PERMISSION_DENIED_MESSAGE = "Your role does not include access to the compliance overview";
+
+// PanelContent shows a panel's spinner or error, else its content.
+const PanelContent = ({ panel, label, children }) => {
+  if (!panel || panel.loading) {
+    return (
+      <Box sx={{ display: "flex", justifyContent: "center", p: 3 }}>
+        <CircularProgress size={28} aria-label={`Loading ${label}`} />
+      </Box>
+    );
+  }
+  if (panel.error) {
+    return <Alert severity="error">{panel.error}</Alert>;
+  }
+  return children(panel.data);
+};
+
 const ComplianceOverview = () => {
-  const [loading, setLoading] = useState(true);
+  // checking is true until /compliance/available answers.
+  const [checking, setChecking] = useState(true);
   const [error, setError] = useState(null);
   const [isEnterpriseAvailable, setIsEnterpriseAvailable] = useState(false);
 
@@ -42,6 +74,9 @@ const ComplianceOverview = () => {
   const [endDate, setEndDate] = useState(
     new Date().toISOString().split("T")[0]
   );
+  // range is the date range the panels show: the picker's dates as of its
+  // last Update (a new object each time, so Update always refreshes).
+  const [range, setRange] = useState(() => ({ start: startDate, end: endDate }));
 
   // ?event=<id> links one compliance event (guardrail alerts and outcome
   // events carry the link): it opens the Filter Events tab with that event
@@ -61,12 +96,13 @@ const ComplianceOverview = () => {
     setSearchParams(next, { replace: true });
   }, [searchParams, setSearchParams]);
 
-  // Data states
-  const [summary, setSummary] = useState(null);
-  const [highRiskApps, setHighRiskApps] = useState([]);
-  const [policyViolations, setPolicyViolations] = useState(null);
-  const [budgetAlerts, setBudgetAlerts] = useState(null);
-  const [errors, setErrors] = useState(null);
+  // Panel states: { data, loading, error } by PANELS key.
+  const [panels, setPanels] = useState({});
+  // seq numbers each panel's requests so a slower, older response (from
+  // before a date change) cannot overwrite a newer one.
+  const seq = useRef({});
+  // loadedFor is the range each panel was last fetched for.
+  const loadedFor = useRef({});
 
   // Modal state
   const [selectedAppId, setSelectedAppId] = useState(null);
@@ -78,58 +114,58 @@ const ComplianceOverview = () => {
       try {
         const response = await apiClient.get("/compliance/available");
         setIsEnterpriseAvailable(response.data.available);
-        if (response.data.available) {
-          fetchData();
-        } else {
-          setLoading(false);
-        }
       } catch (err) {
         setError("Failed to check enterprise availability");
-        setLoading(false);
+      } finally {
+        setChecking(false);
       }
     };
     checkEnterprise();
   }, []);
 
-  const fetchData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const loadPanel = useCallback(async (key, forRange) => {
+    const { url, params: extra, label } = PANELS[key];
+    const id = (seq.current[key] || 0) + 1;
+    seq.current[key] = id;
+    loadedFor.current[key] = forRange;
+    setPanels((prev) => ({ ...prev, [key]: { data: null, loading: true, error: null } }));
 
     try {
-      const params = {
-        start_date: startDate,
-        end_date: endDate,
-      };
-
-      const [summaryRes, highRiskRes, policyRes, budgetRes, errorsRes] =
-        await Promise.all([
-          apiClient.get("/compliance/summary", { params }),
-          apiClient.get("/compliance/high-risk-apps", { params: { ...params, limit: 10 } }),
-          apiClient.get("/compliance/policy-violations", { params }),
-          apiClient.get("/compliance/budget-alerts", { params }),
-          apiClient.get("/compliance/errors", { params }),
-        ]);
-
-      setSummary(summaryRes.data);
-      setHighRiskApps(highRiskRes.data || []);
-      setPolicyViolations(policyRes.data);
-      setBudgetAlerts(budgetRes.data);
-      setErrors(errorsRes.data);
+      const response = await apiClient.get(url, {
+        params: { start_date: forRange.start, end_date: forRange.end, ...extra },
+      });
+      if (seq.current[key] !== id) return;
+      setPanels((prev) => ({ ...prev, [key]: { data: response.data, loading: false, error: null } }));
     } catch (err) {
-      if (isPermissionDenied(err)) {
-        setError("Your role does not include access to the compliance overview");
-      } else if (isEnterpriseFeature(err)) {
+      if (seq.current[key] !== id) return;
+      // A failed panel is fetched again when its tab is next opened.
+      loadedFor.current[key] = null;
+      if (isEnterpriseFeature(err)) {
         setIsEnterpriseAvailable(false);
-      } else {
-        setError("Failed to fetch compliance data");
       }
-    } finally {
-      setLoading(false);
+      const message = isPermissionDenied(err) ? PERMISSION_DENIED_MESSAGE : `Failed to load ${label}`;
+      setPanels((prev) => ({ ...prev, [key]: { data: null, loading: false, error: message } }));
     }
-  }, [startDate, endDate]);
+  }, []);
+
+  // The summary cards and the high risk table load with the page and on
+  // every date range update.
+  useEffect(() => {
+    if (!isEnterpriseAvailable) return;
+    loadPanel("summary", range);
+    loadPanel("highRisk", range);
+  }, [isEnterpriseAvailable, range, loadPanel]);
+
+  // The open tab's data loads when the tab is first opened, and again when
+  // the date range changes while it is open; other tabs catch up when opened.
+  useEffect(() => {
+    const key = TAB_PANELS[activeTab];
+    if (!isEnterpriseAvailable || !key || loadedFor.current[key] === range) return;
+    loadPanel(key, range);
+  }, [isEnterpriseAvailable, activeTab, range, loadPanel]);
 
   const handleDateChange = () => {
-    fetchData();
+    setRange({ start: startDate, end: endDate });
   };
 
   const handleTabChange = (event, newValue) => {
@@ -150,8 +186,8 @@ const ComplianceOverview = () => {
     try {
       const response = await apiClient.get("/compliance/export", {
         params: {
-          start_date: startDate,
-          end_date: endDate,
+          start_date: range.start,
+          end_date: range.end,
           view: view,
         },
         responseType: "blob",
@@ -160,7 +196,7 @@ const ComplianceOverview = () => {
       const url = window.URL.createObjectURL(new Blob([response.data]));
       const link = document.createElement("a");
       link.href = url;
-      link.setAttribute("download", `compliance_${view}_${startDate}_${endDate}.csv`);
+      link.setAttribute("download", `compliance_${view}_${range.start}_${range.end}.csv`);
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -174,7 +210,9 @@ const ComplianceOverview = () => {
     return views[activeTab] || "policy";
   };
 
-  if (!isEnterpriseAvailable && !loading) {
+  // A failed availability check shows its error below, not the Enterprise
+  // notice.
+  if (!isEnterpriseAvailable && !checking && !error) {
     return (
       <Box sx={{ p: 3 }}>
         <TitleBox top="var(--studio-header-height)">
@@ -233,14 +271,14 @@ const ComplianceOverview = () => {
             variant="outlined"
             startIcon={<DownloadIcon />}
             onClick={() => handleExport(getExportView())}
-            disabled={loading}
+            disabled={checking}
           >
             Export CSV
           </Button>
         </Box>
       </TitleBox>
 
-      {loading ? (
+      {checking ? (
         <Box sx={{ display: "flex", justifyContent: "center", p: 5 }}>
           <CircularProgress />
         </Box>
@@ -251,7 +289,9 @@ const ComplianceOverview = () => {
       ) : (
         <Box sx={{ p: 3 }}>
           {/* Summary Cards */}
-          <SummaryCards summary={summary} />
+          <PanelContent panel={panels.summary} label={PANELS.summary.label}>
+            {(summary) => <SummaryCards summary={summary} />}
+          </PanelContent>
 
           {/* High Risk Apps */}
           <StyledPaper sx={{ mt: 3, p: 3 }}>
@@ -261,10 +301,9 @@ const ComplianceOverview = () => {
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
               Applications with compliance issues that require attention
             </Typography>
-            <HighRiskAppsTable
-              apps={highRiskApps}
-              onAppClick={handleAppClick}
-            />
+            <PanelContent panel={panels.highRisk} label={PANELS.highRisk.label}>
+              {(apps) => <HighRiskAppsTable apps={apps || []} onAppClick={handleAppClick} />}
+            </PanelContent>
           </StyledPaper>
 
           {/* Tabbed Detail Views */}
@@ -281,11 +320,23 @@ const ComplianceOverview = () => {
             </Tabs>
 
             <Box sx={{ p: 3 }}>
-              {activeTab === 0 && <PolicyViolationsTab data={policyViolations} onAppClick={handleAppClick} startDate={startDate} endDate={endDate} />}
-              {activeTab === 1 && <BudgetComplianceTab data={budgetAlerts} />}
-              {activeTab === 2 && <ErrorsTab data={errors} />}
+              {activeTab === 0 && (
+                <PanelContent panel={panels.policy} label={PANELS.policy.label}>
+                  {(data) => <PolicyViolationsTab data={data} onAppClick={handleAppClick} startDate={range.start} endDate={range.end} />}
+                </PanelContent>
+              )}
+              {activeTab === 1 && (
+                <PanelContent panel={panels.budget} label={PANELS.budget.label}>
+                  {(data) => <BudgetComplianceTab data={data} />}
+                </PanelContent>
+              )}
+              {activeTab === 2 && (
+                <PanelContent panel={panels.errors} label={PANELS.errors.label}>
+                  {(data) => <ErrorsTab data={data} />}
+                </PanelContent>
+              )}
               {activeTab === FILTER_EVENTS_TAB && (
-                <FilterEventsTab startDate={startDate} endDate={endDate} eventId={linkedEvent} onCloseEvent={closeLinkedEvent} />
+                <FilterEventsTab startDate={range.start} endDate={range.end} eventId={linkedEvent} onCloseEvent={closeLinkedEvent} />
               )}
             </Box>
           </StyledPaper>
@@ -297,8 +348,8 @@ const ComplianceOverview = () => {
         open={modalOpen}
         onClose={handleModalClose}
         appId={selectedAppId}
-        startDate={startDate}
-        endDate={endDate}
+        startDate={range.start}
+        endDate={range.end}
       />
     </Box>
   );
