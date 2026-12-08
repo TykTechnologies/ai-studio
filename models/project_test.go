@@ -93,6 +93,58 @@ func TestProjectBudgetCodeUnique_Postgres(t *testing.T) {
 		require.NoError(t, db.Save(&stored).Error)
 		require.NoError(t, db.First(&stored, other.ID).Error)
 		assert.Equal(t, "apl-4", stored.CodeKey)
+		stored.BudgetCode = "bad code"
+		assert.ErrorIs(t, db.Save(&stored).Error, models.ErrInvalidBudgetCode)
+
+		codeOf := func(id uint) (string, string) {
+			var got models.Project
+			require.NoError(t, db.First(&got, id).Error)
+			return got.BudgetCode, got.CodeKey
+		}
+
+		// Updates through a sparse model that do not write the code are
+		// not checked against it (review .39).
+		sparse := func() *gorm.DB { return db.Model(&models.Project{}).Where("id = ?", other.ID) }
+		require.NoError(t, sparse().Update("status", models.ProjectStatusArchived).Error)
+		require.NoError(t, sparse().Updates(map[string]interface{}{"name": "renamed"}).Error)
+		require.NoError(t, sparse().Updates(&models.Project{Description: "d"}).Error)
+		var loaded models.Project
+		require.NoError(t, db.First(&loaded, other.ID).Error)
+		require.NoError(t, db.Model(&loaded).Updates(&models.Project{Description: "d2"}).Error)
+		require.NoError(t, db.Model(&loaded).Omit("budget_code").Save(&loaded).Error)
+		code, key := codeOf(other.ID)
+		assert.Equal(t, "Apl-4", code)
+		assert.Equal(t, "apl-4", key)
+
+		// A struct Updates of the code is validated and normalised and
+		// keeps code_key in step, through a sparse or a loaded model and
+		// with a restricted Select.
+		require.NoError(t, sparse().Updates(&models.Project{BudgetCode: " NEW-2 "}).Error)
+		code, key = codeOf(other.ID)
+		assert.Equal(t, "NEW-2", code)
+		assert.Equal(t, "new-2", key)
+		require.NoError(t, db.Model(&loaded).Updates(&models.Project{BudgetCode: "NEW-3"}).Error)
+		code, key = codeOf(other.ID)
+		assert.Equal(t, "NEW-3", code)
+		assert.Equal(t, "new-3", key)
+		require.NoError(t, sparse().Select("budget_code").Updates(&models.Project{BudgetCode: "NEW-4"}).Error)
+		code, key = codeOf(other.ID)
+		assert.Equal(t, "NEW-4", code)
+		assert.Equal(t, "new-4", key)
+		require.NoError(t, sparse().Updates(map[string]interface{}{"BudgetCode": "NEW-5"}).Error)
+		code, key = codeOf(other.ID)
+		assert.Equal(t, "NEW-5", code)
+		assert.Equal(t, "new-5", key)
+
+		assert.ErrorIs(t, sparse().Updates(&models.Project{BudgetCode: "bad code"}).Error, models.ErrInvalidBudgetCode)
+		assert.ErrorIs(t, sparse().Select("budget_code").Updates(&models.Project{}).Error, models.ErrInvalidBudgetCode,
+			"selecting the code writes it, empty or not")
+		assert.ErrorIs(t, sparse().Updates(map[string]interface{}{"budget_code": 7}).Error, models.ErrInvalidBudgetCode)
+		// A case variant of a live code is refused by the index.
+		assert.Error(t, sparse().Updates(&models.Project{BudgetCode: "apl-1"}).Error)
+		code, key = codeOf(other.ID)
+		assert.Equal(t, "NEW-5", code)
+		assert.Equal(t, "new-5", key)
 	})
 }
 

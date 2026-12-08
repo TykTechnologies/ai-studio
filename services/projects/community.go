@@ -2,14 +2,18 @@ package projects
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 )
 
 // ErrHeaderNeedsEnterprise refuses X-Tyk-Project in Community Edition: a
 // request that names a project is refused rather than charged to none, so
-// attribution never goes missing silently.
-var ErrHeaderNeedsEnterprise = &Error{Code: CodeEnterpriseRequired, Status: 400,
+// attribution never goes missing silently. It carries the
+// enterprise_required code with status 400, so it also matches
+// ErrEnterpriseFeature (402) under errors.Is: handlers take the status from
+// AsError, never from the sentinel they matched.
+var ErrHeaderNeedsEnterprise = &Error{Code: CodeEnterpriseRequired, Status: http.StatusBadRequest,
 	Message: "X-Tyk-Project needs Enterprise Edition projects"}
 
 // communityService is the Community Edition stub: management calls answer
@@ -221,6 +225,4 @@ func (communityService) ProjectForApp(_ uint) (p AppProject, ok bool) {
 	return AppProject{}, false
 }
 
-func (communityService) ClearCache() {
-
-}
+func (communityService) ClearCache() {}

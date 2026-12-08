@@ -85,42 +85,93 @@ func (p *Project) HardBlocks() bool {
 // IsArchived reports whether the project is archived.
 func (p *Project) IsArchived() bool { return p != nil && p.Status == ProjectStatusArchived }
 
-// BeforeSave validates the budget code and keeps CodeKey in step with it.
-func (p *Project) BeforeSave(tx *gorm.DB) error {
+// BeforeCreate validates the budget code, sets CodeKey from it, stamps the
+// Workspace and validates the external reference.
+func (p *Project) BeforeCreate(tx *gorm.DB) error {
 	code, err := NormalizeBudgetCode(p.BudgetCode)
 	if err != nil {
 		return err
 	}
 	p.BudgetCode = code
 	p.CodeKey = BudgetCodeKey(code)
-	return nil
-}
-
-// BeforeCreate stamps the Workspace and validates the external reference.
-func (p *Project) BeforeCreate(tx *gorm.DB) error {
 	return stampRefOnCreate(tx, &p.WorkspaceID, p.ExternalRef)
 }
 
 // BeforeUpdate keeps the Workspace stamp and the external_id rules
-// (keepOnUpdate). A map update of budget_code also writes its code_key, so
-// the unique index always sees the code it guards.
+// (keepOnUpdate). An update that writes budget_code has it validated and
+// normalised and writes code_key with it (syncCodeKeyOnUpdate); one that
+// does not write it is not checked.
 func (p *Project) BeforeUpdate(tx *gorm.DB) error {
-	if values, ok := tx.Statement.Dest.(map[string]interface{}); ok {
-		for _, k := range []string{"budget_code", "BudgetCode"} {
-			v, present := values[k]
-			if !present {
-				continue
-			}
-			s, _ := v.(string)
-			code, err := NormalizeBudgetCode(s)
-			if err != nil {
-				return err
-			}
-			values[k] = code
-			values["code_key"] = BudgetCodeKey(code)
-		}
+	if err := syncCodeKeyOnUpdate(tx); err != nil {
+		return err
 	}
 	return keepOnUpdate(tx)
+}
+
+// syncCodeKeyOnUpdate validates and normalises the budget code an update
+// writes, and writes code_key with it, so idx_projects_code_key always
+// guards the stored code. An update writes budget_code when it is a Save
+// (the hooked model is the destination), a map naming the column, or a
+// struct Updates whose BudgetCode is set or selected by name; an omitted or
+// unselected column is not written.
+func syncCodeKeyOnUpdate(tx *gorm.DB) error {
+	stmt := tx.Statement
+	cols, restricted := stmt.SelectAndOmitColumns(false, true)
+	selected, listed := cols["budget_code"]
+	if listed && !selected {
+		return nil // omitted
+	}
+	var raw string
+	switch dest := stmt.Dest.(type) {
+	case map[string]interface{}:
+		key := ""
+		for _, k := range []string{"budget_code", "BudgetCode"} {
+			if _, ok := dest[k]; ok {
+				key = k
+			}
+		}
+		if key == "" || (restricted && !listed) {
+			return nil
+		}
+		s, ok := dest[key].(string)
+		if !ok {
+			return ErrInvalidBudgetCode
+		}
+		raw = s
+		delete(dest, key)
+	default:
+		if restricted && !listed {
+			return nil
+		}
+		dv := reflect.ValueOf(stmt.Dest)
+		for dv.Kind() == reflect.Pointer {
+			dv = dv.Elem()
+		}
+		if dv.Kind() != reflect.Struct {
+			return nil
+		}
+		f := dv.FieldByName("BudgetCode")
+		if !f.IsValid() || f.Kind() != reflect.String {
+			return nil
+		}
+		raw = f.String()
+		isSave := dv == stmt.ReflectValue
+		if raw == "" && !isSave && !(listed && selected) {
+			return nil // a zero field of a struct Updates is not written
+		}
+	}
+	code, err := NormalizeBudgetCode(raw)
+	if err != nil {
+		return err
+	}
+	stmt.SetColumn("budget_code", code)
+	stmt.SetColumn("code_key", BudgetCodeKey(code))
+	if restricted {
+		if _, ok := cols["code_key"]; !ok {
+			stmt.Selects = append(stmt.Selects, "code_key")
+		}
+	}
+	return stmt.Error
 }
 
 // budgetCodePattern is the header-safe form of a budget code (it travels in
@@ -444,4 +495,14 @@ func ensureProjectIndexes(db *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+// keepAppOnUpdate is the App's BeforeUpdate: the project columns
+// (keepProjectOnUpdate), then the Workspace stamp and external_id rules
+// (keepOnUpdate).
+func keepAppOnUpdate(tx *gorm.DB) error {
+	if err := keepProjectOnUpdate(tx); err != nil {
+		return err
+	}
+	return keepOnUpdate(tx)
 }

@@ -189,7 +189,8 @@ func (s *Service) newProjects(notifier *NotificationService) projects.Service {
 }
 
 // ProjectsService returns the projects service; InitBudgets sets it, and a
-// hand-built Service (tests) gets one on first use.
+// hand-built Service (tests) gets one on first use (not concurrency-safe:
+// only hand-built Services reach the lazy path).
 func (s *Service) ProjectsService() projects.Service {
 	if s.Projects == nil {
 		s.Projects = s.newProjects(s.NotificationService)
