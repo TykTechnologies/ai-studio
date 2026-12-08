@@ -44,6 +44,12 @@
           "permission": "workspaces:read"
         },
         {
+          "id": "projects",
+          "text": "Projects",
+          "path": "/admin/projects",
+          "permission": "projects:read"
+        },
+        {
           "id": "sso-profiles",
           "text": "Identity providers",
           "path": "/admin/sso-profiles",
