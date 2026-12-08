@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -268,29 +269,30 @@ func TestProjectExports_Stream(t *testing.T) {
 	assert.Len(t, rows, 14) // 20000 minutes is 13.9 days
 }
 
-// Both exports on Postgres, in a scratch schema: point
-// ANALYTICS_TEST_POSTGRES_DSN at a scratch database to run it.
+// Both exports on Postgres, each in a schema of its own, when DATABASE_URL
+// is set (the CI Postgres suite sets it).
 func TestProjectExports_Postgres(t *testing.T) {
-	dsn := os.Getenv("ANALYTICS_TEST_POSTGRES_DSN")
+	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
-		t.Skip("ANALYTICS_TEST_POSTGRES_DSN not set")
+		t.Skip("DATABASE_URL not set")
 	}
+	cfg := &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)}
 	for name, run := range map[string]func(*testing.T, *gorm.DB){
 		"chargeback": testWriteChargeback,
 		"records":    testWriteProjectRecords,
 	} {
 		t.Run(name, func(t *testing.T) {
-			db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+			admin, err := gorm.Open(postgres.Open(dsn), cfg)
 			require.NoError(t, err)
-			sqlDB, err := db.DB()
-			require.NoError(t, err)
-			// One connection, so the search_path below holds for every query.
-			sqlDB.SetMaxOpenConns(1)
-			t.Cleanup(func() { _ = sqlDB.Close() })
 			schema := fmt.Sprintf("project_export_%d", time.Now().UnixNano())
-			require.NoError(t, db.Exec("CREATE SCHEMA "+schema).Error)
-			t.Cleanup(func() { db.Exec("DROP SCHEMA " + schema + " CASCADE") })
-			require.NoError(t, db.Exec("SET search_path TO "+schema).Error)
+			require.NoError(t, admin.Exec("CREATE SCHEMA "+schema).Error)
+			t.Cleanup(func() { admin.Exec("DROP SCHEMA " + schema + " CASCADE") })
+			sep := "?"
+			if strings.Contains(dsn, "?") {
+				sep = "&"
+			}
+			db, err := gorm.Open(postgres.Open(dsn+sep+"search_path="+schema), cfg)
+			require.NoError(t, err)
 			require.NoError(t, models.InitModels(db))
 			run(t, db)
 		})
