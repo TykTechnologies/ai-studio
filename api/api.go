@@ -1243,9 +1243,7 @@ func (a *API) setupRoutes() error {
 	v1.GET("/analytics/total-cost-per-vendor-and-model", authz.Read("analytics"), a.getTotalCostPerVendorAndModel)
 	v1.GET("/analytics/budget-usage", authz.Read("analytics"), a.getBudgetUsage)
 	v1.GET("/analytics/team-costs", authz.Read("analytics"), a.getTeamCosts)
-	// Project exports: projects the caller may read (handler-scoped);
-	// Leads and Coordinators get through the gate once project roles reach
-	// the evaluator (midsommar-clean-uise.40).
+	// Project exports: projects the caller may read (handler-scoped).
 	// Also open to Project Leads and Coordinators: readableProjects limits
 	// them to their own projects (DESIGN 13.5).
 	v1.InWorkspace().ProjectRole(authz.ProjectCoordinator).GET("/analytics/projects/export/chargeback", authz.Read("projects"), a.exportProjectChargeback)
