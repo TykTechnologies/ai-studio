@@ -213,7 +213,9 @@ func TestProjectInviteHandlers_PortalInbox(t *testing.T) {
 	f := newInviteFixture(t)
 	code, body := f.do(t, "GET", "/common/project-invites", nil)
 	require.Equal(t, http.StatusOK, code, string(body))
-	got := decodeInvites(t, body)
+	var inbox ProjectInboxBody
+	require.NoError(t, json.Unmarshal(body, &inbox), string(body))
+	got := inbox.Data
 	require.Len(t, got, 2)
 
 	assert.Equal(t, "Apollo", got[0].ProjectName)
@@ -221,7 +223,9 @@ func TestProjectInviteHandlers_PortalInbox(t *testing.T) {
 	assert.Equal(t, []projects.Asset{{Type: models.ProjectAssetLLM, ID: "7"}}, stripAssetNames(got[0].Assets), "what joining gives")
 	assert.Empty(t, got[0].UserName, "the portal hides the invitee's own account")
 	assert.Empty(t, got[0].UserEmail)
-	assert.Empty(t, got[1].Assets, "a project without assets gives nothing")
+	assert.NotNil(t, got[1].Assets, "a project without assets lists none, not null")
+	assert.Empty(t, got[1].Assets)
+	assert.Contains(t, string(body), `"assets":[]`)
 }
 
 func TestProjectInviteHandlers_Decline(t *testing.T) {

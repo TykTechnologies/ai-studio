@@ -48,8 +48,18 @@ type ProjectInviteView struct {
 	// UserName and UserEmail name the invited account (admin views).
 	UserName  string `json:"user_name,omitempty"`
 	UserEmail string `json:"user_email,omitempty"`
-	// Assets are what joining gives (portal view).
-	Assets []projects.Asset `json:"assets,omitempty"`
+}
+
+// ProjectInboxInvite is an invite in the invitee's portal inbox, with what
+// joining gives: the project's assets, [] when it has none.
+type ProjectInboxInvite struct {
+	ProjectInviteView
+	Assets []projects.Asset `json:"assets"`
+}
+
+// ProjectInboxBody is the invitee's inbox.
+type ProjectInboxBody struct {
+	Data []ProjectInboxInvite `json:"data"`
 }
 
 // ProjectInviteBody is one invite.
@@ -286,7 +296,7 @@ func (a *API) revokeProjectInvite(c *gin.Context) {
 // @Description The caller's open invites with the project, budget code, inviter, assets, allocation and expiry. Enterprise.
 // @Tags portal
 // @Produce json
-// @Success 200 {object} ProjectInvitesBody
+// @Success 200 {object} ProjectInboxBody
 // @Failure 402 {object} ErrorResponse
 // @Router /common/project-invites [get]
 // @Security BearerAuth
@@ -317,15 +327,17 @@ func (a *API) listMyProjectInvites(c *gin.Context) {
 		writeProjectError(c, err)
 		return
 	}
-	for i := range views {
-		views[i].Assets = assets[views[i].ProjectID]
-		if views[i].Assets == nil {
-			views[i].Assets = []projects.Asset{}
-		}
+	out := make([]ProjectInboxInvite, 0, len(views))
+	for _, v := range views {
 		// The portal shows the inviter, not the invitee's own account.
-		views[i].UserName, views[i].UserEmail = "", ""
+		v.UserName, v.UserEmail = "", ""
+		in := ProjectInboxInvite{ProjectInviteView: v, Assets: assets[v.ProjectID]}
+		if in.Assets == nil {
+			in.Assets = []projects.Asset{}
+		}
+		out = append(out, in)
 	}
-	c.JSON(http.StatusOK, ProjectInvitesBody{Data: views})
+	c.JSON(http.StatusOK, ProjectInboxBody{Data: out})
 }
 
 // @Summary Decline one of my project invites
