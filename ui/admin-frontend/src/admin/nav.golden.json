@@ -403,6 +403,12 @@
       "icon": "layer-group"
     },
     {
+      "id": "my-spend-anomalies",
+      "text": "Spend anomalies",
+      "path": "/portal/spend-anomalies",
+      "icon": "triangle-exclamation"
+    },
+    {
       "id": "browse",
       "text": "Browse",
       "icon": "rectangle-history",
