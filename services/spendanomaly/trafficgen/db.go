@@ -101,12 +101,20 @@ func WriteDB(ctx context.Context, db *gorm.DB, ds *Dataset, batchSize int) (*IDs
 	if err := RefuseRewrite(ctx, db, ids); err != nil {
 		return nil, err
 	}
+	// One transaction: a failed batch leaves no records behind, so
+	// RefuseRewrite does not block the retry.
 	rows := ChatRecords(ds, ids)
-	for i := 0; i < len(rows); i += batchSize {
-		end := min(i+batchSize, len(rows))
-		if err := db.WithContext(ctx).Create(rows[i:end]).Error; err != nil {
-			return nil, fmt.Errorf("insert records %d-%d: %w", i, end, err)
+	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for i := 0; i < len(rows); i += batchSize {
+			end := min(i+batchSize, len(rows))
+			if err := tx.Create(rows[i:end]).Error; err != nil {
+				return fmt.Errorf("insert records %d-%d: %w", i, end, err)
+			}
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return ids, nil
 }
