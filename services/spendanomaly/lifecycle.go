@@ -124,6 +124,9 @@ func (s *Store) Apply(ctx context.Context, run RunResult) error {
 		return err
 	}
 	return s.tx(ctx, func(w *writer) error {
+		if err := w.lockOpen(runKeys(run)); err != nil {
+			return err
+		}
 		for _, c := range run.Candidates {
 			if err := w.applyCandidate(c, at); err != nil {
 				return err
@@ -138,7 +141,7 @@ func (s *Store) Apply(ctx context.Context, run RunResult) error {
 		// Early signal runs judge a day in progress: being on track is not
 		// a window back in band.
 		if run.Kind != RunEarlySignal && len(run.InBand) > 0 {
-			open, err := w.openAnomaliesFor(run.InBand)
+			open, err := w.openAnomaliesFor(inBandKeys(run.InBand))
 			if err != nil {
 				return err
 			}
@@ -319,30 +322,98 @@ type openKey struct {
 	currency string
 }
 
-// openAnomaliesFor loads, row-locked in one query, the open and
-// acknowledged anomalies of the scope types the in-band windows cover, by
-// scope and currency. Scopes back in band are most of a run and rarely
-// have an open anomaly, so one query replaces a lookup per window.
-func (w *writer) openAnomaliesFor(inBand []InBand) (map[openKey]*models.SpendAnomaly, error) {
-	types := map[string]bool{}
-	var typeList []string
-	for _, ib := range inBand {
-		if t := string(ib.Scope.Type); !types[t] {
-			types[t] = true
-			typeList = append(typeList, t)
+// lockKeyChunk bounds the keys (three parameters each) and ids per query.
+const lockKeyChunk = 1000
+
+// runKeys returns the scopes and currencies whose open anomaly a run may
+// change: its candidates', relations' and in-band windows'.
+func runKeys(run RunResult) []openKey {
+	keys := make([]openKey, 0, len(run.Candidates)+len(run.Related)+len(run.InBand))
+	for _, c := range run.Candidates {
+		keys = append(keys, openKey{scope: c.Scope.Key(), currency: c.Currency})
+	}
+	for _, r := range run.Related {
+		keys = append(keys, openKey{scope: r.Scope, currency: r.Currency})
+	}
+	if run.Kind != RunEarlySignal {
+		keys = append(keys, inBandKeys(run.InBand)...)
+	}
+	return keys
+}
+
+func inBandKeys(inBand []InBand) []openKey {
+	keys := make([]openKey, len(inBand))
+	for i, ib := range inBand {
+		keys[i] = openKey{scope: ib.Scope.Key(), currency: ib.Currency}
+	}
+	return keys
+}
+
+// openRows queries the open and acknowledged anomalies of keys, a chunk of
+// keys at a time, through q (locked or not) and passes each chunk's rows to
+// add.
+func (w *writer) openRows(keys []openKey, q func() *gorm.DB, add func([]models.SpendAnomaly)) error {
+	seen := map[openKey]bool{}
+	var tuples [][]any
+	for _, k := range keys {
+		if !seen[k] {
+			seen[k] = true
+			tuples = append(tuples, []any{string(k.scope.Type), k.scope.ID, k.currency})
 		}
 	}
-	var rows []models.SpendAnomaly
-	if err := w.locked().Where("scope_type IN ? AND status IN ?", typeList, openStatuses).
-		Order("id").Find(&rows).Error; err != nil {
-		return nil, fmt.Errorf("load open spend anomalies: %w", err)
+	for start := 0; start < len(tuples); start += lockKeyChunk {
+		var rows []models.SpendAnomaly
+		if err := q().Where("(scope_type, scope_id, currency) IN ? AND status IN ?",
+			tuples[start:min(start+lockKeyChunk, len(tuples))], openStatuses).
+			Order("id").Find(&rows).Error; err != nil {
+			return fmt.Errorf("load open spend anomalies: %w", err)
+		}
+		add(rows)
 	}
-	open := make(map[openKey]*models.SpendAnomaly, len(rows))
-	for i := range rows {
-		a := &rows[i]
-		open[openKey{scope: Key{Type: ScopeType(a.ScopeType), ID: a.ScopeID}, currency: a.Currency}] = a
+	return nil
+}
+
+// lockOpen row-locks the open and acknowledged anomalies of keys before the
+// run changes any of them, all in ascending id order: the sweeps, the
+// deletion subscriber and the mute resolver lock several anomalies in id
+// order too, and locks taken in another order could deadlock with them.
+// The ids are found first and then locked in ascending chunks, so the order
+// holds across chunks. Locks taken later in the transaction are on rows it
+// already holds, rows it created, or resolved and expected rows the others
+// do not lock.
+func (w *writer) lockOpen(keys []openKey) error {
+	var ids []uint
+	if err := w.openRows(keys, func() *gorm.DB { return w.tx.Select("id") }, func(rows []models.SpendAnomaly) {
+		for _, a := range rows {
+			ids = append(ids, a.ID)
+		}
+	}); err != nil {
+		return err
 	}
-	return open, nil
+	slices.Sort(ids)
+	for start := 0; start < len(ids); start += lockKeyChunk {
+		var locked []models.SpendAnomaly
+		if err := w.locked().Select("id").Where("id IN ?", ids[start:min(start+lockKeyChunk, len(ids))]).
+			Order("id").Find(&locked).Error; err != nil {
+			return fmt.Errorf("lock open spend anomalies: %w", err)
+		}
+	}
+	return nil
+}
+
+// openAnomaliesFor loads the open and acknowledged anomalies of keys by
+// scope and currency, in one query per chunk of keys rather than one per
+// in-band window. lockOpen already holds them (or the run created them),
+// so the lock it takes waits for nothing.
+func (w *writer) openAnomaliesFor(keys []openKey) (map[openKey]*models.SpendAnomaly, error) {
+	open := map[openKey]*models.SpendAnomaly{}
+	err := w.openRows(keys, w.locked, func(rows []models.SpendAnomaly) {
+		for i := range rows {
+			a := &rows[i]
+			open[openKey{scope: Key{Type: ScopeType(a.ScopeType), ID: a.ScopeID}, currency: a.Currency}] = a
+		}
+	})
+	return open, err
 }
 
 // applyInBand counts an in-band window towards resolving a, the open

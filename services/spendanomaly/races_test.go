@@ -9,6 +9,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -139,4 +140,86 @@ func TestAcknowledgeRacingEscalation_Postgres(t *testing.T) {
 		assert.Equal(t, 30000.0, got.LastAlertedExcess, "the escalation is kept too")
 		assert.Equal(t, []string{TopicOpened, TopicStatusChanged, TopicEscalated}, topics(outbox(t, db)))
 	})
+}
+
+// Apply takes its anomaly locks in id order, as the sweeps, the deletion
+// subscriber and the mute resolver do, so it cannot deadlock with them
+// (40P01). A locker holds App 7's EUR anomaly (the lower id) and then wants
+// the USD one while Apply runs: a batched in-band lookup after the
+// candidates' locks deadlocked here, and so did candidates locked in their
+// own order.
+func TestApplyLocksInIDOrder_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		if e != pgtest.Postgres {
+			t.Skip("SQLite serialises writers")
+		}
+		other := Scope{Type: ScopeApp, ID: 8, Name: "Other"}
+		h := t0.Add(time.Hour)
+		eurAt := func(win Window, excess float64) Candidate {
+			c := breach(app7, TypeHourly, win, excess)
+			c.Currency = "EUR"
+			return c
+		}
+		cases := map[string]RunResult{
+			"candidate then in-band": hourly(h, []Candidate{breach(app7, TypeHourly, hourWindow(h), 30000)},
+				inBand(other, hourWindow(h))),
+			"candidates against id order": hourly(h, []Candidate{
+				breach(app7, TypeHourly, hourWindow(h), 30000), eurAt(hourWindow(h), 30000)}),
+		}
+		for name, run := range cases {
+			t.Run(name, func(t *testing.T) {
+				require.NoError(t, db.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&models.SpendAnomaly{}).Error)
+				require.NoError(t, db.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&models.SpendAnomalyOutbox{}).Error)
+				s, _ := newTestStore(db)
+				ctx := context.Background()
+				require.NoError(t, s.Apply(ctx, hourly(t0, []Candidate{eurAt(hourWindow(t0), 10000)})))
+				require.NoError(t, s.Apply(ctx, hourly(t0, []Candidate{breach(app7, TypeHourly, hourWindow(t0), 10000)})))
+				all := anomalies(t, db)
+				require.Len(t, all, 2)
+				require.Equal(t, "EUR", all[0].Currency, "EUR has the lower id")
+				low, high := all[0].ID, all[1].ID
+
+				locker := db.Begin()
+				defer locker.Rollback()
+				var a models.SpendAnomaly
+				require.NoError(t, locker.Clauses(clause.Locking{Strength: "UPDATE"}).Take(&a, low).Error)
+
+				done := make(chan error, 1)
+				go func() { done <- s.Apply(ctx, run) }()
+				// Let Apply take what it can and wait (or finish).
+				waitBlockedOrDone(t, db, done)
+
+				var b models.SpendAnomaly
+				errLocker := locker.Clauses(clause.Locking{Strength: "UPDATE"}).Take(&b, high).Error
+				if errLocker == nil {
+					errLocker = locker.Commit().Error
+				}
+				errApply := pgtest.Within(t, 15*time.Second, "Apply", func() error { return <-done })
+				assert.NoError(t, errLocker)
+				assert.NoError(t, errApply)
+			})
+		}
+	})
+}
+
+// waitBlockedOrDone waits until a session of the test database waits for a
+// row lock, or done has a result (which it puts back).
+func waitBlockedOrDone(t *testing.T, db *gorm.DB, done chan error) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case err := <-done:
+			done <- err
+			return
+		default:
+		}
+		var n int64
+		require.NoError(t, db.Raw("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&n).Error)
+		if n > 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("Apply neither finished nor waited for a lock")
 }
