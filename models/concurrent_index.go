@@ -1,0 +1,169 @@
+package models
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// ConcurrentIndex is an index on a table that can be large (analytics,
+// logs), created outside AutoMigrate: AutoMigrate builds indexes with a
+// plain CREATE INDEX, which blocks writes to the table for the whole build,
+// and on a large table that is minutes to hours. AutoMigrate leaves indexes
+// it does not declare alone, so these are not gorm tags.
+type ConcurrentIndex struct {
+	// Name is the index name, unique in the schema.
+	Name string
+	// On is the rest of the CREATE INDEX statement after the name, e.g.
+	// "ON proxy_logs (time_stamp) WHERE deleted_at IS NULL"; the same text
+	// must work on Postgres and SQLite.
+	On string
+}
+
+// ProxyLogWindowIndex serves counts of proxy_logs over a time window by
+// response code (the Compliance overview's total, 401 and 5xx counts): gorm
+// adds deleted_at IS NULL to every ProxyLog query, and no gorm-tagged index
+// covers it, so those counts read every row of the window. The partial
+// index answers them from the index alone.
+const ProxyLogWindowIndex = "idx_proxy_logs_window_code"
+
+// ConcurrentIndexes are built by EnsureConcurrentIndexes, in this order.
+// They need the analytics tables (analytics.Migrate).
+var ConcurrentIndexes = []ConcurrentIndex{
+	{Name: ProxyLogWindowIndex, On: "ON proxy_logs (time_stamp, response_code) WHERE deleted_at IS NULL"},
+}
+
+// BuildIndexesInBackground reports whether EnsureConcurrentIndexes should
+// run in the background: on Postgres it builds CONCURRENTLY, so writes go
+// on and only the build itself takes time. SQLite has no concurrent build;
+// it builds the indexes during startup.
+func BuildIndexesInBackground(db *gorm.DB) bool {
+	return db.Dialector.Name() == "postgres"
+}
+
+// EnsureConcurrentIndexes ensures every ConcurrentIndexes entry, one at a
+// time, and runs on every start. It goes on past an index it cannot build
+// and returns the errors joined; nil once ctx is cancelled.
+func EnsureConcurrentIndexes(ctx context.Context, db *gorm.DB) error {
+	var errs []error
+	for _, idx := range ConcurrentIndexes {
+		if err := EnsureConcurrentIndex(ctx, db, idx); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// EnsureConcurrentIndex creates idx if it is missing, and returns when it
+// exists.
+//
+// On Postgres it builds with CREATE INDEX CONCURRENTLY, outside a
+// transaction, so the table takes writes throughout; cancelling ctx (Studio
+// stopping) cancels the build, which is not an error. A build that did not
+// finish (cancelled, failed, the process killed) leaves an INVALID index,
+// which Postgres keeps maintaining but never uses: the next start drops it
+// (DROP INDEX CONCURRENTLY) and builds it again, unless another instance is
+// building it right now. Replicas starting together may both try; one
+// builds and the others find it there.
+//
+// On SQLite it is a plain CREATE INDEX IF NOT EXISTS.
+func EnsureConcurrentIndex(ctx context.Context, db *gorm.DB, idx ConcurrentIndex) error {
+	db = db.WithContext(ctx)
+	if db.Dialector.Name() != "postgres" {
+		if err := db.Exec("CREATE INDEX IF NOT EXISTS " + idx.Name + " " + idx.On).Error; err != nil {
+			return fmt.Errorf("create index %s: %w", idx.Name, err)
+		}
+		return nil
+	}
+
+	exists, valid, err := concurrentIndexState(db, idx.Name)
+	if err != nil {
+		return err
+	}
+	if valid {
+		return nil
+	}
+	if exists {
+		building, err := concurrentIndexBuilding(db, idx.Name)
+		if err != nil {
+			return err
+		}
+		if building {
+			logger.Infof("Index %s is not built yet: another session is building an index on its table; it is checked again on the next start", idx.Name)
+			return nil
+		}
+		logger.Warnf("Index %s is invalid (an earlier build did not finish); dropping it and building it again", idx.Name)
+		if err := db.Exec("DROP INDEX CONCURRENTLY IF EXISTS " + idx.Name).Error; err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return fmt.Errorf("drop invalid index %s: %w", idx.Name, err)
+		}
+	}
+
+	logger.Infof("Building index %s concurrently; on a large table this can take a long time, and the table keeps taking writes meanwhile", idx.Name)
+	started := time.Now()
+	createSQL := "CREATE INDEX CONCURRENTLY IF NOT EXISTS " + idx.Name + " " + idx.On
+	if err := db.Exec(createSQL).Error; err != nil {
+		if ctx.Err() != nil {
+			logger.Infof("Building index %s was interrupted by shutdown; it is built again on the next start", idx.Name)
+			return nil
+		}
+		// Another instance may have created it between our check and our
+		// build: that is not a failure.
+		if _, valid, stateErr := concurrentIndexState(db, idx.Name); stateErr == nil && valid {
+			return nil
+		}
+		if building, buildErr := concurrentIndexBuilding(db, idx.Name); buildErr == nil && building {
+			return nil
+		}
+		return fmt.Errorf("build index %s (it is tried again on the next start, or create it by hand with %q): %w",
+			idx.Name, createSQL, err)
+	}
+	logger.Infof("Built index %s in %s", idx.Name, time.Since(started).Round(time.Second))
+	return nil
+}
+
+// concurrentIndexState reports whether the index exists in the current
+// schema and whether it is valid (usable).
+func concurrentIndexState(db *gorm.DB, name string) (exists, valid bool, err error) {
+	var rows []struct{ Valid bool }
+	if err := db.Raw(`SELECT i.indisvalid AS valid
+		FROM pg_index i
+		JOIN pg_class c ON c.oid = i.indexrelid
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.relname = ? AND n.nspname = current_schema()`, name).Scan(&rows).Error; err != nil {
+		return false, false, fmt.Errorf("check index %s: %w", name, err)
+	}
+	if len(rows) == 0 {
+		return false, false, nil
+	}
+	return true, rows[0].Valid, nil
+}
+
+// concurrentIndexBuilding reports whether another session is running a
+// CREATE INDEX on the index's table. It matches the table, not the index:
+// early in a concurrent build the progress row does not name the index yet
+// while the invalid index is already in the catalog, and dropping it then
+// would fail that build. Another index being built on the table defers this
+// one to the next start.
+func concurrentIndexBuilding(db *gorm.DB, name string) (bool, error) {
+	var building bool
+	if err := db.Raw(`SELECT EXISTS (
+		SELECT 1 FROM pg_stat_progress_create_index p
+		JOIN pg_index i ON i.indrelid = p.relid
+		JOIN pg_class c ON c.oid = i.indexrelid
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.relname = ? AND n.nspname = current_schema()
+		  AND p.pid <> pg_backend_pid())`, name).Scan(&building).Error; err != nil {
+		return false, fmt.Errorf("check index %s build progress: %w", name, err)
+	}
+	return building, nil
+}

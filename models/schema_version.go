@@ -232,7 +232,12 @@ const (
 	//     writes carries no project, request id or source, an App it saves
 	//     keeps its project (it never names the columns), and a personal
 	//     key (a credential with no App) authenticates nothing there.
-	SchemaVersion          = 56
+	// 57: idx_proxy_logs_window_code, a partial index on proxy_logs
+	//     (time_stamp, response_code) WHERE deleted_at IS NULL (additive):
+	//     the Compliance overview's window counts. Built outside
+	//     AutoMigrate (models.ConcurrentIndexes), concurrently in the
+	//     background on Postgres (midsommar-clean-on6s.6).
+	SchemaVersion          = 57
 	MinReaderSchemaVersion = 42
 )
 
