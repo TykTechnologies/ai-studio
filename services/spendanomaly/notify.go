@@ -525,8 +525,8 @@ func resolveLabel(ev EventV1) string {
 	return string(ev.ResolveReason)
 }
 
-// amount formats a value of metric: cost is in units of 1/10000 of the
-// currency, as on the records.
+// amount formats a value of metric as the event payload carries it: cost
+// in currency units (Store.payload scales the records' ×10000 unit).
 func amount(m Metric, v float64, currency string) string {
 	switch m {
 	case detect.MetricTokens:
@@ -534,6 +534,5 @@ func amount(m Metric, v float64, currency string) string {
 	case detect.MetricRequests:
 		return strconv.FormatFloat(v, 'f', 0, 64) + " requests"
 	}
-	// Cost amounts are in currency units already (Store.payload scales them).
 	return strconv.FormatFloat(v, 'f', 2, 64) + " " + currency
 }
