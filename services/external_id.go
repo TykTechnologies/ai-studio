@@ -35,6 +35,7 @@ const (
 	ExternalKindToolCatalogue ExternalKind = "tool_catalogue"
 	ExternalKindModelPrice    ExternalKind = "model_price"
 	ExternalKindSecret        ExternalKind = "secret"
+	ExternalKindProject       ExternalKind = "project"
 )
 
 // externalKindTables maps each kind to its table (models.ExternalRefModels).
@@ -51,6 +52,7 @@ var externalKindTables = map[ExternalKind]string{
 	ExternalKindToolCatalogue: "tool_catalogues",
 	ExternalKindModelPrice:    "model_prices",
 	ExternalKindSecret:        "secrets",
+	ExternalKindProject:       "projects",
 }
 
 // Table returns the kind's table, or "" for an unknown kind.

@@ -45,7 +45,8 @@ type Project struct {
 	WorkspaceID uint `json:"workspace_id" gorm:"not null;default:0;index"`
 
 	// ExternalRef: the caller-defined external_id and managed_by
-	// (external_ref.go); the partial unique index is ensureProjectIndexes'.
+	// (external_ref.go); Project is in ExternalRefModels, whose partial
+	// unique index on external_id EnsureExternalIDIndexes creates.
 	ExternalRef
 
 	Name string `json:"name" gorm:"size:255;not null"`
@@ -477,9 +478,6 @@ func KeepProjectID(original, modified any) {
 // tables (InitModels; IF NOT EXISTS, so every start). Postgres and SQLite
 // take the same statements.
 func ensureProjectIndexes(db *gorm.DB) error {
-	if err := ensureExternalIDIndex(db, "projects", true); err != nil {
-		return err
-	}
 	stmts := []struct{ name, sql string }{
 		// Budget codes are unique among live projects without regard to case.
 		{"idx_projects_code_key", "CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_code_key ON projects (code_key) WHERE deleted_at IS NULL"},

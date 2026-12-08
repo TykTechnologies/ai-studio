@@ -1,6 +1,8 @@
 package projects
 
 import (
+	"context"
+
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/rbac"
@@ -29,6 +31,13 @@ type Deps struct {
 	Authz func() rbac.Service
 	// NodeID identifies this Studio node on the event bus.
 	NodeID string
+	// ValidateAssets checks a normalised asset set (NormalizeAssets) for a
+	// project in workspaceID with the App rules: every asset exists, the
+	// routers are in that Workspace or the Default workspace, MCP servers
+	// and plugin resources may be bound to an App, and the set passes the
+	// App privacy validation as a whole. Refusals wrap ErrValidation and
+	// name the offending asset. Nil skips the check (tests).
+	ValidateAssets func(ctx context.Context, workspaceID uint, assets []Asset) error
 }
 
 // FactoryFunc builds a projects service. The enterprise submodule

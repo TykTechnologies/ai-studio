@@ -454,7 +454,7 @@ func TestExternalKindTables(t *testing.T) {
 		services.ExternalKindLLM, services.ExternalKindApp, services.ExternalKindTool,
 		services.ExternalKindDatasource, services.ExternalKindFilter, services.ExternalKindGroup,
 		services.ExternalKindCatalogue, services.ExternalKindDataCatalogue, services.ExternalKindToolCatalogue,
-		services.ExternalKindModelPrice, services.ExternalKindSecret,
+		services.ExternalKindModelPrice, services.ExternalKindSecret, services.ExternalKindProject,
 	}
 	var got []string
 	for _, k := range kinds {
