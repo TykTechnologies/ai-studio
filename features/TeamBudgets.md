@@ -57,6 +57,8 @@ Because the team is stamped at write time, moving an App to another team does no
 
 The first boot after the upgrade backfills `apps.team_id` and `llm_chat_records.team_id` once (`models.BackfillTeamAttribution`).
 
+Projects (Enterprise) add a second, independent dimension: a project request's record also carries `project_id` and `budget_code`, and its team is stamped as above. A record counts in exactly one team and at most one project. See [Projects.md](Projects.md#12-projects-and-teams-tas-80).
+
 ## Settings
 
 | Setting | Where | Meaning |
