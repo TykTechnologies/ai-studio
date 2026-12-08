@@ -74,6 +74,8 @@ export default defineConfig({
           { text: 'Migrating from the OAuth2 Plugin', link: '/docs/token-authentication-migration' }, // Deprecated OAuth2 Client Credentials plugin 1.3.x
           { text: 'License & Quotas (Enterprise)', link: '/docs/license' }, // License page, limits, App quota
           { text: 'Analytics & Monitoring', link: '/docs/analytics' }, // New (replace dashboard)
+          { text: 'Spend Anomaly Detection', link: '/docs/spend-anomalies' }, // Baseline-relative spend alerts (TAS-64)
+          { text: 'Spend Anomaly Events', link: '/docs/spend-anomaly-events' }, // cost.anomaly.* events and notifications (TAS-64)
           { text: 'Compliance Events', link: '/docs/compliance-events' }, // v2.1
           { text: 'Governed Metadata (Enterprise)', link: '/docs/governed-metadata' }, // v2.2
           { text: 'Audit Trail (Enterprise)', link: '/docs/audit-trail' }, // Management API audit log
