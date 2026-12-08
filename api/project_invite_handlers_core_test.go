@@ -173,6 +173,7 @@ func TestProjectInviteHandlers_ListEnrichesNames(t *testing.T) {
 	assert.Equal(t, "new@example.test", got[1].Email)
 	assert.Empty(t, got[1].UserName, "an email invite has no account")
 	assert.Equal(t, "Ada", got[1].InvitedByName)
+	assert.NotContains(t, string(body), `"assets"`, "admin views carry no assets")
 
 	code, _ = f.do(t, "GET", "/api/v1/projects/99999/invites", nil)
 	assert.Equal(t, http.StatusNotFound, code)
