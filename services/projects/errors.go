@@ -102,8 +102,9 @@ var (
 )
 
 // Errors of the management API. Handlers map ErrValidation onto 400,
-// ErrNotFound onto 404, ErrConflict and ErrDuplicateBudgetCode onto 409,
-// ErrForbidden onto 403 and ErrInviteClosed onto 410.
+// ErrNotFound and ErrInviteNotFound onto 404, ErrConflict,
+// ErrDuplicateBudgetCode and ErrInviteClosed onto 409,
+// and ErrForbidden onto 403.
 var (
 	ErrValidation          = errors.New("invalid project input")
 	ErrNotFound            = errors.New("project not found")
