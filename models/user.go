@@ -97,6 +97,9 @@ type User struct {
 	// BudgetTeamID is the team the user's new Apps (and chat spend) are
 	// attributed to when they belong to several (Enterprise team budgets).
 	BudgetTeamID *uint `json:"budget_team_id"`
+	// DefaultProjectID is the project a personal key charges when a request
+	// names none (Enterprise projects).
+	DefaultProjectID *uint `json:"default_project_id"`
 
 	// Provenance and activity. AuthSource is one of the AuthSource*
 	// constants; SSOProfileID is the identity provider profile that

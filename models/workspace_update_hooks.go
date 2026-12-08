@@ -17,7 +17,12 @@ import (
 // (keepOnUpdate, extref.OnUpdate).
 
 func (l *LLM) BeforeUpdate(tx *gorm.DB) error            { return keepOnUpdate(tx) }
-func (a *App) BeforeUpdate(tx *gorm.DB) error            { return keepOnUpdate(tx) }
+func (a *App) BeforeUpdate(tx *gorm.DB) error {
+	if err := keepProjectOnUpdate(tx); err != nil {
+		return err
+	}
+	return keepOnUpdate(tx)
+}
 func (t *Tool) BeforeUpdate(tx *gorm.DB) error           { return keepOnUpdate(tx) }
 func (d *Datasource) BeforeUpdate(tx *gorm.DB) error     { return keepOnUpdate(tx) }
 func (f *Filter) BeforeUpdate(tx *gorm.DB) error         { return keepOnUpdate(tx) }

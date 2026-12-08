@@ -51,7 +51,7 @@ type LLMChatRecord struct {
 	PromptTokens           int
 	ResponseTokens         int
 	TotalTokens            int
-	TimeStamp              time.Time `gorm:"index:idx_llm_chat_records_time;index:idx_llm_chat_records_app_time,priority:2;index:idx_llm_chat_records_llm_time,priority:2;index:idx_llm_chat_records_team_time,priority:2;index:idx_llm_chat_records_kind_time,priority:2"`
+	TimeStamp              time.Time `gorm:"index:idx_llm_chat_records_time;index:idx_llm_chat_records_app_time,priority:2;index:idx_llm_chat_records_llm_time,priority:2;index:idx_llm_chat_records_team_time,priority:2;index:idx_llm_chat_records_kind_time,priority:2;index:idx_llm_chat_records_project_time,priority:2"`
 	UserID                 uint      `gorm:"index"`
 	Choices                int
 	ToolCalls              int
@@ -70,6 +70,12 @@ type LLMChatRecord struct {
 	// TeamID is the team the spend is attributed to: the App's team for
 	// proxy and edge traffic, the user's budget team for chat.
 	TeamID *uint `gorm:"index:idx_llm_chat_records_team_time,priority:1"`
+	// ProjectID and BudgetCode are the project the spend is charged to and
+	// its budget code when the record was written (a snapshot: renaming the
+	// code never rewrites history). The App's project for proxy and edge
+	// traffic, the chat session's for chat. NULL and '' when none.
+	ProjectID  *uint  `gorm:"index:idx_llm_chat_records_project_time,priority:1"`
+	BudgetCode string `gorm:"size:64"`
 	// OnBehalfOf and ActingAgent are who the call was for and the agent that
 	// made it, when an auth plugin said (a delegated token's sub, and its act
 	// or azp). UserID stays the App owner. Audit only.
@@ -371,6 +377,8 @@ type ProxyLog struct {
 	// row per attempt, so request counts should filter failover_attempt = 0.
 	FailoverFromLLMID *uint `gorm:"index:idx_proxy_logs_failover_from"`
 	FailoverAttempt   int   `gorm:"default:0"`
+	// ProjectID is the project the request was charged to, if any.
+	ProjectID *uint
 	// Router fields are set when the request was addressed to a router: its
 	// kind ("model_router"), slug, the pool or route that matched, and why
 	// (RouteReason, a small fixed set).

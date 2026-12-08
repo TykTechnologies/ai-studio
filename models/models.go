@@ -177,6 +177,13 @@ func InitModels(db *gorm.DB) error {
 		&SpendAnomalyOutbox{},
 		&SpendAnomalyMute{},
 		&SpendAnomalySettings{},
+		// Projects (Enterprise; tables exist in CE, unused; project.go)
+		&Project{},
+		&ProjectAsset{},
+		&ProjectMember{},
+		&ProjectInvite{},
+		&ProjectRole{},
+		&ProjectSettings{},
 	); err != nil {
 		return err
 	}
@@ -187,6 +194,9 @@ func InitModels(db *gorm.DB) error {
 		return err
 	}
 	if err := ensureSpendAnomalyExternalIDIndexes(db); err != nil {
+		return err
+	}
+	if err := ensureProjectIndexes(db); err != nil {
 		return err
 	}
 

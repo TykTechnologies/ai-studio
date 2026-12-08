@@ -58,6 +58,9 @@ type NativeResource struct {
 	// request, so usage accounted later without a request carries them.
 	OnBehalfOf  string `gorm:"size:255"`
 	ActingAgent string `gorm:"size:255"`
+	// ProjectID is the creating request's project, so usage accounted later
+	// (an async batch) is charged to it.
+	ProjectID *uint
 
 	// ResourceType is the extension's resource type name, such as
 	// "anthropic.message_batch".

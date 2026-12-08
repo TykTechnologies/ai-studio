@@ -11,7 +11,7 @@ import (
 )
 
 // expectedScopes is the scope kind of every resource tied to a Workspace:
-// the 17 stamped tables (plugins and webhooks carry the stamp but stay
+// the 18 stamped tables (plugins and webhooks carry the stamp but stay
 // global because they act on, or receive events from, every Workspace) and
 // the App credentials, which follow their App. Every other catalogue
 // resource must be ScopeGlobal. Registering a resource, or
@@ -32,6 +32,7 @@ var expectedScopes = map[string]ScopeKind{
 	"catalogues":       ScopeWorkspaceFull,
 	"data-catalogues":  ScopeWorkspaceFull,
 	"tool-catalogues":  ScopeWorkspaceFull,
+	"projects":         ScopeWorkspaceFull,
 	"credentials":      ScopeWorkspaceParent,
 	"mcp-credentials":  ScopeWorkspaceParent,
 	"plugins":          ScopeGlobal,

@@ -382,6 +382,7 @@ TABLE apps
   index CREATE INDEX idx_apps_credential_id ON apps USING btree (credential_id)
   index CREATE INDEX idx_apps_deleted_at ON apps USING btree (deleted_at)
   index CREATE UNIQUE INDEX idx_apps_external_id ON apps USING btree (external_id) WHERE (((external_id)::text <> ''::text) AND (deleted_at IS NULL))
+  index CREATE INDEX idx_apps_project_id ON apps USING btree (project_id)
   index CREATE INDEX idx_apps_team_id ON apps USING btree (team_id)
   index CREATE INDEX idx_apps_workspace_id ON apps USING btree (workspace_id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('apps_id_seq'::regclass)
@@ -401,6 +402,8 @@ TABLE apps
   column is_orphaned boolean(bool) nullable=YES default=false
   column is_active boolean(bool) nullable=YES default=true
   column team_id bigint(int8) nullable=YES precision=64 scale=0
+  column project_id bigint(int8) nullable=YES precision=64 scale=0
+  column managed_by_project boolean(bool) nullable=NO default=false
   column metadata text(text) nullable=YES
   column namespace text(text) nullable=YES default=''::text
   column tracing json(json) nullable=YES
@@ -586,6 +589,7 @@ TABLE chat_history_records
   column user_id bigint(int8) nullable=YES precision=64 scale=0
   column name text(text) nullable=YES
   column title_generated boolean(bool) nullable=YES default=false
+  column project_id bigint(int8) nullable=YES precision=64 scale=0
 TABLE chat_tools
   constraint chat_tools_pkey PRIMARY KEY (chat_id, tool_id)
   constraint fk_chat_tools_chat FOREIGN KEY (chat_id) REFERENCES chats(id)
@@ -689,7 +693,9 @@ TABLE credentials
   index CREATE UNIQUE INDEX credentials_pkey ON credentials USING btree (id)
   index CREATE INDEX idx_credentials_deleted_at ON credentials USING btree (deleted_at)
   index CREATE UNIQUE INDEX idx_credentials_key_id ON credentials USING btree (key_id)
+  index CREATE UNIQUE INDEX idx_credentials_personal_user ON credentials USING btree (user_id) WHERE (((kind)::text = 'personal'::text) AND (deleted_at IS NULL))
   index CREATE UNIQUE INDEX idx_credentials_secret_hash ON credentials USING btree (secret_hash)
+  index CREATE INDEX idx_credentials_user_id ON credentials USING btree (user_id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('credentials_id_seq'::regclass)
   column created_at timestamp with time zone(timestamptz) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
@@ -698,6 +704,9 @@ TABLE credentials
   column secret text(text) nullable=YES
   column secret_hash character varying(varchar) nullable=YES len=80
   column active boolean(bool) nullable=YES default=false
+  column kind character varying(varchar) nullable=NO len=16 default=''::character varying
+  column user_id bigint(int8) nullable=YES precision=64 scale=0
+  column suspended_reason character varying(varchar) nullable=NO len=32 default=''::character varying
 TABLE data_catalogue_data_sources
   constraint data_catalogue_data_sources_pkey PRIMARY KEY (data_catalogue_id, datasource_id)
   constraint fk_data_catalogue_data_sources_data_catalogue FOREIGN KEY (data_catalogue_id) REFERENCES data_catalogues(id)
@@ -1073,6 +1082,7 @@ TABLE llm_chat_records
   index CREATE INDEX idx_llm_chat_records_deleted_at ON llm_chat_records USING btree (deleted_at)
   index CREATE INDEX idx_llm_chat_records_kind_time ON llm_chat_records USING btree (request_kind, time_stamp)
   index CREATE INDEX idx_llm_chat_records_llm_time ON llm_chat_records USING btree (llm_id, time_stamp)
+  index CREATE INDEX idx_llm_chat_records_project_time ON llm_chat_records USING btree (project_id, time_stamp)
   index CREATE INDEX idx_llm_chat_records_team_time ON llm_chat_records USING btree (team_id, time_stamp)
   index CREATE INDEX idx_llm_chat_records_time ON llm_chat_records USING btree (time_stamp)
   index CREATE INDEX idx_llm_chat_records_user_id ON llm_chat_records USING btree (user_id)
@@ -1101,6 +1111,8 @@ TABLE llm_chat_records
   column cache_read_prompt_tokens bigint(int8) nullable=YES precision=64 scale=0
   column cache_write_1h_prompt_tokens bigint(int8) nullable=YES precision=64 scale=0
   column team_id bigint(int8) nullable=YES precision=64 scale=0
+  column project_id bigint(int8) nullable=YES precision=64 scale=0
+  column budget_code character varying(varchar) nullable=YES len=64
   column on_behalf_of character varying(varchar) nullable=YES len=255
   column acting_agent character varying(varchar) nullable=YES len=255
   column request_kind character varying(varchar) nullable=YES len=16 default=''::character varying
@@ -1629,6 +1641,7 @@ TABLE native_resources
   column user_id bigint(int8) nullable=YES precision=64 scale=0
   column on_behalf_of character varying(varchar) nullable=YES len=255
   column acting_agent character varying(varchar) nullable=YES len=255
+  column project_id bigint(int8) nullable=YES precision=64 scale=0
   column resource_type character varying(varchar) nullable=NO len=128
   column vendor_resource_id character varying(varchar) nullable=NO len=255
   column parent_id bigint(int8) nullable=YES precision=64 scale=0
@@ -1922,6 +1935,98 @@ TABLE profiles
   column selected_provider_type text(text) nullable=YES
   column user_id bigint(int8) nullable=YES precision=64 scale=0
   column use_in_login_page boolean(bool) nullable=YES
+TABLE project_assets
+  constraint project_assets_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_project_assets_unique ON project_assets USING btree (project_id, asset_type, asset_id)
+  index CREATE UNIQUE INDEX project_assets_pkey ON project_assets USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('project_assets_id_seq'::regclass)
+  column project_id bigint(int8) nullable=NO precision=64 scale=0
+  column asset_type character varying(varchar) nullable=NO len=32
+  column asset_id character varying(varchar) nullable=NO len=255
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+TABLE project_invites
+  constraint project_invites_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_project_invites_email ON project_invites USING btree (email)
+  index CREATE UNIQUE INDEX idx_project_invites_pending_email ON project_invites USING btree (project_id, email) WHERE (((status)::text = 'pending'::text) AND ((email)::text <> ''::text))
+  index CREATE UNIQUE INDEX idx_project_invites_pending_user ON project_invites USING btree (project_id, user_id) WHERE (((status)::text = 'pending'::text) AND (user_id IS NOT NULL))
+  index CREATE INDEX idx_project_invites_project_id ON project_invites USING btree (project_id)
+  index CREATE INDEX idx_project_invites_status ON project_invites USING btree (status)
+  index CREATE UNIQUE INDEX idx_project_invites_token_hash ON project_invites USING btree (token_hash)
+  index CREATE INDEX idx_project_invites_user_id ON project_invites USING btree (user_id)
+  index CREATE UNIQUE INDEX project_invites_pkey ON project_invites USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('project_invites_id_seq'::regclass)
+  column project_id bigint(int8) nullable=NO precision=64 scale=0
+  column user_id bigint(int8) nullable=YES precision=64 scale=0
+  column email character varying(varchar) nullable=NO len=255 default=''::character varying
+  column status character varying(varchar) nullable=NO len=16 default='pending'::character varying
+  column allocation numeric(numeric) nullable=YES
+  column invited_by bigint(int8) nullable=YES precision=64 scale=0
+  column expires_at timestamp with time zone(timestamptz) nullable=YES
+  column accepted_at timestamp with time zone(timestamptz) nullable=YES
+  column token_hash character varying(varchar) nullable=YES len=80
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE project_members
+  constraint project_members_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_project_members_app_id ON project_members USING btree (app_id)
+  index CREATE UNIQUE INDEX idx_project_members_unique ON project_members USING btree (project_id, user_id)
+  index CREATE INDEX idx_project_members_user_id ON project_members USING btree (user_id)
+  index CREATE UNIQUE INDEX project_members_pkey ON project_members USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('project_members_id_seq'::regclass)
+  column project_id bigint(int8) nullable=NO precision=64 scale=0
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column status character varying(varchar) nullable=NO len=16 default='active'::character varying
+  column allocation numeric(numeric) nullable=YES
+  column app_id bigint(int8) nullable=YES precision=64 scale=0
+  column joined_at timestamp with time zone(timestamptz) nullable=YES
+  column removed_at timestamp with time zone(timestamptz) nullable=YES
+  column invited_by bigint(int8) nullable=YES precision=64 scale=0
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE project_roles
+  constraint project_roles_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_project_roles_unique ON project_roles USING btree (project_id, user_id)
+  index CREATE INDEX idx_project_roles_user_id ON project_roles USING btree (user_id)
+  index CREATE UNIQUE INDEX project_roles_pkey ON project_roles USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('project_roles_id_seq'::regclass)
+  column project_id bigint(int8) nullable=NO precision=64 scale=0
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column role character varying(varchar) nullable=NO len=16
+  column assigned_by bigint(int8) nullable=YES precision=64 scale=0
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE project_settings
+  constraint project_settings_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX project_settings_pkey ON project_settings USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0
+  column personal_keys_enabled boolean(bool) nullable=NO default=false
+  column require_project boolean(bool) nullable=NO default=false
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE projects
+  constraint projects_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_projects_code_key ON projects USING btree (code_key) WHERE (deleted_at IS NULL)
+  index CREATE INDEX idx_projects_deleted_at ON projects USING btree (deleted_at)
+  index CREATE UNIQUE INDEX idx_projects_external_id ON projects USING btree (external_id) WHERE (((external_id)::text <> ''::text) AND (deleted_at IS NULL))
+  index CREATE INDEX idx_projects_status ON projects USING btree (status)
+  index CREATE INDEX idx_projects_workspace_id ON projects USING btree (workspace_id)
+  index CREATE UNIQUE INDEX projects_pkey ON projects USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('projects_id_seq'::regclass)
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+  column deleted_at timestamp with time zone(timestamptz) nullable=YES
+  column workspace_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column external_id character varying(varchar) nullable=YES len=253 default=''::character varying
+  column managed_by character varying(varchar) nullable=YES len=64 default=''::character varying
+  column name character varying(varchar) nullable=NO len=255
+  column budget_code character varying(varchar) nullable=NO len=64
+  column code_key character varying(varchar) nullable=NO len=64
+  column description character varying(varchar) nullable=YES len=1024
+  column status character varying(varchar) nullable=NO len=16 default='active'::character varying
+  column monthly_budget numeric(numeric) nullable=YES
+  column budget_period character varying(varchar) nullable=NO len=16 default=''::character varying
+  column budget_start_date timestamp with time zone(timestamptz) nullable=YES
+  column enforcement character varying(varchar) nullable=NO len=16 default='alert_only'::character varying
+  column default_member_allocation numeric(numeric) nullable=YES
 TABLE prompt_templates
   constraint prompt_templates_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX prompt_templates_pkey ON prompt_templates USING btree (id)
@@ -1983,6 +2088,7 @@ TABLE proxy_logs
   column response_code bigint(int8) nullable=YES precision=64 scale=0
   column failover_from_llm_id bigint(int8) nullable=YES precision=64 scale=0
   column failover_attempt bigint(int8) nullable=YES precision=64 scale=0 default=0
+  column project_id bigint(int8) nullable=YES precision=64 scale=0
   column router_kind character varying(varchar) nullable=YES len=32
   column router_slug text(text) nullable=YES
   column router_pool text(text) nullable=YES
@@ -2783,6 +2889,7 @@ TABLE users
   column notifications_enabled boolean(bool) nullable=YES
   column email_notifications_enabled boolean(bool) nullable=YES default=true
   column budget_team_id bigint(int8) nullable=YES precision=64 scale=0
+  column default_project_id bigint(int8) nullable=YES precision=64 scale=0
   column auth_source character varying(varchar) nullable=NO len=16 default=''::character varying
   column sso_profile_id character varying(varchar) nullable=YES len=64
   column external_subject character varying(varchar) nullable=NO len=255 default=''::character varying

@@ -218,7 +218,20 @@ const (
 	//     tables; additive): spend anomaly detection (TAS-64,
 	//     midsommar-clean-rnnk.2). Older code ignores them; team owners it
 	//     removes from a team stay in group_owners.
-	SchemaVersion          = 55
+	// 56: projects, project_assets, project_members, project_invites,
+	//     project_roles and project_settings (new tables);
+	//     apps.project_id and apps.managed_by_project,
+	//     credentials.kind, user_id and suspended_reason,
+	//     users.default_project_id, llm_chat_records.project_id and
+	//     budget_code with idx_llm_chat_records_project_time,
+	//     proxy_logs.project_id, native_resources.project_id and
+	//     chat_history_records.project_id (nullable or defaulted, additive):
+	//     Projects, billable budget codes (TAS-78/79/80,
+	//     midsommar-clean-uise.3). Older code ignores them: a record it
+	//     writes carries no project, an App it saves keeps its project
+	//     (it never names the columns), and a personal key (a credential
+	//     with no App) authenticates nothing there.
+	SchemaVersion          = 56
 	MinReaderSchemaVersion = 42
 )
 

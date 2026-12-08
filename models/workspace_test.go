@@ -35,6 +35,7 @@ func stampedFixtures(n int) []interface{} {
 		&MCPServer{Name: name},
 		&Plugin{Name: name, Command: "file:///bin/true", HookType: "post_auth"},
 		&WebhookTarget{ID: fmt.Sprintf("00000000-0000-0000-0000-%012d", n), Name: name, URL: "https://hooks.example", Status: "pending"},
+		&Project{Name: name, BudgetCode: name, CodeKey: name, Status: ProjectStatusActive},
 	}
 }
 
@@ -75,7 +76,7 @@ func stampedRows(t *testing.T, db *gorm.DB) map[string][]stampedRow {
 	return out
 }
 
-func TestWorkspaceStampedModels_AreTheSeventeenTables(t *testing.T) {
+func TestWorkspaceStampedModels_AreTheEighteenTables(t *testing.T) {
 	db := setupTestDB(t)
 	var tables []string
 	for _, m := range WorkspaceStampedModels() {
@@ -88,7 +89,7 @@ func TestWorkspaceStampedModels_AreTheSeventeenTables(t *testing.T) {
 		"llms", "apps", "tools", "datasources", "filters", "embedders",
 		"model_routers", "semantic_routers", "agent_configs", "catalogues",
 		"data_catalogues", "tool_catalogues", "secrets", "file_stores",
-		"mcp_servers", "plugins", "webhook_targets",
+		"mcp_servers", "plugins", "webhook_targets", "projects",
 	}, tables)
 }
 
