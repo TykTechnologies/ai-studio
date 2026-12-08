@@ -15,6 +15,13 @@
       "permission": "analytics:read"
     },
     {
+      "id": "spend-anomalies",
+      "text": "Spend anomalies",
+      "path": "/admin/spend-anomalies",
+      "icon": "triangle-exclamation",
+      "permission": "spend-anomalies:read"
+    },
+    {
       "id": "access",
       "text": "Access",
       "icon": "users",
