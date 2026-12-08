@@ -64,6 +64,7 @@ import {
   useManagedForm,
   withoutExternalRef,
 } from "../common/ExternallyManaged";
+import { AppProjectField, ManagedByProjectBanner, isMemberApp, useCanPinApp } from "./AppProject";
 
 // The app stores relationships as id arrays (llm_ids, datasource_ids,
 // tool_ids, plugin resource instance ids) and the API payload keeps that
@@ -112,6 +113,11 @@ const AppForm = () => {
   // The stored Workspace of the App being edited: a different workspace_id
   // on save is a move.
   const [originalWorkspaceId, setOriginalWorkspaceId] = useState(null);
+  // Projects (Enterprise): the stored pin ("Charge to project"), sent only
+  // when it changes, and whether this is a member App (its managed fields
+  // change only through its project).
+  const [originalProjectId, setOriginalProjectId] = useState(null);
+  const [projectAttrs, setProjectAttrs] = useState({});
   const [workspaceError, setWorkspaceError] = useState("");
   const canMove = useCanMove(P.APPS_WRITE);
   // An App in another Workspace (or deleted) answers 404: the form shows the
@@ -158,6 +164,8 @@ const AppForm = () => {
   const navigate = useNavigate();
   const { id } = useParams();
   const { isEnterprise } = useEdition(); // Get edition info
+  const memberApp = isMemberApp(projectAttrs);
+  const canPin = useCanPinApp(app.workspace_id ?? originalWorkspaceId);
 
   // The App's OAuth client (Enterprise), saved right after the App.
   const tokenClient = useAppTokenClient({ appId: id, active: isEnterprise });
@@ -218,6 +226,12 @@ const AppForm = () => {
         workspace_id: appData.workspace_id ?? null,
       });
       setOriginalWorkspaceId(appData.workspace_id ?? null);
+      setOriginalProjectId(appData.project_id ?? null);
+      setProjectAttrs({
+        project_id: appData.project_id ?? null,
+        budget_code: appData.budget_code || "",
+        managed_by_project: appData.managed_by_project === true,
+      });
       setMetadataJSON(JSON.stringify(metadata, null, 2));
       setTracing(appTracingFromResponse(appData.tracing));
 
@@ -579,7 +593,20 @@ const AppForm = () => {
 
     // team_id null keeps the resolved team. workspace_id is sent only to
     // choose one (create) or to move (edit).
-    const { tracing: _storedTracing, workspace_id: workspaceId, ...appFields } = app;
+    const {
+      tracing: _storedTracing,
+      workspace_id: workspaceId,
+      project_id: projectId,
+      budget_code: _budgetCode,
+      managed_by_project: _managedByProject,
+      ...appFields
+    } = app;
+    // project_id is sent only to pin, re-pin or unpin (null): never for a
+    // member App, whose project cannot change.
+    const projectAttr =
+      canPin && !memberApp && (projectId ?? null) !== (originalProjectId ?? null)
+        ? { project_id: projectId ?? null }
+        : {};
     const workspaceAttr =
       workspaceId !== null && workspaceId !== undefined && (!id || Number(workspaceId) !== Number(originalWorkspaceId))
         ? { workspace_id: Number(workspaceId) }
@@ -587,6 +614,7 @@ const AppForm = () => {
     const appPayload = {
       ...appFields,
       ...workspaceAttr,
+      ...projectAttr,
       user_id: parseInt(app.user_id, 10),
       llm_ids: app.llm_ids.map((id) => parseInt(id, 10)),
       datasource_ids: app.datasource_ids.map((id) => parseInt(id, 10)),
@@ -645,6 +673,7 @@ const AppForm = () => {
       <ContentBox>
         <Box component="form" onSubmit={handleSubmit}>
           <ManagedEditBanner managedBy={managedBy} />
+          <ManagedByProjectBanner attributes={projectAttrs} />
           <Grid container spacing={3}>
             <Grid item xs={12}>
               <TextField
@@ -655,6 +684,7 @@ const AppForm = () => {
                 onChange={handleChange}
                 error={!!errors.name}
                 helperText={errors.name}
+                disabled={memberApp}
                 required
               />
             </Grid>
@@ -677,6 +707,7 @@ const AppForm = () => {
                   name="user_id"
                   value={app.user_id}
                   onChange={handleChange}
+                  disabled={memberApp}
                   required
                 >
                   {users.map((user) => (
@@ -699,11 +730,20 @@ const AppForm = () => {
                   setApp((prev) => ({ ...prev, workspace_id: ws }));
                   setWorkspaceError("");
                 }}
-                disabled={Boolean(id) && !canMove}
+                disabled={(Boolean(id) && !canMove) || memberApp}
                 error={workspaceError}
                 helperText={id ? "Moving it to another Workspace needs write in both." : "The Workspace it is created in."}
               />
             </Grid>
+            {canPin && !memberApp && (
+              <Grid item xs={12}>
+                <AppProjectField
+                  workspaceId={app.workspace_id ?? originalWorkspaceId}
+                  value={app.project_id ?? null}
+                  onChange={(pid) => setApp((prev) => ({ ...prev, project_id: pid }))}
+                />
+              </Grid>
+            )}
             {isEnterprise && (
               <Grid item xs={12}>
                 <AppTeamField
@@ -720,6 +760,7 @@ const AppForm = () => {
                 onChange={handleRelationshipChange("llm_ids")}
                 options={llms}
                 getOptionLabel={jsonApiName}
+                disabled={memberApp}
               />
             </Grid>
             {/* Model routers (Enterprise). A router grant lets the app reach
@@ -735,6 +776,7 @@ const AppForm = () => {
                   onChange={handleRelationshipChange("model_router_ids")}
                   options={modelRouters}
                   getOptionLabel={jsonApiName}
+                  disabled={memberApp}
                   helperText="Called on the unified endpoint as <router-slug>/<model>."
                 />
               </Grid>
@@ -750,6 +792,7 @@ const AppForm = () => {
                   onChange={handleRelationshipChange("semantic_router_ids")}
                   options={semanticRouters}
                   getOptionLabel={jsonApiName}
+                  disabled={memberApp}
                   helperText="Called on the unified endpoint as <router-slug>/auto."
                 />
               </Grid>
@@ -765,7 +808,7 @@ const AppForm = () => {
                         period={app.budget_period}
                         onPeriodChange={handleBudgetPeriodChange}
                         periodEmptyLabel={id ? undefined : "Default"}
-                        disabled={!isEnterprise}
+                        disabled={!isEnterprise || memberApp}
                         testIdPrefix="app-budget"
                         // On a new App "empty" is whatever default applies:
                         // the team's allocation when its team has a budget
@@ -800,7 +843,7 @@ const AppForm = () => {
                       type="date"
                       value={app.budget_start_date ? app.budget_start_date.split('T')[0] : ''}
                       onChange={handleBudgetStartDateChange}
-                      disabled={!isEnterprise || app.monthly_budget === null || app.monthly_budget === undefined}
+                      disabled={!isEnterprise || memberApp || app.monthly_budget === null || app.monthly_budget === undefined}
                       sx={{ opacity: isEnterprise ? 1 : 0.6 }}
                       InputLabelProps={{
                         shrink: true,
@@ -828,6 +871,7 @@ const AppForm = () => {
                 onChange={handleRelationshipChange("datasource_ids")}
                 options={datasources}
                 getOptionLabel={jsonApiName}
+                disabled={memberApp}
               />
             </Grid>
             <Grid item xs={12}>
@@ -843,6 +887,7 @@ const AppForm = () => {
                 onChange={handleRelationshipChange("tool_ids")}
                 options={grantableTools}
                 getOptionLabel={jsonApiName}
+                disabled={memberApp}
                 helperText="Tools with REST API or MCP access on. Chat-only tools cannot be added to an App."
               />
             </Grid>
@@ -881,6 +926,7 @@ const AppForm = () => {
                       }));
                     }}
                     options={instances}
+                    disabled={memberApp}
                     getOptionLabel={(inst) => inst?.name ?? String(inst?.id ?? "")}
                     getOptionSecondary={(inst) =>
                       rt.has_privacy_score && inst.privacy_score > 0

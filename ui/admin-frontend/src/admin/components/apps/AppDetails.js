@@ -80,6 +80,7 @@ import { usePermissions } from "../../context/PermissionsContext";
 import NotFound from "../../pages/NotFound";
 import { useWorkspaceAccess } from "../workspaces/workspaceFields";
 import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
+import { ManagedByProjectBanner, isMemberApp } from "./AppProject";
 
 ChartJS.register(
   CategoryScale,
@@ -703,6 +704,7 @@ const AppDetails = () => {
         </Box>
       </TitleBox>
       <ContentBox>
+        <ManagedByProjectBanner attributes={app.attributes} />
         {canReadAnalytics && (
           <>
         <Section title="Token Usage">
@@ -759,6 +761,16 @@ const AppDetails = () => {
             <Grid item xs={9}>
               <FieldValue>{app.attributes.description}</FieldValue>
             </Grid>
+            {app.attributes.project_id && !isMemberApp(app.attributes) && (
+              <>
+                <Grid item xs={3}>
+                  <FieldLabel>Charged to project:</FieldLabel>
+                </Grid>
+                <Grid item xs={9} data-testid="app-charged-to-project">
+                  <FieldValue>{app.attributes.budget_code || `#${app.attributes.project_id}`}</FieldValue>
+                </Grid>
+              </>
+            )}
             <Grid item xs={3}>
               <FieldLabel>User:</FieldLabel>
             </Grid>
