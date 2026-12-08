@@ -45,6 +45,9 @@ const (
 	// SignalBranding: the logo or favicon was uploaded or reset; replicas
 	// drop the copies they hold in memory.
 	SignalBranding = "branding"
+	// SignalProjects: project settings or a project changed; replicas drop
+	// their cached project settings and App-to-project lookups (Enterprise).
+	SignalProjects = "projects"
 )
 
 // Backend is the cluster behind the package (pkg/studio provides it).

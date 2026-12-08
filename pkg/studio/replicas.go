@@ -324,6 +324,8 @@ func (s *Studio) watchRelayedChanges(bus eventbridge.Bus) {
 	removeRecalc := replicas.OnSignal(replicas.SignalSpendRecalculated, rc.clearBudgets.trigger)
 	// Another replica stored or removed the logo or favicon.
 	removeBranding := replicas.OnSignal(replicas.SignalBranding, service.InvalidateBrandingAssets)
+	// Another replica changed the project settings or a project.
+	removeProjects := replicas.OnSignal(replicas.SignalProjects, func() { service.ProjectsService().ClearCache() })
 	// A replica cut off from the cluster event log for longer than events
 	// are kept reloads all of the above from the database.
 	if s.clusterLog != nil {
@@ -334,6 +336,7 @@ func (s *Studio) watchRelayedChanges(bus eventbridge.Bus) {
 		removeSignal()
 		removeRecalc()
 		removeBranding()
+		removeProjects()
 	}
 	s.relayed = rc
 }

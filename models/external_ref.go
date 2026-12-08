@@ -31,7 +31,7 @@ func ExternalRefModels() []interface{} {
 	return []interface{}{
 		&LLM{}, &App{}, &Tool{}, &Datasource{}, &Filter{}, &Group{},
 		&Catalogue{}, &DataCatalogue{}, &ToolCatalogue{}, &ModelPrice{},
-		&secrets.Secret{},
+		&secrets.Secret{}, &Project{},
 	}
 }
 

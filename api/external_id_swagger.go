@@ -539,3 +539,37 @@ var _ = []func(){
 	swaggerSecretByExternalIDGet,
 	swaggerSecretByExternalIDDelete,
 }
+
+// @Summary Create or update a project by external_id
+// @Description Idempotent apply: creates the project with this external_id (201) or updates it (200). Takes the create input. A body external_id that differs from the path is a 400. A different workspace_id than the stored project's is refused (409), as on PATCH. budget_code is unique among live projects, any case (409). Enterprise: Community Edition answers 402. There is no DELETE by external_id; delete a project by its id.
+// @Tags projects
+// @Accept json
+// @Produce json
+// @Param external_id path string true "The caller-defined ID (URL-encoded; may contain /)"
+// @Param body body ProjectInputBody true "The create input, plus optional managed_by"
+// @Success 200 {object} map[string]interface{}
+// @Success 201 {object} map[string]interface{}
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
+// @Failure 422 {object} ErrorResponse
+// @Failure 503 {object} ErrorResponse
+// @Router /projects/by-external-id/{external_id} [put]
+// @Security BearerAuth
+func swaggerProjectByExternalIDPut() {}
+
+// @Summary Get a project by external_id
+// @Description The project with this external_id. The ETag header carries its resource_version. Enterprise: Community Edition answers 402.
+// @Tags projects
+// @Produce json
+// @Param external_id path string true "The caller-defined ID (URL-encoded; may contain /)"
+// @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /projects/by-external-id/{external_id} [get]
+// @Security BearerAuth
+func swaggerProjectByExternalIDGet() {}

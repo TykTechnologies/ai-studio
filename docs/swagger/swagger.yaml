@@ -1923,6 +1923,8 @@ definitions:
             type: string
           last_sync_ack:
             type: string
+          license_state:
+            type: string
           loaded_checksum:
             type: string
           loaded_version:
@@ -1931,7 +1933,6 @@ definitions:
             additionalProperties: true
             type: object
           namespace:
-            description: Always "default" in CE
             type: string
           owner_label:
             description: |-
@@ -3809,6 +3810,64 @@ definitions:
           total_pages:
             type: integer
         type: object
+    type: object
+  api.ProjectAssetsBody:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/projects.Asset'
+        type: array
+    type: object
+  api.ProjectAttributes:
+    properties:
+      budget_code:
+        type: string
+      budget_period:
+        type: string
+      budget_start_date:
+        type: string
+      clear_default_member_allocation:
+        description: ClearDefaultMemberAllocation sets the default allocation to nil.
+        type: boolean
+      clear_monthly_budget:
+        type: boolean
+      default_member_allocation:
+        type: number
+      description:
+        type: string
+      enforcement:
+        type: string
+      external_id:
+        description: 'Caller-defined stable identifier: lowercase letters, digits,
+          ''.'', ''_'', ''/'' and ''-'', 1-253 characters. Fixed once set.'
+        type: string
+      managed_by:
+        description: The tool that manages the object (e.g. tyk-operator), at most
+          64 characters.
+        type: string
+      monthly_budget:
+        type: number
+      name:
+        type: string
+      workspace_id:
+        type: integer
+    type: object
+  api.ProjectInputBody:
+    properties:
+      data:
+        properties:
+          attributes:
+            $ref: '#/definitions/api.ProjectAttributes'
+          type:
+            type: string
+        type: object
+    type: object
+  api.ProjectRolesBody:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/projects.RoleAssignment'
+        type: array
     type: object
   api.PromptTemplateResponse:
     description: Prompt Template response model
@@ -7267,6 +7326,21 @@ definitions:
             type: integer
         type: object
     type: object
+  models.ProjectSettings:
+    properties:
+      personal_keys_enabled:
+        description: |-
+          PersonalKeysEnabled lets users with two or more active memberships
+          create a personal key (D8).
+        type: boolean
+      require_project:
+        description: |-
+          RequireProject refuses requests of unpinned ordinary Apps, and their
+          creation or approval without a pin (D10).
+        type: boolean
+      updated_at:
+        type: string
+    type: object
   models.ProxyLogAttributes:
     properties:
       acting_agent:
@@ -7871,6 +7945,29 @@ definitions:
         type: string
       url_masked:
         type: boolean
+    type: object
+  projects.Asset:
+    properties:
+      id:
+        type: string
+      name:
+        description: Name is filled on reads; ignored on writes.
+        type: string
+      type:
+        description: models.ProjectAsset*
+        type: string
+    type: object
+  projects.RoleAssignment:
+    properties:
+      email:
+        type: string
+      name:
+        type: string
+      role:
+        description: models.ProjectRoleLead or ProjectRoleCoordinator
+        type: string
+      user_id:
+        type: integer
     type: object
   rbac.PermissionSource:
     properties:
@@ -24474,6 +24571,498 @@ paths:
       summary: Get UI registry
       tags:
       - plugins
+  /project-settings:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.ProjectSettings'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get the project settings
+      tags:
+      - projects
+    put:
+      consumes:
+      - application/json
+      description: personal_keys_enabled and require_project (both default off). Enterprise.
+      parameters:
+      - description: Settings
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/models.ProjectSettings'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.ProjectSettings'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Update the project settings
+      tags:
+      - projects
+  /projects:
+    get:
+      description: Projects in the Workspaces the caller can read, by name (Enterprise)
+      parameters:
+      - description: active or archived
+        in: query
+        name: status
+        type: string
+      - description: Name or budget code contains
+        in: query
+        name: search
+        type: string
+      - description: Workspace
+        in: query
+        name: workspace_id
+        type: integer
+      - description: Page (from 1)
+        in: query
+        name: page
+        type: integer
+      - description: Page size (max 500)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List projects
+      tags:
+      - projects
+    post:
+      consumes:
+      - application/json
+      description: Creates a project in a Workspace (the landing rules of every Workspace
+        object). budget_code is unique among live projects, any case (409). Enterprise.
+      parameters:
+      - description: Project
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.ProjectInputBody'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create a project
+      tags:
+      - projects
+  /projects/{id}:
+    delete:
+      description: 'Deletes a project with no spend history and no Apps (409 otherwise:
+        archive it). Enterprise.'
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a project
+      tags:
+      - projects
+    get:
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a project
+      tags:
+      - projects
+    patch:
+      consumes:
+      - application/json
+      description: Changes the attributes sent; omitted ones stay. clear_monthly_budget
+        and clear_default_member_allocation set those to none. A different workspace_id
+        is refused (409). Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Changes
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.ProjectInputBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Update a project
+      tags:
+      - projects
+  /projects/{id}/archive:
+    post:
+      description: Requests charged to an archived project are refused; its history
+        and reports stay. Idempotent. Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Archive a project
+      tags:
+      - projects
+  /projects/{id}/assets:
+    get:
+      description: 'The asset set every member App holds (type: llm, tool, datasource,
+        mcp_server, model_router, semantic_router, plugin_resource with id plugin_id:slug:instance_id).
+        Enterprise.'
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectAssetsBody'
+      security:
+      - BearerAuth: []
+      summary: Get a project's assets
+      tags:
+      - projects
+    put:
+      consumes:
+      - application/json
+      description: Replaces the asset set, validated as a whole with the App rules
+        (existence, routers in the project's Workspace or the Default, privacy; a
+        refusal names the asset). Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Assets
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.ProjectAssetsBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectAssetsBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Replace a project's assets
+      tags:
+      - projects
+  /projects/{id}/roles:
+    get:
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectRolesBody'
+      security:
+      - BearerAuth: []
+      summary: Get a project's Leads and Coordinators
+      tags:
+      - projects
+    put:
+      consumes:
+      - application/json
+      description: One role per user (lead or coordinator); service accounts are refused
+        (409). Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Roles
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.ProjectRolesBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectRolesBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Replace a project's Leads and Coordinators
+      tags:
+      - projects
+  /projects/{id}/unarchive:
+    post:
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Unarchive a project
+      tags:
+      - projects
+  /projects/by-external-id/{external_id}:
+    get:
+      description: 'The project with this external_id. The ETag header carries its
+        resource_version. Enterprise: Community Edition answers 402.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a project by external_id
+      tags:
+      - projects
+    put:
+      consumes:
+      - application/json
+      description: 'Idempotent apply: creates the project with this external_id (201)
+        or updates it (200). Takes the create input. A body external_id that differs
+        from the path is a 400. A different workspace_id than the stored project''s
+        is refused (409), as on PATCH. budget_code is unique among live projects,
+        any case (409). Enterprise: Community Edition answers 402. There is no DELETE
+        by external_id; delete a project by its id.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      - description: The create input, plus optional managed_by
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.ProjectInputBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "201":
+          description: Created
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create or update a project by external_id
+      tags:
+      - projects
   /rate-limit-settings:
     get:
       description: Lists the counter storage settings of every namespace that has
@@ -25794,6 +26383,42 @@ paths:
       summary: Test a draft semantic router
       tags:
       - semantic-routers
+  /spend-anomalies/evaluate:
+    post:
+      description: Runs the roll-up and every spend anomaly evaluation due at `at`
+        synchronously and returns the runs. Exists only when SPEND_ANOMALIES_TEST_HARNESS=true;
+        full administrators only.
+      parameters:
+      - description: Instant to evaluate at (RFC 3339)
+        in: query
+        name: at
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Evaluate spend anomalies at an instant (test harness)
+      tags:
+      - spend-anomalies
   /sso:
     get:
       consumes:

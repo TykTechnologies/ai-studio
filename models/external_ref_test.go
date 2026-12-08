@@ -48,6 +48,9 @@ func extRefTypes() []extRefType {
 		{"secrets", func() interface{} {
 			return &secrets.Secret{VarName: fmt.Sprintf("EXT_SECRET_%d", extSeq.Add(1)), Value: "v"}
 		}},
+		{"projects", func() interface{} {
+			return &models.Project{Name: n("ext project"), BudgetCode: fmt.Sprintf("EXT-%d", extSeq.Add(1))}
+		}},
 	}
 }
 

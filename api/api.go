@@ -706,6 +706,8 @@ func (a *API) setupRoutes() error {
 	v1.GET("/team-budgets/settings", authz.Read("groups"), a.getTeamBudgetSettings)
 	v1.PUT("/team-budgets/settings", authz.Write("groups"), a.setTeamBudgetSettings)
 	v1.PUT("/users/:id/budget-team", authz.Write("users"), a.setUserBudgetTeam)
+	// Projects (Enterprise; CE answers 402)
+	a.registerProjectRoutes(v1)
 	// Licence (Owner only; the handlers check; CE answers 402)
 	v1.GET("/license", authz.AnyAdmin, a.getLicense)
 	v1.DELETE("/license/namespaces/:namespace", authz.AnyAdmin, a.releaseLicensedNamespace)

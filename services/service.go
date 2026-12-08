@@ -181,6 +181,8 @@ func (s *Service) newProjects(notifier *NotificationService) projects.Service {
 		Audit:  s.Audit,
 		Authz:  s.Authz,
 		NodeID: "control",
+
+		ValidateAssets: s.ValidateProjectAssets,
 	}
 	if notifier != nil {
 		deps.Notifier = notifier
