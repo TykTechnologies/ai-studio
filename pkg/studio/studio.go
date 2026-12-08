@@ -232,6 +232,8 @@ type Studio struct {
 	nodeID string
 	// spendAnomalies runs spend anomaly detection (nil when it is off).
 	spendAnomalies *spendAnomalies
+	// notifications is the SMTP-configured notification service.
+	notifications *services.NotificationService
 	// relayed applies other replicas' changes to this replica's caches.
 	relayed *relayedChanges
 	// edgePayloads hands this replica's plugins the edge payloads headless
@@ -669,6 +671,7 @@ func New(opts Options) (_ *Studio, err error) {
 		conf.SMTPPass,
 		mailer,
 	)
+	s.notifications = notificationService
 	// Rows recorded before email framing was stripped at write time still
 	// read "Subject: ... Dear Administrator ..." in the bell. Rewrite them
 	// once, off the startup path; a second run finds nothing to change.
@@ -927,7 +930,11 @@ func (s *Studio) wireEventBus(bus eventbridge.Bus) {
 	s.watchRelayedChanges(bus)
 	s.startRelay(bus, cluster.RelayOptions{})
 
-	s.spendAnomalies = startSpendAnomalies(s.conf.SpendAnomalies, s.db, bus, s.nodeID)
+	s.spendAnomalies = startSpendAnomalies(s.conf.SpendAnomalies, s.db, bus, s.nodeID, spendAnomalySubscribers{
+		notifier: s.notifications,
+		email:    s.conf.SMTPServer != "",
+		audit:    service.Audit,
+	})
 }
 
 // controlServerConfig is the gRPC control server's configuration, for a full
