@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -200,4 +201,34 @@ func TestAnalyzeStreamingResponse_DontLogBodies_Disabled(t *testing.T) {
 
 	assert.Equal(t, string(reqBody), proxyLog.RequestBody, "request body should be stored for streaming when DontLogBodies is false")
 	assert.NotEmpty(t, proxyLog.ResponseBody, "response body should be stored for streaming when DontLogBodies is false")
+}
+
+// A filter block on an LLM that does not log bodies is still flagged as a
+// policy block: the proxy classifies the body the client was sent before
+// it is dropped (on6s.5). An ordinary request is flagged not blocked.
+func TestAnalyzeResponse_DontLogBodies_StillFlagsBlocks(t *testing.T) {
+	db, cancel := setupTest(t)
+	defer tearDownTest(db, cancel)
+
+	service, llm, app, reqBody, respBody := createBodySuppressionFixtures(t, db, true)
+	budgetService := budget.NewService(db, services.NewTestNotificationService(db))
+	proxy := NewProxy(service, &Config{Port: 9999}, budgetService)
+	require.NotNil(t, proxy)
+
+	proxy.analyzeResponse(llm, app, http.StatusBadRequest, policyViolationBody(errors.New("Policy error: pii - blocked")), reqBody, makeTestRequest(reqBody))
+	waitForProxyLog(t, db, app.ID, http.StatusBadRequest)
+	proxy.analyzeResponse(llm, app, http.StatusOK, respBody, reqBody, makeTestRequest(reqBody))
+	waitForProxyLog(t, db, app.ID, http.StatusOK)
+
+	var blocked, ok models.ProxyLog
+	require.NoError(t, db.Where("app_id = ? AND response_code = ?", app.ID, http.StatusBadRequest).First(&blocked).Error)
+	assert.Empty(t, blocked.ResponseBody, "the body is not stored")
+	require.NotNil(t, blocked.Blocked)
+	assert.True(t, *blocked.Blocked)
+	assert.Equal(t, models.ViolationFilterBlock, blocked.BlockType)
+
+	require.NoError(t, db.Where("app_id = ? AND response_code = ?", app.ID, http.StatusOK).First(&ok).Error)
+	require.NotNil(t, ok.Blocked)
+	assert.False(t, *ok.Blocked)
+	assert.Empty(t, ok.BlockType)
 }

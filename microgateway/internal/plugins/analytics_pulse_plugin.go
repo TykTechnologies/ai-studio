@@ -162,6 +162,10 @@ type AnalyticsMetadata struct {
 	// record (not stored on the edge's analytics row).
 	RequestedModel  string
 	PriceMultiplier *float64
+	// Whether the request was refused by policy and the violation's kind,
+	// as the gateway classified them (nil Blocked: unknown).
+	Blocked   *bool
+	BlockType string
 }
 
 // Buffer structures for batching data
@@ -472,6 +476,8 @@ func (p *AnalyticsPulsePlugin) HandleAnalytics(ctx context.Context, req *interfa
 		RequestBody:  req.RequestBody,  // From analytics interface
 		ResponseBody: req.ResponseBody, // From analytics interface
 		NoUsage:      req.NoUsage,
+		Blocked:      req.Blocked,
+		BlockType:    req.BlockType,
 
 		RequestedModel:  req.RequestedModel,
 		PriceMultiplier: req.PriceMultiplier,
@@ -1370,6 +1376,8 @@ func (p *AnalyticsPulsePlugin) buildPulseMessage(
 			GatewayRequestId:  event.GatewayRequestID,
 			ClientRequestId:   event.ClientRequestID,
 			NoUsage:           eventMetadata.NoUsage,
+			Blocked:           eventMetadata.Blocked,
+			BlockType:         eventMetadata.BlockType,
 			RequestedModel:    eventMetadata.RequestedModel,
 			PriceMultiplier:   eventMetadata.PriceMultiplier,
 			UserId:                  uint32(event.UserID),

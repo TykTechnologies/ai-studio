@@ -56,6 +56,7 @@ func AnalyzeResponse(service services.ServiceInterface, llm *models.LLM, app *mo
 		ServiceTier:  serviceTierOf(response),
 	}
 
+	l.MarkBlock() // before the body is dropped
 	if llm.DontLogBodies {
 		l.RequestBody = ""
 		l.ResponseBody = ""
@@ -104,6 +105,7 @@ func AnalyzeStreamingResponse(service services.ServiceInterface, llm *models.LLM
 		ServiceTier:  serviceTierOf(response),
 	}
 
+	l.MarkBlock() // before the body is dropped
 	if llm.DontLogBodies {
 		l.RequestBody = ""
 		l.ResponseBody = ""

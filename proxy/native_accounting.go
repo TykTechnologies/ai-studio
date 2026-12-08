@@ -167,6 +167,7 @@ func (p *Proxy) recordAsyncUsage(row *models.NativeResource, llm *models.LLM, ap
 			RequestID:    settleID,
 		}
 		rec.RequestID = settleID
+		l.MarkBlock() // before the body is dropped
 		if llm.DontLogBodies {
 			l.ResponseBody = ""
 		}

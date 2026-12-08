@@ -459,6 +459,15 @@ message AnalyticsEvent {
   // cache TTL (llm_chat_records cache_write_1h_prompt_tokens); 0 from
   // older edges.
   uint32 cache_write_1h_prompt_tokens = 52;
+  // Whether the request was refused by policy (a 403, or a filter or
+  // guardrail block), classified on the edge from the body the client was
+  // sent, so it is right when the body is not stored. Unset from older
+  // edges: the hub leaves proxy_logs.blocked NULL and the compliance counts
+  // fall back to the stored body and block events for those rows.
+  optional bool blocked = 53;
+  // The kind of violation the refusal named (filter_block, budget_exceeded,
+  // model_access, ...); empty when it named none.
+  string block_type = 54;
 }
 
 // Budget usage event for pulse batching
