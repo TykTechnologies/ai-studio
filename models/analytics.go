@@ -34,6 +34,16 @@ const (
 	DecisionRequest RequestKind = "decision"
 )
 
+// Where a spend record was written (LLMChatRecord.Source). Older rows hold
+// NULL: unknown.
+const (
+	// RecordSourceStudio: written by Studio itself (its embedded gateway,
+	// chat, guardrail judge runs).
+	RecordSourceStudio = "studio"
+	// RecordSourceEdge: reported by a Microgateway and ingested by the hub.
+	RecordSourceEdge = "edge"
+)
+
 // LLMChatRecord logs usage for cost and analytics.
 //
 // Rows are insert-only: never update or delete them. The hub budget sync
@@ -107,6 +117,19 @@ type LLMChatRecord struct {
 	// Cost (the list cost or the cost is 0). NULL on older and edge rows
 	// until a recalculation records the ratio.
 	PriceMultiplier *float64
+	// RequestID is the gateway's id for the request: the same value as
+	// proxy_logs.request_id (pkg/requestid, the X-Tyk-AI-Request-ID the
+	// gateway answered with), so a spend record and its proxy log rows (one
+	// per failover attempt) can be linked; for an edge row the value its
+	// proxy log row gets; for a native batch the id of the call that
+	// settled it. Not unique: a guardrail judge run's record carries the id
+	// of the request it judged. Empty when the call had no gateway request
+	// (chat); NULL on older rows.
+	RequestID string `gorm:"size:64;index:idx_llm_chat_records_request_id"`
+	// Source is where the record was written: RecordSourceStudio (the
+	// embedded gateway, chat, guardrail judge runs) or RecordSourceEdge
+	// (ingested from a Microgateway). NULL on older rows.
+	Source string `gorm:"size:16"`
 }
 
 // LLMChatLogEntry for storing extra logs

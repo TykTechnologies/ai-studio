@@ -1044,11 +1044,14 @@ TABLE llm_chat_records
   column `service_tier` text
   column `requested_model` text
   column `price_multiplier` real
+  column `request_id` text
+  column `source` text
   index CREATE INDEX `idx_llm_chat_records_app_time` ON `llm_chat_records`(`app_id`,`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_deleted_at` ON `llm_chat_records`(`deleted_at`)
   index CREATE INDEX `idx_llm_chat_records_kind_time` ON `llm_chat_records`(`request_kind`,`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_llm_time` ON `llm_chat_records`(`llm_id`,`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_project_time` ON `llm_chat_records`(`project_id`,`time_stamp`)
+  index CREATE INDEX `idx_llm_chat_records_request_id` ON `llm_chat_records`(`request_id`)
   index CREATE INDEX `idx_llm_chat_records_team_time` ON `llm_chat_records`(`team_id`,`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_time` ON `llm_chat_records`(`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_user_id` ON `llm_chat_records`(`user_id`)

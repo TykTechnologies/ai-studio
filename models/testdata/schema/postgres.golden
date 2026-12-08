@@ -1083,6 +1083,7 @@ TABLE llm_chat_records
   index CREATE INDEX idx_llm_chat_records_kind_time ON llm_chat_records USING btree (request_kind, time_stamp)
   index CREATE INDEX idx_llm_chat_records_llm_time ON llm_chat_records USING btree (llm_id, time_stamp)
   index CREATE INDEX idx_llm_chat_records_project_time ON llm_chat_records USING btree (project_id, time_stamp)
+  index CREATE INDEX idx_llm_chat_records_request_id ON llm_chat_records USING btree (request_id)
   index CREATE INDEX idx_llm_chat_records_team_time ON llm_chat_records USING btree (team_id, time_stamp)
   index CREATE INDEX idx_llm_chat_records_time ON llm_chat_records USING btree (time_stamp)
   index CREATE INDEX idx_llm_chat_records_user_id ON llm_chat_records USING btree (user_id)
@@ -1121,6 +1122,8 @@ TABLE llm_chat_records
   column service_tier character varying(varchar) nullable=YES len=32
   column requested_model text(text) nullable=YES
   column price_multiplier numeric(numeric) nullable=YES
+  column request_id character varying(varchar) nullable=YES len=64
+  column source character varying(varchar) nullable=YES len=16
 TABLE llm_filters
   constraint fk_llm_filters_filter FOREIGN KEY (filter_id) REFERENCES filters(id)
   constraint fk_llm_filters_llm FOREIGN KEY (llm_id) REFERENCES llms(id)

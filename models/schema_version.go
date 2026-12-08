@@ -224,13 +224,14 @@ const (
 	//     credentials.kind, user_id and suspended_reason,
 	//     users.default_project_id, llm_chat_records.project_id and
 	//     budget_code with idx_llm_chat_records_project_time,
-	//     proxy_logs.project_id, native_resources.project_id and
+	//     llm_chat_records.request_id (idx_llm_chat_records_request_id) and
+	//     source, proxy_logs.project_id, native_resources.project_id and
 	//     chat_history_records.project_id (nullable or defaulted, additive):
 	//     Projects, billable budget codes (TAS-78/79/80,
 	//     midsommar-clean-uise.3). Older code ignores them: a record it
-	//     writes carries no project, an App it saves keeps its project
-	//     (it never names the columns), and a personal key (a credential
-	//     with no App) authenticates nothing there.
+	//     writes carries no project, request id or source, an App it saves
+	//     keeps its project (it never names the columns), and a personal
+	//     key (a credential with no App) authenticates nothing there.
 	SchemaVersion          = 56
 	MinReaderSchemaVersion = 42
 )
