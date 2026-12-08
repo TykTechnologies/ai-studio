@@ -221,6 +221,7 @@ The admin UI shows objects with a `managed_by` as externally managed (below).
 
 - An apply sets the name and the three catalogue lists. Links to catalogues the caller can't see are kept, as on PATCH.
 - **Membership isn't managed by apply.** A PUT never adds or removes members, and a body with `members` is a 400; manage members with `/groups/{id}/users`.
+- `owner_ids` (the team's owners, who receive its spend anomaly notifications and see its anomalies) is managed by apply: it is fully replaced, and an omitted list empties it. Every owner must already be a member (400 otherwise), so the first apply can't name owners. Provision in this order: apply the team without `owner_ids`, add its members with `/groups/{id}/users`, then apply again with `owner_ids`.
 - A PUT naming an existing team, the Default team included, is a 409 naming it. The Default team can be adopted with PATCH; after that an apply may change its catalogues but not its name, and DELETE by `external_id` refuses it.
 
 ### Catalogues (Enterprise)
