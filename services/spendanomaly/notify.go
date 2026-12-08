@@ -101,40 +101,50 @@ func (n *Notifications) Handle(ctx context.Context, ev EventV1) error {
 		}
 	}
 	at := n.now().UTC()
-	for _, r := range recipients {
+	hour := at.Truncate(time.Hour)
+	ids := make([]string, len(recipients))
+	users := make([]uint, len(recipients))
+	for i, r := range recipients {
+		ids[i], users[i] = notificationID(ev, r), r.ID
+	}
+	// The recipients' existing notifications of the event and their counts
+	// this hour, in one query each rather than two per recipient.
+	var existing []string
+	if err := n.db.WithContext(ctx).Unscoped().Model(&models.Notification{}).
+		Where("notification_id IN ?", ids).Pluck("notification_id", &existing).Error; err != nil {
+		return fmt.Errorf("check spend anomaly notifications: %w", err)
+	}
+	sent, err := n.countHourByUser(ctx, users, notificationType, hour)
+	if err != nil {
+		return err
+	}
+	for i, r := range recipients {
 		if ev.Change != nil && ev.Change.ActorID == r.ID {
 			continue
 		}
-		if err := n.notify(ctx, ev, r, bodies[r.IsAdmin], at); err != nil {
+		// Unscoped above: a notification the user deleted, and an overflow
+		// marker, still hold their ID.
+		if slices.Contains(existing, ids[i]) {
+			continue
+		}
+		if err := n.notify(ctx, ev, r, ids[i], sent[r.ID], bodies[r.IsAdmin], hour, at); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// notify sends r the event's notification, or counts it in r's summary when
-// r is past the hour's cap.
-func (n *Notifications) notify(ctx context.Context, ev EventV1, r recipient, body string, at time.Time) error {
-	db := n.db.WithContext(ctx)
-	id := "cost_anomaly:" + ev.EventID + ":" + strconv.FormatUint(uint64(r.ID), 10)
-	// Unscoped: a notification the user deleted, and an overflow marker,
-	// still hold their ID.
-	var exists int64
-	if err := db.Unscoped().Model(&models.Notification{}).Where("notification_id = ?", id).Count(&exists).Error; err != nil {
-		return fmt.Errorf("check spend anomaly notification: %w", err)
-	}
-	if exists > 0 {
-		return nil
-	}
-	hour := at.Truncate(time.Hour)
-	sent, err := n.countHour(ctx, r.ID, notificationType, hour)
-	if err != nil {
-		return err
-	}
+func notificationID(ev EventV1, r recipient) string {
+	return "cost_anomaly:" + ev.EventID + ":" + strconv.FormatUint(uint64(r.ID), 10)
+}
+
+// notify sends r the event's notification id, or counts it in r's summary
+// when r had already been sent the hour's cap.
+func (n *Notifications) notify(ctx context.Context, ev EventV1, r recipient, id string, sent int64, body string, hour, at time.Time) error {
 	if sent >= notifyCapPerHour {
 		return n.overflow(ctx, r, id, hour, at)
 	}
-	err = n.notifier.SendOne(&models.Notification{
+	err := n.notifier.SendOne(&models.Notification{
 		NotificationID: id,
 		UserID:         r.ID,
 		Type:           notificationType,
@@ -147,6 +157,25 @@ func (n *Notifications) notify(ctx context.Context, ev EventV1, r recipient, bod
 		return fmt.Errorf("notify user %d of spend anomaly event %s: %w", r.ID, ev.EventID, err)
 	}
 	return nil
+}
+
+// countHourByUser counts, per user, the users' cost_anomaly:<event_id>:<user_id>
+// records of typ since hour, deleted ones included.
+func (n *Notifications) countHourByUser(ctx context.Context, users []uint, typ string, hour time.Time) (map[uint]int64, error) {
+	var rows []struct {
+		UserID uint
+		N      int64
+	}
+	if err := n.db.WithContext(ctx).Unscoped().Model(&models.Notification{}).Select("user_id, count(*) AS n").
+		Where("user_id IN ? AND type = ? AND notification_id LIKE ? AND sent_at >= ?", users, typ, "cost_anomaly:%", hour).
+		Group("user_id").Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("count spend anomaly notifications: %w", err)
+	}
+	out := make(map[uint]int64, len(rows))
+	for _, r := range rows {
+		out[r.UserID] = r.N
+	}
+	return out, nil
 }
 
 // countHour counts the user's cost_anomaly:<event_id>:<user_id> records of
