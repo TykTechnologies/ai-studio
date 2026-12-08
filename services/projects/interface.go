@@ -64,6 +64,10 @@ type ListOptions struct {
 	// WorkspaceIDs limits the list to those Workspaces; nil lists every
 	// Workspace the caller may see.
 	WorkspaceIDs []uint
+	// IncludeIDs are listed even outside WorkspaceIDs: the projects the
+	// caller holds a Lead or Coordinator role on (DESIGN section 10). They
+	// still pass the status and search filters.
+	IncludeIDs []uint
 	// Status filters by status ("" for any).
 	Status   string
 	Search   string

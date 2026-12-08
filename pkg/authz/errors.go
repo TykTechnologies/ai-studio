@@ -11,6 +11,9 @@ const (
 	CodeLastOwner          = "last_owner"
 	CodeOwnerUserOnly      = "owner_user_only"
 	CodeOwnerRequired      = "owner_required"
+	// CodeProjectRoleFixed: the Project Lead and Project Coordinator roles
+	// cannot be edited, cloned, deleted or bound (DESIGN D13).
+	CodeProjectRoleFixed = "project_role_fixed"
 
 	// Workspaces.
 	CodeWorkspaceRequired      = "workspace_required"       // create is ambiguous: name a Workspace

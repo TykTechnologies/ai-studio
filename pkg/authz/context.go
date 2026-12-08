@@ -21,6 +21,12 @@ type Context struct {
 	once    sync.Once
 	grants  Grants
 	err     error
+
+	// Project roles (project_roles.go), resolved on first use only.
+	resolveProjects func() (map[uint]string, error)
+	projectsOnce    sync.Once
+	projectRoles    map[uint]string
+	projectsErr     error
 }
 
 // NewContext builds a Context for a user whose access is a global set only

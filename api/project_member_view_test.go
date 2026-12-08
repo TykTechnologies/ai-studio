@@ -23,6 +23,9 @@ type myProjectSpy struct {
 
 func (s *myProjectSpy) Enabled() bool { return true }
 
+// RolesOf: no project roles; the authz middleware asks on every request.
+func (s *myProjectSpy) RolesOf(context.Context, uint) (map[uint]string, error) { return nil, nil }
+
 func (s *myProjectSpy) MyProjects(context.Context, *models.User) ([]projects.MyProject, error) {
 	return []projects.MyProject{s.mp}, nil
 }

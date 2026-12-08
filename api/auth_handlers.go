@@ -13,7 +13,6 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/helpers"
-	"github.com/TykTechnologies/midsommar/v2/services/entitlements"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/corsutil"
@@ -21,14 +20,15 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/edge_management"
+	"github.com/TykTechnologies/midsommar/v2/services/entitlements"
 	"github.com/TykTechnologies/midsommar/v2/services/group_access"
 	"github.com/TykTechnologies/midsommar/v2/services/model_router"
-	"github.com/TykTechnologies/midsommar/v2/services/semantic_router"
-	"github.com/TykTechnologies/midsommar/v2/services/webhooks"
 	"github.com/TykTechnologies/midsommar/v2/services/rbac"
+	"github.com/TykTechnologies/midsommar/v2/services/semantic_router"
 	"github.com/TykTechnologies/midsommar/v2/services/sso"
-	"github.com/gin-gonic/gin"
+	"github.com/TykTechnologies/midsommar/v2/services/webhooks"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/gin-gonic/gin"
 )
 
 // appVersion is injected from package main at startup via SetBuildInfo.
@@ -486,6 +486,10 @@ func (a *API) handleMe(c *gin.Context) {
 	response.Attributes.IsSuperAdmin = isSuperAdmin
 	response.Attributes.HasAdminAccess = !perms.IsEmpty()
 	response.Attributes.AdminNavHint = grants.CanAnywhere(authz.AnyAdmin)
+	// A Project Lead or Coordinator manages their projects in the admin UI.
+	if x, ok := authz.FromContext(c); ok && !response.Attributes.AdminNavHint {
+		response.Attributes.AdminNavHint = x.HoldsProjectRole(authz.ProjectCoordinator)
+	}
 	response.Attributes.Permissions = perms.List()
 	response.Attributes.Roles = []rbac.RoleSummary{}
 	response.Attributes.RBACEnabled = rbacSvc.Enabled()

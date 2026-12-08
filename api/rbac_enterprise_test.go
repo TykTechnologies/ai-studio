@@ -52,7 +52,7 @@ func setupRBACFixture(t *testing.T) *rbacFixture {
 	for _, r := range list.Data {
 		f.roles[r.Attributes.Slug] = uintFromString(t, r.ID)
 	}
-	require.Len(t, f.roles, 5)
+	require.Len(t, f.roles, 7) // five system roles and the two project roles
 
 	f.bind(t, "user", viewer.ID, f.roles[models.SystemRoleViewer])
 	f.bind(t, "user", editor.ID, f.roles[models.SystemRoleEditor])

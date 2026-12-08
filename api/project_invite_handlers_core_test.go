@@ -32,6 +32,9 @@ type inviteSpy struct {
 
 func (s *inviteSpy) Enabled() bool { return true }
 
+// RolesOf: no project roles; the authz middleware asks on every request.
+func (s *inviteSpy) RolesOf(context.Context, uint) (map[uint]string, error) { return nil, nil }
+
 func (s *inviteSpy) Get(_ context.Context, _ *models.User, id uint) (*models.Project, error) {
 	var p models.Project
 	if err := s.db.First(&p, id).Error; err != nil {

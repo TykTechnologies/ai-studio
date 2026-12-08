@@ -1243,11 +1243,11 @@ func (a *API) setupRoutes() error {
 	v1.GET("/analytics/total-cost-per-vendor-and-model", authz.Read("analytics"), a.getTotalCostPerVendorAndModel)
 	v1.GET("/analytics/budget-usage", authz.Read("analytics"), a.getBudgetUsage)
 	v1.GET("/analytics/team-costs", authz.Read("analytics"), a.getTeamCosts)
-	// Project exports: projects the caller may read (handler-scoped);
-	// Leads and Coordinators get through the gate once project roles reach
-	// the evaluator (midsommar-clean-uise.40).
-	v1.InWorkspace().GET("/analytics/projects/export/chargeback", authz.Read("projects"), a.exportProjectChargeback)
-	v1.InWorkspace().GET("/analytics/projects/export/records", authz.Read("projects"), a.exportProjectRecords)
+	// Project exports: projects the caller may read (handler-scoped).
+	// Also open to Project Leads and Coordinators: readableProjects limits
+	// them to their own projects (DESIGN 13.5).
+	v1.InWorkspace().ProjectRole(authz.ProjectCoordinator).GET("/analytics/projects/export/chargeback", authz.Read("projects"), a.exportProjectChargeback)
+	v1.InWorkspace().ProjectRole(authz.ProjectCoordinator).GET("/analytics/projects/export/records", authz.Read("projects"), a.exportProjectRecords)
 	v1.GET("/analytics/budget-usage-for-app", authz.Read("analytics"), a.getBudgetUsageForApp)
 	v1.GET("/analytics/app-interactions-over-time", authz.Read("analytics"), a.getAppInteractionsOverTime)
 	v1.GET("/analytics/apps-for-model", authz.Read("analytics"), a.getAppsForModel)
@@ -1366,7 +1366,9 @@ func (a *API) setupRoutes() error {
 
 	// RBAC routes (Enterprise feature; the permission catalogue is served in both editions)
 	v1.GET("/rbac/permissions", authz.AnyAdmin, a.getPermissionCatalogue)
-	v1.GET("/rbac/me", authz.AnyAdmin, a.getMyAccess)
+	// A Project Lead or Coordinator with no binding reads their own access
+	// (their project roles) too.
+	v1.ProjectRole(authz.ProjectCoordinator).GET("/rbac/me", authz.AnyAdmin, a.getMyAccess)
 	v1.GET("/rbac/roles", authz.Read("roles"), a.listRoles)
 	v1.POST("/rbac/roles", authz.Write("roles"), a.createRole)
 	v1.GET("/rbac/roles/:id", authz.Read("roles"), a.getRole)
