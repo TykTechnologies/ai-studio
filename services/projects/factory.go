@@ -5,6 +5,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/rbac"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -48,6 +49,10 @@ type Deps struct {
 	// MemberApps creates and changes member Apps (membership). Nil refuses
 	// joining (tests that need no member Apps).
 	MemberApps MemberApps
+	// Spend is the budget service's project spend, the figure ceiling
+	// checks use (budget reports). Nil without one (Community Edition,
+	// tests): reports then sum the records directly.
+	Spend budget.ProjectSpender
 }
 
 // FactoryFunc builds a projects service. The enterprise submodule

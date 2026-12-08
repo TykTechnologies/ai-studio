@@ -173,7 +173,8 @@ func (s *Service) InitBudgets(notifier *NotificationService) {
 }
 
 // newProjects builds the projects service around the given notification
-// service (nil: no notifications).
+// service (nil: no notifications), and hands it to the budget service as
+// its project checker.
 func (s *Service) newProjects(notifier *NotificationService) projects.Service {
 	deps := projects.Deps{
 		DB:     s.DB,
@@ -185,10 +186,21 @@ func (s *Service) newProjects(notifier *NotificationService) projects.Service {
 		ValidateAssets: s.ValidateProjectAssets,
 		MemberApps:     s,
 	}
+	if sp, ok := s.Budget.(budget.ProjectSpender); ok {
+		deps.Spend = sp
+	}
 	if notifier != nil {
 		deps.Notifier = notifier
 	}
-	return projects.NewService(deps)
+	p := projects.NewService(deps)
+	// Project ceilings: the projects service supplies them, the budget
+	// service enforces them (Enterprise; DESIGN section 8).
+	if pa, ok := s.Budget.(budget.ProjectAware); ok {
+		if pc, ok := p.(budget.ProjectChecker); ok {
+			pa.SetProjectChecker(pc)
+		}
+	}
+	return p
 }
 
 // ProjectsService returns the projects service; InitBudgets sets it, and a
