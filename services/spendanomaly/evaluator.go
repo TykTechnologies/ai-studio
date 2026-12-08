@@ -111,8 +111,10 @@ func (e *Evaluator) run(ctx context.Context, at time.Time) ([]RunResult, error) 
 		return nil, err
 	}
 	if !settings.Enabled {
-		// Evaluation is off: forget the watermarks so a re-enable starts
-		// at the latest due window, not with the backlog (EC-23).
+		// Evaluation is off: forget the watermarks so a re-enable does not
+		// catch up the backlog; the settings store records enabled_since
+		// when it is switched on, and nothing before it is evaluated
+		// (EC-23, dueWindows).
 		return nil, e.clearWatermarks(ctx)
 	}
 	if e.cfg.Roller != nil {
@@ -123,7 +125,7 @@ func (e *Evaluator) run(ctx context.Context, at time.Time) ([]RunResult, error) 
 	if err := e.sweep(ctx); err != nil {
 		return nil, err
 	}
-	st, err := e.state(ctx, at)
+	st, err := e.state(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -135,6 +137,7 @@ func (e *Evaluator) run(ctx context.Context, at time.Time) ([]RunResult, error) 
 	if err != nil {
 		return nil, err
 	}
+	rc.enabledSince = st.EnabledSince
 	var out []RunResult
 	for _, d := range windows {
 		start := time.Now()
@@ -191,9 +194,10 @@ func (e *Evaluator) settings(ctx context.Context) (models.SpendAnomalySettings, 
 	return s, nil
 }
 
-// state reads the watermarks (the zero state when the row is missing) and
-// notes when evaluation was (re)enabled.
-func (e *Evaluator) state(ctx context.Context, at time.Time) (models.SpendAnomalyState, error) {
+// state reads the watermarks and enabled_since (the zero state when the
+// row is missing). enabled_since is written only by the settings store,
+// when detection is switched on (EC-23).
+func (e *Evaluator) state(ctx context.Context) (models.SpendAnomalyState, error) {
 	db := e.cfg.DB.WithContext(ctx)
 	var st models.SpendAnomalyState
 	err := db.Where("id = ?", models.SpendAnomalyStateID).Take(&st).Error
@@ -202,13 +206,6 @@ func (e *Evaluator) state(ctx context.Context, at time.Time) (models.SpendAnomal
 	}
 	if err != nil {
 		return st, fmt.Errorf("load spend anomaly state: %w", err)
-	}
-	if st.EnabledSince == nil {
-		err = db.Model(&models.SpendAnomalyState{}).Where("id = ? AND enabled_since IS NULL", models.SpendAnomalyStateID).
-			Update("enabled_since", at).Error
-		if err != nil {
-			return st, fmt.Errorf("record spend anomaly enable time: %w", err)
-		}
 	}
 	return st, nil
 }
@@ -228,6 +225,12 @@ func (e *Evaluator) clearWatermarks(ctx context.Context) error {
 // signal of at's day when at is 15 minutes past the last one. A nil
 // watermark starts at the latest due window. No window older than the
 // rollup retention is evaluated.
+//
+// After detection is switched on (enabled_since set), no window that starts
+// before enabled_since is evaluated, so the off period raises nothing
+// (EC-23): hourly runs resume with the first hour starting at or after it,
+// and the daily window and early signal of the day it falls in are skipped;
+// the next UTC day resumes normally.
 func dueWindows(st models.SpendAnomalyState, at time.Time) []due {
 	var out []due
 	oldest := at.Add(-RollupRetention)
@@ -240,29 +243,50 @@ func dueWindows(st models.SpendAnomalyState, at time.Time) []due {
 				from = oldest.Truncate(length).Add(length)
 			}
 		}
+		if on := st.EnabledSince; on != nil {
+			if first := ceilTo(on.UTC(), length); first.After(from) {
+				from = first
+			}
+		}
 		for w := from; !w.After(last); w = w.Add(length) {
 			out = append(out, due{kind: kind, win: Window{Granularity: g, Start: w, End: w.Add(length)}})
 		}
 	}
 	add(RunHourly, detect.GranularityHour, hour, st.HourWatermark)
 	add(RunDaily, detect.GranularityDay, day, st.DayWatermark)
+	d := at.Truncate(day)
+	if st.EnabledSince != nil && d.Before(st.EnabledSince.UTC()) {
+		return out
+	}
 	if st.LastEarlySignalAt == nil || at.Sub(st.LastEarlySignalAt.UTC()) >= EarlySignalEvery {
-		d := at.Truncate(day)
 		out = append(out, due{kind: RunEarlySignal, win: Window{Granularity: detect.GranularityDay, Start: d, End: d.Add(day)}})
 	}
 	return out
 }
 
+// ceilTo is t rounded up to a multiple of d.
+func ceilTo(t time.Time, d time.Duration) time.Time {
+	r := t.Truncate(d)
+	if r.Before(t) {
+		r = r.Add(d)
+	}
+	return r
+}
+
 // runContext is what every window of a run shares.
 type runContext struct {
-	at          time.Time
-	sensitivity detect.Sensitivity
-	teamActive  bool
-	firstSeen   map[series]time.Time
-	names       scopeNames
-	mutes       []models.SpendAnomalyMute
-	floors      map[string]Floors
-	prices      map[priceKey]models.ModelPrice
+	at time.Time
+	// enabledSince is when detection was last switched on in the
+	// settings (nil for an install that was never switched off). No
+	// new-spender is raised for the day it falls in (EC-23).
+	enabledSince *time.Time
+	sensitivity  detect.Sensitivity
+	teamActive   bool
+	firstSeen    map[series]time.Time
+	names        scopeNames
+	mutes        []models.SpendAnomalyMute
+	floors       map[string]Floors
+	prices       map[priceKey]models.ModelPrice
 }
 
 func (e *Evaluator) newRunContext(ctx context.Context, at time.Time, settings models.SpendAnomalySettings) (*runContext, error) {
@@ -440,6 +464,10 @@ func (e *Evaluator) evaluateWindow(ctx context.Context, rc *runContext, kind Run
 			continue
 		case detect.BaselineWarmingUp:
 			if kind != RunHourly {
+				continue
+			}
+			if rc.enabledSince != nil && win.Start.Truncate(day).Before(rc.enabledSince.UTC()) {
+				// Its spend since first seen includes the off period.
 				continue
 			}
 			if spentSince == nil {

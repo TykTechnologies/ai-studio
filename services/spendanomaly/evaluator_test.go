@@ -551,3 +551,54 @@ func TestDueWindows(t *testing.T) {
 		assert.Equal(t, wm.Add(time.Duration(i+1)*time.Hour), w.win.Start)
 	}
 }
+
+// EC-23 (.79): after detection is switched on, no window starting before
+// enabled_since is evaluated; the next UTC day resumes normally.
+func TestDueWindowsAfterSwitchOn(t *testing.T) {
+	at := time.Date(2026, 3, 10, 14, 7, 0, 0, time.UTC)
+	kinds := func(ws []due) []string {
+		var out []string
+		for _, w := range ws {
+			out = append(out, string(w.kind)+" "+w.win.Start.Format("02T15"))
+		}
+		return out
+	}
+
+	// Switched on at 13:20: hour 13 started before it, so nothing hourly
+	// yet; no daily (yesterday) and no early signal for today.
+	on := time.Date(2026, 3, 10, 13, 20, 0, 0, time.UTC)
+	assert.Empty(t, dueWindows(models.SpendAnomalyState{EnabledSince: &on}, at))
+
+	// Switched on at 12:00 sharp: hour 12 is due, and hour 13 is the latest.
+	on = time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+	assert.Equal(t, []string{"hourly 10T13"}, kinds(dueWindows(models.SpendAnomalyState{EnabledSince: &on}, at)))
+	wm := time.Date(2026, 3, 10, 10, 0, 0, 0, time.UTC)
+	assert.Equal(t, []string{"hourly 10T12", "hourly 10T13"},
+		kinds(dueWindows(models.SpendAnomalyState{EnabledSince: &on, HourWatermark: &wm}, at)), "a catch-up starts at the switch-on")
+
+	// The next day resumes normally: yesterday (the switch-on day) is
+	// skipped, today's early signal runs.
+	next := time.Date(2026, 3, 11, 9, 7, 0, 0, time.UTC)
+	assert.Equal(t, []string{"hourly 11T08", "early_signal 11T00"}, kinds(dueWindows(models.SpendAnomalyState{EnabledSince: &on}, next)))
+	day2 := time.Date(2026, 3, 12, 0, 7, 0, 0, time.UTC)
+	assert.Contains(t, kinds(dueWindows(models.SpendAnomalyState{EnabledSince: &on}, day2)), "daily 11T00")
+
+	// Switched on at midnight: that day's early signal runs.
+	mid := time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
+	assert.Contains(t, kinds(dueWindows(models.SpendAnomalyState{EnabledSince: &mid}, at)), "early_signal 10T00")
+}
+
+// EC-23 (.79): no new-spender for the day detection was switched on in,
+// since the spend since first seen includes the off period.
+func TestNoNewSpenderOnTheSwitchOnDay_Postgres(t *testing.T) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s := newScenario(t, db, "new_app", 1, nil)
+		on := s.ds.EvaluateAt[0].Add(-time.Hour - EvalGrace)
+		require.Equal(t, on.Truncate(day), s.ds.EvaluateAt[len(s.ds.EvaluateAt)-1].Add(-time.Hour-EvalGrace).Truncate(day), "the scenario's runs are on one day")
+		require.NoError(t, db.Create(&models.SpendAnomalyState{ID: models.SpendAnomalyStateID, EnabledSince: &on}).Error)
+		s.run(t)
+		assert.Empty(t, ofType(s.lc.candidates(), TypeNewSpender), "%+v", s.lc.candidates())
+		assert.NotEmpty(t, s.lc.runs, "hourly windows from the switch-on are evaluated")
+	})
+}
