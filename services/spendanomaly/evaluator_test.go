@@ -41,12 +41,18 @@ func forEachEngine(t *testing.T, body func(t *testing.T, e pgtest.Engine, db *go
 type recordingLifecycle struct {
 	db   *gorm.DB
 	runs []RunResult
-	// block, when set, is waited on in Apply (the overlap test).
-	block chan struct{}
+	// block, when set, is waited on in Apply (the overlap test), after a
+	// send on entered (buffered) tells the test a run is inside Apply.
+	block   chan struct{}
+	entered chan struct{}
 }
 
 func (l *recordingLifecycle) Apply(ctx context.Context, run RunResult) error {
 	if l.block != nil {
+		select {
+		case l.entered <- struct{}{}:
+		default:
+		}
 		<-l.block
 	}
 	seen := map[CandidateKey]bool{}
@@ -530,14 +536,20 @@ func TestSchedulerSkipsAnOverlappingTick_Postgres(t *testing.T) {
 	t.Parallel()
 	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s := newScenario(t, db, "steady", 1, nil)
-		s.lc.block = make(chan struct{})
+		s.lc.block, s.lc.entered = make(chan struct{}), make(chan struct{}, 1)
 		sch := NewScheduler(s.ev)
 		sch.isLeader = func() bool { return true }
 		sch.now = func() time.Time { return s.ds.EvaluateAt[0] }
 		ctx := context.Background()
 		require.True(t, sch.Tick(ctx))
-		require.Eventually(t, func() bool { return !s.ev.mu.TryLock() || func() bool { s.ev.mu.Unlock(); return false }() },
-			5*time.Second, 10*time.Millisecond, "the first run holds the evaluator")
+		// Wait on the run reaching Apply rather than probing the evaluator's
+		// mutex: a TryLock probe could take the lock first and make the run
+		// skip (midsommar-clean-rnnk.94).
+		select {
+		case <-s.lc.entered:
+		case <-time.After(time.Minute):
+			t.Fatal("the first run never reached Apply")
+		}
 		assert.False(t, sch.Tick(ctx), "overlapping tick skipped")
 		close(s.lc.block)
 		sch.Wait()
