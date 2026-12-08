@@ -3862,6 +3862,82 @@ definitions:
             type: string
         type: object
     type: object
+  api.ProjectInviteBody:
+    properties:
+      data:
+        $ref: '#/definitions/api.ProjectInviteView'
+    type: object
+  api.ProjectInviteInput:
+    properties:
+      allocation:
+        type: number
+      email:
+        type: string
+      expires_in_days:
+        description: ExpiresInDays defaults to 14; 1 to 90.
+        type: integer
+      user_id:
+        type: integer
+    type: object
+  api.ProjectInviteInputBody:
+    properties:
+      data:
+        $ref: '#/definitions/api.ProjectInviteInput'
+    type: object
+  api.ProjectInviteView:
+    properties:
+      accepted_at:
+        type: string
+      allocation:
+        description: |-
+          Allocation, when set, becomes the member's allocation override on
+          accepting.
+        type: number
+      assets:
+        description: Assets are what joining gives (portal view).
+        items:
+          $ref: '#/definitions/projects.Asset'
+        type: array
+      budget_code:
+        type: string
+      created_at:
+        type: string
+      email:
+        description: |-
+          Email is lower-cased and trimmed (NormalizeInviteEmail); empty for an
+          invite addressed to a user only.
+        type: string
+      expires_at:
+        type: string
+      id:
+        type: integer
+      invited_by:
+        type: integer
+      invited_by_name:
+        type: string
+      project_id:
+        type: integer
+      project_name:
+        type: string
+      status:
+        type: string
+      updated_at:
+        type: string
+      user_email:
+        type: string
+      user_id:
+        type: integer
+      user_name:
+        description: UserName and UserEmail name the invited account (admin views).
+        type: string
+    type: object
+  api.ProjectInvitesBody:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.ProjectInviteView'
+        type: array
+    type: object
   api.ProjectRolesBody:
     properties:
       data:
@@ -15487,6 +15563,56 @@ paths:
       summary: Dismiss a notice
       tags:
       - common
+  /common/project-invites:
+    get:
+      description: The caller's open invites with the project, budget code, inviter,
+        assets, allocation and expiry. Enterprise.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectInvitesBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: My pending project invites
+      tags:
+      - portal
+  /common/project-invites/{id}/decline:
+    post:
+      description: Closes the invite; the project's Leads and Coordinators are notified.
+        A closed invite is refused (409). Enterprise.
+      parameters:
+      - description: Invite ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Decline one of my project invites
+      tags:
+      - portal
   /common/sessions/{session_id}/messages:
     get:
       consumes:
@@ -24571,6 +24697,70 @@ paths:
       summary: Get UI registry
       tags:
       - plugins
+  /project-invites/{id}:
+    delete:
+      description: The invitee no longer sees it. A closed invite is refused (409).
+        Enterprise.
+      parameters:
+      - description: Invite ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Revoke a pending project invite
+      tags:
+      - projects
+  /project-invites/{id}/resend:
+    post:
+      description: Sends the email and in-app notification again and restarts the
+        expiry (14 days). A closed invite is refused (409). Enterprise.
+      parameters:
+      - description: Invite ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectInviteBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Resend a pending project invite
+      tags:
+      - projects
   /project-settings:
     get:
       produces:
@@ -24879,6 +25069,88 @@ paths:
       security:
       - BearerAuth: []
       summary: Replace a project's assets
+      tags:
+      - projects
+  /projects/{id}/invites:
+    get:
+      description: Newest first; status filters (pending, accepted, declined, revoked,
+        expired). Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Invite status
+        in: query
+        name: status
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectInvitesBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List a project's invites
+      tags:
+      - projects
+    post:
+      consumes:
+      - application/json
+      description: One of user_id or email. An email that belongs to an account Studio
+        trusts invites that account; otherwise the invite waits for that address's
+        first trusted sign-in. Email and in-app notification. An existing member,
+        or someone with a pending invite, is refused (409). Archived projects take
+        no invites (409). Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Invite
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.ProjectInviteInputBody'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.ProjectInviteBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Invite a user or an email address to a project
       tags:
       - projects
   /projects/{id}/roles:
