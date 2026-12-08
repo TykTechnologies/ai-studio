@@ -147,6 +147,12 @@ Each feature specification below provides detailed documentation on the individu
 - Budget team per user, attribution stamped on Apps and spend
 - Threshold alerts, webhook events and audit records; edge enforcement via the budget sync
 
+### [Projects](Projects.md) (Enterprise)
+- Billable budget codes with their own assets, members, keys and budget
+- Invite to join: a pre-approved member App and key per membership
+- Personal keys with `X-Tyk-Project`; project ceilings and member allocations, on Studio and edges
+- Governance views and chargeback exports; spend stamped with project and budget code
+
 ### [Rate Limiting](RateLimiting.md)
 - Per-LLM rules on requests, tokens and concurrent requests, enforced by Microgateways (not the embedded gateway)
 - Counters by App, App owner, API key, LLM or requested model, in memory or a shared Redis per namespace
