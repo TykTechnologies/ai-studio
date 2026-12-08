@@ -228,4 +228,14 @@ type RunResult struct {
 	Evaluated  int
 	Candidates []Candidate
 	InBand     []InBand
+	// Related are parents explained by an App that already has an open
+	// anomaly (EC-15): each is added to that anomaly's related scopes.
+	Related []Relation
+}
+
+// Relation is a related scope to add to a scope's open anomaly.
+type Relation struct {
+	Scope    Key
+	Currency string
+	Related  RelatedScope
 }
