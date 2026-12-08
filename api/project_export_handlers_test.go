@@ -44,7 +44,14 @@ func TestProjectExportRoutes(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
 	assert.Equal(t, []string{"2026-01-01", "2026-01-31", "EXP-1"}, rows[1][:3])
-	assert.Equal(t, "2.5", rows[1][len(rows[1])-1])
+	assert.Equal(t, "2.50000000", rows[1][len(rows[1])-1])
+
+	// end_date alone: the 30 days up to it (it used to start 30 days before
+	// today and fail as reversed).
+	w = performRequest(api.router, "GET", "/api/v1/analytics/projects/export/chargeback?end_date=2026-01-10", nil)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Header().Get("Content-Disposition"), "chargeback_20251212_20260110.csv")
+	assert.Contains(t, w.Body.String(), "EXP-1")
 
 	w = performRequest(api.router, "GET", "/api/v1/analytics/projects/export/records?start_date=2026-01-01&end_date=2026-01-31", nil)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())

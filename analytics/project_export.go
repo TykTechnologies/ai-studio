@@ -72,10 +72,15 @@ func csvSafe(cells []string) []string {
 	return cells
 }
 
-// costString renders a record cost (cost units: amount * 10000) as an
-// amount in its currency.
+// costDecimals is the fixed precision of every exported cost: per-token
+// prices reach 1e-8 of a currency unit, and a fixed precision keeps sums
+// free of float artefacts (1.2345678000000002).
+const costDecimals = 8
+
+// costString renders a cost (cost units: amount * 10000) as an amount in its
+// currency, with costDecimals decimals.
 func costString(units float64) string {
-	return strconv.FormatFloat(units/10000, 'f', -1, 64)
+	return strconv.FormatFloat(units/10000, 'f', costDecimals, 64)
 }
 
 // interactionLabel names a record's interaction for exports: api for
@@ -90,12 +95,15 @@ func interactionLabel(t string) string {
 	return t
 }
 
-// ProjectRecordColumns are the record-level export's columns.
+// ProjectRecordColumns are the record-level export's columns. request_id
+// is the gateway request id (the proxy logs' request_id; empty for chat and
+// for records written before it was kept); source is studio or edge (empty
+// on older records).
 var ProjectRecordColumns = []string{
-	"record_id", "time", "budget_code", "project_id", "project_name",
+	"record_id", "request_id", "time", "budget_code", "project_id", "project_name",
 	"member_id", "member_email", "app_id", "app_name", "llm_id", "llm_name", "model",
 	"prompt_tokens", "response_tokens", "cache_read_tokens", "cache_write_tokens", "total_tokens",
-	"cost", "currency", "interaction",
+	"cost", "currency", "interaction", "source",
 }
 
 // WriteProjectRecords streams one CSV row per spend record charged to a
@@ -108,10 +116,11 @@ func WriteProjectRecords(ctx context.Context, db *gorm.DB, f ProjectExportFilter
 		return err
 	}
 	rows, err := projectRecords(ctx, db, f).
-		Select("r.id, r.time_stamp, COALESCE(r.budget_code, '') AS budget_code, r.project_id, COALESCE(p.name, '') AS project_name, " +
+		Select("r.id, COALESCE(r.request_id, '') AS request_id, r.time_stamp, COALESCE(r.budget_code, '') AS budget_code, r.project_id, COALESCE(p.name, '') AS project_name, " +
 			"r.user_id, COALESCE(u.email, '') AS member_email, r.app_id, COALESCE(a.name, '') AS app_name, " +
 			"r.llm_id, COALESCE(l.name, '') AS llm_name, COALESCE(r.name, '') AS model, " +
-			recordSumsSQL + ", " + recordCurrencySQL + " AS currency, COALESCE(r.interaction_type, '') AS interaction").
+			recordSumsSQL + ", " + recordCurrencySQL + " AS currency, COALESCE(r.interaction_type, '') AS interaction, " +
+			"COALESCE(r.source, '') AS source").
 		Joins("LEFT JOIN projects p ON p.id = r.project_id").
 		Joins("LEFT JOIN users u ON u.id = r.user_id").
 		Joins("LEFT JOIN apps a ON a.id = r.app_id").
@@ -128,12 +137,13 @@ func WriteProjectRecords(ctx context.Context, db *gorm.DB, f ProjectExportFilter
 			projectID                                    *uint
 			ts                                           time.Time
 			code, projectName, email, appName, llmName   string
-			model, currency, interaction                 string
+			model, currency, interaction, requestID      string
+			source                                       string
 			prompt, response, cacheRead, cacheWrite, tot int64
 			cost                                         float64
 		)
-		if err := rows.Scan(&id, &ts, &code, &projectID, &projectName, &userID, &email, &appID, &appName,
-			&llmID, &llmName, &model, &prompt, &response, &cacheRead, &cacheWrite, &tot, &cost, &currency, &interaction); err != nil {
+		if err := rows.Scan(&id, &requestID, &ts, &code, &projectID, &projectName, &userID, &email, &appID, &appName,
+			&llmID, &llmName, &model, &prompt, &response, &cacheRead, &cacheWrite, &tot, &cost, &currency, &interaction, &source); err != nil {
 			return err
 		}
 		pid := ""
@@ -145,12 +155,12 @@ func WriteProjectRecords(ctx context.Context, db *gorm.DB, f ProjectExportFilter
 			appCell = strconv.FormatUint(uint64(appID), 10)
 		}
 		if err := cw.Write(csvSafe([]string{
-			strconv.FormatUint(uint64(id), 10), ts.UTC().Format(time.RFC3339), code, pid, projectName,
+			strconv.FormatUint(uint64(id), 10), requestID, ts.UTC().Format(time.RFC3339), code, pid, projectName,
 			strconv.FormatUint(uint64(userID), 10), email, appCell, appName,
 			strconv.FormatUint(uint64(llmID), 10), llmName, model,
 			strconv.FormatInt(prompt, 10), strconv.FormatInt(response, 10),
 			strconv.FormatInt(cacheRead, 10), strconv.FormatInt(cacheWrite, 10), strconv.FormatInt(tot, 10),
-			costString(cost), currency, interactionLabel(interaction),
+			costString(cost), currency, interactionLabel(interaction), source,
 		})); err != nil {
 			return err
 		}

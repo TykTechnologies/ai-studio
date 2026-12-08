@@ -106,15 +106,15 @@ func testWriteChargeback(t *testing.T, db *gorm.DB) {
 	jusd := got["2026-01-01/APL-1/USD"]
 	assert.Equal(t, "2026-01-31", jusd["period_end"])
 	assert.Equal(t, "2", jusd["requests"])
-	assert.Equal(t, "2", jusd["cost"])
+	assert.Equal(t, "2.00000000", jusd["cost"])
 	assert.Equal(t, "30", jusd["total_tokens"])
 	assert.Equal(t, "APL-1", jusd["project_name"])
-	assert.Equal(t, "2", got["2026-01-01/APL-1/EUR"]["cost"])
+	assert.Equal(t, "2.00000000", got["2026-01-01/APL-1/EUR"]["cost"])
 	renamed := got["2026-02-01/APL-1-NEW/USD"]
 	assert.Equal(t, strconv.Itoa(int(f.p1.ID)), renamed["project_id"])
-	assert.Equal(t, "3", renamed["cost"])
+	assert.Equal(t, "3.00000000", renamed["cost"])
 	assert.Equal(t, "2026-02-28", renamed["period_end"])
-	assert.Equal(t, "1.2345", got["2026-02-01/APL-2/USD"]["cost"])
+	assert.Equal(t, "1.23450000", got["2026-02-01/APL-2/USD"]["cost"])
 
 	// Only p1, split by member.
 	buf.Reset()
@@ -127,9 +127,9 @@ func testWriteChargeback(t *testing.T, db *gorm.DB) {
 		assert.Equal(t, strconv.Itoa(int(f.p1.ID)), r["project_id"])
 		byMember[r["period_start"]+"/"+r["currency"]+"/"+r["member_email"]] = r["cost"]
 	}
-	assert.Equal(t, "1.5", byMember["2026-01-01/USD/ann@x.io"])
+	assert.Equal(t, "1.50000000", byMember["2026-01-01/USD/ann@x.io"])
 	// A member email that reads as a formula is neutralised.
-	assert.Equal(t, "0.5", byMember["2026-01-01/USD/'=bob@x.io"])
+	assert.Equal(t, "0.50000000", byMember["2026-01-01/USD/'=bob@x.io"])
 
 	// No readable projects: only the header.
 	buf.Reset()
@@ -163,6 +163,31 @@ func TestWriteChargeback_Periods(t *testing.T) {
 	assert.Error(t, WriteChargeback(context.Background(), f.db, filter, "year", false, &buf))
 }
 
+// Costs have a fixed precision: a sum of fractional costs carries no float
+// artefact (ten records of 0.12345678 sum to 1.2345678000000002 as floats).
+func TestWriteChargeback_FixedPrecision(t *testing.T) {
+	testWriteChargebackFixedPrecision(t, projectStampDB(t))
+}
+
+func testWriteChargebackFixedPrecision(t *testing.T, db *gorm.DB) {
+	f := newExportFixture(t, db)
+	at := time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
+	for i := 0; i < 10; i++ {
+		f.rec(t, at, f.p1, "APL-1", f.ann, 1234.5678, 1, "USD")
+	}
+	var buf bytes.Buffer
+	require.NoError(t, WriteChargeback(context.Background(), f.db, ProjectExportFilter{Start: f.start, End: f.end}, PeriodMonth, false, &buf))
+	rows := readCSV(t, buf.Bytes())
+	require.Len(t, rows, 1, buf.String())
+	assert.Equal(t, "1.23456780", rows[0]["cost"])
+
+	buf.Reset()
+	require.NoError(t, WriteProjectRecords(context.Background(), f.db, ProjectExportFilter{Start: f.start, End: f.end}, &buf))
+	rows = readCSV(t, buf.Bytes())
+	require.Len(t, rows, 10)
+	assert.Equal(t, "0.12345678", rows[0]["cost"])
+}
+
 // The record export has one row per record with its own budget code (as
 // recorded, not the project's current code), names and the interaction.
 func TestWriteProjectRecords(t *testing.T) { testWriteProjectRecords(t, projectStampDB(t)) }
@@ -173,6 +198,8 @@ func testWriteProjectRecords(t *testing.T, db *gorm.DB) {
 	f.rec(t, jan, f.p1, "APL-1-OLD", f.ann, 15000, 10, "")
 	f.rec(t, jan.Add(time.Minute), f.p2, "APL-2", f.bob, 5000, 5, "eur")
 	f.rec(t, jan, nil, "", f.ann, 1, 1, "USD")
+	require.NoError(t, f.db.Model(&models.LLMChatRecord{}).Where("project_id = ?", f.p1.ID).
+		Updates(map[string]any{"request_id": "tyai_0123456789abcdef0123456789abcdef", "source": models.RecordSourceEdge}).Error)
 
 	var buf bytes.Buffer
 	require.NoError(t, WriteProjectRecords(context.Background(), f.db, ProjectExportFilter{Start: f.start, End: f.end}, &buf))
@@ -185,11 +212,16 @@ func testWriteProjectRecords(t *testing.T, db *gorm.DB) {
 	assert.Equal(t, "svc", r["app_name"])
 	assert.Equal(t, "gpt", r["llm_name"])
 	assert.Equal(t, "gpt-x", r["model"])
-	assert.Equal(t, "1.5", r["cost"])
+	assert.Equal(t, "1.50000000", r["cost"])
+	assert.Equal(t, "tyai_0123456789abcdef0123456789abcdef", r["request_id"])
+	assert.Equal(t, "edge", r["source"])
 	assert.Equal(t, "USD", r["currency"])
 	assert.Equal(t, "api", r["interaction"])
 	assert.Equal(t, "2026-01-10T12:00:00Z", r["time"])
 	assert.Equal(t, "EUR", rows[1]["currency"])
+	// Records without an id or source (chat, older records) export empty cells.
+	assert.Equal(t, "", rows[1]["request_id"])
+	assert.Equal(t, "", rows[1]["source"])
 	assert.Equal(t, "'=bob@x.io", rows[1]["member_email"])
 
 	buf.Reset()
@@ -280,6 +312,7 @@ func TestProjectExports_Postgres(t *testing.T) {
 	for name, run := range map[string]func(*testing.T, *gorm.DB){
 		"chargeback": testWriteChargeback,
 		"records":    testWriteProjectRecords,
+		"precision":  testWriteChargebackFixedPrecision,
 	} {
 		t.Run(name, func(t *testing.T) {
 			admin, err := gorm.Open(postgres.Open(dsn), cfg)

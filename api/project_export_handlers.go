@@ -70,7 +70,8 @@ func (a *API) readableProjects(c *gin.Context) (ids []uint, all bool, err error)
 }
 
 // projectExportFilter reads an export's range (start_date, end_date: dates,
-// the end inclusive; default the last 30 days; at most 366 days) and
+// the end inclusive; default the 30 days up to end_date, else up to today;
+// at most 366 days) and
 // optional project_id, and resolves the projects the caller may export. It
 // writes the response and returns false when refused.
 func (a *API) projectExportFilter(c *gin.Context) (analytics.ProjectExportFilter, bool) {
@@ -82,14 +83,6 @@ func (a *API) projectExportFilter(c *gin.Context) (analytics.ProjectExportFilter
 	now := time.Now().UTC()
 	f.End = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, 1)
 	f.Start = f.End.AddDate(0, 0, -30)
-	if s := c.Query("start_date"); s != "" {
-		t, err := time.Parse("2006-01-02", s)
-		if err != nil {
-			helpers.SendErrorResponse(c, helpers.NewBadRequestError("start_date must be YYYY-MM-DD"))
-			return f, false
-		}
-		f.Start = t
-	}
 	if s := c.Query("end_date"); s != "" {
 		t, err := time.Parse("2006-01-02", s)
 		if err != nil {
@@ -97,6 +90,15 @@ func (a *API) projectExportFilter(c *gin.Context) (analytics.ProjectExportFilter
 			return f, false
 		}
 		f.End = t.AddDate(0, 0, 1)
+		f.Start = f.End.AddDate(0, 0, -30)
+	}
+	if s := c.Query("start_date"); s != "" {
+		t, err := time.Parse("2006-01-02", s)
+		if err != nil {
+			helpers.SendErrorResponse(c, helpers.NewBadRequestError("start_date must be YYYY-MM-DD"))
+			return f, false
+		}
+		f.Start = t
 	}
 	if !f.End.After(f.Start) {
 		helpers.SendErrorResponse(c, helpers.NewBadRequestError("end_date must not be before start_date"))
@@ -154,7 +156,7 @@ func startCSV(c *gin.Context, kind string, f analytics.ProjectExportFilter) {
 }
 
 // @Summary Chargeback export per budget code
-// @Description Spend charged to projects per period and budget code (optionally per member), with a currency column, as CSV. The budget code is each record's own (a renamed code keeps its old rows). Range at most 366 days, default the last 30. Projects the caller may read: projects:read in their Workspace, or a Lead/Coordinator role on the project (Enterprise).
+// @Description Spend charged to projects per period and budget code (optionally per member), with a currency column, as CSV; costs have 8 decimals. The budget code is each record's own (a renamed code keeps its old rows). Range at most 366 days, default the 30 days up to end_date (else today). Projects the caller may read: projects:read in their Workspace, or a Lead/Coordinator role on the project (Enterprise).
 // @Tags Analytics
 // @Produce text/csv
 // @Param start_date query string false "Start date (YYYY-MM-DD)"
@@ -191,7 +193,7 @@ func (a *API) exportProjectChargeback(c *gin.Context) {
 }
 
 // @Summary Spend record export for projects
-// @Description One CSV row per spend record charged to a project: record id, time, budget code (as recorded), project, member, App, LLM, model, tokens, cost, currency and interaction (api or chat). Streamed; range at most 366 days, default the last 30. Same access as the chargeback export (Enterprise).
+// @Description One CSV row per spend record charged to a project: record id, request id (as on the proxy logs), time, budget code (as recorded), project, member, App, LLM, model, tokens, cost (8 decimals), currency, interaction (api or chat) and source (studio or edge). Streamed; range at most 366 days, default the 30 days up to end_date (else today). Same access as the chargeback export (Enterprise).
 // @Tags Analytics
 // @Produce text/csv
 // @Param start_date query string false "Start date (YYYY-MM-DD)"
