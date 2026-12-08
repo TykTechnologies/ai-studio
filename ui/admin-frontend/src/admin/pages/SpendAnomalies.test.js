@@ -6,6 +6,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import testTheme from "../utils/testTheme";
 import SpendAnomalies from "./SpendAnomalies";
+import AnomalyLinkRedirect from "../components/spend-anomalies/AnomalyLinkRedirect";
 import { spendAnomalyService } from "../services/spendAnomalyService";
 import useSystemFeatures from "../hooks/useSystemFeatures";
 import apiClient from "../utils/apiClient";
@@ -104,6 +105,7 @@ const renderPage = (url = "/admin/spend-anomalies") =>
     <ThemeProvider theme={testTheme}>
       <MemoryRouter initialEntries={[url]}>
         <Routes>
+          <Route path="/admin/spend-anomalies/:id" element={<AnomalyLinkRedirect />} />
           <Route
             path="/admin/spend-anomalies"
             element={
@@ -335,6 +337,13 @@ describe("drawer", () => {
     await userEvent.click(within(confirm).getByRole("button", { name: "Suspend App" }));
     await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/apps/3/deactivate"));
     expect(await within(drawer).findByText(/The App is suspended/)).toBeInTheDocument();
+  });
+
+  it("opens the drawer from an event or notification link (/admin/spend-anomalies/:id)", async () => {
+    renderPage("/admin/spend-anomalies/7");
+    expect(await screen.findByRole("dialog", { name: "App: Support bot" })).toBeInTheDocument();
+    expect(search().get("anomaly")).toBe("7");
+    expect(spendAnomalyService.get).toHaveBeenCalledWith("7");
   });
 
   it("says when the anomaly does not exist", async () => {
