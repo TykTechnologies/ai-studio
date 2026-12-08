@@ -90,11 +90,29 @@ func projectNotFound(c *gin.Context) {
 	simpleError(c, http.StatusNotFound, "Not Found", "Project not found")
 }
 
-// writeProjectError answers a projects service error.
+// writeProjectRefusal answers a project refusal (a *projects.Error, or
+// models.ErrManagedByProject: whatever projects.AsError recognises) with
+// its status and code, and reports whether it did. It writes nothing for
+// any other error (nil included), so a handler outside the projects API
+// (Apps, chat) can fall back to its own error mapping.
+func writeProjectRefusal(c *gin.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	pe, ok := projects.AsError(err)
+	if !ok {
+		return false
+	}
+	c.JSON(pe.Status, authz.Body(http.StatusText(pe.Status), pe.Message, string(pe.Code)))
+	c.Abort()
+	return true
+}
+
+// writeProjectError answers any projects service error: a refusal
+// (writeProjectRefusal), the service's sentinel errors, and 500 for the
+// rest.
 func writeProjectError(c *gin.Context, err error) {
-	if pe, ok := projects.AsError(err); ok {
-		c.JSON(pe.Status, authz.Body(http.StatusText(pe.Status), pe.Message, string(pe.Code)))
-		c.Abort()
+	if writeProjectRefusal(c, err) {
 		return
 	}
 	switch {
