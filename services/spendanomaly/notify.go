@@ -165,7 +165,10 @@ func (n *Notifications) emailOne(m *models.Notification, abandoned *chan struct{
 	}
 }
 
-// send records m in-app now and queues its email.
+// send records m in-app now and queues its email. SendOne records nothing
+// when m's ID exists, and m's email would still be queued: the callers
+// call send only for IDs they found unused (notify after Handle's
+// existence check, the summary after its update found no row).
 func (n *Notifications) send(m *models.Notification) error {
 	if err := n.notifier.SendOne(m, true); err != nil {
 		return err
