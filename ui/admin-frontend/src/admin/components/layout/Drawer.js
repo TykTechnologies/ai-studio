@@ -5,6 +5,10 @@ import { usePermissions } from '../../context/PermissionsContext';
 import { P, toArray } from '../../rbac/permissions';
 import { useMyProjectRoles } from '../projects/projectAccess';
 
+// Whether any menu item (at any depth) asks for the permission.
+const menuHasPermission = (items, perm) =>
+  items.some((item) => toArray(item.permission).includes(perm) || menuHasPermission(item.subItems || [], perm));
+
 /**
  * The admin menu, from the navigation manifest (GET /common/nav): which
  * groups exist, their order, feature gates and plugin sections are decided
@@ -31,8 +35,8 @@ const Drawer = () => {
   // server lists it for them, api/nav.go). Their roles are loaded only when
   // the menu has such an entry the permissions alone would hide.
   const needsProjectRoles = useMemo(
-    () => !holds(P.PROJECTS_READ) && JSON.stringify(manifest?.admin || []).includes(`"${P.PROJECTS_READ}"`),
-    [holds, manifest]
+    () => !holds(P.PROJECTS_READ) && menuHasPermission(menuItems, P.PROJECTS_READ),
+    [holds, menuItems]
   );
   const { roles: projectRoles } = useMyProjectRoles(needsProjectRoles);
   const hasProjectRole = projectRoles.size > 0;
