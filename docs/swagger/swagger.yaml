@@ -10877,6 +10877,104 @@ paths:
       summary: Get most used LLM models
       tags:
       - Analytics
+  /analytics/projects/export/chargeback:
+    get:
+      description: 'Spend charged to projects per period and budget code (optionally
+        per member), with a currency column, as CSV; costs have 8 decimals. The budget
+        code is each record''s own (a renamed code keeps its old rows). Range at most
+        366 days, default the 30 days up to end_date (else today). Projects the caller
+        may read: projects:read in their Workspace, or a Lead/Coordinator role on
+        the project (Enterprise).'
+      parameters:
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        type: string
+      - description: End date (YYYY-MM-DD, inclusive)
+        in: query
+        name: end_date
+        type: string
+      - description: month (default), week (ISO, Monday) or day
+        in: query
+        name: period
+        type: string
+      - description: 'member: one row per member as well'
+        in: query
+        name: by
+        type: string
+      - description: Only this project
+        in: query
+        name: project_id
+        type: integer
+      produces:
+      - text/csv
+      responses:
+        "200":
+          description: CSV
+          schema:
+            type: string
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Chargeback export per budget code
+      tags:
+      - Analytics
+  /analytics/projects/export/records:
+    get:
+      description: 'One CSV row per spend record charged to a project: record id,
+        request id (as on the proxy logs), time, budget code (as recorded), project,
+        member, App, LLM, model, tokens, cost (8 decimals), currency, interaction
+        (api or chat) and source (studio or edge). Streamed; range at most 366 days,
+        default the 30 days up to end_date (else today). Same access as the chargeback
+        export (Enterprise).'
+      parameters:
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        type: string
+      - description: End date (YYYY-MM-DD, inclusive)
+        in: query
+        name: end_date
+        type: string
+      - description: Only this project
+        in: query
+        name: project_id
+        type: integer
+      produces:
+      - text/csv
+      responses:
+        "200":
+          description: CSV
+          schema:
+            type: string
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Spend record export for projects
+      tags:
+      - Analytics
   /analytics/proxy-logs-for-app:
     get:
       consumes:
