@@ -8,7 +8,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
-	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/gin-gonic/gin"
 )
 
@@ -24,26 +23,6 @@ func (a *API) authorizeAppProject(c *gin.Context, workspaceID uint) bool {
 			return false
 		}
 	}
-	return true
-}
-
-// writeProjectError answers a project refusal (*projects.Error, or the
-// models layer's ErrManagedByProject) with its status and code. It reports
-// false, having written nothing, for any other error.
-func writeProjectError(c *gin.Context, err error) bool {
-	if err == nil {
-		return false
-	}
-	pe, ok := projects.AsError(err)
-	if !ok {
-		return false
-	}
-	helpers.SendErrorResponse(c, helpers.ErrorResponse{
-		StatusCode: pe.Status,
-		Title:      http.StatusText(pe.Status),
-		Message:    pe.Message,
-		Code:       string(pe.Code),
-	})
 	return true
 }
 
@@ -66,7 +45,7 @@ func (a *API) checkPinnedMove(c *gin.Context, stored *models.App, dest uint, inp
 	if err == nil {
 		return true
 	}
-	if writeProjectError(c, err) {
+	if writeProjectRefusal(c, err) {
 		return false
 	}
 	if he, ok := asHelperError(err); ok {

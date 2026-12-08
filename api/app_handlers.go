@@ -234,7 +234,7 @@ func (a *API) createAppCore(c *gin.Context, input *AppInput, ref models.External
 			})
 			return nil, false
 		}
-		if writeProjectError(c, err) {
+		if writeProjectRefusal(c, err) {
 			return nil, false
 		}
 		if he, ok := asHelperError(err); ok {
@@ -576,7 +576,7 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 			})
 			return nil, false
 		}
-		if writeProjectError(c, err) {
+		if writeProjectRefusal(c, err) {
 			return nil, false
 		}
 		if he, ok := asHelperError(err); ok {
@@ -953,7 +953,7 @@ func (a *API) activateAppCredential(c *gin.Context) {
 	}
 
 	err = a.service.ActivateAppCredential(uint(id))
-	if writeProjectError(c, err) {
+	if writeProjectRefusal(c, err) {
 		return
 	}
 	if err != nil {
