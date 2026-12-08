@@ -26313,6 +26313,343 @@ const docTemplate = `{
                 }
             }
         },
+        "/spend-anomaly-mutes": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Mutes, newest first. Filters: scope_type, scope_id, status (scheduled, active, ended or cancelled) and external_id. 404 while SPEND_ANOMALIES_ENABLED is off.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "List spend anomaly mutes",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "app, llm, team or org",
+                        "name": "scope_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Scope id",
+                        "name": "scope_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "scheduled, active, ended or cancelled",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "External ID",
+                        "name": "external_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Mutes an App, LLM, Team (Enterprise with a valid license) or the org for a period: the scope is not evaluated for a window the mute overlaps, and its open anomaly is left as it is. starts_at may be up to a minute in the past (omitted: now), ends_at must be after it, and a reason is required. Each open anomaly of the scope emits cost.anomaly.status_changed (muted).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Mute spend anomaly detection for a scope",
+                "parameters": [
+                    {
+                        "description": "Mute",
+                        "name": "mute",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/spend-anomaly-mutes/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Get a spend anomaly mute",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Mute ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Ends the mute now: the scope is evaluated again from the next window. The mute is kept, cancelled; cancelling it again changes nothing.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Cancel a spend anomaly mute",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Mute ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Changes starts_at, ends_at, reason or external_id; omitted fields are kept and the scope cannot change. A new start may be up to a minute in the past; a running mute keeps its start. A cancelled mute cannot change (409).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Change a spend anomaly mute",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Mute ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Changes",
+                        "name": "mute",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/spend-anomaly-settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The settings in effect (the defaults when none are stored: enabled, medium sensitivity, no floor overrides), the floors in effect per currency with their source (scaled or override), and whether the spend history is still warming up. 404 while SPEND_ANOMALIES_ENABLED is off.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Get the spend anomaly detection settings",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalySettingsResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Replaces the settings; enabled is required (400 if absent), and any other omitted field takes its default. A floor override must be greater than 0, and null clears it (the scaled floor applies again). Switching detection on starts at the latest window, with no alerts for the time it was off. The settings' external_id and managed_by are kept.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Replace the spend anomaly detection settings",
+                "parameters": [
+                    {
+                        "description": "Settings",
+                        "name": "settings",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalySettingsInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalySettingsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/sso": {
             "get": {
                 "description": "Process SSO authentication using a nonce token, validate user, and establish a session",
@@ -37415,6 +37752,13 @@ const docTemplate = `{
                 "name": {
                     "type": "string"
                 },
+                "owner_ids": {
+                    "description": "OwnerIDs are the team's owners (members), set on create and update.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
                 "resource_version": {
                     "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
                     "type": "string"
@@ -40949,6 +41293,253 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.SpendAnomalyFloorOverrideInput": {
+            "type": "object",
+            "properties": {
+                "daily": {
+                    "type": "number"
+                },
+                "hourly": {
+                    "type": "number"
+                }
+            }
+        },
+        "api.SpendAnomalyFloorsResponse": {
+            "type": "object",
+            "properties": {
+                "daily": {
+                    "type": "number"
+                },
+                "hourly": {
+                    "type": "number"
+                },
+                "source": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.SpendAnomalyMuteAttributes": {
+            "type": "object",
+            "properties": {
+                "ends_at": {
+                    "description": "EndsAt must be after StartsAt.",
+                    "type": "string"
+                },
+                "external_id": {
+                    "description": "Caller-defined stable identifier: lowercase letters, digits, '.', '_', '/' and '-', 1-253 characters. Fixed once set.",
+                    "type": "string"
+                },
+                "managed_by": {
+                    "description": "The tool that manages the object (e.g. tyk-operator), at most 64 characters.",
+                    "type": "string"
+                },
+                "reason": {
+                    "description": "Reason is required.",
+                    "type": "string"
+                },
+                "scope_id": {
+                    "description": "ScopeID is the App, LLM or Team id; 0 for org.",
+                    "type": "integer"
+                },
+                "scope_type": {
+                    "description": "ScopeType is app, llm, team (Enterprise with a valid license) or org.",
+                    "type": "string"
+                },
+                "starts_at": {
+                    "description": "StartsAt may be up to a minute in the past; omitted is now.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.SpendAnomalyMuteInput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "attributes": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteAttributes"
+                        }
+                    }
+                }
+            }
+        },
+        "api.SpendAnomalyMuteListResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.SpendAnomalyMuteResponse"
+                    }
+                },
+                "meta": {
+                    "type": "object",
+                    "properties": {
+                        "page_number": {
+                            "type": "integer"
+                        },
+                        "page_size": {
+                            "type": "integer"
+                        },
+                        "total_count": {
+                            "type": "integer"
+                        },
+                        "total_pages": {
+                            "type": "integer"
+                        }
+                    }
+                }
+            }
+        },
+        "api.SpendAnomalyMuteResponse": {
+            "type": "object",
+            "properties": {
+                "attributes": {
+                    "type": "object",
+                    "properties": {
+                        "cancelled_at": {
+                            "type": "string"
+                        },
+                        "created_at": {
+                            "type": "string"
+                        },
+                        "created_by": {
+                            "type": "integer"
+                        },
+                        "ends_at": {
+                            "type": "string"
+                        },
+                        "external_id": {
+                            "type": "string"
+                        },
+                        "managed_by": {
+                            "type": "string"
+                        },
+                        "reason": {
+                            "type": "string"
+                        },
+                        "resource_version": {
+                            "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
+                            "type": "string"
+                        },
+                        "scope_id": {
+                            "type": "integer"
+                        },
+                        "scope_name": {
+                            "description": "ScopeName is the App's, LLM's or Team's current name; empty\nfor org or a deleted object.",
+                            "type": "string"
+                        },
+                        "scope_type": {
+                            "type": "string"
+                        },
+                        "starts_at": {
+                            "type": "string"
+                        },
+                        "status": {
+                            "description": "Status is scheduled, active, ended or cancelled.",
+                            "type": "string"
+                        }
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.SpendAnomalySettingsAttributes": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "description": "Enabled switches evaluation; switching it on starts at the latest\nwindow, with no alerts for the time it was off (EC-23). Required.",
+                    "type": "boolean"
+                },
+                "external_id": {
+                    "description": "Caller-defined stable identifier: lowercase letters, digits, '.', '_', '/' and '-', 1-253 characters. Fixed once set.",
+                    "type": "string"
+                },
+                "floor_overrides": {
+                    "description": "FloorOverrides is keyed by currency (USD); an override must be\ngreater than 0, and null clears it (EC-42).",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/api.SpendAnomalyFloorOverrideInput"
+                    }
+                },
+                "managed_by": {
+                    "description": "The tool that manages the object (e.g. tyk-operator), at most 64 characters.",
+                    "type": "string"
+                },
+                "sensitivity": {
+                    "description": "Sensitivity is low, medium (default) or high.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.SpendAnomalySettingsInput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "attributes": {
+                            "$ref": "#/definitions/api.SpendAnomalySettingsAttributes"
+                        }
+                    }
+                }
+            }
+        },
+        "api.SpendAnomalySettingsResponse": {
+            "type": "object",
+            "properties": {
+                "attributes": {
+                    "type": "object",
+                    "properties": {
+                        "enabled": {
+                            "type": "boolean"
+                        },
+                        "external_id": {
+                            "type": "string"
+                        },
+                        "floor_overrides": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/models.SpendAnomalyFloorOverride"
+                            }
+                        },
+                        "floors_in_effect": {
+                            "description": "FloorsInEffect are the floors of the last run per currency.",
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/api.SpendAnomalyFloorsResponse"
+                            }
+                        },
+                        "managed_by": {
+                            "type": "string"
+                        },
+                        "resource_version": {
+                            "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
+                            "type": "string"
+                        },
+                        "sensitivity": {
+                            "type": "string"
+                        },
+                        "warming_up": {
+                            "description": "WarmingUp is true while the spend history is still being rolled\nup, so baselines are short.",
+                            "type": "boolean"
+                        }
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "type": {
                     "type": "string"
                 }
             }
@@ -44820,6 +45411,17 @@ const docTemplate = `{
                 },
                 "type": {
                     "type": "string"
+                }
+            }
+        },
+        "models.SpendAnomalyFloorOverride": {
+            "type": "object",
+            "properties": {
+                "daily": {
+                    "type": "number"
+                },
+                "hourly": {
+                    "type": "number"
                 }
             }
         },
