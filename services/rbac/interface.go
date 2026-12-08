@@ -41,6 +41,10 @@ var (
 	// (Enterprise; answered 409 service_account, like the other Owner
 	// rules).
 	ErrServiceAccountOwner = errors.New("the Owner role cannot be given to a service account")
+	// ErrProjectRole refuses editing, cloning, deleting or binding the
+	// Project Lead and Project Coordinator roles (DESIGN D13): they are
+	// fixed, and assigned only on a project's page.
+	ErrProjectRole = errors.New("the Project Lead and Project Coordinator roles are fixed: they are assigned on a project's page (PUT /projects/{id}/roles), never through role bindings, and cannot be edited, cloned or deleted")
 )
 
 // Subject identifies who a role is bound to.
@@ -117,6 +121,57 @@ type Effective struct {
 	// Workspace-scoped bindings, keyed by Workspace id. Global access
 	// (above) covers every Workspace and is not repeated here. Empty in CE.
 	Workspaces map[uint]WorkspaceEffective
+	// ProjectRoles are the project roles the user holds ("Project Lead of
+	// <project>"), each adding its fixed set on that project only. Empty in
+	// CE.
+	ProjectRoles []ProjectRoleGrant
+}
+
+// ProjectRoleGrant is one project role in the effective-permissions view.
+type ProjectRoleGrant struct {
+	ProjectID   uint   `json:"project_id"`
+	ProjectName string `json:"project_name"`
+	BudgetCode  string `json:"budget_code"`
+	WorkspaceID uint   `json:"workspace_id"`
+	Role        string `json:"role"`      // models.ProjectRoleLead or ProjectRoleCoordinator
+	RoleSlug    string `json:"role_slug"` // models.SystemRoleProjectLead or ...Coordinator
+	RoleName    string `json:"role_name"` // "Project Lead"
+	Label       string `json:"label"`     // "Project Lead of <project>"
+}
+
+// ProjectRoleNames are the display names of the project roles, by role.
+var ProjectRoleNames = map[string]string{
+	models.ProjectRoleLead:        "Project Lead",
+	models.ProjectRoleCoordinator: "Project Coordinator",
+}
+
+// ProjectRoleSlugOf maps a project role to its role slug.
+func ProjectRoleSlugOf(role string) string {
+	switch role {
+	case models.ProjectRoleLead:
+		return models.SystemRoleProjectLead
+	case models.ProjectRoleCoordinator:
+		return models.SystemRoleProjectCoordinator
+	}
+	return ""
+}
+
+// ProjectRoleGrants builds the effective-permissions entries of a user's
+// project roles.
+func ProjectRoleGrants(rows []models.UserProjectRole) []ProjectRoleGrant {
+	out := make([]ProjectRoleGrant, 0, len(rows))
+	for _, r := range rows {
+		name := ProjectRoleNames[r.Role]
+		if name == "" {
+			continue
+		}
+		out = append(out, ProjectRoleGrant{
+			ProjectID: r.ProjectID, ProjectName: r.ProjectName, BudgetCode: r.BudgetCode,
+			WorkspaceID: r.WorkspaceID, Role: r.Role, RoleSlug: ProjectRoleSlugOf(r.Role),
+			RoleName: name, Label: name + " of " + r.ProjectName,
+		})
+	}
+	return out
 }
 
 // WorkspaceEffective is the access Workspace-scoped bindings grant inside
