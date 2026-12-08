@@ -91,3 +91,13 @@ describe("chips", () => {
     expect(screen.getByText("something_new")).toBeInTheDocument();
   });
 });
+
+describe("AnomalyChart registration", () => {
+  it("registers the Chart.js parts it uses", () => {
+    const { Chart } = jest.requireActual("chart.js");
+    expect(() => Chart.registry.getScale("linear")).not.toThrow();
+    expect(() => Chart.registry.getScale("category")).not.toThrow();
+    expect(() => Chart.registry.getElement("line")).not.toThrow();
+    expect(() => Chart.registry.getElement("point")).not.toThrow();
+  });
+});

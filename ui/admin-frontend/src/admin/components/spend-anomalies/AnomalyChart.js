@@ -10,8 +10,21 @@ import {
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
+import {
+  CategoryScale,
+  Chart as ChartJS,
+  Legend,
+  LinearScale,
+  LineElement,
+  PointElement,
+  Tooltip,
+} from "chart.js";
 import { MemoizedLineChart } from "../common/MemoizedChart";
 import { formatAmount } from "./format";
+
+// Registered here so the chart works when it is the first on the page (a
+// portal deep link from a notification).
+ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend);
 
 // "2026-03-10 14:00 UTC": the detector's windows are UTC hours.
 export const formatHour = (hour) => {
