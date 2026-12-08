@@ -2,12 +2,15 @@ package spendanomaly
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/go-mail/mail"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -84,8 +88,12 @@ func testNotifications(t *testing.T, db *gorm.DB, mailer *notifications.TestMail
 	n, err := NewNotifications(db, ns, email)
 	require.NoError(t, err)
 	n.now = func() time.Time { return at }
+	t.Cleanup(n.Stop)
 	return n
 }
+
+// sent waits until n's email worker sent every queued email.
+func sent(n *Notifications) { n.queued.Wait() }
 
 func appEvent(id string, topic string, appID uint, name string) EventV1 {
 	return EventV1{
@@ -131,6 +139,7 @@ func TestNotificationRecipients_Postgres(t *testing.T) {
 		for _, id := range []uint{p.mutedAdmin, p.disabledAdmin, p.serviceAdmin, p.teamOwner, p.member} {
 			assert.Empty(t, notificationsFor(t, db, id), "user %d", id)
 		}
+		sent(n)
 		assert.Len(t, mailer.GetEmails(), 3, "admin, admin2 and the owner, once each")
 
 		// An App in a Team: its owner and the Team's owners; a Team: its owners.
@@ -159,11 +168,13 @@ func TestNotificationPreferencesAndTopics_Postgres(t *testing.T) {
 
 		require.NoError(t, n.Handle(ctx, appEvent("e-gone", TopicOpened, 9999, "Deleted bot")))
 		assert.Len(t, notificationsFor(t, db, p.admin), 1)
+		sent(n)
 		assert.Len(t, mailer.GetEmails(), 2)
 
 		mailer.ClearEmails()
 		require.NoError(t, n.Handle(ctx, appEvent("e-quiet", TopicOpened, p.optedOutApp, "Quiet bot")))
 		assert.Len(t, notificationsFor(t, db, p.optedOut), 1)
+		sent(n)
 		for _, e := range mailer.GetEmails() {
 			assert.NotEqual(t, "optedout@example.com", e.To)
 		}
@@ -173,6 +184,7 @@ func TestNotificationPreferencesAndTopics_Postgres(t *testing.T) {
 		inApp := testNotifications(t, db, mailer, false, t0.Add(2*time.Hour))
 		require.NoError(t, inApp.Handle(ctx, appEvent("e-nosmtp", TopicOpened, p.app, "Support bot")))
 		assert.Len(t, notificationsFor(t, db, p.owner), 1)
+		assert.Nil(t, inApp.mail, "no email worker without SMTP")
 		assert.Empty(t, mailer.GetEmails())
 
 		changed := appEvent("e-ack", TopicStatusChanged, p.app, "Support bot")
@@ -330,4 +342,98 @@ func TestNotificationTemplateMustParse(t *testing.T) {
 	t.Chdir(dir)
 	_, err := NewNotifications(nil, nil, false)
 	require.ErrorContains(t, err, "parse spend_anomaly.tmpl")
+}
+
+// publishedEvents records what reaches the bus.
+type publishedEvents struct {
+	mu  sync.Mutex
+	ids []string
+}
+
+func (p *publishedEvents) Publish(_ context.Context, e eventbridge.Event) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.ids = append(p.ids, e.ID)
+	return nil
+}
+
+// An SMTP server that accepts connections and never greets blocks a send
+// with no timeout. The publisher goes on: every event is recorded in-app
+// and published, the stuck email holds only the email worker, and the
+// emails past the queue are dropped.
+func TestNotificationEmailNeverBlocksThePublisher(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	p := seedPeople(t, db)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	var conns sync.WaitGroup
+	t.Cleanup(func() { ln.Close(); conns.Wait() })
+	accepted := make(chan struct{}, 64)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			conns.Add(1)
+			accepted <- struct{}{}
+			go func() { // never greets; closed when the test ends
+				defer conns.Done()
+				<-t.Context().Done()
+				c.Close()
+			}()
+		}
+	}()
+	addr := ln.Addr().(*net.TCPAddr)
+	dialer := mail.NewDialer("127.0.0.1", addr.Port, "u", "p")
+	ns := services.NewNotificationService(db, "studio@example.com", "127.0.0.1", addr.Port, "u", "p", dialer)
+	n, err := newNotifications(db, ns, true, 2, 200*time.Millisecond)
+	require.NoError(t, err)
+	n.now = func() time.Time { return t0.Add(2 * time.Hour) }
+	t.Cleanup(n.Stop)
+
+	bus := &publishedEvents{}
+	pub := SubscribedPublisher{Subscribers: []Subscriber{n}, Next: bus}
+	done := make(chan error, 1)
+	go func() {
+		for i := range 5 {
+			ev := appEvent(fmt.Sprintf("e-hang-%d", i), TopicOpened, p.app, "Support bot")
+			payload, err := json.Marshal(ev)
+			if err != nil {
+				done <- err
+				return
+			}
+			if err := pub.Publish(context.Background(), eventbridge.Event{ID: ev.EventID, Topic: ev.Topic, Payload: payload}); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the publisher waited for the SMTP server")
+	}
+	select {
+	case <-accepted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the email worker never dialled the SMTP server")
+	}
+	// The worker gives up on the stuck send after its timeout and drops the
+	// rest while that send is still running: the queue drains.
+	drained := make(chan struct{})
+	go func() { sent(n); close(drained) }()
+	select {
+	case <-drained:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the email worker is stuck on the SMTP server")
+	}
+	bus.mu.Lock()
+	assert.Len(t, bus.ids, 5, "every event was published")
+	bus.mu.Unlock()
+	assert.Len(t, notificationsFor(t, db, p.admin), 5, "the in-app records are written")
+	assert.Len(t, notificationsFor(t, db, p.owner), 5)
 }

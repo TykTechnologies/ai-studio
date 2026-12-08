@@ -469,9 +469,31 @@ func (s *NotificationService) deliver(notification *models.Notification, emailBo
 		return fmt.Errorf("error creating notification: %v", err)
 	}
 
+	if skipEmail {
+		return nil
+	}
+	return s.email(notification, emailBody)
+}
+
+// EmailOne emails n, recorded earlier with SendOne and skipEmail set, to
+// n.UserID unless the recipient has email delivery off or is a service
+// account. Like the email of SendOne, a failed send is logged and dropped.
+// It blocks for as long as the SMTP exchange takes: callers that must not
+// wait run it off their path (spend anomaly notifications).
+func (s *NotificationService) EmailOne(n *models.Notification) error {
+	if s.recipientIsServiceAccount(n.UserID) {
+		return nil
+	}
+	return s.email(n, n.Content)
+}
+
+// email sends emailBody to the notification's recipient when a mail
+// service is configured and the recipient has not switched email delivery
+// off.
+func (s *NotificationService) email(notification *models.Notification, emailBody string) error {
 	// Send email if mail service is configured and the recipient has not
-	// switched email delivery off (the in-app record above is kept either way)
-	if s.mailService != nil && !skipEmail {
+	// switched email delivery off (the in-app record is kept either way)
+	if s.mailService != nil {
 		var recipient struct {
 			Email                     string
 			EmailNotificationsEnabled bool

@@ -34,4 +34,10 @@ func TestSendOne(t *testing.T) {
 	var n2 int64
 	require.NoError(t, db.Model(&models.Notification{}).Where("notification_id = ?", "cost_anomaly:e2:1").Count(&n2).Error)
 	assert.Equal(t, int64(1), n2)
+
+	// EmailOne emails a recorded notification, without recording anything.
+	require.NoError(t, ns.EmailOne(&models.Notification{NotificationID: "cost_anomaly:e3:7", UserID: user.ID, Title: "t3", Content: "c3"}))
+	require.Len(t, mailer.GetEmails(), 2)
+	require.NoError(t, db.Model(&models.Notification{}).Where("notification_id = ?", "cost_anomaly:e3:7").Count(&n2).Error)
+	assert.Zero(t, n2)
 }

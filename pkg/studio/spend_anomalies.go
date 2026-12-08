@@ -19,6 +19,8 @@ type spendAnomalies struct {
 	store         *spendanomaly.Store
 	outbox        *spendanomaly.Outbox
 	stopDeletions func()
+	// notifications is the notification subscriber (nil when off).
+	notifications *spendanomaly.Notifications
 }
 
 // spendAnomalySubscribers is what the outbox's subscribers need.
@@ -42,6 +44,7 @@ func startSpendAnomalies(conf config.SpendAnomaliesConfig, db *gorm.DB, bus even
 		return nil
 	}
 	pub := spendanomaly.SubscribedPublisher{Next: spendanomaly.BusPublisher{Bus: bus}}
+	var notifications *spendanomaly.Notifications
 	if conf.Notifications && subs.notifier != nil {
 		n, err := spendanomaly.NewNotifications(db, subs.notifier, subs.email)
 		if err != nil {
@@ -49,6 +52,7 @@ func startSpendAnomalies(conf config.SpendAnomaliesConfig, db *gorm.DB, bus even
 			// the log says why nobody is notified.
 			logger.Errorf("Spend anomaly notifications are off: %v", err)
 		} else {
+			notifications = n
 			pub.Subscribers = append(pub.Subscribers, n)
 		}
 	}
@@ -58,6 +62,7 @@ func startSpendAnomalies(conf config.SpendAnomaliesConfig, db *gorm.DB, bus even
 		store:         store,
 		outbox:        spendanomaly.NewOutbox(db, pub, nodeID, store.Written()),
 		stopDeletions: store.SubscribeDeletions(context.Background(), bus),
+		notifications: notifications,
 	}
 	a.outbox.Start()
 	logger.Info("Spend anomaly detection started")
@@ -71,4 +76,7 @@ func (a *spendAnomalies) stop() {
 	}
 	a.stopDeletions()
 	a.outbox.Stop()
+	if a.notifications != nil {
+		a.notifications.Stop()
+	}
 }
