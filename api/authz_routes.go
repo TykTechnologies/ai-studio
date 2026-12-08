@@ -28,6 +28,9 @@ type permEntry struct {
 	// permission on a Workspace resource through when it is held in any
 	// Workspace. Every other route needs the permission globally (.37).
 	inWorkspace bool
+	// projectRole, when set, also admits a caller holding that project role
+	// (or a higher one) on some project (see permRouter.ProjectRole).
+	projectRole string
 }
 
 // permission returns the first (primary) permission the route needs; it is
@@ -86,6 +89,9 @@ type permRouter struct {
 	// inWorkspace: routes registered through this router are
 	// Workspace-checked; see InWorkspace.
 	inWorkspace bool
+	// projectRole: routes registered through this router are also open to
+	// that project role; see ProjectRole.
+	projectRole string
 }
 
 func (a *API) permGroup(g *gin.RouterGroup) *permRouter {
@@ -101,7 +107,7 @@ func (r *permRouter) Raw() *gin.RouterGroup { return r.g }
 
 // Group creates an annotated sub-group sharing the same registry.
 func (r *permRouter) Group(rel string, mw ...gin.HandlerFunc) *permRouter {
-	return &permRouter{g: r.g.Group(rel, mw...), api: r.api, inWorkspace: r.inWorkspace}
+	return &permRouter{g: r.g.Group(rel, mw...), api: r.api, inWorkspace: r.inWorkspace, projectRole: r.projectRole}
 }
 
 // InWorkspace returns a router whose routes are registered as
@@ -112,7 +118,21 @@ func (r *permRouter) Group(rel string, mw ...gin.HandlerFunc) *permRouter {
 // then admits callers who hold the permission in any Workspace. A fixed
 // permission on a marked route must be on a Workspace resource.
 func (r *permRouter) InWorkspace() *permRouter {
-	return &permRouter{g: r.g, api: r.api, inWorkspace: true}
+	return &permRouter{g: r.g, api: r.api, inWorkspace: true, projectRole: r.projectRole}
+}
+
+// ProjectRole returns a router whose routes are also open to a caller who
+// holds role (authz.ProjectCoordinator or authz.ProjectLead; a Lead covers
+// a Coordinator route) on a project, beside the permission they are
+// annotated with (DESIGN section 10). The gate admits such a caller when
+// they hold the role on any project; mark a route only once its handler
+// checks the role on the project in its path (loadProjectFor) and limits
+// the action to what the role may do.
+func (r *permRouter) ProjectRole(role string) *permRouter {
+	if role != authz.ProjectCoordinator && role != authz.ProjectLead {
+		panic(fmt.Sprintf("authz: unknown project role %q", role))
+	}
+	return &permRouter{g: r.g, api: r.api, inWorkspace: r.inWorkspace, projectRole: role}
 }
 
 // Handle registers a route with a fixed permission. It panics if the
@@ -166,6 +186,7 @@ func (r *permRouter) record(method, rel string, e permEntry) {
 			}
 		}
 	}
+	e.projectRole = r.projectRole
 	if _, dup := r.api.routePerms[key]; dup {
 		panic("authz: route registered twice: " + key)
 	}

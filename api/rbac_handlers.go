@@ -2,13 +2,13 @@ package api
 
 import (
 	"context"
-	"sort"
+	"errors"
+	"fmt"
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/services/entitlements"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
-	"fmt"
-	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"time"
 
@@ -37,6 +37,8 @@ func rbacErrorResponse(c *gin.Context, err error) {
 		c.JSON(http.StatusPaymentRequired, authz.EnterpriseRequired(err.Error()))
 	case errors.Is(err, rbac.ErrNotFound):
 		c.JSON(http.StatusNotFound, authz.Body("Not Found", err.Error(), ""))
+	case errors.Is(err, rbac.ErrProjectRole):
+		c.JSON(http.StatusConflict, authz.Body("Project Role", err.Error(), authz.CodeProjectRoleFixed))
 	case errors.Is(err, rbac.ErrSystemRole):
 		c.JSON(http.StatusConflict, authz.Body("System Role", err.Error(), authz.CodeSystemRole))
 	case errors.Is(err, rbac.ErrLastOwner):
@@ -71,11 +73,15 @@ func rbacBadRequest(c *gin.Context, detail string) {
 // RoleAttributes is the role payload.
 // @Description Role attributes
 type RoleAttributes struct {
-	Name        string    `json:"name"`
-	Slug        string    `json:"slug"`
-	Description string    `json:"description"`
-	IsSystem    bool      `json:"is_system"`
-	Permissions []string  `json:"permissions"`
+	Name        string `json:"name"`
+	Slug        string `json:"slug"`
+	Description string `json:"description"`
+	IsSystem    bool   `json:"is_system"`
+	// ProjectRole marks the Project Lead and Project Coordinator roles:
+	// read-only here, held on assigned projects only and assigned on a
+	// project's page, never through role bindings (DESIGN D13).
+	ProjectRole bool     `json:"project_role"`
+	Permissions []string `json:"permissions"`
 	// OrphanedPermissions are held permissions whose resource is not in the
 	// catalogue right now: grants on a plugin that is uninstalled or not
 	// loaded. They stay on the role and take effect again when the plugin
@@ -137,6 +143,10 @@ type EffectiveAccessResponse struct {
 	// Workspace (Enterprise). Permissions above are global and cover every
 	// Workspace; they are not repeated here.
 	Workspaces []WorkspaceAccess `json:"workspaces"`
+	// ProjectRoles lists the user's project roles ("Project Lead of
+	// <project>"), each adding its fixed set on that project only
+	// (Enterprise).
+	ProjectRoles []rbac.ProjectRoleGrant `json:"project_roles"`
 }
 
 func serializeRole(r *models.Role, counts rbac.RoleCounts) RoleResponse {
@@ -158,6 +168,7 @@ func serializeRole(r *models.Role, counts rbac.RoleCounts) RoleResponse {
 			Slug:                r.Slug,
 			Description:         r.Description,
 			IsSystem:            r.IsSystem,
+			ProjectRole:         models.IsProjectRoleSlug(r.Slug),
 			Permissions:         perms,
 			OrphanedPermissions: orphaned,
 			UsersCount:          counts.Users,
@@ -201,6 +212,10 @@ func effectiveResponse(userID uint, eff *rbac.Effective, enabled bool, names map
 	if sources == nil {
 		sources = map[string][]rbac.PermissionSource{}
 	}
+	projectRoles := eff.ProjectRoles
+	if projectRoles == nil {
+		projectRoles = []rbac.ProjectRoleGrant{}
+	}
 	return EffectiveAccessResponse{
 		UserID:         userID,
 		Permissions:    eff.Permissions.List(),
@@ -208,9 +223,10 @@ func effectiveResponse(userID uint, eff *rbac.Effective, enabled bool, names map
 		Sources:        sources,
 		IsFullAdmin:    eff.Permissions.IsFullAdmin(),
 		HasAdminAccess: !eff.Permissions.IsEmpty(),
-		AdminNavHint:   !eff.Permissions.IsEmpty() || len(eff.Workspaces) > 0,
+		AdminNavHint:   !eff.Permissions.IsEmpty() || len(eff.Workspaces) > 0 || len(projectRoles) > 0,
 		Enabled:        enabled,
 		Workspaces:     workspaceAccessList(eff.Workspaces, names),
+		ProjectRoles:   projectRoles,
 	}
 }
 

@@ -1366,7 +1366,9 @@ func (a *API) setupRoutes() error {
 
 	// RBAC routes (Enterprise feature; the permission catalogue is served in both editions)
 	v1.GET("/rbac/permissions", authz.AnyAdmin, a.getPermissionCatalogue)
-	v1.GET("/rbac/me", authz.AnyAdmin, a.getMyAccess)
+	// A Project Lead or Coordinator with no binding reads their own access
+	// (their project roles) too.
+	v1.ProjectRole(authz.ProjectCoordinator).GET("/rbac/me", authz.AnyAdmin, a.getMyAccess)
 	v1.GET("/rbac/roles", authz.Read("roles"), a.listRoles)
 	v1.POST("/rbac/roles", authz.Write("roles"), a.createRole)
 	v1.GET("/rbac/roles/:id", authz.Read("roles"), a.getRole)
