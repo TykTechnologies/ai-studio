@@ -110,7 +110,7 @@ func (a *API) checkMemberAppUpdate(c *gin.Context, stored *models.App, moveTo *u
 // @Router /projects/{id}/members [get]
 // @Security BearerAuth
 func (a *API) listProjectMembers(c *gin.Context) {
-	p, ok := a.loadVisibleProject(c, authz.Read("projects"))
+	p, _, ok := a.loadProjectFor(c, authz.Read("projects"), authz.ProjectCoordinator)
 	if !ok {
 		return
 	}
@@ -138,7 +138,7 @@ func (a *API) listProjectMembers(c *gin.Context) {
 // @Router /projects/{id}/members/{user_id} [patch]
 // @Security BearerAuth
 func (a *API) updateProjectMember(c *gin.Context) {
-	p, ok := a.loadVisibleProject(c, authz.Write("projects"))
+	p, full, ok := a.loadProjectFor(c, authz.Write("projects"), authz.ProjectCoordinator)
 	if !ok {
 		return
 	}
@@ -149,6 +149,13 @@ func (a *API) updateProjectMember(c *gin.Context) {
 	var body ProjectMemberUpdateBody
 	if err := c.ShouldBindJSON(&body); err != nil {
 		simpleError(c, http.StatusBadRequest, "Bad Request", "malformed request body: "+err.Error())
+		return
+	}
+	// A member's own allocation is a Lead's; a Coordinator suspends and
+	// reactivates (DESIGN section 10).
+	if !full && (body.Data.Allocation != nil || body.Data.UseDefault) &&
+		!authz.ProjectRoleSatisfies(authz.ProjectRoleOf(c, p.ID), authz.ProjectLead) {
+		projectRoleLimit(c, "a Project Coordinator suspends and reactivates members; a member's allocation needs a Project Lead or projects write")
 		return
 	}
 	m, err := a.service.ProjectsService().UpdateMember(c.Request.Context(), actingUser(c), p.ID, userID, body.Data)
@@ -170,7 +177,7 @@ func (a *API) updateProjectMember(c *gin.Context) {
 // @Router /projects/{id}/members/{user_id} [delete]
 // @Security BearerAuth
 func (a *API) removeProjectMember(c *gin.Context) {
-	p, ok := a.loadVisibleProject(c, authz.Write("projects"))
+	p, _, ok := a.loadProjectFor(c, authz.Write("projects"), authz.ProjectCoordinator)
 	if !ok {
 		return
 	}
@@ -357,7 +364,11 @@ func (a *API) myProjectKey(c *gin.Context, rotate bool) {
 
 // registerProjectMemberRoutes adds the admin membership routes.
 func (a *API) registerProjectMemberRoutes(ws *permRouter) {
-	ws.GET("/projects/:id/members", authz.Read("projects"), a.listProjectMembers)
-	ws.PATCH("/projects/:id/members/:user_id", authz.Write("projects"), a.updateProjectMember)
-	ws.DELETE("/projects/:id/members/:user_id", authz.Write("projects"), a.removeProjectMember)
+	// Also open to the project's Coordinators and Leads (DESIGN section
+	// 10): they list, suspend, reactivate and remove members; a member's
+	// allocation needs a Lead (updateProjectMember).
+	coordinator := ws.ProjectRole(authz.ProjectCoordinator)
+	coordinator.GET("/projects/:id/members", authz.Read("projects"), a.listProjectMembers)
+	coordinator.PATCH("/projects/:id/members/:user_id", authz.Write("projects"), a.updateProjectMember)
+	coordinator.DELETE("/projects/:id/members/:user_id", authz.Write("projects"), a.removeProjectMember)
 }
