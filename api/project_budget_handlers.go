@@ -24,7 +24,7 @@ type ProjectBudgetBody struct {
 // @Router /projects/{id}/budget [get]
 // @Security BearerAuth
 func (a *API) getProjectBudget(c *gin.Context) {
-	p, ok := a.loadVisibleProject(c, authz.Read("projects"))
+	p, _, ok := a.loadProjectFor(c, authz.Read("projects"), authz.ProjectCoordinator)
 	if !ok {
 		return
 	}
@@ -66,6 +66,8 @@ func (a *API) resetProjectBudget(c *gin.Context) {
 
 // registerProjectBudgetRoutes adds the project budget routes.
 func (a *API) registerProjectBudgetRoutes(ws *permRouter) {
-	ws.GET("/projects/:id/budget", authz.Read("projects"), a.getProjectBudget)
+	// The report is also open to the project's Coordinators and Leads
+	// (DESIGN section 10); the reset stays projects write.
+	ws.ProjectRole(authz.ProjectCoordinator).GET("/projects/:id/budget", authz.Read("projects"), a.getProjectBudget)
 	ws.POST("/projects/:id/budget/reset", authz.Write("projects"), a.resetProjectBudget)
 }
