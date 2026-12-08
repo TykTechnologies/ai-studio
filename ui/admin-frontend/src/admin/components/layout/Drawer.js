@@ -2,7 +2,8 @@ import React, { useCallback, useMemo } from 'react';
 import BaseDrawer from './base-drawer';
 import useNavManifest, { toMenuItems } from '../../hooks/useNavManifest';
 import { usePermissions } from '../../context/PermissionsContext';
-import { toArray } from '../../rbac/permissions';
+import { P, toArray } from '../../rbac/permissions';
+import { useMyProjectRoles } from '../projects/projectAccess';
 
 /**
  * The admin menu, from the navigation manifest (GET /common/nav): which
@@ -19,14 +20,29 @@ const Drawer = () => {
   // Workspace resource counts when held in any Workspace (.57); Workspace
   // roles never carry global permissions, so for those this is the global
   // check. canAnywhere may be absent where tests mock usePermissions.
-  const isItemAllowed = useCallback(
-    (item) =>
-      !item.permission ||
-      (canAnywhere ? toArray(item.permission).some(canAnywhere) : canAny(toArray(item.permission))),
+  const holds = useCallback(
+    (perm) => (canAnywhere ? canAnywhere(perm) : canAny([perm])),
     [canAny, canAnywhere]
   );
 
   const menuItems = useMemo(() => toMenuItems(manifest?.admin || []), [manifest]);
+
+  // A Project Lead or Coordinator sees Projects without projects read (the
+  // server lists it for them, api/nav.go). Their roles are loaded only when
+  // the menu has such an entry the permissions alone would hide.
+  const needsProjectRoles = useMemo(
+    () => !holds(P.PROJECTS_READ) && JSON.stringify(manifest?.admin || []).includes(`"${P.PROJECTS_READ}"`),
+    [holds, manifest]
+  );
+  const { roles: projectRoles } = useMyProjectRoles(needsProjectRoles);
+  const hasProjectRole = projectRoles.size > 0;
+
+  const isItemAllowed = useCallback(
+    (item) =>
+      !item.permission ||
+      toArray(item.permission).some((perm) => holds(perm) || (perm === P.PROJECTS_READ && hasProjectRole)),
+    [holds, hasProjectRole]
+  );
 
   if (loading) {
     return null;
