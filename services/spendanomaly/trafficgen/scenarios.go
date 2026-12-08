@@ -183,6 +183,51 @@ func init() {
 			g.evaluateOnce(g.event, end, end)
 		})
 
+	register("early_signal_confirmed",
+		"25x the usual spend at event+7h, then 2x for the rest of the day: the early signal at event+8h (before the 7h hour is due) projects above the daily band, and the completed day confirms it as the daily anomaly.",
+		func(g *gen) {
+			s := base(g.app("app"), g.llm("llm", g.price(priceStandard)), priceStandard)
+			g.history(s)
+			burst := g.event.Add(7 * time.Hour)
+			end := g.event.Add(24 * time.Hour)
+			g.run(s, g.event, end, func(h time.Time) hourShape {
+				switch {
+				case h.Equal(burst):
+					return hourShape{volume: 25, size: 1}
+				case h.After(burst):
+					return hourShape{volume: 2, size: 1}
+				}
+				return normal
+			})
+			g.evaluateOnce(g.event, end, burst.Add(time.Hour))
+		})
+
+	register("early_signal_fades",
+		"25x the usual spend at event+7h, then nothing: the early signal at event+8h projects above the daily band, and the day ends in band (projection_not_met).",
+		func(g *gen) {
+			s := base(g.app("app"), g.llm("llm", g.price(priceStandard)), priceStandard)
+			g.history(s)
+			burst := g.event.Add(7 * time.Hour)
+			g.run(s, g.event, burst.Add(time.Hour), volumeAt(burst, burst.Add(time.Hour), 25))
+			g.evaluateOnce(g.event, burst.Add(time.Hour), burst.Add(time.Hour))
+		})
+
+	register("relapse",
+		"4x at event+8h..10h, normal for 4 hours, 4x again at event+14h..16h: the anomaly resolves back in band after three quiet hours and is reopened as an escalation within 24 hours (EC-21), not raised again.",
+		func(g *gen) {
+			s := base(g.app("app"), g.llm("llm", g.price(priceStandard)), priceStandard)
+			g.history(s)
+			first, second := g.event.Add(8*time.Hour), g.event.Add(14*time.Hour)
+			end := second.Add(2 * time.Hour)
+			g.run(s, g.event, end, func(h time.Time) hourShape {
+				if (!h.Before(first) && h.Before(first.Add(2*time.Hour))) || !h.Before(second) {
+					return hourShape{volume: 4, size: 1}
+				}
+				return normal
+			})
+			g.evaluateHours(first, end)
+		})
+
 	register("large_request",
 		"An hourly anomaly at event+12h from one 2M-token request ($20) among the usual traffic, driver size (tokens per request).",
 		func(g *gen) {
