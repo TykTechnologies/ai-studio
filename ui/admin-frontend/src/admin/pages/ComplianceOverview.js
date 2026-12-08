@@ -186,8 +186,8 @@ const ComplianceOverview = () => {
     try {
       const response = await apiClient.get("/compliance/export", {
         params: {
-          start_date: startDate,
-          end_date: endDate,
+          start_date: range.start,
+          end_date: range.end,
           view: view,
         },
         responseType: "blob",
@@ -196,7 +196,7 @@ const ComplianceOverview = () => {
       const url = window.URL.createObjectURL(new Blob([response.data]));
       const link = document.createElement("a");
       link.href = url;
-      link.setAttribute("download", `compliance_${view}_${startDate}_${endDate}.csv`);
+      link.setAttribute("download", `compliance_${view}_${range.start}_${range.end}.csv`);
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -322,7 +322,7 @@ const ComplianceOverview = () => {
             <Box sx={{ p: 3 }}>
               {activeTab === 0 && (
                 <PanelContent panel={panels.policy} label={PANELS.policy.label}>
-                  {(data) => <PolicyViolationsTab data={data} onAppClick={handleAppClick} startDate={startDate} endDate={endDate} />}
+                  {(data) => <PolicyViolationsTab data={data} onAppClick={handleAppClick} startDate={range.start} endDate={range.end} />}
                 </PanelContent>
               )}
               {activeTab === 1 && (
@@ -336,7 +336,7 @@ const ComplianceOverview = () => {
                 </PanelContent>
               )}
               {activeTab === FILTER_EVENTS_TAB && (
-                <FilterEventsTab startDate={startDate} endDate={endDate} eventId={linkedEvent} onCloseEvent={closeLinkedEvent} />
+                <FilterEventsTab startDate={range.start} endDate={range.end} eventId={linkedEvent} onCloseEvent={closeLinkedEvent} />
               )}
             </Box>
           </StyledPaper>
@@ -348,8 +348,8 @@ const ComplianceOverview = () => {
         open={modalOpen}
         onClose={handleModalClose}
         appId={selectedAppId}
-        startDate={startDate}
-        endDate={endDate}
+        startDate={range.start}
+        endDate={range.end}
       />
     </Box>
   );

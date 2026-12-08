@@ -9,8 +9,9 @@ jest.mock("../utils/apiClient");
 
 // The tabs and cards have their own tests; here they are stubs, and the
 // Filter Events tab reports the linked event it was given.
-jest.mock("../components/compliance/FilterEventsTab", () => ({ eventId, onCloseEvent }) => (
+jest.mock("../components/compliance/FilterEventsTab", () => ({ eventId, onCloseEvent, startDate }) => (
   <div data-testid="filter-events-tab">
+    <span data-testid="filter-events-start">{startDate}</span>
     <span data-testid="linked-event-id">{eventId || "none"}</span>
     <button onClick={onCloseEvent}>close link</button>
   </div>
@@ -22,14 +23,19 @@ jest.mock("../components/compliance/SummaryCards", () => ({ summary }) => (
 jest.mock("../components/compliance/HighRiskAppsTable", () => ({ apps }) => (
   <div data-testid="high-risk-table">{Array.isArray(apps) && apps.map((a) => a.marker).join(",")}</div>
 ));
-jest.mock("../components/compliance/PolicyViolationsTab", () => ({ data }) => (
-  <div data-testid="policy-tab">{data?.marker}</div>
+jest.mock("../components/compliance/PolicyViolationsTab", () => ({ data, startDate }) => (
+  <div data-testid="policy-tab">
+    {data?.marker}
+    <span data-testid="policy-start">{startDate}</span>
+  </div>
 ));
 jest.mock("../components/compliance/BudgetComplianceTab", () => ({ data }) => (
   <div data-testid="budget-tab">{data?.marker}</div>
 ));
 jest.mock("../components/compliance/ErrorsTab", () => ({ data }) => <div data-testid="errors-tab">{data?.marker}</div>);
-jest.mock("../components/compliance/AppRiskModal", () => () => null);
+jest.mock("../components/compliance/AppRiskModal", () => ({ startDate }) => (
+  <span data-testid="app-risk-start">{startDate}</span>
+));
 // The date picker sets a new start date and applies it.
 jest.mock("../components/common/DateRangePicker", () => ({ onStartDateChange, onUpdate }) => (
   <div>
@@ -256,6 +262,40 @@ describe("ComplianceOverview loads each panel on its own", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Policy Violations" }));
     expect(await screen.findByTestId("policy-tab")).toHaveTextContent("policy-violations@2026-01-01");
     expect(callsTo("/compliance/policy-violations")).toHaveLength(2);
+  });
+
+  test("drill-downs, Filter Events and export use the applied range, not the picker's draft", async () => {
+    respondWithMarkers();
+    // jsdom has no createObjectURL and cannot follow the download link.
+    const createObjectURL = window.URL.createObjectURL;
+    window.URL.createObjectURL = jest.fn(() => "blob:x");
+    const click = jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    renderAt("/admin/compliance");
+    await screen.findByTestId("policy-tab");
+    const applied = callsTo("/compliance/summary")[0].start_date;
+    const exportStarts = () => callsTo("/compliance/export").map((p) => p.start_date);
+
+    // A picker change without Update changes nothing.
+    fireEvent.click(screen.getByText("set start"));
+    expect(screen.getByTestId("policy-start")).toHaveTextContent(applied);
+    expect(screen.getByTestId("app-risk-start")).toHaveTextContent(applied);
+    fireEvent.click(screen.getByText("Export CSV"));
+    await waitFor(() => expect(exportStarts()).toEqual([applied]));
+    fireEvent.click(screen.getByRole("tab", { name: "Filter Events" }));
+    expect(screen.getByTestId("filter-events-start")).toHaveTextContent(applied);
+
+    // Update applies it everywhere.
+    fireEvent.click(screen.getByText("update range"));
+    await waitFor(() => expect(screen.getByTestId("filter-events-start")).toHaveTextContent("2026-01-01"));
+    expect(screen.getByTestId("app-risk-start")).toHaveTextContent("2026-01-01");
+    fireEvent.click(screen.getByText("Export CSV"));
+    await waitFor(() => expect(exportStarts()).toEqual([applied, "2026-01-01"]));
+    fireEvent.click(screen.getByRole("tab", { name: "Policy Violations" }));
+    await waitFor(() => expect(screen.getByTestId("policy-start")).toHaveTextContent("2026-01-01"));
+    expect(click).toHaveBeenCalledTimes(2);
+
+    click.mockRestore();
+    window.URL.createObjectURL = createObjectURL;
   });
 
   test("a slow response from before a date change does not replace the newer one", async () => {
