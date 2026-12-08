@@ -52,6 +52,10 @@ export const scopePath = (scopeType, scopeId) =>
     team: `/admin/groups/${scopeId}`,
   })[scopeType];
 
+// The window's UTC hour, or its UTC day for a daily anomaly.
+export const formatWindow = (a) =>
+  a.granularity === "day" ? `${formatHour(a.window_start).slice(0, 10)} (UTC day)` : formatHour(a.window_start);
+
 const budgetEditorPath = (scopeType, scopeId) =>
   ({
     app: `/admin/apps/edit/${scopeId}`,
@@ -111,8 +115,10 @@ const AnomalyDrawer = ({ id, onClose, onChanged }) => {
   const [suspending, setSuspending] = useState(false);
   const [notice, setNotice] = useState(null);
 
-  const load = useCallback(async () => {
-    setState("loading");
+  // quiet keeps the drawer (and an open action dialog with its error) on
+  // screen while the anomaly reloads.
+  const load = useCallback(async ({ quiet = false } = {}) => {
+    if (!quiet) setState("loading");
     try {
       setAnomaly(await spendAnomalyService.get(id));
       setState("ready");
@@ -135,7 +141,7 @@ const AnomalyDrawer = ({ id, onClose, onChanged }) => {
     } catch (err) {
       // A 409 means someone else (or detection) changed the status: show
       // the current one behind the dialog.
-      if (err.response?.status === 409) load();
+      if (err.response?.status === 409) load({ quiet: true });
       throw err;
     }
   };
@@ -219,10 +225,7 @@ const AnomalyDrawer = ({ id, onClose, onChanged }) => {
               <SeverityChip severity={a.severity} />
             </Fact>
             <Fact name="Type">{label(TYPE_LABELS, a.type)}</Fact>
-            <Fact name="Window">
-              {formatHour(a.window_start)}
-              {a.granularity === "day" ? " (day)" : ""}
-            </Fact>
+            <Fact name="Window">{formatWindow(a)}</Fact>
             <Fact name="Actual">{amount(a.actual)}</Fact>
             {typeof a.projected === "number" && <Fact name="Projected day total">{amount(a.projected)}</Fact>}
             <Fact name="Expected">{amount(a.expected)}</Fact>

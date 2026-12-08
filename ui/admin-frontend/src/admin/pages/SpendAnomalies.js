@@ -25,8 +25,7 @@ import { spendAnomalyService } from "../services/spendAnomalyService";
 import useSystemFeatures from "../hooks/useSystemFeatures";
 import { useIsEnterprise } from "../context/EditionContext";
 import { ContentBox, StyledPaper, TitleBox } from "../styles/sharedStyles";
-import { formatHour } from "../components/spend-anomalies/AnomalyChart";
-import AnomalyDrawer from "../components/spend-anomalies/AnomalyDrawer";
+import AnomalyDrawer, { formatWindow } from "../components/spend-anomalies/AnomalyDrawer";
 import MutesTab from "../components/spend-anomalies/MutesTab";
 import SettingsTab from "../components/spend-anomalies/SettingsTab";
 import { SeverityChip, StatusChip } from "../components/spend-anomalies/SpendAnomalyChips";
@@ -95,6 +94,7 @@ const SpendAnomalies = () => {
   const filters = useMemo(() => filtersFromSearchParams(searchParams, { teamScope }), [searchParams, teamScope]);
 
   const [settings, setSettings] = useState(null);
+  const [settingsError, setSettingsError] = useState("");
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -134,13 +134,19 @@ const SpendAnomalies = () => {
     if (enabled && filters.tab === "anomalies") load();
   }, [enabled, filters.tab, load]);
 
+  const loadSettings = useCallback(async () => {
+    setSettingsError("");
+    try {
+      setSettings(await spendAnomalyService.getSettings());
+    } catch (err) {
+      setSettings(null);
+      setSettingsError(err.response?.data?.errors?.[0]?.detail || "Could not load the settings.");
+    }
+  }, []);
+
   useEffect(() => {
-    if (!enabled) return;
-    spendAnomalyService
-      .getSettings()
-      .then(setSettings)
-      .catch(() => setSettings(null));
-  }, [enabled]);
+    if (enabled) loadSettings();
+  }, [enabled, loadSettings]);
 
   if (featuresLoading) return <Centered />;
 
@@ -198,7 +204,22 @@ const SpendAnomalies = () => {
 
             {filters.tab === "mutes" && <MutesTab teamScope={teamScope} />}
             {filters.tab === "settings" &&
-              (settings ? <SettingsTab settings={settings} onSaved={setSettings} /> : <Centered />)}
+              (settings ? (
+                <SettingsTab settings={settings} onSaved={setSettings} />
+              ) : settingsError ? (
+                <Alert
+                  severity="error"
+                  action={
+                    <Button color="inherit" size="small" onClick={loadSettings}>
+                      Retry
+                    </Button>
+                  }
+                >
+                  {settingsError}
+                </Alert>
+              ) : (
+                <Centered />
+              ))}
             {filters.tab === "anomalies" && (
               <>
                 <Stack direction="row" spacing={2} useFlexGap sx={{ mb: 2, flexWrap: "wrap", alignItems: "center" }}>
@@ -301,7 +322,7 @@ const SpendAnomalies = () => {
                           >
                             <TableCell>{formatScope(a)}</TableCell>
                             <TableCell>{label(TYPE_LABELS, a.type)}</TableCell>
-                            <TableCell>{formatHour(a.window_start)}</TableCell>
+                            <TableCell>{formatWindow(a)}</TableCell>
                             <TableCell align="right">{formatAmount(a.metric, a.currency, a.actual)}</TableCell>
                             <TableCell align="right">{formatAmount(a.metric, a.currency, a.expected)}</TableCell>
                             <TableCell align="right">{formatDeviation(a)}</TableCell>

@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
@@ -288,14 +288,29 @@ describe("drawer", () => {
     await waitFor(() => expect(spendAnomalyService.list).toHaveBeenCalledTimes(2));
   });
 
-  it("explains a 409 and reloads the anomaly", async () => {
+  it("explains a 409 and reloads the anomaly behind the dialog, keeping the message", async () => {
     spendAnomalyService.act.mockRejectedValue({ response: { status: 409 } });
     const drawer = await openDrawer();
     await userEvent.click(await within(drawer).findByRole("button", { name: "Resolve" }));
+    // A reload that takes a while, as over a network: the dialog and its
+    // message stay up while it runs and after the resolved status arrives.
+    let finishReload;
+    spendAnomalyService.get.mockImplementation(
+      () => new Promise((resolve) => { finishReload = () => resolve(detail({ status: "resolved", resolve_reason: "back_in_band" })); }),
+    );
     const dialog = await screen.findByRole("dialog", { name: /Resolve this anomaly/ });
     await userEvent.click(within(dialog).getByRole("button", { name: "Resolve" }));
     expect(await within(dialog).findByText(/status changed and no longer allows this action/)).toBeInTheDocument();
     expect(spendAnomalyService.get).toHaveBeenCalledTimes(2);
+    await act(async () => finishReload());
+    expect(await within(drawer).findByText(/Back within the expected range/)).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: /Resolve this anomaly/ })).toBeInTheDocument();
+    expect(screen.getByText(/status changed and no longer allows this action/)).toBeInTheDocument();
+  });
+
+  it("shows a daily anomaly's window as its UTC day", async () => {
+    const drawer = await openDrawer({ type: "daily", granularity: "day", window_start: "2026-12-01T00:00:00Z", window_end: "2026-12-02T00:00:00Z" });
+    expect(await within(drawer).findByText("2026-12-01 (UTC day)")).toBeInTheDocument();
   });
 
   it("offers no actions on a closed anomaly", async () => {
@@ -512,6 +527,15 @@ describe("settings tab", () => {
         expect.objectContaining({ floor_overrides: { EUR: { hourly: null, daily: 40 }, USD: { hourly: null, daily: null } } }),
       ),
     );
+  });
+
+  it("says when the settings cannot be loaded, and retries", async () => {
+    spendAnomalyService.getSettings.mockRejectedValueOnce({ response: { status: 500 } });
+    renderPage("/admin/spend-anomalies?tab=settings");
+    expect(await screen.findByText("Could not load the settings.")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByLabelText("USD hourly override")).toBeInTheDocument();
   });
 
   it("is read-only without spend-anomalies:write", async () => {
