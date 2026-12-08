@@ -23283,7 +23283,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Projects in the Workspaces the caller can read, by name (Enterprise)",
+                "description": "Projects in the Workspaces the caller can read, and those they are a Lead or Coordinator of, by name (Enterprise)",
                 "produces": [
                     "application/json"
                 ],
@@ -23650,7 +23650,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Changes the attributes sent; omitted ones stay. clear_monthly_budget and clear_default_member_allocation set those to none. A different workspace_id is refused (409). Enterprise.",
+                "description": "Changes the attributes sent; omitted ones stay. clear_monthly_budget and clear_default_member_allocation set those to none. A different workspace_id is refused (409). A Project Lead of the project may change only the default member allocation (403 project_role_limit otherwise). Enterprise.",
                 "consumes": [
                     "application/json"
                 ],
@@ -23785,7 +23785,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Replaces the asset set, validated as a whole with the App rules (existence, routers in the project's Workspace or the Default, privacy; a refusal names the asset). Enterprise.",
+                "description": "Replaces the asset set, validated as a whole with the App rules (existence, routers in the project's Workspace or the Default, privacy; a refusal names the asset). A Project Lead of the project may remove any asset but add only assets they could use in an App of their own (403 project_role_limit naming the asset). Enterprise.",
                 "consumes": [
                     "application/json"
                 ],
@@ -36849,6 +36849,13 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "project_roles": {
+                    "description": "ProjectRoles lists the user's project roles (\"Project Lead of\n\u003cproject\u003e\"), each adding its fixed set on that project only\n(Enterprise).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/rbac.ProjectRoleGrant"
+                    }
+                },
                 "roles": {
                     "type": "array",
                     "items": {
@@ -40470,6 +40477,16 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "project_actions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/rbac.ProjectRoleAction"
+                    }
+                },
+                "project_role": {
+                    "description": "ProjectRole marks the Project Lead and Project Coordinator roles:\nread-only here, held on assigned projects only and assigned on a\nproject's page, never through role bindings (DESIGN D13). They hold\nno catalogue permissions; ProjectActions lists exactly what they\nallow on the assigned project.",
+                    "type": "boolean"
                 },
                 "slug": {
                     "type": "string"
@@ -45730,6 +45747,50 @@ const docTemplate = `{
                 "via": {
                     "description": "\"direct\" | \"group\"",
                     "type": "string"
+                }
+            }
+        },
+        "rbac.ProjectRoleAction": {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                }
+            }
+        },
+        "rbac.ProjectRoleGrant": {
+            "type": "object",
+            "properties": {
+                "budget_code": {
+                    "type": "string"
+                },
+                "label": {
+                    "description": "\"Project Lead of \u003cproject\u003e\"",
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "project_name": {
+                    "type": "string"
+                },
+                "role": {
+                    "description": "models.ProjectRoleLead or ProjectRoleCoordinator",
+                    "type": "string"
+                },
+                "role_name": {
+                    "description": "\"Project Lead\"",
+                    "type": "string"
+                },
+                "role_slug": {
+                    "description": "models.SystemRoleProjectLead or ...Coordinator",
+                    "type": "string"
+                },
+                "workspace_id": {
+                    "type": "integer"
                 }
             }
         },
