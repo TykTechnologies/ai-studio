@@ -105,6 +105,9 @@ type ControlServer struct {
 	// (tokenBindingsChanged), under tokenBindingsPushMu.
 	tokenBindingsPushMu    sync.Mutex
 	tokenBindingsPushTimer *time.Timer
+	// configCoalesce coalesces bursts of configuration changes into few
+	// checksum recomputes (config_change_coalesce.go).
+	configCoalesce configChangeCoalescer
 	// tokenBindingTables caches each namespace's binding table for pushes
 	// and heartbeats (token_bindings.go).
 	tokenBindingTables tokenBindingTables
@@ -531,6 +534,7 @@ func (s *ControlServer) Stop() {
 	// it, which is wrong when only this replica is going away.)
 	s.stoppingOnce.Do(func() { close(s.stopping) })
 	s.stopTokenBindingsPush()
+	s.stopConfigChanges()
 
 	s.serverMu.Lock()
 	server := s.grpcServer
@@ -3484,7 +3488,7 @@ func (s *ControlServer) subscribeToConfigChanges() {
 			if event.RelayedFrom != "" {
 				return
 			}
-			s.onConfigurationChanged(topic, event)
+			s.configChanged(topic, event)
 		})
 	}
 
@@ -3502,6 +3506,7 @@ func (s *ControlServer) subscribeToConfigChanges() {
 // onConfigurationChanged handles configuration change events by recomputing
 // checksums for all namespaces and marking affected edges as pending.
 func (s *ControlServer) onConfigurationChanged(topic string, event eventbridge.Event) {
+	s.configCoalesce.recomputes.Add(1)
 	logger.Log.Info().
 		Str("topic", topic).
 		Str("event_id", event.ID).

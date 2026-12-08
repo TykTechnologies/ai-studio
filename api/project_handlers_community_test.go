@@ -41,6 +41,8 @@ func TestProjectsCommunity_PaymentRequired(t *testing.T) {
 		{"POST", "/api/v1/projects/1/unarchive", nil},
 		{"GET", "/api/v1/projects/1/assets", nil},
 		{"PUT", "/api/v1/projects/1/assets", map[string]interface{}{"data": []interface{}{}}},
+		{"POST", "/api/v1/projects/1/assets/impact", map[string]interface{}{"data": []interface{}{}}},
+		{"GET", "/api/v1/projects/1/pending-push", nil},
 		{"GET", "/api/v1/projects/1/roles", nil},
 		{"PUT", "/api/v1/projects/1/roles", map[string]interface{}{"data": []interface{}{}}},
 		{"PUT", "/api/v1/projects/by-external-id/team-a/p", project},

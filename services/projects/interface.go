@@ -326,6 +326,8 @@ type Service interface {
 	GetAssets(ctx context.Context, actor *models.User, projectID uint) ([]Asset, error)
 	SetAssets(ctx context.Context, actor *models.User, projectID uint, assets []Asset) ([]Asset, error)
 	PreviewAssets(ctx context.Context, actor *models.User, projectID uint, assets []Asset) (*AssetImpact, error)
+	// PendingPush lists the project's Apps with changes no edge has yet.
+	PendingPush(ctx context.Context, actor *models.User, projectID uint) (*PendingPush, error)
 
 	// Invites.
 	ListInvites(ctx context.Context, actor *models.User, projectID uint, status string) ([]models.ProjectInvite, error)
