@@ -11,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/nativeapi"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
 
@@ -130,6 +131,9 @@ func (p *Proxy) asyncUsageContext() context.Context {
 // request's identity from the ledger row. It never uses
 // RecordChatRecordsBatch, which the edge does not pulse to the hub.
 func (p *Proxy) recordAsyncUsage(row *models.NativeResource, llm *models.LLM, app *models.App, usage *nativeUsage, ts time.Time) {
+	// The settlement has no request of its own in flight: it gets one id,
+	// carried by its proxy log rows and spend records alike, so they link.
+	settleID := requestid.New()
 	for _, k := range usage.order {
 		t := usage.byKey[k]
 		// The results name the model the vendor resolved; the ledger row
@@ -160,7 +164,9 @@ func (p *Proxy) recordAsyncUsage(row *models.NativeResource, llm *models.LLM, ap
 			ActingAgent:  row.ActingAgent,
 			ServiceTier:  rec.ServiceTier,
 			ProjectID:    copyUintPtr(row.ProjectID),
+			RequestID:    settleID,
 		}
+		rec.RequestID = settleID
 		if llm.DontLogBodies {
 			l.ResponseBody = ""
 		}

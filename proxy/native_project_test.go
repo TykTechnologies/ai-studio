@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	anthropicVendor "github.com/TykTechnologies/midsommar/v2/vendors/anthropic"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -50,4 +51,11 @@ func TestNativeBatch_ChargedToCreatingProject(t *testing.T) {
 	require.NotNil(t, recs[0].ProjectID)
 	assert.Equal(t, p1.ID, *recs[0].ProjectID, "charged to the creating request's project")
 	assert.Equal(t, "NB-1", recs[0].BudgetCode)
+
+	// The settlement's record and proxy log share one gateway-shaped id.
+	assert.True(t, requestid.Valid(recs[0].RequestID), recs[0].RequestID)
+	assert.Equal(t, models.RecordSourceStudio, recs[0].Source)
+	var settleLogs int64
+	require.NoError(t, h.db.Model(&models.ProxyLog{}).Where("request_id = ? AND app_id = ?", recs[0].RequestID, h.appA.ID).Count(&settleLogs).Error)
+	assert.Equal(t, int64(1), settleLogs)
 }
