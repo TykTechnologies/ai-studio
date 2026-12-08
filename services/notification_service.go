@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/notifications"
 	"github.com/TykTechnologies/midsommar/v2/templates"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 // NotificationService handles notification creation, storage, and delivery
@@ -421,15 +422,30 @@ func (s *NotificationService) Send(notification *models.Notification) error {
 }
 
 // SendOne records n for n.UserID under exactly n.NotificationID (nothing
-// happens when that ID exists), and emails its content unless skipEmail is
-// set. Unlike NotifyWithOptions it adds no suffix to the ID and does not
-// choose recipients: the caller decides who receives what (spend anomaly
-// notifications, cost_anomaly:<event_id>:<user_id>). Markup is stripped from
-// the title and content as in NotifyWithOptions.
-func (s *NotificationService) SendOne(n *models.Notification, skipEmail bool) error {
+// happens when that ID exists, deleted records included), and emails its
+// content unless skipEmail is set. Unlike NotifyWithOptions it adds no
+// suffix to the ID and does not choose recipients: the caller decides who
+// receives what and leaves out service accounts (spend anomaly
+// notifications, cost_anomaly:<event_id>:<user_id>). It is one insert that
+// skips an existing ID; created reports whether it recorded n. Markup is
+// stripped from the title and content as in NotifyWithOptions.
+func (s *NotificationService) SendOne(n *models.Notification, skipEmail bool) (created bool, err error) {
 	n.Title = stripMarkup(n.Title)
 	n.Content = stripMarkup(n.Content)
-	return s.deliver(n, n.Content, skipEmail)
+	if n.SentAt.IsZero() {
+		n.SentAt = time.Now()
+	}
+	res := s.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "notification_id"}}, DoNothing: true}).Create(n)
+	if res.Error != nil {
+		return false, fmt.Errorf("error creating notification: %v", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return false, nil
+	}
+	if !skipEmail {
+		return true, s.email(n, n.Content)
+	}
+	return true, nil
 }
 
 // deliver stores the notification and, unless skipEmail is set, emails

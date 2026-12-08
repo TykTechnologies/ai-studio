@@ -42,11 +42,11 @@ const (
 
 // Notifier records one notification for one user (services.
 // NotificationService.SendOne): under exactly its NotificationID, nothing
-// when that ID exists, and by email too unless skipEmail is set and the
-// user has email delivery on. EmailOne emails a recorded notification to
+// when that ID exists (created is false), and by email too unless skipEmail
+// is set and the user has email delivery on. EmailOne emails a recorded notification to
 // its user when they have email delivery on.
 type Notifier interface {
-	SendOne(n *models.Notification, skipEmail bool) error
+	SendOne(n *models.Notification, skipEmail bool) (created bool, err error)
 	EmailOne(n *models.Notification) error
 }
 
@@ -165,16 +165,12 @@ func (n *Notifications) emailOne(m *models.Notification, abandoned *chan struct{
 	}
 }
 
-// send records m in-app now and queues its email. SendOne records nothing
-// when m's ID exists, and m's email would still be queued: the callers
-// call send only for IDs they found unused (notify after Handle's
-// existence check, the summary after its update found no row).
+// send records m in-app now and queues its email; an ID that exists
+// records and emails nothing.
 func (n *Notifications) send(m *models.Notification) error {
-	if err := n.notifier.SendOne(m, true); err != nil {
+	created, err := n.notifier.SendOne(m, true)
+	if err != nil || !created || n.mail == nil {
 		return err
-	}
-	if n.mail == nil {
-		return nil
 	}
 	n.queued.Add(1)
 	select {
