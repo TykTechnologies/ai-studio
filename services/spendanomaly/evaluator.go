@@ -210,10 +210,15 @@ func (e *Evaluator) state(ctx context.Context) (models.SpendAnomalyState, error)
 	return st, nil
 }
 
+// clearWatermarks forgets the watermarks while evaluation is off. It leaves
+// enabled_since alone: a switch-on can commit between this run's settings
+// read and this update, and its enabled_since must survive (EC-23); the
+// settings store rewrites it on every switch-on, and a past value
+// restricts nothing.
 func (e *Evaluator) clearWatermarks(ctx context.Context) error {
 	err := e.cfg.DB.WithContext(ctx).Model(&models.SpendAnomalyState{}).
 		Where("id = ?", models.SpendAnomalyStateID).
-		Updates(map[string]any{"hour_watermark": nil, "day_watermark": nil, "last_early_signal_at": nil, "enabled_since": nil}).Error
+		Updates(map[string]any{"hour_watermark": nil, "day_watermark": nil, "last_early_signal_at": nil}).Error
 	if err != nil {
 		return fmt.Errorf("clear spend anomaly watermarks: %w", err)
 	}
@@ -277,7 +282,7 @@ func ceilTo(t time.Time, d time.Duration) time.Time {
 type runContext struct {
 	at time.Time
 	// enabledSince is when detection was last switched on in the
-	// settings (nil for an install that was never switched off). No
+	// settings (nil for an install that was never switched on there). No
 	// new-spender is raised for the day it falls in (EC-23).
 	enabledSince *time.Time
 	sensitivity  detect.Sensitivity

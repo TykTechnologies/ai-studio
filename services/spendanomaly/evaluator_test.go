@@ -588,6 +588,28 @@ func TestDueWindowsAfterSwitchOn(t *testing.T) {
 	assert.Contains(t, kinds(dueWindows(models.SpendAnomalyState{EnabledSince: &mid}, at)), "early_signal 10T00")
 }
 
+// .82: a run that read the settings as off before a switch-on committed
+// clears the watermarks but keeps the switch-on's enabled_since, so the
+// next run still skips the off period (EC-23).
+func TestDisabledRunKeepsEnabledSince_Postgres(t *testing.T) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		on := time.Date(2026, 3, 10, 13, 20, 0, 0, time.UTC)
+		wm := on.Add(-3 * time.Hour)
+		require.NoError(t, db.Create(&models.SpendAnomalyState{ID: models.SpendAnomalyStateID, EnabledSince: &on, HourWatermark: &wm}).Error)
+		e := NewEvaluator(EvaluatorConfig{DB: db, Lifecycle: &recordingLifecycle{db: db},
+			Settings: &settingsFake{s: models.SpendAnomalySettings{Enabled: false}}})
+		res, err := e.RunAt(context.Background(), on.Add(time.Hour))
+		require.NoError(t, err)
+		assert.Empty(t, res)
+		var st models.SpendAnomalyState
+		require.NoError(t, db.Take(&st).Error)
+		assert.Nil(t, st.HourWatermark)
+		require.NotNil(t, st.EnabledSince)
+		assert.True(t, st.EnabledSince.Equal(on))
+	})
+}
+
 // EC-23 (.79): no new-spender for the day detection was switched on in,
 // since the spend since first seen includes the off period.
 func TestNoNewSpenderOnTheSwitchOnDay_Postgres(t *testing.T) {
