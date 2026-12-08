@@ -225,6 +225,9 @@ func (s *Service) CreateUser(dto UserDTO) (*models.User, error) {
 		s.SystemEvents.EmitUserCreated(user, user.ID, 0)
 	}
 
+	// Project invites sent to this address before the account existed.
+	s.MatchProjectInvites(user)
+
 	return user, nil
 }
 

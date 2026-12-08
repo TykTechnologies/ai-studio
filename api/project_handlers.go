@@ -121,6 +121,10 @@ func writeProjectError(c *gin.Context, err error) {
 		return
 	case errors.Is(err, projects.ErrNotFound):
 		projectNotFound(c)
+	case errors.Is(err, projects.ErrInviteNotFound):
+		simpleError(c, http.StatusNotFound, "Not Found", "Project invite not found")
+	case errors.Is(err, projects.ErrInviteClosed):
+		simpleError(c, http.StatusConflict, "Conflict", err.Error())
 	case errors.Is(err, projects.ErrValidation), errors.Is(err, models.ErrInvalidExternalID), errors.Is(err, models.ErrInvalidManagedBy):
 		simpleError(c, http.StatusBadRequest, "Bad Request", err.Error())
 	case errors.Is(err, projects.ErrDuplicateBudgetCode), errors.Is(err, projects.ErrConflict),
@@ -653,6 +657,10 @@ func (a *API) registerProjectRoutes(v1 *permRouter) {
 	ws.PUT("/projects/:id/assets", authz.Write("projects"), a.setProjectAssets)
 	ws.GET("/projects/:id/roles", authz.Read("projects"), a.getProjectRoles)
 	ws.PUT("/projects/:id/roles", authz.Write("projects"), a.setProjectRoles)
+	ws.GET("/projects/:id/invites", authz.Read("projects"), a.listProjectInvites)
+	ws.POST("/projects/:id/invites", authz.Write("projects"), a.createProjectInvite)
+	ws.POST("/project-invites/:id/resend", authz.Write("projects"), a.resendProjectInvite)
+	ws.DELETE("/project-invites/:id", authz.Write("projects"), a.revokeProjectInvite)
 
 	// By external_id: PUT (apply) and GET. DELETE is not registered: the
 	// generic route emits its own deleted event beside the service's.
