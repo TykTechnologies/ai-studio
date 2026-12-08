@@ -295,3 +295,51 @@ func TestOneCandidatePerWindowByMetricPrecedence(t *testing.T) {
 	assert.True(t, c.Unpriced)
 	assert.Empty(t, inBand)
 }
+
+// .77: a series with a negative amount in its window (App 1) or in a
+// baseline hour (App 2) is skipped; the run goes on and judges the others
+// (App 0 raises, App 3 stays in band), so one bad row does not stop
+// detection for every scope.
+func TestNegativeSeriesIsSkipped_Postgres(t *testing.T) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		apps, llm := handFixtures(t, db, 4)
+		ev := handEvent()
+		idleSpikes(t, db, apps[:3], llm, ev, []float64{500000, 500000, 500000})
+		rec := func(app uint, at time.Time, cost float64) models.LLMChatRecord {
+			return models.LLMChatRecord{TimeStamp: at, AppID: app, LLMID: llm, Name: "hand-model", Vendor: "openai",
+				PromptTokens: 100, ResponseTokens: 50, TotalTokens: 150, Cost: cost, Currency: "USD", InteractionType: models.ProxyInteraction}
+		}
+		insertRecords(t, db, []models.LLMChatRecord{
+			rec(apps[1], ev.Add(20*time.Minute), -900000),
+			rec(apps[2], ev.Add(-day+5*time.Minute), -10),
+			rec(apps[3], ev.Add(-8*day), 1), rec(apps[3], ev.Add(5*time.Minute), 1),
+		})
+		e, lc := handEvaluator(db)
+		res, err := e.RunAt(context.Background(), ev.Add(time.Hour+EvalGrace))
+		require.NoError(t, err)
+		require.NotEmpty(t, res)
+		run := hourlyRun(t, lc, ev)
+		var raised []uint
+		for _, c := range run.Candidates {
+			if c.Scope.Type == ScopeApp {
+				raised = append(raised, c.Scope.ID)
+			}
+		}
+		assert.Equal(t, []uint{apps[0]}, raised)
+		var inBand []uint
+		for _, ib := range run.InBand {
+			if ib.Scope.Type == ScopeApp {
+				inBand = append(inBand, ib.Scope.ID)
+			}
+		}
+		assert.NotContains(t, inBand, apps[1])
+		assert.NotContains(t, inBand, apps[2])
+		assert.Contains(t, inBand, apps[3])
+		for _, r := range lc.runs {
+			for _, c := range r.Candidates {
+				assert.False(t, c.Scope.Type == ScopeApp && (c.Scope.ID == apps[1] || c.Scope.ID == apps[2]), "%s raised a skipped series", r.Kind)
+			}
+		}
+	})
+}

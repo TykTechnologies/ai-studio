@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -461,12 +462,16 @@ func (e *Evaluator) evaluateWindow(ctx context.Context, rc *runContext, kind Run
 			}
 			continue
 		}
-		res.Evaluated++
 		window := b.get(s, win.Start)
 		base := make([]usage, len(bl.Starts))
 		for i, t := range bl.Starts {
 			base[i] = b.get(s, t)
 		}
+		if negative(append(base, window)...) {
+			skipNegative(kind, s, win)
+			continue
+		}
+		res.Evaluated++
 		c, inBand, err := e.judge(rc, s, kind, win, window, base, bl.Confidence)
 		if err != nil {
 			return res, err
@@ -478,6 +483,24 @@ func (e *Evaluator) evaluateWindow(ctx context.Context, rc *runContext, kind Run
 		}
 	}
 	return res, e.enrich(ctx, rc, cands, &res)
+}
+
+// negative reports whether any amount of us is negative. Stored amounts
+// should never be, but a record's cost is a sum of price x tokens terms and
+// edge records are not range-checked. detect rejects negative input
+// (ErrInvalidInput), and failing the run would stop detection for every
+// scope until the row ages out of retention, so the evaluator skips that
+// series instead (skipNegative). Any error from detect still fails the run.
+func negative(us ...usage) bool {
+	return slices.ContainsFunc(us, func(u usage) bool { return u.Cost < 0 || u.Tokens < 0 || u.Requests < 0 })
+}
+
+// skipNegative logs a series left out of a run for a negative amount in its
+// window or baseline.
+func skipNegative(kind RunKind, s series, win Window) {
+	logger.Log.Warn().Str("run", string(kind)).Str("scope_type", string(s.Scope.Type)).Uint("scope_id", s.Scope.ID).
+		Str("currency", s.Currency).Time("window_start", win.Start).
+		Msg("Spend anomalies: a series has a negative amount in its window or baseline rollups; it is not evaluated in this run")
 }
 
 // judge evaluates one series in a window: cost for a priced scope, tokens
@@ -629,6 +652,11 @@ func (e *Evaluator) evaluateEarly(ctx context.Context, rc *runContext, win Windo
 				}
 				profile[h] = append(profile[h], hours.get(s, t).Cost)
 			}
+		}
+		if soFar < 0 || slices.ContainsFunc(bl.Samples, func(x float64) bool { return x < 0 }) ||
+			slices.ContainsFunc(profile[:], func(xs []float64) bool { return slices.ContainsFunc(xs, func(x float64) bool { return x < 0 }) }) {
+			skipNegative(RunEarlySignal, s, win)
+			continue
 		}
 		floors, err := rc.floorsFor(s.Currency, detect.MetricCost)
 		if err != nil {
