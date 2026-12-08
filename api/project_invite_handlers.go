@@ -307,13 +307,21 @@ func (a *API) listMyProjectInvites(c *gin.Context) {
 		writeProjectError(c, err)
 		return
 	}
+	// What joining gives, for every invite's project in one read.
+	pids := make([]uint, 0, len(views))
 	for i := range views {
-		assets, err := svc.GetAssets(c.Request.Context(), user, views[i].ProjectID)
-		if err != nil {
-			writeProjectError(c, err)
-			return
+		pids = append(pids, views[i].ProjectID)
+	}
+	assets, err := projects.ReadAssets(a.service.DB.WithContext(c.Request.Context()), pids)
+	if err != nil {
+		writeProjectError(c, err)
+		return
+	}
+	for i := range views {
+		views[i].Assets = assets[views[i].ProjectID]
+		if views[i].Assets == nil {
+			views[i].Assets = []projects.Asset{}
 		}
-		views[i].Assets = assets
 		// The portal shows the inviter, not the invitee's own account.
 		views[i].UserName, views[i].UserEmail = "", ""
 	}
