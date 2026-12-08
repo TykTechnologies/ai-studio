@@ -318,6 +318,64 @@ go test -v -run TestMyFunction ./path/to/package/...
 go test -v -tags enterprise -run TestMyFunction ./path/to/package/...
 ```
 
+## Projects (TAS-78/79/80)
+
+Projects are specified in [features/Projects.md](features/Projects.md). They are Enterprise, so most of their behavior is tested with `-tags enterprise`. The Community Edition stub is tested without the tag.
+
+### Unit and Postgres tests
+
+| What | Where |
+|---|---|
+| Budget code rules, settings defaults, `KeepProjectID`, budget helpers | `models/project_test.go` |
+| Budget code uniqueness (live rows, without regard to case), partial unique indexes (one pending invite per user or email, one personal key per user), the App project guard | `models/project_test.go`, the `*_Postgres` tests |
+| Community Edition stub: every management call is 402, the request path has no projects, error codes and statuses | `services/projects/community_test.go` |
+
+The `*_Postgres` tests run in the `studio` suite of `scripts/ci-postgres-tests.sh` (package `./models/`). Run them locally against a disposable Postgres:
+
+```bash
+docker run -d --name projects-pg -p 127.0.0.1:55470:5432 -e POSTGRES_PASSWORD=postgres postgres:16
+DATABASE_URL='postgres://postgres:postgres@127.0.0.1:55470/postgres?sslmode=disable' PGTEST_REQUIRED=1 \
+  go test -count=1 -run 'Project' ./models/
+go test -count=1 ./services/projects/
+```
+
+`PGTEST_REQUIRED=1` fails instead of skipping when the database is missing. In a pull request, check the "Go Postgres Tests" job log for `--- PASS: Test...Project..._Postgres` lines: a skipped test shows `--- SKIP`.
+
+A schema change to a project table needs `make schema-golden` (Studio tables in `models/testdata/schema/`, edge tables in `microgateway/internal/database/testdata/schema/`).
+
+### Live checks on the dev stack
+
+Attribution, enforcement and personal keys are App-keyed and cross the gateway, the analytics writer and the edge sync, so they are also checked end to end on the dev stack:
+
+1. Start the full Enterprise stack with a Microgateway: `make dev-full-ent` (Studio API `:8080`, embedded gateway `:9090`, Microgateway `:8081` in namespace `default`). The dev database is shared, so record starting counts (for example `select max(id) from llm_chat_records`) and measure only rows after them.
+2. Log in as a **probe account** (for example `probe-projects@tyk.io`, registered and then promoted to administrator in the dev database), never as an account a person is using: Studio keeps one session per user, so a script login logs that person out. Create member probes through `POST /api/v1/users` with `email_verified: true`, and use each probe's API key (`POST /common/me/api-key/roll`) for its calls.
+3. Point a test LLM at a deterministic upstream on `midsommar-dev-network`: an OpenAI-shaped server that answers fixed `usage` figures, so every request has a known cost under a test model price, and that logs the headers it receives. The upstream must never see `X-Tyk-Project`.
+4. Create a project, invite the probes, accept as each probe, and read the member key from the portal API. Send requests through the embedded gateway and the Microgateway with the member key, a pinned ordinary App's key and a personal key, with and without `X-Tyk-Project`, and check the status, the error code and the `X-Tyk-Project` response header against the table in features/Projects.md section 5.
+5. For edge checks, push the namespace (`POST /api/v1/namespaces/default/reload`) and wait for `GET /api/v1/sync/status/default` to show the edge in sync before sending requests. For the old-edge checks, run a second Enterprise Microgateway built from a commit before the edge projects work, against the same hub and namespace: member and pinned App keys and project ceilings must work, and personal keys must be refused.
+
+Check the spend records after the requests:
+
+```sql
+-- Every record of a project App carries that project and its code; expect no rows.
+select r.id, r.app_id, a.project_id, r.project_id, r.budget_code
+from llm_chat_records r join apps a on a.id = r.app_id
+where r.id > :start and r.interaction_type <> 'chat'
+  and (r.project_id is distinct from a.project_id
+       or (r.project_id is not null and r.budget_code = '')
+       or (r.project_id is null and r.budget_code <> ''));
+
+-- Totals reconcile for any range: projects + unattributed = total, per currency.
+select currency,
+       sum(cost) filter (where project_id is not null) / 10000 as in_projects,
+       sum(cost) filter (where project_id is null) / 10000     as unattributed,
+       sum(cost) / 10000                                        as total
+from llm_chat_records
+where deleted_at is null and time_stamp >= :from and time_stamp < :to
+group by currency;
+```
+
+`llm_chat_records.cost` is stored multiplied by 10000. A re-pinned ordinary App can show records with its old project for up to a minute after the change (the stamper's cache), which the first query reports as expected rows.
+
 ## Legacy Test Commands
 
 These commands still work but `test-all` is preferred:
