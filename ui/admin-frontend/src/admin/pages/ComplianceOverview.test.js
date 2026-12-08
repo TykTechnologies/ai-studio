@@ -225,6 +225,14 @@ describe("ComplianceOverview loads each panel on its own", () => {
     expect(await screen.findByText("Enterprise Feature")).toBeInTheDocument();
   });
 
+  test("a failed availability check shows an error, not the Enterprise Feature notice", async () => {
+    apiClient.get.mockImplementation(() => Promise.reject(new Error("network down")));
+    renderAt("/admin/compliance");
+    expect(await screen.findByText("Failed to check enterprise availability")).toBeInTheDocument();
+    expect(screen.queryByText("Enterprise Feature")).not.toBeInTheDocument();
+    expect(apiClient.get).toHaveBeenCalledTimes(1);
+  });
+
   test("updating the date range refreshes the page panels and the open tab; other tabs on opening", async () => {
     respondWithMarkers();
     renderAt("/admin/compliance");

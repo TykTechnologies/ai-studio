@@ -210,7 +210,9 @@ const ComplianceOverview = () => {
     return views[activeTab] || "policy";
   };
 
-  if (!isEnterpriseAvailable && !checking) {
+  // A failed availability check shows its error below, not the Enterprise
+  // notice.
+  if (!isEnterpriseAvailable && !checking && !error) {
     return (
       <Box sx={{ p: 3 }}>
         <TitleBox top="var(--studio-header-height)">
