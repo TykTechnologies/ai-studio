@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
@@ -33,14 +34,34 @@ type ProjectMemberUpdateBody struct {
 	Data projects.MemberUpdate `json:"data"`
 }
 
+// MyProjectView is a membership as the member sees it in the portal: the
+// project as the admin API serializes it (serializeProject), not the raw
+// model, plus the membership.
+type MyProjectView struct {
+	Project  ProjectResponse        `json:"project"`
+	Status   string                 `json:"status"`
+	AppID    *uint                  `json:"app_id"`
+	Assets   []projects.Asset       `json:"assets"`
+	Usage    *projects.MemberBudget `json:"usage,omitempty"`
+	JoinedAt time.Time              `json:"joined_at"`
+	Role     string                 `json:"role,omitempty"`
+}
+
+func myProjectView(mp *projects.MyProject) MyProjectView {
+	return MyProjectView{
+		Project: serializeProject(&mp.Project), Status: mp.Status, AppID: mp.AppID,
+		Assets: mp.Assets, Usage: mp.Usage, JoinedAt: mp.JoinedAt, Role: mp.Role,
+	}
+}
+
 // MyProjectsBody is the caller's memberships.
 type MyProjectsBody struct {
-	Data []projects.MyProject `json:"data"`
+	Data []MyProjectView `json:"data"`
 }
 
 // MyProjectBody is one of the caller's memberships.
 type MyProjectBody struct {
-	Data projects.MyProject `json:"data"`
+	Data MyProjectView `json:"data"`
 }
 
 // ProjectKeyBody is the caller's key for a project.
@@ -199,7 +220,7 @@ func (a *API) acceptMyProjectInvite(c *gin.Context) {
 		writeProjectError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, MyProjectBody{Data: *mp})
+	c.JSON(http.StatusOK, MyProjectBody{Data: myProjectView(mp)})
 }
 
 // @Summary My projects
@@ -220,7 +241,11 @@ func (a *API) listMyProjects(c *gin.Context) {
 		writeProjectError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, MyProjectsBody{Data: out})
+	views := make([]MyProjectView, 0, len(out))
+	for i := range out {
+		views = append(views, myProjectView(&out[i]))
+	}
+	c.JSON(http.StatusOK, MyProjectsBody{Data: views})
 }
 
 // @Summary One of my projects
@@ -247,7 +272,7 @@ func (a *API) getMyProject(c *gin.Context) {
 		writeProjectError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, MyProjectBody{Data: *mp})
+	c.JSON(http.StatusOK, MyProjectBody{Data: myProjectView(mp)})
 }
 
 // @Summary Leave a project
