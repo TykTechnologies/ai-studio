@@ -3267,6 +3267,37 @@ definitions:
       used:
         type: integer
     type: object
+  api.MyProjectBody:
+    properties:
+      data:
+        $ref: '#/definitions/api.MyProjectView'
+    type: object
+  api.MyProjectView:
+    properties:
+      app_id:
+        type: integer
+      assets:
+        items:
+          $ref: '#/definitions/projects.Asset'
+        type: array
+      joined_at:
+        type: string
+      project:
+        $ref: '#/definitions/api.ProjectResponse'
+      role:
+        type: string
+      status:
+        type: string
+      usage:
+        $ref: '#/definitions/projects.MemberBudget'
+    type: object
+  api.MyProjectsBody:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.MyProjectView'
+        type: array
+    type: object
   api.NamespaceListResponse:
     properties:
       data:
@@ -4002,6 +4033,72 @@ definitions:
         items:
           $ref: '#/definitions/api.ProjectInviteView'
         type: array
+    type: object
+  api.ProjectKeyBody:
+    properties:
+      data:
+        $ref: '#/definitions/projects.Key'
+    type: object
+  api.ProjectMemberBody:
+    properties:
+      data:
+        $ref: '#/definitions/projects.Member'
+    type: object
+  api.ProjectMemberUpdateBody:
+    properties:
+      data:
+        $ref: '#/definitions/projects.MemberUpdate'
+    type: object
+  api.ProjectMembersBody:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/projects.Member'
+        type: array
+    type: object
+  api.ProjectResponse:
+    properties:
+      attributes:
+        $ref: '#/definitions/api.ProjectResponseAttributes'
+      id:
+        type: string
+      type:
+        type: string
+    type: object
+  api.ProjectResponseAttributes:
+    properties:
+      budget_code:
+        type: string
+      budget_period:
+        type: string
+      budget_start_date:
+        type: string
+      created_at:
+        type: string
+      default_member_allocation:
+        type: number
+      description:
+        type: string
+      enforcement:
+        type: string
+      external_id:
+        type: string
+      managed_by:
+        type: string
+      monthly_budget:
+        type: number
+      name:
+        type: string
+      resource_version:
+        description: The object's version (its last update, RFC 3339 to the microsecond);
+          also the ETag of PUT and GET by external_id.
+        type: string
+      status:
+        type: string
+      updated_at:
+        type: string
+      workspace_id:
+        type: integer
     type: object
   api.ProjectRolesBody:
     properties:
@@ -8097,6 +8194,100 @@ definitions:
       type:
         description: models.ProjectAsset*
         type: string
+    type: object
+  projects.Key:
+    properties:
+      active:
+        type: boolean
+      credential_id:
+        type: integer
+      key_id:
+        type: string
+      last_used_at:
+        type: string
+      secret:
+        type: string
+      suspended_reason:
+        type: string
+    type: object
+  projects.Member:
+    properties:
+      allocation:
+        description: |-
+          Allocation overrides the project's DefaultMemberAllocation for this
+          member; nil follows the default.
+        type: number
+      app_id:
+        description: AppID is the member App, created on joining.
+        type: integer
+      created_at:
+        type: string
+      effective_allocation:
+        description: |-
+          EffectiveAllocation is the allocation applied as the member App's
+          monthly budget (nil: no limit).
+        type: number
+      email:
+        type: string
+      id:
+        type: integer
+      invited_by:
+        type: integer
+      joined_at:
+        type: string
+      key_last_used_at:
+        type: string
+      name:
+        type: string
+      on_default:
+        description: 'OnDefault: the member follows the project''s default allocation.'
+        type: boolean
+      project_id:
+        type: integer
+      removed_at:
+        type: string
+      status:
+        type: string
+      updated_at:
+        type: string
+      user_id:
+        type: integer
+    type: object
+  projects.MemberBudget:
+    properties:
+      allocation:
+        description: |-
+          Allocation is the effective allocation (nil: no limit); OnDefault
+          says whether it is the project's default.
+        type: number
+      app_id:
+        type: integer
+      email:
+        type: string
+      member_usage:
+        description: MemberUsage is Spent as a percent of Allocation (0 without one).
+        type: number
+      name:
+        type: string
+      on_default:
+        type: boolean
+      spent:
+        type: number
+      status:
+        type: string
+      user_id:
+        type: integer
+    type: object
+  projects.MemberUpdate:
+    properties:
+      allocation:
+        type: number
+      status:
+        description: 'Status: models.ProjectMemberActive or ProjectMemberSuspended.'
+        type: string
+      use_default:
+        description: UseDefault drops the member's override (back to the default).
+        type: boolean
     type: object
   projects.RoleAssignment:
     properties:
@@ -15746,6 +15937,43 @@ paths:
       summary: My pending project invites
       tags:
       - portal
+  /common/project-invites/{id}/accept:
+    post:
+      description: 'Creates the caller''s member App, ready to use: the project''s
+        assets, the caller''s allocation as its budget, an active key. Accepting an
+        invite already accepted answers the same membership. A closed invite is refused
+        (409); a license limit refuses the join (409) and leaves the invite pending.
+        Enterprise.'
+      parameters:
+      - description: Invite ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.MyProjectBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Join a project (accept one of my invites)
+      tags:
+      - portal
   /common/project-invites/{id}/decline:
     post:
       description: Closes the invite; the project's Leads and Coordinators are notified.
@@ -15774,6 +16002,146 @@ paths:
       security:
       - BearerAuth: []
       summary: Decline one of my project invites
+      tags:
+      - portal
+  /common/projects:
+    get:
+      description: The caller's memberships (active and suspended) with their status.
+        Enterprise.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.MyProjectsBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: My projects
+      tags:
+      - portal
+  /common/projects/{id}:
+    get:
+      description: The project, its assets and the caller's membership. Someone else's
+        project answers 404. Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.MyProjectBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: One of my projects
+      tags:
+      - portal
+  /common/projects/{id}/key:
+    get:
+      description: The key of the caller's membership, shown again as App keys are.
+        Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectKeyBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: My key for a project
+      tags:
+      - portal
+  /common/projects/{id}/key/rotate:
+    post:
+      description: A new secret; the old key stops working at once. A suspended membership
+        is refused (409). Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectKeyBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Rotate my key for a project
+      tags:
+      - portal
+  /common/projects/{id}/leave:
+    post:
+      description: The caller's key for the project stops working; spend history stays.
+        Rejoining needs a new invite. Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Leave a project
       tags:
       - portal
   /common/sessions/{session_id}/messages:
@@ -25314,6 +25682,120 @@ paths:
       security:
       - BearerAuth: []
       summary: Invite a user or an email address to a project
+      tags:
+      - projects
+  /projects/{id}/members:
+    get:
+      description: Every membership (active, suspended, removed) with the effective
+        allocation, whether it is the project's default, and when the member's key
+        was last used. Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectMembersBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List a project's members
+      tags:
+      - projects
+  /projects/{id}/members/{user_id}:
+    delete:
+      description: The member App is deactivated and kept for history and reports;
+        rejoining needs a new invite. Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: User ID
+        in: path
+        name: user_id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Remove a project member
+      tags:
+      - projects
+    patch:
+      consumes:
+      - application/json
+      description: 'status suspends (active to suspended: the member''s key stops
+        working) or reactivates a member; allocation sets the member''s own allocation
+        and use_default drops it (back to the project''s default). The allocation
+        is the member App''s budget. Enterprise.'
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: User ID
+        in: path
+        name: user_id
+        required: true
+        type: integer
+      - description: Change
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.ProjectMemberUpdateBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectMemberBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Change a project member
       tags:
       - projects
   /projects/{id}/roles:
