@@ -33,13 +33,18 @@ type ProjectPendingPushBody struct {
 // @Router /projects/{id}/assets/impact [post]
 // @Security BearerAuth
 func (a *API) previewProjectAssets(c *gin.Context) {
-	p, ok := a.loadVisibleProject(c, authz.Read("projects"))
+	p, full, ok := a.loadProjectFor(c, authz.Read("projects"), authz.ProjectCoordinator)
 	if !ok {
 		return
 	}
 	var body ProjectAssetsBody
 	if err := c.ShouldBindJSON(&body); err != nil {
 		simpleError(c, http.StatusBadRequest, "Bad Request", "malformed request body: "+err.Error())
+		return
+	}
+	// A role holder previews what they could apply: the Lead's limit on
+	// additions, as on the PUT (a Coordinator's PUT is refused anyway).
+	if !full && !a.leadMayAddAssets(c, p.ID, body.Data) {
 		return
 	}
 	impact, err := a.service.ProjectsService().PreviewAssets(c.Request.Context(), actingUser(c), p.ID, body.Data)
@@ -59,7 +64,7 @@ func (a *API) previewProjectAssets(c *gin.Context) {
 // @Router /projects/{id}/pending-push [get]
 // @Security BearerAuth
 func (a *API) getProjectPendingPush(c *gin.Context) {
-	p, ok := a.loadVisibleProject(c, authz.Read("projects"))
+	p, _, ok := a.loadProjectFor(c, authz.Read("projects"), authz.ProjectCoordinator)
 	if !ok {
 		return
 	}
@@ -73,6 +78,9 @@ func (a *API) getProjectPendingPush(c *gin.Context) {
 
 // registerProjectAssetRoutes adds the asset preview and pending-push routes.
 func (a *API) registerProjectAssetRoutes(ws *permRouter) {
-	ws.POST("/projects/:id/assets/impact", authz.Read("projects"), a.previewProjectAssets)
-	ws.GET("/projects/:id/pending-push", authz.Read("projects"), a.getProjectPendingPush)
+	// Reads, also open to the project's Coordinators and Leads (DESIGN
+	// section 10): a Lead previews the change they may make.
+	coordinator := ws.ProjectRole(authz.ProjectCoordinator)
+	coordinator.POST("/projects/:id/assets/impact", authz.Read("projects"), a.previewProjectAssets)
+	coordinator.GET("/projects/:id/pending-push", authz.Read("projects"), a.getProjectPendingPush)
 }
