@@ -139,6 +139,15 @@ jest.mock('./components/GroupCatalogsSection', () => ({
   )
 }));
 
+// The owners picker has its own test (GroupOwnersSection.test.js); here it
+// only has to receive the members and the owner ids.
+jest.mock('./components/GroupOwnersSection', () => ({
+  __esModule: true,
+  default: (props) => (
+    <div data-testid="group-owners-section" data-members={props.members.length} data-owners={props.value.join(',')} />
+  ),
+}));
+
 jest.mock('./components/GroupPluginResourcesSection', () => ({
   __esModule: true,
   default: props => (
@@ -275,6 +284,8 @@ describe('GroupForm Component', () => {
     error: null,
     selectedUsers: [{ id: '1', name: 'User 1' }],
     setSelectedUsers: mockSetSelectedUsers,
+    selectedOwnerIds: [],
+    setSelectedOwnerIds: jest.fn(),
     selectedCatalogs: [{ value: '1', label: 'Catalog 1' }],
     setSelectedCatalogs: mockSetSelectedCatalogs,
     selectedDataCatalogs: [{ value: '2', label: 'Data Catalog 1' }],
