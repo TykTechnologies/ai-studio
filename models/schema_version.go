@@ -237,7 +237,13 @@ const (
 	//     the Compliance overview's window counts. Built outside
 	//     AutoMigrate (models.ConcurrentIndexes), concurrently in the
 	//     background on Postgres (midsommar-clean-on6s.6).
-	SchemaVersion          = 57
+	// 58: proxy_logs.blocked and block_type, compliance_events.action and
+	//     request_id, with idx_compliance_events_action_time and
+	//     idx_compliance_events_request_id (models.ConcurrentIndexes)
+	//     (nullable or defaulted, additive): policy blocks recorded when
+	//     the request is (midsommar-clean-on6s.5). Older code writes them
+	//     NULL, and NULL rows are classified as before.
+	SchemaVersion          = 58
 	MinReaderSchemaVersion = 42
 )
 
