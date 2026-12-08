@@ -695,8 +695,9 @@ func (e *Evaluator) evaluateEarly(ctx context.Context, rc *runContext, win Windo
 		if err != nil {
 			return res, err
 		}
+		hp := detect.HourProfile(profile)
 		v, ok, err := detect.EvaluateEarly(e.cfg.Detector, detect.EarlyInput{
-			SoFar: soFar, Profile: detect.HourProfile(profile), ElapsedHours: elapsed, DailySamples: bl.Samples,
+			SoFar: soFar, Profile: hp, ElapsedHours: elapsed, DailySamples: bl.Samples,
 			Floors: floors, Sensitivity: rc.sensitivity, Confidence: bl.Confidence,
 		})
 		if err != nil {
@@ -714,7 +715,7 @@ func (e *Evaluator) evaluateEarly(ctx context.Context, rc *runContext, win Windo
 		for i, t := range bl.Starts {
 			base[i] = days.get(s, t)
 		}
-		v.Driver = detect.ClassifyDriver(detectUsage(cur.get(s, win.Start)), detectUsages(base))
+		v.Driver = earlyDriver(cur.get(s, win.Start), base, detect.ExpectedShare(hp, elapsed))
 		c := Candidate{Scope: rc.scope(s.Scope), Currency: s.Currency, Metric: detect.MetricCost, Type: TypeEarlySignal, Window: win, Verdict: v}
 		cands = append(cands, judged{cand: c, starts: bl.Starts, length: soFarEnd.Sub(win.Start), from: win.Start, to: soFarEnd})
 	}
@@ -744,6 +745,19 @@ func anomalyType(kind RunKind) AnomalyType {
 		return TypeEarlySignal
 	}
 	return TypeHourly
+}
+
+// earlyDriver classifies an early signal's driver: the day so far is
+// compared with the expected share of each baseline day (the share the
+// projection divides by), not the whole day, which would understate the
+// volume ratio. Tokens per request and cost per token do not depend on the
+// share.
+func earlyDriver(soFar usage, base []usage, share float64) detect.Driver {
+	scaled := make([]usage, len(base))
+	for i, u := range base {
+		scaled[i] = usage{Cost: u.Cost * share, Tokens: u.Tokens * share, Requests: u.Requests * share}
+	}
+	return detect.ClassifyDriver(detectUsage(soFar), detectUsages(scaled))
 }
 
 func detectUsage(u usage) detect.Usage {

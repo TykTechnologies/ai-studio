@@ -329,12 +329,29 @@ func TestEarlySignalBeforeDayEnd_Postgres(t *testing.T) {
 			if c.Scope.Type == ScopeApp {
 				app = true
 				assert.Greater(t, c.Verdict.Projected, c.Verdict.Actual)
+				assert.Equal(t, detect.DriverVolume, c.Verdict.Driver, "five times the requests")
 				assert.True(t, c.Window.End.After(s.ds.EvaluateAt[0]))
 			}
 		}
 		assert.True(t, app)
 		assert.NotEmpty(t, ofType(cs, TypeHourly), "the last complete hour raises too")
 	})
+}
+
+// The early signal's driver compares the day so far with the same expected
+// share of the baseline days (midsommar-clean-rnnk.92).
+func TestEarlyDriverScalesTheBaselineToTheShare(t *testing.T) {
+	whole := usage{Requests: 2400, Tokens: 2_400_000, Cost: 24_000}
+	base := []usage{whole, whole, whole, whole, whole, whole, whole}
+	// A third of the day gone at twice the usual volume: fewer requests
+	// than a whole baseline day, double the expected share.
+	twice := usage{Requests: 1600, Tokens: 1_600_000, Cost: 16_000}
+	assert.Equal(t, detect.DriverUnknown, detect.ClassifyDriver(detectUsage(twice), detectUsages(base)), "whole days understate volume")
+	assert.Equal(t, detect.DriverVolume, earlyDriver(twice, base, 1.0/3))
+	// The usual volume with three times the tokens per request: size,
+	// whatever the share.
+	bigger := usage{Requests: 800, Tokens: 2_400_000, Cost: 24_000}
+	assert.Equal(t, detect.DriverSize, earlyDriver(bigger, base, 1.0/3))
 }
 
 // AC6: $0.20/h to $1.50/h raises (the $1 floor).
