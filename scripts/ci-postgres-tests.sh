@@ -133,6 +133,9 @@ agenttrace|.||AgentTrace|Capture|AGENT_TRACE_TEST_POSTGRES_DSN|./models/ ./analy
 ent-agenttrace|enterprise|enterprise||AGENT_TRACE_TEST_POSTGRES_DSN|./features/agenttracing/...
 ent-audit|enterprise|enterprise|||./features/audit/...
 ent-webhooks|enterprise|enterprise|_Postgres||./features/webhooks/
+# Spend anomaly detection (TAS-64): the traffic generator's database and
+# edge paths, and the roll-up, evaluation and lifecycle on Postgres.
+spend-anomalies|.||_Postgres||./services/spendanomaly/...
 # The pricing regression suite's budget side (spend read through the budget
 # service after price and period edge cases).
 ent-budget|enterprise|enterprise|TestPricingRegression||./features/budget/

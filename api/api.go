@@ -31,6 +31,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/licensing"
 	"github.com/TykTechnologies/midsommar/v2/services/marketplace_management"
 	"github.com/TykTechnologies/midsommar/v2/services/plugin_security"
+	"github.com/TykTechnologies/midsommar/v2/services/spendanomaly"
 	"github.com/TykTechnologies/midsommar/v2/services/sso"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
@@ -81,6 +82,9 @@ type API struct {
 	auth          *auth.AuthService
 	proxy         *proxy.Proxy
 	clusterStatus ClusterStatusFunc
+	// spendAnomalyRunner runs the spend anomaly harness's evaluations (see
+	// SetSpendAnomalyRunner).
+	spendAnomalyRunner spendanomaly.Runner
 	// dbReadyGrace is DATABASE_READY_GRACE (see SetDatabaseReadyGrace).
 	dbReadyGrace time.Duration
 	// frontend holds the built admin UI, rooted at its build directory.
@@ -1253,6 +1257,7 @@ func (a *API) setupRoutes() error {
 
 	// Agent Call Tracing read API (Enterprise; 402 in CE)
 	a.registerAgentTracingRoutes(v1)
+	a.registerSpendAnomalyHarnessRoutes(v1, spendAnomalyHarnessEnabled())
 
 	// Webhook routes (Enterprise feature). Approving, testing and replaying
 	// send platform data to an external URL, so they need execute; every
