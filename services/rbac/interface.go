@@ -145,6 +145,39 @@ var ProjectRoleNames = map[string]string{
 	models.ProjectRoleCoordinator: "Project Coordinator",
 }
 
+// ProjectRoleAction is one action of the DESIGN section 10 matrix that a
+// project role allows, on the assigned project only.
+type ProjectRoleAction struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+}
+
+// The project role actions (DESIGN section 10). They are not catalogue
+// permissions: nothing grants them but a project role, and only on the
+// assigned project.
+var (
+	ProjectActionRead = ProjectRoleAction{Key: "project:read",
+		Label: "View the project, its assets, Leads and Coordinators, members, invites, budget report, governance views and exports"}
+	ProjectActionInvites = ProjectRoleAction{Key: "project:invites",
+		Label: "Invite people to the project; resend and revoke its invites"}
+	ProjectActionMembers = ProjectRoleAction{Key: "project:members",
+		Label: "Suspend, reactivate and remove the project's members"}
+	ProjectActionAssets = ProjectRoleAction{Key: "project:assets",
+		Label: "Edit the project's assets: add only assets they could use in an App of their own, remove any; the privacy check always applies"}
+	ProjectActionAllocations = ProjectRoleAction{Key: "project:allocations",
+		Label: "Set the project's default and per-member allocations"}
+)
+
+// ProjectRoleActions lists, by role slug, exactly what each project role
+// allows on its assigned project. Everything else (name, budget code,
+// Workspace, budget ceiling, period, enforcement and reset, archive,
+// delete, Leads and Coordinators, edge pushes, settings) needs projects
+// write.
+var ProjectRoleActions = map[string][]ProjectRoleAction{
+	models.SystemRoleProjectCoordinator: {ProjectActionRead, ProjectActionInvites, ProjectActionMembers},
+	models.SystemRoleProjectLead:        {ProjectActionRead, ProjectActionInvites, ProjectActionMembers, ProjectActionAssets, ProjectActionAllocations},
+}
+
 // ProjectRoleSlugOf maps a project role to its role slug.
 func ProjectRoleSlugOf(role string) string {
 	switch role {

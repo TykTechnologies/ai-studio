@@ -79,9 +79,12 @@ type RoleAttributes struct {
 	IsSystem    bool   `json:"is_system"`
 	// ProjectRole marks the Project Lead and Project Coordinator roles:
 	// read-only here, held on assigned projects only and assigned on a
-	// project's page, never through role bindings (DESIGN D13).
-	ProjectRole bool     `json:"project_role"`
-	Permissions []string `json:"permissions"`
+	// project's page, never through role bindings (DESIGN D13). They hold
+	// no catalogue permissions; ProjectActions lists exactly what they
+	// allow on the assigned project.
+	ProjectRole    bool                     `json:"project_role"`
+	ProjectActions []rbac.ProjectRoleAction `json:"project_actions,omitempty"`
+	Permissions    []string                 `json:"permissions"`
 	// OrphanedPermissions are held permissions whose resource is not in the
 	// catalogue right now: grants on a plugin that is uninstalled or not
 	// loaded. They stay on the role and take effect again when the plugin
@@ -169,6 +172,7 @@ func serializeRole(r *models.Role, counts rbac.RoleCounts) RoleResponse {
 			Description:         r.Description,
 			IsSystem:            r.IsSystem,
 			ProjectRole:         models.IsProjectRoleSlug(r.Slug),
+			ProjectActions:      rbac.ProjectRoleActions[r.Slug],
 			Permissions:         perms,
 			OrphanedPermissions: orphaned,
 			UsersCount:          counts.Users,
