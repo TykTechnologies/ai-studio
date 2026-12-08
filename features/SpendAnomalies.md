@@ -234,7 +234,7 @@ An open anomaly is updated only by candidates and in-band windows of its own gra
 | `size` | tokens per request |
 | `mix` | cost per token (for example a switch to a pricier model) |
 
-A ratio with a zero on either side is skipped. If none can be computed, or none rose, the driver is unknown (empty). For an early signal, the window is the day so far.
+A ratio with a zero on either side is skipped. If none can be computed, or none rose, the driver is unknown (empty). For an early signal, the window is the day so far, and each baseline day's totals are scaled by the expected share the projection divides by, so a volume surge early in the day is not understated; tokens per request and cost per token do not depend on the share.
 
 ### Contributors
 
