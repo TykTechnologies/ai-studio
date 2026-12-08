@@ -422,12 +422,14 @@ func TestPricingRegression_RecalcVolume(t *testing.T) {
 		}
 		insert := func(r models.LLMChatRecord, n int) {
 			step := 180 * 24 * time.Hour / time.Duration(n)
-			batch := make([]models.LLMChatRecord, 0, 1000)
+			// 500 rows: SQLite takes at most 32766 bound variables a
+			// statement, and a chat record has more than 32 columns.
+			batch := make([]models.LLMChatRecord, 0, 500)
 			for i := 0; i < n; i++ {
 				r.TimeStamp = env.day0.Add(time.Duration(i) * step)
 				batch = append(batch, r)
 				if len(batch) == cap(batch) || i == n-1 {
-					require.NoError(t, env.db.CreateInBatches(batch, 1000).Error)
+					require.NoError(t, env.db.CreateInBatches(batch, 500).Error)
 					batch = batch[:0]
 				}
 			}

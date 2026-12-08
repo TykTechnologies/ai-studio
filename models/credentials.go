@@ -61,6 +61,16 @@ type Credential struct {
 	// current Studio has migrated yet; such a row is found by nothing.
 	SecretHash *string `json:"-" gorm:"column:secret_hash;size:80;uniqueIndex"`
 	Active     bool    `json:"active" gorm:"default:false"`
+	// Kind is CredentialKindApp ("", every App key) or
+	// CredentialKindPersonal (a user's personal project key, UserID set,
+	// owned by no App). One live personal key per user
+	// (idx_credentials_personal_user).
+	Kind   string `json:"kind" gorm:"size:16;not null;default:''"`
+	UserID *uint  `json:"user_id" gorm:"index"`
+	// SuspendedReason says why an inactive credential was switched off by
+	// its project rather than revoked (CredentialSuspended*), so it can be
+	// resumed; empty otherwise.
+	SuspendedReason string `json:"suspended_reason" gorm:"size:32;not null;default:''"`
 
 	// stored is the secret as it is in the database, kept while Secret
 	// holds secrets.RefusedCredential (it could not be opened), so that

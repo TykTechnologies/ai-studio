@@ -544,6 +544,11 @@ func init() {
 		Description: "App credentials. Reading a credential reveals its secret."})
 	Register(Resource{Key: "mcp-credentials", Scope: ScopeWorkspaceParent, ScopeParent: "apps", Label: "MCP credentials", Group: "AI Portal", Actions: crudx, Sensitive: true, Privileged: true,
 		Description: "Tyk access keys minted for Apps that use MCP servers. Execute mints, rotates, suspends, revokes and applies widening changes."})
+	// Projects (Enterprise): billable budget codes with their asset set,
+	// members and budget. Project Leads and Coordinators hold a fixed set
+	// on their own projects through project_roles, not through bindings.
+	Register(Resource{Key: "projects", Scope: ScopeWorkspaceFull, Label: "Projects", Group: "AI Portal", Actions: crud, Privileged: true,
+		Description: "Projects: budget codes, the assets members get, members, invites, roles and budgets. Write changes them (budget and asset changes included); delete removes a project with no spend."})
 	Register(Resource{Key: "edges", Label: "Edge gateways", Group: "AI Portal", Actions: crudx,
 		Description: "Edge gateway instances, namespaces and configuration sync."})
 

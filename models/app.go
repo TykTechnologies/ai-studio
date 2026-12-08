@@ -35,6 +35,14 @@ type App struct {
 	// TeamID is the team (Group) the App's spend is attributed to, stamped
 	// at creation (see ResolveBudgetTeam).
 	TeamID *uint `json:"team_id" gorm:"index"`
+	// ProjectID is the project the App's spend is charged to: a member App's
+	// project (for good), or the project an administrator pinned an ordinary
+	// App to. Written only by SetAppProject or the member App's insert
+	// (keepProjectOnUpdate, KeepProjectID).
+	ProjectID *uint `json:"project_id" gorm:"index:idx_apps_project_id"`
+	// ManagedByProject marks a member App, created when its owner joined
+	// ProjectID; it changes only through its project (ErrManagedByProject).
+	ManagedByProject bool `json:"managed_by_project" gorm:"not null;default:false"`
 	Metadata        map[string]interface{} `json:"metadata,omitempty" gorm:"serializer:json"`
 	// Hub-and-Spoke Configuration
 	Namespace   string       `json:"namespace" gorm:"default:'';index:idx_app_namespace"`
