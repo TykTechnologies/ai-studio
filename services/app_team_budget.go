@@ -36,6 +36,11 @@ func (s *Service) attributeNewApp(app *models.App, o appOptions) (bool, error) {
 	if o.workspaceID != nil {
 		app.WorkspaceID = *o.workspaceID
 	}
+	// The project pin (or the require_project refusal) is decided before
+	// any budget is allocated.
+	if err := s.attributeNewAppProject(app, o); err != nil {
+		return false, err
+	}
 	if o.teamID != nil {
 		if err := s.validateAppTeam(*o.teamID); err != nil {
 			return false, err

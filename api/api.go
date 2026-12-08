@@ -31,6 +31,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/licensing"
 	"github.com/TykTechnologies/midsommar/v2/services/marketplace_management"
 	"github.com/TykTechnologies/midsommar/v2/services/plugin_security"
+	"github.com/TykTechnologies/midsommar/v2/services/spendanomaly"
 	"github.com/TykTechnologies/midsommar/v2/services/sso"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
@@ -81,6 +82,9 @@ type API struct {
 	auth          *auth.AuthService
 	proxy         *proxy.Proxy
 	clusterStatus ClusterStatusFunc
+	// spendAnomalyRunner runs the spend anomaly harness's evaluations (see
+	// SetSpendAnomalyRunner).
+	spendAnomalyRunner spendanomaly.Runner
 	// dbReadyGrace is DATABASE_READY_GRACE (see SetDatabaseReadyGrace).
 	dbReadyGrace time.Duration
 	// frontend holds the built admin UI, rooted at its build directory.
@@ -577,6 +581,16 @@ func (a *API) setupRoutes() error {
 	authed.GET("/catalog/model-routers/:id", a.getPortalCatalogModelRouter)
 	authed.GET("/catalog/semantic-routers/:id", a.getPortalCatalogSemanticRouter)
 	authed.GET("/catalog/resources/:plugin_id/:slug/:id", a.getPortalCatalogPluginResource)
+	// Projects (Enterprise): the caller's own invites ...
+	authed.GET("/project-invites", a.listMyProjectInvites)
+	authed.POST("/project-invites/:id/decline", a.declineMyProjectInvite)
+	authed.POST("/project-invites/:id/accept", a.acceptMyProjectInvite)
+	// ... and memberships (the member App's key, never called an App here).
+	authed.GET("/projects", a.listMyProjects)
+	authed.GET("/projects/:id", a.getMyProject)
+	authed.POST("/projects/:id/leave", a.leaveMyProject)
+	authed.GET("/projects/:id/key", a.getMyProjectKey)
+	authed.POST("/projects/:id/key/rotate", a.rotateMyProjectKey)
 	authed.GET("/apps", a.getUserApps)
 	authed.GET("/apps/usage-summary", a.getUserAppsUsageSummary)
 	authed.POST("/apps", a.createUserApp)
@@ -702,6 +716,8 @@ func (a *API) setupRoutes() error {
 	v1.GET("/team-budgets/settings", authz.Read("groups"), a.getTeamBudgetSettings)
 	v1.PUT("/team-budgets/settings", authz.Write("groups"), a.setTeamBudgetSettings)
 	v1.PUT("/users/:id/budget-team", authz.Write("users"), a.setUserBudgetTeam)
+	// Projects (Enterprise; CE answers 402)
+	a.registerProjectRoutes(v1)
 	// Licence (Owner only; the handlers check; CE answers 402)
 	v1.GET("/license", authz.AnyAdmin, a.getLicense)
 	v1.DELETE("/license/namespaces/:namespace", authz.AnyAdmin, a.releaseLicensedNamespace)
@@ -1227,6 +1243,11 @@ func (a *API) setupRoutes() error {
 	v1.GET("/analytics/total-cost-per-vendor-and-model", authz.Read("analytics"), a.getTotalCostPerVendorAndModel)
 	v1.GET("/analytics/budget-usage", authz.Read("analytics"), a.getBudgetUsage)
 	v1.GET("/analytics/team-costs", authz.Read("analytics"), a.getTeamCosts)
+	// Project exports: projects the caller may read (handler-scoped);
+	// Leads and Coordinators get through the gate once project roles reach
+	// the evaluator (midsommar-clean-uise.40).
+	v1.InWorkspace().GET("/analytics/projects/export/chargeback", authz.Read("projects"), a.exportProjectChargeback)
+	v1.InWorkspace().GET("/analytics/projects/export/records", authz.Read("projects"), a.exportProjectRecords)
 	v1.GET("/analytics/budget-usage-for-app", authz.Read("analytics"), a.getBudgetUsageForApp)
 	v1.GET("/analytics/app-interactions-over-time", authz.Read("analytics"), a.getAppInteractionsOverTime)
 	v1.GET("/analytics/apps-for-model", authz.Read("analytics"), a.getAppsForModel)
@@ -1253,6 +1274,7 @@ func (a *API) setupRoutes() error {
 
 	// Agent Call Tracing read API (Enterprise; 402 in CE)
 	a.registerAgentTracingRoutes(v1)
+	a.registerSpendAnomalyHarnessRoutes(v1, spendAnomalyHarnessEnabled())
 
 	// Webhook routes (Enterprise feature). Approving, testing and replaying
 	// send platform data to an external URL, so they need execute; every

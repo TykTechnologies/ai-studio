@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/TykTechnologies/midsommar/v2/pkg/semanticrouting/llmclient"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
@@ -365,7 +366,10 @@ func TestJudgeRecord_UsageChargedToTheJudgeLLM(t *testing.T) {
 	svc := newJudgeSvc()
 
 	sink := newEventSink()
-	_, _ = NewFilterRunner(judgeFilter(t, guardrails.ActionBlock, nil)).RunScript(judgeInput(sink, judgeBody), svc)
+	in := judgeInput(sink, judgeBody)
+	judged := requestid.New()
+	in.Context["request_id"] = judged
+	_, _ = NewFilterRunner(judgeFilter(t, guardrails.ActionBlock, nil)).RunScript(in, svc)
 	sink.wait(t, 1, 5*time.Second)
 
 	var recs []*models.LLMChatRecord
@@ -384,6 +388,10 @@ func TestJudgeRecord_UsageChargedToTheJudgeLLM(t *testing.T) {
 	}
 	if want := models.ChatRecordCost("openai", 1, 2, 0, 0, 100, 10, 0, 0); r.Cost != want {
 		t.Errorf("cost = %v, want %v", r.Cost, want)
+	}
+	// The judge's spend links to the request it judged.
+	if r.RequestID != judged || r.Source != models.RecordSourceStudio {
+		t.Errorf("request_id %q source %q, want %q studio", r.RequestID, r.Source, judged)
 	}
 
 	// A cache hit costs nothing.

@@ -288,7 +288,7 @@ const TokenAuthenticationSettings = () => {
 
         <Section
           title="Auto-provisioning"
-          description="Create an App for an unknown client whose token carries a permission mapped to a template App."
+          description="Create an App for a client that has none, the first time it sends a token, from template Apps chosen by the permissions in the token. While this is off, only clients bound to an App (App > OAuth client) are accepted."
           sx={{ mb: 2 }}
           data-testid="token-auth-provisioning"
         >
@@ -303,75 +303,100 @@ const TokenAuthenticationSettings = () => {
               }
               label="Provision Apps for unknown clients"
             />
-            <FormControlLabel
-              control={
-                <Switch
-                  checked={!!provisioning.require_approval}
-                  onChange={(e) => setProvisioning((p) => ({ ...p, require_approval: e.target.checked }))}
+            {provisioning.auto_provision_enabled ? (
+              <>
+                <FormControlLabel
+                  control={
+                    <Switch
+                      checked={!!provisioning.require_approval}
+                      onChange={(e) => setProvisioning((p) => ({ ...p, require_approval: e.target.checked }))}
+                    />
+                  }
+                  label="Require approval before a provisioned App can be used"
                 />
-              }
-              label="Require approval before a provisioned App can be used"
-            />
-            <Autocomplete
-              options={users}
-              value={systemUser}
-              getOptionLabel={(u) => (u.email ? `${u.name} (${u.email})` : u.name)}
-              isOptionEqualToValue={(a, b) => a.id === b.id}
-              onChange={(_, u) => setProvisioning((p) => ({ ...p, system_user_id: u ? u.id : null }))}
-              sx={{ maxWidth: 480 }}
-              renderInput={(params) => <TextField {...params} label="System user" helperText="Owns the provisioned Apps." />}
-            />
-            {numberField(provisioning, setProvisioning, "provision_timeout_seconds", "Provisioning timeout (seconds)", "3 to 30. How long an edge waits for AI Studio to provision the App.")}
+                <Autocomplete
+                  options={users}
+                  value={systemUser}
+                  getOptionLabel={(u) => (u.email ? `${u.name} (${u.email})` : u.name)}
+                  isOptionEqualToValue={(a, b) => a.id === b.id}
+                  onChange={(_, u) => setProvisioning((p) => ({ ...p, system_user_id: u ? u.id : null }))}
+                  sx={{ maxWidth: 480 }}
+                  renderInput={(params) => <TextField {...params} label="System user" helperText="Owns the provisioned Apps." />}
+                />
+                {numberField(provisioning, setProvisioning, "provision_timeout_seconds", "Provisioning timeout (seconds)", "3 to 30. How long an edge waits for AI Studio to provision the App.")}
+
+                <Box data-testid="token-auth-mappings">
+                  <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 2, mb: 1 }}>
+                    <Box sx={{ minWidth: 0 }}>
+                      <Typography variant="headingSmall" component="h3">
+                        Template mappings
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                        Decide which App a client gets. The values in the client's token's permissions claim (set on
+                        each issuer) are compared with the Permission of each mapping. The new App copies the template
+                        Apps of every mapping that matches: all of their LLMs, tools and data sources, and the largest
+                        of their budgets. A client that matches no mapping gets no App and is refused. Mappings are
+                        saved as soon as you add, edit or remove them.
+                      </Typography>
+                    </Box>
+                    <Button onClick={() => setEditingMapping(null)} sx={{ flexShrink: 0 }}>
+                      Add mapping
+                    </Button>
+                  </Box>
+                  <SectionMessage message={messages.mappings} onClose={() => say("mappings", null, null)} />
+                  {mappings.length === 0 ? (
+                    <Typography variant="body2" color="text.secondary">
+                      No template mappings yet. Auto-provisioning needs at least one: map a permission your identity
+                      provider grants to clients, such as billing.read, to an App set up as the template for those
+                      clients.
+                    </Typography>
+                  ) : (
+                    <Table size="small" aria-label="Template mappings">
+                      <TableHead>
+                        <TableRow>
+                          <TableCell>Permission</TableCell>
+                          <TableCell>Template App</TableCell>
+                          <TableCell>Description</TableCell>
+                          <TableCell>Approval</TableCell>
+                          <TableCell align="right">Actions</TableCell>
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {mappings.map((m) => (
+                          <TableRow key={m.id}>
+                            <TableCell>{m.permission_tag}</TableCell>
+                            <TableCell>{appName(m.template_app_id)}</TableCell>
+                            <TableCell>{m.description}</TableCell>
+                            <TableCell>{approvalLabel(m.require_approval)}</TableCell>
+                            <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                              <Button size="small" onClick={() => setEditingMapping(m)}>
+                                Edit
+                              </Button>
+                              <Button size="small" color="error" onClick={() => setDeleting({ kind: "mapping", item: m })}>
+                                Remove
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  )}
+                </Box>
+              </>
+            ) : (
+              mappings.length > 0 && (
+                <Typography variant="body2" color="text.secondary" data-testid="token-auth-mappings-kept">
+                  {mappings.length === 1 ? "1 template mapping is" : `${mappings.length} template mappings are`} kept
+                  and used again when auto-provisioning is turned back on.
+                </Typography>
+              )
+            )}
             <Box>
               <PrimaryButton onClick={() => saveSettings("provisioning", provisioning)} disabled={busy}>
                 Save
               </PrimaryButton>
             </Box>
           </Stack>
-        </Section>
-
-        <Section
-          title="Template mappings"
-          sx={{ mb: 2 }}
-          data-testid="token-auth-mappings"
-          actions={<Button onClick={() => setEditingMapping(null)}>Add mapping</Button>}
-        >
-          <SectionMessage message={messages.mappings} onClose={() => say("mappings", null, null)} />
-          {mappings.length === 0 ? (
-            <Typography variant="body2" color="text.secondary">
-              No template mappings yet.
-            </Typography>
-          ) : (
-            <Table size="small" aria-label="Template mappings">
-              <TableHead>
-                <TableRow>
-                  <TableCell>Permission</TableCell>
-                  <TableCell>Template App</TableCell>
-                  <TableCell>Description</TableCell>
-                  <TableCell>Approval</TableCell>
-                  <TableCell align="right">Actions</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {mappings.map((m) => (
-                  <TableRow key={m.id}>
-                    <TableCell>{m.permission_tag}</TableCell>
-                    <TableCell>{appName(m.template_app_id)}</TableCell>
-                    <TableCell>{m.description}</TableCell>
-                    <TableCell>{approvalLabel(m.require_approval)}</TableCell>
-                    <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
-                      <Button size="small" onClick={() => setEditingMapping(m)}>
-                        Edit
-                      </Button>
-                      <Button size="small" color="error" onClick={() => setDeleting({ kind: "mapping", item: m })}>
-                        Remove
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
         </Section>
       </ContentBox>
 

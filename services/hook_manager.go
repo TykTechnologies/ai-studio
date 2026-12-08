@@ -121,6 +121,8 @@ func (m *HookManager) ExecuteHooks(
 				models.KeepAllowInternalHost(currentObject, modifiedObj)
 				// Nor move it to another Workspace (or out of one).
 				models.KeepWorkspaceID(currentObject, modifiedObj)
+				// Nor pin, unpin or re-home an App's project.
+				models.KeepProjectID(currentObject, modifiedObj)
 				currentObject = modifiedObj
 				result.ModifiedObject = modifiedObj
 			}

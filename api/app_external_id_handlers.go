@@ -35,10 +35,11 @@ import (
 // DEFAULT_APP_BUDGET, active when the caller may publish); on update an
 // omitted one keeps its stored value, and a sent one is compared and
 // written (a change of is_active needs apps:publish, as on PATCH). So are
-// team_id, tracing, plugin_resources and the Enterprise MCP server and
-// router bindings, as on PATCH. The object checks (appUpdateGate) run
-// before the no-op compare. The credential is never part of the
-// spec: a create mints it as POST does, and an update never touches it.
+// team_id, project_id (null unpins), tracing, plugin_resources and the
+// Enterprise MCP server and router bindings, as on PATCH. The object
+// checks (appUpdateGate) run before the no-op compare. The credential is
+// never part of the spec: a create mints it as POST does, and an update
+// never touches it.
 
 // appApplyRequestKey holds a PUT's parsed body between decode and apply.
 const appApplyRequestKey = "app_apply_request"
@@ -200,6 +201,7 @@ func (a *API) decodeAppApply(c *gin.Context) (*models.App, bool) {
 		desired.Datasources = append(desired.Datasources, models.Datasource{ID: id})
 	}
 	desired.TeamID = attrs.TeamID
+	desired.ProjectID = attrs.ProjectID
 	if attrs.Tracing != nil {
 		desired.Tracing = *attrs.Tracing
 	}
@@ -272,6 +274,8 @@ type appSpec struct {
 	// Compared only when the body sends them (as PATCH writes them).
 	TeamID            *uint                      `json:"team_id,omitempty"`
 	TeamSent          bool                       `json:"team_sent,omitempty"`
+	ProjectID         *uint                      `json:"project_id,omitempty"` // null unpins
+	ProjectSent       bool                       `json:"project_sent,omitempty"`
 	Tracing           *models.AppTracingSettings `json:"tracing,omitempty"`
 	PluginResources   map[string][]string        `json:"plugin_resources,omitempty"`
 	MCPServerIDs      []uint                     `json:"mcp_server_ids,omitempty"`
@@ -332,6 +336,9 @@ func (a *API) appOwned(req *appApplyRequest) func(*models.App) any {
 		}
 		if has("team_id") {
 			spec.TeamSent, spec.TeamID = true, app.TeamID
+		}
+		if has("project_id") {
+			spec.ProjectSent, spec.ProjectID = true, app.ProjectID
 		}
 		if has("tracing") {
 			tracing := app.Tracing

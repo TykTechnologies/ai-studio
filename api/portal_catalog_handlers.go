@@ -1009,7 +1009,7 @@ func (a *API) getUserAppsUsageSummary(c *gin.Context) {
 	if !ok {
 		return
 	}
-	apps, _, _, err := a.service.ListAppsByUserID(user.ID, 0, 0, true, "")
+	apps, _, _, err := a.service.ListAppsByUserID(user.ID, 0, 0, true, "", models.ExcludeMemberApps)
 	if err != nil {
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		return

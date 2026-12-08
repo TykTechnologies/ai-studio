@@ -169,6 +169,21 @@ func InitModels(db *gorm.DB) error {
 		&EndpointTokenAuth{},
 		// Workspaces: the owner of every stamped object (workspace.go)
 		&Workspace{},
+		// Spend anomaly detection (TAS-64, spend_anomaly.go)
+		&SpendRollupHour{},
+		&SpendAnomalyExclusion{},
+		&SpendAnomalyState{},
+		&SpendAnomaly{},
+		&SpendAnomalyOutbox{},
+		&SpendAnomalyMute{},
+		&SpendAnomalySettings{},
+		// Projects (Enterprise; tables exist in CE, unused; project.go)
+		&Project{},
+		&ProjectAsset{},
+		&ProjectMember{},
+		&ProjectInvite{},
+		&ProjectRole{},
+		&ProjectSettings{},
 	); err != nil {
 		return err
 	}
@@ -176,6 +191,12 @@ func InitModels(db *gorm.DB) error {
 	// external_id: the partial unique index on every table embedding
 	// ExternalRef (external_ref.go). Runs on every start (IF NOT EXISTS).
 	if err := EnsureExternalIDIndexes(db); err != nil {
+		return err
+	}
+	if err := ensureSpendAnomalyExternalIDIndexes(db); err != nil {
+		return err
+	}
+	if err := ensureProjectIndexes(db); err != nil {
 		return err
 	}
 

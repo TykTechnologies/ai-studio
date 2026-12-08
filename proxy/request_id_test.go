@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 
@@ -41,6 +42,19 @@ func TestRequestID_OneIDPerRequestAcrossTheLoopbackAndFailover(t *testing.T) {
 	for _, l := range logs {
 		assert.Equal(t, id, l.RequestID, "attempt on LLM %d", l.LLMID)
 		assert.Equal(t, "lb-7f3a", l.ClientRequestID, "attempt on LLM %d", l.LLMID)
+	}
+
+	// The spend records (each rung that yields usage gets one) carry the
+	// same id, so they link to the request's proxy logs, and say Studio
+	// wrote them.
+	var recs []models.LLMChatRecord
+	require.Eventually(t, func() bool {
+		recs = nil
+		return h.db.Find(&recs).Error == nil && len(recs) == 2
+	}, 5*time.Second, 20*time.Millisecond)
+	for _, r := range recs {
+		assert.Equal(t, id, r.RequestID, "record on LLM %d", r.LLMID)
+		assert.Equal(t, models.RecordSourceStudio, r.Source)
 	}
 
 	// A second request gets its own id.

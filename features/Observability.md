@@ -222,7 +222,10 @@ The core metrics can also be pushed to an OpenTelemetry collector over OTLP
     `otlp`, or credentials over cleartext) is logged as `OTLP metrics push
     disabled`, and metrics run without push.
   - A collector that cannot be reached is logged as a warning (`OTLP metrics
-    export failed`), at most once a minute, with the count of failed exports.
+    export failed`), at most once a minute, with the count of failed exports
+    (`failed_exports`), and a final count on shutdown. See [Export failures
+    and OTel errors](#export-failures-and-otel-errors) for the logger and
+    redaction.
 - **Shutdown:** on graceful shutdown (Studio `Stop`, microgateway `Shutdown`)
   the last interval is flushed, bounded by 5 seconds.
 - **Embedders:** a host that passes its own MeterProvider
@@ -289,6 +292,12 @@ below for the full enablement rule). The legacy `ENABLE_TRACING` and
   the protocol. The endpoint is not logged, because it may carry an ingest
   token. A configuration error is logged as `Tracing disabled`, and the
   process runs without export.
+- **Export failures:** a span export that fails (for example, an
+  unreachable collector) is logged as a warning, `tracing: OTLP span export
+  failed; retrying with the next batch`, at most once a minute with the count
+  of failed exports (`failed_exports`), and a final count on shutdown. The
+  batch processor gets no error, so nothing reaches the SDK's default
+  handler. See [Export failures and OTel errors](#export-failures-and-otel-errors).
 - **Embedders:** a host that passes its own `TracerProvider` (`tracing.Use`)
   bypasses all of this.
 
@@ -392,7 +401,7 @@ analysis):
 
 `pkg/otelsetup` is the one place OTLP export is set up. Core tracing, core
 metrics and the Enterprise agent-trace export all build on it. It is CE code
-and does not import the enterprise module. It does three things.
+and does not import the enterprise module. It does four things.
 
 **It decides, per signal, whether to export and over which protocol**
 (`ResolveTraces(LegacyTraceConfig)`, `ResolveMetrics()`). This follows the
@@ -485,6 +494,39 @@ timeout and retry for up to 1 min.
 - Credential headers from `AuthHeaders` replace a configured header of the
   same name, in any case.
 
+<a id="export-failures-and-otel-errors"></a>
+**It reports export failures and OTel errors through zerolog**
+(`pkg/otelsetup/failures.go`).
+Without this, the SDK's default error handler printed every failed batch
+through the standard library `log`, outside the configured logger and with no
+rate limit.
+- `FailureReporter` turns repeated failures into one warning per interval
+  (`DefaultReportInterval`, one minute) with a count of the failures since the
+  last warning, and `Flush` reports what is left on shutdown. The span
+  exporter wrapper in `tracing.Init` and the metrics exporter wrapper in
+  `metrics.OTLPOptions` both use it (`failed_exports`).
+- `InstallErrorHandler` (once per process) sets the OpenTelemetry global error
+  handler to a rate-limited warning with an `otel_errors` count, for every
+  other OTel error (a full queue, dropped spans, propagation errors).
+  `tracing.Init` and `metrics.OTLPOptions` call it when export is on, which
+  covers Studio, the edge and metrics-only deployments.
+- Everything is logged through `logger.Current()` at the time of each line:
+  Studio's configured logger, a host's `Options.Logger`, or the edge's own
+  logger (in its `LOG_FORMAT` and `LOG_LEVEL`).
+- `Redact` cleans the error text first. It removes the userinfo, query string
+  and fragment of any URL, the values of the
+  `OTEL_EXPORTER_OTLP_[TRACES_|METRICS_]HEADERS` headers, and the value of any
+  credential-looking `name=value` or `name: value` pair (quoted, escaped, or
+  inside a printed header map). The endpoint checks above already refuse
+  credentials in an endpoint URL, so this is a second layer.
+- **Embedding hosts:** `studio.New` leaves the error handler to the host
+  (`LeaveErrorHandlerToHost`) only when the host supplies its own
+  `TracerProvider` or `MeterProvider`, since the OTel globals are then the
+  host's. With only a host `Logger`, Studio still sets up its own export, so
+  it installs the handler, which logs through that `Logger`.
+- The SDK's internal diagnostic logger (stdr, mostly configuration-time
+  messages) is not routed yet.
+
 **It builds the resource** (`Resource(ctx, Identity)`): `service.name`,
 `service.version`, `service.instance.id`, `tyk.edition` (`ce` | `ent`) and
 `tyk.plane` (`control` | `edge`). `OTEL_RESOURCE_ATTRIBUTES` and
@@ -518,10 +560,23 @@ span when export is on, or the caller's `traceparent` when it is off. With
 export off, `span_id` is then the caller's span.
 
 - **Where the hook is installed:** Studio's `logger.Init` adds it to Studio's
-  logger and zerolog's global logger. The microgateway's `setupEarlyLogging`
-  adds it to the global logger. A host that embeds Studio and passes its own
-  logger to `logger.Use` keeps that logger unchanged; it can add
-  `logger.TraceHook` itself.
+  logger and zerolog's global logger. The microgateway's `buildLogger`
+  (`cmd/microgateway/main.go`) adds it to the logger it builds in both
+  `LOG_FORMAT`s. `setupEarlyLogging` and `setupLogging` make that the global
+  logger and pass it to `logger.Use`, so Studio-package lines on the edge
+  carry the fields too. A host that embeds Studio and passes its own logger
+  to `logger.Use` keeps that logger unchanged; it can add `logger.TraceHook`
+  itself.
+- **Studio-package lines on the edge (TAS-68):** the microgateway installs its
+  logger with `logger.Use(log.Logger.Level(level))` at the end of
+  `setupEarlyLogging` and of `setupLogging`, so lines that `proxy/` and other
+  Studio packages log through the `logger` package appear in the edge's log,
+  in its `LOG_FORMAT` and at its `LOG_LEVEL` (info when unset). The level is
+  explicit because `logger.Use` takes the package's level from the logger's
+  own, which is trace on a logger without one; `logger.IsDebugEnabled()`
+  would then be true on an info edge. At info the newly visible lines are
+  errors, such as "Upstream URL blocked by SSRF policy", not per-request
+  lines.
 - **Scope (D4):** request path only. That means `proxy/` and the microgateway's
   request handling: the auth hooks (`internal/api/auth_hooks.go`), the
   response-hook adapter, the request ID middleware and `internal/auth`. Request
@@ -536,8 +591,6 @@ export off, `span_id` is then the caller's span.
     `traceparent` and opens the hop span: request ID lines. Authentication
     runs after it, under the hop (or gateway) span, so its lines correlate.
   - Helpers that have no request in scope, such as `respondWithError`.
-  - Lines logged through the `logger` package on the microgateway, which drops
-    them there (`logger.Log` is a zero value on the edge).
 
 ### Hub and edge RPCs
 

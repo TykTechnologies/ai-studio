@@ -77,6 +77,23 @@ func (s *NotificationService) NotifyTemplate(notificationID string, title string
 	return s.NotifyWithOptions(notificationID, title, content, userFlags, opts)
 }
 
+// SendTemplateEmail renders a template and emails it to an address, with
+// no in-app record: for recipients who may have no account yet (project
+// invites by email). Nothing is sent when no mail service is configured.
+func (s *NotificationService) SendTemplateEmail(to, subject, templatePath string, data interface{}) error {
+	if to == "" {
+		return fmt.Errorf("recipient is required")
+	}
+	content, err := s.renderTemplate(templatePath, data)
+	if err != nil {
+		return fmt.Errorf("error rendering template: %v", err)
+	}
+	if s.mailService == nil {
+		return nil
+	}
+	return s.mailService.SendEmail(to, stripMarkup(subject), content)
+}
+
 // NotifyDirect creates and sends a notification with pre-rendered content
 // (plain text or markdown; the email keeps it as given, the in-app record
 // is reduced to plain text by stripMarkup). Use this when no email template

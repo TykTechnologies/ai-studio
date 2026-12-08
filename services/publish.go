@@ -6,6 +6,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 )
 
 // The Set*Active methods flip an object's live switch and nothing else. They
@@ -91,6 +92,11 @@ func (s *Service) SetAppActive(id uint, active bool, userID uint) (*models.App, 
 	}
 	if app.IsActive == active {
 		return app, nil
+	}
+	if app.ManagedByProject {
+		// A member App is live while its membership is: suspend or remove
+		// the member instead.
+		return nil, projects.ErrManagedByProject.WithMessage("this App is managed by its project, so it is not switched on or off here: suspend, reactivate or remove the member instead")
 	}
 	if err := s.DB.Model(&models.App{}).Where("id = ?", id).Update("is_active", active).Error; err != nil {
 		return nil, err

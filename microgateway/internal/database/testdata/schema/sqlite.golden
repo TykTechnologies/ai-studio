@@ -413,6 +413,7 @@ TABLE native_resources
   column `user_id` integer
   column `on_behalf_of` text
   column `acting_agent` text
+  column `project_id` integer
   column `resource_type` text NOT NULL
   column `vendor_resource_id` text NOT NULL
   column `parent_id` integer

@@ -34,6 +34,16 @@ const (
 	DecisionRequest RequestKind = "decision"
 )
 
+// Where a spend record was written (LLMChatRecord.Source). Older rows hold
+// NULL: unknown.
+const (
+	// RecordSourceStudio: written by Studio itself (its embedded gateway,
+	// chat, guardrail judge runs).
+	RecordSourceStudio = "studio"
+	// RecordSourceEdge: reported by a Microgateway and ingested by the hub.
+	RecordSourceEdge = "edge"
+)
+
 // LLMChatRecord logs usage for cost and analytics.
 //
 // Rows are insert-only: never update or delete them. The hub budget sync
@@ -51,7 +61,7 @@ type LLMChatRecord struct {
 	PromptTokens           int
 	ResponseTokens         int
 	TotalTokens            int
-	TimeStamp              time.Time `gorm:"index:idx_llm_chat_records_time;index:idx_llm_chat_records_app_time,priority:2;index:idx_llm_chat_records_llm_time,priority:2;index:idx_llm_chat_records_team_time,priority:2;index:idx_llm_chat_records_kind_time,priority:2"`
+	TimeStamp              time.Time `gorm:"index:idx_llm_chat_records_time;index:idx_llm_chat_records_app_time,priority:2;index:idx_llm_chat_records_llm_time,priority:2;index:idx_llm_chat_records_team_time,priority:2;index:idx_llm_chat_records_kind_time,priority:2;index:idx_llm_chat_records_project_time,priority:2"`
 	UserID                 uint      `gorm:"index"`
 	Choices                int
 	ToolCalls              int
@@ -70,6 +80,12 @@ type LLMChatRecord struct {
 	// TeamID is the team the spend is attributed to: the App's team for
 	// proxy and edge traffic, the user's budget team for chat.
 	TeamID *uint `gorm:"index:idx_llm_chat_records_team_time,priority:1"`
+	// ProjectID and BudgetCode are the project the spend is charged to and
+	// its budget code when the record was written (a snapshot: renaming the
+	// code never rewrites history). The App's project for proxy and edge
+	// traffic, the chat session's for chat. NULL and '' when none.
+	ProjectID  *uint  `gorm:"index:idx_llm_chat_records_project_time,priority:1"`
+	BudgetCode string `gorm:"size:64"`
 	// OnBehalfOf and ActingAgent are who the call was for and the agent that
 	// made it, when an auth plugin said (a delegated token's sub, and its act
 	// or azp). UserID stays the App owner. Audit only.
@@ -101,6 +117,19 @@ type LLMChatRecord struct {
 	// Cost (the list cost or the cost is 0). NULL on older and edge rows
 	// until a recalculation records the ratio.
 	PriceMultiplier *float64
+	// RequestID is the gateway's id for the request: the same value as
+	// proxy_logs.request_id (pkg/requestid, the X-Tyk-AI-Request-ID the
+	// gateway answered with), so a spend record and its proxy log rows (one
+	// per failover attempt) can be linked; for an edge row the value its
+	// proxy log row gets; for a native batch the id of the call that
+	// settled it. Not unique: a guardrail judge run's record carries the id
+	// of the request it judged. Empty when the call had no gateway request
+	// (chat); NULL on older rows.
+	RequestID string `gorm:"size:64;index:idx_llm_chat_records_request_id"`
+	// Source is where the record was written: RecordSourceStudio (the
+	// embedded gateway, chat, guardrail judge runs) or RecordSourceEdge
+	// (ingested from a Microgateway). NULL on older rows.
+	Source string `gorm:"size:16"`
 }
 
 // LLMChatLogEntry for storing extra logs
@@ -371,6 +400,8 @@ type ProxyLog struct {
 	// row per attempt, so request counts should filter failover_attempt = 0.
 	FailoverFromLLMID *uint `gorm:"index:idx_proxy_logs_failover_from"`
 	FailoverAttempt   int   `gorm:"default:0"`
+	// ProjectID is the project the request was charged to, if any.
+	ProjectID *uint
 	// Router fields are set when the request was addressed to a router: its
 	// kind ("model_router"), slug, the pool or route that matched, and why
 	// (RouteReason, a small fixed set).

@@ -246,6 +246,7 @@ func (h *DatabaseHandler) startWorker() {
 				logger.Warnf("Error creating tool call record: %s", sanitizeError(err))
 			}
 		case proxyLog := <-h.proxyLogChan:
+			h.teams.stampLogs([]*models.ProxyLog{proxyLog})
 			err := h.createRecordWithRetry(func() error {
 				return h.db.Create(proxyLog).Error
 			})
@@ -276,6 +277,7 @@ func (h *DatabaseHandler) startWorker() {
 					Msg("Created chat record batch")
 			}
 		case logs := <-h.proxyLogBatchChan:
+			h.teams.stampLogs(logs)
 			startTime := time.Now()
 			err := h.createRecordWithRetry(func() error {
 				return h.db.CreateInBatches(logs, 100).Error

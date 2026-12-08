@@ -5,7 +5,7 @@ The automated reviewer (`.github/workflows/claude-review.yml`) reads this on eve
 ## Block the PR for
 
 - **Security.** Changes to authentication or RBAC (`auth/`, the middleware in `api/`, `microgateway/internal/auth/`), App key and credential checks (`proxy/`, `secrets/`), edge authentication over gRPC (`grpc/`, `microgateway/internal/grpc/`), or plugin isolation and service scopes (`pkg/plugin_sdk/`, `services/` plugin managers). Also block anything that widens unauthenticated access or weakens the internal-address blocking (`LLM_UPSTREAM_BLOCK_INTERNAL` and its allowlists). Block input reaching SQL, shell commands, file paths or outbound URLs without validation, secrets written to logs, responses or analytics, and tool or datasource privacy scores no longer checked against the LLM's score.
-- **Contract changes with no docs or version note.** This covers REST routes and bodies in `api/` (the swagger in `docs/swagger/` must be regenerated), `proto/` and the hub-to-edge config sync (an older edge must still work with a newer hub, and the reverse), the public Go APIs in `pkg/plugin_sdk/`, `pkg/gatewayplugin/` and `pkg/studio/`, and new or renamed environment variables (`config/`, `docs/site/docs/configuration.md`). A user-visible change needs a fragment in `changes/` (see `changes/README.md`), either in the PR itself or in a PR against the epic's docs integration branch that the PR description links.
+- **Contract changes that break compatibility.** This covers REST routes and bodies in `api/`, `proto/` and the hub-to-edge config sync (an older edge must still work with a newer hub, and the reverse), the public Go APIs in `pkg/plugin_sdk/`, `pkg/gatewayplugin/` and `pkg/studio/`, and renamed or removed environment variables in `config/`.
 - **Schema changes without the version bump.** A model change that alters the schema must update the goldens (`make schema-golden`) and bump `models.SchemaVersion`, plus `MinReaderSchemaVersion` when older code can no longer read the schema (rules in `models/schema_version.go`). The microgateway has its own goldens in `microgateway/internal/database/testdata/`.
 - **Changed shared interfaces where callers were not updated**, for example service interfaces in `services/`, the `MessageQueue` in `chat_session/`, plugin capability interfaces, or a struct used both by the hub and by edges.
 - **New behaviour with no tests, or tests changed to fit broken behaviour.** Watch for weakened assertions, deleted cases and new `t.Skip` calls.
@@ -18,7 +18,7 @@ The automated reviewer (`.github/workflows/claude-review.yml`) reads this on eve
 
 - Performance on hot paths: the request path in `proxy/` and `microgateway/internal/server/`, streaming, analytics recording, and per-request database queries or allocations.
 - Logic duplicated from somewhere else in the repo. Say where the existing implementation is.
-- Docs in `docs/site/docs/` or `features/` that the change makes wrong.
+- Docs in `docs/site/docs/` or `features/` that the change makes wrong (a note only: the fix may already be on the docs branch).
 
 ## Ignore
 
@@ -30,6 +30,8 @@ CI already enforces these:
 - The dependency guard. A changed `go.mod`, `go.sum`, `package.json` or `package-lock.json` needs the `deps-reviewed` label from a human. Never approve on its behalf.
 
 Don't comment on naming, wording or formatting.
+
+Don't block on, or ask for, missing docs, `changes/` fragments, swagger (`docs/swagger/`) or other documentation. Docs and changelog changes go in a separate PR against the epic's docs branch, so a feature PR without them is expected.
 
 ## Things we've been burned by
 

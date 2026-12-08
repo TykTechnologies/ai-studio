@@ -106,6 +106,7 @@ func WorkspaceStampedModels() []interface{} {
 		&ModelRouter{}, &SemanticRouter{}, &AgentConfig{},
 		&Catalogue{}, &DataCatalogue{}, &ToolCatalogue{},
 		&secrets.Secret{}, &FileStore{}, &MCPServer{}, &Plugin{}, &WebhookTarget{},
+		&Project{},
 	}
 }
 

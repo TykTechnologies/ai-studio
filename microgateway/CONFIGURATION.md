@@ -108,7 +108,7 @@ In edge mode API tokens are validated on demand against the hub and the result i
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `LOG_LEVEL` | info | Logging level: debug, info, warn, error |
-| `LOG_FORMAT` | json | Log format: json or text |
+| `LOG_FORMAT` | text | Log format: `json` (one JSON object per line) or `text` (console). The Docker image and the Compose files set `json` |
 | `ENABLE_METRICS` | true | Enable Prometheus metrics |
 | `METRICS_PATH` | /metrics | Prometheus metrics endpoint path |
 | `METRICS_AUTH_TOKEN` | - | Bearer token required to access `/metrics`. If unset (and unauthenticated access is not explicitly allowed), the endpoint is not served |
@@ -117,6 +117,8 @@ In edge mode API tokens are validated on demand against the hub and the result i
 | `TRACING_ENDPOINT` | - | OpenTelemetry tracing endpoint |
 | `ENABLE_PROFILING` | false | Serve Go pprof endpoints (`/debug/pprof/`, with mutex and block sampling) on `PROFILING_ADDR` |
 | `PROFILING_ADDR` | 127.0.0.1:6060 | Listener for the pprof endpoints; bind wider only on a trusted network |
+
+`LOG_FORMAT` and `LOG_LEVEL` apply from startup: lines logged while configuration loads use them too, read from the environment or the `.env` file. With `LOG_LEVEL` unset, the Microgateway logs at `info`. In `json` mode each line carries `level`, `time` (RFC 3339 with nanoseconds) and `message`, plus `trace_id` and `span_id` on lines logged for a traced request. Lines from the AI Studio packages the Microgateway runs, such as the proxy, appear in the same format and at the same level. Some lines from the database, licensing and request error paths still print as plain text in `json` mode.
 
 ## Configuration Files
 

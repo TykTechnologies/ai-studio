@@ -1424,6 +1424,10 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 				proxyLogs[i].RequestID = edgeRequestID(event.RequestId)
 			}
 			proxyLogs[i].ClientRequestID = requestid.SanitizeClient(event.ClientRequestId)
+			// The spend record links to its proxy log by the same id, and
+			// says it came from an edge.
+			chatRecords[i].RequestID = proxyLogs[i].RequestID
+			chatRecords[i].Source = models.RecordSourceEdge
 			if kind == models.DecisionRequest {
 				chatRecords[i].Choices = int(event.Choices)
 				chatRecords[i].DecisionQuestions = int(event.DecisionQuestions)

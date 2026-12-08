@@ -33,6 +33,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/services/rbac"
 	"github.com/TykTechnologies/midsommar/v2/services/workspaces"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -48,6 +49,10 @@ type Service struct {
 	// TeamBudget is the team (Group) budget feature (Enterprise). It takes
 	// part in every Budget check; see InitBudgets.
 	TeamBudget          team_budget.Service
+	// Projects is billable projects (Enterprise; CE: 402 stub). Built by
+	// InitBudgets with the budget services; use ProjectsService(), which
+	// also covers hand-built Services.
+	Projects            projects.Service
 	GroupAccessService  group_access.Service
 	NotificationService *NotificationService
 	LogExportService    log_export.Service
@@ -164,6 +169,36 @@ func (s *Service) InitBudgets(notifier *NotificationService) {
 	if ta, ok := s.Budget.(budget.TeamAware); ok {
 		ta.SetTeamChecker(s.TeamBudget)
 	}
+	s.Projects = s.newProjects(notifier)
+}
+
+// newProjects builds the projects service around the given notification
+// service (nil: no notifications).
+func (s *Service) newProjects(notifier *NotificationService) projects.Service {
+	deps := projects.Deps{
+		DB:     s.DB,
+		Bus:    func() eventbridge.Bus { return s.EventBus },
+		Audit:  s.Audit,
+		Authz:  s.Authz,
+		NodeID: "control",
+
+		ValidateAssets: s.ValidateProjectAssets,
+		MemberApps:     s,
+	}
+	if notifier != nil {
+		deps.Notifier = notifier
+	}
+	return projects.NewService(deps)
+}
+
+// ProjectsService returns the projects service; InitBudgets sets it, and a
+// hand-built Service (tests) gets one on first use (not concurrency-safe:
+// only hand-built Services reach the lazy path).
+func (s *Service) ProjectsService() projects.Service {
+	if s.Projects == nil {
+		s.Projects = s.newProjects(s.NotificationService)
+	}
+	return s.Projects
 }
 
 // InitWebhooks builds the webhooks service (Enterprise implementation when

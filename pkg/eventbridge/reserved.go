@@ -14,6 +14,19 @@ const GuardrailAlertTopicPrefix = "guardrail.alert."
 // services.PublishGuardrailOutcomes). They are reserved like alerts.
 const GuardrailOutcomeTopicPrefix = "guardrail.outcome."
 
+// CostAnomalyTopicPrefix prefixes the spend anomaly topics
+// (cost.anomaly.opened, .escalated, .status_changed, .resolved;
+// services/spendanomaly). Only Studio's lifecycle raises them, from its
+// outbox: plugins cannot publish them and the bridge drops them when an edge
+// sends them, so notifications, audit and webhooks only see real anomalies.
+// The cluster relays them to every replica.
+const CostAnomalyTopicPrefix = "cost.anomaly."
+
+// IsCostAnomalyTopic reports a spend anomaly topic.
+func IsCostAnomalyTopic(topic string) bool {
+	return strings.HasPrefix(topic, CostAnomalyTopicPrefix)
+}
+
 // IsGuardrailAlertTopic reports a guardrail alert topic.
 func IsGuardrailAlertTopic(topic string) bool {
 	return strings.HasPrefix(topic, GuardrailAlertTopicPrefix)
@@ -35,8 +48,8 @@ func IsCredentialTopic(topic string) bool {
 }
 
 // PluginPublishRefusal returns why a plugin may not publish an event on
-// topic, or "" when it may: guardrail alerts and outcomes and
-// credential.changed are raised by AI Studio only. Both plugin event
+// topic, or "" when it may: guardrail alerts and outcomes, spend anomaly
+// events and credential.changed are raised by AI Studio only. Both plugin event
 // servers (Studio's and the gateway's) refuse with it.
 func PluginPublishRefusal(topic string) string {
 	switch {
@@ -44,6 +57,8 @@ func PluginPublishRefusal(topic string) string {
 		return CredentialChangedTopic + " is raised by AI Studio only; plugins cannot publish it"
 	case IsGuardrailTopic(topic):
 		return "topics under " + GuardrailAlertTopicPrefix + " and " + GuardrailOutcomeTopicPrefix + " are raised by AI Studio only; plugins cannot publish them"
+	case IsCostAnomalyTopic(topic):
+		return "topics under " + CostAnomalyTopicPrefix + " are raised by AI Studio only; plugins cannot publish them"
 	}
 	return ""
 }

@@ -225,6 +225,9 @@ func (s *Service) CreateUser(dto UserDTO) (*models.User, error) {
 		s.SystemEvents.EmitUserCreated(user, user.ID, 0)
 	}
 
+	// Project invites sent to this address before the account existed.
+	s.MatchProjectInvites(user)
+
 	return user, nil
 }
 
@@ -346,6 +349,9 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 		return nil, err
 	}
 	s.publishCredentialChanged(revoked...)
+	if disabled {
+		s.endProjectMemberships(id)
+	}
 
 	user, err = s.GetUserByID(id, "Groups")
 	if err != nil {
@@ -593,6 +599,7 @@ func (s *Service) DeleteUser(user *models.User) error {
 	// Orphaned Apps live on without an owner; their team allocations go
 	// back to the pool.
 	s.releaseTeamAllocations(userApps)
+	s.endProjectMemberships(user.ID)
 
 	// Execute "after_delete" hooks
 	if s.HookManager != nil {

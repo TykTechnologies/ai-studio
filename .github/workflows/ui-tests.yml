@@ -41,11 +41,60 @@ env:
     tests/unsaved-changes.spec.ts
 
 jobs:
+  # A pull request that only changes documentation cannot change what the
+  # suite tests, so its shards are skipped (reported as skipped, never left
+  # pending). Pushes, manual runs and the release gate always run the suite.
+  # The documentation paths are the ones ci-test.yml's Detect Changes treats
+  # as not affecting Go; keep the two lists in step.
+  changes:
+    name: Detect Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      e2e: ${{ steps.classify.outputs.e2e }}
+    steps:
+      # The pull_request checkout is the merge commit, so its first parent is
+      # the base branch and the diff between them is the pull request.
+      - name: Checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Classify changed files
+        id: classify
+        run: |
+          if [ "${{ github.event_name }}" != pull_request ]; then
+            echo "e2e=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Fail safe: if the diff cannot be read, run the suite.
+          if ! files=$(git diff --name-only HEAD^1 HEAD); then
+            echo "::warning::Could not list the changed files; running the suite."
+            echo "e2e=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          e2e=false
+          while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            case "$f" in
+              docs/* | features/* | read/* | changes/*) ;;
+              */*) e2e=true ;;
+              *.md) ;;
+              *) e2e=true ;;
+            esac
+          done <<< "$files"
+          echo "e2e=$e2e" >> "$GITHUB_OUTPUT"
+          echo "UI E2E shards: $e2e" >> "$GITHUB_STEP_SUMMARY"
+
   ui-e2e-tests:
     name: UI E2E Tests (${{ matrix.shard }}/3)
+    needs: [changes]
     # The suite runs the enterprise build, and fork pull requests get no
     # secrets to check out the private enterprise submodule (see CONTRIBUTING.md).
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      needs.changes.outputs.e2e == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:

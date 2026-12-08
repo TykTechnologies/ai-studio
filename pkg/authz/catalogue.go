@@ -462,6 +462,12 @@ func init() {
 		Description: "Agent sessions, traces and spans: timings, tokens, cost, tool names and gateway events. End users and external ids appear as pseudonyms. Write changes tracing settings, delete purges sessions, execute exports."})
 	Register(Resource{Key: "trace-content", Label: "Agent trace content", Group: "Analytics", Actions: readOnly, Sensitive: true,
 		Description: "Raw end-user and external ids, plus captured prompts, responses and tool data in agent traces (subject to each App's content mode). Every view is audited."})
+	// Spend anomalies (TAS-64). Global: Team and org anomalies have no
+	// Workspace; App and LLM anomalies are further hidden (404) when their
+	// object is not visible to the caller.
+	Register(Resource{Key: "spend-anomalies", Label: "Spend anomalies", Group: "Analytics",
+		Actions:     []Action{ActionRead, ActionWrite},
+		Description: "Detected spend anomalies, mutes and detection settings. Write acknowledges, resolves and marks anomalies expected, and manages mutes and settings."})
 
 	// Plugins. Global although plugin rows carry a workspace_id stamp: an
 	// enabled plugin acts on every Workspace's objects, so a Workspace cannot
@@ -538,6 +544,11 @@ func init() {
 		Description: "App credentials. Reading a credential reveals its secret."})
 	Register(Resource{Key: "mcp-credentials", Scope: ScopeWorkspaceParent, ScopeParent: "apps", Label: "MCP credentials", Group: "AI Portal", Actions: crudx, Sensitive: true, Privileged: true,
 		Description: "Tyk access keys minted for Apps that use MCP servers. Execute mints, rotates, suspends, revokes and applies widening changes."})
+	// Projects (Enterprise): billable budget codes with their asset set,
+	// members and budget. Project Leads and Coordinators hold a fixed set
+	// on their own projects through project_roles, not through bindings.
+	Register(Resource{Key: "projects", Scope: ScopeWorkspaceFull, Label: "Projects", Group: "AI Portal", Actions: crud, Privileged: true,
+		Description: "Projects: budget codes, the assets members get, members, invites, roles and budgets. Write changes them (budget and asset changes included); delete removes a project with no spend."})
 	Register(Resource{Key: "edges", Label: "Edge gateways", Group: "AI Portal", Actions: crudx,
 		Description: "Edge gateway instances, namespaces and configuration sync."})
 

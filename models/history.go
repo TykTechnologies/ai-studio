@@ -26,6 +26,9 @@ type ChatHistoryRecord struct {
 	UserID    uint   `gorm:"index"`
 	Name      string
 	TitleGenerated bool `gorm:"default:false"` // Tracks if the title was auto-generated
+	// ProjectID is the project the session's chat spend is charged to, one
+	// of the user's (Enterprise projects); nil for none.
+	ProjectID *uint `json:"project_id"`
 }
 
 // Create a new ChatHistoryRecord

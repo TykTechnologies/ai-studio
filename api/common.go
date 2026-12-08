@@ -554,6 +554,7 @@ func (a *API) createUserApp(c *gin.Context) {
 	_ = currentAppTools // verified above for logging
 	response := serializeApp(app)
 	response.Attributes.WorkspaceID = 0 // the portal shows no Workspaces
+	a.addBudgetCodes(&response)
 
 	c.JSON(http.StatusCreated, response)
 }
@@ -701,7 +702,7 @@ func (a *API) getUserApps(c *gin.Context) {
 	pageSize, pageNumber, all := getPaginationParams(c)
 	sort := c.Query("sort")
 
-	apps, totalCount, totalPages, err := a.service.ListAppsByUserID(currentUser.ID, pageSize, pageNumber, all, sort)
+	apps, totalCount, totalPages, err := a.service.ListAppsByUserID(currentUser.ID, pageSize, pageNumber, all, sort, models.ExcludeMemberApps)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{Errors: []struct {
 			Title  string `json:"title"`
@@ -711,10 +712,13 @@ func (a *API) getUserApps(c *gin.Context) {
 	}
 
 	response := make([]AppResponse, len(apps))
+	ptrs := make([]*AppResponse, len(apps))
 	for i, app := range apps {
 		response[i] = serializeApp(&app)
 		response[i].Attributes.WorkspaceID = 0 // the portal shows no Workspaces
+		ptrs[i] = &response[i]
 	}
+	a.addBudgetCodes(ptrs...)
 
 	c.JSON(http.StatusOK, AppListResponse{
 		Data: response,
@@ -942,6 +946,9 @@ func (a *API) deleteUserApp(c *gin.Context) {
 
 	// Delete the app
 	if err := a.service.DeleteApp(uint(appID)); err != nil {
+		if writeProjectRefusal(c, err) {
+			return
+		}
 		var tmpl *services.AppIsTemplateError
 		if errors.As(err, &tmpl) {
 			jsonError(c, http.StatusConflict, "Conflict", tmpl.Error())

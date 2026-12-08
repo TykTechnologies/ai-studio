@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 )
 
 // pairHandler records the calls it receives, like a handler that predates
@@ -119,5 +120,34 @@ func TestRecordExchangeFillsLatencyFromTheRequestStart(t *testing.T) {
 	RecordExchange(context.Background(), &models.ProxyLog{AppID: 1}, rec)
 	if rec.TotalTimeMS != 0 {
 		t.Fatalf("TotalTimeMS = %d without a start, want 0", rec.TotalTimeMS)
+	}
+}
+
+// A spend record takes its proxy log's gateway request id (the one on the
+// request's context when the log has none) and is marked as written by
+// Studio; an id or source already set is kept. A chat record (no gateway
+// request) has no request id.
+func TestRecordIdentityStamps(t *testing.T) {
+	h := &exchangeHandler{}
+	withHandler(t, h)
+
+	ctx := requestid.WithID(context.Background(), "tyai_0192d8a4f6b37c1e9a5b2d4c6e8f0a1d", "")
+	rec := &models.LLMChatRecord{AppID: 1}
+	log := &models.ProxyLog{AppID: 1}
+	RecordExchange(ctx, log, rec)
+	if rec.RequestID != "tyai_0192d8a4f6b37c1e9a5b2d4c6e8f0a1d" || rec.RequestID != log.RequestID || rec.Source != models.RecordSourceStudio {
+		t.Fatalf("record %q %q, log %q", rec.RequestID, rec.Source, log.RequestID)
+	}
+
+	kept := &models.LLMChatRecord{AppID: 1, RequestID: "tyai_judged", Source: models.RecordSourceEdge}
+	RecordExchange(ctx, &models.ProxyLog{AppID: 1}, kept)
+	if kept.RequestID != "tyai_judged" || kept.Source != models.RecordSourceEdge {
+		t.Fatalf("kept %q %q", kept.RequestID, kept.Source)
+	}
+
+	chat := &models.LLMChatRecord{UserID: 1, InteractionType: models.ChatInteraction}
+	RecordChatRecord(context.Background(), chat)
+	if chat.RequestID != "" || chat.Source != models.RecordSourceStudio {
+		t.Fatalf("chat %q %q", chat.RequestID, chat.Source)
 	}
 }

@@ -18,6 +18,10 @@ type Group struct {
 	Catalogues     []Catalogue     `json:"catalogues" gorm:"many2many:group_catalogues;"`
 	DataCatalogues []DataCatalogue `json:"data_catalogues" gorm:"many2many:group_datacatalogues;"`
 	ToolCatalogues []ToolCatalogue `json:"tool_catalogues" gorm:"many2many:group_toolcatalogues;"`
+	// Owners are the members who own the team (group_owners): they receive
+	// its spend anomaly notifications and may view and acknowledge its
+	// anomalies. An owner must be a member. Loaded only when preloaded.
+	Owners []User `json:"owners,omitempty" gorm:"many2many:group_owners;"`
 }
 
 type Groups []Group
@@ -58,12 +62,15 @@ func (gs *Groups) List(db *gorm.DB, pageSize int, pageNumber int, all bool) (int
 	return totalCount, totalPages, err
 }
 
+// Create inserts the group. Owners are not written: they are set on their
+// own (an owner must be a member), never as a side effect of a save.
 func (g *Group) Create(db *gorm.DB) error {
-	return db.Create(g).Error
+	return db.Omit("Owners").Create(g).Error
 }
 
+// Update saves the group. Owners are not written, as in Create.
 func (g *Group) Update(db *gorm.DB) error {
-	return db.Save(g).Error
+	return db.Omit("Owners").Save(g).Error
 }
 
 func (g *Group) ReplaceAssociation(db *gorm.DB, associationName string, values interface{}) error {

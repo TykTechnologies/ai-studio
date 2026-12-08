@@ -376,6 +376,8 @@ TABLE apps
   column `is_orphaned` numeric DEFAULT false
   column `is_active` numeric DEFAULT true
   column `team_id` integer
+  column `project_id` integer
+  column `managed_by_project` numeric NOT NULL DEFAULT false
   column `metadata` text
   column `namespace` text DEFAULT ""
   column `tracing` json
@@ -386,6 +388,7 @@ TABLE apps
   index CREATE INDEX `idx_app_namespace` ON `apps`(`namespace`)
   index CREATE INDEX `idx_apps_credential_id` ON `apps`(`credential_id`)
   index CREATE INDEX `idx_apps_deleted_at` ON `apps`(`deleted_at`)
+  index CREATE INDEX `idx_apps_project_id` ON `apps`(`project_id`)
   index CREATE INDEX `idx_apps_team_id` ON `apps`(`team_id`)
   index CREATE INDEX `idx_apps_workspace_id` ON `apps`(`workspace_id`)
   index CREATE UNIQUE INDEX idx_apps_external_id ON apps (external_id) WHERE external_id <> '' AND deleted_at IS NULL
@@ -550,6 +553,7 @@ TABLE chat_history_records
   column `user_id` integer
   column `name` text
   column `title_generated` numeric DEFAULT false
+  column `project_id` integer
   index CREATE INDEX `idx_chat_history_records_chat_id` ON `chat_history_records`(`chat_id`)
   index CREATE INDEX `idx_chat_history_records_deleted_at` ON `chat_history_records`(`deleted_at`)
   index CREATE INDEX `idx_chat_history_records_session_id` ON `chat_history_records`(`session_id`)
@@ -655,9 +659,14 @@ TABLE credentials
   column `secret` text
   column `secret_hash` text
   column `active` numeric DEFAULT false
+  column `kind` text NOT NULL DEFAULT ""
+  column `user_id` integer
+  column `suspended_reason` text NOT NULL DEFAULT ""
   index CREATE INDEX `idx_credentials_deleted_at` ON `credentials`(`deleted_at`)
+  index CREATE INDEX `idx_credentials_user_id` ON `credentials`(`user_id`)
   index CREATE UNIQUE INDEX `idx_credentials_key_id` ON `credentials`(`key_id`)
   index CREATE UNIQUE INDEX `idx_credentials_secret_hash` ON `credentials`(`secret_hash`)
+  index CREATE UNIQUE INDEX idx_credentials_personal_user ON credentials (user_id) WHERE kind = 'personal' AND deleted_at IS NULL
 TABLE data_catalogue_data_sources
   column `data_catalogue_id` integer
   column `datasource_id` integer
@@ -895,6 +904,13 @@ TABLE group_datacatalogues
   constraint CONSTRAINT `fk_group_datacatalogues_group` FOREIGN KEY (`group_id`) REFERENCES `groups`(`id`)
   constraint PRIMARY KEY (`group_id`,`data_catalogue_id`)
   autoindex origin=pk unique=1 (group_id, data_catalogue_id)
+TABLE group_owners
+  column `group_id` integer
+  column `user_id` integer
+  constraint CONSTRAINT `fk_group_owners_group` FOREIGN KEY (`group_id`) REFERENCES `groups`(`id`)
+  constraint CONSTRAINT `fk_group_owners_user` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`)
+  constraint PRIMARY KEY (`group_id`,`user_id`)
+  autoindex origin=pk unique=1 (group_id, user_id)
 TABLE group_plugin_resources
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -1018,6 +1034,8 @@ TABLE llm_chat_records
   column `cache_read_prompt_tokens` integer
   column `cache_write_1h_prompt_tokens` integer
   column `team_id` integer
+  column `project_id` integer
+  column `budget_code` text
   column `on_behalf_of` text
   column `acting_agent` text
   column `request_kind` text DEFAULT ""
@@ -1026,10 +1044,14 @@ TABLE llm_chat_records
   column `service_tier` text
   column `requested_model` text
   column `price_multiplier` real
+  column `request_id` text
+  column `source` text
   index CREATE INDEX `idx_llm_chat_records_app_time` ON `llm_chat_records`(`app_id`,`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_deleted_at` ON `llm_chat_records`(`deleted_at`)
   index CREATE INDEX `idx_llm_chat_records_kind_time` ON `llm_chat_records`(`request_kind`,`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_llm_time` ON `llm_chat_records`(`llm_id`,`time_stamp`)
+  index CREATE INDEX `idx_llm_chat_records_project_time` ON `llm_chat_records`(`project_id`,`time_stamp`)
+  index CREATE INDEX `idx_llm_chat_records_request_id` ON `llm_chat_records`(`request_id`)
   index CREATE INDEX `idx_llm_chat_records_team_time` ON `llm_chat_records`(`team_id`,`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_time` ON `llm_chat_records`(`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_user_id` ON `llm_chat_records`(`user_id`)
@@ -1508,6 +1530,7 @@ TABLE native_resources
   column `user_id` integer
   column `on_behalf_of` text
   column `acting_agent` text
+  column `project_id` integer
   column `resource_type` text NOT NULL
   column `vendor_resource_id` text NOT NULL
   column `parent_id` integer
@@ -1780,6 +1803,87 @@ TABLE profiles
   constraint CONSTRAINT `fk_profiles_user` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`)
   index CREATE INDEX `idx_profiles_deleted_at` ON `profiles`(`deleted_at`)
   index CREATE INDEX `idx_profiles_profile_id` ON `profiles`(`profile_id`)
+TABLE project_assets
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `project_id` integer NOT NULL
+  column `asset_type` text NOT NULL
+  column `asset_id` text NOT NULL
+  column `created_at` datetime
+  index CREATE UNIQUE INDEX `idx_project_assets_unique` ON `project_assets`(`project_id`,`asset_type`,`asset_id`)
+TABLE project_invites
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `project_id` integer NOT NULL
+  column `user_id` integer
+  column `email` text NOT NULL DEFAULT ""
+  column `status` text NOT NULL DEFAULT "pending"
+  column `allocation` real
+  column `invited_by` integer
+  column `expires_at` datetime
+  column `accepted_at` datetime
+  column `token_hash` text
+  column `created_at` datetime
+  column `updated_at` datetime
+  index CREATE INDEX `idx_project_invites_email` ON `project_invites`(`email`)
+  index CREATE INDEX `idx_project_invites_project_id` ON `project_invites`(`project_id`)
+  index CREATE INDEX `idx_project_invites_status` ON `project_invites`(`status`)
+  index CREATE INDEX `idx_project_invites_user_id` ON `project_invites`(`user_id`)
+  index CREATE UNIQUE INDEX `idx_project_invites_token_hash` ON `project_invites`(`token_hash`)
+  index CREATE UNIQUE INDEX idx_project_invites_pending_email ON project_invites (project_id, email) WHERE status = 'pending' AND email <> ''
+  index CREATE UNIQUE INDEX idx_project_invites_pending_user ON project_invites (project_id, user_id) WHERE status = 'pending' AND user_id IS NOT NULL
+TABLE project_members
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `project_id` integer NOT NULL
+  column `user_id` integer NOT NULL
+  column `status` text NOT NULL DEFAULT "active"
+  column `allocation` real
+  column `app_id` integer
+  column `joined_at` datetime
+  column `removed_at` datetime
+  column `invited_by` integer
+  column `created_at` datetime
+  column `updated_at` datetime
+  index CREATE INDEX `idx_project_members_app_id` ON `project_members`(`app_id`)
+  index CREATE INDEX `idx_project_members_user_id` ON `project_members`(`user_id`)
+  index CREATE UNIQUE INDEX `idx_project_members_unique` ON `project_members`(`project_id`,`user_id`)
+TABLE project_roles
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `project_id` integer NOT NULL
+  column `user_id` integer NOT NULL
+  column `role` text NOT NULL
+  column `assigned_by` integer
+  column `created_at` datetime
+  column `updated_at` datetime
+  index CREATE INDEX `idx_project_roles_user_id` ON `project_roles`(`user_id`)
+  index CREATE UNIQUE INDEX `idx_project_roles_unique` ON `project_roles`(`project_id`,`user_id`)
+TABLE project_settings
+  column `id` integer
+  column `personal_keys_enabled` numeric NOT NULL DEFAULT false
+  column `require_project` numeric NOT NULL DEFAULT false
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`id`)
+TABLE projects
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `created_at` datetime
+  column `updated_at` datetime
+  column `deleted_at` datetime
+  column `workspace_id` integer NOT NULL DEFAULT 0
+  column `external_id` text DEFAULT ""
+  column `managed_by` text DEFAULT ""
+  column `name` text NOT NULL
+  column `budget_code` text NOT NULL
+  column `code_key` text NOT NULL
+  column `description` text
+  column `status` text NOT NULL DEFAULT "active"
+  column `monthly_budget` real
+  column `budget_period` text NOT NULL DEFAULT ""
+  column `budget_start_date` datetime
+  column `enforcement` text NOT NULL DEFAULT "alert_only"
+  column `default_member_allocation` real
+  index CREATE INDEX `idx_projects_deleted_at` ON `projects`(`deleted_at`)
+  index CREATE INDEX `idx_projects_status` ON `projects`(`status`)
+  index CREATE INDEX `idx_projects_workspace_id` ON `projects`(`workspace_id`)
+  index CREATE UNIQUE INDEX idx_projects_code_key ON projects (code_key) WHERE deleted_at IS NULL
+  index CREATE UNIQUE INDEX idx_projects_external_id ON projects (external_id) WHERE external_id <> '' AND deleted_at IS NULL
 TABLE prompt_templates
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `name` text
@@ -1823,6 +1927,7 @@ TABLE proxy_logs
   column `response_code` integer
   column `failover_from_llm_id` integer
   column `failover_attempt` integer DEFAULT 0
+  column `project_id` integer
   column `router_kind` text
   column `router_slug` text
   column `router_pool` text
@@ -1988,6 +2093,123 @@ TABLE semantic_routers
   index CREATE INDEX `idx_semantic_routers_embedder_id` ON `semantic_routers`(`embedder_id`)
   index CREATE INDEX `idx_semantic_routers_workspace_id` ON `semantic_routers`(`workspace_id`)
   index CREATE UNIQUE INDEX `idx_semantic_router_slug_namespace` ON `semantic_routers`(`slug`,`namespace`)
+TABLE spend_anomalies
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `created_at` datetime
+  column `updated_at` datetime
+  column `scope_type` text NOT NULL
+  column `scope_id` integer NOT NULL
+  column `scope_name` text NOT NULL DEFAULT ""
+  column `scope_external_id` text NOT NULL DEFAULT ""
+  column `currency` text NOT NULL
+  column `metric` text NOT NULL DEFAULT "cost"
+  column `type` text NOT NULL
+  column `granularity` text NOT NULL
+  column `window_start` datetime NOT NULL
+  column `window_end` datetime NOT NULL
+  column `status` text NOT NULL DEFAULT "open"
+  column `resolve_reason` text NOT NULL DEFAULT ""
+  column `severity` text NOT NULL
+  column `confidence` text NOT NULL
+  column `expected` real NOT NULL DEFAULT 0
+  column `band_upper` real NOT NULL DEFAULT 0
+  column `floor` real NOT NULL DEFAULT 0
+  column `actual` real NOT NULL DEFAULT 0
+  column `projected` real NOT NULL DEFAULT 0
+  column `deviation_pct` real
+  column `excess` real NOT NULL DEFAULT 0
+  column `last_alerted_excess` real NOT NULL DEFAULT 0
+  column `driver` text NOT NULL DEFAULT ""
+  column `contributors` text
+  column `related_scopes` text
+  column `budget` text
+  column `unpriced` numeric NOT NULL DEFAULT false
+  column `in_band_count` integer NOT NULL DEFAULT 0
+  column `opened_at` datetime NOT NULL
+  column `resolved_at` datetime
+  column `last_evaluated_at` datetime
+  column `actor_id` integer NOT NULL DEFAULT 0
+  column `action_reason` text
+  index CREATE INDEX `idx_spend_anomalies_status_opened` ON `spend_anomalies`(`status`,`opened_at`)
+  index CREATE UNIQUE INDEX `idx_spend_anomalies_open` ON `spend_anomalies`(`scope_type`,`scope_id`,`currency`) WHERE status = 'open' OR status = 'acknowledged'
+  index CREATE UNIQUE INDEX `idx_spend_anomalies_window` ON `spend_anomalies`(`scope_type`,`scope_id`,`granularity`,`window_start`,`currency`)
+TABLE spend_anomaly_exclusions
+  column `scope_type` text
+  column `scope_id` integer
+  column `granularity` text
+  column `window_start` datetime
+  column `reason` text NOT NULL
+  column `created_at` datetime
+  constraint PRIMARY KEY (`scope_type`,`scope_id`,`granularity`,`window_start`)
+  autoindex origin=pk unique=1 (scope_type, scope_id, granularity, window_start)
+TABLE spend_anomaly_mutes
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `created_at` datetime
+  column `updated_at` datetime
+  column `external_id` text DEFAULT ""
+  column `managed_by` text DEFAULT ""
+  column `scope_type` text NOT NULL
+  column `scope_id` integer NOT NULL
+  column `starts_at` datetime NOT NULL
+  column `ends_at` datetime NOT NULL
+  column `reason` text NOT NULL
+  column `created_by` integer NOT NULL DEFAULT 0
+  column `cancelled_at` datetime
+  index CREATE INDEX `idx_spend_anomaly_mutes_ends_at` ON `spend_anomaly_mutes`(`ends_at`)
+  index CREATE INDEX `idx_spend_anomaly_mutes_scope` ON `spend_anomaly_mutes`(`scope_type`,`scope_id`)
+  index CREATE UNIQUE INDEX idx_spend_anomaly_mutes_external_id ON spend_anomaly_mutes (external_id) WHERE external_id <> ''
+TABLE spend_anomaly_outbox
+  column `event_id` text
+  column `anomaly_id` integer NOT NULL
+  column `topic` text NOT NULL
+  column `payload` text NOT NULL
+  column `created_at` datetime
+  column `claimed_by` text NOT NULL DEFAULT ""
+  column `claimed_until` datetime
+  column `published_at` datetime
+  column `attempts` integer NOT NULL DEFAULT 0
+  column `last_error` text
+  constraint PRIMARY KEY (`event_id`)
+  autoindex origin=pk unique=1 (event_id)
+  index CREATE INDEX `idx_spend_anomaly_outbox_anomaly_id` ON `spend_anomaly_outbox`(`anomaly_id`)
+  index CREATE INDEX `idx_spend_anomaly_outbox_pending` ON `spend_anomaly_outbox`(`published_at`,`created_at`)
+TABLE spend_anomaly_settings
+  column `id` integer
+  column `created_at` datetime
+  column `updated_at` datetime
+  column `external_id` text DEFAULT ""
+  column `managed_by` text DEFAULT ""
+  column `enabled` numeric NOT NULL
+  column `sensitivity` text NOT NULL DEFAULT "medium"
+  column `floor_overrides` text
+  constraint PRIMARY KEY (`id`)
+  index CREATE UNIQUE INDEX idx_spend_anomaly_settings_external_id ON spend_anomaly_settings (external_id) WHERE external_id <> ''
+TABLE spend_anomaly_state
+  column `id` integer
+  column `roll_cursor_id` integer NOT NULL DEFAULT 0
+  column `backfill_from` datetime
+  column `backfill_done_at` datetime
+  column `hour_watermark` datetime
+  column `day_watermark` datetime
+  column `last_early_signal_at` datetime
+  column `enabled_since` datetime
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`id`)
+TABLE spend_rollup_hours
+  column `scope_type` text
+  column `scope_id` integer
+  column `hour` datetime
+  column `currency` text
+  column `cost` real NOT NULL DEFAULT 0
+  column `prompt_tokens` integer NOT NULL DEFAULT 0
+  column `response_tokens` integer NOT NULL DEFAULT 0
+  column `cache_read_tokens` integer NOT NULL DEFAULT 0
+  column `cache_write_tokens` integer NOT NULL DEFAULT 0
+  column `requests` integer NOT NULL DEFAULT 0
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`scope_type`,`scope_id`,`hour`,`currency`)
+  autoindex origin=pk unique=1 (scope_type, scope_id, hour, currency)
+  index CREATE INDEX `idx_spend_rollup_hours_hour` ON `spend_rollup_hours`(`hour`)
 TABLE studio_schema
   column `id` integer
   column `version` integer NOT NULL
@@ -2446,6 +2668,7 @@ TABLE users
   column `notifications_enabled` numeric
   column `email_notifications_enabled` numeric DEFAULT true
   column `budget_team_id` integer
+  column `default_project_id` integer
   column `auth_source` text NOT NULL DEFAULT ""
   column `sso_profile_id` text
   column `external_subject` text NOT NULL DEFAULT ""

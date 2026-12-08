@@ -142,6 +142,12 @@ func (a *API) createAppCore(c *gin.Context, input *AppInput, ref models.External
 		}
 		appOpts = append(appOpts, services.WithAppTeam(*input.Data.Attributes.TeamID))
 	}
+	if input.Data.Attributes.ProjectID != nil {
+		if !a.authorizeAppProject(c, workspaceID) {
+			return nil, false
+		}
+		appOpts = append(appOpts, services.WithAppProject(input.Data.Attributes.ProjectID))
+	}
 	tracingOpt, ok := a.appTracingOption(c, input.Data.Attributes.Tracing, models.AppTracingSettings{})
 	if !ok {
 		return nil, false
@@ -226,6 +232,9 @@ func (a *API) createAppCore(c *gin.Context, input *AppInput, ref models.External
 					Detail string `json:"detail"`
 				}{{Title: "Resource Not Available To Apps", Detail: err.Error()}},
 			})
+			return nil, false
+		}
+		if writeProjectRefusal(c, err) {
 			return nil, false
 		}
 		if he, ok := asHelperError(err); ok {
@@ -466,6 +475,17 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 		}
 		appOpts = append(appOpts, services.WithAppTeam(*input.Data.Attributes.TeamID))
 	}
+	// project_id present (a value or null) pins or unpins; omitted keeps it.
+	if _, set := present["project_id"]; set && !services.SameProject(stored.ProjectID, input.Data.Attributes.ProjectID) {
+		if !a.authorizeAppProject(c, dest) {
+			return nil, false
+		}
+		appOpts = append(appOpts, services.WithAppProject(input.Data.Attributes.ProjectID))
+	}
+	// A move keeps a pin only inside the App's Workspace.
+	if moveTo != nil && !a.checkPinnedMove(c, stored, dest, input, present) {
+		return nil, false
+	}
 	if input.Data.Attributes.Tracing != nil {
 		tracingOpt, ok := a.appTracingOption(c, input.Data.Attributes.Tracing, stored.Tracing)
 		if !ok {
@@ -486,6 +506,12 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 	// Every referenced id exists before anything is written; checked
 	// after the permission gates, so a refused caller learns nothing.
 	if !a.requireAppReferencesExist(c, input) {
+		return nil, false
+	}
+
+	// A member App's project-owned fields change only through its project;
+	// refused here, before anything is written.
+	if !a.checkMemberAppUpdate(c, stored, moveTo, input, pluginResources) {
 		return nil, false
 	}
 
@@ -538,6 +564,9 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 			})
 			return nil, false
 		}
+		if writeProjectRefusal(c, err) {
+			return nil, false
+		}
 		if errors.Is(err, services.ERRPrivacyScoreMismatch) {
 			c.JSON(http.StatusBadRequest, ErrorResponse{
 				Errors: []struct {
@@ -554,6 +583,9 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 					Detail string `json:"detail"`
 				}{{Title: "Resource Not Available To Apps", Detail: err.Error()}},
 			})
+			return nil, false
+		}
+		if writeProjectRefusal(c, err) {
 			return nil, false
 		}
 		if he, ok := asHelperError(err); ok {
@@ -581,6 +613,9 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 	if input.Data.Attributes.IsActive != nil && app.IsActive != *input.Data.Attributes.IsActive {
 		reset := app.GuardrailCapabilityReset
 		if app, err = a.service.SetAppActive(app.ID, *input.Data.Attributes.IsActive, currentUserID(c)); err != nil {
+			if writeProjectRefusal(c, err) {
+				return nil, false
+			}
 			c.JSON(http.StatusInternalServerError, ErrorResponse{
 				Errors: []struct {
 					Title  string `json:"title"`
@@ -629,6 +664,9 @@ func (a *API) deleteApp(c *gin.Context) {
 
 	err = a.service.DeleteApp(uint(id))
 	if err != nil {
+		if writeProjectRefusal(c, err) {
+			return
+		}
 		var tmpl *services.AppIsTemplateError
 		if errors.As(err, &tmpl) {
 			jsonError(c, http.StatusConflict, "Conflict", tmpl.Error())
@@ -766,6 +804,8 @@ func serializeApp(app *models.App) AppResponse {
 	resp.Attributes.BudgetStartDate = app.BudgetStartDate
 	resp.Attributes.BudgetPeriod = app.BudgetPeriod
 	resp.Attributes.TeamID = app.TeamID
+	resp.Attributes.ProjectID = app.ProjectID
+	resp.Attributes.ManagedByProject = app.ManagedByProject
 	resp.Attributes.IsActive = app.IsActive
 	resp.Attributes.IsOrphaned = app.IsOrphaned
 	resp.Attributes.Metadata = app.Metadata
@@ -781,6 +821,7 @@ func serializeApp(app *models.App) AppResponse {
 func (a *API) serializeAppWithPluginResources(app *models.App) AppResponse {
 	resp := serializeApp(app)
 	resp.Attributes.WorkspaceID = a.responseWorkspaceID(app.WorkspaceID)
+	a.addBudgetCodes(&resp)
 
 	// Fetch plugin resource associations
 	aprs, err := a.service.GetAppPluginResources(app.ID)
@@ -927,6 +968,9 @@ func (a *API) activateAppCredential(c *gin.Context) {
 	}
 
 	err = a.service.ActivateAppCredential(uint(id))
+	if writeProjectRefusal(c, err) {
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {
@@ -965,6 +1009,9 @@ func (a *API) deactivateAppCredential(c *gin.Context) {
 
 	err = a.service.DeactivateAppCredential(uint(id))
 	if err != nil {
+		if writeProjectRefusal(c, err) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {
 				Title  string `json:"title"`
@@ -1231,6 +1278,9 @@ func (a *API) addToolToApp(c *gin.Context) {
 	}
 	app, err := a.service.AddToolToApp(uint(appID), uint(toolID), capabilityActorOption(c))
 	if err != nil {
+		if writeProjectRefusal(c, err) {
+			return
+		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			c.JSON(http.StatusNotFound, createErrorResponse("Not Found", "App or Tool not found"))
 			return
@@ -1268,6 +1318,9 @@ func (a *API) removeToolFromApp(c *gin.Context) {
 
 	reset, err := a.service.RemoveToolFromAppReportingReset(uint(appID), uint(toolID), capabilityActorOption(c))
 	if err != nil {
+		if writeProjectRefusal(c, err) {
+			return
+		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			c.JSON(http.StatusNotFound, createErrorResponse("Not Found", "App or Tool not found, or tool not associated with app"))
 			return
@@ -1425,14 +1478,19 @@ var appNotFound = notFoundBody("App not found")
 func (a *API) serializeAppIn(app *models.App) AppResponse {
 	resp := serializeApp(app)
 	resp.Attributes.WorkspaceID = a.responseWorkspaceID(app.WorkspaceID)
+	a.addBudgetCodes(&resp)
 	return resp
 }
 
 func (a *API) serializeAppsIn(apps []models.App) []AppResponse {
 	out := make([]AppResponse, len(apps))
+	ptrs := make([]*AppResponse, len(apps))
 	for i := range apps {
-		out[i] = a.serializeAppIn(&apps[i])
+		out[i] = serializeApp(&apps[i])
+		out[i].Attributes.WorkspaceID = a.responseWorkspaceID(apps[i].WorkspaceID)
+		ptrs[i] = &out[i]
 	}
+	a.addBudgetCodes(ptrs...)
 	return out
 }
 
