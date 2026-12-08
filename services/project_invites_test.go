@@ -39,3 +39,15 @@ func TestSendTemplateEmail_ProjectInvite(t *testing.T) {
 	// Without a mail service nothing is sent and nothing fails.
 	assert.NoError(t, NewNotificationService(db, "", "", 0, "", "", nil).SendTemplateEmail("x@example.test", "x", "project_invite.tmpl", data))
 }
+
+// A template that does not render is an error and sends nothing.
+func TestSendTemplateEmail_UnknownTemplate(t *testing.T) {
+	db := setupTestDBForCredentials(t)
+	mailer := &captureMailer{}
+	ns := NewNotificationService(db, "studio@example.test", "localhost", 25, "u", "p", mailer)
+
+	err := ns.SendTemplateEmail("new@example.test", "x", "no_such_template.tmpl", nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "error rendering template")
+	assert.Empty(t, mailer.bodies, "nothing sent")
+}
