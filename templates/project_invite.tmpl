@@ -1,0 +1,20 @@
+Subject: You are invited to the project {{.ProjectName}}
+
+{{if .InviteeName}}Dear {{.InviteeName}},{{else}}Hello,{{end}}
+
+{{.InviterName}} invited you to join the project "{{.ProjectName}}" (budget code {{.BudgetCode}}) on the AI Portal.
+
+Joining gives you a key for the project's LLMs and tools. Your usage is charged to the project's budget code.
+
+The invite is open until {{formatDate .ExpiresAt}}.
+{{if .HasAccount}}
+Review it under Projects in the portal:
+{{.PortalURL}}
+{{else}}
+Sign in to the portal with this email address (if you register an account, verify the address first); the invite is then waiting under Projects:
+{{.PortalURL}}
+{{end}}
+If you did not expect this invite, you can decline it or ignore this message.
+
+Best regards,
+The AI Portal Team

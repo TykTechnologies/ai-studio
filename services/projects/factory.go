@@ -17,6 +17,13 @@ type Notifier interface {
 	Notify(notificationID, title, templatePath string, data interface{}, userFlags uint) error
 }
 
+// EmailSender sends a template email to an address that may have no
+// account yet (email invites). *services.NotificationService satisfies it;
+// when the Notifier does not, no such email is sent.
+type EmailSender interface {
+	SendTemplateEmail(to, subject, templatePath string, data interface{}) error
+}
+
 // Deps is everything the enterprise implementation needs from the host.
 type Deps struct {
 	DB *gorm.DB

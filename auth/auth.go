@@ -176,8 +176,21 @@ func (a *AuthService) SetUserSession(c *gin.Context, user *models.User) error {
 		return err
 	}
 
+	// Project invites sent to the user's email before they had an account
+	// (or before Studio trusted the address) reach them at sign-in.
+	if m, ok := a.Config.Service.(projectInviteMatcher); ok {
+		m.MatchProjectInvites(user)
+	}
+
 	c.Set("user", user)
 	return nil
+}
+
+// projectInviteMatcher is the slice of *services.Service that attaches
+// pending email invites at sign-in (not on ServiceInterface: test doubles
+// need not implement it).
+type projectInviteMatcher interface {
+	MatchProjectInvites(user *models.User)
 }
 
 func (a *AuthService) Login(c *gin.Context, email, password string) error {

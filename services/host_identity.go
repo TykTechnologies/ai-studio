@@ -129,6 +129,7 @@ func (s *Service) ProvisionHostUser(id HostIdentity) (*models.User, error) {
 		}).Error; err != nil {
 			return nil, fmt.Errorf("stamp host login: %w", err)
 		}
+		s.MatchProjectInvites(user)
 	}
 	return user, nil
 }
