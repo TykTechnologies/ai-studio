@@ -3852,6 +3852,59 @@ definitions:
       workspace_id:
         type: integer
     type: object
+  api.ProjectInboxBody:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.ProjectInboxInvite'
+        type: array
+    type: object
+  api.ProjectInboxInvite:
+    properties:
+      accepted_at:
+        type: string
+      allocation:
+        description: |-
+          Allocation, when set, becomes the member's allocation override on
+          accepting.
+        type: number
+      assets:
+        items:
+          $ref: '#/definitions/projects.Asset'
+        type: array
+      budget_code:
+        type: string
+      created_at:
+        type: string
+      email:
+        description: |-
+          Email is lower-cased and trimmed (NormalizeInviteEmail); empty for an
+          invite addressed to a user only.
+        type: string
+      expires_at:
+        type: string
+      id:
+        type: integer
+      invited_by:
+        type: integer
+      invited_by_name:
+        type: string
+      project_id:
+        type: integer
+      project_name:
+        type: string
+      status:
+        type: string
+      updated_at:
+        type: string
+      user_email:
+        type: string
+      user_id:
+        type: integer
+      user_name:
+        description: UserName and UserEmail name the invited account (admin views).
+        type: string
+    type: object
   api.ProjectInputBody:
     properties:
       data:
@@ -3893,11 +3946,6 @@ definitions:
           Allocation, when set, becomes the member's allocation override on
           accepting.
         type: number
-      assets:
-        description: Assets are what joining gives (portal view).
-        items:
-          $ref: '#/definitions/projects.Asset'
-        type: array
       budget_code:
         type: string
       created_at:
@@ -15573,7 +15621,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/api.ProjectInvitesBody'
+            $ref: '#/definitions/api.ProjectInboxBody'
         "402":
           description: Payment Required
           schema:

@@ -8789,7 +8789,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/api.ProjectInvitesBody"
+                            "$ref": "#/definitions/api.ProjectInboxBody"
                         }
                     },
                     "402": {
@@ -38917,6 +38917,79 @@ const docTemplate = `{
                 }
             }
         },
+        "api.ProjectInboxBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.ProjectInboxInvite"
+                    }
+                }
+            }
+        },
+        "api.ProjectInboxInvite": {
+            "type": "object",
+            "properties": {
+                "accepted_at": {
+                    "type": "string"
+                },
+                "allocation": {
+                    "description": "Allocation, when set, becomes the member's allocation override on\naccepting.",
+                    "type": "number"
+                },
+                "assets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.Asset"
+                    }
+                },
+                "budget_code": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "email": {
+                    "description": "Email is lower-cased and trimmed (NormalizeInviteEmail); empty for an\ninvite addressed to a user only.",
+                    "type": "string"
+                },
+                "expires_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "invited_by": {
+                    "type": "integer"
+                },
+                "invited_by_name": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "project_name": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "user_email": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                },
+                "user_name": {
+                    "description": "UserName and UserEmail name the invited account (admin views).",
+                    "type": "string"
+                }
+            }
+        },
         "api.ProjectInputBody": {
             "type": "object",
             "properties": {
@@ -38976,13 +39049,6 @@ const docTemplate = `{
                 "allocation": {
                     "description": "Allocation, when set, becomes the member's allocation override on\naccepting.",
                     "type": "number"
-                },
-                "assets": {
-                    "description": "Assets are what joining gives (portal view).",
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/projects.Asset"
-                    }
                 },
                 "budget_code": {
                     "type": "string"
