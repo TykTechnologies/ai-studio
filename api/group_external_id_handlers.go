@@ -36,7 +36,9 @@ import (
 // to catalogues the caller cannot see are kept. Membership (members) is not
 // operator-owned in phase 1: a PUT never changes it, and a body that sends
 // members is refused (400); members are managed with /groups/{id}/users.
-// Every owner must be a member already (400), so a create takes no owners.
+// Every owner must be a member already (400), so a create takes no owners:
+// create the group, add its members with /groups/{id}/users, then PUT again
+// with owner_ids.
 //
 // The Default group is never adopted by a PUT: a PUT naming it (or any
 // existing group's name) is a 409 with its id. Only PATCH /groups/{id} can
