@@ -63,6 +63,9 @@ func (a *API) validateAppMCPBindings(c *gin.Context, actorID uint, actorAdmin bo
 // reloaded with them. It writes the error response itself.
 func (a *API) applyAppMCPServers(c *gin.Context, app *models.App, serverIDs []uint) (*models.App, bool) {
 	reloaded, err := a.service.SetAppMCPServers(app.ID, serverIDs, capabilityActorOption(c))
+	if writeProjectRefusal(c, err) {
+		return nil, false
+	}
 	if err != nil {
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		return app, false

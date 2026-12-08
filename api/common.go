@@ -702,7 +702,7 @@ func (a *API) getUserApps(c *gin.Context) {
 	pageSize, pageNumber, all := getPaginationParams(c)
 	sort := c.Query("sort")
 
-	apps, totalCount, totalPages, err := a.service.ListAppsByUserID(currentUser.ID, pageSize, pageNumber, all, sort)
+	apps, totalCount, totalPages, err := a.service.ListAppsByUserID(currentUser.ID, pageSize, pageNumber, all, sort, models.ExcludeMemberApps)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{Errors: []struct {
 			Title  string `json:"title"`
@@ -946,6 +946,9 @@ func (a *API) deleteUserApp(c *gin.Context) {
 
 	// Delete the app
 	if err := a.service.DeleteApp(uint(appID)); err != nil {
+		if writeProjectRefusal(c, err) {
+			return
+		}
 		var tmpl *services.AppIsTemplateError
 		if errors.As(err, &tmpl) {
 			jsonError(c, http.StatusConflict, "Conflict", tmpl.Error())

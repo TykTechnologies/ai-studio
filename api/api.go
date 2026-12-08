@@ -581,9 +581,16 @@ func (a *API) setupRoutes() error {
 	authed.GET("/catalog/model-routers/:id", a.getPortalCatalogModelRouter)
 	authed.GET("/catalog/semantic-routers/:id", a.getPortalCatalogSemanticRouter)
 	authed.GET("/catalog/resources/:plugin_id/:slug/:id", a.getPortalCatalogPluginResource)
-	// Projects (Enterprise): the caller's own invites.
+	// Projects (Enterprise): the caller's own invites ...
 	authed.GET("/project-invites", a.listMyProjectInvites)
 	authed.POST("/project-invites/:id/decline", a.declineMyProjectInvite)
+	authed.POST("/project-invites/:id/accept", a.acceptMyProjectInvite)
+	// ... and memberships (the member App's key, never called an App here).
+	authed.GET("/projects", a.listMyProjects)
+	authed.GET("/projects/:id", a.getMyProject)
+	authed.POST("/projects/:id/leave", a.leaveMyProject)
+	authed.GET("/projects/:id/key", a.getMyProjectKey)
+	authed.POST("/projects/:id/key/rotate", a.rotateMyProjectKey)
 	authed.GET("/apps", a.getUserApps)
 	authed.GET("/apps/usage-summary", a.getUserAppsUsageSummary)
 	authed.POST("/apps", a.createUserApp)

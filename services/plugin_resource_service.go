@@ -301,7 +301,16 @@ func (s *Service) SetAppPluginResources(appID, resourceTypeID uint, instanceIDs 
 // SetAppPluginResourcesReportingReset is SetAppPluginResources, reporting
 // whether it cleared the App's guardrail capability visibly.
 func (s *Service) SetAppPluginResourcesReportingReset(appID, resourceTypeID uint, instanceIDs []string, opts ...AppOption) (bool, error) {
-	return s.guardCapabilityDrift(appID, resolveAppOptions(opts), func() error {
+	o := resolveAppOptions(opts)
+	if err := s.refuseMemberAppSetChange(appID, o, func() ([]string, error) {
+		var bound []string
+		err := s.DB.Model(&models.AppPluginResource{}).Where("app_id = ? AND plugin_resource_type_id = ?", appID, resourceTypeID).
+			Pluck("instance_id", &bound).Error
+		return bound, err
+	}, instanceIDs); err != nil {
+		return false, err
+	}
+	return s.guardCapabilityDrift(appID, o, func() error {
 		return s.setAppPluginResources(appID, resourceTypeID, instanceIDs)
 	})
 }

@@ -175,6 +175,9 @@ func (a *API) writeExternalIDError(c *gin.Context, kind services.ExternalKind, e
 	var priceExists *services.ModelPriceExistsError
 	var slugConflict *models.SlugConflictError
 	var mapped *externalIDStatusError
+	if writeProjectRefusal(c, err) {
+		return
+	}
 	switch {
 	case errors.As(err, &mapped):
 		simpleError(c, mapped.status, mapped.title, mapped.err.Error())

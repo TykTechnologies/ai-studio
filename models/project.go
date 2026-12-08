@@ -454,6 +454,13 @@ func SetAppProject(tx *gorm.DB, appID uint, projectID *uint) error {
 		Updates(map[string]interface{}{"project_id": projectID}).Error
 }
 
+// ExcludeMemberApps leaves member Apps out of an App query: the portal's
+// Apps are the user's own, a project's member Apps show under Projects
+// (D15).
+func ExcludeMemberApps(db *gorm.DB) *gorm.DB {
+	return db.Where("apps.managed_by_project = ?", false)
+}
+
 // KeepProjectID puts original's project_id and managed_by_project back in
 // modified (an object hook's result): pinning an App or making it a member
 // App is an authorized API operation, never a plugin's side effect. Only
