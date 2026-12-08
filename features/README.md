@@ -82,6 +82,12 @@ Each feature specification below provides detailed documentation on the individu
 - Asynchronous processing for performance
 - Dashboard visualization for administrators and developers
 
+### [Spend Anomalies](SpendAnomalies.md)
+- Hourly, daily and early-signal detection of abnormal LLM spend per App, Team (Enterprise), LLM and organisation (median/MAD baseline, org-scaled floors)
+- Root-cause contributors, grouping of parent scopes, acknowledge / resolve / mark expected and scheduled mutes
+- `cost.anomaly.*` events through a transactional outbox to notifications, audit, webhooks (Enterprise) and plugins
+- Behind `SPEND_ANOMALIES_ENABLED` until all three stories land
+
 ### [Audit Trail](AuditTrail.md) (Enterprise)
 - Append-only record of every management API action: actor, IP, action, resource, status
 - Field-level diffs for updates, full final state for deletes, secret redaction
@@ -146,6 +152,12 @@ Each feature specification below provides detailed documentation on the individu
 - Team budget ceiling (alert only or blocking) and allocation pool for new Apps
 - Budget team per user, attribution stamped on Apps and spend
 - Threshold alerts, webhook events and audit records; edge enforcement via the budget sync
+
+### [Projects](Projects.md) (Enterprise)
+- Billable budget codes with their own assets, members, keys and budget
+- Invite to join: a pre-approved member App and key per membership
+- Personal keys with `X-Tyk-Project`; project ceilings and member allocations, on Studio and edges
+- Governance views and chargeback exports; spend stamped with project and budget code
 
 ### [Rate Limiting](RateLimiting.md)
 - Per-LLM rules on requests, tokens and concurrent requests, enforced by Microgateways (not the embedded gateway)
