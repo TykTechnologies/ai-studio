@@ -201,6 +201,33 @@ func TestApplyResolvesBackInBand_Postgres(t *testing.T) {
 	})
 }
 
+// One run's in-band windows are matched to open anomalies by scope and
+// currency, and a window after the one that resolved the anomaly does
+// nothing more.
+func TestApplyInBandBatchByScopeAndCurrency_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := newTestStore(db)
+		ctx := context.Background()
+		require.NoError(t, s.Apply(ctx, hourly(t0, []Candidate{breach(app7, TypeHourly, hourWindow(t0), 10000)})))
+
+		other := Scope{Type: ScopeApp, ID: 8, Name: "Other"}
+		eur := inBand(app7, hourWindow(t0.Add(time.Hour)))
+		eur.Currency = "EUR"
+		var ib []InBand
+		for i := 1; i <= 4; i++ {
+			ib = append(ib, inBand(app7, hourWindow(t0.Add(time.Duration(i)*time.Hour))))
+		}
+		run := hourly(t0.Add(4*time.Hour), nil, append([]InBand{eur, inBand(other, hourWindow(t0.Add(time.Hour)))}, ib...)...)
+		require.NoError(t, s.Apply(ctx, run))
+
+		all := anomalies(t, db)
+		require.Len(t, all, 1)
+		assert.Equal(t, models.SpendAnomalyStatusResolved, all[0].Status)
+		assert.Equal(t, resolveAfterInBand, all[0].InBandCount, "the fourth window did not count")
+		assert.Equal(t, []string{TopicOpened, TopicResolved}, topics(outbox(t, db)))
+	})
+}
+
 // A breach within 24 h of a resolve reopens the resolved anomaly with
 // cost.anomaly.escalated (EC-21); after 24 h it opens a new one.
 func TestApplyReopensWithin24h_Postgres(t *testing.T) {

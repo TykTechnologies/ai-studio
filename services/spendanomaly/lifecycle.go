@@ -137,9 +137,14 @@ func (s *Store) Apply(ctx context.Context, run RunResult) error {
 		}
 		// Early signal runs judge a day in progress: being on track is not
 		// a window back in band.
-		if run.Kind != RunEarlySignal {
+		if run.Kind != RunEarlySignal && len(run.InBand) > 0 {
+			open, err := w.openAnomaliesFor(run.InBand)
+			if err != nil {
+				return err
+			}
 			for _, ib := range run.InBand {
-				if err := w.applyInBand(run.Kind, ib, at); err != nil {
+				a := open[openKey{scope: ib.Scope.Key(), currency: ib.Currency}]
+				if err := w.applyInBand(run.Kind, a, ib, at); err != nil {
 					return err
 				}
 			}
@@ -308,10 +313,44 @@ func (w *writer) breachOpen(a *models.SpendAnomaly, c Candidate, at time.Time) e
 
 // applyInBand counts an in-band window towards resolving the scope's open
 // anomaly of the same granularity and metric.
-func (w *writer) applyInBand(kind RunKind, ib InBand, at time.Time) error {
-	a, err := w.openAnomaly(ib.Scope.Key(), ib.Currency)
-	if err != nil || a == nil {
-		return err
+// openKey identifies the one open anomaly of a scope in a currency.
+type openKey struct {
+	scope    Key
+	currency string
+}
+
+// openAnomaliesFor loads, row-locked in one query, the open and
+// acknowledged anomalies of the scope types the in-band windows cover, by
+// scope and currency. Scopes back in band are most of a run and rarely
+// have an open anomaly, so one query replaces a lookup per window.
+func (w *writer) openAnomaliesFor(inBand []InBand) (map[openKey]*models.SpendAnomaly, error) {
+	types := map[string]bool{}
+	var typeList []string
+	for _, ib := range inBand {
+		if t := string(ib.Scope.Type); !types[t] {
+			types[t] = true
+			typeList = append(typeList, t)
+		}
+	}
+	var rows []models.SpendAnomaly
+	if err := w.locked().Where("scope_type IN ? AND status IN ?", typeList, openStatuses).
+		Order("id").Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("load open spend anomalies: %w", err)
+	}
+	open := make(map[openKey]*models.SpendAnomaly, len(rows))
+	for i := range rows {
+		a := &rows[i]
+		open[openKey{scope: Key{Type: ScopeType(a.ScopeType), ID: a.ScopeID}, currency: a.Currency}] = a
+	}
+	return open, nil
+}
+
+// applyInBand counts an in-band window towards resolving a, the open
+// anomaly of the window's scope and currency (nil when there is none).
+func (w *writer) applyInBand(kind RunKind, a *models.SpendAnomaly, ib InBand, at time.Time) error {
+	// An anomaly closed by an earlier window of this run stays in the map.
+	if a == nil || !slices.Contains(openStatuses, a.Status) {
+		return nil
 	}
 	if a.Granularity != string(ib.Window.Granularity) || a.Metric != string(ib.Metric) {
 		return nil
