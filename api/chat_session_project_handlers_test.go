@@ -20,6 +20,13 @@ type enabledProjects struct{ projects.Service }
 
 func (enabledProjects) Enabled() bool { return true }
 
+// disabledProjects is the projects service without the Enterprise feature,
+// as the Community Edition stub answers. Set explicitly: an Enterprise build
+// registers the real service, which a nil Projects falls back to.
+type disabledProjects struct{ projects.Service }
+
+func (disabledProjects) Enabled() bool { return false }
+
 type chatProjectFixture struct {
 	api      *API
 	user     *models.User
@@ -148,6 +155,7 @@ func TestChatSessionProject_OwnSessionOnly(t *testing.T) {
 // without a project behave as today.
 func TestChatSessionProject_Community(t *testing.T) {
 	f := newChatProjectFixture(t)
+	f.api.service.Projects = disabledProjects{}
 	w := f.put(t, f.user.APIKey, "sess-1", map[string]any{"project_id": f.active})
 	require.Equal(t, http.StatusPaymentRequired, w.Code, w.Body.String())
 	assert.Nil(t, f.stored(t))
@@ -174,7 +182,7 @@ func TestChatSessionProject_ChargedPerTurn(t *testing.T) {
 	assert.Nil(t, svc.ChatSessionProject(ctx, f.user.ID, "sess-1"), "a removed member's turn is charged to no project")
 	assert.Equal(t, f.active, *f.stored(t), "the selection stays")
 
-	f.api.service.Projects = nil // Community Edition
+	f.api.service.Projects = disabledProjects{} // Community Edition
 	require.NoError(t, db.Model(&models.ProjectMember{}).Where("project_id = ? AND user_id = ?", f.active, f.user.ID).
 		Update("status", models.ProjectMemberActive).Error)
 	assert.Nil(t, svc.ChatSessionProject(ctx, f.user.ID, "sess-1"), "Community Edition charges no project")

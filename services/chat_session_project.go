@@ -76,12 +76,15 @@ func (s *Service) SetChatSessionProject(ctx context.Context, user *models.User, 
 // left, was suspended or whose project was archived since the selection is
 // charged to no project (the selection stays, so a rejoin resumes it).
 func (s *Service) ChatSessionProject(ctx context.Context, userID uint, sessionID string) *uint {
+	if !s.ProjectsService().Enabled() {
+		return nil // Community Edition: no query per turn
+	}
 	var record models.ChatHistoryRecord
 	if err := s.DB.WithContext(ctx).Select("project_id").Where("session_id = ?", sessionID).
 		Take(&record).Error; err != nil || record.ProjectID == nil {
 		return nil
 	}
-	if !s.ProjectsService().Enabled() || chatProjectRefusal(s.DB.WithContext(ctx), userID, *record.ProjectID) != nil {
+	if chatProjectRefusal(s.DB.WithContext(ctx), userID, *record.ProjectID) != nil {
 		return nil
 	}
 	return record.ProjectID
