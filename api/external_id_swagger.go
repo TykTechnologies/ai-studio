@@ -541,7 +541,7 @@ var _ = []func(){
 }
 
 // @Summary Create or update a project by external_id
-// @Description Idempotent apply: creates the project with this external_id (201) or updates it (200). Takes the create input. A body external_id that differs from the path is a 400. budget_code is unique among live projects, any case (409). Enterprise: Community Edition answers 402. There is no DELETE by external_id; delete a project by its id.
+// @Description Idempotent apply: creates the project with this external_id (201) or updates it (200). Takes the create input. A body external_id that differs from the path is a 400. A different workspace_id than the stored project's is refused (409), as on PATCH. budget_code is unique among live projects, any case (409). Enterprise: Community Edition answers 402. There is no DELETE by external_id; delete a project by its id.
 // @Tags projects
 // @Accept json
 // @Produce json
