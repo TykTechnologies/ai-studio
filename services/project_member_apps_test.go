@@ -103,6 +103,18 @@ func TestMemberAppGuard(t *testing.T) {
 	refused(t, svc.SetAppPluginResources(app.ID, 1, []string{"inst-1"}))
 	refused(t, svc.CheckMemberAppResources(app.ID, &[]uint{mcp.ID}, nil))
 	refused(t, svc.DeleteApp(app.ID))
+	refused(t, svc.ActivateAppCredential(app.ID))
+	refused(t, svc.DeactivateAppCredential(app.ID))
+	refused(t, svc.ActivateCredential(app.CredentialID))
+	refused(t, svc.DeactivateCredential(app.CredentialID))
+	refused(t, svc.DeleteCredential(app.CredentialID))
+	key, err := svc.GetCredentialByID(app.CredentialID)
+	require.NoError(t, err)
+	refused(t, svc.UpdateCredential(key))
+	_, err = svc.SetAppActive(app.ID, false, 0)
+	refused(t, err)
+	_, err = svc.SetAppActive(app.ID, true, 0)
+	assert.NoError(t, err, "no change is no refusal")
 
 	// The projects service may change it.
 	require.NoError(t, svc.SetMemberAppBudget(context.Background(), app.ID, &other100, "daily"))

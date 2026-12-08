@@ -50,7 +50,8 @@ type ProjectKeyBody struct {
 
 // checkMemberAppUpdate refuses (409 managed_by_project), before anything
 // is written, an App update that would move a member App to another
-// Workspace or change its MCP servers or plugin resources. Its name,
+// Workspace, switch it on or off, or change its MCP servers or plugin
+// resources. Its name,
 // owner, budget, period and other assets are refused by the service
 // (UpdateApp). It writes the response and returns false when refused.
 func (a *API) checkMemberAppUpdate(c *gin.Context, stored *models.App, moveTo *uint, input *AppInput, plugins []services.PluginResourceSelection) bool {
@@ -60,6 +61,11 @@ func (a *API) checkMemberAppUpdate(c *gin.Context, stored *models.App, moveTo *u
 	if moveTo != nil && *moveTo != stored.WorkspaceID {
 		writeProjectRefusal(c, projects.ErrManagedByProject.WithMessage(
 			"this App is managed by its project, so it stays in the project's Workspace"))
+		return false
+	}
+	if active := input.Data.Attributes.IsActive; active != nil && *active != stored.IsActive {
+		writeProjectRefusal(c, projects.ErrManagedByProject.WithMessage(
+			"this App is managed by its project, so it is not switched on or off here: suspend, reactivate or remove the member instead"))
 		return false
 	}
 	err := a.service.CheckMemberAppResources(stored.ID, input.Data.Attributes.MCPServerIDs, plugins)

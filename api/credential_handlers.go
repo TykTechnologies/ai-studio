@@ -168,6 +168,9 @@ func (a *API) updateCredential(c *gin.Context) {
 
 	err = a.service.UpdateCredential(credential)
 	if err != nil {
+		if writeProjectRefusal(c, err) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {
 				Title  string `json:"title"`
@@ -302,6 +305,9 @@ func (a *API) deleteCredential(c *gin.Context) {
 
 	err = a.service.DeleteCredential(uint(id))
 	if err != nil {
+		if writeProjectRefusal(c, err) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {
 				Title  string `json:"title"`
@@ -339,6 +345,9 @@ func (a *API) activateCredential(c *gin.Context) {
 
 	err = a.service.ActivateCredential(uint(id))
 	if err != nil {
+		if writeProjectRefusal(c, err) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {
 				Title  string `json:"title"`
@@ -377,6 +386,9 @@ func (a *API) deactivateCredential(c *gin.Context) {
 
 	err = a.service.DeactivateCredential(uint(id))
 	if err != nil {
+		if writeProjectRefusal(c, err) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {
 				Title  string `json:"title"`

@@ -132,7 +132,7 @@ func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec
 			return undo(err)
 		}
 	}
-	if err := s.ActivateAppCredential(app.ID); err != nil {
+	if err := s.activateAppCredential(app.ID, true); err != nil {
 		return undo(err)
 	}
 	return s.GetAppByID(app.ID)
@@ -243,9 +243,9 @@ func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool,
 		return err
 	}
 	if active {
-		return s.ActivateAppCredential(appID)
+		return s.activateAppCredential(appID, true)
 	}
-	return s.DeactivateAppCredential(appID)
+	return s.deactivateAppCredential(appID, true)
 }
 
 // RotateMemberAppKey gives a member App's credential a new secret; the old
@@ -267,7 +267,7 @@ func (s *Service) RotateMemberAppKey(_ context.Context, appID uint) (*models.Cre
 		return nil, err
 	}
 	cred.Secret = fresh.Secret
-	if err := s.UpdateCredential(cred); err != nil {
+	if err := s.updateCredential(cred); err != nil {
 		return nil, err
 	}
 	return s.GetCredentialByID(cred.ID)

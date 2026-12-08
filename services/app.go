@@ -778,7 +778,7 @@ func (s *Service) deleteApp(id uint, emit, projectHost bool) error {
 
 	// Delete the associated credential
 	if app.CredentialID != 0 {
-		if err := s.DeleteCredential(app.CredentialID); err != nil {
+		if err := s.deleteCredential(app.CredentialID); err != nil {
 			return err
 		}
 	}
@@ -836,11 +836,20 @@ func (s *Service) GetAppByName(name string, scopes ...func(*gorm.DB) *gorm.DB) (
 	return app, nil
 }
 
-// ActivateAppCredential activates the credential associated with an app
+// ActivateAppCredential activates the credential associated with an app.
+// A member App's key follows its membership: refused
+// (projects.ErrManagedByProject) outside the projects service.
 func (s *Service) ActivateAppCredential(appID uint) error {
+	return s.activateAppCredential(appID, false)
+}
+
+func (s *Service) activateAppCredential(appID uint, projectHost bool) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
 		return err
+	}
+	if app.ManagedByProject && !projectHost {
+		return errMemberAppKey
 	}
 	// Approving an unpinned ordinary App needs its pin first while
 	// require_project is on.
@@ -862,11 +871,20 @@ func (s *Service) ActivateAppCredential(appID uint) error {
 	return nil
 }
 
-// DeactivateAppCredential deactivates the credential associated with an app
+// DeactivateAppCredential deactivates the credential associated with an
+// app. A member App's key follows its membership: refused
+// (projects.ErrManagedByProject) outside the projects service.
 func (s *Service) DeactivateAppCredential(appID uint) error {
+	return s.deactivateAppCredential(appID, false)
+}
+
+func (s *Service) deactivateAppCredential(appID uint, projectHost bool) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
 		return err
+	}
+	if app.ManagedByProject && !projectHost {
+		return errMemberAppKey
 	}
 
 	if err := app.DeactivateCredential(s.DB); err != nil {

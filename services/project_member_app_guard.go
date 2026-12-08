@@ -197,3 +197,23 @@ func (s *Service) CheckMemberAppResources(appID uint, mcpServerIDs *[]uint, plug
 	}
 	return nil
 }
+
+// errMemberAppKey refuses switching a member App's key outside the
+// projects service: it follows the membership (suspend, reactivate or
+// remove the member instead).
+var errMemberAppKey = projects.ErrManagedByProject.WithMessage(
+	"this App is managed by its project, so its key is switched on and off with the membership: suspend, reactivate or remove the member instead")
+
+// refuseMemberCredential refuses a change, through the credentials API or
+// service, to the credential of a member App.
+func (s *Service) refuseMemberCredential(credentialID uint) error {
+	var n int64
+	if err := s.DB.Model(&models.App{}).Where("credential_id = ? AND managed_by_project = ?", credentialID, true).
+		Count(&n).Error; err != nil {
+		return err
+	}
+	if n > 0 {
+		return errMemberAppKey
+	}
+	return nil
+}

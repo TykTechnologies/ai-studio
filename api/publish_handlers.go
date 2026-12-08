@@ -32,6 +32,9 @@ func publishTargetID(c *gin.Context, what string) (uint, bool) {
 }
 
 func writePublishError(c *gin.Context, err error, what string) {
+	if writeProjectRefusal(c, err) {
+		return
+	}
 	if err == gorm.ErrRecordNotFound {
 		c.JSON(http.StatusNotFound, ErrorResponse{
 			Errors: []struct {

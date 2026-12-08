@@ -613,6 +613,9 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 	if input.Data.Attributes.IsActive != nil && app.IsActive != *input.Data.Attributes.IsActive {
 		reset := app.GuardrailCapabilityReset
 		if app, err = a.service.SetAppActive(app.ID, *input.Data.Attributes.IsActive, currentUserID(c)); err != nil {
+			if writeProjectRefusal(c, err) {
+				return nil, false
+			}
 			c.JSON(http.StatusInternalServerError, ErrorResponse{
 				Errors: []struct {
 					Title  string `json:"title"`
@@ -969,6 +972,9 @@ func (a *API) activateAppCredential(c *gin.Context) {
 		return
 	}
 	if err != nil {
+		if writeProjectRefusal(c, err) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {
 				Title  string `json:"title"`
@@ -1006,6 +1012,9 @@ func (a *API) deactivateAppCredential(c *gin.Context) {
 
 	err = a.service.DeactivateAppCredential(uint(id))
 	if err != nil {
+		if writeProjectRefusal(c, err) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {
 				Title  string `json:"title"`
