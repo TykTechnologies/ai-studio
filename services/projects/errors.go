@@ -3,6 +3,8 @@ package projects
 import (
 	"errors"
 	"net/http"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
 )
 
 // Code is the machine-readable error code of a project refusal, carried in
@@ -45,8 +47,13 @@ type Error struct {
 func (e *Error) Error() string { return e.Message }
 
 // Is matches another *Error with the same code, so a refusal built with a
-// more specific message (WithMessage) still matches its sentinel.
+// more specific message (WithMessage) still matches its sentinel. A
+// managed_by_project refusal also matches models.ErrManagedByProject, the
+// guard's error in the models layer.
 func (e *Error) Is(target error) bool {
+	if target == models.ErrManagedByProject {
+		return e.Code == CodeManagedByProject
+	}
 	var t *Error
 	if !errors.As(target, &t) {
 		return false
@@ -60,11 +67,16 @@ func (e *Error) WithMessage(msg string) *Error {
 	return &Error{Code: e.Code, Status: e.Status, Message: msg}
 }
 
-// AsError returns the *Error in err's chain, if any.
+// AsError returns the *Error in err's chain, if any. The models layer's
+// models.ErrManagedByProject (SetAppProject) is returned as
+// ErrManagedByProject, so handlers map both to 409 managed_by_project.
 func AsError(err error) (*Error, bool) {
 	var e *Error
 	if errors.As(err, &e) {
 		return e, true
+	}
+	if errors.Is(err, models.ErrManagedByProject) {
+		return ErrManagedByProject, true
 	}
 	return nil, false
 }

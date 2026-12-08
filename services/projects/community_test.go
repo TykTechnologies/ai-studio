@@ -95,6 +95,14 @@ func TestError_IsAndAs(t *testing.T) {
 	assert.Equal(t, CodeProjectMismatch, e.Code)
 	assert.Equal(t, http.StatusForbidden, e.Status)
 	assert.Equal(t, "this key is bound to project APL-1, not APL-2", e.Error())
+	// The models layer's guard error maps to the 409 refusal.
+	e, ok = AsError(fmt.Errorf("pin: %w", models.ErrManagedByProject))
+	require.True(t, ok)
+	assert.Equal(t, CodeManagedByProject, e.Code)
+	assert.Equal(t, http.StatusConflict, e.Status)
+	assert.ErrorIs(t, ErrManagedByProject, models.ErrManagedByProject)
+	assert.NotErrorIs(t, ErrProjectMismatch, models.ErrManagedByProject)
+
 	_, ok = AsError(errors.New("other"))
 	assert.False(t, ok)
 
