@@ -29,6 +29,10 @@ type UserDTO struct {
 	// AccountType is models.AccountTypeUser or models.AccountTypeService.
 	// Set on create; an update that names a different type is refused.
 	AccountType string
+	// Actor is the user making the change, for the Owner rules on an
+	// is_admin change (only an Owner demotes an Owner). Nil only for the
+	// system itself (seeding, host identity), which those rules trust.
+	Actor *models.User
 }
 
 // applyDefaultGroup gives every new user the Default team, in addition to any
@@ -442,7 +446,7 @@ func (s *Service) UpdateUser(user *models.User, dto UserDTO) (*models.User, erro
 		// change, subject to the Owner rules (the last Owner cannot be
 		// demoted).
 		if adminChange {
-			if err := s.Authz().SetFullAdmin(rbac.WithTx(context.Background(), tx), nil, user.ID, dto.IsAdmin); err != nil {
+			if err := s.Authz().SetFullAdmin(rbac.WithTx(context.Background(), tx), dto.Actor, user.ID, dto.IsAdmin); err != nil {
 				return rbacRuleError(err)
 			}
 		}
