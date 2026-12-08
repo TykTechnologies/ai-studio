@@ -142,6 +142,25 @@ func TestEvaluateEarlyErrors(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidInput)
 	_, _, err = EvaluateEarly(Robust{}, EarlyInput{SoFar: 1, Profile: flat(), ElapsedHours: 12, Floors: Floors{Hourly: 1, Daily: 1}, Sensitivity: SensitivityMedium})
 	require.ErrorIs(t, err, ErrInvalidInput, "no daily baseline")
+
+	ok := EarlyInput{SoFar: 1, Profile: flat(), ElapsedHours: 12, DailySamples: []float64{1}, Floors: Floors{Hourly: 1, Daily: 1}, Sensitivity: SensitivityMedium}
+	_, _, err = EvaluateEarly(nil, ok)
+	require.ErrorIs(t, err, ErrInvalidInput, "nil Detector")
+	for _, bad := range []func(*EarlyInput){
+		func(in *EarlyInput) { in.SoFar = -1 },
+		func(in *EarlyInput) { in.ElapsedHours = math.NaN() },
+		func(in *EarlyInput) { in.ElapsedHours = -1 },
+		func(in *EarlyInput) { in.ElapsedHours = 25 },
+		func(in *EarlyInput) { in.Floors.Hourly = 0 },
+		func(in *EarlyInput) { in.Floors.Hourly = math.Inf(1) },
+	} {
+		in := ok
+		bad(&in)
+		_, _, err = EvaluateEarly(Robust{}, in)
+		require.ErrorIs(t, err, ErrInvalidInput, "%+v", in)
+	}
+	_, _, err = EvaluateEarly(Robust{}, ok)
+	require.NoError(t, err)
 }
 
 // AC9 / EC-39: the new-spender rule.

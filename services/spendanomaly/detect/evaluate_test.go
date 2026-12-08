@@ -33,6 +33,8 @@ func TestRobustEvaluateInvalidInput(t *testing.T) {
 		{"NaN actual", func(in *Input) { in.Actual = math.NaN() }},
 		{"Inf sample", func(in *Input) { in.Samples = []float64{1, math.Inf(1)} }},
 		{"no samples is not an idle scope", func(in *Input) { in.Samples = nil }},
+		{"negative actual", func(in *Input) { in.Actual = -1 }},
+		{"negative sample", func(in *Input) { in.Samples = []float64{1, -1} }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

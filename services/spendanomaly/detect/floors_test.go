@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -40,6 +41,10 @@ func TestCostFloors(t *testing.T) {
 		{
 			"non-positive override is ignored", nil, nil,
 			&FloorOverride{Hourly: ptr(0), Daily: ptr(-1)}, usd(1), usd(5), FloorSourceScaled,
+		},
+		{
+			"non-finite override is ignored", nil, nil,
+			&FloorOverride{Hourly: ptr(math.Inf(1)), Daily: ptr(math.NaN())}, usd(1), usd(5), FloorSourceScaled,
 		},
 	}
 	for _, tc := range cases {

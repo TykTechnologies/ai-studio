@@ -70,6 +70,9 @@ func SelectBaseline(in BaselineInput) (Baseline, error) {
 	if in.FirstSeen.IsZero() {
 		return Baseline{}, fmt.Errorf("%w: zero FirstSeen", ErrInvalidInput)
 	}
+	if in.Window.IsZero() {
+		return Baseline{}, fmt.Errorf("%w: zero Window", ErrInvalidInput)
+	}
 	history := in.Window.Sub(in.FirstSeen)
 	if history < MinHistory {
 		return Baseline{Status: BaselineWarmingUp}, nil

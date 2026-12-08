@@ -17,8 +17,8 @@ type FloorOverride struct {
 // max($1, 5% of the median of the org's hourly totals over the last 7 days),
 // daily max($5, 5% of the median daily total). A set override field replaces
 // the scaled floor and makes the source "override"; clearing the override
-// restores the scaled floor (AC6–8, EC-38). Non-positive override values are
-// ignored so a floor is never ≤ 0.
+// restores the scaled floor (AC6–8, EC-38). Non-positive or non-finite
+// override values are ignored so a floor is always a positive number.
 func CostFloors(orgHourly, orgDaily []float64, override *FloorOverride) Floors {
 	f := Floors{
 		Hourly: math.Max(minHourlyCostFloor, floorOrgFraction*Median(orgHourly)),
@@ -28,10 +28,10 @@ func CostFloors(orgHourly, orgDaily []float64, override *FloorOverride) Floors {
 	if override == nil {
 		return f
 	}
-	if v := override.Hourly; v != nil && *v > 0 {
+	if v := override.Hourly; v != nil && *v > 0 && finite(*v) {
 		f.Hourly, f.Source = *v, FloorSourceOverride
 	}
-	if v := override.Daily; v != nil && *v > 0 {
+	if v := override.Daily; v != nil && *v > 0 && finite(*v) {
 		f.Daily, f.Source = *v, FloorSourceOverride
 	}
 	return f

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 )
 
 // Input is one window to judge against its baseline.
@@ -58,6 +59,11 @@ func (Robust) Evaluate(in Input) (Verdict, error) {
 	}
 	if !finite(in.Actual) || !finite(in.Samples...) {
 		return Verdict{}, fmt.Errorf("%w: actual and samples must be finite", ErrInvalidInput)
+	}
+	// Spend, tokens and requests are never negative; a negative amount
+	// would read as an idle scope with new activity.
+	if in.Actual < 0 || slices.ContainsFunc(in.Samples, func(x float64) bool { return x < 0 }) {
+		return Verdict{}, fmt.Errorf("%w: actual and samples must be ≥ 0", ErrInvalidInput)
 	}
 	conf := in.Confidence
 	if conf == "" {

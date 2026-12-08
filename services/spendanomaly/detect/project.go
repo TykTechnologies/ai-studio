@@ -55,8 +55,17 @@ type EarlyInput struct {
 // Projected the projection; Expected, BandUpper, Excess, DeviationPct and
 // Severity refer to the projected day total.
 func EvaluateEarly(d Detector, in EarlyInput) (Verdict, bool, error) {
-	if !finite(in.SoFar) {
-		return Verdict{}, false, fmt.Errorf("%w: so_far must be finite", ErrInvalidInput)
+	if d == nil {
+		return Verdict{}, false, fmt.Errorf("%w: nil Detector", ErrInvalidInput)
+	}
+	if !finite(in.SoFar) || in.SoFar < 0 {
+		return Verdict{}, false, fmt.Errorf("%w: so_far must be a finite number ≥ 0", ErrInvalidInput)
+	}
+	if !finite(in.ElapsedHours) || in.ElapsedHours < 0 || in.ElapsedHours > 24 {
+		return Verdict{}, false, fmt.Errorf("%w: elapsed hours %v must be in [0, 24]", ErrInvalidInput, in.ElapsedHours)
+	}
+	if !finite(in.Floors.Hourly) || in.Floors.Hourly <= 0 {
+		return Verdict{}, false, fmt.Errorf("%w: hourly floor %v must be a positive number", ErrInvalidInput, in.Floors.Hourly)
 	}
 	share := ExpectedShare(in.Profile, in.ElapsedHours)
 	if share < minExpectedShare {

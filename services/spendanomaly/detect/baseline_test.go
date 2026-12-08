@@ -137,4 +137,6 @@ func TestSelectBaselineInvalid(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidInput)
 	_, err = SelectBaseline(BaselineInput{Granularity: GranularityHour, Window: window, Value: ageValue})
 	require.ErrorIs(t, err, ErrInvalidInput)
+	_, err = SelectBaseline(BaselineInput{Granularity: GranularityHour, FirstSeen: first, Value: ageValue})
+	require.ErrorIs(t, err, ErrInvalidInput, "zero Window")
 }
