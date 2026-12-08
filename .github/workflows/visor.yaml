@@ -15,6 +15,12 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Visor skips files matched by the checkout's .gitignore (it has no
+      # exclude option of its own). Generated swagger adds thousands of diff
+      # lines to API PRs and pushes the review checks past their time cap.
+      # This only edits the runner's copy; nothing is committed.
+      - name: Exclude generated files from review
+        run: printf '\n# Visor: generated files\ndocs/swagger/\n' >> .gitignore
       - uses: probelabs/visor@02e893ad11b66319b0fca1a43622038171c1a159 # main
         with:
           app-id: ${{ secrets.PROBE_APP_ID }}
