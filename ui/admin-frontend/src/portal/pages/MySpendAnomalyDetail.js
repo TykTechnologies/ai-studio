@@ -13,35 +13,27 @@ import {
   DialogTitle,
   Link,
   Paper,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableRow,
   TextField,
   Typography,
 } from "@mui/material";
 import { mySpendAnomalyService } from "../../admin/services/spendAnomalyService";
 import useSystemFeatures from "../../admin/hooks/useSystemFeatures";
 import {
-  DRIVER_LABELS,
   RESOLVE_REASON_LABELS,
-  SEVERITY_LABELS,
-  STATUS_LABELS,
   TYPE_LABELS,
   formatAmount,
   formatDeviation,
   formatScope,
   label,
 } from "../../admin/components/spend-anomalies/format";
+import AnomalyChart from "../../admin/components/spend-anomalies/AnomalyChart";
+import ContributorsList from "../../admin/components/spend-anomalies/ContributorsList";
+import { SeverityChip, StatusChip } from "../../admin/components/spend-anomalies/SpendAnomalyChips";
 import { formatWindow } from "./MySpendAnomalies";
 
 // One anomaly of a scope the user owns (TAS-66, S3-d), the target of the
 // owner notification link. Anyone else's anomaly is 404 from the API and
 // shows as not found (AC7). The owner can acknowledge an open anomaly.
-
-const formatHour = (hour) =>
-  `${new Date(hour).toLocaleString(undefined, { timeZone: "UTC", dateStyle: "short", timeStyle: "short" })} UTC`;
 
 const Fact = ({ name, children }) => (
   <Box sx={{ minWidth: 160 }}>
@@ -151,18 +143,19 @@ const MySpendAnomalyDetail = () => {
       <Paper variant="outlined" sx={{ p: 2, mb: 3 }}>
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
           <Fact name="Status">
-            {label(STATUS_LABELS, a.status)}
+            <StatusChip status={a.status} />
             {a.status === "resolved" && a.resolve_reason ? ` (${label(RESOLVE_REASON_LABELS, a.resolve_reason)})` : ""}
           </Fact>
           <Fact name="Type">{label(TYPE_LABELS, a.type)}</Fact>
           <Fact name="Window">{formatWindow(a)}</Fact>
-          <Fact name="Severity">{label(SEVERITY_LABELS, a.severity)}</Fact>
+          <Fact name="Severity">
+            <SeverityChip severity={a.severity} />
+          </Fact>
           <Fact name="Actual">{amount(a.actual)}</Fact>
           {a.projected !== null && a.projected !== undefined && <Fact name="Projected day total">{amount(a.projected)}</Fact>}
           <Fact name="Expected">{amount(a.expected)}</Fact>
           <Fact name="Upper bound">{amount(a.band_upper)}</Fact>
           <Fact name="Deviation">{formatDeviation(a)}</Fact>
-          <Fact name="Likely cause">{label(DRIVER_LABELS, a.driver)}</Fact>
           <Fact name="Confidence">{a.confidence === "low" ? "Low (short history)" : "Normal"}</Fact>
         </Box>
         {a.action_reason && (
@@ -175,56 +168,21 @@ const MySpendAnomalyDetail = () => {
       <Typography variant="h6" component="h2" sx={{ mb: 1 }}>
         Top contributors
       </Typography>
-      {a.contributors.length === 0 ? (
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-          Contributors were not computed for this anomaly (many scopes changed at once).
-        </Typography>
-      ) : (
-        <Table size="small" aria-label="Top contributors" sx={{ mb: 3 }}>
-          <TableHead>
-            <TableRow>
-              <TableCell>Dimension</TableCell>
-              <TableCell>Value</TableCell>
-              <TableCell align="right">Actual</TableCell>
-              <TableCell align="right">Expected</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {a.contributors.map((c) => (
-              <TableRow key={`${c.dimension}:${c.value}`}>
-                <TableCell>{c.dimension}</TableCell>
-                <TableCell>{c.value}</TableCell>
-                <TableCell align="right">{amount(c.actual)}</TableCell>
-                <TableCell align="right">{amount(c.expected)}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
+      <Box sx={{ mb: 3 }}>
+        <ContributorsList contributors={a.contributors} metric={a.metric} currency={a.currency} driver={a.driver} />
+      </Box>
 
       <Typography variant="h6" component="h2" sx={{ mb: 1 }}>
         Hourly values
       </Typography>
-      <Table size="small" aria-label="Hourly values">
-        <TableHead>
-          <TableRow>
-            <TableCell>Hour</TableCell>
-            <TableCell align="right">Actual</TableCell>
-            <TableCell align="right">Expected</TableCell>
-            <TableCell align="right">Upper bound</TableCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {series.map((p) => (
-            <TableRow key={p.hour} selected={new Date(p.hour).getTime() === new Date(a.window_start).getTime()}>
-              <TableCell>{formatHour(p.hour)}</TableCell>
-              <TableCell align="right">{amount(p.actual)}</TableCell>
-              <TableCell align="right">{p.expected === null ? "—" : amount(p.expected)}</TableCell>
-              <TableCell align="right">{p.band_upper === null ? "—" : amount(p.band_upper)}</TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+      <AnomalyChart
+        series={series}
+        metric={a.metric}
+        currency={a.currency}
+        windowStart={a.window_start}
+        windowEnd={a.window_end}
+        granularity={a.granularity}
+      />
 
       <Dialog open={ackOpen} onClose={() => !saving && setAckOpen(false)} aria-labelledby="ack-title">
         <DialogTitle id="ack-title">Acknowledge this anomaly</DialogTitle>

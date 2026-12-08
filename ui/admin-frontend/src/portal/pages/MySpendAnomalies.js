@@ -3,7 +3,6 @@ import { useNavigate } from "react-router-dom";
 import {
   Alert,
   Box,
-  Chip,
   CircularProgress,
   Container,
   Tab,
@@ -20,7 +19,6 @@ import {
 import { mySpendAnomalyService } from "../../admin/services/spendAnomalyService";
 import useSystemFeatures from "../../admin/hooks/useSystemFeatures";
 import {
-  SEVERITY_LABELS,
   STATUS_LABELS,
   TYPE_LABELS,
   formatAmount,
@@ -28,6 +26,7 @@ import {
   formatScope,
   label,
 } from "../../admin/components/spend-anomalies/format";
+import { SeverityChip, StatusChip } from "../../admin/components/spend-anomalies/SpendAnomalyChips";
 
 // Spend anomalies of the Apps and Teams the user owns (TAS-66, S3-d): the
 // owners' list, newest first. Detail and acknowledge are on
@@ -42,7 +41,6 @@ export const STATUS_TABS = [
   { label: STATUS_LABELS.expected, value: "expected" },
 ];
 
-const SEVERITY_COLORS = { medium: "warning", high: "error", critical: "error" };
 
 export const formatWindow = (attrs) => {
   const start = new Date(attrs.window_start);
@@ -175,9 +173,11 @@ const MySpendAnomalies = () => {
                       <TableCell align="right">{formatAmount(a.metric, a.currency, a.expected)}</TableCell>
                       <TableCell align="right">{formatDeviation(a)}</TableCell>
                       <TableCell>
-                        <Chip size="small" color={SEVERITY_COLORS[a.severity] || "default"} label={label(SEVERITY_LABELS, a.severity)} />
+                        <SeverityChip severity={a.severity} />
                       </TableCell>
-                      <TableCell>{label(STATUS_LABELS, a.status)}</TableCell>
+                      <TableCell>
+                        <StatusChip status={a.status} />
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

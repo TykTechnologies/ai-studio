@@ -13,6 +13,8 @@ jest.mock("../../admin/services/spendAnomalyService", () => ({
   mySpendAnomalyService: { list: jest.fn(), get: jest.fn(), acknowledge: jest.fn() },
 }));
 jest.mock("../../admin/hooks/useSystemFeatures", () => ({ __esModule: true, default: jest.fn() }));
+// jsdom has no canvas: the table view carries the values.
+jest.mock("../../admin/components/common/MemoizedChart", () => ({ MemoizedLineChart: () => <div data-testid="chart" /> }));
 
 const attrs = (overrides = {}) => ({
   scope_type: "app",
@@ -70,16 +72,18 @@ describe("MySpendAnomalyDetail", () => {
     useSystemFeatures.mockReturnValue({ features: { feature_spend_anomalies: true }, loading: false });
   });
 
-  it("shows the anomaly, its contributors and the hourly table", async () => {
+  it("shows the anomaly, its contributors and the hourly chart with its table", async () => {
     mySpendAnomalyService.get.mockResolvedValue(detail());
     renderDetail();
     expect(await screen.findByRole("heading", { name: "App: Support bot" })).toBeInTheDocument();
     expect(mySpendAnomalyService.get).toHaveBeenCalledWith("7");
     expect(screen.getByText("More requests")).toBeInTheDocument();
-    const contributors = screen.getByRole("table", { name: "Top contributors" });
-    expect(within(contributors).getByText("gpt-4o")).toBeInTheDocument();
-    expect(within(contributors).getByText("$4.50")).toBeInTheDocument();
-    const hours = screen.getByRole("table", { name: "Hourly values" });
+    const contributors = screen.getByRole("list", { name: "Top contributors" });
+    expect(within(contributors).getByText(/gpt-4o/)).toBeInTheDocument();
+    expect(within(contributors).getByText(/\$4\.50/)).toBeInTheDocument();
+    expect(screen.getByTestId("chart")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Table" }));
+    const hours = screen.getByRole("table", { name: "Hourly actual and expected amounts" });
     const rows = within(hours).getAllByRole("row");
     expect(rows).toHaveLength(4);
     expect(rows[2]).toHaveClass("Mui-selected");
@@ -89,7 +93,7 @@ describe("MySpendAnomalyDetail", () => {
   it("explains an empty contributors list (mass event)", async () => {
     mySpendAnomalyService.get.mockResolvedValue(detail({ contributors: [] }));
     renderDetail();
-    expect(await screen.findByText(/Contributors were not computed/)).toBeInTheDocument();
+    expect(await screen.findByText(/Contributors not computed \(mass event\)/)).toBeInTheDocument();
   });
 
   it("acknowledges with an optional note", async () => {
