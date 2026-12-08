@@ -272,6 +272,8 @@ for _, topic := range []string{"guardrail.outcome.blocked", "guardrail.outcome.q
 
 They are raised on AI Studio (DirLocal), for edge traffic too once the edge's analytics pulse arrives; gateway plugins do not receive them.
 
+`cost.anomaly.` is reserved the same way: AI Studio raises `cost.anomaly.opened`, `.escalated`, `.status_changed` and `.resolved` for [spend anomalies](./spend-anomaly-events.md), on AI Studio only (DirLocal). A Studio plugin can subscribe to them; see [Subscribing from a plugin](./spend-anomaly-events.md#subscribing-from-a-plugin) and the example plugin `examples/plugins/studio/cost-anomaly-subscriber`.
+
 #### Publish Event
 
 Publish an event with a JSON-serializable payload:
