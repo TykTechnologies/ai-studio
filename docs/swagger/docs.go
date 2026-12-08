@@ -8939,6 +8939,58 @@ const docTemplate = `{
                 }
             }
         },
+        "/common/project-invites/{id}/accept": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Creates the caller's member App, ready to use: the project's assets, the caller's allocation as its budget, an active key. Accepting an invite already accepted answers the same membership. A closed invite is refused (409); a license limit refuses the join (409) and leaves the invite pending. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Join a project (accept one of my invites)",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Invite ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.MyProjectBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/common/project-invites/{id}/decline": {
             "post": {
                 "security": [
@@ -8978,6 +9030,221 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/projects": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The caller's memberships (active and suspended) with their status. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "My projects",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.MyProjectsBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/projects/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The project, its assets and the caller's membership. Someone else's project answers 404. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "One of my projects",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.MyProjectBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/projects/{id}/key": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The key of the caller's membership, shown again as App keys are. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "My key for a project",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectKeyBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/projects/{id}/key/rotate": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "A new secret; the old key stops working at once. A suspended membership is refused (409). Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Rotate my key for a project",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectKeyBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/projects/{id}/leave": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The caller's key for the project stops working; spend history stays. Rejoining needs a new invite. Enterprise.",
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Leave a project",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -23683,6 +23950,174 @@ const docTemplate = `{
                 }
             }
         },
+        "/projects/{id}/members": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Every membership (active, suspended, removed) with the effective allocation, whether it is the project's default, and when the member's key was last used. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "List a project's members",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectMembersBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/members/{user_id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The member App is deactivated and kept for history and reports; rejoining needs a new invite. Enterprise.",
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Remove a project member",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "User ID",
+                        "name": "user_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "status suspends (active to suspended: the member's key stops working) or reactivates a member; allocation sets the member's own allocation and use_default drops it (back to the project's default). The allocation is the member App's budget. Enterprise.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Change a project member",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "User ID",
+                        "name": "user_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Change",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectMemberUpdateBody"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectMemberBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/projects/{id}/roles": {
             "get": {
                 "security": [
@@ -38187,6 +38622,54 @@ const docTemplate = `{
                 }
             }
         },
+        "api.MyProjectBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.MyProjectView"
+                }
+            }
+        },
+        "api.MyProjectView": {
+            "type": "object",
+            "properties": {
+                "app_id": {
+                    "type": "integer"
+                },
+                "assets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.Asset"
+                    }
+                },
+                "joined_at": {
+                    "type": "string"
+                },
+                "project": {
+                    "$ref": "#/definitions/api.ProjectResponse"
+                },
+                "role": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "usage": {
+                    "$ref": "#/definitions/projects.MemberBudget"
+                }
+            }
+        },
+        "api.MyProjectsBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.MyProjectView"
+                    }
+                }
+            }
+        },
         "api.NamespaceListResponse": {
             "type": "object",
             "properties": {
@@ -39256,6 +39739,106 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/api.ProjectInviteView"
                     }
+                }
+            }
+        },
+        "api.ProjectKeyBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/projects.Key"
+                }
+            }
+        },
+        "api.ProjectMemberBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/projects.Member"
+                }
+            }
+        },
+        "api.ProjectMemberUpdateBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/projects.MemberUpdate"
+                }
+            }
+        },
+        "api.ProjectMembersBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.Member"
+                    }
+                }
+            }
+        },
+        "api.ProjectResponse": {
+            "type": "object",
+            "properties": {
+                "attributes": {
+                    "$ref": "#/definitions/api.ProjectResponseAttributes"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.ProjectResponseAttributes": {
+            "type": "object",
+            "properties": {
+                "budget_code": {
+                    "type": "string"
+                },
+                "budget_period": {
+                    "type": "string"
+                },
+                "budget_start_date": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "default_member_allocation": {
+                    "type": "number"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "enforcement": {
+                    "type": "string"
+                },
+                "external_id": {
+                    "type": "string"
+                },
+                "managed_by": {
+                    "type": "string"
+                },
+                "monthly_budget": {
+                    "type": "number"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "resource_version": {
+                    "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "workspace_id": {
+                    "type": "integer"
                 }
             }
         },
@@ -44976,6 +45559,136 @@ const docTemplate = `{
                 "type": {
                     "description": "models.ProjectAsset*",
                     "type": "string"
+                }
+            }
+        },
+        "projects.Key": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "type": "boolean"
+                },
+                "credential_id": {
+                    "type": "integer"
+                },
+                "key_id": {
+                    "type": "string"
+                },
+                "last_used_at": {
+                    "type": "string"
+                },
+                "secret": {
+                    "type": "string"
+                },
+                "suspended_reason": {
+                    "type": "string"
+                }
+            }
+        },
+        "projects.Member": {
+            "type": "object",
+            "properties": {
+                "allocation": {
+                    "description": "Allocation overrides the project's DefaultMemberAllocation for this\nmember; nil follows the default.",
+                    "type": "number"
+                },
+                "app_id": {
+                    "description": "AppID is the member App, created on joining.",
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "effective_allocation": {
+                    "description": "EffectiveAllocation is the allocation applied as the member App's\nmonthly budget (nil: no limit).",
+                    "type": "number"
+                },
+                "email": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "invited_by": {
+                    "type": "integer"
+                },
+                "joined_at": {
+                    "type": "string"
+                },
+                "key_last_used_at": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "on_default": {
+                    "description": "OnDefault: the member follows the project's default allocation.",
+                    "type": "boolean"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "removed_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "projects.MemberBudget": {
+            "type": "object",
+            "properties": {
+                "allocation": {
+                    "description": "Allocation is the effective allocation (nil: no limit); OnDefault\nsays whether it is the project's default.",
+                    "type": "number"
+                },
+                "app_id": {
+                    "type": "integer"
+                },
+                "email": {
+                    "type": "string"
+                },
+                "member_usage": {
+                    "description": "MemberUsage is Spent as a percent of Allocation (0 without one).",
+                    "type": "number"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "on_default": {
+                    "type": "boolean"
+                },
+                "spent": {
+                    "type": "number"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "projects.MemberUpdate": {
+            "type": "object",
+            "properties": {
+                "allocation": {
+                    "type": "number"
+                },
+                "status": {
+                    "description": "Status: models.ProjectMemberActive or ProjectMemberSuspended.",
+                    "type": "string"
+                },
+                "use_default": {
+                    "description": "UseDefault drops the member's override (back to the default).",
+                    "type": "boolean"
                 }
             }
         },

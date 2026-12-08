@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/replicas"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
@@ -49,6 +50,12 @@ func (s *Service) CreateApp(name, description string, userID uint, datasourceIDs
 		Metadata:        keepGovernanceFlags(metadata, nil),
 		ExternalRef:     o.externalRef,
 	}
+	if o.memberProjectID != nil {
+		// A member App is pinned to its project for good, from its insert.
+		pid := *o.memberProjectID
+		app.ProjectID = &pid
+		app.ManagedByProject = true
+	}
 
 	// The requested period goes first, so the team attribution sees it.
 	if err := applyAppBudgetPeriod(app, o); err != nil {
@@ -67,7 +74,7 @@ func (s *Service) CreateApp(name, description string, userID uint, datasourceIDs
 
 	// Apply default budget if not set and default is configured
 	defaultBudget := config.Get("").DefaultAppBudget
-	if !fromTeam && app.MonthlyBudget == nil && defaultBudget != nil && *defaultBudget > 0 {
+	if !fromTeam && !app.ManagedByProject && app.MonthlyBudget == nil && defaultBudget != nil && *defaultBudget > 0 {
 		app.MonthlyBudget = defaultBudget
 		if app.BudgetStartDate == nil {
 			now := time.Now()
@@ -117,8 +124,11 @@ func (s *Service) CreateApp(name, description string, userID uint, datasourceIDs
 	}
 
 	// Get the user who created the app
+	// A member App is made by its project, not asked for: no admin notice.
 	user, err := s.GetUserByID(userID)
-	if err != nil {
+	if app.ManagedByProject {
+		// nothing to tell
+	} else if err != nil {
 		// Log error but don't fail app creation
 		fmt.Printf("Error getting user for notification: %v\n", err)
 	} else {
@@ -293,6 +303,13 @@ func (s *Service) UpdateApp(id uint, name, description string, userID uint, data
 		return nil, err
 	}
 	o := resolveAppOptions(opts)
+	if err := refuseMemberAppUpdate(app, name, userID, datasourceIDs, llmIDs, toolIDs, monthlyBudget, budgetStartDate, o); err != nil {
+		return nil, err
+	}
+	if app.ManagedByProject {
+		// What changes passed the guard: the asset calls below may proceed.
+		o.projectHost = true
+	}
 
 	// toolIDs is already of type []uint, no conversion needed
 
@@ -718,13 +735,13 @@ func (s *Service) GetAppByCredentialID(credentialID uint) (*models.App, error) {
 
 // DeleteApp deletes an app
 func (s *Service) DeleteApp(id uint) error {
-	return s.deleteApp(id, true)
+	return s.deleteApp(id, true, false)
 }
 
 // DeleteAppNoEvent is DeleteApp for a caller that emits system.app.deleted
 // itself (the by-external-id route, which adds the external_id).
 func (s *Service) DeleteAppNoEvent(id uint) error {
-	return s.deleteApp(id, false)
+	return s.deleteApp(id, false, false)
 }
 
 // AppIsTemplateError refuses deleting an App that token authentication
@@ -739,10 +756,16 @@ func (e *AppIsTemplateError) Error() string {
 		strings.Join(e.PermissionTags, ", "))
 }
 
-func (s *Service) deleteApp(id uint, emit bool) error {
+// deleteApp removes an App. A member App is removed only by its project
+// (projectHost; a half-made one on join): anyone else is refused, the
+// membership is what gets removed.
+func (s *Service) deleteApp(id uint, emit, projectHost bool) error {
 	app, err := s.GetAppByID(id)
 	if err != nil {
 		return err
+	}
+	if app.ManagedByProject && !projectHost {
+		return projects.ErrManagedByProject.WithMessage("this App is managed by its project: remove the member from the project instead of deleting the App")
 	}
 	var tags []string
 	if err := s.DB.Model(&models.TokenAuthTemplateMapping{}).Where("template_app_id = ?", id).
@@ -755,7 +778,7 @@ func (s *Service) deleteApp(id uint, emit bool) error {
 
 	// Delete the associated credential
 	if app.CredentialID != 0 {
-		if err := s.DeleteCredential(app.CredentialID); err != nil {
+		if err := s.deleteCredential(app.CredentialID); err != nil {
 			return err
 		}
 	}
@@ -813,11 +836,20 @@ func (s *Service) GetAppByName(name string, scopes ...func(*gorm.DB) *gorm.DB) (
 	return app, nil
 }
 
-// ActivateAppCredential activates the credential associated with an app
+// ActivateAppCredential activates the credential associated with an app.
+// A member App's key follows its membership: refused
+// (projects.ErrManagedByProject) outside the projects service.
 func (s *Service) ActivateAppCredential(appID uint) error {
+	return s.activateAppCredential(appID, false)
+}
+
+func (s *Service) activateAppCredential(appID uint, projectHost bool) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
 		return err
+	}
+	if app.ManagedByProject && !projectHost {
+		return errMemberAppKey
 	}
 	// Approving an unpinned ordinary App needs its pin first while
 	// require_project is on.
@@ -839,11 +871,20 @@ func (s *Service) ActivateAppCredential(appID uint) error {
 	return nil
 }
 
-// DeactivateAppCredential deactivates the credential associated with an app
+// DeactivateAppCredential deactivates the credential associated with an
+// app. A member App's key follows its membership: refused
+// (projects.ErrManagedByProject) outside the projects service.
 func (s *Service) DeactivateAppCredential(appID uint) error {
+	return s.deactivateAppCredential(appID, false)
+}
+
+func (s *Service) deactivateAppCredential(appID uint, projectHost bool) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
 		return err
+	}
+	if app.ManagedByProject && !projectHost {
+		return errMemberAppKey
 	}
 
 	if err := app.DeactivateCredential(s.DB); err != nil {
@@ -896,7 +937,11 @@ func (s *Service) AddDatasourceToApp(appID, datasourceID uint, opts ...AppOption
 		return err
 	}
 
-	_, err = s.guardCapabilityDrift(appID, resolveAppOptions(opts), func() error {
+	o := resolveAppOptions(opts)
+	if err := s.refuseMemberAppChange(appID, o); err != nil {
+		return err
+	}
+	_, err = s.guardCapabilityDrift(appID, o, func() error {
 		return app.AddDatasource(s.DB, datasource)
 	})
 	return err
@@ -916,7 +961,11 @@ func (s *Service) RemoveDatasourceFromApp(appID, datasourceID uint, opts ...AppO
 		return err
 	}
 
-	_, err = s.guardCapabilityDrift(appID, resolveAppOptions(opts), func() error {
+	o := resolveAppOptions(opts)
+	if err := s.refuseMemberAppChange(appID, o); err != nil {
+		return err
+	}
+	_, err = s.guardCapabilityDrift(appID, o, func() error {
 		return app.RemoveDatasource(s.DB, datasource)
 	})
 	return err
@@ -948,6 +997,9 @@ func (s *Service) AddLLMToApp(appID, llmID uint) error {
 		return err
 	}
 
+	if err := s.refuseMemberAppChange(appID, appOptions{}); err != nil {
+		return err
+	}
 	return app.AddLLM(s.DB, llm)
 }
 
@@ -963,6 +1015,9 @@ func (s *Service) RemoveLLMFromApp(appID, llmID uint) error {
 		return err
 	}
 
+	if err := s.refuseMemberAppChange(appID, appOptions{}); err != nil {
+		return err
+	}
 	return app.RemoveLLM(s.DB, llm)
 }
 
@@ -1007,7 +1062,11 @@ func (s *Service) AddToolToApp(appID, toolID uint, opts ...AppOption) (*models.A
 	// 	}
 	// }
 
-	reset, err := s.guardCapabilityDrift(appID, resolveAppOptions(opts), func() error {
+	o := resolveAppOptions(opts)
+	if err := s.refuseMemberAppChange(appID, o); err != nil {
+		return nil, err
+	}
+	reset, err := s.guardCapabilityDrift(appID, o, func() error {
 		return app.AddTool(s.DB, tool)
 	})
 	if err != nil {
@@ -1043,7 +1102,11 @@ func (s *Service) RemoveToolFromAppReportingReset(appID, toolID uint, opts ...Ap
 		return false, fmt.Errorf("failed to get tool %d: %w", toolID, err)
 	}
 
-	reset, err := s.guardCapabilityDrift(appID, resolveAppOptions(opts), func() error {
+	o := resolveAppOptions(opts)
+	if err := s.refuseMemberAppChange(appID, o); err != nil {
+		return false, err
+	}
+	reset, err := s.guardCapabilityDrift(appID, o, func() error {
 		return app.RemoveTool(s.DB, tool)
 	})
 	if err != nil {
@@ -1087,9 +1150,10 @@ func (s *Service) ListAppsWithPagination(pageSize, pageNumber int, all bool, sor
 }
 
 // ListAppsByUserID returns all apps for a specific user with pagination
-func (s *Service) ListAppsByUserID(userID uint, pageSize, pageNumber int, all bool, sort string) (models.Apps, int64, int, error) {
+// scopes narrow the list (models.ExcludeMemberApps for the portal).
+func (s *Service) ListAppsByUserID(userID uint, pageSize, pageNumber int, all bool, sort string, scopes ...func(*gorm.DB) *gorm.DB) (models.Apps, int64, int, error) {
 	var apps models.Apps
-	totalCount, totalPages, err := apps.ListByUserID(s.DB, userID, pageSize, pageNumber, all, sort)
+	totalCount, totalPages, err := apps.ListByUserID(s.DB.Scopes(scopes...), userID, pageSize, pageNumber, all, sort)
 	return apps, totalCount, totalPages, err
 }
 

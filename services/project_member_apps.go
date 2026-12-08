@@ -1,0 +1,300 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/replicas"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
+)
+
+// Member Apps (DESIGN D5, section 6): the App a user gets on joining a
+// project. Its name, owner, Workspace, assets, budget and period follow the
+// project and the membership, so only the projects service changes them,
+// through the calls below (projects.MemberApps). Every other path refuses
+// with projects.ErrManagedByProject (refuseMemberAppChange).
+
+// asProjectHost marks a change made by the projects service itself, which
+// the member App guard lets through.
+func asProjectHost() AppOption {
+	return func(o *appOptions) { o.projectHost = true }
+}
+
+// asMemberApp makes a new App the member App of a project: project_id and
+// managed_by_project are written on its insert, and it gets no default
+// budget (a nil allocation is no limit).
+func asMemberApp(projectID uint) AppOption {
+	return func(o *appOptions) {
+		o.projectHost = true
+		o.memberProjectID = &projectID
+	}
+}
+
+// memberAppAssets is a project asset set split by kind, as the App calls
+// take it.
+type memberAppAssets struct {
+	llms, tools, datasources, mcpServers, modelRouters, semanticRouters []uint
+	plugins                                                             []PluginResourceSelection
+}
+
+func splitMemberAppAssets(assets []projects.Asset) (memberAppAssets, error) {
+	var out memberAppAssets
+	index := map[[2]string]int{}
+	for _, a := range assets {
+		if a.Type == models.ProjectAssetPluginResource {
+			pid, slug, inst, err := projects.ParsePluginAssetID(a.ID)
+			if err != nil {
+				return out, err
+			}
+			k := [2]string{fmt.Sprint(pid), slug}
+			i, ok := index[k]
+			if !ok {
+				i = len(out.plugins)
+				index[k] = i
+				out.plugins = append(out.plugins, PluginResourceSelection{PluginID: pid, ResourceTypeSlug: slug})
+			}
+			out.plugins[i].InstanceIDs = append(out.plugins[i].InstanceIDs, inst)
+			continue
+		}
+		id, err := projects.AssetUintID(a)
+		if err != nil {
+			return out, err
+		}
+		switch a.Type {
+		case models.ProjectAssetLLM:
+			out.llms = append(out.llms, id)
+		case models.ProjectAssetTool:
+			out.tools = append(out.tools, id)
+		case models.ProjectAssetDatasource:
+			out.datasources = append(out.datasources, id)
+		case models.ProjectAssetMCPServer:
+			out.mcpServers = append(out.mcpServers, id)
+		case models.ProjectAssetModelRouter:
+			out.modelRouters = append(out.modelRouters, id)
+		case models.ProjectAssetSemanticRouter:
+			out.semanticRouters = append(out.semanticRouters, id)
+		default:
+			return out, fmt.Errorf("%w: unknown asset type %q", projects.ErrValidation, a.Type)
+		}
+	}
+	return out, nil
+}
+
+func memberAppOptions(spec projects.MemberAppSpec, set memberAppAssets) ([]AppOption, error) {
+	period, err := budget.ParsePeriodKind(spec.BudgetPeriod)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", projects.ErrValidation, err)
+	}
+	return []AppOption{
+		WithModelRouters(set.modelRouters),
+		WithSemanticRouters(set.semanticRouters),
+		WithAppBudgetPeriod(period),
+	}, nil
+}
+
+func memberAppDescription(spec projects.MemberAppSpec) string {
+	return fmt.Sprintf("Managed by project %d: created when its owner joined the project.", spec.ProjectID)
+}
+
+// CreateMemberApp creates the member App of spec: in the project's
+// Workspace, with the project's assets, the member's allocation as its
+// budget and the project's period, approved (credential active). License
+// limits apply (GuardAppCreate, never the self-service quota: the project
+// is administrator-made). A failure after the insert removes the App
+// again.
+func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec) (*models.App, error) {
+	set, err := splitMemberAppAssets(spec.Assets)
+	if err != nil {
+		return nil, err
+	}
+	opts, err := memberAppOptions(spec, set)
+	if err != nil {
+		return nil, err
+	}
+	opts = append(opts, WithAppWorkspace(spec.WorkspaceID), asMemberApp(spec.ProjectID))
+	app, err := s.CreateAppWithResources(spec.Name, memberAppDescription(spec), spec.OwnerID,
+		set.datasources, set.llms, set.tools, spec.MonthlyBudget, spec.BudgetStartDate, nil, set.plugins, opts...)
+	if err != nil {
+		return nil, err
+	}
+	undo := func(cause error) (*models.App, error) {
+		if derr := s.deleteApp(app.ID, false, true); derr != nil {
+			return nil, errors.Join(cause, fmt.Errorf("removing the half-made member App %d: %w", app.ID, derr))
+		}
+		return nil, cause
+	}
+	if len(set.mcpServers) > 0 {
+		if _, err := s.SetAppMCPServers(app.ID, set.mcpServers, asProjectHost()); err != nil {
+			return undo(err)
+		}
+	}
+	if err := s.activateAppCredential(app.ID, true); err != nil {
+		return undo(err)
+	}
+	return s.GetAppByID(app.ID)
+}
+
+// SyncMemberApp brings a member App in line with spec (name, owner,
+// assets, budget, period, start date). Plugin resource types the set no
+// longer holds are cleared.
+func (s *Service) SyncMemberApp(_ context.Context, appID uint, spec projects.MemberAppSpec) error {
+	app, err := s.GetAppByID(appID)
+	if err != nil {
+		return err
+	}
+	if !app.ManagedByProject {
+		return fmt.Errorf("%w: App %d is not a member App", projects.ErrConflict, appID)
+	}
+	set, err := splitMemberAppAssets(spec.Assets)
+	if err != nil {
+		return err
+	}
+	opts, err := memberAppOptions(spec, set)
+	if err != nil {
+		return err
+	}
+	opts = append(opts, asProjectHost())
+	if _, err := s.UpdateAppWithResources(appID, spec.Name, app.Description, spec.OwnerID,
+		set.datasources, set.llms, set.tools, spec.MonthlyBudget, spec.BudgetStartDate, app.Metadata, set.plugins, opts...); err != nil {
+		return err
+	}
+	keep := map[uint]bool{}
+	for _, pr := range set.plugins {
+		prt, err := s.GetPluginResourceTypeByPluginAndSlug(pr.PluginID, pr.ResourceTypeSlug)
+		if err != nil {
+			return err
+		}
+		keep[prt.ID] = true
+	}
+	var bound []uint
+	if err := s.DB.Model(&models.AppPluginResource{}).Where("app_id = ?", appID).
+		Distinct().Pluck("plugin_resource_type_id", &bound).Error; err != nil {
+		return err
+	}
+	for _, typeID := range bound {
+		if keep[typeID] {
+			continue
+		}
+		if err := s.SetAppPluginResources(appID, typeID, nil, asProjectHost()); err != nil {
+			return err
+		}
+	}
+	if _, err := s.SetAppMCPServers(appID, set.mcpServers, asProjectHost()); err != nil {
+		return err
+	}
+	return nil
+}
+
+// SetMemberAppBudget sets a member App's monthly budget (the member's
+// allocation; nil: no limit) and period, keeping everything else.
+func (s *Service) SetMemberAppBudget(_ context.Context, appID uint, monthlyBudget *float64, period string) error {
+	app, err := s.GetAppByID(appID)
+	if err != nil {
+		return err
+	}
+	if !app.ManagedByProject {
+		return fmt.Errorf("%w: App %d is not a member App", projects.ErrConflict, appID)
+	}
+	kind, err := budget.ParsePeriodKind(period)
+	if err != nil {
+		return fmt.Errorf("%w: %w", projects.ErrValidation, err)
+	}
+	if sameBudget(app.MonthlyBudget, monthlyBudget) && app.BudgetPeriod == string(kind) {
+		return nil
+	}
+	ids := func(n int, id func(int) uint) []uint {
+		out := make([]uint, n)
+		for i := range out {
+			out[i] = id(i)
+		}
+		return out
+	}
+	_, err = s.UpdateApp(appID, app.Name, app.Description, app.UserID,
+		ids(len(app.Datasources), func(i int) uint { return app.Datasources[i].ID }),
+		ids(len(app.LLMs), func(i int) uint { return app.LLMs[i].ID }),
+		ids(len(app.Tools), func(i int) uint { return app.Tools[i].ID }),
+		monthlyBudget, app.BudgetStartDate, app.Metadata, WithAppBudgetPeriod(kind), asProjectHost())
+	if err != nil {
+		return err
+	}
+	s.budgetsChanged()
+	return nil
+}
+
+// SetMemberAppActive turns a member App's credential on (clearing its
+// suspension reason) or off with reason.
+func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool, reason string) error {
+	app, err := s.GetAppByID(appID)
+	if err != nil {
+		return err
+	}
+	if !app.ManagedByProject {
+		return fmt.Errorf("%w: App %d is not a member App", projects.ErrConflict, appID)
+	}
+	if active {
+		reason = ""
+	}
+	if err := s.DB.Model(&models.Credential{}).Where("id = ?", app.CredentialID).
+		Update("suspended_reason", reason).Error; err != nil {
+		return err
+	}
+	if active {
+		return s.activateAppCredential(appID, true)
+	}
+	return s.deactivateAppCredential(appID, true)
+}
+
+// RotateMemberAppKey gives a member App's credential a new secret; the old
+// key stops working at once (UpdateCredential tells the edges).
+func (s *Service) RotateMemberAppKey(_ context.Context, appID uint) (*models.Credential, error) {
+	app, err := s.GetAppByID(appID)
+	if err != nil {
+		return nil, err
+	}
+	if !app.ManagedByProject {
+		return nil, fmt.Errorf("%w: App %d is not a member App", projects.ErrConflict, appID)
+	}
+	cred, err := s.GetCredentialByID(app.CredentialID)
+	if err != nil {
+		return nil, err
+	}
+	fresh, err := models.NewCredential()
+	if err != nil {
+		return nil, err
+	}
+	cred.Secret = fresh.Secret
+	if err := s.updateCredential(cred); err != nil {
+		return nil, err
+	}
+	return s.GetCredentialByID(cred.ID)
+}
+
+// budgetsChanged drops cached budget figures here and on the other
+// replicas after an App budget changed.
+func (s *Service) budgetsChanged() {
+	if s.Budget != nil {
+		s.Budget.ClearCache()
+	}
+	replicas.Signal(context.Background(), replicas.SignalBudgets)
+}
+
+func sameBudget(a, b *float64) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+// endProjectMemberships removes a disabled or deleted user's project
+// memberships (their member Apps' credentials are already off with the
+// rest of their Apps). Best effort, logged: the account change stands, and
+// the user's keys are off whatever the membership rows say.
+func (s *Service) endProjectMemberships(userID uint) {
+	if err := s.ProjectsService().UserDeactivated(context.Background(), userID); err != nil {
+		logger.Warn(fmt.Sprintf("projects: ending the memberships of user %d: %v", userID, err))
+	}
+}

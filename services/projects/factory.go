@@ -45,6 +45,9 @@ type Deps struct {
 	// App privacy validation as a whole. Refusals wrap ErrValidation and
 	// name the offending asset. Nil skips the check (tests).
 	ValidateAssets func(ctx context.Context, workspaceID uint, assets []Asset) error
+	// MemberApps creates and changes member Apps (membership). Nil refuses
+	// joining (tests that need no member Apps).
+	MemberApps MemberApps
 }
 
 // FactoryFunc builds a projects service. The enterprise submodule

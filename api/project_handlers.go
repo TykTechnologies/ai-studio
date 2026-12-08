@@ -6,10 +6,12 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/replicas"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/entitlements"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
@@ -116,6 +118,10 @@ func writeProjectError(c *gin.Context, err error) {
 		return
 	}
 	switch {
+	case isQuotaExceeded(err):
+		// A license limit (joining a project creates an App).
+		ee, _ := entitlements.AsExceeded(err)
+		helpers.SendErrorResponse(c, ee.HTTPError())
 	case isWorkspaceNotFound(err):
 		invalidWorkspace(c)
 		return
@@ -661,6 +667,7 @@ func (a *API) registerProjectRoutes(v1 *permRouter) {
 	ws.POST("/projects/:id/invites", authz.Write("projects"), a.createProjectInvite)
 	ws.POST("/project-invites/:id/resend", authz.Write("projects"), a.resendProjectInvite)
 	ws.DELETE("/project-invites/:id", authz.Write("projects"), a.revokeProjectInvite)
+	a.registerProjectMemberRoutes(ws)
 
 	// By external_id: PUT (apply) and GET. DELETE is not registered: the
 	// generic route emits its own deleted event beside the service's.

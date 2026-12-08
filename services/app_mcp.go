@@ -98,13 +98,21 @@ func (s *Service) SetAppMCPServers(appID uint, serverIDs []uint, opts ...AppOpti
 		return nil, err
 	}
 	ids := uniqueUintIDs(serverIDs)
+	o := resolveAppOptions(opts)
+	if err := s.refuseMemberAppSetChange(appID, o, func() ([]string, error) {
+		var bound []uint
+		err := s.DB.Table("app_mcp_servers").Where("app_id = ?", appID).Pluck("mcp_server_id", &bound).Error
+		return uintStrings(bound), err
+	}, uintStrings(ids)); err != nil {
+		return nil, err
+	}
 	var servers []models.MCPServer
 	if len(ids) > 0 {
 		if err := s.DB.Where("id IN ?", ids).Find(&servers).Error; err != nil {
 			return nil, err
 		}
 	}
-	reset, err := s.guardCapabilityDrift(appID, resolveAppOptions(opts), func() error {
+	reset, err := s.guardCapabilityDrift(appID, o, func() error {
 		return s.DB.Model(&app).Association("MCPServers").Replace(servers)
 	})
 	if err != nil {

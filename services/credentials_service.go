@@ -53,7 +53,17 @@ func (s *Service) GetCredentialBySecret(secret string) (*models.Credential, erro
 // deleted) as well as the new one. The old secret is read and replaced in
 // one transaction, with the row locked on PostgreSQL, so the old key the
 // event names is the one this write replaced.
+//
+// A member App's key follows its membership and is rotated by its member:
+// refused (projects.ErrManagedByProject) here.
 func (s *Service) UpdateCredential(credential *models.Credential) error {
+	if err := s.refuseMemberCredential(credential.ID); err != nil {
+		return err
+	}
+	return s.updateCredential(credential)
+}
+
+func (s *Service) updateCredential(credential *models.Credential) error {
 	var replaced *eventbridge.CredentialChanged
 	err := s.DB.Transaction(func(tx *gorm.DB) error {
 		old := &models.Credential{}
@@ -76,7 +86,17 @@ func (s *Service) UpdateCredential(credential *models.Credential) error {
 
 // DeleteCredential deletes a credential. The edges' hash is of the secret:
 // it is taken from the row in the transaction that deletes it.
+//
+// A member App's key goes with the App, which only its project removes:
+// refused (projects.ErrManagedByProject) here.
 func (s *Service) DeleteCredential(id uint) error {
+	if err := s.refuseMemberCredential(id); err != nil {
+		return err
+	}
+	return s.deleteCredential(id)
+}
+
+func (s *Service) deleteCredential(id uint) error {
 	var change eventbridge.CredentialChanged
 	var ok bool
 	err := s.DB.Transaction(func(tx *gorm.DB) error {
@@ -96,8 +116,12 @@ func (s *Service) DeleteCredential(id uint) error {
 	return nil
 }
 
-// ActivateCredential activates a credential
+// ActivateCredential activates a credential (not a member App's: its key
+// follows its membership).
 func (s *Service) ActivateCredential(id uint) error {
+	if err := s.refuseMemberCredential(id); err != nil {
+		return err
+	}
 	credential, err := s.GetCredentialByID(id)
 	if err != nil {
 		return err
@@ -109,8 +133,12 @@ func (s *Service) ActivateCredential(id uint) error {
 	return nil
 }
 
-// DeactivateCredential deactivates a credential
+// DeactivateCredential deactivates a credential (not a member App's: its
+// key follows its membership).
 func (s *Service) DeactivateCredential(id uint) error {
+	if err := s.refuseMemberCredential(id); err != nil {
+		return err
+	}
 	credential, err := s.GetCredentialByID(id)
 	if err != nil {
 		return err

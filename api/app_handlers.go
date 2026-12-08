@@ -509,6 +509,12 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 		return nil, false
 	}
 
+	// A member App's project-owned fields change only through its project;
+	// refused here, before anything is written.
+	if !a.checkMemberAppUpdate(c, stored, moveTo, input, pluginResources) {
+		return nil, false
+	}
+
 	// The move goes first; a failed update puts it back.
 	finishMove, ok := a.beginMove(c, &models.App{}, stored.ID, stored.WorkspaceID, moveTo)
 	if !ok {
@@ -558,6 +564,9 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 			})
 			return nil, false
 		}
+		if writeProjectRefusal(c, err) {
+			return nil, false
+		}
 		if errors.Is(err, services.ERRPrivacyScoreMismatch) {
 			c.JSON(http.StatusBadRequest, ErrorResponse{
 				Errors: []struct {
@@ -604,6 +613,9 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 	if input.Data.Attributes.IsActive != nil && app.IsActive != *input.Data.Attributes.IsActive {
 		reset := app.GuardrailCapabilityReset
 		if app, err = a.service.SetAppActive(app.ID, *input.Data.Attributes.IsActive, currentUserID(c)); err != nil {
+			if writeProjectRefusal(c, err) {
+				return nil, false
+			}
 			c.JSON(http.StatusInternalServerError, ErrorResponse{
 				Errors: []struct {
 					Title  string `json:"title"`
@@ -652,6 +664,9 @@ func (a *API) deleteApp(c *gin.Context) {
 
 	err = a.service.DeleteApp(uint(id))
 	if err != nil {
+		if writeProjectRefusal(c, err) {
+			return
+		}
 		var tmpl *services.AppIsTemplateError
 		if errors.As(err, &tmpl) {
 			jsonError(c, http.StatusConflict, "Conflict", tmpl.Error())
@@ -994,6 +1009,9 @@ func (a *API) deactivateAppCredential(c *gin.Context) {
 
 	err = a.service.DeactivateAppCredential(uint(id))
 	if err != nil {
+		if writeProjectRefusal(c, err) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {
 				Title  string `json:"title"`
@@ -1260,6 +1278,9 @@ func (a *API) addToolToApp(c *gin.Context) {
 	}
 	app, err := a.service.AddToolToApp(uint(appID), uint(toolID), capabilityActorOption(c))
 	if err != nil {
+		if writeProjectRefusal(c, err) {
+			return
+		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			c.JSON(http.StatusNotFound, createErrorResponse("Not Found", "App or Tool not found"))
 			return
@@ -1297,6 +1318,9 @@ func (a *API) removeToolFromApp(c *gin.Context) {
 
 	reset, err := a.service.RemoveToolFromAppReportingReset(uint(appID), uint(toolID), capabilityActorOption(c))
 	if err != nil {
+		if writeProjectRefusal(c, err) {
+			return
+		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			c.JSON(http.StatusNotFound, createErrorResponse("Not Found", "App or Tool not found, or tool not associated with app"))
 			return

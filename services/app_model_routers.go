@@ -54,6 +54,12 @@ type appOptions struct {
 	// (projectID nil); see WithAppProject.
 	projectSet bool
 	projectID  *uint
+	// projectHost marks a change made by the projects service, which the
+	// member App guard lets through (asProjectHost).
+	projectHost bool
+	// memberProjectID makes a new App the member App of that project
+	// (asMemberApp).
+	memberProjectID *uint
 }
 
 // WithAppExternalRef sets a new App's external_id and managed_by (POST,
