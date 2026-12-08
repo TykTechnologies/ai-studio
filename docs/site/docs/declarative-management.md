@@ -21,6 +21,8 @@ This page is for authors of operators, Terraform providers and GitOps tooling.
 | Datasources | `datasources` | All |
 | Model prices | `model-prices` | All |
 | Secrets | `secrets` | All |
+| Spend anomaly settings | `spend-anomaly-settings` | All |
+| Spend anomaly mutes | `spend-anomaly-mutes` | All |
 | Filters and guardrails | `filters` | Enterprise |
 | Teams (groups) | `groups` | Enterprise |
 | LLM catalogues | `catalogues` | Enterprise |
@@ -237,6 +239,15 @@ A price is unique per model and vendor. A PUT for a model and vendor that alread
 
 See [Secrets and secret-bearing fields](#secrets-and-secret-bearing-fields). Renaming a secret that other objects reference, or deleting it, is refused as on the routes by id.
 
+
+### Spend anomaly settings and mutes
+
+Both need the `spend-anomalies` permission (write to apply or delete) and answer 404 while `SPEND_ANOMALIES_ENABLED` is off. They are not soft-deleted like the other types, so they behave differently on delete:
+
+- **Settings** are one set per installation. The first apply creates them, or takes over settings saved without an `external_id`; an apply under another `external_id` is refused (409). A DELETE removes them, and the defaults apply again (enabled, medium sensitivity, no floor overrides).
+- **Mutes**: an apply declares the whole mute (scope, period and reason). An update may keep a start in the past and brings back a cancelled mute, but cannot change the scope (400). A DELETE cancels the mute; it is kept, so its `external_id` stays taken.
+
+See [Spend Anomaly Detection](./spend-anomalies.md#declarative-management) for the bodies.
 ## What a no-op guarantees
 
 An unchanged apply:

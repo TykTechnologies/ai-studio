@@ -297,6 +297,30 @@ No alerts are raised for the time detection was off (EC-23):
 
 Baselines still include the off period, since the rollups kept running.
 
+## API and access
+
+Routes (`api/api.go`; all 404 while `SPEND_ANOMALIES_ENABLED` is off, `requireSpendAnomaliesEnabled`). The user-facing reference, with bodies, is the [docs page](../docs/site/docs/spend-anomalies.md#api).
+
+| Routes | Handler | Gate |
+|---|---|---|
+| `GET /spend-anomalies`, `GET /spend-anomalies/:id`, `PATCH /spend-anomalies/:id` (acknowledge, resolve, expected) | `api/spend_anomaly_handlers.go` | `spend-anomalies` read / write, then object visibility |
+| `GET`/`PUT /spend-anomaly-settings` | `api/spend_anomaly_settings_handlers.go` | read / write |
+| `GET`/`POST /spend-anomaly-mutes`, `GET`/`PATCH`/`DELETE /spend-anomaly-mutes/:id` | `api/spend_anomaly_mute_handlers.go` | read / write |
+| `PUT`/`GET`/`DELETE` `/spend-anomaly-settings/by-external-id/:external_id`, same for `/spend-anomaly-mutes` | `api/spend_anomaly_external_id_handlers.go` | read / write |
+| `GET /common/spend-anomalies`, `GET /common/spend-anomalies/:id`, `POST /common/spend-anomalies/:id/acknowledge` | `api/spend_anomaly_handlers.go` | ownership (`spendanomaly.ScopeOwners`, `Owned`) |
+
+`spend-anomalies` (`pkg/authz/catalogue.go`; read, write) is a global resource, like `analytics`: a binding scoped to a Workspace grants nothing on it, so a Workspace administrator needs a global role with `spend-anomalies:read` or `write` besides the Workspace role. After the route gate, each anomaly is visible where its scope is (`spendAnomalyAdminScope`, `spendAnomalyVisible`): an App anomaly where the caller may read the App (its Workspace), an LLM anomaly with LLM read, and Team and org anomalies, which span Workspaces, only with a global read of Apps. A hidden anomaly answers 404, like a missing one. Team anomalies exist only while Team scopes are active (EC-33). Enterprise system roles: Owner and Administrator have the wildcard; Editor, Viewer and Auditor read (`enterprise/features/rbac/seed.go`, Editor through `editorReadOnly`). On Community, the admin routes are for administrators.
+
+Owners (portal, `/common`): an App's owner and the owners of its Team see and acknowledge the App's anomalies; a Team's owners (`group_owners`, Enterprise with a valid license) the Team's. Resolving and marking expected are for administrators. Team owners are set on the Team form (`GroupOwnersSection`) or by `owner_ids` on the Team's declarative apply, and must be members.
+
+Settings and mutes take an `external_id` (`ExternalRefInput`). They have no `deleted_at`, so they are outside the external-ID registry and resolve it in their own handlers: the settings are one row (a PUT creates it or takes over a row without an `external_id`, another `external_id` is a 409, DELETE removes the row and the defaults apply); a mute PUT declares the whole mute, cannot change its scope and revives a cancelled mute, and DELETE cancels it.
+
+## Admin UI and portal
+
+- Admin: `ui/admin-frontend/src/admin/pages/SpendAnomalies.js` at `/admin/spend-anomalies` (nav after Analytics, shown with `feature_spend_anomalies` and `spend-anomalies:read`), tabs Anomalies, Mutes (`MutesTab`, `MuteDialog`) and Settings (`SettingsTab`) in `components/spend-anomalies/`. Filters, sort, page, tab and the open anomaly (`?anomaly=`) live in the URL (`anomalyFilters.js`); `/admin/spend-anomalies/:id`, the link in events and notifications, redirects to it (`AnomalyLinkRedirect`). The drawer (`AnomalyDrawer`) shows the figures, the hourly series (`AnomalyChart`, chart or table), contributors and driver, related scopes, budget, deep links and, with `spend-anomalies:write`, the actions (`ActionDialog`); App anomalies also offer Suspend App (`apps:publish`).
+- Deep links (`spendAnomalyLinks`): analytics `/admin/dash?start_date&end_date[&app_id|llm_id]` (the dashboard's usage chart filters to the App or LLM), request logs `/admin/apps/:id` or `/admin/llms/:id` with `logs_from`/`logs_to` (RFC 3339, `logs_to` exclusive; the logs cover the window's whole UTC days and say so, `utils/logWindowParams.js`).
+- Portal: `/portal/spend-anomalies` and `/portal/spend-anomalies/:id` (`MySpendAnomalies`, `MySpendAnomalyDetail`), shown with `feature_spend_anomalies`; status tabs, the same columns, figures, series and contributors, and Acknowledge with an optional note while open.
+
 ## Configuration
 
 The `SPEND_ANOMALIES_*` environment variables (`config.SpendAnomaliesConfig`) are documented in [configuration.md](../docs/site/docs/configuration.md#spend-anomaly-detection): `SPEND_ANOMALIES_ENABLED` (default `false`), `SPEND_ANOMALIES_NOTIFICATIONS` (default `true`) and `SPEND_ANOMALIES_TEST_HARNESS` (default `false`, never in production).

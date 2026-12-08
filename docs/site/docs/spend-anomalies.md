@@ -108,7 +108,7 @@ The floor is the smallest excess that can raise an anomaly. Each currency has an
 
 The amounts are in the currency's units: $1 and $5 for USD. A larger organization therefore gets higher floors, and a quiet one keeps the minimums.
 
-An administrator can override either floor for a currency. An override replaces the computed floor until it is cleared; it must be greater than 0.
+An administrator can override either floor for a currency in the [settings](#settings). An override replaces the computed floor until it is cleared; it must be greater than 0.
 
 Scopes with no cost at all (no prices set for their models) are checked on tokens and on requests instead, with fixed floors:
 
@@ -172,6 +172,171 @@ Because the totals come from existing usage, scopes with 3 weeks or more of hist
 
 A price recalculation rebuilds the totals the same way, since it changes past costs.
 
+## In the admin UI
+
+**Spend anomalies**, after Analytics in the admin menu, lists the anomalies the signed-in administrator may see (see [Who can see what](#who-can-see-what)). It has three tabs: **Anomalies**, **Mutes** and **Settings**. A notice at the top says when detection is switched off in the settings, or still [warming up](#warming-up).
+
+### Anomalies
+
+The list shows each anomaly's scope, type, window, actual and expected spend, deviation, severity and status, newest first. Filter it by status, severity, type, scope and a date range (UTC), and sort it by when it was opened or last updated, by its window, or by its excess. Filters, sort and the open anomaly are kept in the address, so a filtered view or an anomaly can be shared as a link.
+
+Select an anomaly to open its details:
+
+*   **The figures**: actual spend (and the projected day total, for an early signal), expected spend, the upper edge of the expected range, deviation, severity, confidence, and the resolve reason once resolved. "Some requests had no model price" means part of the spend could not be costed.
+*   **Hourly values**: a chart (or a table) of the scope's hourly spend for the 48 hours either side of the window, against the expected spend and the upper edge, with the anomalous hours marked.
+*   **Top contributors** and the **driver** (see [Contributors and drivers](#contributors-and-drivers)).
+*   **Also explains**: the [related scopes](#related-scopes) that did not get anomalies of their own.
+*   **Budget**: for a cost anomaly of an App, LLM or Team, how much of its budget was used, with a link to the budget.
+*   **Links** to the analytics dashboard and, for an App or LLM, its request logs, set to the anomaly's window, and to the App, LLM or Team itself. The request logs cover the whole UTC days of the window, with a note giving the exact window.
+
+With write permission, the details also offer the [actions](#statuses-and-actions): **Acknowledge**, **Resolve** and **Mark expected**, each with an optional reason. For an App anomaly, anyone who may publish Apps can also **Suspend App**: the App's requests are refused until it is activated again on its page. The anomaly is left as it is.
+
+A link of the form `/admin/spend-anomalies/{id}`, as used in notifications, opens that anomaly.
+
+### Mutes tab
+
+Lists the upcoming and active mutes, or all of them. With write permission, **Mute a scope** creates one (pick the scope, start now or later, an end and a reason), and a scheduled or active mute can be edited or cancelled. See [Mutes](#mutes).
+
+### Settings tab
+
+Switches detection on and off, sets the sensitivity, and shows the **alert floors** for each currency: the floor in effect, hourly and daily, and an override field for each. Leave an override empty to use the scaled floor. **Add a currency** sets overrides for a currency that has no floors yet. Without write permission, the settings are read-only. See [Settings](#settings).
+
+### Team owners (Enterprise)
+
+A Team's owners are set in the **Team owners** section of the Team's page. Only members of the Team can be owners, and removing someone from the Team also removes them as an owner.
+
+## In the Portal
+
+Owners (see [Owners](#owners)) find **Spend anomalies** in the Portal menu, after Apps. It lists the anomalies of the Apps and Teams they own, by status, with the same columns as the admin list. Opening one shows its figures, hourly values and top contributors. **Acknowledge**, with an optional note, tells the administrators that the owner is looking into it.
+
+## Statuses and actions
+
+An anomaly is **open** when it is raised. It stays open, and keeps being updated by later checks, until it resolves. Who can act on it, and what each action does:
+
+| Action | Who | From | Result |
+|---|---|---|---|
+| Acknowledge | Administrators; the owners of its App or Team | Open | **Acknowledged**: someone is looking at it. Detection keeps updating it and still resolves it when spend is back to normal. |
+| Mark expected | Administrators | Open or acknowledged | **Expected**: the spend was planned (a load test, a migration). The anomaly is closed, no further alerts are sent for it, and its window is left out of later baselines. |
+| Resolve | Administrators | Open or acknowledged | **Resolved** by hand (reason "manual"). |
+
+Each action records who took it and an optional reason (up to 1,000 characters), and raises an event. Detection resolves an anomaly by itself after three checks in a row back in band, and for the other reasons listed in [Events and notifications](./spend-anomaly-events.md#topics).
+
+## Mutes
+
+A mute silences one scope (an App, an LLM, a Team or the organization) for a period, for example during a planned load test:
+
+*   The scope is not checked for any hour or day the mute overlaps, and those windows are left out of later baselines.
+*   An open anomaly of the scope is left as it is during the mute. Creating the mute raises a status change event for it, with the mute's reason and period.
+*   A reason is required. The start may be up to one minute in the past (left out, it is now), and the end must be after the start.
+*   A mute's scope cannot change. Its period and reason can, until it is cancelled; a running mute keeps its start. Cancelling ends it now: the scope is checked again from the next window. A cancelled mute is kept, and still covers the time it was in force.
+
+A mute is **scheduled**, **active**, **ended** or **cancelled**.
+
+## Settings
+
+Detection has one set of settings for the installation:
+
+| Setting | Default | |
+|---|---|---|
+| Enabled | On | Switches checking off and on without a restart (see [Switching it on](#switching-it-on)). |
+| Sensitivity | Medium | See [Sensitivity](#sensitivity). |
+| Floor overrides | None | Per currency, an hourly floor, a daily floor or both, in currency units. Each must be greater than 0. Clearing one restores the computed floor. |
+
+The settings also show the **floors in effect** for each currency, with their source: *scaled* (computed from the organization's spend) or *override*, and whether detection is still [warming up](#warming-up).
+
+## Who can see what
+
+### Administrators
+
+The `spend-anomalies` permission covers anomalies, mutes and settings: **read** lists and opens them, **write** also acts on anomalies and manages mutes and settings. In the Enterprise built-in roles, Owner and Administrator have read and write, and Editor, Viewer and Auditor have read.
+
+`spend-anomalies` is a global permission, like `analytics`: it counts only when it is given globally, so a role given only within a [Workspace](./workspaces) cannot use spend anomalies at all. To let a Workspace administrator see that Workspace's anomalies, give them a global role with `spend-anomalies:read` (or write) as well as their Workspace role. Each anomaly is then shown only where its scope is visible:
+
+| Anomaly | Shown to someone who can |
+|---|---|
+| App | Read the App (in its Workspace) |
+| LLM | Read LLMs |
+| Team, organization | Read Apps globally (these span Workspaces) |
+
+A hidden anomaly answers as if it did not exist.
+
+### Owners
+
+People who are not administrators see the anomalies of the scopes they own, in the Portal:
+
+*   An App's owner, and the owners of its Team, see the App's anomalies.
+*   A Team's owners see the Team's anomalies (Enterprise, with a valid license).
+
+Owners can acknowledge an open anomaly; marking it expected and resolving it are for administrators. Owners also receive its [notifications](./spend-anomaly-events.md#notifications). A Team's owners are set on the Team (they must be members of it), or by [declarative management](./declarative-management.md#teams-enterprise).
+
+## Editions
+
+| | Community | Enterprise with a valid license |
+|---|---|---|
+| App, LLM and organization anomalies | ✓ | ✓ |
+| Team anomalies, Team mutes, Team owners | | ✓ |
+| Mutes, settings, floors, actions | ✓ | ✓ |
+| Owners' view in the Portal (App owners) | ✓ | ✓ |
+| Roles with `spend-anomalies` permissions | (administrators only) | ✓ |
+
+When the license lapses, Team scopes stop being checked, open Team anomalies are resolved, and Team anomalies are no longer listed.
+
+## API
+
+All routes are under `/api/v1` and answer 404 while `SPEND_ANOMALIES_ENABLED` is off. Amounts are in currency units for cost, and in tokens or requests otherwise. The full reference is in the API documentation (Swagger), under the spend-anomalies tag.
+
+| Method and path | Permission | |
+|---|---|---|
+| `GET /spend-anomalies` | read | List. Filters: `scope_type`, `scope_id`, `type`, `severity`, `status`, `from` and `to` (RFC 3339; anomalies whose window overlaps them). `sort` by `opened_at` (default, newest first), `updated_at`, `window_start`, `excess` or `id`, `-` for descending. `page`, `page_size`. |
+| `GET /spend-anomalies/{id}` | read | One anomaly with its hourly series (actual, expected and upper band) for its window ±48 hours, and links to its analytics and request logs. |
+| `PATCH /spend-anomalies/{id}` | write | Body `{"data": {"attributes": {"action": "acknowledge", "reason": "..."}}}`; `action` is `acknowledge`, `resolve` or `expected`. 409 when the anomaly's status does not allow it. |
+| `GET`, `PUT /spend-anomaly-settings` | read, write | The settings. A PUT replaces them: `enabled` is required, and any other field left out takes its default. |
+| `GET`, `POST /spend-anomaly-mutes` | read, write | List (filters `scope_type`, `scope_id`, `status`, `external_id`) and create. |
+| `GET`, `PATCH`, `DELETE /spend-anomaly-mutes/{id}` | read, write | One mute. PATCH changes `starts_at`, `ends_at`, `reason` or `external_id`; DELETE cancels it. |
+| `GET /common/spend-anomalies`, `GET /common/spend-anomalies/{id}` | owner | The owners' view: anomalies of the Apps and Teams the caller owns. |
+| `POST /common/spend-anomalies/{id}/acknowledge` | owner | Acknowledge, with an optional reason. |
+
+Settings:
+
+```json
+PUT /api/v1/spend-anomaly-settings
+{
+  "data": {
+    "attributes": {
+      "enabled": true,
+      "sensitivity": "medium",
+      "floor_overrides": { "USD": { "hourly": 2, "daily": null } }
+    }
+  }
+}
+```
+
+A mute:
+
+```json
+POST /api/v1/spend-anomaly-mutes
+{
+  "data": {
+    "attributes": {
+      "scope_type": "app",
+      "scope_id": 42,
+      "starts_at": "2026-12-10T08:00:00Z",
+      "ends_at": "2026-12-10T20:00:00Z",
+      "reason": "Load test"
+    }
+  }
+}
+```
+
+`scope_type` is `app`, `llm`, `team` or `org`; the organization's `scope_id` is 0.
+
+### Declarative management
+
+The settings and mutes can be applied by `external_id`, like the other [declaratively managed](./declarative-management.md) types: `PUT`, `GET` and `DELETE` on `/api/v1/spend-anomaly-settings/by-external-id/{external_id}` and `/api/v1/spend-anomaly-mutes/by-external-id/{external_id}`, with the bodies above.
+
+*   **Settings** are one set per installation: the first apply takes them over, and an apply under another `external_id` is refused (409). DELETE removes them, and the defaults apply again.
+*   **Mutes**: an apply declares the whole mute. An update may keep a start in the past, cannot change the scope, and brings back a cancelled mute. DELETE cancels it.
+
 ## Switching it on
 
 Set `SPEND_ANOMALIES_ENABLED=true` (see [Configuration](./configuration.md#spend-anomaly-detection)). An administrator can then switch detection off and on again in its settings without a restart. While detection is off in the settings, the hourly totals keep being built, so baselines stay complete. No anomalies are raised for the time it was off: when it is switched on again, checking resumes from the most recent hour and day, and the windows in between are skipped.
@@ -179,6 +344,8 @@ Set `SPEND_ANOMALIES_ENABLED=true` (see [Configuration](./configuration.md#spend
 ## Related
 
 *   [Events and notifications](./spend-anomaly-events.md)
+*   [Roles and Permissions](./rbac.md)
+*   [Declarative Management](./declarative-management.md)
 *   [Budget Control](./budgeting.md)
 *   [Analytics & Monitoring](./analytics.md)
 *   [Observability](./observability.md)
