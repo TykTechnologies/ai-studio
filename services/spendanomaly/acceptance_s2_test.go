@@ -222,8 +222,12 @@ func TestS2DetectionOffThenOnSkipsTheOffPeriod_Postgres(t *testing.T) {
 
 		// Back on at event+6h, after the spike.
 		since := s.ds.EventEnd
-		require.NoError(t, db.Model(&models.SpendAnomalyState{}).Where("id = ?", models.SpendAnomalyStateID).
-			Update("enabled_since", since).Error)
+		// Nothing writes the state row while detection is off.
+		res := db.Model(&models.SpendAnomalyState{}).Where("id = ?", models.SpendAnomalyStateID).Update("enabled_since", since)
+		require.NoError(t, res.Error)
+		if res.RowsAffected == 0 {
+			require.NoError(t, db.Create(&models.SpendAnomalyState{ID: models.SpendAnomalyStateID, EnabledSince: &since}).Error)
+		}
 		set.s.Enabled = true
 		ctx := context.Background()
 		for at := since.Add(EvalGrace); !at.After(s.ds.EventStart.Add(48*time.Hour + EvalGrace)); at = at.Add(15 * time.Minute) {
