@@ -972,9 +972,6 @@ func (a *API) activateAppCredential(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		if writeProjectRefusal(c, err) {
-			return
-		}
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {
 				Title  string `json:"title"`
