@@ -567,6 +567,11 @@ type AppInput struct {
 			// TeamID attributes the App to a team (Enterprise team budgets).
 			// Omitted = the owner's budget team on create, unchanged on update.
 			TeamID *uint `json:"team_id,omitempty"`
+			// ProjectID pins an ordinary App to a project for charging only
+			// (Enterprise projects; needs apps:publish and projects:read).
+			// Omitted = none on create, unchanged on update; null unpins.
+			// A member App's project cannot change (409 managed_by_project).
+			ProjectID *uint `json:"project_id,omitempty"`
 			// Tracing overrides the global agent tracing settings for the
 			// App (Enterprise). Omitted keeps the stored settings on update;
 			// changing any of them needs traces:write. owner_may_view_content
@@ -604,6 +609,12 @@ type AppResponse struct {
 		BudgetStartDate  *time.Time             `json:"budget_start_date"`
 		BudgetPeriod     string                 `json:"budget_period"`
 		TeamID           *uint                  `json:"team_id"`
+		// ProjectID and BudgetCode are the project the App's spend is
+		// charged to (Enterprise projects), null and "" for none.
+		// ManagedByProject marks a member App, managed by its project.
+		ProjectID        *uint  `json:"project_id"`
+		BudgetCode       string `json:"budget_code"`
+		ManagedByProject bool   `json:"managed_by_project"`
 		IsActive         bool                   `json:"is_active"` // live switch (apps:publish)
 		IsOrphaned       bool                   `json:"is_orphaned"`
 		// TokenClient summarises the App's token client binding (TAS-51) in

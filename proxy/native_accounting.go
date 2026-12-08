@@ -11,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/nativeapi"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
 
@@ -130,6 +131,9 @@ func (p *Proxy) asyncUsageContext() context.Context {
 // request's identity from the ledger row. It never uses
 // RecordChatRecordsBatch, which the edge does not pulse to the hub.
 func (p *Proxy) recordAsyncUsage(row *models.NativeResource, llm *models.LLM, app *models.App, usage *nativeUsage, ts time.Time) {
+	// The settlement has no request of its own in flight: it gets one id,
+	// carried by its proxy log rows and spend records alike, so they link.
+	settleID := requestid.New()
 	for _, k := range usage.order {
 		t := usage.byKey[k]
 		// The results name the model the vendor resolved; the ledger row
@@ -138,6 +142,9 @@ func (p *Proxy) recordAsyncUsage(row *models.NativeResource, llm *models.LLM, ap
 		// the usage at zero cost.
 		rec := buildChatRecordFor(p.gatewayService, llm, app, t.usage, row.RequestedModelFor(t.usage.Model), ts)
 		rec.OnBehalfOf, rec.ActingAgent = row.OnBehalfOf, row.ActingAgent
+		// Charged to the creating request's project, not to whatever the
+		// App is pinned to now (the analytics writer adds its budget code).
+		rec.ProjectID = copyUintPtr(row.ProjectID)
 		summary, _ := json.Marshal(map[string]any{
 			"native_resource": row.ResourceType,
 			"model":           t.usage.Model,
@@ -156,7 +163,10 @@ func (p *Proxy) recordAsyncUsage(row *models.NativeResource, llm *models.LLM, ap
 			OnBehalfOf:   row.OnBehalfOf,
 			ActingAgent:  row.ActingAgent,
 			ServiceTier:  rec.ServiceTier,
+			ProjectID:    copyUintPtr(row.ProjectID),
+			RequestID:    settleID,
 		}
+		rec.RequestID = settleID
 		if llm.DontLogBodies {
 			l.ResponseBody = ""
 		}
@@ -170,4 +180,14 @@ func (p *Proxy) recordAsyncUsage(row *models.NativeResource, llm *models.LLM, ap
 			analyzeBudget(p.asyncUsageContext(), budgetServiceOf(p.gatewayService), llm, app, rec)
 		})
 	}
+}
+
+// copyUintPtr returns a pointer to a copy of *p, or nil, so a record never
+// shares a pointer with the App or ledger row it was built from.
+func copyUintPtr(p *uint) *uint {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }

@@ -554,6 +554,7 @@ func (a *API) createUserApp(c *gin.Context) {
 	_ = currentAppTools // verified above for logging
 	response := serializeApp(app)
 	response.Attributes.WorkspaceID = 0 // the portal shows no Workspaces
+	a.addBudgetCodes(&response)
 
 	c.JSON(http.StatusCreated, response)
 }
@@ -711,10 +712,13 @@ func (a *API) getUserApps(c *gin.Context) {
 	}
 
 	response := make([]AppResponse, len(apps))
+	ptrs := make([]*AppResponse, len(apps))
 	for i, app := range apps {
 		response[i] = serializeApp(&app)
 		response[i].Attributes.WorkspaceID = 0 // the portal shows no Workspaces
+		ptrs[i] = &response[i]
 	}
+	a.addBudgetCodes(ptrs...)
 
 	c.JSON(http.StatusOK, AppListResponse{
 		Data: response,

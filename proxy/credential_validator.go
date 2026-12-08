@@ -303,6 +303,11 @@ func respondCredentialLookupError(w http.ResponseWriter, err error) bool {
 // aistudio.auth span, and credential resolution runs with that span current.
 func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 	authenticate := cv.authenticate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Every way in (App key, token client, auth plugin, the loopback
+		// hand-off) has put the App in the context by now.
+		if cv.requireProject(w, r) {
+			return
+		}
 		next.ServeHTTP(leaveAuthPhase(w, r))
 	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

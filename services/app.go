@@ -332,6 +332,13 @@ func (s *Service) UpdateApp(id uint, name, description string, userID uint, data
 	if err := applyAppBudgetPeriod(app, o); err != nil {
 		return nil, err
 	}
+	// A pin change is checked before anything is written and written
+	// after the App (models.SetAppProject: an ordinary update leaves
+	// project_id alone).
+	repin, err := s.checkAppProjectChange(app, o)
+	if err != nil {
+		return nil, err
+	}
 
 	app.Name = name
 	app.Description = description
@@ -369,7 +376,13 @@ func (s *Service) UpdateApp(id uint, name, description string, userID uint, data
 			return err
 		}
 
-		return app.Update(s.DB)
+		if err := app.Update(s.DB); err != nil {
+			return err
+		}
+		if repin {
+			return models.SetAppProject(s.DB, app.ID, o.projectID)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -804,6 +817,11 @@ func (s *Service) GetAppByName(name string, scopes ...func(*gorm.DB) *gorm.DB) (
 func (s *Service) ActivateAppCredential(appID uint) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
+		return err
+	}
+	// Approving an unpinned ordinary App needs its pin first while
+	// require_project is on.
+	if err := s.requireAppProject(app); err != nil {
 		return err
 	}
 

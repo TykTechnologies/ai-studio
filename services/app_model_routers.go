@@ -50,6 +50,10 @@ type appOptions struct {
 	// budgetPeriod is the App's budget period when set
 	// (WithAppBudgetPeriod).
 	budgetPeriod *budget.PeriodKind
+	// projectSet and projectID pin the App to a project, or unpin it
+	// (projectID nil); see WithAppProject.
+	projectSet bool
+	projectID  *uint
 }
 
 // WithAppExternalRef sets a new App's external_id and managed_by (POST,

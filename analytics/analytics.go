@@ -84,6 +84,15 @@ func stampRequestIDs(ctx context.Context, log *models.ProxyLog) {
 	}
 }
 
+// stampStudioSource marks a record written by Studio itself (embedded
+// gateway, chat, guardrail judge runs); edge ingestion sets
+// models.RecordSourceEdge before it gets here.
+func stampStudioSource(rec *models.LLMChatRecord) {
+	if rec != nil && rec.Source == "" {
+		rec.Source = models.RecordSourceStudio
+	}
+}
+
 func RecordProxyLog(ctx context.Context, log *models.ProxyLog) {
 	stampIdentity(ctx, log, nil)
 	stampTraceSpan(ctx, log)
@@ -107,6 +116,13 @@ func RecordExchange(ctx context.Context, log *models.ProxyLog, rec *models.LLMCh
 	stampIdentity(ctx, log, rec)
 	stampTraceSpan(ctx, log)
 	stampRequestIDs(ctx, log)
+	if rec != nil {
+		// The spend record links to its proxy log by the gateway request id.
+		if rec.RequestID == "" && log != nil {
+			rec.RequestID = log.RequestID
+		}
+		stampStudioSource(rec)
+	}
 
 	// The proxy paths build chat records without a latency; the gateway put
 	// the request's start on the context (WithRequestStart).
@@ -338,6 +354,7 @@ func generationInfoInt(info map[string]any, key string) int {
 
 func RecordChatRecord(ctx context.Context, record *models.LLMChatRecord) {
 	stampIdentity(ctx, nil, record)
+	stampStudioSource(record)
 
 	// Before the hand-off; see RecordExchange.
 	recordChatRecordMetrics(ctx, record)

@@ -109,6 +109,7 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 	}
 
 	h.teams.stampBatch(b.ChatRecords)
+	h.teams.stampLogs(b.ProxyLogs)
 	markOwnerVisible(b.ComplianceEvents)
 
 	now := time.Now()

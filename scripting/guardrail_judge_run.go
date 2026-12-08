@@ -33,6 +33,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/lrucache"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	"github.com/TykTechnologies/midsommar/v2/pkg/semanticrouting/llmclient"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -506,7 +507,7 @@ func (w *judgeWork) ask(ctx context.Context, llm *models.LLM, t *judgeTarget) ju
 		slog.Warn("guardrail judge call failed", "provider", w.provider, "judge_llm_id", llm.ID, "error_class", res.errClass)
 		return res
 	}
-	recordJudgeUsage(ctx, w.svc, llm, out, res.latency)
+	recordJudgeUsage(ctx, w.svc, llm, out, res.latency, w.requestID)
 	op, ok := parseJudgeAnswer(out.Text)
 	if !ok {
 		res.errClass = judgeErrParse
@@ -547,8 +548,10 @@ func judgeCacheKey(appID uint, llm *models.LLM, model string, r judgeRequest) st
 }
 
 // recordJudgeUsage records the judge call's usage against the judge LLM, with
-// no App: it counts toward the judge LLM's budget and analytics only.
-func recordJudgeUsage(ctx context.Context, svc services.ServiceInterface, llm *models.LLM, out llmclient.Completion, latency time.Duration) {
+// no App: it counts toward the judge LLM's budget and analytics only. The
+// record carries the judged request's gateway id (when it has a well-formed
+// one), so the judge's cost links to the request it judged.
+func recordJudgeUsage(ctx context.Context, svc services.ServiceInterface, llm *models.LLM, out llmclient.Completion, latency time.Duration, requestID string) {
 	rec := &models.LLMChatRecord{
 		LLMID:           llm.ID,
 		Name:            out.Model,
@@ -561,6 +564,9 @@ func recordJudgeUsage(ctx context.Context, svc services.ServiceInterface, llm *m
 		Choices:         1,
 		Currency:        "USD",
 		InteractionType: models.GuardrailJudgeInteraction,
+	}
+	if requestid.Valid(requestID) {
+		rec.RequestID = requestID
 	}
 	if price, err := svc.GetModelPriceByModelNameAndVendor(out.Model, string(llm.Vendor)); err == nil && price != nil {
 		rec.Currency = price.Currency

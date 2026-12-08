@@ -494,10 +494,13 @@ func (c *nativeCall) ledgerCreated(rt nativeapi.ResourceType, raw, wrapped []byt
 	}
 
 	row := &models.NativeResource{
-		Vendor:           string(c.nr.llm.Vendor),
-		LLMID:            c.nr.llm.ID,
-		AppID:            c.app.ID,
-		UserID:           c.app.UserID,
+		Vendor: string(c.nr.llm.Vendor),
+		LLMID:  c.nr.llm.ID,
+		AppID:  c.app.ID,
+		UserID: c.app.UserID,
+		// The project the creating request is charged to, so usage
+		// accounted when the resource settles is charged to it too.
+		ProjectID:        copyUintPtr(c.app.ProjectID),
 		ResourceType:     rt.Name,
 		VendorResourceID: vendorID,
 		Snapshot:         string(wrapped),

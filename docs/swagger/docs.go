@@ -1811,6 +1811,144 @@ const docTemplate = `{
                 }
             }
         },
+        "/analytics/projects/export/chargeback": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Spend charged to projects per period and budget code (optionally per member), with a currency column, as CSV; costs have 8 decimals. The budget code is each record's own (a renamed code keeps its old rows). Range at most 366 days, default the 30 days up to end_date (else today). Projects the caller may read: projects:read in their Workspace, or a Lead/Coordinator role on the project (Enterprise).",
+                "produces": [
+                    "text/csv"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Chargeback export per budget code",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD, inclusive)",
+                        "name": "end_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "month (default), week (ISO, Monday) or day",
+                        "name": "period",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "member: one row per member as well",
+                        "name": "by",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this project",
+                        "name": "project_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "CSV",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/analytics/projects/export/records": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One CSV row per spend record charged to a project: record id, request id (as on the proxy logs), time, budget code (as recorded), project, member, App, LLM, model, tokens, cost (8 decimals), currency, interaction (api or chat) and source (studio or edge). Streamed; range at most 366 days, default the 30 days up to end_date (else today). Same access as the chargeback export (Enterprise).",
+                "produces": [
+                    "text/csv"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Spend record export for projects",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD, inclusive)",
+                        "name": "end_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this project",
+                        "name": "project_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "CSV",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/analytics/proxy-logs-for-app": {
             "get": {
                 "description": "Get paginated proxy logs for a specific app",
@@ -34166,6 +34304,10 @@ const docTemplate = `{
                                         "$ref": "#/definitions/api.PluginResourceInput"
                                     }
                                 },
+                                "project_id": {
+                                    "description": "ProjectID pins an ordinary App to a project for charging only\n(Enterprise projects; needs apps:publish and projects:read).\nOmitted = none on create, unchanged on update; null unpins.\nA member App's project cannot change (409 managed_by_project).",
+                                    "type": "integer"
+                                },
                                 "semantic_router_ids": {
                                     "description": "SemanticRouterIDs grants Semantic Routers (Enterprise), with\nthe same omitted/empty rules.",
                                     "type": "array",
@@ -34372,6 +34514,9 @@ const docTemplate = `{
                 "attributes": {
                     "type": "object",
                     "properties": {
+                        "budget_code": {
+                            "type": "string"
+                        },
                         "budget_period": {
                             "type": "string"
                         },
@@ -34421,6 +34566,9 @@ const docTemplate = `{
                         "managed_by": {
                             "type": "string"
                         },
+                        "managed_by_project": {
+                            "type": "boolean"
+                        },
                         "mcp_server_ids": {
                             "description": "Tyk-managed MCP servers bound to the app (Enterprise).",
                             "type": "array",
@@ -34465,6 +34613,10 @@ const docTemplate = `{
                             "items": {
                                 "$ref": "#/definitions/api.PluginResourceOutput"
                             }
+                        },
+                        "project_id": {
+                            "description": "ProjectID and BudgetCode are the project the App's spend is\ncharged to (Enterprise projects), null and \"\" for none.\nManagedByProject marks a member App, managed by its project.",
+                            "type": "integer"
                         },
                         "resource_version": {
                             "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
