@@ -37,8 +37,9 @@ import (
 // written (a change of is_active needs apps:publish, as on PATCH). So are
 // team_id, project_id (null unpins), tracing, plugin_resources and the
 // Enterprise MCP server and router bindings, as on PATCH. The object
-// checks (appUpdateGate) run before the no-op compare. The credential is never part of the
-// spec: a create mints it as POST does, and an update never touches it.
+// checks (appUpdateGate) run before the no-op compare. The credential is
+// never part of the spec: a create mints it as POST does, and an update
+// never touches it.
 
 // appApplyRequestKey holds a PUT's parsed body between decode and apply.
 const appApplyRequestKey = "app_apply_request"
