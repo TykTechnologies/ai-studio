@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 )
 
 // MatchProjectInvites attaches the pending project invites sent to the
@@ -19,3 +20,10 @@ func (s *Service) MatchProjectInvites(user *models.User) {
 		slog.Warn("matching project invites", "user_id", user.ID, "error", err)
 	}
 }
+
+// The projects service sends email invites through the Notifier it is
+// given when that Notifier is also an EmailSender (Deps.Notifier).
+var (
+	_ projects.Notifier    = (*NotificationService)(nil)
+	_ projects.EmailSender = (*NotificationService)(nil)
+)
