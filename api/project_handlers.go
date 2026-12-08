@@ -778,8 +778,9 @@ func (a *API) requireProjectsEnabled(c *gin.Context) {
 // registerProjectRoutes registers the project routes on v1.
 func (a *API) registerProjectRoutes(v1 *permRouter) {
 	ws := v1.InWorkspace()
-	// Also open to Project Coordinators (reads) and Leads (assets and the
-	// default allocation) on their own projects; DESIGN section 10.
+	// Also open to Project Coordinators (reads and invites) and Leads
+	// (assets and the default allocation) on their own projects; DESIGN
+	// section 10.
 	coordinator := ws.ProjectRole(authz.ProjectCoordinator)
 	lead := ws.ProjectRole(authz.ProjectLead)
 	coordinator.GET("/projects", authz.Read("projects"), a.listProjects)
@@ -793,10 +794,10 @@ func (a *API) registerProjectRoutes(v1 *permRouter) {
 	lead.PUT("/projects/:id/assets", authz.Write("projects"), a.setProjectAssets)
 	coordinator.GET("/projects/:id/roles", authz.Read("projects"), a.getProjectRoles)
 	ws.PUT("/projects/:id/roles", authz.Write("projects"), a.setProjectRoles)
-	ws.GET("/projects/:id/invites", authz.Read("projects"), a.listProjectInvites)
-	ws.POST("/projects/:id/invites", authz.Write("projects"), a.createProjectInvite)
-	ws.POST("/project-invites/:id/resend", authz.Write("projects"), a.resendProjectInvite)
-	ws.DELETE("/project-invites/:id", authz.Write("projects"), a.revokeProjectInvite)
+	coordinator.GET("/projects/:id/invites", authz.Read("projects"), a.listProjectInvites)
+	coordinator.POST("/projects/:id/invites", authz.Write("projects"), a.createProjectInvite)
+	coordinator.POST("/project-invites/:id/resend", authz.Write("projects"), a.resendProjectInvite)
+	coordinator.DELETE("/project-invites/:id", authz.Write("projects"), a.revokeProjectInvite)
 	a.registerProjectMemberRoutes(ws)
 
 	// By external_id: PUT (apply) and GET. DELETE is not registered: the
