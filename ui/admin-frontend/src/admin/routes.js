@@ -117,6 +117,10 @@ import Roles from "./pages/roles/Roles";
 import Workspaces from "./pages/workspaces/Workspaces";
 import WorkspaceDetail from "./pages/workspaces/WorkspaceDetail";
 import WorkspaceForm from "./pages/workspaces/WorkspaceForm";
+import Projects from "./pages/projects/Projects";
+import ProjectDetail from "./pages/projects/ProjectDetail";
+import ProjectWizard from "./pages/projects/ProjectWizard";
+import ProjectsAccessGate from "./components/projects/ProjectsAccessGate";
 import RoleDetail from "./components/roles/RoleDetail";
 import RoleForm from "./components/roles/RoleForm";
 
@@ -330,6 +334,16 @@ const workspaceRoutes = [
   { path: "workspaces/:id", element: <WorkspaceDetail />, permission: P.WORKSPACES_READ },
 ];
 
+// Projects (Enterprise). Always rendered: in Community Edition the pages show
+// the upgrade prompt on the API's 402. Guarded by ProjectsAccessGate, not a
+// permission: Project Leads and Coordinators hold no projects permission but
+// open their own projects. Creating one needs projects write.
+const projectRoutes = [
+  { path: "projects", element: <ProjectsAccessGate><Projects /></ProjectsAccessGate> },
+  { path: "projects/new", element: <ProjectWizard />, permission: P.PROJECTS_WRITE },
+  { path: "projects/:id", element: <ProjectsAccessGate><ProjectDetail /></ProjectsAccessGate> },
+];
+
 // Semantic Router routes (Enterprise only - requires feature_semantic_router)
 const semanticRouterRoutes = [
   { path: "semantic-routers", element: <SemanticRouterList />, permission: P.SEMANTIC_ROUTERS_READ },
@@ -339,5 +353,5 @@ const semanticRouterRoutes = [
   { path: "semantic-routers/new", element: <SemanticRouterForm />, permission: P.SEMANTIC_ROUTERS_WRITE },
 ];
 
-export { mainAdminRoutes, ssoRoutes, groupRoutes, catalogRoutes, modelRouterRoutes, semanticRouterRoutes, roleRoutes, workspaceRoutes, tokenAuthRoutes };
+export { mainAdminRoutes, ssoRoutes, groupRoutes, catalogRoutes, modelRouterRoutes, semanticRouterRoutes, roleRoutes, workspaceRoutes, projectRoutes, tokenAuthRoutes };
 export default mainAdminRoutes;
