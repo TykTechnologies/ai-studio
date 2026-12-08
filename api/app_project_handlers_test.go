@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/auth"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -139,4 +141,100 @@ func TestAuthorizeAppProject(t *testing.T) {
 	assert.False(t, ok, "publish without projects:read")
 	ok, _ = run(authz.NewSet(authz.Publish("apps"), authz.Read("projects")))
 	assert.True(t, ok)
+}
+
+// A Workspace move keeps a pin only inside the App's Workspace: moving a
+// pinned App is refused unless the same request unpins it or pins it to a
+// project in the destination.
+func TestAppProjectPinnedMove(t *testing.T) {
+	api, db := setupTestAPI(t)
+	api.service.Projects = &pinProjects{}
+	def, err := api.service.DefaultWorkspaceID()
+	require.NoError(t, err)
+	other := &models.Workspace{Name: "Other"}
+	require.NoError(t, db.Create(other).Error)
+
+	user := &models.User{Email: "pinmove@example.com", Name: "Mover", IsAdmin: true, EmailVerified: true}
+	require.NoError(t, user.Create(db))
+	here := &models.Project{Name: "Here", BudgetCode: "MOVE-A", WorkspaceID: def}
+	there := &models.Project{Name: "There", BudgetCode: "MOVE-B", WorkspaceID: other.ID}
+	require.NoError(t, db.Create(here).Error)
+	require.NoError(t, db.Create(there).Error)
+	body := func(attrs map[string]any) map[string]any {
+		return map[string]any{"data": map[string]any{"type": "app", "attributes": attrs}}
+	}
+	create := func(name string) string {
+		w := performRequest(api.router, "POST", "/api/v1/apps", body(map[string]any{"name": name, "user_id": user.ID, "project_id": here.ID}))
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		return "/api/v1/apps/" + decodePinApp(t, w).Data.ID
+	}
+	workspaceOf := func(path string) uint {
+		var app models.App
+		id, err := strconv.ParseUint(path[len("/api/v1/apps/"):], 10, 32)
+		require.NoError(t, err)
+		require.NoError(t, db.First(&app, uint(id)).Error)
+		return app.WorkspaceID
+	}
+
+	path := create("moved")
+	w := performRequest(api.router, "PATCH", path, body(map[string]any{"workspace_id": other.ID}))
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "unpin it")
+	assert.NotEqual(t, other.ID, workspaceOf(path), "the App stays where it was")
+
+	w = performRequest(api.router, "PATCH", path, body(map[string]any{"workspace_id": other.ID, "project_id": there.ID}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, "MOVE-B", decodePinApp(t, w).Data.Attributes.BudgetCode)
+	assert.Equal(t, other.ID, workspaceOf(path))
+
+	path = create("unpinned on move")
+	w = performRequest(api.router, "PATCH", path, body(map[string]any{"workspace_id": other.ID, "project_id": nil}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Nil(t, decodePinApp(t, w).Data.Attributes.ProjectID)
+}
+
+// PUT /apps/by-external-id compares project_id as it compares team_id: sent,
+// a change is applied (alone too) and the same again is a no-op; null
+// unpins; omitted keeps. Under require_project the Operator creates Apps
+// by sending a pin.
+func TestAppProjectByExternalID(t *testing.T) {
+	db := apitest.SetupTestDB(t)
+	f := newAppExtFixture(t, db)
+	fp := &pinProjects{}
+	f.api.service.Projects = fp
+	def, err := f.api.service.DefaultWorkspaceID()
+	require.NoError(t, err)
+	p1 := &models.Project{Name: "P1", BudgetCode: "EXT-1", WorkspaceID: def}
+	p2 := &models.Project{Name: "P2", BudgetCode: "EXT-2", WorkspaceID: def}
+	require.NoError(t, db.Create(p1).Error)
+	require.NoError(t, db.Create(p2).Error)
+	path := appByExt + "apps/pinned-by-operator"
+
+	w := f.do(http.MethodPut, path, f.body("Op app", map[string]interface{}{"project_id": p1.ID}))
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	assert.Equal(t, "EXT-1", decodeApp(t, w).Attributes.BudgetCode)
+
+	updates := f.count(services.TopicAppUpdated)
+	w = f.do(http.MethodPut, path, f.body("Op app", map[string]interface{}{"project_id": p1.ID}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, updates, f.count(services.TopicAppUpdated), "the same pin is a no-op")
+
+	w = f.do(http.MethodPut, path, f.body("Op app", map[string]interface{}{"project_id": p2.ID}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, "EXT-2", decodeApp(t, w).Attributes.BudgetCode, "a pin change alone is applied")
+
+	w = f.do(http.MethodPut, path, f.body("Op app", nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, "EXT-2", decodeApp(t, w).Attributes.BudgetCode, "omitted keeps the pin")
+
+	w = f.do(http.MethodPut, path, f.body("Op app", map[string]interface{}{"project_id": nil}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Nil(t, decodeApp(t, w).Attributes.ProjectID, "null unpins")
+
+	fp.require = true
+	w = f.do(http.MethodPut, appByExt+"apps/unpinned-op", f.body("Unpinned", nil))
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "project_required")
+	w = f.do(http.MethodPut, appByExt+"apps/pinned-op", f.body("Pinned", map[string]interface{}{"project_id": p1.ID}))
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 }

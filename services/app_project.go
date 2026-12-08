@@ -26,10 +26,11 @@ func WithAppProject(projectID *uint) AppOption {
 	}
 }
 
-// validateAppProject checks that an App in workspaceID may be pinned to
+// ValidateAppProject checks that an App in workspaceID may be pinned to
 // projectID: projects are Enterprise, the project exists, is active and is
-// in the App's Workspace.
-func (s *Service) validateAppProject(workspaceID, projectID uint) error {
+// in the App's Workspace. A Workspace move of a pinned App checks its pin
+// against the destination with it.
+func (s *Service) ValidateAppProject(workspaceID, projectID uint) error {
 	if !s.ProjectsService().Enabled() {
 		return projects.ErrEnterpriseFeature
 	}
@@ -62,7 +63,7 @@ func (s *Service) attributeNewAppProject(app *models.App, o appOptions) error {
 		return nil // a member App carries its project from its insert
 	}
 	if o.projectSet && o.projectID != nil {
-		if err := s.validateAppProject(app.WorkspaceID, *o.projectID); err != nil {
+		if err := s.ValidateAppProject(app.WorkspaceID, *o.projectID); err != nil {
 			return err
 		}
 		v := *o.projectID
@@ -78,14 +79,14 @@ func (s *Service) attributeNewAppProject(app *models.App, o appOptions) error {
 // checkAppProjectChange validates a pin change of an existing App before
 // anything is written. It reports whether the App's project changes.
 func (s *Service) checkAppProjectChange(app *models.App, o appOptions) (bool, error) {
-	if !o.projectSet || sameProject(app.ProjectID, o.projectID) {
+	if !o.projectSet || SameProject(app.ProjectID, o.projectID) {
 		return false, nil
 	}
 	if app.ManagedByProject {
 		return false, projects.ErrManagedByProject
 	}
 	if o.projectID != nil {
-		if err := s.validateAppProject(app.WorkspaceID, *o.projectID); err != nil {
+		if err := s.ValidateAppProject(app.WorkspaceID, *o.projectID); err != nil {
 			return false, err
 		}
 	} else if !s.ProjectsService().Enabled() {
@@ -103,7 +104,8 @@ func (s *Service) requireAppProject(app *models.App) error {
 	return projects.ErrProjectRequired.WithMessage("a project is required: pin the App to a project (project_id) before approving it")
 }
 
-func sameProject(a, b *uint) bool {
+// SameProject reports whether two optional project IDs are equal.
+func SameProject(a, b *uint) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}

@@ -1,11 +1,13 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/gin-gonic/gin"
 )
@@ -45,6 +47,39 @@ func writeProjectError(c *gin.Context, err error) bool {
 	return true
 }
 
+// checkPinnedMove refuses a Workspace move that would leave an ordinary App
+// pinned to a project outside its Workspace: the request must unpin it
+// (project_id: null) or pin it to a project in the destination. It writes
+// the response and returns false when refused.
+func (a *API) checkPinnedMove(c *gin.Context, stored *models.App, dest uint, input *AppInput, present map[string]json.RawMessage) bool {
+	if stored.ManagedByProject {
+		return true // a member App's Workspace is its project's
+	}
+	final := stored.ProjectID
+	if _, set := present["project_id"]; set {
+		final = input.Data.Attributes.ProjectID
+	}
+	if final == nil {
+		return true
+	}
+	err := a.service.ValidateAppProject(dest, *final)
+	if err == nil {
+		return true
+	}
+	if writeProjectError(c, err) {
+		return false
+	}
+	if he, ok := asHelperError(err); ok {
+		if he.StatusCode == http.StatusBadRequest && services.SameProject(final, stored.ProjectID) {
+			he.Message = "the App is pinned to a project in another Workspace: unpin it (project_id: null) or pin it to a project in the destination Workspace in the same request"
+		}
+		helpers.SendErrorResponse(c, he)
+		return false
+	}
+	helpers.SendErrorResponse(c, helpers.NewInternalServerError(err.Error()))
+	return false
+}
+
 // addBudgetCodes fills budget_code on App responses charged to a project,
 // in one query (archived and deleted projects keep their code).
 func (a *API) addBudgetCodes(resps ...*AppResponse) {
@@ -73,12 +108,4 @@ func (a *API) addBudgetCodes(resps ...*AppResponse) {
 			r.Attributes.BudgetCode = codes[*r.Attributes.ProjectID]
 		}
 	}
-}
-
-// sameAppProject reports whether two optional project IDs are equal.
-func sameAppProject(a, b *uint) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return *a == *b
 }

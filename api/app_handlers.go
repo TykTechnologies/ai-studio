@@ -476,11 +476,15 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 		appOpts = append(appOpts, services.WithAppTeam(*input.Data.Attributes.TeamID))
 	}
 	// project_id present (a value or null) pins or unpins; omitted keeps it.
-	if _, set := present["project_id"]; set && !sameAppProject(stored.ProjectID, input.Data.Attributes.ProjectID) {
+	if _, set := present["project_id"]; set && !services.SameProject(stored.ProjectID, input.Data.Attributes.ProjectID) {
 		if !a.authorizeAppProject(c, dest) {
 			return nil, false
 		}
 		appOpts = append(appOpts, services.WithAppProject(input.Data.Attributes.ProjectID))
+	}
+	// A move keeps a pin only inside the App's Workspace.
+	if moveTo != nil && !a.checkPinnedMove(c, stored, dest, input, present) {
+		return nil, false
 	}
 	if input.Data.Attributes.Tracing != nil {
 		tracingOpt, ok := a.appTracingOption(c, input.Data.Attributes.Tracing, stored.Tracing)
