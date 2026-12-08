@@ -111,3 +111,12 @@ func loadScopeHours(ctx context.Context, e *Evaluator, scope Key, currency strin
 	}
 	return out, nil
 }
+
+// AmountScale converts a stored amount of metric to the API's unit: cost
+// leaves its ×10000 unit for currency units, tokens and requests are kept.
+func AmountScale(metric string) float64 {
+	if metric == string(detect.MetricCost) {
+		return 1.0 / costScale
+	}
+	return 1
+}
