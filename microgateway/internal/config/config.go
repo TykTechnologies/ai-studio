@@ -173,6 +173,12 @@ type GatewayConfig struct {
 	// API extensions use it for the URLs they hand out (an Anthropic batch's
 	// results_url); empty makes those URLs root-relative.
 	PublicURL string `env:"GATEWAY_PUBLIC_URL"`
+	// MaxRequestBodyBytes caps every request body the gateway reads; a larger
+	// one is refused with 413 (0: 64 MiB). Native creates keep their own cap.
+	MaxRequestBodyBytes int64 `env:"PROXY_MAX_REQUEST_BODY_BYTES" envDefault:"0"`
+	// StripClientHeaders adds client headers never forwarded to a vendor, on
+	// top of the built-in denylist (a trailing * names a prefix).
+	StripClientHeaders []string `env:"PROXY_STRIP_CLIENT_HEADERS" envSeparator:","`
 	// Native API extension limits (Anthropic Message Batches on the native
 	// /llm routes); zero keeps the gateway's default. See proxy.Config.
 	NativeMaxBodyBytes         int64 `env:"NATIVE_API_MAX_BODY_BYTES" envDefault:"0"`          // 0: 64 MiB, at most 256 MiB

@@ -83,8 +83,10 @@ func TestBedrockREST_SigV4SurvivesForwardedAndConnectionHeaders(t *testing.T) {
 		"X-Forwarded-For", "203.0.113.7", "Connection", "X-Hop", "X-Hop", "drop-me")
 	require.Equal(t, http.StatusOK, resp.StatusCode, "the SigV4 verifier rejected the request: %s", body)
 	// The signature covers the headers as sent, without the Connection-listed
-	// one. X-Forwarded-For goes out unsigned (8xf.39).
-	assert.Contains(t, received.Get("X-Forwarded-For"), "203.0.113.7")
+	// one. The caller's X-Forwarded-For is not forwarded at all (TAS-91,
+	// C-L3), and the gateway adds none; were one added in transit, it is
+	// left out of the signature (8xf.39).
+	assert.Empty(t, received.Values("X-Forwarded-For"))
 	assert.NotContains(t, sigV4Between(received.Get("Authorization"), "SignedHeaders=", ","), "x-forwarded-for")
 	assert.Empty(t, received.Get("X-Hop"))
 }

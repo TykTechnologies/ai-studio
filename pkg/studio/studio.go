@@ -815,6 +815,8 @@ func New(opts Options) (_ *Studio, err error) {
 		ServerTiming:          conf.GatewayServerTiming,
 		DebugHTTPProxy:        conf.DebugHTTPProxy,
 		NativePublicURL:       conf.ProxyURL,
+		MaxRequestBodyBytes:   conf.ProxyMaxRequestBodyBytes,
+		StripClientHeaders:    conf.ProxyStripClientHeaders,
 
 		NativeMaxBodyBytes:         conf.NativeMaxBodyBytes,
 		NativeMaxConcurrentCreates: conf.NativeMaxConcurrentCreates,

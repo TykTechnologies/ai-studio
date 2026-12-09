@@ -186,6 +186,8 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 			DisableUnifiedRouter:  cfg.Gateway.UnifiedRouterDisabled,
 			ServerTiming:          cfg.Gateway.ServerTiming,
 			NativePublicURL:       cfg.Gateway.PublicURL,
+			MaxRequestBodyBytes:   cfg.Gateway.MaxRequestBodyBytes,
+			StripClientHeaders:    cfg.Gateway.StripClientHeaders,
 
 			NativeMaxBodyBytes:         cfg.Gateway.NativeMaxBodyBytes,
 			NativeMaxConcurrentCreates: cfg.Gateway.NativeMaxConcurrentCreates,
@@ -328,13 +330,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 	router := api.SetupRouter(routerConfig)
 
 	// Create HTTP server
-	server := &http.Server{
-		Addr:         fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port),
-		Handler:      router,
-		ReadTimeout:  cfg.Server.ReadTimeout,
-		WriteTimeout: cfg.Server.WriteTimeout,
-		IdleTimeout:  cfg.Server.IdleTimeout,
-	}
+	server := newHTTPServer(cfg, router)
 
 	srv := &Server{
 		config:          cfg,
@@ -512,4 +508,17 @@ func rateLimitDecrypter(crypto services.CryptoServiceInterface) func(string) (st
 		return func(string) (string, error) { return "", errors.New("no crypto service") }
 	}
 	return crypto.Decrypt
+}
+
+// newHTTPServer is the gateway's HTTP server. ReadHeaderTimeout bounds
+// slow-header (Slowloris) clients, at most the configured ReadTimeout.
+func newHTTPServer(cfg *config.Config, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port),
+		Handler:           handler,
+		ReadHeaderTimeout: proxy.ReadHeaderTimeout(cfg.Server.ReadTimeout),
+		ReadTimeout:       cfg.Server.ReadTimeout,
+		WriteTimeout:      cfg.Server.WriteTimeout,
+		IdleTimeout:       cfg.Server.IdleTimeout,
+	}
 }

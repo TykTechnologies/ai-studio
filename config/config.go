@@ -82,6 +82,13 @@ type AppConf struct {
 	// GatewayServerTiming adds Server-Timing headers/trailers to embedded
 	// gateway LLM responses (GATEWAY_SERVER_TIMING), for benchmarking.
 	GatewayServerTiming bool
+	// ProxyMaxRequestBodyBytes caps every request body the embedded gateway
+	// reads (PROXY_MAX_REQUEST_BODY_BYTES; 0: 64 MiB); see proxy.Config.
+	ProxyMaxRequestBodyBytes int64
+	// ProxyStripClientHeaders adds client headers the embedded gateway never
+	// forwards to a vendor (PROXY_STRIP_CLIENT_HEADERS, comma-separated; a
+	// trailing * names a prefix); see proxy.Config.
+	ProxyStripClientHeaders []string
 	// Native API extension limits of the embedded gateway (Anthropic
 	// Message Batches on the native /llm routes); see proxy.Config. Zero
 	// keeps the gateway's default.
@@ -694,6 +701,8 @@ func loadFrom(fromEnv bool, getenv func(string) string) *AppConf {
 	conf.NativeMaxBodyBytes = ClampNativeMaxBodyBytes(nativeLimit("NATIVE_API_MAX_BODY_BYTES"), func(n int64) {
 		cfgLog.Warn().Msgf("Warning: NATIVE_API_MAX_BODY_BYTES=%d is above the maximum of %d (256 MiB); using %d", n, NativeMaxBodyBytesLimit, NativeMaxBodyBytesLimit)
 	})
+	conf.ProxyMaxRequestBodyBytes = nativeLimit("PROXY_MAX_REQUEST_BODY_BYTES")
+	conf.ProxyStripClientHeaders = splitHeaderList(getenv("PROXY_STRIP_CLIENT_HEADERS"))
 	conf.NativeMaxConcurrentCreates = int(nativeLimit("NATIVE_API_MAX_CONCURRENT_CREATES"))
 	conf.NativeMaxFilteredItems = int(nativeLimit("NATIVE_API_MAX_FILTERED_ITEMS"))
 	conf.NativeMaxGuardrailCalls = int(nativeLimit("NATIVE_API_MAX_GUARDRAIL_CALLS"))
@@ -1761,4 +1770,16 @@ func parseDurationWithDefault(getenv func(string) string, envVar string, default
 	}
 
 	return duration
+}
+
+// splitHeaderList parses a comma-separated list of header names into
+// trimmed, non-empty entries.
+func splitHeaderList(v string) []string {
+	var out []string
+	for _, part := range strings.Split(v, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
