@@ -50,19 +50,26 @@ func (cv *CredentialValidator) requireProject(w http.ResponseWriter, r *http.Req
 	if ps == nil || !ps.RequireProject() {
 		return false
 	}
-	respondProjectError(w, r, projects.ErrProjectRequired.WithMessage(
+	cv.refuseProject(w, r, projects.ErrProjectRequired.WithMessage(
 		"a project is required: this App is not charged to a project; ask an administrator to pin it to one"))
 	return true
 }
 
-// respondProjectError answers a project refusal in the error envelope of
-// the API the client called: Anthropic's on the Anthropic Messages bridge,
-// OpenAI's (with the refusal's code) everywhere else. The message starts
-// with the code, so a client that shows only the message still sees it.
+// respondProjectError answers a project refusal in the error envelope the
+// request path implies: Anthropic's on the Anthropic Messages bridge,
+// OpenAI's everywhere else. The credential validator's refuseProject also
+// knows the LLM behind a native /llm/ route.
 func respondProjectError(w http.ResponseWriter, r *http.Request, pe *projects.Error) {
+	writeProjectError(w, r, pe, strings.HasPrefix(r.URL.Path, "/anthropic/"))
+}
+
+// writeProjectError writes a project refusal in Anthropic's error envelope
+// or OpenAI's (with the refusal's code). The message starts with the code,
+// so a client that shows only the message still sees it.
+func writeProjectError(w http.ResponseWriter, r *http.Request, pe *projects.Error, anthropic bool) {
 	msg := string(pe.Code) + ": " + pe.Message
 	log.Warn().Ctx(r.Context()).Str("code", string(pe.Code)).Int("status", pe.Status).Msg("project refusal")
-	if strings.HasPrefix(r.URL.Path, "/anthropic/") {
+	if anthropic {
 		errType := "invalid_request_error"
 		if pe.Status == http.StatusForbidden {
 			errType = "permission_error"
