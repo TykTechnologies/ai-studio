@@ -63,6 +63,28 @@ func EnsureConcurrentIndexes(ctx context.Context, db *gorm.DB) error {
 	return errors.Join(errs...)
 }
 
+// ConcurrentIndexesReady reports whether every ConcurrentIndexes entry
+// exists and, on Postgres, is valid (a build has finished).
+func ConcurrentIndexesReady(ctx context.Context, db *gorm.DB) (bool, error) {
+	db = db.WithContext(ctx)
+	for _, idx := range ConcurrentIndexes {
+		if db.Dialector.Name() != "postgres" {
+			var n int64
+			if err := db.Raw("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?", idx.Name).Scan(&n).Error; err != nil {
+				return false, fmt.Errorf("check index %s: %w", idx.Name, err)
+			}
+			if n == 0 {
+				return false, nil
+			}
+			continue
+		}
+		if _, valid, err := concurrentIndexState(db, idx.Name); err != nil || !valid {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 // EnsureConcurrentIndex creates idx if it is missing, and returns when it
 // exists.
 //
@@ -70,10 +92,11 @@ func EnsureConcurrentIndexes(ctx context.Context, db *gorm.DB) error {
 // transaction, so the table takes writes throughout; cancelling ctx (Studio
 // stopping) cancels the build, which is not an error. A build that did not
 // finish (cancelled, failed, the process killed) leaves an INVALID index,
-// which Postgres keeps maintaining but never uses: the next start drops it
-// (DROP INDEX CONCURRENTLY) and builds it again, unless another instance is
-// building an index on the table right now (an administrator building it by
-// hand). Studio runs the builds on the leader replica only, so replicas
+// which Postgres keeps maintaining but never uses: the next attempt drops
+// it (DROP INDEX CONCURRENTLY) and builds it again, unless another instance
+// is building an index on the table right now (an administrator building it
+// by hand). Studio makes attempts on every start and, until the indexes are
+// valid, again every few minutes. Studio runs the builds on the leader replica only, so replicas
 // sharing a database do not build, or drop, the same index at once.
 //
 // On SQLite it is a plain CREATE INDEX IF NOT EXISTS.
@@ -99,7 +122,7 @@ func EnsureConcurrentIndex(ctx context.Context, db *gorm.DB, idx ConcurrentIndex
 			return err
 		}
 		if building {
-			logger.Infof("Index %s is not built yet: another session is building an index on its table; it is checked again on the next start", idx.Name)
+			logger.Infof("Index %s is not built yet: another session is building an index on its table; it is checked again later", idx.Name)
 			return nil
 		}
 	}
@@ -161,7 +184,7 @@ func buildConcurrentIndex(ctx context.Context, conn *gorm.DB, idx ConcurrentInde
 		if building, buildErr := concurrentIndexBuilding(conn, idx.Name); buildErr == nil && building {
 			return nil
 		}
-		return fmt.Errorf("build index %s (it is tried again on the next start, or create it by hand with %q): %w",
+		return fmt.Errorf("build index %s (it is tried again later, or create it by hand with %q): %w",
 			idx.Name, createSQL, err)
 	}
 	logger.Infof("Built index %s in %s", idx.Name, time.Since(started).Round(time.Second))
@@ -190,7 +213,7 @@ func concurrentIndexState(db *gorm.DB, name string) (exists, valid bool, err err
 // early in a concurrent build the progress row does not name the index yet
 // while the invalid index is already in the catalog, and dropping it then
 // would fail that build. Another index being built on the table defers this
-// one to the next start.
+// one to a later attempt.
 func concurrentIndexBuilding(db *gorm.DB, name string) (bool, error) {
 	var building bool
 	if err := db.Raw(`SELECT EXISTS (

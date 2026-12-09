@@ -598,7 +598,7 @@ func New(opts Options) (_ *Studio, err error) {
 		s.background.Add(1)
 		safe.Go("concurrent index builds", func() {
 			defer s.background.Done()
-			runConcurrentIndexBuilds(backgroundCtx, s.db, s.leadership)
+			runConcurrentIndexBuilds(backgroundCtx, s.db, studioLeader{lease: s.leadership})
 		})
 	}
 

@@ -24,7 +24,8 @@ import (
 type fakeLeader struct {
 	mu        sync.Mutex
 	leading   bool
-	listeners []func(bool)
+	listeners map[int]func()
+	next      int
 }
 
 func (f *fakeLeader) IsLeader() bool {
@@ -33,20 +34,54 @@ func (f *fakeLeader) IsLeader() bool {
 	return f.leading
 }
 
-func (f *fakeLeader) OnChange(fn func(bool)) {
+func (f *fakeLeader) OnLeading(fn func()) (remove func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.listeners = append(f.listeners, fn)
+	if f.listeners == nil {
+		f.listeners = map[int]func(){}
+	}
+	id := f.next
+	f.next++
+	f.listeners[id] = fn
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		delete(f.listeners, id)
+	}
+}
+
+func (f *fakeLeader) listening() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.listeners)
 }
 
 func (f *fakeLeader) set(leading bool) {
 	f.mu.Lock()
 	f.leading = leading
-	fns := append([]func(bool){}, f.listeners...)
-	f.mu.Unlock()
-	for _, fn := range fns {
-		fn(leading)
+	var fns []func()
+	for _, fn := range f.listeners {
+		fns = append(fns, fn)
 	}
+	f.mu.Unlock()
+	if leading {
+		for _, fn := range fns {
+			fn()
+		}
+	}
+}
+
+// leaseLeader is a replica's own lease (studioLeader takes OnLeading from
+// pkg/replicas, which is process-wide).
+type leaseLeader struct{ *cluster.Leadership }
+
+func (l leaseLeader) OnLeading(fn func()) (remove func()) {
+	l.OnChange(func(leading bool) {
+		if leading {
+			fn()
+		}
+	})
+	return func() {}
 }
 
 func windowIndexExists(t *testing.T, db *gorm.DB) bool {
@@ -84,6 +119,7 @@ func TestConcurrentIndexBuilds_WaitForLeadership(t *testing.T) {
 		t.Fatal("the builds did not run after gaining the lease")
 	}
 	assert.True(t, windowIndexExists(t, db))
+	assert.Zero(t, leader.listening(), "the lease listener is removed")
 }
 
 // Stopping before leading ends the wait without building.
@@ -167,7 +203,7 @@ func TestConcurrentIndexBuilds_TwoReplicasStartingTogether(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			l.Start()
-			runConcurrentIndexBuilds(ctx, pool, l)
+			runConcurrentIndexBuilds(ctx, pool, leaseLeader{l})
 		}()
 		t.Cleanup(l.Stop)
 	}
@@ -212,7 +248,7 @@ func TestConcurrentIndexBuilds_SingleReplica(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runConcurrentIndexBuilds(t.Context(), db, l)
+		runConcurrentIndexBuilds(t.Context(), db, leaseLeader{l})
 	}()
 	select {
 	case <-done:
@@ -238,7 +274,7 @@ func TestConcurrentIndexBuilds_LeaderDiesMidBuild(t *testing.T) {
 	aDone := make(chan struct{})
 	go func() {
 		defer close(aDone)
-		runConcurrentIndexBuilds(aCtx, db, a)
+		runConcurrentIndexBuilds(aCtx, db, leaseLeader{a})
 	}()
 	b := cluster.NewLeadership(other, cluster.LeaderLease, "b", opts)
 	b.Start()
@@ -246,7 +282,7 @@ func TestConcurrentIndexBuilds_LeaderDiesMidBuild(t *testing.T) {
 	bDone := make(chan struct{})
 	go func() {
 		defer close(bDone)
-		runConcurrentIndexBuilds(t.Context(), other, b)
+		runConcurrentIndexBuilds(t.Context(), other, leaseLeader{b})
 	}()
 
 	// A's build is under way (waiting for the open writer).
@@ -268,4 +304,57 @@ func TestConcurrentIndexBuilds_LeaderDiesMidBuild(t *testing.T) {
 		t.Fatal("the new leader did not build the index")
 	}
 	assert.True(t, windowIndexExists(t, db), "the new leader dropped the INVALID index and built it")
+}
+
+// The leader finds another session building an index on the table (an
+// administrator by hand), so it leaves the index alone; that build is
+// cancelled and leaves it INVALID. The leader does not wait for its next
+// start: its next attempt drops the leftover and builds the index.
+func TestConcurrentIndexBuilds_RetriesWhileNotBuilt(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 6)
+	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
+	retry := indexBuildRetry
+	indexBuildRetry = 200 * time.Millisecond
+	t.Cleanup(func() { indexBuildRetry = retry })
+
+	admin := replicaPool(t, db)
+	release := holdIndexBuild(t, db)
+	adminCtx, cancelAdmin := context.WithCancel(t.Context())
+	adminDone := make(chan error, 1)
+	go func() {
+		adminDone <- admin.WithContext(adminCtx).Exec("CREATE INDEX CONCURRENTLY " + models.ProxyLogWindowIndex +
+			" ON proxy_logs (time_stamp, response_code) WHERE deleted_at IS NULL").Error
+	}()
+	// The hand build is in the catalog (INVALID) and in progress.
+	require.Eventually(t, func() bool {
+		var n int
+		require.NoError(t, db.Raw(`SELECT COUNT(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE c.relname = ? AND n.nspname = current_schema()`, models.ProxyLogWindowIndex).Scan(&n).Error)
+		return n == 1 && len(indexBuilders(t, db)) > 0
+	}, 30*time.Second, 10*time.Millisecond)
+
+	leader := &fakeLeader{leading: true}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runConcurrentIndexBuilds(t.Context(), db, leader)
+	}()
+	// A few attempts pass; each leaves the hand build alone.
+	time.Sleep(3 * indexBuildRetry)
+	assert.Len(t, indexBuilders(t, db), 1, "only the hand build")
+	select {
+	case <-done:
+		t.Fatal("returned while the index was not built")
+	default:
+	}
+
+	cancelAdmin()
+	require.Error(t, <-adminDone)
+	release()
+	select {
+	case <-done:
+	case <-time.After(time.Minute):
+		t.Fatal("the leader did not build the index after the hand build failed")
+	}
+	assert.True(t, windowIndexExists(t, db), "the leader dropped the INVALID leftover and built the index")
 }
