@@ -125,46 +125,44 @@ func replicaPool(t *testing.T, db *gorm.DB) *gorm.DB {
 	return other
 }
 
+// holdIndexBuild opens a transaction that has written to proxy_logs: a
+// concurrent index build waits for it until release commits it, so the
+// build stays in progress for as long as the test needs.
+func holdIndexBuild(t *testing.T, db *gorm.DB) (release func()) {
+	t.Helper()
+	tx := db.Begin()
+	require.NoError(t, tx.Error)
+	require.NoError(t, tx.Exec(`INSERT INTO proxy_logs (created_at, updated_at, time_stamp, response_code)
+		VALUES (now(), now(), now(), 200)`).Error)
+	var once sync.Once
+	release = func() { once.Do(func() { require.NoError(t, tx.Commit().Error) }) }
+	t.Cleanup(release)
+	return release
+}
+
+// indexBuilders lists the sessions running a CREATE INDEX on proxy_logs.
+func indexBuilders(t *testing.T, db *gorm.DB) []int {
+	t.Helper()
+	var pids []int
+	require.NoError(t, db.Raw(`SELECT pid FROM pg_stat_progress_create_index WHERE relid = to_regclass('proxy_logs')`).Scan(&pids).Error)
+	return pids
+}
+
 // Two replicas starting together on Postgres: the one holding the leader
 // lease builds the index; the other neither builds it nor drops the build
 // in progress.
 func TestConcurrentIndexBuilds_TwoReplicasStartingTogether(t *testing.T) {
-	db := pgtest.OpenPostgres(t, 4)
+	db := pgtest.OpenPostgres(t, 6)
 	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
-	require.NoError(t, db.Exec(`INSERT INTO proxy_logs (created_at, updated_at, time_stamp, response_code)
-		SELECT now(), now(), now() - g * interval '1 second', 200 FROM generate_series(1, 300000) g`).Error)
 	pools := []*gorm.DB{db, replicaPool(t, db)}
-
-	// Every CREATE INDEX on proxy_logs shows in pg_stat_progress_create_index
-	// under the pid running it.
-	watcher := replicaPool(t, db)
-	var watchMu sync.Mutex
-	builders := map[int]bool{}
-	stopWatch := make(chan struct{})
-	watchDone := make(chan struct{})
-	go func() {
-		defer close(watchDone)
-		for {
-			select {
-			case <-stopWatch:
-				return
-			default:
-			}
-			var pids []int
-			watcher.Raw(`SELECT pid FROM pg_stat_progress_create_index WHERE relid = to_regclass('proxy_logs')`).Scan(&pids)
-			watchMu.Lock()
-			for _, p := range pids {
-				builders[p] = true
-			}
-			watchMu.Unlock()
-			time.Sleep(5 * time.Millisecond)
-		}
-	}()
+	release := holdIndexBuild(t, db)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	var wg sync.WaitGroup
+	var leases []*cluster.Leadership
 	for i, pool := range pools {
 		l := cluster.NewLeadership(pool, cluster.LeaderLease, []string{"a", "b"}[i], cluster.LeadershipOptions{})
+		leases = append(leases, l)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -174,18 +172,27 @@ func TestConcurrentIndexBuilds_TwoReplicasStartingTogether(t *testing.T) {
 		t.Cleanup(l.Stop)
 	}
 
-	require.Eventually(t, func() bool { return windowIndexExists(t, db) }, 2*time.Minute, 50*time.Millisecond)
+	// The leader's build waits for the open writer; meanwhile nobody else
+	// builds, and the build is not dropped.
+	require.Eventually(t, func() bool { return len(indexBuilders(t, db)) > 0 }, 30*time.Second, 10*time.Millisecond)
+	first := indexBuilders(t, db)
+	time.Sleep(500 * time.Millisecond)
+	assert.Equal(t, first, indexBuilders(t, db), "one build, still the same one")
+	assert.Len(t, first, 1)
+	leaders := 0
+	for _, l := range leases {
+		if l.IsLeader() {
+			leaders++
+		}
+	}
+	assert.Equal(t, 1, leaders)
+
+	release()
+	require.Eventually(t, func() bool { return windowIndexExists(t, db) }, 30*time.Second, 20*time.Millisecond)
 	// The replica that does not lead is still waiting for the lease;
 	// stopping ends its wait.
 	cancel()
 	wg.Wait()
-	close(stopWatch)
-	<-watchDone
-
-	watchMu.Lock()
-	defer watchMu.Unlock()
-	assert.LessOrEqual(t, len(builders), 1, "one replica built the index")
-	assert.True(t, windowIndexExists(t, db))
 }
 
 // The default deployment, one Studio on Postgres: its own lease is the
@@ -220,9 +227,8 @@ func TestConcurrentIndexBuilds_SingleReplica(t *testing.T) {
 func TestConcurrentIndexBuilds_LeaderDiesMidBuild(t *testing.T) {
 	db := pgtest.OpenPostgres(t, 4)
 	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
-	require.NoError(t, db.Exec(`INSERT INTO proxy_logs (created_at, updated_at, time_stamp, response_code)
-		SELECT now(), now(), now() - g * interval '1 second', 200 FROM generate_series(1, 800000) g`).Error)
 	other := replicaPool(t, db)
+	release := holdIndexBuild(t, db)
 	opts := cluster.LeadershipOptions{TTL: 3 * time.Second, Renew: 200 * time.Millisecond}
 
 	a := cluster.NewLeadership(db, cluster.LeaderLease, "a", opts)
@@ -243,12 +249,8 @@ func TestConcurrentIndexBuilds_LeaderDiesMidBuild(t *testing.T) {
 		runConcurrentIndexBuilds(t.Context(), other, b)
 	}()
 
-	// A's build is under way.
-	require.Eventually(t, func() bool {
-		var n int
-		db.Raw(`SELECT COUNT(*) FROM pg_stat_progress_create_index WHERE relid = to_regclass('proxy_logs')`).Scan(&n)
-		return n > 0
-	}, 30*time.Second, 10*time.Millisecond)
+	// A's build is under way (waiting for the open writer).
+	require.Eventually(t, func() bool { return len(indexBuilders(t, db)) > 0 }, 30*time.Second, 10*time.Millisecond)
 	// A dies: its build is cancelled, its lease goes.
 	killA()
 	<-aDone
@@ -257,9 +259,8 @@ func TestConcurrentIndexBuilds_LeaderDiesMidBuild(t *testing.T) {
 	require.NoError(t, db.Raw(`SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
 		JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relname = ? AND n.nspname = current_schema()`,
 		models.ProxyLogWindowIndex).Scan(&invalid).Error)
-	// Normally an INVALID index; nothing at all if the build was cancelled
-	// before it reached the catalog.
-	require.NotEqual(t, []bool{true}, invalid, "the cancelled build left no usable index")
+	require.Equal(t, []bool{false}, invalid, "the cancelled build left an INVALID index")
+	release()
 
 	select {
 	case <-bDone:

@@ -47,8 +47,9 @@ func BuildIndexesInBackground(db *gorm.DB) bool {
 }
 
 // EnsureConcurrentIndexes ensures every ConcurrentIndexes entry, one at a
-// time. Studio runs it on every start, on the leader replica. It goes on past an index it cannot build
-// and returns the errors joined; nil once ctx is cancelled.
+// time. Studio runs it on every start, on the leader replica. It goes on
+// past an index it cannot build and returns the errors joined; nil once ctx
+// is cancelled.
 func EnsureConcurrentIndexes(ctx context.Context, db *gorm.DB) error {
 	var errs []error
 	for _, idx := range ConcurrentIndexes {
@@ -101,8 +102,42 @@ func EnsureConcurrentIndex(ctx context.Context, db *gorm.DB, idx ConcurrentIndex
 			logger.Infof("Index %s is not built yet: another session is building an index on its table; it is checked again on the next start", idx.Name)
 			return nil
 		}
+	}
+	// The build runs on one connection of its own with no statement or lock
+	// timeout: a role- or database-level statement_timeout (common on
+	// managed Postgres) would cancel a long build on every start and leave
+	// an INVALID index that inserts keep maintaining and no query uses.
+	// The connection goes back to the pool when the build ends, which
+	// cancelling ctx (Studio stopping) makes it do at once.
+	return db.Connection(func(conn *gorm.DB) error {
+		for _, setting := range []string{"statement_timeout", "lock_timeout"} {
+			var was string
+			if err := conn.Raw("SHOW " + setting).Scan(&was).Error; err != nil {
+				return fmt.Errorf("build index %s: show %s: %w", idx.Name, setting, err)
+			}
+			if err := conn.Exec("SET " + setting + " = 0").Error; err != nil {
+				return fmt.Errorf("build index %s: set %s: %w", idx.Name, setting, err)
+			}
+			logger.Debugf("Building index %s with %s 0 (the session had %s)", idx.Name, setting, was)
+		}
+		// Put the session settings back before the connection returns to
+		// the pool, even when ctx has ended.
+		defer func() {
+			rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			conn.WithContext(rctx).Exec("RESET statement_timeout")
+			conn.WithContext(rctx).Exec("RESET lock_timeout")
+		}()
+		return buildConcurrentIndex(ctx, conn, idx, exists)
+	})
+}
+
+// buildConcurrentIndex drops the INVALID leftover of idx (when invalid)
+// and builds idx concurrently, on conn.
+func buildConcurrentIndex(ctx context.Context, conn *gorm.DB, idx ConcurrentIndex, invalid bool) error {
+	if invalid {
 		logger.Warnf("Index %s is invalid (an earlier build did not finish); dropping it and building it again", idx.Name)
-		if err := db.Exec("DROP INDEX CONCURRENTLY IF EXISTS " + idx.Name).Error; err != nil {
+		if err := conn.Exec("DROP INDEX CONCURRENTLY IF EXISTS " + idx.Name).Error; err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
@@ -113,17 +148,17 @@ func EnsureConcurrentIndex(ctx context.Context, db *gorm.DB, idx ConcurrentIndex
 	logger.Infof("Building index %s concurrently; on a large table this can take a long time, and the table keeps taking writes meanwhile", idx.Name)
 	started := time.Now()
 	createSQL := "CREATE INDEX CONCURRENTLY IF NOT EXISTS " + idx.Name + " " + idx.On
-	if err := db.Exec(createSQL).Error; err != nil {
+	if err := conn.Exec(createSQL).Error; err != nil {
 		if ctx.Err() != nil {
 			logger.Infof("Building index %s was interrupted by shutdown; it is built again on the next start", idx.Name)
 			return nil
 		}
 		// Another instance may have created it between our check and our
 		// build: that is not a failure.
-		if _, valid, stateErr := concurrentIndexState(db, idx.Name); stateErr == nil && valid {
+		if _, valid, stateErr := concurrentIndexState(conn, idx.Name); stateErr == nil && valid {
 			return nil
 		}
-		if building, buildErr := concurrentIndexBuilding(db, idx.Name); buildErr == nil && building {
+		if building, buildErr := concurrentIndexBuilding(conn, idx.Name); buildErr == nil && building {
 			return nil
 		}
 		return fmt.Errorf("build index %s (it is tried again on the next start, or create it by hand with %q): %w",

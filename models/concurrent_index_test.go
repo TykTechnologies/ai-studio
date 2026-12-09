@@ -2,6 +2,7 @@ package models_test
 
 import (
 	"context"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -9,7 +10,9 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	gormlogger "github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -134,78 +137,138 @@ func TestProxyLogWindowIndex_RebuildsAnInvalidIndex(t *testing.T) {
 	assertWindowIndex(t, db)
 }
 
+// holdBuild opens a transaction that has written to proxy_logs, on a
+// connection of its own: a concurrent index build then waits for it (in
+// its "waiting for writers" phase) until release commits it. It keeps the
+// build in progress for as long as a test needs, whatever the machine's
+// speed.
+func holdBuild(t *testing.T, db *gorm.DB) (release func()) {
+	t.Helper()
+	tx := db.Begin()
+	require.NoError(t, tx.Error)
+	require.NoError(t, tx.Exec(`INSERT INTO proxy_logs (created_at, updated_at, time_stamp, response_code)
+		VALUES (now(), now(), now(), 200)`).Error)
+	var once sync.Once
+	release = func() { once.Do(func() { require.NoError(t, tx.Commit().Error) }) }
+	t.Cleanup(release)
+	return release
+}
+
+// waitBuilding waits until a CREATE INDEX on proxy_logs is in progress.
+func waitBuilding(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		var n int
+		db.Raw(`SELECT COUNT(*) FROM pg_stat_progress_create_index WHERE relid = to_regclass('proxy_logs')`).Scan(&n)
+		return n > 0
+	}, 30*time.Second, 10*time.Millisecond, "the build started")
+}
+
+func seedProxyLogs(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	require.NoError(t, db.Exec(`INSERT INTO proxy_logs (created_at, updated_at, time_stamp, response_code)
+		SELECT now(), now(), now() - g * interval '1 minute', 200 FROM generate_series(1, 100) g`).Error)
+}
+
 // The concurrent build lets proxy_logs take writes while it runs, and an
-// instance starting meanwhile leaves the build to the instance running it.
+// instance starting meanwhile leaves the build alone.
 func TestProxyLogWindowIndex_BuildDoesNotBlockWrites(t *testing.T) {
 	db := pgtest.OpenPostgres(t, 6)
 	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
-	// Enough rows that the build takes a moment.
-	require.NoError(t, db.Exec(`INSERT INTO proxy_logs (created_at, updated_at, time_stamp, response_code)
-		SELECT now(), now(), now() - g * interval '1 second', 200 FROM generate_series(1, 800000) g`).Error)
+	seedProxyLogs(t, db)
+	release := holdBuild(t, db)
 
-	var wg sync.WaitGroup
-	wg.Add(1)
-	var buildErr error
-	go func() {
-		defer wg.Done()
-		buildErr = models.EnsureConcurrentIndexes(context.Background(), db)
-	}()
-
-	// Wait for the build to start.
-	deadline := time.Now().Add(30 * time.Second)
-	building := false
-	for time.Now().Before(deadline) {
-		require.NoError(t, db.Raw(`SELECT EXISTS (SELECT 1 FROM pg_stat_progress_create_index
-			WHERE relid = to_regclass('proxy_logs'))`).Scan(&building).Error)
-		if building {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	require.True(t, building, "the build started")
+	buildDone := make(chan error, 1)
+	go func() { buildDone <- models.EnsureConcurrentIndexes(context.Background(), db) }()
+	waitBuilding(t, db)
 
 	// A write goes through while the build runs.
-	insertCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	insertCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	require.NoError(t, db.WithContext(insertCtx).Exec(`INSERT INTO proxy_logs (created_at, updated_at, time_stamp, response_code)
 		VALUES (now(), now(), now(), 401)`).Error, "proxy_logs takes writes during the build")
 
-	// Another instance starting now leaves the index to this build.
-	require.NoError(t, models.EnsureConcurrentIndexes(context.Background(), db))
+	// Another session finding the build in progress leaves it alone (it
+	// would otherwise drop the INVALID-looking index).
+	require.NoError(t, models.EnsureConcurrentIndexes(insertCtx, db))
+	_, valid := windowIndexDef(t, db)
+	require.False(t, valid, "still building")
 
-	wg.Wait()
-	require.NoError(t, buildErr)
+	release()
+	require.NoError(t, <-buildDone)
 	assertWindowIndex(t, db)
 }
 
-// Cancelling the build (Studio stopping) is not an error; the index it
-// leaves is built again on the next start.
+// Cancelling the build (Studio stopping) is not an error; it leaves an
+// INVALID index, which the next start drops and builds again.
 func TestProxyLogWindowIndex_CancelledBuild(t *testing.T) {
-	db := pgtest.OpenPostgres(t, 4)
+	db := pgtest.OpenPostgres(t, 6)
 	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
-	require.NoError(t, db.Exec(`INSERT INTO proxy_logs (created_at, updated_at, time_stamp, response_code)
-		SELECT now(), now(), now() - g * interval '1 second', 200 FROM generate_series(1, 800000) g`).Error)
+	seedProxyLogs(t, db)
+	release := holdBuild(t, db)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- models.EnsureConcurrentIndexes(ctx, db) }()
-	deadline := time.Now().Add(30 * time.Second)
-	for building := false; !building && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		require.NoError(t, db.Raw(`SELECT EXISTS (SELECT 1 FROM pg_stat_progress_create_index
-			WHERE relid = to_regclass('proxy_logs'))`).Scan(&building).Error)
-	}
+	waitBuilding(t, db)
 	cancel()
 	require.NoError(t, <-done)
-	// The cancelled backend has gone (it would otherwise look like another
-	// instance's build).
+	release()
+
 	require.Eventually(t, func() bool {
 		var n int
 		db.Raw(`SELECT COUNT(*) FROM pg_stat_progress_create_index WHERE relid = to_regclass('proxy_logs')`).Scan(&n)
 		return n == 0
-	}, 10*time.Second, 20*time.Millisecond)
-	_, valid := windowIndexDef(t, db)
-	require.False(t, valid, "the cancelled build left no usable index")
+	}, 10*time.Second, 10*time.Millisecond, "the cancelled build has gone")
+	def, valid := windowIndexDef(t, db)
+	require.NotEmpty(t, def, "the cancelled build left its index behind")
+	require.False(t, valid, "INVALID")
 
 	require.NoError(t, models.EnsureConcurrentIndexes(context.Background(), db))
 	assertWindowIndex(t, db)
+}
+
+// A statement_timeout on the role or database (common on managed Postgres)
+// does not cancel the build: it runs with no statement or lock timeout, and
+// the connection gets its settings back afterwards.
+func TestProxyLogWindowIndex_IgnoresStatementTimeout(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 6)
+	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
+	seedProxyLogs(t, db)
+
+	// A one-connection pool whose sessions start with a 100 ms statement
+	// and lock timeout.
+	var schema string
+	require.NoError(t, db.Raw("SELECT current_schema()").Scan(&schema).Error)
+	u, err := url.Parse(pgtest.DSN(t))
+	require.NoError(t, err)
+	q := u.Query()
+	q.Set("search_path", schema)
+	q.Set("statement_timeout", "100")
+	q.Set("lock_timeout", "100")
+	u.RawQuery = q.Encode()
+	limited, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
+	require.NoError(t, err)
+	sqlDB, err := limited.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { sqlDB.Close() })
+	var timeout string
+	require.NoError(t, limited.Raw("SHOW statement_timeout").Scan(&timeout).Error)
+	require.Equal(t, "100ms", timeout)
+
+	// The build waits a second for a writer: ten times the timeout.
+	release := holdBuild(t, db)
+	done := make(chan error, 1)
+	go func() { done <- models.EnsureConcurrentIndexes(context.Background(), limited) }()
+	waitBuilding(t, db)
+	time.Sleep(time.Second)
+	release()
+	require.NoError(t, <-done)
+	assertWindowIndex(t, db)
+
+	for _, setting := range []string{"statement_timeout", "lock_timeout"} {
+		require.NoError(t, limited.Raw("SHOW "+setting).Scan(&timeout).Error)
+		assert.Equal(t, "100ms", timeout, "%s is back to the session's own", setting)
+	}
 }
