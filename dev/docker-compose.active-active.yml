@@ -69,6 +69,10 @@ x-studio-env: &studio-env
   TYK_AI_LICENSE: ${TYK_AI_LICENSE:-}
   ALLOW_INTERNAL_NETWORK_ACCESS: "true"
   LLM_UPSTREAM_BLOCK_INTERNAL: "false"
+  # One admin on the dev stack: webhook approval and Tyk connection
+  # activation by the same admin (both default to two-person since 2.4).
+  WEBHOOKS_REQUIRE_DIFFERENT_APPROVER: ${WEBHOOKS_REQUIRE_DIFFERENT_APPROVER:-false}
+  TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR: ${TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR:-false}
 
 x-edge: &edge
   image: midsommar-aa-build
