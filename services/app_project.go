@@ -70,7 +70,7 @@ func (s *Service) attributeNewAppProject(app *models.App, o appOptions) error {
 		app.ProjectID = &v
 		return nil
 	}
-	if !o.selfService && app.ProjectID == nil && s.ProjectsService().RequireProject() {
+	if !o.selfService && !o.awaitsProjectPin && app.ProjectID == nil && s.ProjectsService().RequireProject() {
 		return projects.ErrProjectRequired.WithMessage("a project is required: pin the App to a project (project_id)")
 	}
 	return nil
@@ -98,8 +98,8 @@ func (s *Service) checkAppProjectChange(app *models.App, o appOptions) (bool, er
 // AppsRequireProject reports whether require_project is on: an unpinned
 // ordinary App cannot be created by an administrator or approved. Token
 // auto-provisioning (Enterprise) reads it through an optional interface:
-// under it, a provisioned App is created as self-service and waits for an
-// administrator to pin and approve it (DESIGN D16).
+// under it, a provisioned App is created unpinned (WithAwaitingProjectPin)
+// and waits for an administrator to pin and approve it (DESIGN D16).
 func (s *Service) AppsRequireProject() bool { return s.ProjectsService().RequireProject() }
 
 // requireAppProject refuses approving (activating) an unpinned ordinary App

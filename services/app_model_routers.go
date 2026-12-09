@@ -41,6 +41,10 @@ type appOptions struct {
 	// selfService marks a create made by the App's owner (portal, plugin
 	// SDK) rather than an administrator; see WithSelfService.
 	selfService bool
+	// awaitsProjectPin lets an unpinned App be created under
+	// require_project without counting as self-service; see
+	// WithAwaitingProjectPin.
+	awaitsProjectPin bool
 	// workspaceID is the Workspace a new App lands in (WithAppWorkspace);
 	// nil leaves it to the create hook (0: the Default).
 	workspaceID *uint
@@ -93,6 +97,14 @@ func resolveAppOptions(opts []AppOption) appOptions {
 // Administrator creates leave it out.
 func WithSelfService() AppOption {
 	return func(o *appOptions) { o.selfService = true }
+}
+
+// WithAwaitingProjectPin creates an App unpinned under require_project, to
+// wait for an administrator to pin and approve it, as a self-service create
+// may, without the per-user App quota (token auto-provisioning, whose Apps
+// all belong to one system user).
+func WithAwaitingProjectPin() AppOption {
+	return func(o *appOptions) { o.awaitsProjectPin = true }
 }
 
 // WithModelRouters sets the App's Model Router grants. Callers check
