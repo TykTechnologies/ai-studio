@@ -151,7 +151,7 @@ func ValidateTokenIssuerURL(v string) error {
 }
 
 // BeforeSave fills claim defaults and stores literal header values
-// encrypted (plaintext without TYK_AI_SECRET_KEY); references are stored
+// encrypted (an error without TYK_AI_SECRET_KEY); references are stored
 // as written. The caller's map is not changed.
 func (i *TokenIssuer) BeforeSave(*gorm.DB) error {
 	i.ApplyDefaults()

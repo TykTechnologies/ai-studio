@@ -10,6 +10,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/secrets"
 )
 
 // The snapshot carries each LLM's resource signing keys encrypted for the
@@ -91,4 +92,34 @@ func TestSnapshot_PriceMultipliers(t *testing.T) {
 	}
 	assert.JSONEq(t, `{"batch":0.4}`, got[uint32(llms[1].ID)])
 	assert.Equal(t, "", got[uint32(llms[0].ID)], "none is empty, so the checksum only moves when overrides exist")
+}
+
+// An LLM whose stored signing secret does not decrypt with the current
+// TYK_AI_SECRET_KEY (stored under another key) is left out of the snapshot,
+// rather than sent with no secret, which would make the edge sign with the
+// vendor credential; the other LLMs are still sent.
+func TestSnapshot_UnreadableSigningSecretLeavesLLMOut(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	llms := createTestLLMs(db, "")
+
+	var underOtherKey string
+	t.Run("encrypt under another key", func(t *testing.T) {
+		t.Setenv("TYK_AI_SECRET_KEY", "a-different-secret-key")
+		underOtherKey = secrets.MustEncryptValue(t, "signing-secret-from-another-key")
+	})
+	require.NoError(t, db.Model(&models.LLM{}).Where("id = ?", llms[1].ID).
+		UpdateColumn("resource_signing_secret", underOtherKey).Error)
+
+	snap, err := server.getConfigurationSnapshot("default")
+	require.NoError(t, err)
+	got := map[uint]bool{}
+	for _, l := range snap.Llms {
+		got[uint(l.Id)] = true
+	}
+	assert.False(t, got[llms[1].ID], "the LLM with an unreadable signing secret is left out")
+	for i, l := range llms {
+		if i != 1 && l.Active {
+			assert.True(t, got[l.ID], "LLM %d is still sent", l.ID)
+		}
+	}
 }

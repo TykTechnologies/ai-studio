@@ -219,8 +219,9 @@ func RateLimitSettingsNamespace(ns string) string {
 }
 
 // BeforeSave stores the Redis URL (which can carry a password in its
-// userinfo) and a literal password encrypted, as LLM keys are (plaintext
-// without TYK_AI_SECRET_KEY); password references are stored as written.
+// userinfo) and a literal password encrypted, as LLM keys are; without
+// TYK_AI_SECRET_KEY the save fails. Password references are stored as
+// written.
 func (s *RateLimitSettings) BeforeSave(*gorm.DB) error {
 	var err error
 	if s.RedisURL, err = encryptAtRest(s.RedisURL); err != nil {

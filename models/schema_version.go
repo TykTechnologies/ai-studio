@@ -325,6 +325,25 @@ func RecordSchemaVersion(db *gorm.DB, writtenBy string) error {
 	return nil
 }
 
+// RecordedSchemaVersion returns the schema version recorded in the
+// database, 0 when none is (a new database, or one only Studios from before
+// schema versions have migrated). A full Studio reads it before its
+// migrations to tell an upgrade start from a restart.
+func RecordedSchemaVersion(ctx context.Context, db *gorm.DB) (int, error) {
+	db = db.WithContext(ctx)
+	if !db.Migrator().HasTable(&StudioSchema{}) {
+		return 0, ctx.Err()
+	}
+	var row StudioSchema
+	if err := db.Take(&row, studioSchemaRowID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("read schema version: %w", err)
+	}
+	return row.Version, nil
+}
+
 // CheckSchemaReadable reports whether this build may start on the database
 // as a full Studio, which migrates it: it may unless a newer build has
 // recorded a minimum reader version above this build's schema version. It

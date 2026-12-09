@@ -13,7 +13,7 @@ import (
 // "encrypted" under the empty key. Once the key is set, the sweep
 // re-encrypts those rows under it and they still read; rows under the key,
 // and rows under another key, are left alone.
-func TestReencryptLegacySecrets_EmptyKeyRows(t *testing.T) {
+func TestReencryptEmptyKeySecrets(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&Secret{}))
@@ -31,7 +31,7 @@ func TestReencryptLegacySecrets_EmptyKeyRows(t *testing.T) {
 	}
 
 	t.Setenv(midsommarSecret, "the-real-key")
-	migrated, err := ReencryptLegacySecrets(db)
+	migrated, err := ReencryptEmptyKeySecrets(db)
 	require.NoError(t, err)
 	assert.Equal(t, 2, migrated, "the two rows under the empty key")
 
@@ -50,7 +50,7 @@ func TestReencryptLegacySecrets_EmptyKeyRows(t *testing.T) {
 	assert.Equal(t, underKey, stored("CURRENT"), "a row under the key is untouched")
 	assert.Equal(t, underOther, stored("FOREIGN"), "a row under another key is untouched")
 
-	again, err := ReencryptLegacySecrets(db)
+	again, err := ReencryptEmptyKeySecrets(db)
 	require.NoError(t, err)
 	assert.Zero(t, again)
 }

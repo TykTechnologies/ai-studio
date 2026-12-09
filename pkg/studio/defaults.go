@@ -153,6 +153,16 @@ func linkToolCatalogueToGroup(db *gorm.DB, group *models.Group, catalogue *model
 	return nil
 }
 
+// sweepEmptyKeySecrets re-encrypts the secrets an older build stored under
+// the empty key (secrets.ReencryptEmptyKeySecrets); tests replace it to
+// count the starts that sweep.
+var sweepEmptyKeySecrets = defaultSweepEmptyKeySecrets
+
+func defaultSweepEmptyKeySecrets(db *gorm.DB) error {
+	_, err := secrets.ReencryptEmptyKeySecrets(db)
+	return err
+}
+
 // reencryptSecrets is reencryptLegacySecrets; tests replace it.
 var reencryptSecrets = reencryptLegacySecrets
 

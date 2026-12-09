@@ -499,9 +499,9 @@ var reencryptBatchSize = 100
 // legacy and v2 rows to v3 (PBKDF2+AES-GCM). Rows that are empty, already
 // current, or fail to decrypt (e.g. written under a different key) are left
 // untouched. Rows are processed in batches to bound memory usage, with each
-// batch's updates applied in a single transaction. It then re-encrypts rows
-// stored under the empty key (reencryptEmptyKeySecrets). Returns the number
-// of migrated rows.
+// batch's updates applied in a single transaction. Returns the number of
+// migrated rows. Rows stored under the empty key are
+// ReencryptEmptyKeySecrets' job.
 func ReencryptLegacySecrets(db *gorm.DB) (int, error) {
 	key := encryptionKey()
 	if key == "" {
@@ -537,18 +537,28 @@ func ReencryptLegacySecrets(db *gorm.DB) (int, error) {
 	if migrated > 0 {
 		log.Infof("re-encrypted %d secret(s) to the current encryption format", migrated)
 	}
-
-	recovered, err := reencryptEmptyKeySecrets(db, key)
-	migrated += recovered
-	return migrated, err
+	return migrated, nil
 }
 
-// reencryptEmptyKeySecrets re-encrypts, under key, the Secret rows that
-// were encrypted under the empty key: before 2.4, CreateSecret ran with
-// TYK_AI_SECRET_KEY unset and "encrypted" values under "", which anyone can
-// decrypt. A row that decrypts with key is left alone; one that decrypts
-// with neither (another key) is left for its own key. Same batching and
-// compare-and-set as the legacy sweep.
+// ReencryptEmptyKeySecrets re-encrypts, under the configured key, the Secret
+// rows that were encrypted under the empty key: before 2.4, CreateSecret ran
+// with TYK_AI_SECRET_KEY unset and "encrypted" values under "", which anyone
+// can decrypt. A row that decrypts with the key is left alone; one that
+// decrypts with neither (another key) is left for its own key. Same batching
+// and compare-and-set as the legacy sweep.
+//
+// It trial-decrypts every encrypted row (a key derivation each), so Studio
+// runs it once, on the start that upgrades the database from an older
+// schema version, not on every start: builds that refuse an empty key never
+// write such rows.
+func ReencryptEmptyKeySecrets(db *gorm.DB) (int, error) {
+	key := encryptionKey()
+	if key == "" {
+		return 0, ErrEncryptionKeyRequired
+	}
+	return reencryptEmptyKeySecrets(db, key)
+}
+
 func reencryptEmptyKeySecrets(db *gorm.DB, key string) (int, error) {
 	recovered := 0
 	var batch []Secret
