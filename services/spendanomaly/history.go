@@ -39,12 +39,12 @@ func (e *Evaluator) HourlySeries(ctx context.Context, scope Key, currency string
 		return nil, err
 	}
 	// Only what this one series needs: no run context (first-seen of
-	// every series, every name and price, an org-totals refresh).
+	// every series, every name and price).
 	rc := &runContext{at: now, sensitivity: detect.Sensitivity(settings.Sensitivity)}
 	if _, ok := rc.sensitivity.Z(); !ok {
 		rc.sensitivity = detect.SensitivityMedium
 	}
-	floors, err := e.seriesFloors(ctx, currency, m)
+	floors, err := e.seriesFloors(ctx, now, currency, m)
 	if err != nil {
 		return nil, err
 	}
@@ -114,14 +114,22 @@ func (e *Evaluator) HourlySeries(ctx context.Context, scope Key, currency string
 	return out, nil
 }
 
-// seriesFloors returns the floors of one currency and metric: the cached
-// floors of the last run for cost (computed once if no run has refreshed
-// them yet), the unpriced floors otherwise.
-func (e *Evaluator) seriesFloors(ctx context.Context, currency string, m Metric) (Floors, error) {
+// seriesFloors returns the floors in effect now for one currency and
+// metric: cost floors recomputed from the org totals and the settings'
+// overrides (one indexed read of org rollups, no aggregate), the unpriced
+// floors otherwise.
+func (e *Evaluator) seriesFloors(ctx context.Context, now time.Time, currency string, m Metric) (Floors, error) {
 	if m != detect.MetricCost {
 		return detect.UnpricedFloors(m)
 	}
-	return e.cfg.Floors.Floors(ctx, currency)
+	all, err := e.cfg.Floors.Refresh(ctx, now)
+	if err != nil {
+		return Floors{}, err
+	}
+	if f, ok := all[normaliseCurrency(currency)]; ok {
+		return f, nil
+	}
+	return detect.CostFloors(nil, nil, nil), nil
 }
 
 // loadSeriesFirstSeen returns one series' first rollup hour, if it has any

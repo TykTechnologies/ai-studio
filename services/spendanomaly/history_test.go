@@ -2,6 +2,7 @@ package spendanomaly
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -88,25 +89,33 @@ func TestHourlySeriesNegativeRollup_Postgres(t *testing.T) {
 	})
 }
 
-// TAS-66 (.112): a chart loads only its own series, with the cached floors
-// of the last run: no first-seen of every series, no names or prices, no
-// org-totals refresh. The run context is never built per request.
+// TAS-66 (.112): a chart loads only its own series and the floors in
+// effect now: no first-seen of every series, no names or prices, no
+// aggregate. The run context is never built per request.
 func TestHourlySeriesBoundedQueries_Postgres(t *testing.T) {
 	t.Parallel()
 	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
-		s := newScenario(t, db, "spike", 1, nil)
+		settings := &fixedSettings{s: models.SpendAnomalySettings{Enabled: true, Sensitivity: string(detect.SensitivityMedium)}}
+		s := newScenario(t, db, "spike", 1, func(cfg *EvaluatorConfig) { cfg.Settings = settings })
 		s.run(t)
 		cs := s.lc.candidates()
 		require.Len(t, cs, 1)
 		c := cs[0]
 		key := Key{Type: c.Scope.Type, ID: c.Scope.ID}
+		series := func() SeriesPoint {
+			pts, err := s.ev.HourlySeries(context.Background(), key, c.Currency, detect.MetricCost, c.Window.Start, c.Window.Start.Add(time.Hour))
+			require.NoError(t, err)
+			require.Len(t, pts, 1)
+			require.NotNil(t, pts[0].Expected)
+			require.NotNil(t, pts[0].BandUpper)
+			return pts[0]
+		}
+		before := series()
 
-		// The floors in effect are what the series uses: a cached floor far
-		// above the spend puts every band at least that far above expected.
-		const floor = 1e9
-		s.ev.cfg.Floors.mu.Lock()
-		s.ev.cfg.Floors.cached = map[string]Floors{normaliseCurrency(c.Currency): {Hourly: floor, Daily: floor}}
-		s.ev.cfg.Floors.mu.Unlock()
+		// An override set after the run applies to the next chart: a floor
+		// far above the spend puts the band at least that far above expected.
+		const floor = 1e5 // currency units
+		settings.set(map[string]models.SpendAnomalyFloorOverride{c.Currency: {Hourly: ptr(floor)}})
 
 		var sqls []string
 		record := func(tx *gorm.DB) { sqls = append(sqls, tx.Statement.SQL.String()) }
@@ -119,19 +128,34 @@ func TestHourlySeriesBoundedQueries_Postgres(t *testing.T) {
 			_ = db.Callback().Raw().Remove("test:series_sql")
 		})
 
-		pts, err := s.ev.HourlySeries(context.Background(), key, c.Currency, detect.MetricCost, c.Window.Start, c.Window.Start.Add(time.Hour))
-		require.NoError(t, err)
-		require.Len(t, pts, 1)
-		require.NotNil(t, pts[0].Expected)
-		require.NotNil(t, pts[0].BandUpper)
-		assert.GreaterOrEqual(t, *pts[0].BandUpper-*pts[0].Expected, floor/costScale)
+		after := series()
+		assert.Less(t, *before.BandUpper-*before.Expected, float64(floor))
+		assert.GreaterOrEqual(t, *after.BandUpper-*after.Expected, float64(floor))
 
 		assert.LessOrEqual(t, len(sqls), 6, "queries: %v", sqls)
 		for _, q := range sqls {
-			assert.NotContains(t, q, "GROUP BY", "no aggregate over every series or org totals")
+			assert.NotContains(t, q, "GROUP BY", "no aggregate over every series")
 			for _, table := range []string{"apps", "llms", "groups", "model_prices"} {
 				assert.NotRegexp(t, `(?i)\bFROM\s+"?`+table+`"?\b`, q, "no %s load", table)
 			}
 		}
 	})
+}
+
+// fixedSettings is a SettingsSource a test can change between calls.
+type fixedSettings struct {
+	mu sync.Mutex
+	s  models.SpendAnomalySettings
+}
+
+func (f *fixedSettings) Settings(context.Context) (models.SpendAnomalySettings, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.s, nil
+}
+
+func (f *fixedSettings) set(o map[string]models.SpendAnomalyFloorOverride) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.s.FloorOverrides = o
 }
