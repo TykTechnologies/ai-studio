@@ -1,7 +1,10 @@
 package proxy
 
 import (
+	"context"
+	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -70,6 +73,17 @@ func TestRequestText_SkipsInlineBinary(t *testing.T) {
 	assert.Contains(t, text, "what is this")
 	assert.NotContains(t, text, "QUJD")
 	assert.Less(t, estimateTokens(text), 50)
+
+	// Long text without ASCII spaces is text, not binary: CJK has no
+	// spaces, and other whitespace (NBSP) is not a space either.
+	cjk := strings.Repeat("这是一个很长的中文提示，用来测试估算。", 50)
+	nbsp := strings.Repeat("word\u00a0", 2400)
+	for name, v := range map[string]string{"cjk": cjk, "nbsp": nbsp, "base64 url-safe short": "QUJD-_"} {
+		body := `{"messages":[{"role":"user","content":"` + v + `"}]}`
+		assert.Contains(t, requestText([]byte(body)), v, name)
+	}
+	assert.Greater(t, estimateTokens(requestText([]byte(`{"messages":[{"role":"user","content":"`+cjk+`"}]}`))), 400, "cjk")
+	assert.Greater(t, estimateTokens(requestText([]byte(`{"messages":[{"role":"user","content":"`+nbsp+`"}]}`))), 1000, "nbsp")
 }
 
 func TestBackgroundRequest(t *testing.T) {
@@ -242,4 +256,45 @@ func TestUnpricedModel_NotifiesOnceOnABudgetedLLM(t *testing.T) {
 	body := scrapePrometheusMetrics(t)
 	assert.Contains(t, body, `aistudio_llm_unpriced_usage_total{`)
 	assert.Contains(t, body, `llm="Primary"`)
+}
+
+// C-M10: a caller who hangs up mid-stream, before the vendor's usage event,
+// is still charged for what was generated (estimated, reason client_gone),
+// and the upstream is not read on.
+func TestCutStream_ClientHangsUpIsCharged(t *testing.T) {
+	metrics.Init()
+	closed := make(chan time.Time, 1)
+	first := "data: {\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"Once upon a time there was a dragon\"}}]}\n\n"
+	h := newFailoverHarness(t, holdOpenAfter("text/event-stream", first, closed), serveOpenAIText("never"), noFailover)
+	h.addPrice("gpt-4o", models.OPENAI, 0.001)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(h.port)+"/llm/stream/primary/v1/chat/completions",
+		strings.NewReader(`{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"Tell me a long story about a dragon"}]}`))
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+h.apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	buf := make([]byte, 16)
+	_, err = io.ReadAtLeast(resp.Body, buf, 1) // the first event is on its way
+	require.NoError(t, err)
+	cancel() // hang up
+	resp.Body.Close()
+
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the upstream was kept open after the caller left")
+	}
+	waitForAnalytics(t, h.db, 1)
+	h.proxy.waitForAnalyzers()
+	recs := h.chatRecords()
+	require.Len(t, recs, 1)
+	assert.Positive(t, recs[0].PromptTokens, "prompt estimated from the request")
+	assert.Positive(t, recs[0].ResponseTokens, "completion estimated from the text streamed")
+	assert.Positive(t, recs[0].Cost)
+	assert.Contains(t, scrapePrometheusMetrics(t), `reason="client_gone"`)
 }

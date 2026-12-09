@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
@@ -163,10 +164,11 @@ func backgroundRequest(reqBody []byte) bool {
 }
 
 // requestText is the text of a request body for a prompt estimate: its JSON
-// string values, without inline binary content (data: URLs and long
-// whitespace-free strings such as base64 images), which would count as far
-// more tokens than the vendor bills for them. A body that is not JSON is
-// counted whole.
+// string values, without inline binary content (data: URLs and long base64
+// strings such as images, audio and files), which would count as far more
+// tokens than the vendor bills for them. Any other text counts, however long
+// and whatever its script or spacing (CJK text has no spaces). A body that
+// is not JSON is counted whole.
 func requestText(reqBody []byte) string {
 	var v any
 	if json.Unmarshal(reqBody, &v) != nil {
@@ -177,7 +179,7 @@ func requestText(reqBody []byte) string {
 	walk = func(v any) {
 		switch t := v.(type) {
 		case string:
-			if strings.HasPrefix(t, "data:") || (len(t) > 512 && !strings.ContainsAny(t, " \n\t")) {
+			if strings.HasPrefix(t, "data:") || (len(t) > 512 && base64Text(t)) {
 				return
 			}
 			b.WriteString(t)
@@ -196,6 +198,19 @@ func requestText(reqBody []byte) string {
 	return b.String()
 }
 
+// base64Text reports a string made only of the base64 alphabets' bytes
+// (standard and URL-safe, with padding).
+func base64Text(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' ||
+			c == '+' || c == '/' || c == '=' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 // estimateEncoding is the tiktoken encoding of the estimates. It is loaded
 // once, in the background: its rank file may have to be downloaded, and an
 // install without internet access must not hold up analysis on it.
@@ -203,10 +218,14 @@ var estimateEncoding struct {
 	once sync.Once
 	done chan struct{}
 	enc  *tiktoken.Tiktoken
+	// waited is set once an estimate has waited out estimateEncodingWait:
+	// later ones do not wait again while the load hangs.
+	waited atomic.Bool
 }
 
 // estimateEncodingWait bounds how long an estimate waits for the encoding
-// to load; after that it falls back to four bytes a token.
+// to load; after that it falls back to four bytes a token, and once one
+// estimate has waited that long the next ones do not wait.
 var estimateEncodingWait = 2 * time.Second
 
 func loadEstimateEncoding() *tiktoken.Tiktoken {
@@ -222,10 +241,19 @@ func loadEstimateEncoding() *tiktoken.Tiktoken {
 			estimateEncoding.enc = enc
 		}()
 	})
+	if estimateEncoding.waited.Load() {
+		select {
+		case <-estimateEncoding.done:
+			return estimateEncoding.enc
+		default:
+			return nil
+		}
+	}
 	select {
 	case <-estimateEncoding.done:
 		return estimateEncoding.enc
 	case <-time.After(estimateEncodingWait):
+		estimateEncoding.waited.Store(true)
 		return nil
 	}
 }
