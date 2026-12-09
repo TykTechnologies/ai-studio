@@ -39,7 +39,7 @@ func newEdgeProjectsFixture(t *testing.T, db *gorm.DB, defaultProject uint) *edg
 	t.Cleanup(func() { installProjectSettings(nil) })
 	now := time.Now()
 	app := func(id, user, project uint, code string, archived bool, keyActive bool) {
-		a := &database.App{Name: code, UserID: user, IsActive: true,
+		a := &database.App{Name: code, UserID: user, IsActive: true, ManagedByProject: true,
 			ProjectID: project, ProjectCode: code, ProjectArchived: archived}
 		a.ID = id
 		require.NoError(t, db.Create(a).Error)
@@ -110,6 +110,47 @@ func TestEdgeProjects_PersonalKey(t *testing.T) {
 	})
 }
 
+// Only member Apps serve personal keys, as on the hub: an ordinary App the
+// user owns that an administrator pinned to a project never does, whatever
+// its id (midsommar-clean-uise.139).
+func TestEdgeProjects_PersonalKeyIgnoresPinnedApps(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		f := newEdgeProjectsFixture(t, db, 0)
+		ctx := context.Background()
+		now := time.Now()
+		app := func(id, project uint, code string, managed, keyActive bool) {
+			a := &database.App{Name: code, UserID: edgeUser, IsActive: true, ManagedByProject: managed,
+				ProjectID: project, ProjectCode: code}
+			a.ID = id
+			require.NoError(t, db.Create(a).Error)
+			require.NoError(t, db.Create(&database.SyncedCredential{CredentialID: 100 + id, SecretHash: fmt.Sprintf("hash-of-app-key-%d", id),
+				AppID: id, Active: keyActive, UpdatedAt: now, SyncedAt: now}).Error)
+		}
+		app(10, 6, "PROJ-E", false, true) // pinned, lower id than the member App
+		app(11, 6, "PROJ-E", true, true)  // the user's member App in E
+		app(12, 7, "PROJ-F", false, true) // pinned; not a member of F
+
+		res, err := f.e.ResolveRequest(ctx, f.personal, nil, "PROJ-E")
+		require.NoError(t, err)
+		assert.Equal(t, uint(11), res.App.ID, "a member resolves to the member App, not the lower-id pinned App")
+
+		_, err = f.e.ResolveRequest(ctx, f.personal, nil, "PROJ-F")
+		assert.Equal(t, projects.CodeProjectNotAllowed, projectCode(t, err), "a pinned App does not make the user a member")
+
+		// The default project counts the same way.
+		require.NoError(t, db.Model(&database.SyncedCredential{}).Where("credential_id = ?", personalCredID).
+			Update("default_project_id", 7).Error)
+		_, err = f.e.ResolveRequest(ctx, f.personal, nil, "")
+		assert.Equal(t, projects.CodeProjectRequired, projectCode(t, err), "a default project with only a pinned App")
+
+		// Membership suspended (the member App's key is off): refused,
+		// not served by the pinned App.
+		require.NoError(t, db.Model(&database.SyncedCredential{}).Where("app_id = ?", 11).Update("active", false).Error)
+		_, err = f.e.ResolveRequest(ctx, f.personal, nil, "PROJ-E")
+		assert.Equal(t, projects.CodeMembershipSuspended, projectCode(t, err))
+	})
+}
+
 func TestEdgeProjects_PersonalKeyWithoutADefault(t *testing.T) {
 	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
 		f := newEdgeProjectsFixture(t, db, 0)
@@ -154,6 +195,7 @@ func TestEdgeProjects_AppKeys(t *testing.T) {
 		// not have reached this edge).
 		archivedID := uint(3)
 		inArchived := &models.App{ID: 3, ProjectID: &archivedID}
+		require.NoError(t, db.Model(&database.App{}).Where("id = ?", 3).Update("managed_by_project", false).Error)
 		res, err = f.e.ResolveRequest(ctx, nil, inArchived, "")
 		require.NoError(t, err, "a pinned App of an archived project is not refused")
 		assert.Equal(t, "PROJ-C", res.BudgetCode)
