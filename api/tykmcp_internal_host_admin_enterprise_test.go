@@ -93,6 +93,23 @@ func TestTykConnectionInternalHostNeedsAdmin(t *testing.T) {
 	// An administrator may set a switch.
 	plain = getTykConnection(t, r, admin, plain.ID)
 	assert.Equal(t, http.StatusOK, patch(admin, plain, map[string]interface{}{"mdcb_allow_internal_host": true}))
+
+	// The MDCB switch exempts the MDCB URL: a non-administrator cannot move it.
+	mdcb := &models.TykConnection{Name: "mdcb-internal", DashboardURL: "https://dash3.example.com",
+		MDCBURL: "http://127.0.0.1:9100", MDCBAllowInternalHost: true}
+	require.NoError(t, db.Create(mdcb).Error)
+	mdcbView := getTykConnection(t, r, admin, mdcb.ID)
+	assert.Equal(t, http.StatusForbidden, patch(op, mdcbView, map[string]interface{}{"mdcb_url": "http://127.0.0.2:9100"}))
+
+	// allow_internal_host exempts a static Gateway connection's node URLs:
+	// a non-administrator cannot change them, but may re-send the stored ones.
+	gw := &models.TykConnection{Name: "gw-internal", Kind: models.TykConnectionKindGateway,
+		DashboardURL: "http://127.0.0.1:9200", AllowInternalHost: true, GatewayDiscovery: models.TykGatewayDiscoveryStatic}
+	gw.SetGatewayNodeURLs([]string{"http://127.0.0.1:9201"})
+	require.NoError(t, db.Create(gw).Error)
+	gwView := getTykConnection(t, r, admin, gw.ID)
+	assert.Equal(t, http.StatusForbidden, patch(op, gwView, map[string]interface{}{"gateway_node_urls": []string{"http://127.0.0.2:9201"}}))
+	assert.Equal(t, http.StatusOK, patch(op, gwView, map[string]interface{}{"gateway_node_urls": []string{"http://127.0.0.1:9201"}}))
 }
 
 func getTykConnection(t *testing.T, r http.Handler, key string, id uint) models.TykConnectionResponse {
