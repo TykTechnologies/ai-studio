@@ -128,13 +128,14 @@ type tokenFixture struct {
 	appID        uint
 	client       *models.OAuthClient
 	clientSecret string
+	auth         *AuthServiceMock
 }
 
 const fixtureRedirect = "https://client.example.com/cb"
 
 func newTokenFixture(t *testing.T) *tokenFixture {
 	t.Helper()
-	apiInstance, router, _, _, _, _, _ := setupTestAPIWithMocks(t)
+	apiInstance, router, _, _, _, _, mockAuthSvc := setupTestAPIWithMocks(t)
 	db := apiInstance.config.DB
 
 	user := models.User{Email: "c1-token@example.com", Name: "C1 Token", EmailVerified: true}
@@ -148,7 +149,7 @@ func newTokenFixture(t *testing.T) *tokenFixture {
 
 	client, secret, err := services.NewOAuthClientService(db).CreateClient("C1 Client", []string{fixtureRedirect}, &user.ID, "mcp")
 	require.NoError(t, err)
-	return &tokenFixture{db: db, router: router, user: user, appID: app.ID, client: client, clientSecret: secret}
+	return &tokenFixture{db: db, router: router, user: user, appID: app.ID, client: client, clientSecret: secret, auth: mockAuthSvc}
 }
 
 // code issues an authorization code bound to challenge (method S256 when
@@ -353,6 +354,41 @@ func TestHandleGetConsentDetails_RedirectHost(t *testing.T) {
 			require.Equal(t, tc.host, resp.RedirectHost)
 			require.Equal(t, tc.kind, resp.RedirectKind)
 			require.Equal(t, tc.warn, resp.RedirectWarning)
+		})
+	}
+}
+
+// A client registered before the redirect policy, with a redirect URI the
+// policy refuses, is refused at authorize (never redirected to) and at the
+// token endpoint.
+func TestOAuth_ExistingClientWithRefusedRedirect(t *testing.T) {
+	f := newTokenFixture(t)
+	apiUser := f.user
+	f.auth.SimulateAuthenticatedUser = &apiUser
+	for _, bad := range []string{"javascript:alert(document.cookie)", "data:text/html;x", "http://legacy.example.com/cb"} {
+		t.Run(bad, func(t *testing.T) {
+			legacy := &models.OAuthClient{ClientID: "legacy-" + strings.SplitN(bad, ":", 2)[0], ClientName: "Legacy", RedirectURIs: bad, UserID: &apiUser.ID, Scope: "mcp"}
+			require.NoError(t, f.db.Create(legacy).Error)
+
+			authURL := "/oauth/authorize?response_type=code&scope=mcp&client_id=" + legacy.ClientID +
+				"&redirect_uri=" + url.QueryEscape(bad) + "&code_challenge=" + testPKCEChallenge + "&code_challenge_method=S256"
+			w := performOAuthRequest(f.router, "GET", authURL, nil, nil)
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			require.Empty(t, w.Header().Get("Location"))
+			require.Contains(t, w.Body.String(), "re-register the client")
+
+			appID := f.appID
+			_, code, err := services.NewAuthCodeService(f.db).CreateAuthCode(services.CreateAuthCodeArgs{
+				ClientID: legacy.ClientID, UserID: apiUser.ID, RedirectURI: bad, Scope: "mcp",
+				ExpiresIn: time.Minute, CodeChallenge: testPKCEChallenge, CodeChallengeMethod: "S256", AppID: &appID,
+			})
+			require.NoError(t, err)
+			status, oe, body := f.token(url.Values{
+				"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {bad},
+				"client_id": {legacy.ClientID}, "code_verifier": {testPKCEVerifier},
+			}, nil)
+			require.Equal(t, http.StatusBadRequest, status, body)
+			require.Equal(t, "invalid_grant", oe.Error)
 		})
 	}
 }

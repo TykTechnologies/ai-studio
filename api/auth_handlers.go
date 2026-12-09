@@ -810,6 +810,16 @@ func (a *API) handleOAuthAuthorize(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "redirect_uri is not valid for this client"})
 		return
 	}
+	// The redirect policy also binds clients registered before it existed:
+	// a registered javascript:, data: or non-loopback http redirect is
+	// refused here, and never redirected to.
+	if err := config.Get("").OAuthRegistration.Check([]string{redirectURI}); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":             "invalid_request",
+			"error_description": err.Error() + "; this client was registered with a redirect URI the redirect policy no longer accepts: re-register the client",
+		})
+		return
+	}
 
 	userCtx, exists := c.Get("user")
 	if !exists {
@@ -994,9 +1004,9 @@ func (a *API) handleGetConsentDetails(c *gin.Context) {
 	}
 
 	// Where the code will be sent, so the user can tell a client that
-	// claims a familiar name but redirects somewhere unexpected. A URI
-	// registered before the redirect policy existed may not classify; show
-	// it with the warning.
+	// claims a familiar name but redirects somewhere unexpected. Authorize
+	// refuses URIs the policy does not accept, so Classify fails only for a
+	// request stored before the upgrade; show it with the warning.
 	redirectKind, redirectHost, err := oauthredirect.Classify(pendingRequest.RedirectURI)
 	if err != nil {
 		redirectKind = ""
@@ -1329,6 +1339,11 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 	if storedAuthCode.RedirectURI != redirectURI {
 		log.Printf("Token endpoint: Auth code redirect_uri mismatch for client %s", clientID)
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Authorization code redirect_uri mismatch."})
+		return
+	}
+	if err := config.Get("").OAuthRegistration.Check([]string{redirectURI}); err != nil {
+		log.Printf("Token endpoint: redirect_uri of client %s is refused by the redirect policy", clientID)
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "The client's redirect URI is no longer accepted by the redirect policy; re-register the client."})
 		return
 	}
 
