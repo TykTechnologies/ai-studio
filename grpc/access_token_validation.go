@@ -1,0 +1,144 @@
+package grpc
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// ValidateAccessToken looks up an MCP OAuth access token an edge does not
+// hold (C-H1): one minted after the edge's last snapshot, which carries the
+// tokens that existed then. The edge sends the token's SHA-256 only.
+//
+// A live token whose App the edge's namespace serves comes back with the
+// App and the OAuth client, which the edge stores, so the request that
+// presented the token is served. The same rule as the snapshot's applies:
+// a token of an App outside the edge's namespace is not_found, as is an
+// unknown, expired or revoked one, so the answer tells an edge nothing
+// about other namespaces. A token whose user is disabled, or whose App is
+// inactive or no longer the user's, is refused. Database faults are errors,
+// never refusals: the edge then fails the request without caching.
+func (s *ControlServer) ValidateAccessToken(ctx context.Context, req *pb.AccessTokenValidationRequest) (*pb.AccessTokenValidationResponse, error) {
+	notFound := &pb.AccessTokenValidationResponse{NotFound: true, ErrorMessage: "invalid or expired access token"}
+	refused := func(msg string) (*pb.AccessTokenValidationResponse, error) {
+		return &pb.AccessTokenValidationResponse{ErrorMessage: msg}, nil
+	}
+	log := logger.Log.With().Str("edge_id", req.EdgeId).Logger()
+
+	if b, err := hex.DecodeString(req.TokenHash); err != nil || len(b) != 32 {
+		return notFound, nil
+	}
+
+	// The namespace is the registered edge's, as for ValidateToken and the
+	// edge's configuration; edges of an unlicensed namespace get nothing.
+	namespace := s.edgeManagementService.GetNamespaceForEdge(req.EdgeNamespace)
+	if req.EdgeId != "" {
+		var edge models.EdgeInstance
+		if err := edge.GetByEdgeID(s.db, req.EdgeId); err == nil {
+			namespace = edge.Namespace
+		}
+	}
+	if !s.namespaceLicensed(namespace) {
+		return refused(unlicensedNamespaceMessage(namespace))
+	}
+
+	var token models.AccessToken
+	err := s.db.WithContext(ctx).Where("token = ?", models.OAuthSecretHashPrefix+req.TokenHash).First(&token).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return notFound, nil
+	}
+	if err != nil {
+		log.Error().Err(err).Msg("Access token lookup failed")
+		return nil, status.Error(codes.Internal, "access token validation failed")
+	}
+	if !time.Now().Before(token.ExpiresAt) {
+		return notFound, nil
+	}
+	if token.AppID == nil {
+		// Authorises nothing at the gateway; the edge would refuse it too.
+		return refused("access token has no app binding")
+	}
+
+	var app models.App
+	err = s.db.WithContext(ctx).Preload("LLMs").Preload("Tools").Preload("Datasources").
+		Preload("ModelRouters").Preload("SemanticRouters").First(&app, *token.AppID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return refused("the access token's app no longer exists")
+	}
+	if err != nil {
+		log.Error().Err(err).Uint("token_id", token.ID).Msg("App lookup for an access token failed")
+		return nil, status.Error(codes.Internal, "access token validation failed")
+	}
+	if !s.shouldIncludeAppInResponse(app.Namespace, namespace) {
+		return notFound, nil
+	}
+	if !app.IsActive {
+		return refused(services.AppInactiveMessage)
+	}
+	if app.UserID != token.UserID {
+		return refused("the access token's app is not owned by its user")
+	}
+
+	var user models.User
+	err = s.db.WithContext(ctx).Select("id", "disabled").First(&user, token.UserID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && user.Disabled) {
+		return refused("the access token's user is not active")
+	}
+	if err != nil {
+		log.Error().Err(err).Uint("token_id", token.ID).Msg("User lookup for an access token failed")
+		return nil, status.Error(codes.Internal, "access token validation failed")
+	}
+
+	var client models.OAuthClient
+	err = s.db.WithContext(ctx).Where("client_id = ?", token.ClientID).First(&client).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return refused("the access token's client no longer exists")
+	}
+	if err != nil {
+		log.Error().Err(err).Uint("token_id", token.ID).Msg("OAuth client lookup for an access token failed")
+		return nil, status.Error(codes.Internal, "access token validation failed")
+	}
+	var clientUserID uint32
+	if client.UserID != nil {
+		clientUserID = uint32(*client.UserID)
+	}
+
+	log.Debug().Uint("token_id", token.ID).Uint("app_id", app.ID).Msg("Access token validated for an edge")
+	return &pb.AccessTokenValidationResponse{
+		Valid: true,
+		Token: &pb.AccessTokenConfig{
+			Id:        uint32(token.ID),
+			TokenHash: req.TokenHash,
+			ClientId:  token.ClientID,
+			UserId:    uint32(token.UserID),
+			AppId:     uint32(app.ID),
+			Scope:     token.Scope,
+			ExpiresAt: timestamppb.New(token.ExpiresAt),
+			CreatedAt: timestamppb.New(token.CreatedAt),
+			UpdatedAt: timestamppb.New(token.UpdatedAt),
+		},
+		App: s.convertAppToProto(&app),
+		Client: &pb.OAuthClientConfig{
+			Id:               uint32(client.ID),
+			ClientId:         client.ClientID,
+			ClientSecretHash: client.ClientSecret, // bcrypt hash, as in the snapshot
+			ClientName:       client.ClientName,
+			RedirectUris:     client.RedirectURIs,
+			UserId:           clientUserID,
+			Scope:            client.Scope,
+			CreatedAt:        timestamppb.New(client.CreatedAt),
+			UpdatedAt:        timestamppb.New(client.UpdatedAt),
+		},
+	}, nil
+}

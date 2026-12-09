@@ -30,6 +30,7 @@ const (
 	ConfigurationSyncService_SendPluginControlBatch_FullMethodName = "/microgateway.ConfigurationSyncService/SendPluginControlBatch"
 	ConfigurationSyncService_SyncCredentials_FullMethodName        = "/microgateway.ConfigurationSyncService/SyncCredentials"
 	ConfigurationSyncService_ProvisionTokenClient_FullMethodName   = "/microgateway.ConfigurationSyncService/ProvisionTokenClient"
+	ConfigurationSyncService_ValidateAccessToken_FullMethodName    = "/microgateway.ConfigurationSyncService/ValidateAccessToken"
 )
 
 // ConfigurationSyncServiceClient is the client API for ConfigurationSyncService service.
@@ -69,6 +70,11 @@ type ConfigurationSyncServiceClient interface {
 	// Synchronous, bounded by the edge's provision_timeout_seconds. A
 	// Community or older control plane answers Unimplemented.
 	ProvisionTokenClient(ctx context.Context, in *ProvisionTokenClientRequest, opts ...grpc.CallOption) (*ProvisionTokenClientResponse, error)
+	// ValidateAccessToken looks up an MCP OAuth access token the edge does
+	// not hold: one minted after the edge's last configuration snapshot. The
+	// edge sends the token's SHA-256, never the token. An older control plane
+	// answers Unimplemented.
+	ValidateAccessToken(ctx context.Context, in *AccessTokenValidationRequest, opts ...grpc.CallOption) (*AccessTokenValidationResponse, error)
 }
 
 type configurationSyncServiceClient struct {
@@ -191,6 +197,16 @@ func (c *configurationSyncServiceClient) ProvisionTokenClient(ctx context.Contex
 	return out, nil
 }
 
+func (c *configurationSyncServiceClient) ValidateAccessToken(ctx context.Context, in *AccessTokenValidationRequest, opts ...grpc.CallOption) (*AccessTokenValidationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AccessTokenValidationResponse)
+	err := c.cc.Invoke(ctx, ConfigurationSyncService_ValidateAccessToken_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ConfigurationSyncServiceServer is the server API for ConfigurationSyncService service.
 // All implementations must embed UnimplementedConfigurationSyncServiceServer
 // for forward compatibility.
@@ -228,6 +244,11 @@ type ConfigurationSyncServiceServer interface {
 	// Synchronous, bounded by the edge's provision_timeout_seconds. A
 	// Community or older control plane answers Unimplemented.
 	ProvisionTokenClient(context.Context, *ProvisionTokenClientRequest) (*ProvisionTokenClientResponse, error)
+	// ValidateAccessToken looks up an MCP OAuth access token the edge does
+	// not hold: one minted after the edge's last configuration snapshot. The
+	// edge sends the token's SHA-256, never the token. An older control plane
+	// answers Unimplemented.
+	ValidateAccessToken(context.Context, *AccessTokenValidationRequest) (*AccessTokenValidationResponse, error)
 	mustEmbedUnimplementedConfigurationSyncServiceServer()
 }
 
@@ -267,6 +288,9 @@ func (UnimplementedConfigurationSyncServiceServer) SyncCredentials(*CredentialSy
 }
 func (UnimplementedConfigurationSyncServiceServer) ProvisionTokenClient(context.Context, *ProvisionTokenClientRequest) (*ProvisionTokenClientResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ProvisionTokenClient not implemented")
+}
+func (UnimplementedConfigurationSyncServiceServer) ValidateAccessToken(context.Context, *AccessTokenValidationRequest) (*AccessTokenValidationResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ValidateAccessToken not implemented")
 }
 func (UnimplementedConfigurationSyncServiceServer) mustEmbedUnimplementedConfigurationSyncServiceServer() {
 }
@@ -452,6 +476,24 @@ func _ConfigurationSyncService_ProvisionTokenClient_Handler(srv interface{}, ctx
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ConfigurationSyncService_ValidateAccessToken_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AccessTokenValidationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ConfigurationSyncServiceServer).ValidateAccessToken(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ConfigurationSyncService_ValidateAccessToken_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ConfigurationSyncServiceServer).ValidateAccessToken(ctx, req.(*AccessTokenValidationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ConfigurationSyncService_ServiceDesc is the grpc.ServiceDesc for ConfigurationSyncService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -490,6 +532,10 @@ var ConfigurationSyncService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ProvisionTokenClient",
 			Handler:    _ConfigurationSyncService_ProvisionTokenClient_Handler,
+		},
+		{
+			MethodName: "ValidateAccessToken",
+			Handler:    _ConfigurationSyncService_ValidateAccessToken_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
