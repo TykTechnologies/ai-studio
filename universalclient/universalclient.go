@@ -225,6 +225,18 @@ func validateSpec(doc libopenapi.Document) error {
 	return nil
 }
 
+// SpecBaseURL is the base URL a client of specBytes calls (its first
+// server), the host a tool's "Allow internal host" switch exempts; "" when
+// the spec does not parse or names no server.
+func SpecBaseURL(specBytes []byte) string {
+	doc, err := libopenapi.NewDocumentWithConfiguration(specBytes, &datamodel.DocumentConfiguration{})
+	if err != nil {
+		return ""
+	}
+	u, _ := getBaseURLFromSpec(doc)
+	return u
+}
+
 func getBaseURLFromSpec(doc libopenapi.Document) (string, error) {
 	model, err := doc.BuildV3Model()
 	if err != nil {

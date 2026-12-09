@@ -248,6 +248,7 @@ func (a *API) authorizeLLMExternalID(c *gin.Context, op externalIDOp, stored *mo
 	}
 	w := llmWrite{
 		Stored: stored, APIKey: desired.APIKey, APIEndpoint: desired.APIEndpoint, Metadata: desired.Metadata,
+		Vendor:                   desired.Vendor,
 		TracingContentModeMax:    desired.TracingContentModeMax,
 		TracingPropagationOptOut: desired.TracingPropagationOptOut,
 		AllowInternalHost:        &desired.AllowInternalHost,

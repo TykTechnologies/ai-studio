@@ -217,6 +217,9 @@ func (s *DatasourcesServer) UpdateDatasource(ctx context.Context, req *pb.Update
 		datasourceRefFields(req.GetDbConnString(), req.GetDbConnApiKey(), req.GetEmbedUrl(), req.GetEmbedApiKey())); err != nil {
 		return nil, err
 	}
+	if err := s.service.ClearDatasourceAllowInternalHostIfRetargeted(existing, req.GetDbConnString()); err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to update datasource: %v", err)
+	}
 
 	// Call existing service method
 	datasource, err := s.service.UpdateDatasource(

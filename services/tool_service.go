@@ -196,6 +196,7 @@ func (s *Service) UpdateTool(id uint, name, description, toolType string, oasSpe
 		}
 	}
 
+	before := *tool
 	tool.Name = name
 	tool.Description = description
 	tool.ToolType = toolType
@@ -203,6 +204,9 @@ func (s *Service) UpdateTool(id uint, name, description, toolType string, oasSpe
 	tool.PrivacyScore = privacyScore
 	tool.AuthSchemaName = schemaName
 	tool.AuthKey = APIKey
+	// This write cannot set "Allow internal host"; new hosts clear it
+	// (C-M6).
+	ClearAllowInternalHostIfRetargeted(&before, tool)
 
 	// Execute "before_update" hooks
 	if s.HookManager != nil {

@@ -612,7 +612,7 @@ func (a *API) testFilter(c *gin.Context) {
 		// Only an administrator may test with the "Allow internal host"
 		// switch on, as only one may save it.
 		allow := guardrailAllowInternalHost(input.Config)
-		if _, ok := allowInternalHostUpdate(c, false, &allow); !ok {
+		if _, ok := allowInternalHostUpdate(c, false, &allow, false); !ok {
 			return
 		}
 		// A socket endpoint is tested only when the operator allows it,
