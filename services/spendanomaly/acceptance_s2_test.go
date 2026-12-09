@@ -212,7 +212,6 @@ func TestS2DeletedAppResolvesScopeRemoved_Postgres(t *testing.T) {
 // at or after EnabledSince; the day in progress (daily and early signal) is
 // skipped, and the next UTC day resumes normally.
 func TestS2DetectionOffThenOnSkipsTheOffPeriod_Postgres(t *testing.T) {
-	t.Skip("midsommar-clean-rnnk.79: re-enable still evaluates windows that start before EnabledSince; remove this skip with the fix")
 	t.Parallel()
 	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		set := &settingsFake{s: models.SpendAnomalySettings{Enabled: false, Sensitivity: "medium"}}
