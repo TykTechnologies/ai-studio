@@ -37,7 +37,7 @@
     "react-dom": "^18.3.1",
     "react-dropzone": "^14.2.9",
     "react-markdown": "^9.0.1",
-    "react-router-dom": "^6.28.0",
+    "react-router-dom": "^7.18.7",
     "react-simple-code-editor": "^0.13.1",
     "react-syntax-highlighter": "^15.6.1",
     "react-window": "^1.8.10",
@@ -75,7 +75,8 @@
       "^@assistant-ui/react-markdown/code-fence$": "<rootDir>/node_modules/@assistant-ui/react-markdown/dist/code-fence.js",
       "^radix-ui/(.*)$": "<rootDir>/node_modules/radix-ui/dist/$1.js",
       "^zustand/(.*)$": "<rootDir>/node_modules/zustand/$1.js",
-      "^@radix-ui/primitive/is-development$": "<rootDir>/node_modules/@radix-ui/primitive/dist/internal/is-development.false.js"
+      "^@radix-ui/primitive/is-development$": "<rootDir>/node_modules/@radix-ui/primitive/dist/internal/is-development.false.js",
+      "^react-router/dom$": "<rootDir>/node_modules/react-router/dist/development/dom-export.js"
     },
     "transformIgnorePatterns": [
       "node_modules/(?!(@assistant-ui|assistant-stream|assistant-cloud|safe-content-frame|nanoid|chart.js|chartjs-adapter-date-fns|axios|react-markdown|remark-gfm|vfile[^/]*|unist-util-[^/]+|unified|bail|is-plain-obj|trough|remark|remark-[^/]+|rehype-[^/]+|mdast-util-[^/]+|micromark[^/]*|parse-entities|character-entities[^/]*|character-reference-invalid|decode-named-character-reference|property-information|space-separated-tokens|comma-separated-tokens|hast-util-[^/]+|html-url-attributes|estree-util-[^/]+|devlop|style-to-object|style-to-js|inline-style-parser|trim-lines|ccount|longest-streak|markdown-table|zwitch|escape-string-regexp|is-decimal|is-hexadecimal|is-alphanumerical|is-alphabetical|extend)/)"
