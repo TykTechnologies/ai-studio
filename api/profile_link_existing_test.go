@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/gin-gonic/gin"
 )
 
 // E-H3: link_existing_users is off unless set, round-trips through the
@@ -24,27 +26,7 @@ func TestProfileLinkExistingUsers(t *testing.T) {
 	r.GET("/api/v1/sso-profiles/:profile_id", api.getProfile)
 	r.PUT("/api/v1/sso-profiles/:profile_id", api.updateProfile)
 
-	attrs := func(name, id string, extra map[string]interface{}) map[string]interface{} {
-		a := map[string]interface{}{
-			"name":          name,
-			"profile_id":    id,
-			"action_type":   "GenerateOrLoginUserProfile",
-			"type":          "redirect",
-			"provider_name": "SocialProvider",
-			"provider_config": map[string]interface{}{
-				"CallbackBaseURL": "http://localhost:8080/",
-				"UseProviders": []map[string]interface{}{
-					{"Name": "gplus", "Key": "test-key", "Secret": "test-secret"},
-				},
-			},
-			"identity_handler_config": map[string]interface{}{"DashboardCredential": "test-cred"},
-			"default_user_group_id":   "1",
-		}
-		for k, v := range extra {
-			a[k] = v
-		}
-		return map[string]interface{}{"data": map[string]interface{}{"type": "sso-profiles", "attributes": a}}
-	}
+	attrs := profileAttrs
 	link := func(body []byte) bool {
 		t.Helper()
 		var resp struct {
@@ -86,4 +68,92 @@ func TestProfileLinkExistingUsers(t *testing.T) {
 	w = performRequest(r, "PUT", "/api/v1/sso-profiles/off-default", attrs("Off by default", "off-default", map[string]interface{}{"link_existing_users": true}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.True(t, stored("off-default"))
+}
+
+func profileAttrs(name, id string, extra map[string]interface{}) map[string]interface{} {
+	a := map[string]interface{}{
+		"name":          name,
+		"profile_id":    id,
+		"action_type":   "GenerateOrLoginUserProfile",
+		"type":          "redirect",
+		"provider_name": "SocialProvider",
+		"provider_config": map[string]interface{}{
+			"CallbackBaseURL": "http://localhost:8080/",
+			"UseProviders": []map[string]interface{}{
+				{"Name": "gplus", "Key": "test-key", "Secret": "test-secret"},
+			},
+		},
+		"identity_handler_config": map[string]interface{}{"DashboardCredential": "test-cred"},
+		"default_user_group_id":   "1",
+	}
+	for k, v := range extra {
+		a[k] = v
+	}
+	return map[string]interface{}{"data": map[string]interface{}{"type": "sso-profiles", "attributes": a}}
+}
+
+// Turning link_existing_users on lets the profile's identity provider sign
+// in to any unclaimed local account, an administrator's included, so it
+// needs a full administrator (as is_admin does, E-H1). sso-profiles:write
+// alone may still create profiles without it, and turn it off.
+func TestProfileLinkExistingUsers_TurningOnNeedsFullAdmin(t *testing.T) {
+	api, r, db := setupProfileTestService(t)
+	r.POST("/api/v1/sso-profiles", api.createProfile)
+	r.PUT("/api/v1/sso-profiles/:profile_id", api.updateProfile)
+	var caller models.User
+	require.NoError(t, db.First(&caller).Error)
+	// The same caller holding only sso-profiles read and write.
+	writer := gin.New()
+	writer.Use(func(c *gin.Context) {
+		c.Set("user", &caller)
+		authz.WithContext(c, authz.NewContext(caller.ID, false, func() (authz.Set, error) {
+			return authz.NewSet(authz.Read("sso-profiles"), authz.Write("sso-profiles")), nil
+		}))
+	})
+	writer.POST("/api/v1/sso-profiles", api.createProfile)
+	writer.PUT("/api/v1/sso-profiles/:profile_id", api.updateProfile)
+	stored := func(id string) bool {
+		t.Helper()
+		var p models.Profile
+		require.NoError(t, db.Where("profile_id = ?", id).First(&p).Error)
+		return p.LinkExistingUsers
+	}
+	on := map[string]interface{}{"link_existing_users": true}
+	off := map[string]interface{}{"link_existing_users": false}
+
+	// Create: on refused, off or omitted allowed.
+	w := performRequest(writer, "POST", "/api/v1/sso-profiles", profileAttrs("Writer on", "writer-on", on))
+	require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "full administrator")
+	var n int64
+	require.NoError(t, db.Model(&models.Profile{}).Where("profile_id = ?", "writer-on").Count(&n).Error)
+	assert.Zero(t, n, "nothing created")
+	w = performRequest(writer, "POST", "/api/v1/sso-profiles", profileAttrs("Writer", "writer", nil))
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+
+	// Update: off -> on refused; the stored value stays off.
+	w = performRequest(writer, "PUT", "/api/v1/sso-profiles/writer", profileAttrs("Writer", "writer", on))
+	require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	assert.False(t, stored("writer"))
+
+	// A full administrator turns it on.
+	w = performRequest(r, "PUT", "/api/v1/sso-profiles/writer", profileAttrs("Writer", "writer", on))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.True(t, stored("writer"))
+
+	// Keeping it on (sent again, or omitted) and turning it off stay with
+	// sso-profiles:write.
+	w = performRequest(writer, "PUT", "/api/v1/sso-profiles/writer", profileAttrs("Writer renamed", "writer", on))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	w = performRequest(writer, "PUT", "/api/v1/sso-profiles/writer", profileAttrs("Writer renamed", "writer", nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.True(t, stored("writer"))
+	w = performRequest(writer, "PUT", "/api/v1/sso-profiles/writer", profileAttrs("Writer renamed", "writer", off))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.False(t, stored("writer"))
+
+	// A full administrator creates one with it on.
+	w = performRequest(r, "POST", "/api/v1/sso-profiles", profileAttrs("Admin on", "admin-on", on))
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	assert.True(t, stored("admin-on"))
 }

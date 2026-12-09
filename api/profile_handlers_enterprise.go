@@ -183,8 +183,13 @@ func (a *API) createProfile(c *gin.Context) {
 	}
 
 	uid := currentUser.ID
-	// Linking existing accounts is opt-in (E-H3).
+	// Linking existing accounts is opt-in (E-H3), and turning it on needs a
+	// full administrator: it lets this identity provider sign in to any
+	// unclaimed local account, an administrator's included.
 	linkExisting := boolOrDefault(input.Data.Attributes.LinkExistingUsers, false)
+	if linkExisting && !requireFullAdmin(c) {
+		return
+	}
 	profile := &models.Profile{
 		Name:                      input.Data.Attributes.Name,
 		OrgID:                     input.Data.Attributes.OrgID,
@@ -281,11 +286,16 @@ func (a *API) updateProfile(c *gin.Context) {
 	uid := currentUser.ID
 
 	// An update that omits link_existing_users keeps the stored setting.
-	linkExisting := false
+	// Turning it on needs a full administrator (as on create); turning it
+	// off, or keeping it, does not.
+	stored, storedErr := a.service.GetProfileByID(id)
+	wasLinking := storedErr == nil && stored.LinkExistingUsers
+	linkExisting := wasLinking
 	if v := input.Data.Attributes.LinkExistingUsers; v != nil {
 		linkExisting = *v
-	} else if stored, err := a.service.GetProfileByID(id); err == nil {
-		linkExisting = stored.LinkExistingUsers
+	}
+	if linkExisting && !wasLinking && !requireFullAdmin(c) {
+		return
 	}
 
 	updatedProfile := &models.Profile{
