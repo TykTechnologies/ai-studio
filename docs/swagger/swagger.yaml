@@ -1905,6 +1905,14 @@ definitions:
       type:
         type: string
     type: object
+  api.DefaultProjectBody:
+    properties:
+      data:
+        properties:
+          default_project_id:
+            type: integer
+        type: object
+    type: object
   api.DependencyListResponse:
     description: Dependency list response model
     properties:
@@ -3535,6 +3543,21 @@ definitions:
           Version changes whenever a plugin registers or removes permission
           resources, so clients can tell a cached catalogue is stale.
         type: integer
+    type: object
+  api.PersonalKeyBody:
+    properties:
+      data:
+        $ref: '#/definitions/projects.PersonalKey'
+    type: object
+  api.PersonalKeyCreateBody:
+    properties:
+      data:
+        properties:
+          default_project_id:
+            type: integer
+        required:
+        - default_project_id
+        type: object
     type: object
   api.PluginListResponse:
     properties:
@@ -8591,6 +8614,25 @@ definitions:
       use_default:
         description: UseDefault drops the member's override (back to the default).
         type: boolean
+    type: object
+  projects.PersonalKey:
+    properties:
+      active:
+        type: boolean
+      credential_id:
+        type: integer
+      default_project_id:
+        type: integer
+      eligible:
+        type: boolean
+      key_id:
+        type: string
+      last_used_at:
+        type: string
+      secret:
+        type: string
+      suspended_reason:
+        type: string
     type: object
   projects.RoleAssignment:
     properties:
@@ -16324,6 +16366,146 @@ paths:
       summary: Dismiss a notice
       tags:
       - common
+  /common/personal-key:
+    delete:
+      description: The key stops working at once. Enterprise.
+      responses:
+        "204":
+          description: No Content
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Revoke my personal key
+      tags:
+      - portal
+    get:
+      description: The caller's personal key (shown again, as App keys are), default
+        project and eligibility. Without a key the key fields are empty. A suspended
+        key carries suspended_reason (personal_keys_disabled or too_few_memberships)
+        and resumes by itself. Enterprise.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.PersonalKeyBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: My personal key
+      tags:
+      - portal
+    post:
+      consumes:
+      - application/json
+      description: Needs personal keys on and active membership of at least two projects
+        (403 otherwise), and a default project among them (400). One per user (409).
+        Enterprise.
+      parameters:
+      - description: Default project
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.PersonalKeyCreateBody'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.PersonalKeyBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create my personal key
+      tags:
+      - portal
+  /common/personal-key/default-project:
+    put:
+      consumes:
+      - application/json
+      description: 'The project a personal key charges when a request has no X-Tyk-Project:
+        one of the caller''s active projects (400 otherwise), or null for none (such
+        requests are then refused with project_required). Leaving the default project
+        clears it. Enterprise.'
+      parameters:
+      - description: Default project
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.DefaultProjectBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.PersonalKeyBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Set my default project
+      tags:
+      - portal
+  /common/personal-key/rotate:
+    post:
+      description: A new secret; the old key stops working at once on every replica
+        and edge. Enterprise.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.PersonalKeyBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Rotate my personal key
+      tags:
+      - portal
   /common/project-invites:
     get:
       description: The caller's open invites with the project, budget code, inviter,
