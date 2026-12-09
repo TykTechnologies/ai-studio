@@ -74,6 +74,11 @@ const Fact = ({ name, children }) => (
   </Box>
 );
 
+// Shown when the API left out contributors from other Workspaces (contributors_redacted):
+// the reader has no global read of Apps, so app, user and agent dimensions are hidden.
+export const CONTRIBUTORS_REDACTED_NOTE =
+  "Some contributors are hidden because they belong to Workspaces you can't see.";
+
 const SectionTitle = ({ children }) => (
   <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600, mt: 3, mb: 1 }}>
     {children}
@@ -251,7 +256,15 @@ const AnomalyDrawer = ({ id, onClose, onChanged }) => {
           />
 
           <SectionTitle>Top contributors</SectionTitle>
-          <ContributorsList contributors={a.contributors} metric={a.metric} currency={a.currency} driver={a.driver} />
+          {a.contributors_redacted && (
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+              {CONTRIBUTORS_REDACTED_NOTE}
+            </Typography>
+          )}
+          {/* All contributors hidden: the list's "not computed" text would be wrong, so the note stands alone. */}
+          {!(a.contributors_redacted && !a.contributors?.length) && (
+            <ContributorsList contributors={a.contributors} metric={a.metric} currency={a.currency} driver={a.driver} />
+          )}
 
           {a.related_scopes?.length > 0 && (
             <>

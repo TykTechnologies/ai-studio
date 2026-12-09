@@ -259,6 +259,29 @@ describe("drawer", () => {
     );
   });
 
+  it("says nothing about hidden contributors when contributors_redacted is false", async () => {
+    const drawer = await openDrawer({ contributors_redacted: false });
+    await within(drawer).findByText("Top contributors");
+    expect(within(drawer).getByText(/gpt-4o/)).toBeInTheDocument();
+    expect(within(drawer).queryByText(/Some contributors are hidden/)).not.toBeInTheDocument();
+  });
+
+  it("notes hidden contributors when contributors_redacted is true, beside the ones left", async () => {
+    const drawer = await openDrawer({ scope_type: "llm", contributors_redacted: true });
+    await within(drawer).findByText("Top contributors");
+    expect(
+      within(drawer).getByText("Some contributors are hidden because they belong to Workspaces you can't see."),
+    ).toBeInTheDocument();
+    expect(within(drawer).getByText(/gpt-4o/)).toBeInTheDocument();
+  });
+
+  it("all contributors hidden: the note alone, not the mass-event text", async () => {
+    const drawer = await openDrawer({ scope_type: "llm", contributors: [], contributors_redacted: true });
+    await within(drawer).findByText("Top contributors");
+    expect(within(drawer).getByText(/Some contributors are hidden/)).toBeInTheDocument();
+    expect(within(drawer).queryByText(/Contributors not computed/)).not.toBeInTheDocument();
+  });
+
   it("Community Edition: the budget link says enforcement is Enterprise", async () => {
     mockEnterprise = false;
     useSystemFeatures.mockReturnValue(features({ feature_groups: false }));
