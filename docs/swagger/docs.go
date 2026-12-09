@@ -1949,6 +1949,216 @@ const docTemplate = `{
                 }
             }
         },
+        "/analytics/projects/overview": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Spend in projects against unattributed spend for the range, the number of projects over budget and blocking, and one row per project the caller may read: budget code, Workspace, the range's spend (by currency), tokens and requests with a daily series, and the current budget period (spend from the enforcement tracker, ceiling, forecast after 48 hours of the period, allocated, flags) with active and total members. Unattributed and total spend are shown only to callers who read every project (then in_projects + unattributed = total); otherwise null. Range at most 366 days, default the 30 days up to end_date (else today). Projects read, or a Lead/Coordinator role (their projects only). Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Organisation overview of projects",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD, inclusive)",
+                        "name": "end_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only the projects of this Workspace",
+                        "name": "workspace_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.OrgOverviewBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/analytics/projects/{id}/members/{user_id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One member's figures in the project (their member App's): allocation and this period's spend and use, and for the range spend, tokens and requests, a daily series and the models used. Any membership status (a removed member keeps their history); a user who was never a member answers 404. Range at most 366 days, default the 30 days up to end_date (else today). Projects read, or a Lead/Coordinator role on the project. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "A member's usage in a project",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "User ID",
+                        "name": "user_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD, inclusive)",
+                        "name": "end_date",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.MemberUsageBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/analytics/projects/{id}/overview": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The project's budget report and period tiles (spend from the enforcement tracker, forecast after 48 hours of the period, allocated, flags), active and total members, cost per active member, and for the range: spend (API and chat), token mix and requests, the daily series also stacked by model and by member (top 5, then other), the members table (allocation, period spend and use, range figures, share of the project's spend), spend by model and LLM, and the access snapshot (assets with privacy score, members holding them, since when). Range at most 366 days, default the 30 days up to end_date (else today). Projects read, or a Lead/Coordinator role on the project. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "A project's Overview",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD, inclusive)",
+                        "name": "end_date",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectOverviewBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/analytics/proxy-logs-for-app": {
             "get": {
                 "description": "Get paginated proxy logs for a specific app",
@@ -2779,6 +2989,70 @@ const docTemplate = `{
                         "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/analytics/users/{id}/projects": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The user's figures (their member App's) in each project the caller may read where they are or were a member, for the range; their spend outside projects (own Apps and chat) only for callers who read every project (null otherwise). A user with no membership the caller may read answers 404. Range at most 366 days, default the 30 days up to end_date (else today). Projects read, or a Lead/Coordinator role (their projects only). Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "A user's spend across projects",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "User ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD, inclusive)",
+                        "name": "end_date",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.UserProjectsBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
                         }
                     }
                 }
@@ -40038,6 +40312,14 @@ const docTemplate = `{
                 }
             }
         },
+        "api.MemberUsageBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/projects.MemberUsage"
+                }
+            }
+        },
         "api.MetadataSchemaInput": {
             "type": "object",
             "properties": {
@@ -40807,6 +41089,14 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "api.OrgOverviewBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/projects.OrgOverview"
                 }
             }
         },
@@ -41687,6 +41977,14 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/projects.Member"
                     }
+                }
+            }
+        },
+        "api.ProjectOverviewBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/projects.ProjectOverview"
                 }
             }
         },
@@ -44073,6 +44371,14 @@ const docTemplate = `{
                             "type": "string"
                         }
                     }
+                }
+            }
+        },
+        "api.UserProjectsBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/projects.UserProjects"
                 }
             }
         },
@@ -47949,6 +48255,34 @@ const docTemplate = `{
                 }
             }
         },
+        "projects.AccessRow": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "members": {
+                    "description": "Members is how many active members hold it (every active member's\nApp carries the project's assets).",
+                    "type": "integer"
+                },
+                "name": {
+                    "description": "Name is filled on reads; ignored on writes.",
+                    "type": "string"
+                },
+                "privacy_score": {
+                    "description": "PrivacyScore of an LLM, tool or datasource (nil for other types or an\nasset deleted since).",
+                    "type": "integer"
+                },
+                "since": {
+                    "description": "Since is when the asset entered the project's set as it is now.",
+                    "type": "string"
+                },
+                "type": {
+                    "description": "models.ProjectAsset*",
+                    "type": "string"
+                }
+            }
+        },
         "projects.Asset": {
             "type": "object",
             "properties": {
@@ -48083,6 +48417,27 @@ const docTemplate = `{
                 }
             }
         },
+        "projects.DailyPoint": {
+            "type": "object",
+            "properties": {
+                "date": {
+                    "description": "YYYY-MM-DD",
+                    "type": "string"
+                },
+                "requests": {
+                    "type": "integer"
+                },
+                "spent": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "total_tokens": {
+                    "type": "integer"
+                }
+            }
+        },
         "projects.Key": {
             "type": "object",
             "properties": {
@@ -48197,6 +48552,47 @@ const docTemplate = `{
                 }
             }
         },
+        "projects.MemberRow": {
+            "type": "object",
+            "properties": {
+                "allocation": {
+                    "description": "Allocation is the effective allocation (nil: no limit); OnDefault\nsays whether it is the project's default.",
+                    "type": "number"
+                },
+                "app_id": {
+                    "type": "integer"
+                },
+                "email": {
+                    "type": "string"
+                },
+                "member_usage": {
+                    "description": "MemberUsage is Spent as a percent of Allocation (0 without one).",
+                    "type": "number"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "on_default": {
+                    "type": "boolean"
+                },
+                "range": {
+                    "$ref": "#/definitions/projects.Usage"
+                },
+                "share": {
+                    "description": "Share is the member's part of the project's range spend in percent;\nnil when either is in several currencies.",
+                    "type": "number"
+                },
+                "spent": {
+                    "type": "number"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
         "projects.MemberUpdate": {
             "type": "object",
             "properties": {
@@ -48210,6 +48606,174 @@ const docTemplate = `{
                 "use_default": {
                     "description": "UseDefault drops the member's override (back to the default).",
                     "type": "boolean"
+                }
+            }
+        },
+        "projects.MemberUsage": {
+            "type": "object",
+            "properties": {
+                "allocation": {
+                    "description": "Allocation is the effective allocation (nil: no limit); PeriodSpent\nand PeriodUsage are this period's spend and its percent of it.",
+                    "type": "number"
+                },
+                "app_id": {
+                    "type": "integer"
+                },
+                "daily": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.DailyPoint"
+                    }
+                },
+                "email": {
+                    "type": "string"
+                },
+                "end": {
+                    "type": "string"
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.ModelRow"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "on_default": {
+                    "type": "boolean"
+                },
+                "period_end": {
+                    "type": "string"
+                },
+                "period_spent": {
+                    "type": "number"
+                },
+                "period_start": {
+                    "type": "string"
+                },
+                "period_usage": {
+                    "type": "number"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "range": {
+                    "$ref": "#/definitions/projects.Usage"
+                },
+                "start": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "projects.ModelRow": {
+            "type": "object",
+            "properties": {
+                "api_spent": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "avg_cost_per_request": {
+                    "description": "AvgCostPerRequest by currency.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "cache_read_tokens": {
+                    "type": "integer"
+                },
+                "cache_write_tokens": {
+                    "type": "integer"
+                },
+                "chat_spent": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "last_active": {
+                    "description": "LastActive is the time of the latest record (nil without one).",
+                    "type": "string"
+                },
+                "llm_id": {
+                    "type": "integer"
+                },
+                "llm_name": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "prompt_tokens": {
+                    "type": "integer"
+                },
+                "requests": {
+                    "type": "integer"
+                },
+                "response_tokens": {
+                    "type": "integer"
+                },
+                "spent": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "total_tokens": {
+                    "type": "integer"
+                }
+            }
+        },
+        "projects.OrgOverview": {
+            "type": "object",
+            "properties": {
+                "blocking": {
+                    "type": "integer"
+                },
+                "end": {
+                    "type": "string"
+                },
+                "in_projects": {
+                    "description": "InProjects is the range spend of the projects listed.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "over_budget": {
+                    "description": "OverBudget and Blocking count the listed projects with that flag.",
+                    "type": "integer"
+                },
+                "projects": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.ProjectOverviewRow"
+                    }
+                },
+                "start": {
+                    "type": "string"
+                },
+                "total": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "unattributed": {
+                    "description": "Unattributed (spend charged to no project) and Total (all spend) are\nshown only to callers who read every project (null otherwise); then\nInProjects + Unattributed = Total.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
                 }
             }
         },
@@ -48266,6 +48830,60 @@ const docTemplate = `{
                 }
             }
         },
+        "projects.PeriodFigures": {
+            "type": "object",
+            "properties": {
+                "allocated": {
+                    "type": "number"
+                },
+                "blocking": {
+                    "type": "boolean"
+                },
+                "budget_period": {
+                    "type": "string"
+                },
+                "enforcement": {
+                    "type": "string"
+                },
+                "forecast": {
+                    "description": "Forecast: see Forecast; also nil when the period mixes currencies.",
+                    "type": "number"
+                },
+                "mixed_currency": {
+                    "type": "boolean"
+                },
+                "monthly_budget": {
+                    "type": "number"
+                },
+                "over_allocated": {
+                    "type": "boolean"
+                },
+                "over_budget": {
+                    "type": "boolean"
+                },
+                "period_end": {
+                    "type": "string"
+                },
+                "period_start": {
+                    "type": "string"
+                },
+                "spent": {
+                    "type": "number"
+                },
+                "spent_by_currency": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "unallocated": {
+                    "type": "number"
+                },
+                "usage": {
+                    "type": "number"
+                }
+            }
+        },
         "projects.PersonalKey": {
             "type": "object",
             "properties": {
@@ -48295,6 +48913,137 @@ const docTemplate = `{
                 }
             }
         },
+        "projects.ProjectOverview": {
+            "type": "object",
+            "properties": {
+                "access": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.AccessRow"
+                    }
+                },
+                "active_members": {
+                    "type": "integer"
+                },
+                "budget": {
+                    "$ref": "#/definitions/projects.BudgetReport"
+                },
+                "by_member_daily": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.SeriesStack"
+                    }
+                },
+                "by_model_daily": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.SeriesStack"
+                    }
+                },
+                "cost_per_active_member": {
+                    "description": "CostPerActiveMember is the range spend per active member, by currency\n(empty without active members).",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "daily": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.DailyPoint"
+                    }
+                },
+                "end": {
+                    "type": "string"
+                },
+                "members": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.MemberRow"
+                    }
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.ModelRow"
+                    }
+                },
+                "period": {
+                    "description": "Period adds the forecast to the budget report's tiles.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/projects.PeriodFigures"
+                        }
+                    ]
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "range": {
+                    "$ref": "#/definitions/projects.Usage"
+                },
+                "start": {
+                    "type": "string"
+                },
+                "total_members": {
+                    "type": "integer"
+                }
+            }
+        },
+        "projects.ProjectOverviewRow": {
+            "type": "object",
+            "properties": {
+                "active_members": {
+                    "type": "integer"
+                },
+                "archived": {
+                    "type": "boolean"
+                },
+                "budget_code": {
+                    "type": "string"
+                },
+                "daily": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.DailyPoint"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "period": {
+                    "$ref": "#/definitions/projects.PeriodFigures"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "range": {
+                    "description": "Range is the range's figures (Spent repeated, tokens, requests).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/projects.Usage"
+                        }
+                    ]
+                },
+                "spent": {
+                    "description": "range, by currency",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "status": {
+                    "type": "string"
+                },
+                "total_members": {
+                    "description": "not removed",
+                    "type": "integer"
+                },
+                "workspace_id": {
+                    "type": "integer"
+                }
+            }
+        },
         "projects.RoleAssignment": {
             "type": "object",
             "properties": {
@@ -48306,6 +49055,122 @@ const docTemplate = `{
                 },
                 "role": {
                     "description": "models.ProjectRoleLead or ProjectRoleCoordinator",
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "projects.SeriesStack": {
+            "type": "object",
+            "properties": {
+                "daily": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.DailyPoint"
+                    }
+                },
+                "key": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                }
+            }
+        },
+        "projects.Usage": {
+            "type": "object",
+            "properties": {
+                "api_spent": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "cache_read_tokens": {
+                    "type": "integer"
+                },
+                "cache_write_tokens": {
+                    "type": "integer"
+                },
+                "chat_spent": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "last_active": {
+                    "description": "LastActive is the time of the latest record (nil without one).",
+                    "type": "string"
+                },
+                "prompt_tokens": {
+                    "type": "integer"
+                },
+                "requests": {
+                    "type": "integer"
+                },
+                "response_tokens": {
+                    "type": "integer"
+                },
+                "spent": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "total_tokens": {
+                    "type": "integer"
+                }
+            }
+        },
+        "projects.UserProjectRow": {
+            "type": "object",
+            "properties": {
+                "app_id": {
+                    "type": "integer"
+                },
+                "budget_code": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "range": {
+                    "$ref": "#/definitions/projects.Usage"
+                },
+                "status": {
+                    "description": "the membership's",
+                    "type": "string"
+                }
+            }
+        },
+        "projects.UserProjects": {
+            "type": "object",
+            "properties": {
+                "end": {
+                    "type": "string"
+                },
+                "outside": {
+                    "$ref": "#/definitions/projects.Usage"
+                },
+                "outside_spent": {
+                    "description": "OutsideSpent is the user's range spend charged to no project (their\nown Apps and chat), shown only to callers who read every project\n(null otherwise).",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "projects": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.UserProjectRow"
+                    }
+                },
+                "start": {
                     "type": "string"
                 },
                 "user_id": {

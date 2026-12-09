@@ -3076,6 +3076,11 @@ definitions:
       meta:
         $ref: '#/definitions/api.MCPPageMeta'
     type: object
+  api.MemberUsageBody:
+    properties:
+      data:
+        $ref: '#/definitions/projects.MemberUsage'
+    type: object
   api.MetadataSchemaInput:
     properties:
       data:
@@ -3609,6 +3614,11 @@ definitions:
         items:
           type: string
         type: array
+    type: object
+  api.OrgOverviewBody:
+    properties:
+      data:
+        $ref: '#/definitions/projects.OrgOverview'
     type: object
   api.PermissionCatalogueResponse:
     description: Permission catalogue
@@ -4219,6 +4229,11 @@ definitions:
         items:
           $ref: '#/definitions/projects.Member'
         type: array
+    type: object
+  api.ProjectOverviewBody:
+    properties:
+      data:
+        $ref: '#/definitions/projects.ProjectOverview'
     type: object
   api.ProjectPendingPushBody:
     properties:
@@ -5945,6 +5960,11 @@ definitions:
           type:
             type: string
         type: object
+    type: object
+  api.UserProjectsBody:
+    properties:
+      data:
+        $ref: '#/definitions/projects.UserProjects'
     type: object
   api.UserResponse:
     description: User response model
@@ -8701,6 +8721,30 @@ definitions:
       url_masked:
         type: boolean
     type: object
+  projects.AccessRow:
+    properties:
+      id:
+        type: string
+      members:
+        description: |-
+          Members is how many active members hold it (every active member's
+          App carries the project's assets).
+        type: integer
+      name:
+        description: Name is filled on reads; ignored on writes.
+        type: string
+      privacy_score:
+        description: |-
+          PrivacyScore of an LLM, tool or datasource (nil for other types or an
+          asset deleted since).
+        type: integer
+      since:
+        description: Since is when the asset entered the project's set as it is now.
+        type: string
+      type:
+        description: models.ProjectAsset*
+        type: string
+    type: object
   projects.Asset:
     properties:
       id:
@@ -8796,6 +8840,20 @@ definitions:
         description: percent of MonthlyBudget
         type: number
     type: object
+  projects.DailyPoint:
+    properties:
+      date:
+        description: YYYY-MM-DD
+        type: string
+      requests:
+        type: integer
+      spent:
+        additionalProperties:
+          type: number
+        type: object
+      total_tokens:
+        type: integer
+    type: object
   projects.Key:
     properties:
       active:
@@ -8879,6 +8937,38 @@ definitions:
       user_id:
         type: integer
     type: object
+  projects.MemberRow:
+    properties:
+      allocation:
+        description: |-
+          Allocation is the effective allocation (nil: no limit); OnDefault
+          says whether it is the project's default.
+        type: number
+      app_id:
+        type: integer
+      email:
+        type: string
+      member_usage:
+        description: MemberUsage is Spent as a percent of Allocation (0 without one).
+        type: number
+      name:
+        type: string
+      on_default:
+        type: boolean
+      range:
+        $ref: '#/definitions/projects.Usage'
+      share:
+        description: |-
+          Share is the member's part of the project's range spend in percent;
+          nil when either is in several currencies.
+        type: number
+      spent:
+        type: number
+      status:
+        type: string
+      user_id:
+        type: integer
+    type: object
   projects.MemberUpdate:
     properties:
       allocation:
@@ -8889,6 +8979,124 @@ definitions:
       use_default:
         description: UseDefault drops the member's override (back to the default).
         type: boolean
+    type: object
+  projects.MemberUsage:
+    properties:
+      allocation:
+        description: |-
+          Allocation is the effective allocation (nil: no limit); PeriodSpent
+          and PeriodUsage are this period's spend and its percent of it.
+        type: number
+      app_id:
+        type: integer
+      daily:
+        items:
+          $ref: '#/definitions/projects.DailyPoint'
+        type: array
+      email:
+        type: string
+      end:
+        type: string
+      models:
+        items:
+          $ref: '#/definitions/projects.ModelRow'
+        type: array
+      name:
+        type: string
+      on_default:
+        type: boolean
+      period_end:
+        type: string
+      period_spent:
+        type: number
+      period_start:
+        type: string
+      period_usage:
+        type: number
+      project_id:
+        type: integer
+      range:
+        $ref: '#/definitions/projects.Usage'
+      start:
+        type: string
+      status:
+        type: string
+      user_id:
+        type: integer
+    type: object
+  projects.ModelRow:
+    properties:
+      api_spent:
+        additionalProperties:
+          type: number
+        type: object
+      avg_cost_per_request:
+        additionalProperties:
+          type: number
+        description: AvgCostPerRequest by currency.
+        type: object
+      cache_read_tokens:
+        type: integer
+      cache_write_tokens:
+        type: integer
+      chat_spent:
+        additionalProperties:
+          type: number
+        type: object
+      last_active:
+        description: LastActive is the time of the latest record (nil without one).
+        type: string
+      llm_id:
+        type: integer
+      llm_name:
+        type: string
+      model:
+        type: string
+      prompt_tokens:
+        type: integer
+      requests:
+        type: integer
+      response_tokens:
+        type: integer
+      spent:
+        additionalProperties:
+          type: number
+        type: object
+      total_tokens:
+        type: integer
+    type: object
+  projects.OrgOverview:
+    properties:
+      blocking:
+        type: integer
+      end:
+        type: string
+      in_projects:
+        additionalProperties:
+          type: number
+        description: InProjects is the range spend of the projects listed.
+        type: object
+      over_budget:
+        description: OverBudget and Blocking count the listed projects with that flag.
+        type: integer
+      projects:
+        items:
+          $ref: '#/definitions/projects.ProjectOverviewRow'
+        type: array
+      start:
+        type: string
+      total:
+        additionalProperties:
+          type: number
+        type: object
+      unattributed:
+        additionalProperties:
+          type: number
+        description: |-
+          Unattributed (spend charged to no project) and Total (all spend) are
+          shown only to callers who read every project (null otherwise); then
+          InProjects + Unattributed = Total.
+        type: object
     type: object
   projects.PendingApp:
     properties:
@@ -8932,6 +9140,42 @@ definitions:
       workspace_id:
         type: integer
     type: object
+  projects.PeriodFigures:
+    properties:
+      allocated:
+        type: number
+      blocking:
+        type: boolean
+      budget_period:
+        type: string
+      enforcement:
+        type: string
+      forecast:
+        description: 'Forecast: see Forecast; also nil when the period mixes currencies.'
+        type: number
+      mixed_currency:
+        type: boolean
+      monthly_budget:
+        type: number
+      over_allocated:
+        type: boolean
+      over_budget:
+        type: boolean
+      period_end:
+        type: string
+      period_start:
+        type: string
+      spent:
+        type: number
+      spent_by_currency:
+        additionalProperties:
+          type: number
+        type: object
+      unallocated:
+        type: number
+      usage:
+        type: number
+    type: object
   projects.PersonalKey:
     properties:
       active:
@@ -8951,6 +9195,93 @@ definitions:
       suspended_reason:
         type: string
     type: object
+  projects.ProjectOverview:
+    properties:
+      access:
+        items:
+          $ref: '#/definitions/projects.AccessRow'
+        type: array
+      active_members:
+        type: integer
+      budget:
+        $ref: '#/definitions/projects.BudgetReport'
+      by_member_daily:
+        items:
+          $ref: '#/definitions/projects.SeriesStack'
+        type: array
+      by_model_daily:
+        items:
+          $ref: '#/definitions/projects.SeriesStack'
+        type: array
+      cost_per_active_member:
+        additionalProperties:
+          type: number
+        description: |-
+          CostPerActiveMember is the range spend per active member, by currency
+          (empty without active members).
+        type: object
+      daily:
+        items:
+          $ref: '#/definitions/projects.DailyPoint'
+        type: array
+      end:
+        type: string
+      members:
+        items:
+          $ref: '#/definitions/projects.MemberRow'
+        type: array
+      models:
+        items:
+          $ref: '#/definitions/projects.ModelRow'
+        type: array
+      period:
+        allOf:
+        - $ref: '#/definitions/projects.PeriodFigures'
+        description: Period adds the forecast to the budget report's tiles.
+      project_id:
+        type: integer
+      range:
+        $ref: '#/definitions/projects.Usage'
+      start:
+        type: string
+      total_members:
+        type: integer
+    type: object
+  projects.ProjectOverviewRow:
+    properties:
+      active_members:
+        type: integer
+      archived:
+        type: boolean
+      budget_code:
+        type: string
+      daily:
+        items:
+          $ref: '#/definitions/projects.DailyPoint'
+        type: array
+      name:
+        type: string
+      period:
+        $ref: '#/definitions/projects.PeriodFigures'
+      project_id:
+        type: integer
+      range:
+        allOf:
+        - $ref: '#/definitions/projects.Usage'
+        description: Range is the range's figures (Spent repeated, tokens, requests).
+      spent:
+        additionalProperties:
+          type: number
+        description: range, by currency
+        type: object
+      status:
+        type: string
+      total_members:
+        description: not removed
+        type: integer
+      workspace_id:
+        type: integer
+    type: object
   projects.RoleAssignment:
     properties:
       email:
@@ -8959,6 +9290,86 @@ definitions:
         type: string
       role:
         description: models.ProjectRoleLead or ProjectRoleCoordinator
+        type: string
+      user_id:
+        type: integer
+    type: object
+  projects.SeriesStack:
+    properties:
+      daily:
+        items:
+          $ref: '#/definitions/projects.DailyPoint'
+        type: array
+      key:
+        type: string
+      label:
+        type: string
+    type: object
+  projects.Usage:
+    properties:
+      api_spent:
+        additionalProperties:
+          type: number
+        type: object
+      cache_read_tokens:
+        type: integer
+      cache_write_tokens:
+        type: integer
+      chat_spent:
+        additionalProperties:
+          type: number
+        type: object
+      last_active:
+        description: LastActive is the time of the latest record (nil without one).
+        type: string
+      prompt_tokens:
+        type: integer
+      requests:
+        type: integer
+      response_tokens:
+        type: integer
+      spent:
+        additionalProperties:
+          type: number
+        type: object
+      total_tokens:
+        type: integer
+    type: object
+  projects.UserProjectRow:
+    properties:
+      app_id:
+        type: integer
+      budget_code:
+        type: string
+      name:
+        type: string
+      project_id:
+        type: integer
+      range:
+        $ref: '#/definitions/projects.Usage'
+      status:
+        description: the membership's
+        type: string
+    type: object
+  projects.UserProjects:
+    properties:
+      end:
+        type: string
+      outside:
+        $ref: '#/definitions/projects.Usage'
+      outside_spent:
+        additionalProperties:
+          type: number
+        description: |-
+          OutsideSpent is the user's range spend charged to no project (their
+          own Apps and chat), shown only to callers who read every project
+          (null otherwise).
+        type: object
+      projects:
+        items:
+          $ref: '#/definitions/projects.UserProjectRow'
+        type: array
+      start:
         type: string
       user_id:
         type: integer
@@ -11906,6 +12317,114 @@ paths:
       summary: Get most used LLM models
       tags:
       - Analytics
+  /analytics/projects/{id}/members/{user_id}:
+    get:
+      description: 'One member''s figures in the project (their member App''s): allocation
+        and this period''s spend and use, and for the range spend, tokens and requests,
+        a daily series and the models used. Any membership status (a removed member
+        keeps their history); a user who was never a member answers 404. Range at
+        most 366 days, default the 30 days up to end_date (else today). Projects read,
+        or a Lead/Coordinator role on the project. Enterprise.'
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: User ID
+        in: path
+        name: user_id
+        required: true
+        type: integer
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        type: string
+      - description: End date (YYYY-MM-DD, inclusive)
+        in: query
+        name: end_date
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.MemberUsageBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: A member's usage in a project
+      tags:
+      - Analytics
+  /analytics/projects/{id}/overview:
+    get:
+      description: 'The project''s budget report and period tiles (spend from the
+        enforcement tracker, forecast after 48 hours of the period, allocated, flags),
+        active and total members, cost per active member, and for the range: spend
+        (API and chat), token mix and requests, the daily series also stacked by model
+        and by member (top 5, then other), the members table (allocation, period spend
+        and use, range figures, share of the project''s spend), spend by model and
+        LLM, and the access snapshot (assets with privacy score, members holding them,
+        since when). Range at most 366 days, default the 30 days up to end_date (else
+        today). Projects read, or a Lead/Coordinator role on the project. Enterprise.'
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        type: string
+      - description: End date (YYYY-MM-DD, inclusive)
+        in: query
+        name: end_date
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectOverviewBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: A project's Overview
+      tags:
+      - Analytics
   /analytics/projects/export/chargeback:
     get:
       description: 'Spend charged to projects per period and budget code (optionally
@@ -12002,6 +12521,55 @@ paths:
       security:
       - BearerAuth: []
       summary: Spend record export for projects
+      tags:
+      - Analytics
+  /analytics/projects/overview:
+    get:
+      description: 'Spend in projects against unattributed spend for the range, the
+        number of projects over budget and blocking, and one row per project the caller
+        may read: budget code, Workspace, the range''s spend (by currency), tokens
+        and requests with a daily series, and the current budget period (spend from
+        the enforcement tracker, ceiling, forecast after 48 hours of the period, allocated,
+        flags) with active and total members. Unattributed and total spend are shown
+        only to callers who read every project (then in_projects + unattributed =
+        total); otherwise null. Range at most 366 days, default the 30 days up to
+        end_date (else today). Projects read, or a Lead/Coordinator role (their projects
+        only). Enterprise.'
+      parameters:
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        type: string
+      - description: End date (YYYY-MM-DD, inclusive)
+        in: query
+        name: end_date
+        type: string
+      - description: Only the projects of this Workspace
+        in: query
+        name: workspace_id
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.OrgOverviewBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Organisation overview of projects
       tags:
       - Analytics
   /analytics/proxy-logs-for-app:
@@ -12565,6 +13133,52 @@ paths:
           schema:
             $ref: '#/definitions/models.ErrorResponse'
       summary: Get token usage and cost data with flexible filtering
+      tags:
+      - Analytics
+  /analytics/users/{id}/projects:
+    get:
+      description: The user's figures (their member App's) in each project the caller
+        may read where they are or were a member, for the range; their spend outside
+        projects (own Apps and chat) only for callers who read every project (null
+        otherwise). A user with no membership the caller may read answers 404. Range
+        at most 366 days, default the 30 days up to end_date (else today). Projects
+        read, or a Lead/Coordinator role (their projects only). Enterprise.
+      parameters:
+      - description: User ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        type: string
+      - description: End date (YYYY-MM-DD, inclusive)
+        in: query
+        name: end_date
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.UserProjectsBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: A user's spend across projects
       tags:
       - Analytics
   /analytics/vendor-usage:
