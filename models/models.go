@@ -245,6 +245,13 @@ func InitModels(db *gorm.DB) error {
 		return err
 	}
 
+	// Migration: response guardrails stored without a fail mode keep
+	// failing open now that an empty one means closed (runs every start;
+	// touches only rows without one).
+	if err := BackfillResponseGuardrailFailMode(db); err != nil {
+		return err
+	}
+
 	// Derived data: rebuild the secret reference index from the object
 	// tables (first boot populates it, later boots repair any drift).
 	if err := BackfillSecretReferences(db); err != nil {

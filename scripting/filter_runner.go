@@ -359,6 +359,12 @@ func (g *guardrailRunner) run(input *ScriptInput, svc services.ServiceInterface)
 	}
 	if err != nil {
 		if p == nil {
+			// A config this gateway cannot read (an edge older than the
+			// hub, say): a request filter errors as before; a response
+			// filter applies the fail mode stored with it (E-M3).
+			if input.IsResponse {
+				return g.unusable(input, err), nil
+			}
 			return nil, err
 		}
 		failed := g.failed(input, p.cfg, err)
@@ -924,6 +930,51 @@ func (g *guardrailRunner) failed(input *ScriptInput, cfg guardrails.Config, err 
 			"blocked":   cfg.FailMode == guardrails.FailClosed,
 		},
 	}}
+	return out
+}
+
+// unusable applies a response guardrail's fail mode when its config cannot
+// be read. The fail mode comes from the stored config as written: closed
+// unless it says open, since the rest of it cannot be trusted. A shadow
+// filter records the failure and changes nothing.
+func (g *guardrailRunner) unusable(input *ScriptInput, err error) *ScriptOutput {
+	ctx := input.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	provider, _ := g.filter.Config["provider"].(string)
+	failMode := guardrails.FailClosed
+	if m, _ := g.filter.Config["fail_mode"].(string); m == guardrails.FailOpen {
+		failMode = guardrails.FailOpen
+	}
+	shadow, _ := g.filter.Config["shadow"].(bool)
+	block := failMode == guardrails.FailClosed && !shadow
+	metrics.RecordGuardrailError(ctx, provider, failMode)
+	slog.Error("guardrail config cannot be read; applying its fail mode",
+		"filter_name", g.filter.Name, "provider", provider, "fail_mode", failMode, "error", err)
+
+	out := passThrough(input)
+	severity := "warning"
+	if block {
+		severity = "critical"
+		out.Block = true
+		out.Payload = ""
+		out.ReasonCode = ReasonUnavailable
+		out.Reason = "the guardrail's configuration could not be read, and this guardrail blocks when it is unavailable (fail_mode closed)"
+		out.Message = guardrails.DefaultResponseBlockMsg
+	}
+	out.ComplianceEvents = []ComplianceEventOutput{{
+		EventType:   "guardrail.error",
+		Severity:    severity,
+		Description: fmt.Sprintf("guardrail %q (%s) could not evaluate: config unreadable: %v; fail mode %s", g.filter.Name, provider, truncate(err.Error(), 200), failMode),
+		Metadata: map[string]interface{}{
+			"provider": provider, "fail_mode": failMode, "error_class": "config", "blocked": block,
+		},
+	}}
+	if shadow && input.RecordEvents != nil {
+		g.recordEvents(input.RecordEvents, input.Ctx, &ScriptOutput{ComplianceEvents: out.ComplianceEvents})
+		return passThrough(input)
+	}
 	return out
 }
 

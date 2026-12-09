@@ -225,3 +225,36 @@ func (f *Filter) GetAllWithFilters(db *gorm.DB, pageSize int, pageNumber int, al
 func (f *Filter) GetByName(db *gorm.DB, name string) error {
 	return db.Where("name = ?", name).First(f).Error
 }
+
+// BackfillResponseGuardrailFailMode writes fail_mode "open" into response
+// guardrail configs stored without one (E-M3). An empty fail_mode used to
+// mean open on a response guardrail and now means closed, so this keeps
+// every existing guardrail behaving exactly as before. The admin API, the
+// plugin API and the default-filter seed store configs normalized, with
+// fail_mode explicit, so only rows from older builds lack it. It runs on
+// every start and touches only those rows.
+func BackfillResponseGuardrailFailMode(db *gorm.DB) error {
+	var filters []Filter
+	if err := db.Unscoped().Select("id", "config").
+		Where("kind = ? AND response_filter = ?", FilterKindGuardrail, true).
+		Find(&filters).Error; err != nil {
+		return err
+	}
+	for _, f := range filters {
+		if f.Config == nil {
+			continue
+		}
+		if m, _ := f.Config["fail_mode"].(string); m != "" {
+			continue
+		}
+		cfg := make(JSONMap, len(f.Config)+1)
+		for k, v := range f.Config {
+			cfg[k] = v
+		}
+		cfg["fail_mode"] = "open"
+		if err := db.Unscoped().Model(&Filter{}).Where("id = ?", f.ID).UpdateColumn("config", cfg).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
