@@ -22,9 +22,10 @@ webhook target goes through an approval step:
    template and optional custom headers (for example an `Authorization`
    value the receiver expects). The signing secret is shown once.
 2. The target is **pending**. Nothing is sent. Administrators are notified.
-3. Another administrator (or the same one, unless
-   `WEBHOOKS_REQUIRE_DIFFERENT_APPROVER=true`) reviews the URL and approves
-   it. Header values are stored encrypted and never displayed, only their
+3. Another administrator reviews the URL and approves it. The administrator
+   who submitted the target cannot approve it; on an installation with a
+   single administrator, set `WEBHOOKS_REQUIRE_DIFFERENT_APPROVER=false` to
+   allow it (before 2.4 this was the default). Header values are stored encrypted and never displayed, only their
    names.
 
    The URL is shown with its credentials hidden, because a chat webhook URL

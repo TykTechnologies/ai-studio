@@ -69,8 +69,10 @@ marks the connection **degraded** with the failing capability named. The
 effective mode is the lower of the declared mode and what the probe found.
 
 Activating a connection is an `execute` action on the `tyk-connections`
-resource. Set `TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR=true` to require that the
-activator is not the person who created or last edited the connection.
+resource. The administrator who created the connection cannot activate it:
+another administrator must. On an installation with a single administrator,
+set `TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR=false` to allow it (before 2.4 this
+was the default).
 
 When AI Studio runs inside the Tyk Dashboard, the Dashboard provides one
 connection itself. It is marked **Managed by host**: AI Studio activates it
@@ -569,7 +571,7 @@ checked by ownership and team visibility, not by roles.
 | `TYK_MCP_RATE_LIMIT_PER_SECOND` | `10` | Outbound requests per connection. |
 | `TYK_MCP_ALLOWED_HOSTS` | empty | Dashboard, MDCB and upstream MCP hosts (for tool discovery) allowed (exact or `.suffix`); empty means any public host. A host named exactly may be internal. |
 | `TYK_MCP_DENIED_HOSTS` | empty | Hosts always refused. |
-| `TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR` | `false` | Four-eyes on connection activation. |
+| `TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR` | `true` | Four-eyes on connection activation: the creator cannot activate. `false` lets one administrator do both. |
 | `TYK_MCP_SYNC_RUN_RETENTION` | `720h` | How long sync run records are kept. |
 
 `TYK_AI_SECRET_KEY` must be set: connection tokens, MDCB secrets, unhashed
