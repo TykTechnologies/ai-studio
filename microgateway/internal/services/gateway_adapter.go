@@ -16,6 +16,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/pkg/lrucache"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/universalclient"
@@ -51,6 +52,22 @@ type GatewayServiceAdapter struct {
 
 	// llmBudget checks an LLM's own budget for a guardrail judge call.
 	llmBudget LLMBudgetChecker
+
+	// projects is the projects request path (EdgeProjects); nil: none.
+	projects projects.Service
+}
+
+// SetProjects sets the projects request path (EdgeProjects). Call it before
+// the gateway serves requests.
+func (a *GatewayServiceAdapter) SetProjects(p projects.Service) {
+	a.projects = p
+}
+
+// ProjectsService returns the projects request path, or nil. The proxy
+// finds it through this method (see proxy.projectsOf): X-Tyk-Project,
+// personal keys and require_project on this edge.
+func (a *GatewayServiceAdapter) ProjectsService() projects.Service {
+	return a.projects
 }
 
 // SetNativeResourceStore sets the edge's native API resource ledger. Call it
@@ -258,6 +275,19 @@ func (a *GatewayServiceAdapter) tryRegularTokenValidation(ctx context.Context, s
 		log.Debug().Msg("Using HybridGatewayService for on-demand token validation")
 		
 		tokenResult, err := hybridService.ValidateAPITokenContext(ctx, secret)
+		if err == nil && tokenResult.PersonalUserID != 0 {
+			// A personal project key: the gateway resolves it to one of the
+			// user's project Apps (EdgeProjects), never by credential id.
+			uid := tokenResult.PersonalUserID
+			return &models.Credential{
+				ID:     tokenResult.TokenID,
+				KeyID:  tokenResult.TokenName,
+				Secret: secret,
+				Active: true,
+				Kind:   models.CredentialKindPersonal,
+				UserID: &uid,
+			}, nil
+		}
 		if err == nil {
 			// On-demand token validation succeeded
 			log.Debug().Uint("token_id", tokenResult.TokenID).Str("token_name", tokenResult.TokenName).Uint("app_id", tokenResult.AppID).Msg("On-demand token validated successfully")
@@ -987,6 +1017,12 @@ func (a *GatewayServiceAdapter) convertDatabaseAppToModel(dbApp *database.App) m
 		ModelRouters:    modelRouters, // Router grants (Enterprise)
 		SemanticRouters: semanticRouters,
 		Tracing:         tracing.EdgeSettings(),
+	}
+	if dbApp.ProjectID != 0 {
+		// The project it is charged to (TAS-78/79): require_project and
+		// X-Tyk-Project read it.
+		pid := dbApp.ProjectID
+		modelApp.ProjectID = &pid
 	}
 
 	log.Debug().

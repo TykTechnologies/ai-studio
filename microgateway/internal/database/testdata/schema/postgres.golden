@@ -148,6 +148,7 @@ TABLE apps
   index CREATE INDEX idx_apps_deleted_at ON apps USING btree (deleted_at)
   index CREATE INDEX idx_apps_is_active ON apps USING btree (is_active)
   index CREATE INDEX idx_apps_owner_email ON apps USING btree (owner_email)
+  index CREATE INDEX idx_apps_project_id ON apps USING btree (project_id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('apps_id_seq'::regclass)
   column created_at timestamp with time zone(timestamptz) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
@@ -167,6 +168,9 @@ TABLE apps
   column plugin_resources_json jsonb(jsonb) nullable=YES
   column tracing jsonb(jsonb) nullable=YES
   column namespace text(text) nullable=YES default=''::text
+  column project_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column project_code character varying(varchar) nullable=NO len=64 default=''::character varying
+  column project_archived boolean(bool) nullable=NO default=false
 TABLE budget_blocks
   constraint budget_blocks_pkey PRIMARY KEY (app_id)
   index CREATE UNIQUE INDEX budget_blocks_pkey ON budget_blocks USING btree (app_id)
@@ -581,6 +585,9 @@ TABLE synced_credentials
   column app_id bigint(int8) nullable=YES precision=64 scale=0
   column active boolean(bool) nullable=YES
   column deleted boolean(bool) nullable=YES
+  column kind character varying(varchar) nullable=NO len=16 default=''::character varying
+  column user_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column default_project_id bigint(int8) nullable=NO precision=64 scale=0 default=0
   column updated_at timestamp with time zone(timestamptz) nullable=YES
   column synced_at timestamp with time zone(timestamptz) nullable=YES
 TABLE token_bindings

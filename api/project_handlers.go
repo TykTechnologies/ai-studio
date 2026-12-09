@@ -793,6 +793,7 @@ func (a *API) registerProjectRoutes(v1 *permRouter) {
 	coordinator.GET("/projects/:id/assets", authz.Read("projects"), a.getProjectAssets)
 	lead.PUT("/projects/:id/assets", authz.Write("projects"), a.setProjectAssets)
 	coordinator.GET("/projects/:id/roles", authz.Read("projects"), a.getProjectRoles)
+	coordinator.GET("/projects/:id/older-edges", authz.Read("projects"), a.listProjectOlderEdges)
 	ws.PUT("/projects/:id/roles", authz.Write("projects"), a.setProjectRoles)
 	coordinator.GET("/projects/:id/invites", authz.Read("projects"), a.listProjectInvites)
 	coordinator.POST("/projects/:id/invites", authz.Write("projects"), a.createProjectInvite)
@@ -814,4 +815,5 @@ func (a *API) registerProjectRoutes(v1 *permRouter) {
 	// enough, so they need the global grant.
 	v1.GET("/project-settings", authz.Read("projects"), a.getProjectSettings)
 	v1.PUT("/project-settings", authz.Write("projects"), a.updateProjectSettings)
+	v1.GET("/project-settings/older-edges", authz.Read("projects"), a.listOlderProjectEdges)
 }

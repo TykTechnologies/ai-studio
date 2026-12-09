@@ -223,6 +223,9 @@ type Resolution struct {
 type AppProject struct {
 	ProjectID  uint
 	BudgetCode string
+	// Archived: the project is archived (edges refuse personal keys
+	// naming it, as the hub does).
+	Archived bool
 }
 
 // Range is a reporting window [Start, End).

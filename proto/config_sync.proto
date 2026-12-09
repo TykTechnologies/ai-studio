@@ -736,6 +736,13 @@ message SyncedCredential {
   bool deleted = 5;            // soft-deleted on the hub: the edge removes or refuses it
   google.protobuf.Timestamp updated_at = 6;
   uint32 app_id = 7;           // 0 when no App uses the credential
+  // Personal project keys (TAS-79): kind "personal", the user they belong
+  // to and the user's default project (0: none). An App key has kind ""
+  // and neither. Edges that predate them ignore the fields: a personal key
+  // has no App, so they refuse it.
+  string kind = 8;
+  uint32 user_id = 9;
+  uint32 default_project_id = 10;
 }
 
 // CredentialSyncPage is one page of the stream.

@@ -135,6 +135,10 @@ func credentialSyncPage(p *pb.CredentialSyncPage) *services.CredentialSyncPage {
 			AppID:        uint(c.GetAppId()),
 			Active:       c.GetActive(),
 			Deleted:      c.GetDeleted(),
+
+			Kind:             c.GetKind(),
+			UserID:           uint(c.GetUserId()),
+			DefaultProjectID: uint(c.GetDefaultProjectId()),
 		}
 		if ts := c.GetUpdatedAt(); ts != nil {
 			u.UpdatedAt = ts.AsTime()

@@ -205,6 +205,7 @@ func (s *EdgeSyncService) SyncConfigurationReport(raw *pb.ConfigurationSnapshot)
 	installGuardrailCapabilities(config.GuardrailCapabilities)
 	installRateLimitSettings(config.RateLimitSettings)
 	installTokenAuth(config.TokenIssuers, config.TokenAuthSettings)
+	installProjectSettings(config.ProjectSettings)
 	for _, line := range skipped {
 		log.Error().Str("version", config.Version).Str("namespace", s.namespace).
 			Msg("Configuration entry not applied: " + line)
@@ -648,6 +649,9 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 			BudgetResetDay:  int(pbApp.BudgetResetDay),
 			RateLimitRPM:    int(pbApp.RateLimitRpm),
 			Namespace:       pbApp.Namespace,
+			ProjectID:       uint(pbApp.ProjectId),
+			ProjectCode:     pbApp.ProjectCode,
+			ProjectArchived: pbApp.ProjectArchived,
 		}
 
 		// Handle JSON fields with proper conversion

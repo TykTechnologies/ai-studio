@@ -1,0 +1,232 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	coresvc "github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// edgeProjectsFixture is an edge holding what sync gives it for one user
+// with a personal key: member Apps in projects A (id 1) and B (id 2), an
+// archived project C (3) and a suspended membership in D (4), each with its
+// own App key; a pinned ordinary App in A; and an unpinned App.
+type edgeProjectsFixture struct {
+	db       *gorm.DB
+	e        *EdgeProjects
+	personal *models.Credential
+}
+
+const (
+	edgeUser       = 42
+	personalCredID = 900
+)
+
+func newEdgeProjectsFixture(t *testing.T, db *gorm.DB, defaultProject uint) *edgeProjectsFixture {
+	t.Helper()
+	installProjectSettings(&pb.ProjectSettingsConfig{PersonalKeysEnabled: true})
+	t.Cleanup(func() { installProjectSettings(nil) })
+	now := time.Now()
+	app := func(id, user, project uint, code string, archived bool, keyActive bool) {
+		a := &database.App{Name: code, UserID: user, IsActive: true,
+			ProjectID: project, ProjectCode: code, ProjectArchived: archived}
+		a.ID = id
+		require.NoError(t, db.Create(a).Error)
+		require.NoError(t, db.Create(&database.SyncedCredential{CredentialID: 100 + id, SecretHash: fmt.Sprintf("hash-of-app-key-%d", id),
+			AppID: id, Active: keyActive, UpdatedAt: now, SyncedAt: now}).Error)
+	}
+	app(1, edgeUser, 1, "PROJ-A", false, true)
+	app(2, edgeUser, 2, "PROJ-B", false, true)
+	app(3, edgeUser, 3, "PROJ-C", true, true)
+	app(4, edgeUser, 4, "PROJ-D", false, false) // membership suspended: its key is inactive
+	app(5, 7, 1, "PROJ-A", false, true)         // another user's member App in A
+	require.NoError(t, db.Create(&database.SyncedCredential{CredentialID: personalCredID, SecretHash: "hash-of-personal",
+		Active: true, Kind: models.CredentialKindPersonal, UserID: edgeUser, DefaultProjectID: defaultProject,
+		UpdatedAt: now, SyncedAt: now}).Error)
+
+	load := func(id uint) (*models.App, error) {
+		var a database.App
+		if err := db.First(&a, id).Error; err != nil {
+			return nil, err
+		}
+		pid := a.ProjectID
+		return &models.App{ID: a.ID, Name: a.Name, UserID: a.UserID, ProjectID: &pid}, nil
+	}
+	uid := uint(edgeUser)
+	return &edgeProjectsFixture{db: db, e: NewEdgeProjects(db, load),
+		personal: &models.Credential{ID: personalCredID, Active: true, Kind: models.CredentialKindPersonal, UserID: &uid}}
+}
+
+func projectCode(t *testing.T, err error) projects.Code {
+	t.Helper()
+	var pe *projects.Error
+	require.True(t, errors.As(err, &pe), "a project refusal, got %v", err)
+	return pe.Code
+}
+
+// A personal key on an edge resolves as on the hub (DESIGN sections 7 and
+// 9): the header names one of the user's projects and the request continues
+// as the user's member App there; without it, the default project.
+func TestEdgeProjects_PersonalKey(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		f := newEdgeProjectsFixture(t, db, 2)
+		ctx := context.Background()
+
+		for code, app := range map[string]uint{"PROJ-A": 1, "proj-b": 2} {
+			res, err := f.e.ResolveRequest(ctx, f.personal, nil, code)
+			require.NoError(t, err, code)
+			assert.Equal(t, app, res.App.ID, "%s: the user's own member App", code)
+			assert.Equal(t, app, res.ProjectID)
+		}
+		res, err := f.e.ResolveRequest(ctx, f.personal, nil, "")
+		require.NoError(t, err)
+		assert.Equal(t, uint(2), res.App.ID, "no header: the default project")
+		assert.Equal(t, "PROJ-B", res.BudgetCode)
+
+		for code, want := range map[string]projects.Code{
+			"NOPE":   projects.CodeProjectNotAllowed,   // no such project here
+			"PROJ-C": projects.CodeProjectArchived,     // archived
+			"PROJ-D": projects.CodeMembershipSuspended, // the member App's key is inactive
+		} {
+			_, err := f.e.ResolveRequest(ctx, f.personal, nil, code)
+			assert.Equal(t, want, projectCode(t, err), code)
+		}
+
+		// Personal keys turned off (or no snapshot yet): refused.
+		installProjectSettings(nil)
+		_, err = f.e.ResolveRequest(ctx, f.personal, nil, "PROJ-A")
+		assert.Equal(t, projects.CodeProjectNotAllowed, projectCode(t, err))
+	})
+}
+
+func TestEdgeProjects_PersonalKeyWithoutADefault(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		f := newEdgeProjectsFixture(t, db, 0)
+		_, err := f.e.ResolveRequest(context.Background(), f.personal, nil, "")
+		assert.Equal(t, projects.CodeProjectRequired, projectCode(t, err), "no header and no default: 400 project_required")
+
+		// A default that is no longer one of the user's projects here.
+		require.NoError(t, db.Model(&database.SyncedCredential{}).Where("credential_id = ?", personalCredID).
+			Update("default_project_id", 99).Error)
+		_, err = f.e.ResolveRequest(context.Background(), f.personal, nil, "")
+		assert.Equal(t, projects.CodeProjectRequired, projectCode(t, err))
+	})
+}
+
+// App keys: a member or pinned App answers its own code and refuses
+// another; an unpinned App refuses any header and passes without one.
+func TestEdgeProjects_AppKeys(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		f := newEdgeProjectsFixture(t, db, 0)
+		ctx := context.Background()
+		pid := uint(1)
+		member := &models.App{ID: 1, ProjectID: &pid}
+
+		res, err := f.e.ResolveRequest(ctx, nil, member, "")
+		require.NoError(t, err)
+		assert.Equal(t, "PROJ-A", res.BudgetCode)
+		res, err = f.e.ResolveRequest(ctx, nil, member, "proj-a")
+		require.NoError(t, err)
+		assert.Equal(t, uint(1), res.ProjectID)
+		_, err = f.e.ResolveRequest(ctx, nil, member, "PROJ-B")
+		assert.Equal(t, projects.CodeProjectMismatch, projectCode(t, err))
+
+		unpinned := &models.App{ID: 50}
+		res, err = f.e.ResolveRequest(ctx, nil, unpinned, "")
+		require.NoError(t, err)
+		assert.Nil(t, res)
+		_, err = f.e.ResolveRequest(ctx, nil, unpinned, "PROJ-A")
+		assert.Equal(t, projects.CodeProjectNotApplicable, projectCode(t, err))
+	})
+}
+
+// The settings come from the snapshot: require_project and personal keys
+// are off until a snapshot turns them on, and off again when one leaves
+// them out.
+func TestEdgeProjects_SettingsFollowTheSnapshot(t *testing.T) {
+	db := setupEdgeSyncTestDB(t)
+	t.Cleanup(func() { installProjectSettings(nil) })
+	e := NewEdgeProjects(db, nil)
+	sync := NewEdgeSyncService(db, "")
+
+	assert.False(t, e.RequireProject())
+	assert.False(t, e.PersonalKeysEnabled())
+	require.NoError(t, sync.SyncConfiguration(&pb.ConfigurationSnapshot{
+		ProjectSettings: &pb.ProjectSettingsConfig{RequireProject: true, PersonalKeysEnabled: true}}))
+	assert.True(t, e.RequireProject())
+	assert.True(t, e.PersonalKeysEnabled())
+	require.NoError(t, sync.SyncConfiguration(&pb.ConfigurationSnapshot{}))
+	assert.False(t, e.RequireProject())
+	assert.False(t, e.PersonalKeysEnabled())
+}
+
+// A personal key reaches an edge in the credential sync with no App: the
+// synced list accepts it as the user's key (the gateway then resolves it to
+// a member App) and refuses it once inactive (suspended or revoked on the
+// hub). An edge that has to ask the hub (on-demand mode, or a list past its
+// maximum age) is refused: the hub's ValidateToken knows no App for a
+// personal key. Fail closed.
+func TestCredentialSync_PersonalKey(t *testing.T) {
+	db := setupEdgeSyncTestDB(t)
+	e := newSyncedEdge(t, db, time.Hour)
+	now := time.Now()
+	personal := SyncedCredentialUpdate{CredentialID: personalCredID, SecretHash: e.hash(keyA), Active: true, UpdatedAt: now,
+		Kind: models.CredentialKindPersonal, UserID: edgeUser, DefaultProjectID: 2}
+	require.NoError(t, e.list.Sync(context.Background(), pagesOf{{Full: true, Last: true, Watermark: 5, HashVersion: "v1",
+		Credentials: []SyncedCredentialUpdate{personal}}}))
+
+	var row database.SyncedCredential
+	require.NoError(t, db.Where("credential_id = ?", personalCredID).First(&row).Error)
+	assert.Equal(t, models.CredentialKindPersonal, row.Kind)
+	assert.EqualValues(t, edgeUser, row.UserID)
+	assert.EqualValues(t, 2, row.DefaultProjectID)
+
+	res, err := e.h.ValidateAPIToken(keyA)
+	require.NoError(t, err)
+	assert.EqualValues(t, edgeUser, res.PersonalUserID)
+	assert.EqualValues(t, personalCredID, res.TokenID)
+	assert.Zero(t, res.AppID)
+	assert.Zero(t, e.control.calls, "answered from the list")
+
+	// The gateway sees a personal credential, which the proxy resolves
+	// through ProjectsService (EdgeProjects), never by credential id.
+	adapter := NewGatewayServiceAdapter(e.h, nil, nil, nil, nil, nil, nil, db).(*GatewayServiceAdapter)
+	cred, err := adapter.GetCredentialBySecret(keyA)
+	require.NoError(t, err)
+	assert.Equal(t, models.CredentialKindPersonal, cred.Kind)
+	require.NotNil(t, cred.UserID)
+	assert.EqualValues(t, edgeUser, *cred.UserID)
+	assert.EqualValues(t, personalCredID, cred.ID)
+	assert.Nil(t, adapter.ProjectsService(), "no projects path until one is set")
+	adapter.SetProjects(NewEdgeProjects(db, adapter.GetAppByCredentialID))
+	assert.NotNil(t, adapter.ProjectsService())
+
+	// Suspended on the hub: the next sync sends it inactive.
+	personal.Active, personal.UpdatedAt = false, now.Add(time.Second)
+	require.NoError(t, e.list.Sync(context.Background(), delta(6, personal)))
+	_, err = e.h.ValidateAPIToken(keyA)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable, "refused, not unknown")
+
+	// Reactivated, then the list goes stale: the edge asks the hub, which
+	// knows no App for a personal key.
+	personal.Active, personal.UpdatedAt = true, now.Add(2*time.Second)
+	require.NoError(t, e.list.Sync(context.Background(), delta(7, personal)))
+	e.list.lastSuccess.Store(time.Now().Add(-2 * time.Hour).UnixNano())
+	e.control.err = nil
+	e.control.resp = &pb.TokenValidationResponse{Valid: false, ErrorMessage: "Invalid token"}
+	_, err = e.h.ValidateAPIToken(keyA)
+	require.Error(t, err, "on demand a personal key is refused")
+	assert.NotErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable)
+	assert.Equal(t, 1, e.control.calls)
+}

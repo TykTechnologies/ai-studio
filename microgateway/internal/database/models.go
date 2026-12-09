@@ -140,6 +140,15 @@ type App struct {
 	// Hub-and-Spoke Configuration
 	Namespace       string         `gorm:"default:'';index:idx_app_namespace" json:"namespace"` // Empty = global, specific = filtered to edge
 
+	// ProjectID and ProjectCode are the project the App is charged to and
+	// its budget code (TAS-78/79); 0 and "" when none. A personal key
+	// resolves X-Tyk-Project to its user's App with that code.
+	ProjectID   uint   `gorm:"not null;default:0;index" json:"project_id"`
+	ProjectCode string `gorm:"size:64;not null;default:''" json:"project_code"`
+	// ProjectArchived: the project is archived; a personal key naming it
+	// is refused (project_archived).
+	ProjectArchived bool `gorm:"not null;default:false" json:"project_archived"`
+
 	// Relationships
 	Credentials []Credential     `gorm:"foreignKey:AppID"`
 	Tokens      []APIToken       `gorm:"foreignKey:AppID"`
@@ -574,6 +583,12 @@ type SyncedCredential struct {
 	AppID        uint   `gorm:"index"`
 	Active       bool
 	Deleted      bool
+	// Kind is "personal" for a personal project key (TAS-79), which has no
+	// App (AppID 0): UserID is its user and DefaultProjectID the project
+	// it charges without X-Tyk-Project (0: none). "" for an App key.
+	Kind             string `gorm:"size:16;not null;default:''"`
+	UserID           uint   `gorm:"not null;default:0"`
+	DefaultProjectID uint   `gorm:"not null;default:0"`
 	// UpdatedAt is when the credential last changed on the control plane.
 	UpdatedAt time.Time `gorm:"autoUpdateTime:false"`
 	// SyncedAt is when the edge last received the row. A full sync removes

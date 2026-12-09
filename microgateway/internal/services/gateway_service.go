@@ -248,6 +248,10 @@ type TokenValidationResult struct {
 	TokenName string
 	AppID     uint
 	App       *database.App
+	// PersonalUserID is set for a personal project key (TAS-79), which has
+	// no App (AppID 0): the user it belongs to. The gateway resolves it to
+	// one of the user's project Apps (EdgeProjects).
+	PersonalUserID uint
 }
 
 // GetAppByTokenID returns the app associated with a token ID

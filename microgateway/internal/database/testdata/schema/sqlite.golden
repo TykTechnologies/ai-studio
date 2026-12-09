@@ -154,10 +154,14 @@ TABLE apps
   column `plugin_resources_json` JSON
   column `tracing` JSON
   column `namespace` text DEFAULT ""
+  column `project_id` integer NOT NULL DEFAULT 0
+  column `project_code` text NOT NULL DEFAULT ""
+  column `project_archived` numeric NOT NULL DEFAULT false
   index CREATE INDEX `idx_app_namespace` ON `apps`(`namespace`)
   index CREATE INDEX `idx_apps_deleted_at` ON `apps`(`deleted_at`)
   index CREATE INDEX `idx_apps_is_active` ON `apps`(`is_active`)
   index CREATE INDEX `idx_apps_owner_email` ON `apps`(`owner_email`)
+  index CREATE INDEX `idx_apps_project_id` ON `apps`(`project_id`)
 TABLE budget_blocks
   column `app_id` integer
   column `reason` text
@@ -528,6 +532,9 @@ TABLE synced_credentials
   column `app_id` integer
   column `active` numeric
   column `deleted` numeric
+  column `kind` text NOT NULL DEFAULT ""
+  column `user_id` integer NOT NULL DEFAULT 0
+  column `default_project_id` integer NOT NULL DEFAULT 0
   column `updated_at` datetime
   column `synced_at` datetime
   constraint PRIMARY KEY (`secret_hash`)

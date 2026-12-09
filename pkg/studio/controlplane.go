@@ -26,6 +26,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/TykTechnologies/midsommar/v2/services/edition"
 	"github.com/TykTechnologies/midsommar/v2/services/governed_metadata"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/services/entitlements"
 	"github.com/TykTechnologies/midsommar/v2/services/licensing"
 	"github.com/TykTechnologies/midsommar/v2/services/pushes"
@@ -227,6 +228,9 @@ func NewControlPlane(opts ControlPlaneOptions) (_ *ControlPlane, err error) {
 	// Read-only: snapshots carry gateway-visible governed metadata
 	// (Enterprise), with no hooks or events of its own.
 	c.control.SetGovernedMetadataReader(governed_metadata.NewService(c.db, governed_metadata.Deps{}))
+	// Read-only too: the projects settings and each App's project for
+	// edges (TAS-78/79).
+	c.control.SetProjects(projects.NewService(projects.Deps{DB: c.db}))
 
 	// Licensed namespaces (Enterprise licence slots) gate edge config.
 	ent := entitlements.NewService(entitlements.Deps{DB: c.db, Licensing: func() licensing.Service { return c.licensing }})
