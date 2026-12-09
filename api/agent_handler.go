@@ -58,6 +58,11 @@ func (r *AgentConfigRequest) wantsActive() bool { return r.IsActive == nil || *r
 // onAdminAPI reports whether the request came in on the admin API: it
 // passed the admin route gate (requireRoutePermission marks it). /common
 // requests never pass that gate.
+func onAdminAPI(c *gin.Context) bool {
+	_, gated := c.Get(authzGatedKey)
+	return gated
+}
+
 // agentPluginClient returns the gRPC client of an agent's plugin; tests
 // replace it with a stub.
 var agentPluginClient = func(a *API, pluginID uint) (pb.PluginServiceClient, error) {
@@ -68,11 +73,6 @@ var agentPluginClient = func(a *API, pluginID uint) (pb.PluginServiceClient, err
 // name; tests replace it to see the names.
 var createAgentQueue = func(a *API, name string) (chat_session.MessageQueue, error) {
 	return chat_session.CreateDefaultQueueFactoryWithSharedDB(a.service.DB).CreateQueue(name, nil)
-}
-
-func onAdminAPI(c *gin.Context) bool {
-	_, gated := c.Get(authzGatedKey)
-	return gated
 }
 
 // requireTeamsWrite: an agent's teams decide who may use it in the Portal
