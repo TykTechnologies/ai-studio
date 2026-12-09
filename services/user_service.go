@@ -343,6 +343,24 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 				revoked = append(revoked, change)
 			}
 		}
+		// The personal key has no App: switch it off here too, so it never
+		// outlives the account if ending the memberships fails below. The
+		// reason lets the projects rules resume it if the user comes back.
+		var personal []models.Credential
+		if err := tx.Where("kind = ? AND user_id = ? AND active = ?", models.CredentialKindPersonal, id, true).
+			Find(&personal).Error; err != nil {
+			return fmt.Errorf("failed to find the user's personal key: %w", err)
+		}
+		for i := range personal {
+			if err := tx.Model(&personal[i]).Updates(map[string]interface{}{
+				"active": false, "suspended_reason": models.CredentialSuspendedMembershipRemoved,
+			}).Error; err != nil {
+				return fmt.Errorf("failed to deactivate the user's personal key: %w", err)
+			}
+			if change, ok := credentialChange(&personal[i]); ok {
+				revoked = append(revoked, change)
+			}
+		}
 		return nil
 	})
 	if err != nil {

@@ -164,3 +164,32 @@ func TestPersonalCredential_RotateReachesEveryReplica_Postgres(t *testing.T) {
 	assert.Equal(t, edgeHash(t, cred.Secret), got[0].Hash, "replica b tells its edges to drop the old key")
 	assert.Equal(t, edgeHash(t, rotated.Secret), got[1].Hash)
 }
+
+// failingMemberships is a projects service whose membership cleanup after
+// a disable fails.
+type failingMemberships struct{ projects.Service }
+
+func (failingMemberships) UserDeactivated(context.Context, uint) error {
+	return assert.AnError
+}
+
+// Disabling a user switches their personal key off in the disable's own
+// transaction (with the edges told), so the key never outlives the account
+// when ending the memberships afterwards fails.
+func TestPersonalCredential_OffWhenTheUserIsDisabled(t *testing.T) {
+	svc, sink := credentialChangedService(t)
+	ctx := context.Background()
+	svc.Projects = failingMemberships{svc.ProjectsService()}
+	u := personalKeyUser(t, svc, "personal-disabled@example.test")
+	cred, err := svc.CreatePersonalCredential(ctx, u.ID, "")
+	require.NoError(t, err)
+	sink.take(t, 1)
+
+	_, err = svc.SetUserDisabled(0, u.ID, true)
+	require.NoError(t, err)
+	stored, err := svc.GetCredentialByID(cred.ID)
+	require.NoError(t, err)
+	assert.False(t, stored.Active)
+	assert.Equal(t, models.CredentialSuspendedMembershipRemoved, stored.SuspendedReason)
+	assert.Equal(t, edgeHash(t, cred.Secret), sink.take(t, 1)[0].Hash)
+}
