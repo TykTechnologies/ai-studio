@@ -162,7 +162,9 @@ link. For example, in a Slack message:
 
 Secret-bearing fields (`api_key`, `password`, `token`, `authorization`, ...)
 are replaced with `[REDACTED]` before the event is stored and before any
-template sees it; add your own key fragments with `WEBHOOKS_REDACT_KEYS`.
+template sees it; add your own key fragments with `WEBHOOKS_REDACT_KEYS`. URLs in any string value, whatever its key, also lose their user and
+password and the values of credential-looking query parameters
+(`?api_key=`, `?token=`, `?sig=`, ...), which become `REDACTED`.
 
 ## Verifying deliveries
 
