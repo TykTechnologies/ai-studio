@@ -31,7 +31,8 @@ func TestEdgeGateway_Projects(t *testing.T) {
 	now := time.Now()
 	keys := map[string]string{}
 	app := func(id uint, user uint, project uint, code string) {
-		a := &database.App{Name: fmt.Sprintf("app-%d", id), UserID: user, IsActive: true, ProjectID: project, ProjectCode: code}
+		a := &database.App{Name: fmt.Sprintf("app-%d", id), UserID: user, IsActive: true, ProjectID: project, ProjectCode: code,
+			ManagedByProject: project != 0}
 		a.ID = id
 		require.NoError(t, db.Create(a).Error)
 		require.NoError(t, db.Create(&database.AppLLM{AppID: id, LLMID: llm.ID, IsActive: true}).Error)

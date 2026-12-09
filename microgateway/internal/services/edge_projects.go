@@ -105,7 +105,10 @@ func (e *EdgeProjects) memberApp(appID uint) bool {
 }
 
 // resolvePersonal is the hub's resolvePersonal over the edge's database: the
-// user's App in the project the code names, or in the default project.
+// user's member App in the project the code names, or in the default
+// project. Only member Apps (managed_by_project) serve personal keys: an
+// ordinary App the user owns that is pinned to the project does not, so a
+// non-member or a suspended member is refused here as on the hub.
 func (e *EdgeProjects) resolvePersonal(ctx context.Context, cred *models.Credential, code string) (*projects.Resolution, error) {
 	if cred.UserID == nil || *cred.UserID == 0 {
 		return nil, projects.ErrProjectNotAllowed
@@ -121,7 +124,7 @@ func (e *EdgeProjects) resolvePersonal(ctx context.Context, cred *models.Credent
 		return projects.ErrProjectNotAllowed.WithMessage(fmt.Sprintf("you are not an active member of project %s", quoteCode(code)))
 	}
 
-	q := db.Where("user_id = ? AND project_id <> 0", userID)
+	q := db.Where("user_id = ? AND project_id <> 0 AND managed_by_project = ?", userID, true)
 	if code == "" {
 		// The default project the hub sent with this key.
 		var key database.SyncedCredential
