@@ -77,7 +77,7 @@ func testReencryptStoredCredentials(t *testing.T, db *gorm.DB) {
 
 	n, err := ReencryptStoredCredentials(db)
 	require.NoError(t, err)
-	assert.Zero(t, n, "standard builds do not sweep")
+	assert.Zero(t, n, "a standard build leaves v2 values alone")
 
 	secrets.ForceFIPSModeForTest(t)
 	n, err = ReencryptStoredCredentials(db)
@@ -127,4 +127,67 @@ func TestReencryptStoredCredentials_DoesNotRevertAConcurrentChange(t *testing.T)
 	require.NoError(t, res.Error)
 	assert.Zero(t, res.RowsAffected, "the compare-and-swap the sweep uses refuses a stale row")
 	assert.Equal(t, changed, rawColumn(t, db, "llms", "api_key", l.ID))
+}
+
+// Upgrade from a release that wrote legacy AES-CFB values: a standard build's
+// sweeps (the Secret table and every other encrypted column) move them to v2,
+// reads return the plaintext, and a legacy value read normally afterwards
+// (outside the start-up window) is refused rather than decrypted.
+func TestReencryptStoredCredentials_StandardBuildMovesLegacyToV2(t *testing.T) {
+	if fips140.Enabled() {
+		t.Skip("a standard build")
+	}
+	t.Setenv("TYK_AI_SECRET_KEY", "credentials-unit-test-key")
+	db := setupTestDB(t)
+	legacy := func(p string) string { return secrets.LegacyEncryptValueForTest(t, p) }
+
+	l := bedrockLLM("Bedrock")
+	require.NoError(t, l.Create(db))
+	w := &WebhookTarget{Name: "hook", URL: "https://example.com/hook", SigningSecret: "whsec-unit-test-signing"}
+	require.NoError(t, db.Create(w).Error)
+	meta, err := json.Marshal(map[string]any{"aws_access_key_id": legacy(fakeAccessKey), "aws_secret_access_key": legacy(fakeSecretKey), "aws_region": "us-east-1"})
+	require.NoError(t, err)
+	require.NoError(t, db.Exec("UPDATE llms SET api_key = ?, metadata = ?, resource_signing_secret = ? WHERE id = ?",
+		legacy(fakeAPIKey), string(meta), legacy("signing-unit-test"), l.ID).Error)
+	require.NoError(t, db.Exec("UPDATE webhook_targets SET signing_secret = ? WHERE id = ?", legacy("whsec-unit-test-signing"), w.ID).Error)
+	require.NoError(t, db.AutoMigrate(&secrets.Secret{}))
+	sec := &secrets.Secret{VarName: "LEGACY_KEY", Value: "placeholder"}
+	require.NoError(t, db.Create(sec).Error)
+	require.NoError(t, db.Exec("UPDATE secrets SET value = ? WHERE id = ?", strings.TrimPrefix(legacy("sk-legacy-secret"), "$ENC/"), sec.ID).Error)
+	require.Equal(t, "legacy", encVersion(rawColumn(t, db, "llms", "api_key", l.ID)))
+
+	n, err := secrets.ReencryptLegacySecrets(db)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n, "the Secret row")
+	n, err = ReencryptStoredCredentials(db)
+	require.NoError(t, err)
+	assert.Equal(t, 5, n, "api_key, two metadata credentials, the resource signing secret, the webhook signing secret")
+
+	assert.Equal(t, "v2", encVersion(rawColumn(t, db, "llms", "api_key", l.ID)))
+	assert.Equal(t, "v2", encVersion(rawColumn(t, db, "llms", "resource_signing_secret", l.ID)))
+	assert.Equal(t, "v2", encVersion(rawColumn(t, db, "webhook_targets", "signing_secret", w.ID)))
+	raw := rawLLM(t, db, l.ID)
+	assert.Equal(t, "v2", encVersion(raw.Metadata["aws_secret_access_key"].(string)))
+	assert.Equal(t, "v2", encVersion(raw.Metadata["aws_access_key_id"].(string)))
+	assert.True(t, strings.HasPrefix(rawColumn(t, db, "secrets", "value", sec.ID), "v2:"))
+
+	var got LLM
+	require.NoError(t, db.First(&got, l.ID).Error)
+	assert.Equal(t, fakeAPIKey, got.APIKey)
+	assert.Equal(t, fakeSecretKey, got.Metadata["aws_secret_access_key"])
+	gotSecret, err := secrets.GetSecretByID(db, sec.ID, false)
+	require.NoError(t, err)
+	assert.Equal(t, "sk-legacy-secret", gotSecret.Value)
+
+	n, err = ReencryptStoredCredentials(db)
+	require.NoError(t, err)
+	assert.Zero(t, n, "idempotent")
+
+	// A legacy value read normally after the sweep is refused.
+	stray := legacy("sk-stray")
+	assert.NotEqual(t, "sk-stray", secrets.DecryptValue(stray))
+	require.NoError(t, db.Exec("UPDATE secrets SET value = ? WHERE id = ?", strings.TrimPrefix(stray, "$ENC/"), sec.ID).Error)
+	_, err = secrets.GetSecretByID(db, sec.ID, false)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "legacy AES-CFB value is no longer read")
 }

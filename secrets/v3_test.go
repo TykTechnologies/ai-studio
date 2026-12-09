@@ -57,6 +57,12 @@ func TestEveryFormatDecryptsInEveryMode(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, plaintext, got)
 		}
+		_, err := decrypt("fixture-key", legacyFixture)
+		if !fipsEnforced() {
+			assert.ErrorIs(t, err, errLegacyRefused, "outside the start-up window")
+		}
+		closeWindow := OpenLegacyReadWindow()
+		defer closeWindow()
 		got, err := decrypt("fixture-key", legacyFixture)
 		if fipsEnforced() {
 			assert.ErrorIs(t, err, errLegacyUnderEnforcement)

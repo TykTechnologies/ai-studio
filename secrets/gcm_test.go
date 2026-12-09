@@ -107,14 +107,36 @@ func legacyCFBEncrypt(t *testing.T, keyString, plaintext string) string {
 	return base64.URLEncoding.EncodeToString(ciphertext)
 }
 
-func TestLegacyCFBValuesStillDecrypt(t *testing.T) {
+// openLegacyReads opens a legacy read window for the test.
+func openLegacyReads(t *testing.T) {
+	t.Helper()
+	t.Cleanup(OpenLegacyReadWindow())
+}
+
+// Legacy AES-CFB values are read by the sweep, and by normal reads only while
+// a legacy read window is open (start-up until the sweep ends).
+func TestLegacyCFBValuesReadOnlyInWindowOrSweep(t *testing.T) {
 	if fipsEnforced() {
 		t.Skip("under fips140=only legacy values are read only by the re-encryption sweep")
 	}
 	legacy := legacyCFBEncrypt(t, "legacy-key", "old-secret-value")
-	dec, err := decrypt("legacy-key", legacy)
-	require.NoError(t, err)
+
+	_, err := decrypt("legacy-key", legacy)
+	require.ErrorIs(t, err, errLegacyRefused, "a normal read outside the window is refused")
+	assert.Contains(t, err.Error(), "re-encryption")
+
+	dec, err := decryptForMigration("legacy-key", legacy)
+	require.NoError(t, err, "the sweep reads it")
 	assert.Equal(t, "old-secret-value", dec)
+
+	closeWindow := OpenLegacyReadWindow()
+	dec, err = decrypt("legacy-key", legacy)
+	require.NoError(t, err, "a normal read inside the window works")
+	assert.Equal(t, "old-secret-value", dec)
+	closeWindow()
+	closeWindow() // idempotent: does not close another window
+	_, err = decrypt("legacy-key", legacy)
+	assert.ErrorIs(t, err, errLegacyRefused, "refused again once the window closes")
 }
 
 func TestDecryptValueHandlesBothFormats(t *testing.T) {
@@ -122,9 +144,9 @@ func TestDecryptValueHandlesBothFormats(t *testing.T) {
 
 	// Legacy "$ENC/" value written by the old code
 	legacy := "$ENC/" + legacyCFBEncrypt(t, "env-key", "legacy-payload")
-	if fipsEnforced() {
-		assert.Equal(t, legacy, DecryptValue(legacy), "under fips140=only a legacy value is not read outside the sweep")
-	} else {
+	assert.Equal(t, legacy, DecryptValue(legacy), "a legacy value is not read outside the sweep or the start-up window")
+	if !fipsEnforced() {
+		openLegacyReads(t)
 		assert.Equal(t, "legacy-payload", DecryptValue(legacy))
 	}
 
