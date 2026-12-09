@@ -95,6 +95,13 @@ func (s *Service) checkAppProjectChange(app *models.App, o appOptions) (bool, er
 	return true, nil
 }
 
+// AppsRequireProject reports whether require_project is on: an unpinned
+// ordinary App cannot be created by an administrator or approved. Token
+// auto-provisioning (Enterprise) reads it through an optional interface:
+// under it, a provisioned App is created as self-service and waits for an
+// administrator to pin and approve it (DESIGN D16).
+func (s *Service) AppsRequireProject() bool { return s.ProjectsService().RequireProject() }
+
 // requireAppProject refuses approving (activating) an unpinned ordinary App
 // while require_project is on.
 func (s *Service) requireAppProject(app *models.App) error {
