@@ -1276,6 +1276,8 @@ func (a *API) setupRoutes() error {
 	// them to their own projects (DESIGN 13.5).
 	v1.InWorkspace().ProjectRole(authz.ProjectCoordinator).GET("/analytics/projects/export/chargeback", authz.Read("projects"), a.exportProjectChargeback)
 	v1.InWorkspace().ProjectRole(authz.ProjectCoordinator).GET("/analytics/projects/export/records", authz.Read("projects"), a.exportProjectRecords)
+	// Governance reads (DESIGN section 13), scoped the same way.
+	a.registerProjectGovernanceRoutes(v1)
 	v1.GET("/analytics/budget-usage-for-app", authz.Read("analytics"), a.getBudgetUsageForApp)
 	v1.GET("/analytics/app-interactions-over-time", authz.Read("analytics"), a.getAppInteractionsOverTime)
 	v1.GET("/analytics/apps-for-model", authz.Read("analytics"), a.getAppsForModel)
