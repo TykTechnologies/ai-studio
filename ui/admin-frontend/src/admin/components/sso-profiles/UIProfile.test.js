@@ -73,6 +73,7 @@ describe('UIProfile', () => {
         UserGroupMapping: {},
         UserGroupSeparator: "",
         SSOOnlyForRegisteredUsers: false,
+        LinkExistingUsers: false,
         NewUserShowPortal: true,
         NewUserShowChat: true,
       });
@@ -153,6 +154,7 @@ describe('UIProfile', () => {
         UserGroupMapping: { admin: '1', user: '2' },
         UserGroupSeparator: ',',
         SSOOnlyForRegisteredUsers: true,
+        LinkExistingUsers: false,
         NewUserShowPortal: true,
         NewUserShowChat: false,
         ProviderConstraints: {
@@ -180,6 +182,8 @@ describe('UIProfile', () => {
       expect(uiProfile).toEqual({
         ID: '123',
         SSOOnlyForRegisteredUsers: false,
+        // An older backend sends no link_existing_users: off.
+        LinkExistingUsers: false,
         // Absent provisioning defaults are read as "show"
         NewUserShowPortal: true,
         NewUserShowChat: true
@@ -259,6 +263,16 @@ describe('UIProfile', () => {
 
       expect(apiRequest.data.attributes.new_user_show_portal).toBe(true);
       expect(apiRequest.data.attributes.new_user_show_chat).toBe(true);
+    });
+
+    test('round-trips link_existing_users, and leaves it out when the UI profile has none', () => {
+      const ui = mapApiToUIProfile({ data: { attributes: { profile_id: '1', link_existing_users: true } } });
+      expect(ui.LinkExistingUsers).toBe(true);
+      expect(mapUIProfileToApi(ui).data.attributes.link_existing_users).toBe(true);
+      expect(mapUIProfileToApi({ ...ui, LinkExistingUsers: false }).data.attributes.link_existing_users).toBe(false);
+      // Removed from the JSON: not sent, so the server keeps the stored value.
+      const req = JSON.parse(JSON.stringify(mapUIProfileToApi({ ID: '1' })));
+      expect('link_existing_users' in req.data.attributes).toBe(false);
     });
 
     test('handles null ProviderConstraints', () => {

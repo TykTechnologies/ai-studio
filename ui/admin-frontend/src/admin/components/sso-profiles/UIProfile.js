@@ -55,6 +55,8 @@ export const createEmptyProfile = () => ({
   UserGroupMapping: {},
   UserGroupSeparator: "",
   SSOOnlyForRegisteredUsers: false,
+  // Sign in to an existing local account with the same email (off by default).
+  LinkExistingUsers: false,
   // Provisioning defaults for users this profile creates on first login.
   NewUserShowPortal: true,
   NewUserShowChat: true,
@@ -94,6 +96,7 @@ export const mapApiToUIProfile = (apiResponse) => {
   if (attributes.user_group_separator) profile.UserGroupSeparator = attributes.user_group_separator;
   
   profile.SSOOnlyForRegisteredUsers = attributes.sso_only_for_registered_users;
+  profile.LinkExistingUsers = attributes.link_existing_users ?? false;
   // Older backends do not send these; treat absence as "show".
   profile.NewUserShowPortal = attributes.new_user_show_portal ?? true;
   profile.NewUserShowChat = attributes.new_user_show_chat ?? true;
@@ -138,6 +141,8 @@ export const mapUIProfileToApi = (uiProfile) => {
         user_group_mapping: uiProfile.UserGroupMapping,
         user_group_separator: uiProfile.UserGroupSeparator,
         sso_only_for_registered_users: uiProfile.SSOOnlyForRegisteredUsers,
+        // Absent (removed from the JSON) keeps the stored setting.
+        link_existing_users: uiProfile.LinkExistingUsers,
         new_user_show_portal: uiProfile.NewUserShowPortal ?? true,
         new_user_show_chat: uiProfile.NewUserShowChat ?? true
       }
