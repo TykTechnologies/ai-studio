@@ -169,6 +169,25 @@ func TestOAuthTokenService(t *testing.T) {
 		require.Zero(t, live)
 	})
 
+	t.Run("a redeemed code is used; it, an expired and an unknown code are not redeemable", func(t *testing.T) {
+		_, code := redeem(t)
+		_, err := services.NewAuthCodeService(db).GetValidAuthCodeByCode(code)
+		require.EqualError(t, err, "authorization code has already been used")
+
+		row, expired, err := services.NewAuthCodeService(db).CreateAuthCode(services.CreateAuthCodeArgs{
+			ClientID: "family-client", UserID: user.ID, RedirectURI: "https://client.example.com/cb",
+			Scope: "mcp", ExpiresIn: -time.Minute, CodeChallenge: "c", CodeChallengeMethod: "S256", AppID: &appID,
+		})
+		require.NoError(t, err)
+		for _, c := range []string{code, expired, "no-such-code"} {
+			_, err := tokens.RedeemAuthCode(c, row)
+			require.ErrorIs(t, err, services.ErrAuthCodeNotRedeemable, c)
+		}
+		var minted int64
+		require.NoError(t, db.Model(&models.AccessToken{}).Where("family_id = ''").Count(&minted).Error)
+		require.Zero(t, minted, "a refused redemption issues nothing")
+	})
+
 	t.Run("an unused, unknown or expired code revokes nothing", func(t *testing.T) {
 		code, _ := newRedeemableCode(t, db, user.ID, &appID)
 		revoked, err := tokens.RevokeReusedAuthCode(code)
@@ -272,4 +291,36 @@ func TestOAuthTokenService_RevocationEvent(t *testing.T) {
 		t.Fatalf("unexpected event %s", ev.Payload)
 	case <-time.After(100 * time.Millisecond):
 	}
+}
+
+// Concurrent redemptions of one authorization code: exactly one is issued
+// tokens. The redemption used to be a read followed by a Save, so several
+// requests could pass the read and each be issued a token.
+func TestRedeemAuthCode_ConcurrentExactlyOnce_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		user := models.User{Email: "authcode-race@example.com", Name: "Race"}
+		require.NoError(t, db.Create(&user).Error)
+		appID := uint(9)
+		tokens := services.NewOAuthTokenService(db, time.Hour, time.Hour)
+		code, row := newRedeemableCode(t, db, user.ID, &appID)
+
+		const n = 10
+		pgtest.WarmPool(t, db, n)
+		errs := pgtest.Concurrently(n, func(int) error {
+			_, err := tokens.RedeemAuthCode(code, row)
+			return err
+		})
+		won := 0
+		for _, err := range errs {
+			if err == nil {
+				won++
+				continue
+			}
+			require.ErrorIs(t, err, services.ErrAuthCodeNotRedeemable)
+		}
+		require.Equal(t, 1, won, "exactly one concurrent redemption must succeed: %v", errs)
+		var issued int64
+		require.NoError(t, db.Model(&models.AccessToken{}).Count(&issued).Error)
+		require.EqualValues(t, 1, issued, "only the winning redemption issues a token")
+	})
 }

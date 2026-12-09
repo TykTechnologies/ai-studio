@@ -69,9 +69,6 @@ func (m *MockAuthCodeService) GetValidAuthCodeByCode(codeValue string) (*models.
 	}
 	return args.Get(0).(*models.AuthCode), args.Error(1)
 }
-func (m *MockAuthCodeService) MarkAuthCodeAsUsed(codeValue string) error {
-	return m.Called(codeValue).Error(0)
-}
 
 // MockAccessTokenService (remains the same)
 type MockAccessTokenService struct{ mock.Mock }
