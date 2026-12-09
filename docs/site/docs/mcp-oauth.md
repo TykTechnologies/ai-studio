@@ -47,6 +47,8 @@ The redirect URI is where the authorization code is sent, so registration accept
 
 A refused registration gets `400` with the RFC 7591 error `invalid_redirect_uri` and a description naming the URI and the rule it broke. At authorize, the `redirect_uri` must match a registered one exactly.
 
+The same rules apply to clients registered before 2.4.0. When such a client uses a redirect URI the rules refuse, `/oauth/authorize` answers `400 invalid_request` without redirecting, and the description asks to re-register the client. `/oauth/token` answers `invalid_grant` for it. Re-register the client with an accepted redirect URI.
+
 ### Limiting registration to known clients
 
 To accept only the clients you expect, set `OAUTH_REGISTRATION_POLICY=allowlist` and list the allowed redirect targets in `OAUTH_REGISTRATION_REDIRECT_HOSTS`, separated by commas:
@@ -59,7 +61,7 @@ OAUTH_REGISTRATION_POLICY=allowlist
 OAUTH_REGISTRATION_REDIRECT_HOSTS=localhost,127.0.0.1,cursor:,vscode:
 ```
 
-A redirect URI must still pass the rules in the table. AI Studio refuses to start when `OAUTH_REGISTRATION_POLICY` is set to anything other than `open` or `allowlist`, or when it is `allowlist` with an empty host list. The policy applies to new registrations; clients registered earlier keep their redirect URIs.
+A redirect URI must still pass the rules in the table. AI Studio refuses to start when `OAUTH_REGISTRATION_POLICY` is set to anything other than `open` or `allowlist`, or when it is `allowlist` with an empty host list. The allowlist is checked at registration, at authorize and at the token endpoint, so turning it on also stops registered clients whose redirect URIs it does not list.
 
 ## The consent page
 
@@ -67,7 +69,7 @@ Below the requested permissions, the consent page says where the access goes on 
 
 - **a loopback address**, because any program on the user's computer listening on that port receives the access;
 - **a private-use scheme**, because any installed application can claim the scheme;
-- **a URI registered before the redirect policy** that the policy would refuse today.
+- **a sign-in started before the upgrade** whose redirect URI the policy now refuses (this lasts at most 15 minutes).
 
 Users should allow access only when they started the sign-in themselves, from the application whose name is shown.
 
