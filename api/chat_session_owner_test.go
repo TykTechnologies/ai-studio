@@ -15,22 +15,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// noChatsFor gives the users in denied no chats, as Enterprise does for a
-// user whose groups are not given the chat; everyone else gets what the
-// edition's service returns.
-type noChatsFor struct {
+// groupFiltering turns on group-based access in either edition, as
+// Enterprise does: a user may open the chats their groups are given.
+type groupFiltering struct {
 	group_access.Service
-	denied map[uint]bool
 }
 
-func (s noChatsFor) GetUserEntitlements(userID uint) (*group_access.Entitlements, error) {
-	ent, err := s.Service.GetUserEntitlements(userID)
-	if err != nil || !s.denied[userID] {
-		return ent, err
-	}
-	ent.Chats = nil
-	return ent, nil
-}
+func (groupFiltering) IsFilteringEnabled() bool { return true }
 
 type chatOwnerFixture struct {
 	a        *API
@@ -66,7 +57,7 @@ func newChatOwnerFixture(t *gotest.T) *chatOwnerFixture {
 	require.NoError(t, group.Create(db))
 	require.NoError(t, service.AddUserToGroup(owner.ID, group.ID))
 	require.NoError(t, service.AddUserToGroup(other.ID, group.ID))
-	service.GroupAccessService = noChatsFor{Service: group_access.NewService(db), denied: map[uint]bool{outsider.ID: true}}
+	service.GroupAccessService = groupFiltering{Service: group_access.NewService(db)}
 
 	chat := &models.Chat{
 		LLM:         &models.LLM{Name: "Dummy LLM", Vendor: models.MOCK_VENDOR, Active: true},
@@ -116,6 +107,30 @@ func TestChatSessionStart_RequiresChatEntitlement(t *gotest.T) {
 
 	// The entitled user still starts sessions.
 	f.newSession(t)
+}
+
+// CanAccessChat gives the chats Enterprise's GetUserEntitlements gives: an
+// admin any chat, a member the chats of their live groups, nobody a chat that
+// does not exist or a deleted group's chat.
+func TestCanAccessChat_MatchesEntitlements(t *gotest.T) {
+	f := newChatOwnerFixture(t)
+	svc := f.a.service
+	can := func(u *models.User, chatID uint) bool {
+		t.Helper()
+		ok, err := svc.CanAccessChat(u.ID, chatID)
+		require.NoError(t, err)
+		return ok
+	}
+	assert.True(t, can(f.owner, f.chat.ID))
+	assert.False(t, can(f.outsider, f.chat.ID))
+	assert.False(t, can(f.owner, f.chat.ID+1000))
+
+	admin := &models.User{Email: "admin@test.com", Name: "Admin", EmailVerified: true, IsAdmin: true}
+	require.NoError(t, admin.Create(svc.DB))
+	assert.True(t, can(admin, f.chat.ID))
+
+	require.NoError(t, svc.DB.Delete(&models.Group{}, f.chat.Groups[0].ID).Error)
+	assert.False(t, can(f.owner, f.chat.ID))
 }
 
 // C-M3: another user's session ID gets nothing on any chat route, whether the

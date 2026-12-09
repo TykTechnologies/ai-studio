@@ -665,12 +665,12 @@ var errChatSessionNotFound = errors.New("chat session not found")
 // hasChatAccess reports whether userID may use the chat: it is among the
 // chats their groups give them (every chat in CE), or they are an admin.
 func (a *API) hasChatAccess(userID, chatID uint) bool {
-	ent, err := a.service.GetUserEntitlements(userID)
+	ok, err := a.service.CanAccessChat(userID, chatID)
 	if err != nil {
-		slog.Error("chat access: failed to load entitlements", "user_id", userID, "error", err)
+		slog.Error("chat access: failed to check entitlement", "user_id", userID, "chat_id", chatID, "error", err)
 		return false
 	}
-	return ent.HasChatAccess(chatID)
+	return ok
 }
 
 // sessionBelongsTo reports whether sessionID is userID's chat session: a
