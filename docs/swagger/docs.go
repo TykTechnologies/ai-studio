@@ -9569,6 +9569,58 @@ const docTemplate = `{
                 }
             }
         },
+        "/common/projects/{id}/usage": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The caller's own spend this period against their allocation, last use and 30-day requests, and the project's ceiling as a percentage. Never another member's spend. Someone else's project answers 404. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "My usage in a project",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.MyProjectUsageBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/common/sessions/{session_id}/messages": {
             "get": {
                 "description": "Get paginated messages for a given session ID, ordered from oldest to newest",
@@ -32799,7 +32851,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Create a new user with the provided information. A person's password must meet the password policy served in /auth/config as password_policy (at least 8 characters with an uppercase letter, a lowercase letter, a digit and a special character, i.e. any character outside A-Z, a-z and 0-9); otherwise 400 with the policy message and no user is created. Optional data.attributes.role_ids (Enterprise) binds roles; it needs roles:write, checked before the user is created. Optional data.attributes.account_type \"service\" creates a service account: send only name (and is_admin, role_ids); its email (svc-...@service-account.invalid) and API key are generated, the key is returned once in this response, and it has no password, Portal, Chat, teams or notifications (422 service_account otherwise).",
+                "description": "Create a new user with the provided information. A person's password must meet the password policy served in /auth/config as password_policy (at least 8 characters with an uppercase letter, a lowercase letter, a digit and a special character, i.e. any character outside A-Z, a-z and 0-9); otherwise 400 with the policy message and no user is created. Optional data.attributes.role_ids (Enterprise) binds roles; it needs roles:write, checked before the user is created. Optional data.attributes.account_type \"service\" creates a service account: send only name (and is_admin, role_ids); its email (svc-...@service-account.invalid) and API key are generated, the key is returned once in this response, and it has no password, Portal, Chat, teams or notifications (422 service_account otherwise). is_admin true needs a full administrator (403).",
                 "consumes": [
                     "application/json"
                 ],
@@ -32959,7 +33011,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Update an existing user's information. account_type cannot change; a service account's email and password cannot be set, nor Portal, Chat, notifications or teams (422). A password is not set here: a non-empty password is refused with 422 password_not_patchable naming POST /users/{id}/password and POST /users/{id}/password-reset.",
+                "description": "Update an existing user's information. account_type cannot change; a service account's email and password cannot be set, nor Portal, Chat, notifications or teams (422). A password is not set here: a non-empty password is refused with 422 password_not_patchable naming POST /users/{id}/password and POST /users/{id}/password-reset. Changing is_admin, or any change to an administrator, needs a full administrator (403).",
                 "consumes": [
                     "application/json"
                 ],
@@ -33001,6 +33053,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
                     "422": {
                         "description": "Unprocessable Entity",
                         "schema": {
@@ -33023,7 +33081,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Clear a user's API key. The key stops working immediately; the user shows as having none issued.",
+                "description": "Clear a user's API key. The key stops working immediately; the user shows as having none issued. An administrator's key needs a full administrator (403).",
                 "produces": [
                     "application/json"
                 ],
@@ -33049,6 +33107,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -33268,7 +33332,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "An administrator sets another user's password (or their own). The password must meet the password policy (see /auth/config password_policy); otherwise 400 with the policy message and nothing changes. The user's live session and any pending reset token end; the API key is kept. When callers set their own password over a session, the session is re-issued so they stay signed in. Refused with 422 for a service account (service_account) and a host user (host_user); SSO-provisioned users may be given a password. Only an Owner (without roles, the Super Admin) can set an Owner's password (403). Administrator targets need users:write.",
+                "description": "An administrator sets another user's password (or their own). The password must meet the password policy (see /auth/config password_policy); otherwise 400 with the policy message and nothing changes. The user's live session and any pending reset token end; the API key is kept. When callers set their own password over a session, the session is re-issued so they stay signed in. Refused with 422 for a service account (service_account) and a host user (host_user); SSO-provisioned users may be given a password. Only an Owner (without roles, the Super Admin) can set an Owner's password (403). Administrator targets need a full administrator.",
                 "consumes": [
                     "application/json"
                 ],
@@ -33338,7 +33402,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sends the user the same reset link as /auth/forgot-password, so the administrator never knows the new password. The password does not change until the user follows the link. Refused with 422 for a service account (service_account), a host user (host_user) and a disabled user (user_disabled). Only an Owner (without roles, the Super Admin) can send an Owner a reset email (403). Administrator targets need users:write.",
+                "description": "Sends the user the same reset link as /auth/forgot-password, so the administrator never knows the new password. The password does not change until the user follows the link. Refused with 422 for a service account (service_account), a host user (host_user) and a disabled user (user_disabled). Only an Owner (without roles, the Super Admin) can send an Owner a reset email (403). Administrator targets need a full administrator.",
                 "produces": [
                     "application/json"
                 ],
@@ -33399,7 +33463,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Issue a new API key for a user, replacing any existing one. Refused for SSO-provisioned users unless ALLOW_SSO_USER_API_KEYS is set.",
+                "description": "Issue a new API key for a user, replacing any existing one. Refused for SSO-provisioned users unless ALLOW_SSO_USER_API_KEYS is set. An administrator's key needs a full administrator (403).",
                 "consumes": [
                     "application/json"
                 ],
@@ -39780,6 +39844,40 @@ const docTemplate = `{
             "properties": {
                 "data": {
                     "$ref": "#/definitions/api.MyProjectView"
+                }
+            }
+        },
+        "api.MyProjectUsage": {
+            "type": "object",
+            "properties": {
+                "ceiling_mixed_currency": {
+                    "type": "boolean"
+                },
+                "ceiling_percentage": {
+                    "description": "CeilingPercentage is the project's spend this period as a percent of\nits budget ceiling: nil without a ceiling, when spend is not tracked,\nor when the period mixes currencies (CeilingMixedCurrency).",
+                    "type": "number"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "spend_tracked": {
+                    "type": "boolean"
+                },
+                "usage": {
+                    "description": "Usage is nil while the membership has no member App.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.AppUsageSummary"
+                        }
+                    ]
+                }
+            }
+        },
+        "api.MyProjectUsageBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.MyProjectUsage"
                 }
             }
         },
