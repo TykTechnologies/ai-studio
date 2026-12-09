@@ -206,7 +206,7 @@ ORDER BY n DESC;
 
 The Compliance dashboard (`/admin/compliance`) was extended in v2.1 to surface compliance events alongside the existing blocked-request data.
 
-Each panel loads on its own and appears as soon as its data arrives. A request that fails shows its error in its own panel, and the rest of the page still loads. The Policy Violations, Budget Compliance and Errors tabs fetch their data when they are opened.
+Each panel loads on its own and appears as soon as its data arrives. A request that fails shows its error in its own panel, and the rest of the page still loads. The Policy Violations tab is open by default, so its data loads with the page; the Budget Compliance and Errors tabs fetch theirs when they are opened.
 
 ### Summary cards
 
@@ -225,7 +225,7 @@ The summary is split into three counters:
 
 The timeline chart merges both streams. The per-app violation list unions events into the aggregation, so apps that only ever flag (and never block) appear in the drill-down.
 
-The gateway records whether a request was a policy block, and the kind of block, when it writes the proxy log (`proxy_logs.blocked` and `block_type`). It classifies the response body the client was sent, so blocks are counted even when bodies are not stored (`dont_log_bodies`, or `ANALYTICS_STORE_RESPONSES=false` on an edge). Rows written before this was recorded, or by an older edge, have no flag, and the dashboard classifies them from their stored body instead. The drill-down lists exactly the requests the tab counts: the policy blocks, plus authentication failures (401s). Each App's violation types list every type recorded in the window.
+The gateway records whether a request was a policy block, and the kind of block, when it writes the proxy log (`proxy_logs.blocked` and `block_type`). It classifies the response body the client was sent, so blocks are counted even when bodies are not stored (`dont_log_bodies`, or `ANALYTICS_STORE_RESPONSES=false` on an edge). Rows written before this was recorded, or by an older edge, have no flag, and the dashboard classifies them as before: a 403 is a block, and a 400 is a block when a guardrail block event names its request ID or its stored body shows a filter or guardrail block. The drill-down lists exactly the requests the tab counts: the policy blocks, plus authentication failures (401s). Each App's violation types list every type recorded in the window.
 
 ### Guardrail event metadata
 
