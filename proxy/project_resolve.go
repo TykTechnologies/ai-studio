@@ -2,12 +2,14 @@ package proxy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	bedrockVendor "github.com/TykTechnologies/midsommar/v2/vendors/bedrock"
 	"github.com/rs/zerolog/log"
 )
 
@@ -118,23 +120,52 @@ func (cv *CredentialValidator) resolveProject(w http.ResponseWriter, r *http.Req
 }
 
 // refuseProject answers a project refusal in the error envelope of the API
-// the client speaks: Anthropic's on the Anthropic Messages bridge and on the
-// native /llm/ routes of an Anthropic LLM (the client there speaks the
-// vendor's API, so the vendor's shape wins), OpenAI's everywhere else.
+// the client speaks. On the native /llm/ routes the client speaks the
+// vendor's API, so the vendor's envelope wins: Anthropic's for an
+// Anthropic LLM, the AWS JSON protocol's for Bedrock. The Anthropic
+// Messages bridge answers in Anthropic's; everything else (the OpenAI
+// bridges, OpenAI-shaped native routes, and native routes of vendors the
+// gateway has no error envelope for) in OpenAI's.
 func (cv *CredentialValidator) refuseProject(w http.ResponseWriter, r *http.Request, pe *projects.Error) {
-	writeProjectError(w, r, pe, strings.HasPrefix(r.URL.Path, "/anthropic/") || cv.nativeAnthropic(r))
+	if strings.HasPrefix(r.URL.Path, "/anthropic/") {
+		writeProjectError(w, r, pe, true)
+		return
+	}
+	switch cv.nativeVendor(r) {
+	case models.ANTHROPIC:
+		writeProjectError(w, r, pe, true)
+	case models.BEDROCK:
+		writeBedrockProjectError(w, r, pe)
+	default:
+		writeProjectError(w, r, pe, false)
+	}
 }
 
-// nativeAnthropic reports whether r is on a native /llm/ route of an
-// Anthropic LLM.
-func (cv *CredentialValidator) nativeAnthropic(r *http.Request) bool {
+// nativeVendor is the vendor of the LLM a native /llm/ route names, or ""
+// for any other path.
+func (cv *CredentialValidator) nativeVendor(r *http.Request) models.Vendor {
 	if cv.p == nil {
-		return false
+		return ""
 	}
 	t := targetFromPath(r.URL.Path)
 	if t.kind != targetLLM {
-		return false
+		return ""
 	}
-	llm, ok := cv.p.GetLLM(t.slug)
-	return ok && llm != nil && llm.Vendor == models.ANTHROPIC
+	if llm, ok := cv.p.GetLLM(t.slug); ok && llm != nil {
+		return llm.Vendor
+	}
+	return ""
+}
+
+// writeBedrockProjectError writes a project refusal as an AWS JSON protocol
+// error, which the AWS SDKs read: the error type in X-Amzn-ErrorType
+// (AccessDeniedException for a 403, ValidationException for a 400) and
+// {"message": ...}. The message starts with the code.
+func writeBedrockProjectError(w http.ResponseWriter, r *http.Request, pe *projects.Error) {
+	msg := string(pe.Code) + ": " + pe.Message
+	log.Warn().Ctx(r.Context()).Str("code", string(pe.Code)).Int("status", pe.Status).Msg("project refusal")
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set(bedrockVendor.ErrorTypeHeader, bedrockVendor.ErrorType(pe.Status))
+	w.WriteHeader(pe.Status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"message": msg})
 }

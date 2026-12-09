@@ -313,8 +313,21 @@ func TestProjectHeader_AnthropicBridge(t *testing.T) {
 		})
 	}
 
+	// The native Bedrock route (SigV4-shaped key, the API-key branch):
+	// served as the member App, and a refusal is an AWS JSON protocol error.
+	sig := "AWS4-HMAC-SHA256 Credential=" + h.apiKey + "/20261019/us-east-1/bedrock/aws4_request, SignedHeaders=host, Signature=x"
+	native := "/llm/rest/primary/model/anthropic.claude-3/converse"
+	converse := `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`
+	resp, body := h.post(native, converse, "Authorization", sig, projects.HeaderProject, "APL-B")
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	assert.Equal(t, "APL-B", resp.Header.Get(projects.HeaderProject))
+	resp, body = h.post(native, converse, "Authorization", sig, projects.HeaderProject, "NOPE")
+	require.Equal(t, http.StatusForbidden, resp.StatusCode, string(body))
+	assert.Equal(t, "AccessDeniedException", resp.Header.Get("X-Amzn-ErrorType"))
+	assert.Contains(t, string(body), `"message":"project_not_allowed: `)
+
 	// Refusals on the Anthropic bridge are in Anthropic's envelope.
-	resp, body := bedrockBridges[4].post(h, projects.HeaderProject, "NOPE", "Authorization", "")
+	resp, body = bedrockBridges[4].post(h, projects.HeaderProject, "NOPE", "Authorization", "")
 	require.Equal(t, http.StatusForbidden, resp.StatusCode, string(body))
 	assert.Contains(t, string(body), `"permission_error"`)
 	assert.Contains(t, string(body), "project_not_allowed")
@@ -361,9 +374,14 @@ func TestProjectHeader_AppKeys(t *testing.T) {
 // elsewhere. A gateway without projects refuses the header (never ignores
 // it); Community Edition refuses it with 400.
 func TestResolveProject_Envelopes(t *testing.T) {
-	claude := &models.LLM{Name: "claude", Vendor: models.ANTHROPIC}
-	gpt := &models.LLM{Name: "gpt", Vendor: models.OPENAI}
-	p := &Proxy{llms: map[string]*models.LLM{"claude": claude, "gpt": gpt}}
+	p := &Proxy{llms: map[string]*models.LLM{
+		"claude": {Name: "claude", Vendor: models.ANTHROPIC},
+		"gpt":    {Name: "gpt", Vendor: models.OPENAI},
+		"titan":  {Name: "titan", Vendor: models.BEDROCK},
+		"llama":  {Name: "llama", Vendor: models.OLLAMA},
+		"gemini": {Name: "gemini", Vendor: models.GOOGLEAI},
+		"vtx":    {Name: "vtx", Vendor: models.VERTEX},
+	}}
 	pid := uint(7)
 	f := &fakeProjects{codes: map[uint]string{pid: "APL-7"}}
 	cv := &CredentialValidator{service: &projectsService{ps: f}, p: p}
@@ -384,30 +402,59 @@ func TestResolveProject_Envelopes(t *testing.T) {
 		return w
 	}
 
-	for path, anthropic := range map[string]bool{
-		"/anthropic/r/v1/messages":          true,
-		"/llm/rest/claude/v1/messages":      true,
-		"/llm/stream/claude/v1/messages":    true,
-		"/llm/rest/gpt/v1/chat/completions": false,
-		"/ai/claude/v1/chat/completions":    false,
-		"/v1/chat/completions":              false,
-		"/llm/rest/unknown/v1/messages":     false,
-		"/datasource/docs":                  false,
-		"/tools/search/mcp":                 false,
+	// One case per vendor envelope. Google AI and Vertex have no error
+	// envelope helper in the gateway yet (deferred snag) and get OpenAI's,
+	// as every other gateway error on those routes does today.
+	const (
+		openAI    = "openai"
+		anthropic = "anthropic"
+		bedrock   = "bedrock"
+	)
+	for path, shape := range map[string]string{
+		"/anthropic/r/v1/messages":                    anthropic,
+		"/llm/rest/claude/v1/messages":                anthropic,
+		"/llm/stream/claude/v1/messages":              anthropic,
+		"/llm/call/claude/v1/messages":                anthropic,
+		"/llm/rest/titan/model/amazon.titan/converse": bedrock,
+		"/llm/call/titan/model/amazon.titan/converse": bedrock,
+		"/llm/rest/gpt/v1/chat/completions":           openAI,
+		"/llm/rest/llama/v1/chat/completions":         openAI,
+		"/llm/rest/gemini/v1beta/models/x:generate":   openAI,
+		"/llm/rest/vtx/v1/projects/p/x:generate":      openAI,
+		"/ai/claude/v1/chat/completions":              openAI,
+		"/ai/titan/v1/chat/completions":               openAI,
+		"/v1/chat/completions":                        openAI,
+		"/llm/rest/unknown/v1/messages":               openAI,
+		"/datasource/docs":                            openAI,
+		"/tools/search/mcp":                           openAI,
 	} {
 		w := run(cv, path, "OTHER", pinned)
 		require.Equal(t, http.StatusForbidden, w.Code, path)
-		if anthropic {
-			assert.Contains(t, w.Body.String(), `"type":"error"`, path)
-			assert.Contains(t, w.Body.String(), `"permission_error"`, path)
-		} else {
-			assert.Contains(t, w.Body.String(), `"code":"project_mismatch"`, path)
+		body := w.Body.String()
+		switch shape {
+		case anthropic:
+			assert.Contains(t, body, `"type":"error"`, path)
+			assert.Contains(t, body, `"permission_error"`, path)
+		case bedrock:
+			assert.Equal(t, "AccessDeniedException", w.Header().Get("X-Amzn-ErrorType"), path)
+			var aws map[string]string
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &aws), path)
+			assert.Contains(t, aws["message"], "project_mismatch", path)
+		default:
+			assert.Contains(t, body, `"code":"project_mismatch"`, path)
+			assert.Empty(t, w.Header().Get("X-Amzn-ErrorType"), path)
 		}
-		assert.Contains(t, w.Body.String(), "OTHER", path)
+		assert.Contains(t, body, "OTHER", path)
 	}
 
+	// A 400 on a Bedrock native route is a ValidationException.
+	ce := &CredentialValidator{service: &projectsService{ps: communityProjects{}}, p: p}
+	w := run(ce, "/llm/rest/titan/model/amazon.titan/converse", "APL-7", &models.App{ID: 2})
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Equal(t, "ValidationException", w.Header().Get("X-Amzn-ErrorType"))
+
 	// Its own code: the response names it.
-	w := run(cv, "/llm/rest/gpt/v1/chat/completions", "apl-7", pinned)
+	w = run(cv, "/llm/rest/gpt/v1/chat/completions", "apl-7", pinned)
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "APL-7", w.Header().Get(projects.HeaderProject))
 
@@ -423,7 +470,6 @@ func TestResolveProject_Envelopes(t *testing.T) {
 	assert.Equal(t, http.StatusOK, run(edge, "/llm/rest/gpt/v1/chat/completions", "", pinned).Code)
 
 	// Community Edition: the header is refused with 400.
-	ce := &CredentialValidator{service: &projectsService{ps: communityProjects{}}, p: p}
 	w = run(ce, "/ai/gpt/v1/chat/completions", "APL-7", &models.App{ID: 2})
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "enterprise_required")
