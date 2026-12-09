@@ -72,7 +72,7 @@ An edge sends captured content only over a verified TLS connection to Studio. Wi
 Edges receive the content settings and the fingerprint key from Studio in their configuration sync. Studio sends the key encrypted with `MICROGATEWAY_ENCRYPTION_KEY`, and the edge holds it in memory only.
 
 ::: warning Edge trust
-All edges share one token (`EDGE_AUTH_TOKEN`, matching Studio's `GRPC_AUTH_TOKEN`). Anyone holding it can register as any edge ID and namespace, receive that namespace's configuration with its secrets (the credentials are decryptable with `MICROGATEWAY_ENCRYPTION_KEY`, which every edge holds; plugin configuration, which is not treated as secret, needs only the token), and report captures and analytics for that namespace's Apps. Those captures then appear in Agent Sessions as that namespace's traffic. Treat the edge token as a secret for the whole hub: see [the edge token](/docs/edge-gateways#the-edge-token-is-a-hub-wide-secret). Per-edge credentials are planned separately.
+An edge's token (`EDGE_AUTH_TOKEN`) reaches one namespace: an edge token is bound to one, and the shared `GRPC_AUTH_TOKEN` serves the default namespace only (from 2.4.0). Within that namespace, anyone holding the token can register as any edge ID, receive the namespace's configuration with its secrets (the credentials are decryptable with `MICROGATEWAY_ENCRYPTION_KEY`, which every edge holds; plugin configuration, which is not treated as secret, needs only the token), and report captures and analytics for the namespace's Apps. Those captures then appear in Agent Sessions as that namespace's traffic. Treat each edge token as a secret for its namespace: see [Edge tokens and namespaces](/docs/edge-gateways#edge-tokens-and-namespaces).
 :::
 
 ### Keys and rotation
