@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"errors"
+
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/pkg/pwhash"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 
@@ -30,7 +32,13 @@ func (s *OAuthClientService) CreateClient(name string, redirectURIs []string, us
 }
 
 // CreateClientWithAuthMethod creates a new OAuth client with specified auth method.
+// The redirect URIs must pass the registration policy (pkg/oauthredirect and
+// OAUTH_REGISTRATION_POLICY); a refusal wraps oauthredirect.ErrInvalidRedirectURI.
 func (s *OAuthClientService) CreateClientWithAuthMethod(name string, redirectURIs []string, userID *uint, scope string, authMethod string) (*models.OAuthClient, string, error) {
+	if err := config.Get("").OAuthRegistration.Check(redirectURIs); err != nil {
+		return nil, "", err
+	}
+
 	// Generate unique ClientID
 	rawClientID := make([]byte, 16) // 128-bit
 	if _, err := rand.Read(rawClientID); err != nil {

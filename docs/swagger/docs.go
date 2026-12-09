@@ -37548,6 +37548,21 @@ const docTemplate = `{
                 "no_apps_message": {
                     "type": "string"
                 },
+                "redirect_host": {
+                    "type": "string"
+                },
+                "redirect_kind": {
+                    "description": "RedirectKind is https, loopback or custom_scheme (empty for a URI\nregistered before the redirect policy that it would now refuse).",
+                    "type": "string"
+                },
+                "redirect_uri": {
+                    "description": "RedirectURI is where the authorization code goes on approval, and\nRedirectHost its host (for a private-use scheme, the scheme and host).",
+                    "type": "string"
+                },
+                "redirect_warning": {
+                    "description": "RedirectWarning is set for anything but https on a named host: a\nloopback or custom-scheme redirect is received by whichever local\nprogram listens on it.",
+                    "type": "boolean"
+                },
                 "scopes": {
                     "type": "array",
                     "items": {
@@ -41656,6 +41671,7 @@ const docTemplate = `{
                 },
                 "redirect_uris": {
                     "type": "array",
+                    "minItems": 1,
                     "items": {
                         "type": "string"
                     }
