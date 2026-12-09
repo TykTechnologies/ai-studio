@@ -184,7 +184,7 @@ Two settings change on their own schedule rather than at once: team budget setti
 
 ### Persistent files
 
-Studio also writes a small amount to its working directory's `data/` folder: log exports (`EXPORT_STORAGE_PATH`) and the OCI plugin cache (`AI_STUDIO_OCI_CACHE_DIR`). Log exports are per replica: an export is a file on the replica that made it, and is downloaded from that replica.
+Studio also writes a small amount to its working directory's `data/` folder: log exports (`EXPORT_STORAGE_PATH`) and the OCI plugin cache (`AI_STUDIO_OCI_CACHE_DIR`). Log exports are per replica: an export is a file on the replica that made it, and is downloaded from that replica. The export folder is created with mode 0700 (an existing one is changed to 0700) and each export file with 0600, so only the Studio user can read them.
 
 From 2.3 the uploaded logo and favicon are stored in the database, not in `data/branding`, so they survive restarts and every replica serves them. When you upgrade an installation that has a custom logo or favicon, start the first 2.3 replica with the old `data/branding` volume (`BRANDING_STORAGE_PATH`) still mounted: it imports the files once. After that the directory is not used. The OCI cache is also what enables the plugin marketplace: without `AI_STUDIO_OCI_CACHE_DIR`, the marketplace does not start.
 
