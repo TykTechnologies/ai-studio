@@ -629,6 +629,7 @@ var placeholderKeys = []string{
 	"your-generated-secret-key",
 	"production-secret-key",
 	"CHANGE-ME-generate-with-openssl-rand-hex-16",
+	"CHANGE-ME-first-secret", // Helm guide (deployment-helm-k8s.md)
 }
 
 // quickstartPlaceholderMarker starts the quickstart's
