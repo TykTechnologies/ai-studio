@@ -187,6 +187,7 @@ The underlying table is `compliance_events`. Useful indexes:
 - `(app_id, timestamp)` — composite for per-app time-bounded queries.
 - `user_id`, `llm_id`, `filter_name`, `event_type`, `severity` — single-column for filtering.
 - `timestamp` — for retention sweeps.
+- `(action, time_stamp)` and `request_id` (`idx_compliance_events_action_time`, `idx_compliance_events_request_id`): the Compliance overview's block events, and a request's events by the id its proxy log row carries. On Postgres they are built concurrently in the background after an upgrade (see [Migration notes](#migration-notes)).
 
 Example:
 
@@ -203,7 +204,9 @@ ORDER BY n DESC;
 
 ## Dashboard surfaces
 
-The Compliance dashboard (`/admin/compliance`) was extended in v2.1 to surface compliance events alongside the existing blocked-request data:
+The Compliance dashboard (`/admin/compliance`) was extended in v2.1 to surface compliance events alongside the existing blocked-request data.
+
+Each panel loads on its own and appears as soon as its data arrives. A request that fails shows its error in its own panel, and the rest of the page still loads. The Policy Violations, Budget Compliance and Errors tabs fetch their data when they are opened.
 
 ### Summary cards
 
@@ -216,11 +219,13 @@ Two new cards next to the blocked-request total:
 
 The summary is split into three counters:
 
-- **Blocked** — 4xx proxy logs (existing).
+- **Blocked** — policy blocks: requests the gateway refused by policy (a 403, or a 400 that a filter or guardrail blocked).
 - **Flagged** — warning + critical compliance events that passed through (new).
 - **Affected Apps** — distinct apps appearing in either source.
 
 The timeline chart merges both streams. The per-app violation list unions events into the aggregation, so apps that only ever flag (and never block) appear in the drill-down.
+
+The gateway records whether a request was a policy block, and the kind of block, when it writes the proxy log (`proxy_logs.blocked` and `block_type`). It classifies the response body the client was sent, so blocks are counted even when bodies are not stored (`dont_log_bodies`, or `ANALYTICS_STORE_RESPONSES=false` on an edge). Rows written before this was recorded, or by an older edge, have no flag, and the dashboard classifies them from their stored body instead. The drill-down lists exactly the requests the tab counts: the policy blocks, plus authentication failures (401s). Each App's violation types list every type recorded in the window.
 
 ### Guardrail event metadata
 
@@ -295,6 +300,7 @@ These keys are what the bundled filter scripts and the dashboard expect.
 ## Migration notes
 
 - **Schema**: v2.1 GORM auto-migration creates the `compliance_events` table on first startup. No manual step required.
+- **Indexes for the Compliance overview (2.4)**: on Postgres, the leader replica builds `idx_proxy_logs_window_code` and the two new `compliance_events` indexes with `CREATE INDEX CONCURRENTLY` in the background after the upgrade. Start-up does not wait for the build, and the tables keep taking writes. A failed build is retried after 5 minutes, then after doubling waits of up to 6 hours. Each failure is logged as a warning with the SQL to build the index by hand. On SQLite they are built during start-up.
 - **Filter scripts** written for v2.0 are forward-compatible — the `compliance_events` field is optional and ignored if absent.
 - **Bundled filter library**: the ship-with scripts (PII redaction, content blocking, response guardrails) were updated in v2.1 to emit compliance events with the conventions above. Re-import them from the marketplace or copy from the updated templates in the admin UI if you want them out of the box.
 - **Custom analytics handlers**: the `AnalyticsHandler` interface in `services/analytics` now takes `context.Context` on its recording methods, including the new `RecordComplianceEvents`. Custom implementations need to update their signatures.
