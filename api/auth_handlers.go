@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -159,8 +160,16 @@ func (a *API) handleLogin(c *gin.Context) {
 		return
 	}
 
+	// Failed logins are counted per email and per client IP (C-L6); past
+	// either limit every login for that key is refused, right or wrong.
+	checks := loginChecks(c, input.Data.Attributes.Email)
+	if l, over := a.authThrottle.over(c, checks...); over {
+		refuseThrottled(c, l)
+		return
+	}
 	err := a.auth.Login(c, input.Data.Attributes.Email, input.Data.Attributes.Password)
 	if err != nil {
+		a.authThrottle.record(c, checks...)
 		return
 	}
 
@@ -266,18 +275,17 @@ func (a *API) handleForgotPassword(c *gin.Context) {
 		return
 	}
 
-	err := a.auth.ResetPassword(input.Data.Attributes.Email)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, ErrorResponse{
-			Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Internal Server Error", Detail: err.Error()}},
-		})
+	if !a.authThrottle.allow(c, emailFlowChecks(c, input.Data.Attributes.Email)...) {
 		return
 	}
+	// One answer whatever happened (C-L6): an unknown address, a disabled
+	// or service account and a mail failure all look like a sent email, so
+	// the endpoint does not tell which addresses have accounts.
+	if err := a.auth.ResetPassword(input.Data.Attributes.Email); err != nil {
+		slog.Info("Password reset email not sent", "error", err)
+	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "Password reset email sent"})
+	c.JSON(http.StatusOK, gin.H{"message": forgotPasswordMessage})
 }
 
 // @Summary Validate reset token
@@ -422,19 +430,23 @@ func (a *API) handleResendVerification(c *gin.Context) {
 		return
 	}
 
-	err := a.auth.ResendVerificationEmail(input.Data.Attributes.Email)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, ErrorResponse{
-			Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Internal Server Error", Detail: err.Error()}},
-		})
+	if !a.authThrottle.allow(c, emailFlowChecks(c, input.Data.Attributes.Email)...) {
 		return
 	}
+	// One answer whatever happened (C-L6), as for forgot-password.
+	if err := a.auth.ResendVerificationEmail(input.Data.Attributes.Email); err != nil {
+		slog.Info("Verification email not resent", "error", err)
+	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "Verification email resent"})
+	c.JSON(http.StatusOK, gin.H{"message": resendVerificationMessage})
 }
+
+// The answers to forgot-password and resend-verification, the same for
+// every address.
+const (
+	forgotPasswordMessage     = "If an account exists for this email, a password reset link has been sent"
+	resendVerificationMessage = "If this email has an unverified account, a verification link has been sent"
+)
 
 // @Summary Get current user with entitlements
 // @Description Get the details of the currently logged-in user including their entitlements

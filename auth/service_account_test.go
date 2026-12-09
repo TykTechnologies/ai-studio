@@ -35,7 +35,7 @@ func (suite *AuthServiceTestSuite) requestContext(header http.Header, cookie *ht
 }
 
 // A service account authenticates with its API key, in the header or as
-// ?token=, and by no other means.
+// ?token= (on an SSE stream), and by no other means.
 func (suite *AuthServiceTestSuite) TestServiceAccount_APIKeyOnly() {
 	t := suite.T()
 	svc := suite.newServiceAccount()
@@ -45,8 +45,7 @@ func (suite *AuthServiceTestSuite) TestServiceAccount_APIKeyOnly() {
 	require.NotNil(t, got, "the API key works")
 	assert.Equal(t, svc.ID, got.ID)
 
-	c = suite.requestContext(nil, nil, "?token="+svc.APIKey)
-	got = suite.authService.GetAuthenticatedUser(c)
+	got = suite.authOnRoute("GET", "/common/chat/:chat_id", "/common/chat/1?token="+svc.APIKey, nil)
 	require.NotNil(t, got)
 	assert.Equal(t, svc.ID, got.ID)
 
