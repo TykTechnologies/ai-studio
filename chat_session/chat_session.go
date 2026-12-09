@@ -1451,7 +1451,11 @@ func (cs *ChatSession) HandleUserMessage(msg *models.UserMessage, docs []schema.
 	cs.maybeGenerateTitle(msg.Payload)
 
 	mc := llms.TextParts(llms.ChatMessageTypeHuman, pl)
-	analytics.RecordContentMessage(
+	var projectID *uint
+	if cs.service != nil {
+		projectID = cs.service.ChatSessionProject(ctx, cs.userID, cs.id)
+	}
+	analytics.RecordProjectContentMessage(
 		&mc,
 		resp,
 		cs.chatRef.LLM.Vendor,
@@ -1464,6 +1468,7 @@ func (cs *ChatSession) HandleUserMessage(msg *models.UserMessage, docs []schema.
 		time.Now(),
 		cs.service,
 		cs.chatRef.LLM.DontLogBodies,
+		projectID,
 	)
 
 	return resp, nil

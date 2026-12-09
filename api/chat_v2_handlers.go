@@ -229,10 +229,22 @@ func (a *API) createChatSessionV2(c *gin.Context) {
 
 	var body struct {
 		SessionID string `json:"session_id"`
+		// ProjectID charges the session's chat to one of the caller's
+		// projects (DESIGN D14); omitted leaves the session as it is.
+		ProjectID *uint `json:"project_id"`
 	}
 	if c.Request.ContentLength != 0 {
 		if err := c.ShouldBindJSON(&body); err != nil {
 			jsonError(c, http.StatusBadRequest, "Invalid input", err.Error())
+			return
+		}
+	}
+	// Refused before a session is created or resumed.
+	if body.ProjectID != nil {
+		if err := a.service.ChatSessionProjectRefusal(c.Request.Context(), uObj.(*models.User), *body.ProjectID); err != nil {
+			if !writeProjectRefusal(c, err) {
+				jsonError(c, http.StatusInternalServerError, "Session error", "Failed to check the project")
+			}
 			return
 		}
 	}
@@ -246,6 +258,9 @@ func (a *API) createChatSessionV2(c *gin.Context) {
 			return
 		}
 		defer release()
+		if !a.chargeNewSession(c, uObj.(*models.User), cs.ID(), body.ProjectID) {
+			return
+		}
 		c.JSON(http.StatusOK, sessionResponse(cs, chat))
 		return
 	}
@@ -266,7 +281,29 @@ func (a *API) createChatSessionV2(c *gin.Context) {
 	}
 	hs, release := getChatHub().Add(created)
 	defer release()
+	if !a.chargeNewSession(c, uObj.(*models.User), created.ID(), body.ProjectID) {
+		return
+	}
 	c.JSON(http.StatusCreated, sessionResponse(hs.(*chat_session.ChatSession), chat))
+}
+
+// chargeNewSession stores the project a created or resumed session is
+// charged to, when the request named one (already checked).
+func (a *API) chargeNewSession(c *gin.Context, user *models.User, sessionID string, projectID *uint) bool {
+	if projectID == nil {
+		return true
+	}
+	record, err := a.service.GetChatHistoryRecordBySessionID(sessionID)
+	if err == nil {
+		err = a.service.SetChatSessionProject(c.Request.Context(), user, record, projectID)
+	}
+	if err != nil {
+		if !writeProjectRefusal(c, err) {
+			jsonError(c, http.StatusInternalServerError, "Session error", "Failed to set the session's project")
+		}
+		return false
+	}
+	return true
 }
 
 // getChatMessagesV2 handles GET /chat-sessions/:session_id/messages/v2.

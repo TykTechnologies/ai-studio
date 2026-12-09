@@ -214,6 +214,23 @@ func RecordContentMessage(
 	svc services.ServiceInterface,
 	dontLogBodies bool,
 ) {
+	RecordProjectContentMessage(mc, cr, vendor, name, chatID, timeMs, userID, appID, llmID, t, svc, dontLogBodies, nil)
+}
+
+// RecordProjectContentMessage is RecordContentMessage for a chat session
+// charged to a project (DESIGN D14): the record carries projectID, and the
+// writer's stamper adds its budget code. nil is no project.
+func RecordProjectContentMessage(
+	mc *llms.MessageContent,
+	cr *llms.ContentResponse,
+	vendor models.Vendor,
+	name, chatID string,
+	timeMs int, userID, appID, llmID uint,
+	t time.Time,
+	svc services.ServiceInterface,
+	dontLogBodies bool,
+	projectID *uint,
+) {
 	handlerMu.RLock()
 	defer handlerMu.RUnlock()
 	// Check if analytics handler is available
@@ -317,6 +334,10 @@ func RecordContentMessage(
 	rec.Currency = price.Currency
 	rec.InteractionType = models.ChatInteraction
 	rec.LLMID = llmID
+	if projectID != nil {
+		pid := *projectID
+		rec.ProjectID = &pid
+	}
 
 	chatLog := &models.LLMChatLogEntry{}
 	chatLog.Name = name
