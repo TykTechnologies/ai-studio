@@ -78,12 +78,6 @@ import RateLimitsSection from "./rate-limits/RateLimitsSection";
 import { EndpointTokenAuthSection, useEndpointTokenAuthEditor } from "../token-auth/EndpointTokenAuthSection";
 import { rateLimitModelOptions } from "./rate-limits/rateLimitRules";
 import { listAll } from "../../utils/listAll";
-
-// unanchoredModelPatterns lists the allowed-model patterns not anchored at
-// both ends: they match anywhere in a model name ("gpt-4.*" also lets
-// "legacy-gpt-4o" through).
-export const unanchoredModelPatterns = (patterns) =>
-  (patterns || []).filter((p) => !(p.startsWith("^") && p.endsWith("$")));
 import BudgetField from "../common/BudgetField";
 import { ResourceTracingSection } from "../common/TracingSettingsSection";
 import AllowInternalHostSwitch from "../common/AllowInternalHostSwitch";
@@ -101,6 +95,12 @@ import LLMPriceMultipliersField, {
 
 // Mirrors the server's vendor_workspace_id rule.
 const WORKSPACE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
+// unanchoredModelPatterns lists the allowed-model patterns not anchored at
+// both ends: they match anywhere in a model name ("gpt-4.*" also lets
+// "legacy-gpt-4o" through).
+export const unanchoredModelPatterns = (patterns) =>
+  (patterns || []).filter((p) => !(p.startsWith("^") && p.endsWith("$")));
 
 const SectionTitle = ({ children }) => (
   <Typography variant="h6" gutterBottom sx={{ mt: 3, mb: 2 }}>
