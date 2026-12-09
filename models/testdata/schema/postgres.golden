@@ -2075,6 +2075,7 @@ TABLE proxy_logs
   index CREATE INDEX idx_proxy_logs_time ON proxy_logs USING btree (time_stamp)
   index CREATE INDEX idx_proxy_logs_trace_span ON proxy_logs USING btree (trace_span_id)
   index CREATE INDEX idx_proxy_logs_user_id ON proxy_logs USING btree (user_id)
+  index CREATE INDEX idx_proxy_logs_window_code ON proxy_logs USING btree (time_stamp, response_code) WHERE (deleted_at IS NULL)
   index CREATE UNIQUE INDEX proxy_logs_pkey ON proxy_logs USING btree (id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('proxy_logs_id_seq'::regclass)
   column created_at timestamp with time zone(timestamptz) nullable=YES

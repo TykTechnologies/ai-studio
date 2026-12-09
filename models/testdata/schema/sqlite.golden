@@ -1957,6 +1957,7 @@ TABLE proxy_logs
   index CREATE INDEX `idx_proxy_logs_time` ON `proxy_logs`(`time_stamp`)
   index CREATE INDEX `idx_proxy_logs_trace_span` ON `proxy_logs`(`trace_span_id`)
   index CREATE INDEX `idx_proxy_logs_user_id` ON `proxy_logs`(`user_id`)
+  index CREATE INDEX idx_proxy_logs_window_code ON proxy_logs (time_stamp, response_code) WHERE deleted_at IS NULL
 TABLE push_operations
   column `operation_id` text
   column `scope` text NOT NULL
