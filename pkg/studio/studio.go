@@ -401,19 +401,13 @@ func New(opts Options) (_ *Studio, err error) {
 		return nil, fmt.Errorf("studio: migrate analytics tables: %w", err)
 	}
 	// Indexes on large tables (models.ConcurrentIndexes) can take long to
-	// build: Postgres builds them concurrently in the background (the
-	// tables keep taking writes, and startup does not wait); SQLite builds
-	// them here.
-	if models.BuildIndexesInBackground(s.db) {
-		s.background.Add(1)
-		safe.Go("concurrent index builds", func() {
-			defer s.background.Done()
-			if err := models.EnsureConcurrentIndexes(backgroundCtx, s.db); err != nil && backgroundCtx.Err() == nil {
-				logger.Warnf("Building indexes on large tables: %v; queries that need them stay slow until they exist", err)
-			}
-		})
-	} else if err := models.EnsureConcurrentIndexes(backgroundCtx, s.db); err != nil {
-		return nil, fmt.Errorf("studio: create indexes: %w", err)
+	// build. SQLite builds them here; Postgres builds them concurrently in
+	// the background on the leader replica, once leadership is known below
+	// (the tables keep taking writes, and startup does not wait).
+	if !models.BuildIndexesInBackground(s.db) {
+		if err := models.EnsureConcurrentIndexes(backgroundCtx, s.db); err != nil {
+			return nil, fmt.Errorf("studio: create indexes: %w", err)
+		}
 	}
 	if err := models.MigrateTIBStores(s.db); err != nil {
 		return nil, fmt.Errorf("studio: migrate identity broker tables: %w", err)
@@ -600,6 +594,13 @@ func New(opts Options) (_ *Studio, err error) {
 	})
 	s.leadership.Start()
 	s.connectReplicas()
+	if models.BuildIndexesInBackground(s.db) {
+		s.background.Add(1)
+		safe.Go("concurrent index builds", func() {
+			defer s.background.Done()
+			runConcurrentIndexBuilds(backgroundCtx, s.db, s.leadership)
+		})
+	}
 
 	// The logo and favicon are in the database; one uploaded before that
 	// (a file under BRANDING_STORAGE_PATH on this replica) is imported, and

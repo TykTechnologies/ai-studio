@@ -38,15 +38,16 @@ var ConcurrentIndexes = []ConcurrentIndex{
 }
 
 // BuildIndexesInBackground reports whether EnsureConcurrentIndexes should
-// run in the background: on Postgres it builds CONCURRENTLY, so writes go
-// on and only the build itself takes time. SQLite has no concurrent build;
-// it builds the indexes during startup.
+// run in the background (on the leader replica): on Postgres it builds
+// CONCURRENTLY, so writes go on and only the build itself takes time.
+// SQLite has no concurrent build (and one process per database); it builds
+// the indexes during startup.
 func BuildIndexesInBackground(db *gorm.DB) bool {
 	return db.Dialector.Name() == "postgres"
 }
 
 // EnsureConcurrentIndexes ensures every ConcurrentIndexes entry, one at a
-// time, and runs on every start. It goes on past an index it cannot build
+// time. Studio runs it on every start, on the leader replica. It goes on past an index it cannot build
 // and returns the errors joined; nil once ctx is cancelled.
 func EnsureConcurrentIndexes(ctx context.Context, db *gorm.DB) error {
 	var errs []error
@@ -70,8 +71,9 @@ func EnsureConcurrentIndexes(ctx context.Context, db *gorm.DB) error {
 // finish (cancelled, failed, the process killed) leaves an INVALID index,
 // which Postgres keeps maintaining but never uses: the next start drops it
 // (DROP INDEX CONCURRENTLY) and builds it again, unless another instance is
-// building it right now. Replicas starting together may both try; one
-// builds and the others find it there.
+// building an index on the table right now (an administrator building it by
+// hand). Studio runs the builds on the leader replica only, so replicas
+// sharing a database do not build, or drop, the same index at once.
 //
 // On SQLite it is a plain CREATE INDEX IF NOT EXISTS.
 func EnsureConcurrentIndex(ctx context.Context, db *gorm.DB, idx ConcurrentIndex) error {

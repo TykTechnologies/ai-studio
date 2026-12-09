@@ -85,7 +85,7 @@ func TestProxyLogWindowIndex_CountsUseIt(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
 	require.NoError(t, models.EnsureConcurrentIndexes(context.Background(), db))
 	require.NoError(t, db.Exec(`INSERT INTO proxy_logs (created_at, updated_at, time_stamp, response_code)
-		SELECT now(), now(), now() - (g % 1000) * interval '1 hour', (ARRAY[200, 200, 200, 401, 500, 503])[1 + g % 6]
+		SELECT now(), now(), now() - (g % 4800) * interval '1 hour', (ARRAY[200, 200, 200, 401, 500, 503])[1 + g % 6]
 		FROM generate_series(1, 20000) g`).Error)
 	require.NoError(t, db.Exec("VACUUM ANALYZE proxy_logs").Error)
 
@@ -98,8 +98,19 @@ func TestProxyLogWindowIndex_CountsUseIt(t *testing.T) {
 	for name, q := range queries {
 		stmt := q.Session(&gorm.Session{DryRun: true}).Select("COUNT(*)").Find(&[]int64{}).Statement
 		require.Contains(t, stmt.SQL.String(), "deleted_at", "gorm adds the soft-delete filter")
+		// The planner's choice on this small table is not the point (it
+		// can prefer a sequential scan when the window holds most rows):
+		// with table scans off, the index must answer the count alone.
 		var plan []string
-		require.NoError(t, db.Raw("EXPLAIN "+stmt.SQL.String(), stmt.Vars...).Scan(&plan).Error)
+		require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec("SET LOCAL enable_seqscan = off").Error; err != nil {
+				return err
+			}
+			if err := tx.Exec("SET LOCAL enable_bitmapscan = off").Error; err != nil {
+				return err
+			}
+			return tx.Raw("EXPLAIN "+stmt.SQL.String(), stmt.Vars...).Scan(&plan).Error
+		}))
 		text := strings.Join(plan, "\n")
 		assert.Contains(t, text, "Index Only Scan using "+models.ProxyLogWindowIndex, "%s count:\n%s", name, text)
 	}
