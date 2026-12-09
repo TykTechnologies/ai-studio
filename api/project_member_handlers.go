@@ -1,13 +1,16 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 )
 
@@ -305,6 +308,107 @@ func (a *API) leaveMyProject(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+// MyProjectUsage is the caller's own usage in one of their projects: their
+// key's figures (spend this period against their allocation, last use,
+// requests in 30 days; the App usage summary of their member App) and how
+// far the whole project is through its ceiling, as a percentage only.
+// Nothing in it names or counts another member.
+type MyProjectUsage struct {
+	ProjectID uint `json:"project_id"`
+	// Usage is nil while the membership has no member App.
+	Usage        *AppUsageSummary `json:"usage"`
+	SpendTracked bool             `json:"spend_tracked"`
+	// CeilingPercentage is the project's spend this period as a percent of
+	// its budget ceiling: nil without a ceiling, when spend is not tracked,
+	// or when the period mixes currencies (CeilingMixedCurrency).
+	CeilingPercentage    *float64 `json:"ceiling_percentage"`
+	CeilingMixedCurrency bool     `json:"ceiling_mixed_currency,omitempty"`
+}
+
+// MyProjectUsageBody is the body of GET /common/projects/{id}/usage.
+type MyProjectUsageBody struct {
+	Data MyProjectUsage `json:"data"`
+}
+
+// @Summary My usage in a project
+// @Description The caller's own spend this period against their allocation, last use and 30-day requests, and the project's ceiling as a percentage. Never another member's spend. Someone else's project answers 404. Enterprise.
+// @Tags portal
+// @Produce json
+// @Param id path int true "Project ID"
+// @Success 200 {object} MyProjectUsageBody
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /common/projects/{id}/usage [get]
+// @Security BearerAuth
+func (a *API) getMyProjectUsage(c *gin.Context) {
+	user, ok := portalProjectUser(c)
+	if !ok {
+		return
+	}
+	id, ok := parseUintParam(c, "id")
+	if !ok {
+		return
+	}
+	// The membership read is the access check: only the caller's own
+	// projects answer.
+	mp, err := a.service.ProjectsService().MyProject(c.Request.Context(), user, id)
+	if err != nil {
+		writeProjectError(c, err)
+		return
+	}
+	now := time.Now()
+	out := MyProjectUsage{ProjectID: mp.Project.ID, SpendTracked: budget.IsEnterpriseAvailable()}
+	if mp.AppID != nil {
+		app, err := a.service.GetAppByID(*mp.AppID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading your usage failed")
+			return
+		}
+		// Only the caller's own member App of this project is read.
+		if err == nil && app.UserID == user.ID && app.ProjectID != nil && *app.ProjectID == mp.Project.ID {
+			data, _, err := a.appUsageSummaries([]models.App{*app}, now)
+			if err != nil {
+				simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading your usage failed")
+				return
+			}
+			if u, ok := data[uintID(app.ID)]; ok {
+				out.Usage = &u
+			}
+		}
+	}
+	p := &mp.Project
+	if sp, ok := a.service.Budget.(budget.ProjectSpender); ok && out.SpendTracked && p.IsManaged() {
+		// The project's period as its budget report counts it.
+		start, _ := budget.SyncPeriod(budget.PeriodKind(p.BudgetPeriod), p.BudgetStartDate, now)
+		_, byCurrency, err := sp.ProjectPeriodSpend(p.ID, start.UTC())
+		if err != nil {
+			simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the project's budget failed")
+			return
+		}
+		_, spent, mixed := budget.SplitCurrency(byCurrency)
+		if mixed != nil {
+			out.CeilingMixedCurrency = true
+		} else {
+			pct := ceilingPercent(spent, *p.MonthlyBudget)
+			out.CeilingPercentage = &pct
+		}
+	}
+	c.JSON(http.StatusOK, MyProjectUsageBody{Data: out})
+}
+
+// ceilingPercent is spent as a percent of ceiling; a zero ceiling with
+// any spend is 100 (the project budget report's rule).
+func ceilingPercent(spent, ceiling float64) float64 {
+	if ceiling <= 0 {
+		if spent > 0 {
+			return 100
+		}
+		return 0
+	}
+	return spent / ceiling * 100
 }
 
 // @Summary My key for a project

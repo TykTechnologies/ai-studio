@@ -9569,6 +9569,58 @@ const docTemplate = `{
                 }
             }
         },
+        "/common/projects/{id}/usage": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The caller's own spend this period against their allocation, last use and 30-day requests, and the project's ceiling as a percentage. Never another member's spend. Someone else's project answers 404. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "My usage in a project",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.MyProjectUsageBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/common/sessions/{session_id}/messages": {
             "get": {
                 "description": "Get paginated messages for a given session ID, ordered from oldest to newest",
@@ -39943,6 +39995,40 @@ const docTemplate = `{
             "properties": {
                 "data": {
                     "$ref": "#/definitions/api.MyProjectView"
+                }
+            }
+        },
+        "api.MyProjectUsage": {
+            "type": "object",
+            "properties": {
+                "ceiling_mixed_currency": {
+                    "type": "boolean"
+                },
+                "ceiling_percentage": {
+                    "description": "CeilingPercentage is the project's spend this period as a percent of\nits budget ceiling: nil without a ceiling, when spend is not tracked,\nor when the period mixes currencies (CeilingMixedCurrency).",
+                    "type": "number"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "spend_tracked": {
+                    "type": "boolean"
+                },
+                "usage": {
+                    "description": "Usage is nil while the membership has no member App.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.AppUsageSummary"
+                        }
+                    ]
+                }
+            }
+        },
+        "api.MyProjectUsageBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.MyProjectUsage"
                 }
             }
         },

@@ -397,6 +397,12 @@
       "icon": "grid-2-plus"
     },
     {
+      "id": "projects",
+      "text": "Projects",
+      "path": "/portal/projects",
+      "icon": "layer-group"
+    },
+    {
       "id": "browse",
       "text": "Browse",
       "icon": "rectangle-history",

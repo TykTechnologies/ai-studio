@@ -290,6 +290,9 @@ type portalNavInputs struct {
 	features      func(string) bool
 	resourceTypes []navResourceType
 	plugins       []services.SidebarMenuItem
+	// projects shows the Projects section (Enterprise): the user's invites,
+	// projects and personal key. The drawer adds the pending-invites badge.
+	projects bool
 }
 
 // portalNav is the portal menu. "Browse" is the one place to find something
@@ -320,12 +323,15 @@ func portalNav(in portalNavInputs) []NavItem {
 	out := []NavItem{
 		{ID: "dashboard", Text: "Overview", Icon: "house", Path: "/portal/dashboard"},
 		{ID: "my-apps", Text: "Apps", Icon: "grid-2-plus", Path: "/portal/apps"},
+	}
+	out = append(out, when(in.projects, NavItem{ID: "projects", Text: "Projects", Icon: "layer-group", Path: "/portal/projects"})...)
+	out = append(out,
 		browse,
 		group("contributions", "Community", "puzzle-piece", []NavItem{
 			{ID: "my-contributions", Text: "My Contributions", Path: "/portal/contributions"},
 			{ID: "submit-resource", Text: "Submit Resource", Path: "/portal/submissions/new"},
 		}),
-	}
+	)
 	// Portal plugin sections, in the order the plugins registered them. A
 	// section with one page links to it directly.
 	for _, s := range in.plugins {
@@ -493,7 +499,7 @@ func (a *API) getNavManifest(c *gin.Context) {
 	// The portal drawer's rule: the portal or the gateway is licensed, and
 	// the user may use the portal.
 	if u.ShowPortal && (feature("feature_portal") || feature("feature_gateway")) {
-		in := portalNavInputs{features: feature}
+		in := portalNavInputs{features: feature, projects: a.service.ProjectsService().Enabled()}
 		if a.service.PluginManifestService != nil {
 			in.plugins, err = a.service.PluginManifestService.GetPortalSidebarMenuItemsForUser(extractUserGroupNames(c))
 			logNavError("portal plugin sections", err)

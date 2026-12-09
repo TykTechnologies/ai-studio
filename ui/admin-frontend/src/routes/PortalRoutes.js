@@ -10,6 +10,8 @@ import ToolDocumentationPage from "../portal/pages/ToolDocumentationPage";
 import MyContributions from "../portal/pages/MyContributions";
 import SubmissionForm from "../portal/pages/SubmissionForm";
 import SubmissionDetail from "../portal/pages/SubmissionDetail";
+import MyProjects from "../portal/pages/projects/MyProjects";
+import ProjectPage from "../portal/pages/projects/ProjectPage";
 import { usePortalPluginRoutes, PortalPluginRouteHandler } from "../portal/components/plugins/DynamicPortalPluginRoute";
 import { CATALOG_TYPES, browsePath } from "../portal/utils/catalog";
 
@@ -65,6 +67,8 @@ const PortalRoutes = () => {
       <Route path="/app/new" element={<AppBuilder />} />
       <Route path="/apps" element={<AppListView />} />
       <Route path="/apps/:id" element={<AppDetailView />} />
+      <Route path="/projects" element={<MyProjects />} />
+      <Route path="/projects/:id" element={<ProjectPage />} />
       <Route path="/contributions" element={<MyContributions />} />
       <Route path="/submissions/new" element={<SubmissionForm />} />
       <Route path="/submissions/edit/:id" element={<SubmissionForm />} />

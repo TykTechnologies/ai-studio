@@ -181,6 +181,7 @@ func TestNavGolden(t *testing.T) {
 		"portal": portalNav(portalNavInputs{
 			features:      features(allFeatures()),
 			resourceTypes: []navResourceType{{PluginID: 7, Slug: "datasets", Name: "Datasets"}},
+			projects:      true,
 		}),
 		"chat": chatNav(chatNavInputs{
 			chats:   []models.Chat{{ID: 3, Name: "Support"}},
@@ -224,6 +225,11 @@ func TestPortalNav(t *testing.T) {
 
 	all := portalNav(portalNavInputs{features: features(allFeatures())})
 	assert.Equal(t, []string{"All assets", "Model providers", "Data sources", "Tools", "Model routers", "Semantic routers", "MCP servers"}, labels(find(all, "browse").Items))
+
+	// Projects (Enterprise) follows Apps when projects are enabled.
+	withProjects := portalNav(portalNavInputs{features: features(map[string]bool{"feature_portal": true}), projects: true})
+	assert.Equal(t, []string{"Overview", "Apps", "Projects", "Browse", "Community"}, labels(withProjects))
+	assert.Equal(t, "/portal/projects", find(withProjects, "projects").Path)
 }
 
 func TestChatNav(t *testing.T) {

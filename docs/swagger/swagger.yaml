@@ -3313,6 +3313,30 @@ definitions:
       data:
         $ref: '#/definitions/api.MyProjectView'
     type: object
+  api.MyProjectUsage:
+    properties:
+      ceiling_mixed_currency:
+        type: boolean
+      ceiling_percentage:
+        description: |-
+          CeilingPercentage is the project's spend this period as a percent of
+          its budget ceiling: nil without a ceiling, when spend is not tracked,
+          or when the period mixes currencies (CeilingMixedCurrency).
+        type: number
+      project_id:
+        type: integer
+      spend_tracked:
+        type: boolean
+      usage:
+        allOf:
+        - $ref: '#/definitions/api.AppUsageSummary'
+        description: Usage is nil while the membership has no member App.
+    type: object
+  api.MyProjectUsageBody:
+    properties:
+      data:
+        $ref: '#/definitions/api.MyProjectUsage'
+    type: object
   api.MyProjectView:
     properties:
       app_id:
@@ -16829,6 +16853,41 @@ paths:
       security:
       - BearerAuth: []
       summary: Leave a project
+      tags:
+      - portal
+  /common/projects/{id}/usage:
+    get:
+      description: The caller's own spend this period against their allocation, last
+        use and 30-day requests, and the project's ceiling as a percentage. Never
+        another member's spend. Someone else's project answers 404. Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.MyProjectUsageBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: My usage in a project
       tags:
       - portal
   /common/sessions/{session_id}/messages:
