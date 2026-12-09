@@ -190,6 +190,12 @@ func (a *API) createProfile(c *gin.Context) {
 	if linkExisting && !requireFullAdmin(c) {
 		return
 	}
+	// The teams a profile maps sign-ins to are teams it adds users to, so
+	// they stay within the caller's own grants, as on the membership routes
+	// (E-H2).
+	if !a.mayJoinGroups(c, profileGroupIDs(input.Data.Attributes.DefaultUserGroupID, input.Data.Attributes.UserGroupMapping)) {
+		return
+	}
 	profile := &models.Profile{
 		Name:                      input.Data.Attributes.Name,
 		OrgID:                     input.Data.Attributes.OrgID,
@@ -291,13 +297,20 @@ func (a *API) updateProfile(c *gin.Context) {
 	// it on needs a full administrator, as turning it on does on create;
 	// an update that turns it off does not.
 	linkExisting := false
+	var mapped []uint
 	if stored, err := a.service.GetProfileByID(id); err == nil {
 		linkExisting = stored.LinkExistingUsers
+		mapped = profileGroupIDs(stored.DefaultUserGroupID, stored.UserGroupMapping)
 	}
 	if v := input.Data.Attributes.LinkExistingUsers; v != nil {
 		linkExisting = *v
 	}
 	if linkExisting && !requireFullAdmin(c) {
+		return
+	}
+	// Teams the profile newly maps sign-ins to stay within the caller's own
+	// grants (E-H2); the ones it already maps were checked when added.
+	if !a.mayJoinGroups(c, newIDs(mapped, profileGroupIDs(input.Data.Attributes.DefaultUserGroupID, input.Data.Attributes.UserGroupMapping))) {
 		return
 	}
 
@@ -455,6 +468,25 @@ func (a *API) getLoginPageProfile(c *gin.Context) {
 
 // boolOrDefault reads an optional payload flag, using def when the client
 // omitted it.
+// profileGroupIDs returns the teams a profile adds signed-in users to: its
+// default team and the targets of its group mapping. IDs that do not parse
+// are left out; the profile service refuses them.
+func profileGroupIDs(defaultGroupID string, mapping map[string]string) []uint {
+	var ids []uint
+	add := func(raw string) {
+		if id, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 64); err == nil {
+			ids = append(ids, uint(id))
+		}
+	}
+	if defaultGroupID != "" {
+		add(defaultGroupID)
+	}
+	for _, raw := range mapping {
+		add(raw)
+	}
+	return ids
+}
+
 func boolOrDefault(v *bool, def bool) bool {
 	if v == nil {
 		return def
