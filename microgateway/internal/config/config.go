@@ -571,6 +571,9 @@ func (c *Config) Validate() error {
 	// Warn prominently at startup when TLS certificate verification is
 	// disabled on the hub-spoke client — operator-controlled, but must never
 	// be enabled accidentally in production.
+	if c.HubSpoke.SkipTLSVerify && !c.HubSpoke.AllowInsecure {
+		return fmt.Errorf("EDGE_SKIP_TLS_VERIFY=true turns off verification of the control plane's certificate, which lets anyone on the path impersonate it; give the edge the CA instead (EDGE_TLS_CA_PATH), or also set EDGE_ALLOW_INSECURE=true for development only")
+	}
 	if c.HubSpoke.IsTLSVerificationDisabled() {
 		fmt.Println("⚠️  SECURITY WARNING: EDGE_SKIP_TLS_VERIFY=true — TLS certificate verification is DISABLED for the hub-spoke gRPC connection.")
 		fmt.Println("⚠️  The control-plane connection is vulnerable to man-in-the-middle attacks in this mode.")

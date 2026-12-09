@@ -191,7 +191,24 @@ config:
   gatewayMode: "control"
   grpcPort: "50051"
   grpcHost: "0.0.0.0"
-  grpcTlsInsecure: "true"    # Set to "false" in production with TLS
+  # Edges connect to AI Studio's gRPC control server over TLS. The certificate
+  # comes from grpcTls below. Turning TLS off ("true") sends edge tokens and
+  # every configuration snapshot (LLM keys included) in plaintext, so the
+  # chart refuses it unless allowInsecureGrpc is also true. Use that for
+  # local development only, and set microgateway.config.tlsEnabled: "false"
+  # and allowInsecure: "true" with it.
+  grpcTlsInsecure: "false"
+  allowInsecureGrpc: false
+  grpcTls:
+    # A kubernetes.io/tls Secret (tls.crt, tls.key) for the gRPC Service.
+    # Empty: the chart creates "<fullname>-grpc-tls" holding a self-signed CA
+    # (ca.crt) and a certificate for the Service's in-cluster names, keeps it
+    # across upgrades, and the bundled edge trusts that CA. With your own
+    # Secret, point microgateway.config.tlsCaSecret at the Secret holding the
+    # CA that signed it (it can be the same Secret, with a ca.crt key).
+    existingSecret: ""
+    # Validity of the generated CA and certificate, in days.
+    validityDays: 3650
   grpcAuthToken: ""           # Sensitive — stored in Secret. Generate with: openssl rand -hex 16
   microgatewayEncryptionKey: ""  # Sensitive — stored in Secret. Generate with: openssl rand -hex 16
 
@@ -219,8 +236,12 @@ microgateway:
     edgeId: "edge-1"
     edgeNamespace: "default"
     heartbeatInterval: "30s"
-    allowInsecure: "true"
-    tlsEnabled: "false"
+    # TLS to AI Studio's gRPC server, as config.grpcTlsInsecure above. The
+    # edge trusts the CA in tlsCaSecret (empty: this release's generated
+    # "<fullname>-grpc-tls").
+    allowInsecure: "false"
+    tlsEnabled: "true"
+    tlsCaSecret: ""
     gatewayTimeout: "300s"
     gatewayEnableFilters: "true"
     gatewayEnableAnalytics: "true"

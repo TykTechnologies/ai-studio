@@ -164,3 +164,57 @@ and authenticate to it. Checked at render time:
 {{- end -}}
 {{- end -}}
 {{- end }}
+
+{{/*
+"true" when AI Studio serves edge gRPC over TLS (config.grpcTlsInsecure is
+not "true"); empty otherwise.
+*/}}
+{{- define "midsommar.grpcTls" -}}
+{{- if ne (toString .Values.config.grpcTlsInsecure) "true" -}}true{{- end -}}
+{{- end }}
+
+{{/*
+The Secret holding the gRPC server certificate: config.grpcTls.existingSecret
+or the one the chart generates.
+*/}}
+{{- define "midsommar.grpcTlsSecretName" -}}
+{{- $tls := .Values.config.grpcTls | default dict -}}
+{{- $tls.existingSecret | default (printf "%s-grpc-tls" (include "midsommar.fullname" .)) -}}
+{{- end }}
+
+{{/*
+gRPC TLS checks: plaintext needs an explicit allowInsecureGrpc, and the
+bundled edge's TLS setting must match AI Studio's.
+*/}}
+{{- define "midsommar.validateGrpcTls" -}}
+{{- if and (not (include "midsommar.grpcTls" .)) (ne (toString .Values.config.allowInsecureGrpc) "true") -}}
+{{- fail "config.grpcTlsInsecure is true, which sends edge tokens and configuration (LLM keys included) to edges in plaintext. Keep TLS on (the chart creates a certificate), or set config.allowInsecureGrpc=true for local development only." -}}
+{{- end -}}
+{{- $mgw := .Values.microgateway | default dict -}}
+{{- $cfg := $mgw.config | default dict -}}
+{{- if and $mgw.enabled (not $cfg.controlEndpoint) (not $cfg.controlEndpoints) -}}
+{{- if and (not (include "midsommar.grpcTls" .)) (eq (toString $cfg.tlsEnabled) "true") -}}
+{{- fail "config.grpcTlsInsecure is true (AI Studio serves gRPC without TLS), but microgateway.config.tlsEnabled is true: set microgateway.config.tlsEnabled=false and microgateway.config.allowInsecure=true too" -}}
+{{- end -}}
+{{- $tls := .Values.config.grpcTls | default dict -}}
+{{- if and (include "midsommar.grpcTls" .) $tls.existingSecret (not $cfg.tlsCaSecret) -}}
+{{- fail "config.grpcTls.existingSecret is set: set microgateway.config.tlsCaSecret to the Secret holding the CA (ca.crt) that signed it, so the bundled edge can verify AI Studio" -}}
+{{- end -}}
+{{- end -}}
+{{- /* An explicit endpoint naming this release's gRPC Service (needed with a
+       name override, see validateEdge) still reaches the generated
+       certificate, which no system trust store knows: the edge needs its CA. */}}
+{{- $tls := .Values.config.grpcTls | default dict -}}
+{{- if and $mgw.enabled (or $cfg.controlEndpoint $cfg.controlEndpoints) (include "midsommar.grpcTls" .) (not $tls.existingSecret) (eq (toString $cfg.tlsEnabled) "true") (not $cfg.tlsCaSecret) -}}
+{{- $svc := include "midsommar.fullname" . -}}
+{{- $ns := .Release.Namespace -}}
+{{- $names := list $svc (printf "%s.%s" $svc $ns) (printf "%s.%s.svc" $svc $ns) (printf "%s.%s.svc.cluster.local" $svc $ns) -}}
+{{- $endpoints := $cfg.controlEndpoints | default (list $cfg.controlEndpoint) -}}
+{{- range $endpoints -}}
+{{- $host := (splitList ":" (toString .)) | first -}}
+{{- if has $host $names -}}
+{{- fail (printf "microgateway.config.controlEndpoint(s) %s is this release's AI Studio, whose gRPC certificate is signed by the chart's generated CA: set microgateway.config.tlsCaSecret=%s so the bundled edge trusts it" (toString .) (include "midsommar.grpcTlsSecretName" $)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end }}

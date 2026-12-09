@@ -21,14 +21,25 @@ func TestSkipTLSVerifyDefaultsToFalse(t *testing.T) {
 	assert.True(t, cfg.HubSpoke.ClientTLSEnabled, "EDGE_TLS_ENABLED must default to true")
 }
 
-func TestSkipTLSVerifyEnabledStillValidatesButWarns(t *testing.T) {
+// EDGE_SKIP_TLS_VERIFY alone is refused at start: it needs the explicit
+// development opt-in EDGE_ALLOW_INSECURE=true (TAS-92 F3).
+func TestSkipTLSVerifyRequiresAllowInsecure(t *testing.T) {
 	t.Setenv("ENCRYPTION_KEY", "12345678901234567890123456789012")
 	t.Setenv("EDGE_SKIP_TLS_VERIFY", "true")
 
-	cfg, err := Load("")
-	require.NoError(t, err, "enabling skip-verify remains operator-controlled and must not hard-fail")
-	assert.True(t, cfg.HubSpoke.SkipTLSVerify)
+	_, err := Load("")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "EDGE_ALLOW_INSECURE=true")
+}
 
+func TestSkipTLSVerifyWithAllowInsecureStartsAndWarns(t *testing.T) {
+	t.Setenv("ENCRYPTION_KEY", "12345678901234567890123456789012")
+	t.Setenv("EDGE_SKIP_TLS_VERIFY", "true")
+	t.Setenv("EDGE_ALLOW_INSECURE", "true")
+
+	cfg, err := Load("")
+	require.NoError(t, err)
+	assert.True(t, cfg.HubSpoke.SkipTLSVerify)
 	// The warning is emitted during Validate; assert the helper reports the
 	// insecure state so callers surface it prominently.
 	assert.True(t, cfg.HubSpoke.IsTLSVerificationDisabled())

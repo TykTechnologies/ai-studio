@@ -177,8 +177,18 @@ config:
   # with the hub under one identity.
   edgeNamespace: "default"
   heartbeatInterval: "30s"
-  allowInsecure: "true"
-  tlsEnabled: "false"
+  # TLS to the control plane's gRPC server (EDGE_TLS_ENABLED). Plaintext
+  # needs both tlsEnabled: "false" and allowInsecure: "true", for local
+  # development only.
+  allowInsecure: "false"
+  tlsEnabled: "true"
+  # Secret holding the CA that signed the control plane's gRPC certificate
+  # (key tlsCaKey), mounted as EDGE_TLS_CA_PATH. Empty: with the default
+  # control endpoint (the AI Studio of this release), its generated
+  # "<studio>-grpc-tls" Secret; with an explicit controlEndpoint(s), the
+  # system trust store.
+  tlsCaSecret: ""
+  tlsCaKey: "ca.crt"
 
   # Gateway
   gatewayTimeout: "300s"
