@@ -3,6 +3,8 @@ package models
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -22,13 +24,32 @@ func HashOAuthSecret(value string) string {
 	return OAuthSecretHashPrefix + hex.EncodeToString(sum[:])
 }
 
+// oauthSecretsHashedSchemaVersion is the schema version from which every
+// writer stores tokens and codes hashed.
+const oauthSecretsHashedSchemaVersion = 59
+
 // HashOAuthSecretsAtRest converts rows written before tokens and codes were
 // stored hashed: every access token still holding its value is replaced by
 // its hash, and every authorization code still holding its value is
 // deleted (codes live minutes; the client signs in again). Rows already
-// hashed are skipped, so it is safe to run on every start and on several
-// replicas at once.
+// hashed are skipped, so it is safe on several replicas at once.
+//
+// It only scans when the recorded schema version is below the one that
+// introduced hashing (or none is recorded): once a Studio has recorded that
+// version every writer hashes, since MinReaderSchemaVersion keeps older
+// code off the database, so later starts skip the full-table scans.
 func HashOAuthSecretsAtRest(db *gorm.DB) error {
+	if db.Migrator().HasTable(&StudioSchema{}) {
+		var row StudioSchema
+		err := db.Take(&row, studioSchemaRowID).Error
+		switch {
+		case err == nil && row.Version >= oauthSecretsHashedSchemaVersion:
+			return nil
+		case err != nil && !errors.Is(err, gorm.ErrRecordNotFound):
+			return fmt.Errorf("read schema version: %w", err)
+		}
+	}
+
 	if err := db.Unscoped().Where("code NOT LIKE ?", OAuthSecretHashPrefix+"%").
 		Delete(&AuthCode{}).Error; err != nil {
 		return err

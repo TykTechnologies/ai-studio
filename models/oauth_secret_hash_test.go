@@ -59,3 +59,32 @@ func TestHashOAuthSecretsAtRest_Postgres(t *testing.T) {
 		}
 	})
 }
+
+// The scan runs only while the recorded schema version predates hashing: a
+// database recorded at this build's version is not scanned (a raw row
+// written there afterwards is left alone), one recorded at 58 is.
+func TestHashOAuthSecretsAtRest_SchemaGate_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		exp := time.Now().Add(time.Hour)
+		require.NoError(t, models.RecordSchemaVersion(db, "test"))
+		tok := models.AccessToken{Token: "raw-after-record", ClientID: "c", UserID: 1, ExpiresAt: exp}
+		require.NoError(t, db.Create(&tok).Error)
+		code := models.AuthCode{Code: "raw-code-after-record", ClientID: "c", UserID: 1, RedirectURI: "https://c/cb", ExpiresAt: exp}
+		require.NoError(t, db.Create(&code).Error)
+
+		require.NoError(t, models.HashOAuthSecretsAtRest(db))
+		var got models.AccessToken
+		require.NoError(t, db.First(&got, tok.ID).Error)
+		assert.Equal(t, "raw-after-record", got.Token, "no scan once hashing is recorded")
+		var codes int64
+		require.NoError(t, db.Model(&models.AuthCode{}).Count(&codes).Error)
+		assert.Equal(t, int64(1), codes)
+
+		require.NoError(t, db.Model(&models.StudioSchema{}).Where("id = 1").Update("version", 58).Error)
+		require.NoError(t, models.HashOAuthSecretsAtRest(db))
+		require.NoError(t, db.First(&got, tok.ID).Error)
+		assert.Equal(t, models.HashOAuthSecret("raw-after-record"), got.Token, "scanned below the hashing version")
+		require.NoError(t, db.Model(&models.AuthCode{}).Count(&codes).Error)
+		assert.Equal(t, int64(0), codes)
+	})
+}

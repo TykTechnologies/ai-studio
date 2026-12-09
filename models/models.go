@@ -253,7 +253,7 @@ func InitModels(db *gorm.DB) error {
 	}
 
 	// Migration: OAuth access tokens and authorization codes are stored as
-	// SHA-256 hashes (runs until no row holds a raw value).
+	// SHA-256 hashes (until the recorded schema version includes hashing).
 	if err := HashOAuthSecretsAtRest(db); err != nil {
 		return err
 	}
