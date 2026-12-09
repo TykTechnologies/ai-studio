@@ -3770,6 +3770,13 @@ definitions:
               identity_handler_config:
                 additionalProperties: true
                 type: object
+              link_existing_users:
+                description: |-
+                  LinkExistingUsers lets a sign-in through this profile take
+                  over an existing local account with the same email that no
+                  profile has claimed. Omitted: false on create, unchanged on
+                  update.
+                type: boolean
               matched_policy_id:
                 type: string
               name:
@@ -3858,6 +3865,8 @@ definitions:
           identity_handler_config:
             additionalProperties: true
             type: object
+          link_existing_users:
+            type: boolean
           login_url:
             type: string
           matched_policy_id:
@@ -3921,6 +3930,11 @@ definitions:
           total_pages:
             type: integer
         type: object
+    type: object
+  api.ProjectAssetImpactBody:
+    properties:
+      data:
+        $ref: '#/definitions/projects.AssetImpact'
     type: object
   api.ProjectAssetsBody:
     properties:
@@ -4123,6 +4137,11 @@ definitions:
         items:
           $ref: '#/definitions/projects.Member'
         type: array
+    type: object
+  api.ProjectPendingPushBody:
+    properties:
+      data:
+        $ref: '#/definitions/projects.PendingPush'
     type: object
   api.ProjectResponse:
     properties:
@@ -8463,6 +8482,25 @@ definitions:
         description: models.ProjectAsset*
         type: string
     type: object
+  projects.AssetImpact:
+    properties:
+      added:
+        items:
+          $ref: '#/definitions/projects.Asset'
+        type: array
+      edge_apps:
+        type: integer
+      member_apps:
+        type: integer
+      namespaces:
+        items:
+          type: string
+        type: array
+      removed:
+        items:
+          $ref: '#/definitions/projects.Asset'
+        type: array
+    type: object
   projects.BudgetReport:
     properties:
       allocated:
@@ -8621,6 +8659,48 @@ definitions:
       use_default:
         description: UseDefault drops the member's override (back to the default).
         type: boolean
+    type: object
+  projects.PendingApp:
+    properties:
+      app_id:
+        type: integer
+      at:
+        type: string
+      change:
+        description: |-
+          Change is created, updated or deleted (services.PendingChange*), as
+          of the latest change among Namespaces; At is when.
+        type: string
+      member:
+        description: 'Member: a member App; otherwise an ordinary App pinned to the
+          project.'
+        type: boolean
+      name:
+        type: string
+      namespaces:
+        description: Namespaces are the edge namespaces (canonical) that have not
+          had it.
+        items:
+          type: string
+        type: array
+    type: object
+  projects.PendingPush:
+    properties:
+      apps:
+        items:
+          $ref: '#/definitions/projects.PendingApp'
+        type: array
+      namespaces:
+        description: |-
+          Namespaces lists every namespace with a pending App (canonical,
+          sorted).
+        items:
+          type: string
+        type: array
+      project_id:
+        type: integer
+      workspace_id:
+        type: integer
     type: object
   projects.PersonalKey:
     properties:
@@ -26234,6 +26314,42 @@ paths:
       summary: Replace a project's assets
       tags:
       - projects
+  /projects/{id}/assets/impact:
+    post:
+      consumes:
+      - application/json
+      description: 'What PUT /projects/{id}/assets with this set would change, without
+        changing anything: the assets added and removed, the member Apps it updates
+        (active and suspended members), and those of them that reach edges, with the
+        edge namespaces that will show Pending until an administrator pushes. Enterprise.'
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: The new asset set
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.ProjectAssetsBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectAssetImpactBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Preview a change to a project's assets
+      tags:
+      - projects
   /projects/{id}/budget:
     get:
       description: The project's ceiling, period and enforcement; spend this period
@@ -26519,6 +26635,30 @@ paths:
       security:
       - BearerAuth: []
       summary: List older edges serving a project's Apps
+      tags:
+      - projects
+  /projects/{id}/pending-push:
+    get:
+      description: The project's member Apps and pinned Apps (deleted ones included)
+        changed since the last push of an edge namespace they reach, with the change
+        and the namespaces. Push with the pending-changes push, limited to the project's
+        Workspace. Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectPendingPushBody'
+      security:
+      - BearerAuth: []
+      summary: List a project's Apps waiting for a push
       tags:
       - projects
   /projects/{id}/roles:

@@ -99,6 +99,10 @@ func (communityService) PreviewAssets(_ context.Context, _ *models.User, _ uint,
 	return nil, ErrEnterpriseFeature
 }
 
+func (communityService) PendingPush(_ context.Context, _ *models.User, _ uint) (*PendingPush, error) {
+	return nil, ErrEnterpriseFeature
+}
+
 func (communityService) ListInvites(_ context.Context, _ *models.User, _ uint, _ string) ([]models.ProjectInvite, error) {
 	return nil, ErrEnterpriseFeature
 }

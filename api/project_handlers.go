@@ -805,6 +805,7 @@ func (a *API) registerProjectRoutes(v1 *permRouter) {
 	coordinator.DELETE("/project-invites/:id", authz.Write("projects"), a.revokeProjectInvite)
 	a.registerProjectMemberRoutes(ws)
 	a.registerProjectBudgetRoutes(ws)
+	a.registerProjectAssetRoutes(ws)
 
 	// By external_id: PUT (apply) and GET. DELETE is not registered: the
 	// generic route emits its own deleted event beside the service's.

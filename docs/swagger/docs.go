@@ -24172,6 +24172,58 @@ const docTemplate = `{
                 }
             }
         },
+        "/projects/{id}/assets/impact": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "What PUT /projects/{id}/assets with this set would change, without changing anything: the assets added and removed, the member Apps it updates (active and suspended members), and those of them that reach edges, with the edge namespaces that will show Pending until an administrator pushes. Enterprise.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Preview a change to a project's assets",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The new asset set",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectAssetsBody"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectAssetImpactBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/projects/{id}/budget": {
             "get": {
                 "security": [
@@ -24587,6 +24639,40 @@ const docTemplate = `{
                         "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/pending-push": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The project's member Apps and pinned Apps (deleted ones included) changed since the last push of an edge namespace they reach, with the change and the namespaces. Push with the pending-changes push, limited to the project's Workspace. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "List a project's Apps waiting for a push",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectPendingPushBody"
                         }
                     }
                 }
@@ -40533,6 +40619,10 @@ const docTemplate = `{
                                     "type": "object",
                                     "additionalProperties": true
                                 },
+                                "link_existing_users": {
+                                    "description": "LinkExistingUsers lets a sign-in through this profile take\nover an existing local account with the same email that no\nprofile has claimed. Omitted: false on create, unchanged on\nupdate.",
+                                    "type": "boolean"
+                                },
                                 "matched_policy_id": {
                                     "type": "string"
                                 },
@@ -40662,6 +40752,9 @@ const docTemplate = `{
                             "type": "object",
                             "additionalProperties": true
                         },
+                        "link_existing_users": {
+                            "type": "boolean"
+                        },
                         "login_url": {
                             "type": "string"
                         },
@@ -40756,6 +40849,14 @@ const docTemplate = `{
                             "type": "integer"
                         }
                     }
+                }
+            }
+        },
+        "api.ProjectAssetImpactBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/projects.AssetImpact"
                 }
             }
         },
@@ -41047,6 +41148,14 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/projects.Member"
                     }
+                }
+            }
+        },
+        "api.ProjectPendingPushBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/projects.PendingPush"
                 }
             }
         },
@@ -47103,6 +47212,35 @@ const docTemplate = `{
                 }
             }
         },
+        "projects.AssetImpact": {
+            "type": "object",
+            "properties": {
+                "added": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.Asset"
+                    }
+                },
+                "edge_apps": {
+                    "type": "integer"
+                },
+                "member_apps": {
+                    "type": "integer"
+                },
+                "namespaces": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "removed": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.Asset"
+                    }
+                }
+            }
+        },
         "projects.BudgetReport": {
             "type": "object",
             "properties": {
@@ -47319,6 +47457,59 @@ const docTemplate = `{
                 "use_default": {
                     "description": "UseDefault drops the member's override (back to the default).",
                     "type": "boolean"
+                }
+            }
+        },
+        "projects.PendingApp": {
+            "type": "object",
+            "properties": {
+                "app_id": {
+                    "type": "integer"
+                },
+                "at": {
+                    "type": "string"
+                },
+                "change": {
+                    "description": "Change is created, updated or deleted (services.PendingChange*), as\nof the latest change among Namespaces; At is when.",
+                    "type": "string"
+                },
+                "member": {
+                    "description": "Member: a member App; otherwise an ordinary App pinned to the project.",
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "namespaces": {
+                    "description": "Namespaces are the edge namespaces (canonical) that have not had it.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "projects.PendingPush": {
+            "type": "object",
+            "properties": {
+                "apps": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.PendingApp"
+                    }
+                },
+                "namespaces": {
+                    "description": "Namespaces lists every namespace with a pending App (canonical,\nsorted).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "workspace_id": {
+                    "type": "integer"
                 }
             }
         },
