@@ -104,6 +104,8 @@ conventions, and keep their own names:
 | `aistudio_llm_requests_total` | `app_id`, `vendor`, `model`, `status_code` | Proxied requests |
 | `aistudio_llm_cost_total` | `vendor`, `model`, `app_id` | Cumulative cost |
 | `aistudio_llm_inflight_requests` | `vendor` | Requests in flight |
+| `aistudio_llm_estimated_usage_total` | `vendor`, `reason` | Streamed exchanges charged from estimated tokens because the vendor's usage never arrived; `reason` is `blocked`, `upstream_error` or `client_gone`. See [Streams cut short](./budgeting.md#streams-cut-short) |
+| `aistudio_llm_unpriced_usage_total` | `vendor`, `llm` | Exchanges with tokens recorded at zero cost because the model has no price; `llm` is the LLM's name. See [Models without a price](./budgeting.md#models-without-a-price) |
 | `aistudio_policy_blocks_total` | `rule_name`, `block_type` | Blocked requests. `block_type` is `budget` (spend limit), `rate_limit` (a [rate limit](rate-limiting.md) rule, Microgateways), `firewall` (request filter) or `filter` (response or tool filter) |
 | `aistudio_compliance_events_total` | `event_type`, `severity`, `filter_name` | Raised by filter scripts |
 | `aistudio_tool_calls_total` | `tool_name`, `app_id` | Tool / MCP invocations |
