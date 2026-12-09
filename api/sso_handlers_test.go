@@ -18,8 +18,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// ssoTestProfileID names the identity provider profile setupSSOTestService
+// creates; the Enterprise sign-in refuses a login that names no profile.
+const ssoTestProfileID = "test-profile"
+
 func setupSSOTestService(t *testing.T) (*API, *gin.Engine, *gorm.DB) {
 	api, db := setupTestAPI(t)
+	require.NoError(t, models.MigrateProfiles(db))
+	profile := models.NewProfile()
+	profile.ProfileID, profile.Name = ssoTestProfileID, "Test IdP"
+	require.NoError(t, profile.Create(db))
 
 	// Create default group
 	defaultGroup := &models.Group{
@@ -130,6 +138,7 @@ func TestHandleSSO(t *testing.T) {
 			EmailAddress: "test@example.com",
 			DisplayName:  "Test User",
 			GroupID:      "1",
+			ProfileID:    ssoTestProfileID,
 		}
 		nonceToken, err := api.ssoService.GenerateNonce(request)
 		require.NoError(t, err)
@@ -141,9 +150,10 @@ func TestHandleSSO(t *testing.T) {
 	})
 
 	t.Run("Disabled user is refused and gets no session", func(t *testing.T) {
-		require.NoError(t, db.Create(&models.User{Email: "disabled@example.com", Name: "Old", Disabled: true}).Error)
+		require.NoError(t, db.Create(&models.User{Email: "disabled@example.com", Name: "Old", Disabled: true, SSOProfileID: ssoTestProfileID}).Error)
 		nonceToken, err := api.ssoService.GenerateNonce(sso.NonceTokenRequest{
 			ForSection: "dashboard", EmailAddress: "disabled@example.com", DisplayName: "New", GroupID: "1",
+			ProfileID: ssoTestProfileID,
 		})
 		require.NoError(t, err)
 
