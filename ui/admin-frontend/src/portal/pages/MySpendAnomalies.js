@@ -41,7 +41,6 @@ export const STATUS_TABS = [
   { label: STATUS_LABELS.expected, value: "expected" },
 ];
 
-
 export const formatWindow = (attrs) => {
   const start = new Date(attrs.window_start);
   if (Number.isNaN(start.getTime())) return "—";
