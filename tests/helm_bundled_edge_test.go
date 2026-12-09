@@ -86,8 +86,10 @@ func TestHelmBundledEdgeEndpointChecks(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, out, "set microgateway.config.controlEndpoint=ai:50051")
 
-	// ... unless the endpoint is set: then the override is fine.
-	_, err = helmTemplateRelease(t, "test", "--set", "fullnameOverride=ai", "--set", "microgateway.config.controlEndpoint=ai:50051")
+	// ... unless the endpoint is set (with the generated CA, which that
+	// endpoint's certificate is signed by): then the override is fine.
+	_, err = helmTemplateRelease(t, "test", "--set", "fullnameOverride=ai", "--set", "microgateway.config.controlEndpoint=ai:50051",
+		"--set", "microgateway.config.tlsCaSecret=ai-grpc-tls")
 	require.NoError(t, err)
 
 	out, err = helmTemplateRelease(t, "test", "--set", "config.grpcPort=50052")

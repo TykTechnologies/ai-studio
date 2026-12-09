@@ -117,3 +117,22 @@ func TestHelmGrpcExistingSecret(t *testing.T) {
 	out = helmTemplate(t, "--set", "microgateway.config.controlEndpoint=hub.example.com:50051")
 	assert.Equal(t, "", secretVolume(t, renderedDoc(t, out, "Deployment", "test-microgateway"), "grpc-ca"))
 }
+
+// With a name override the bundled edge needs an explicit endpoint
+// (validateEdge), which still names this release's Service and its generated
+// certificate: the chart asks for the CA rather than rendering an edge that
+// fails x509 verification at runtime.
+func TestHelmGrpcOwnServiceEndpointNeedsCA(t *testing.T) {
+	out := helmTemplateExpectingError(t, "--set", "fullnameOverride=foo")
+	assert.Contains(t, out, "microgateway.config.controlEndpoint=foo:50051")
+
+	for _, endpoint := range []string{"microgateway.config.controlEndpoint=foo:50051", "microgateway.config.controlEndpoints[0]=foo.default.svc.cluster.local:50051"} {
+		out = helmTemplateExpectingError(t, "--set", "fullnameOverride=foo", "--set", endpoint)
+		assert.Contains(t, out, "microgateway.config.tlsCaSecret=foo-grpc-tls", endpoint)
+	}
+
+	out = helmTemplate(t, "--set", "fullnameOverride=foo", "--set", "microgateway.config.controlEndpoint=foo:50051",
+		"--set", "microgateway.config.tlsCaSecret=foo-grpc-tls")
+	require.NotNil(t, renderedDoc(t, out, "Secret", "foo-grpc-tls"))
+	assert.Equal(t, "foo-grpc-tls", secretVolume(t, renderedDoc(t, out, "Deployment", "test-microgateway"), "grpc-ca"))
+}
