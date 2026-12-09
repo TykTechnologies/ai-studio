@@ -572,7 +572,7 @@ AI Studio serves the control connection with TLS unless `GRPC_TLS_INSECURE=true`
 | `EDGE_TLS_CA_PATH` | PEM file of the CA(s) that issued the control plane's certificate, for a private CA. Unset uses the system roots. |
 | `EDGE_TLS_SERVER_NAME` | The name the certificate is checked against, when it differs from the host of the control endpoint (an IP address, or a load balancer's internal name). With `CONTROL_ENDPOINTS`, each endpoint's certificate is checked against that endpoint's own host; setting this name applies it to every endpoint. |
 | `EDGE_TLS_CERT_PATH`, `EDGE_TLS_KEY_PATH` | Client certificate for mutual TLS. |
-| `EDGE_SKIP_TLS_VERIFY` | Skips verification entirely. Development only. |
+| `EDGE_SKIP_TLS_VERIFY` | Skips verification entirely. Development only: since 2.4.0 the edge refuses to start with it unless `EDGE_ALLOW_INSECURE=true` is also set. |
 
 The CA and the client certificate are the same for every endpoint of `CONTROL_ENDPOINTS`. The edge requires TLS 1.2 or later. An unreadable `EDGE_TLS_CA_PATH`, or one with no PEM certificates, stops the connection with an error naming the setting. Edges before 2026-10-01 checked that `EDGE_TLS_CA_PATH` existed but did not use it, so a certificate from a private CA only worked with `EDGE_SKIP_TLS_VERIFY`.
 

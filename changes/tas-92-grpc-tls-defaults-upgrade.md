@@ -1,0 +1,6 @@
+---
+section: upgrade
+group: Deployment
+---
+- **Helm installs move the edge control connection to TLS** (TAS-92). On upgrade the chart creates `<release>-grpc-tls` with a generated CA and certificate, AI Studio serves gRPC with it, and the bundled Microgateway connects with TLS and trusts that CA. Edges outside the release need that CA as `EDGE_TLS_CA_PATH` (`kubectl get secret <release>-grpc-tls -o jsonpath='{.data.ca.crt}' | base64 -d`), or stay on plaintext only while you set `config.grpcTlsInsecure: "true"` with `config.allowInsecureGrpc: true`. Values that set `grpcTlsInsecure: "true"` without `allowInsecureGrpc` now fail to render, as do values that set it while the bundled edge keeps `microgateway.config.tlsEnabled: "true"`.
+- **Edges with `EDGE_SKIP_TLS_VERIFY=true` alone no longer start** (TAS-92). Give the edge the CA with `EDGE_TLS_CA_PATH` and drop the setting, or, for local development, add `EDGE_ALLOW_INSECURE=true`.
