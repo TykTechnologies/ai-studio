@@ -1,7 +1,7 @@
 # Dockerfile
 
 # Build stage
-FROM golang:1.26-alpine@sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba AS builder
+FROM golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 AS builder
 
 # Install build dependencies
 RUN apk add --no-cache bash git make ca-certificates tzdata gcc musl-dev sqlite-dev npm nodejs
@@ -9,8 +9,6 @@ RUN apk add --no-cache bash git make ca-certificates tzdata gcc musl-dev sqlite-
 # Set working directory
 WORKDIR /build
 
-# Clone the langchaingo fork first
-RUN git clone --depth 1 https://github.com/lonelycode/langchaingo /build/langchaingo
 
 # Copy go.mod files first for better caching
 COPY go.mod go.sum ./
@@ -19,9 +17,6 @@ COPY microgateway/go.mod microgateway/go.sum ./microgateway/
 # Copy all source code
 COPY . .
 
-# Fix the replace directives to use the cloned langchaingo
-RUN sed -i 's|replace github.com/tmc/langchaingo => /Users/martinbuhr/apps/lonelycode/langchaingo|replace github.com/tmc/langchaingo => /build/langchaingo|g' go.mod && \
-    sed -i 's|replace github.com/tmc/langchaingo => /Users/martinbuhr/apps/lonelycode/langchaingo|replace github.com/tmc/langchaingo => /build/langchaingo|g' microgateway/go.mod
 
 # Build frontend
 RUN cd ui/admin-frontend && npm ci --ignore-scripts && PUBLIC_URL="." REACT_APP_API_URL="" CI=false npm run build
@@ -63,9 +58,10 @@ RUN if [ "$EDITION" = "ent" ]; then \
         .
 
 # Runtime stage
-FROM alpine:3.21@sha256:c3f8e73fdb79deaebaa2037150150191b9dcbfba68b4a46d70103204c53f4709
+FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
 
-RUN apk add --no-cache \
+# apk upgrade picks up OS fixes newer than the pinned base digest.
+RUN apk upgrade --no-cache && apk add --no-cache \
     ca-certificates \
     sqlite-libs \
     poppler-utils \

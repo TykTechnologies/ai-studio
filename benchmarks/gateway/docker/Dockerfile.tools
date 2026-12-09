@@ -2,7 +2,7 @@
 # (gwbench). Build from the repository root:
 #
 #   docker build -f benchmarks/gateway/docker/Dockerfile.tools -t gwbench-tools .
-FROM golang:1.26-alpine@sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba AS builder
+FROM golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 AS builder
 
 RUN apk add --no-cache git ca-certificates
 WORKDIR /build
@@ -18,7 +18,7 @@ COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/mockllm ./benchmarks/gateway/cmd/mockllm && \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gwbench ./benchmarks/gateway/cmd/gwbench
 
-FROM alpine:3.21@sha256:c3f8e73fdb79deaebaa2037150150191b9dcbfba68b4a46d70103204c53f4709
+FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
 RUN apk add --no-cache ca-certificates
 COPY --from=builder /out/mockllm /out/gwbench /usr/local/bin/
 # gwbench loads vendor credentials the way the conformance suite does, which
