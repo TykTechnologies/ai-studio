@@ -702,6 +702,10 @@ func (a *API) updateProjectSettings(c *gin.Context) {
 		return
 	}
 	projectChanged(c)
+	// The settings are in the edge snapshot: edges become pending.
+	if a.service.SystemEvents != nil {
+		a.service.SystemEvents.EmitProjectSettingsChanged(currentUserID(c))
+	}
 	c.JSON(http.StatusOK, s)
 }
 

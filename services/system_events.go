@@ -38,6 +38,10 @@ const (
 	// become pending. Payload object: {"namespace": ns} ("" is the
 	// default row); object_id is 0.
 	TopicRateLimitSettingsChanged = "system.rate_limit_settings.changed"
+	// TopicProjectSettingsChanged: the projects settings (require_project,
+	// personal_keys_enabled) were saved. They travel in the edge snapshot,
+	// so edges become pending. Payload object: nil; object_id is 0.
+	TopicProjectSettingsChanged = "system.project_settings.changed"
 	// TopicTokenAuthChanged: token authentication configuration changed
 	// (issuers, settings, template mappings or an endpoint's attachment).
 	// Issuers, settings and attachments travel in the edge snapshot, so
@@ -308,6 +312,12 @@ func (e *SystemEventEmitter) EmitAppGuardrailExceptionsChanged(appID uint) {
 // rate-limit settings change.
 func (e *SystemEventEmitter) EmitRateLimitSettingsChanged(namespace string) {
 	e.EmitObjectEvent(TopicRateLimitSettingsChanged, "rate_limit_settings", "changed", 0, 0, map[string]string{"namespace": namespace})
+}
+
+// EmitProjectSettingsChanged emits an event when the projects settings
+// are saved.
+func (e *SystemEventEmitter) EmitProjectSettingsChanged(userID uint) {
+	e.EmitObjectEvent(TopicProjectSettingsChanged, "project_settings", "changed", 0, userID, nil)
 }
 
 // EmitTokenAuthChanged emits an event when token authentication

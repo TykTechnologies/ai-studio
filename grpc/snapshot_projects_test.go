@@ -2,8 +2,11 @@ package grpc
 
 import (
 	"testing"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -85,4 +88,37 @@ func TestSnapshot_ProjectsLeaveTheDefaultUnchanged(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, pk.ProjectSettings)
 	assert.True(t, pk.ProjectSettings.PersonalKeysEnabled)
+}
+
+// Saving the projects settings (midsommar-clean-uise.105) reaches the
+// control server's config topics: the namespace checksum is recomputed and,
+// with a setting turned on, edges become Pending.
+func TestProjectSettingsChangeMarksEdgesPending(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	src := &fakeProjects{}
+	server.SetProjects(src)
+	bus := eventbridge.NewBus()
+	server.eventBus = bus
+	server.subscribeToConfigChanges()
+	emit := services.NewSystemEventEmitter(bus, "control")
+
+	edge := models.EdgeInstance{EdgeID: "edge-projects", Namespace: models.DefaultNamespace, Status: models.EdgeStatusConnected}
+	require.NoError(t, db.Create(&edge).Error)
+	server.onConfigurationChanged(topicProjectSettingsChanged, eventbridge.Event{ID: "seed"})
+	var status models.NamespaceSyncStatus
+	require.NoError(t, status.GetByNamespace(db, models.DefaultNamespace))
+	before := status.ExpectedChecksum
+	syncOf := func() string {
+		var e models.EdgeInstance
+		require.NoError(t, db.Where("edge_id = ?", edge.EdgeID).First(&e).Error)
+		return e.SyncStatus
+	}
+	require.NoError(t, db.Model(&models.EdgeInstance{}).Where("edge_id = ?", edge.EdgeID).Update("sync_status", models.EdgeSyncStatusInSync).Error)
+
+	src.require = true
+	emit.EmitProjectSettingsChanged(1)
+	require.Eventually(t, func() bool { return syncOf() == models.EdgeSyncStatusPending }, 3*time.Second, 50*time.Millisecond,
+		"turning require_project on marks the edge Pending")
+	require.NoError(t, status.GetByNamespace(db, models.DefaultNamespace))
+	assert.NotEqual(t, before, status.ExpectedChecksum)
 }

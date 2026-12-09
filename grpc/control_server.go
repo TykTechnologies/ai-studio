@@ -3406,6 +3406,10 @@ const (
 	// the snapshot (LLM rate-limit rules change with system.llm.updated).
 	topicRateLimitSettingsChanged = "system.rate_limit_settings.changed"
 
+	// Projects settings: require_project and personal_keys_enabled are in
+	// the snapshot while one is on (snapshot_projects.go).
+	topicProjectSettingsChanged = "system.project_settings.changed"
+
 	// Token authentication: issuers, settings and endpoint token auth are
 	// in the snapshot.
 	topicTokenAuthChanged = "system.token_auth.changed"
@@ -3458,6 +3462,7 @@ func (s *ControlServer) subscribeToConfigChanges() {
 		topicGuardrailExceptionsChanged,
 		topicRateLimitSettingsChanged,
 		topicTokenAuthChanged,
+		topicProjectSettingsChanged,
 	}
 
 	for _, topic := range configTopics {
