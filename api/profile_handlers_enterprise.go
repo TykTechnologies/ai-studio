@@ -286,15 +286,18 @@ func (a *API) updateProfile(c *gin.Context) {
 	uid := currentUser.ID
 
 	// An update that omits link_existing_users keeps the stored setting.
-	// Turning it on needs a full administrator (as on create); turning it
-	// off, or keeping it, does not.
-	stored, storedErr := a.service.GetProfileByID(id)
-	wasLinking := storedErr == nil && stored.LinkExistingUsers
-	linkExisting := wasLinking
+	// While linking is on, the profile decides who may sign in to unclaimed
+	// local accounts (its provider, its domain), so any update that leaves
+	// it on needs a full administrator, as turning it on does on create;
+	// an update that turns it off does not.
+	linkExisting := false
+	if stored, err := a.service.GetProfileByID(id); err == nil {
+		linkExisting = stored.LinkExistingUsers
+	}
 	if v := input.Data.Attributes.LinkExistingUsers; v != nil {
 		linkExisting = *v
 	}
-	if linkExisting && !wasLinking && !requireFullAdmin(c) {
+	if linkExisting && !requireFullAdmin(c) {
 		return
 	}
 

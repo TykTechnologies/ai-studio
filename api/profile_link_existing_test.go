@@ -5,6 +5,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -92,10 +93,11 @@ func profileAttrs(name, id string, extra map[string]interface{}) map[string]inte
 	return map[string]interface{}{"data": map[string]interface{}{"type": "sso-profiles", "attributes": a}}
 }
 
-// Turning link_existing_users on lets the profile's identity provider sign
-// in to any unclaimed local account, an administrator's included, so it
-// needs a full administrator (as is_admin does, E-H1). sso-profiles:write
-// alone may still create profiles without it, and turn it off.
+// While link_existing_users is on, the profile's identity provider may sign
+// in to any unclaimed local account, an administrator's included, so
+// turning it on, and any edit that leaves it on, needs a full administrator
+// (as is_admin does, E-H1). sso-profiles:write alone may create profiles
+// without it, edit them, and turn it off.
 func TestProfileLinkExistingUsers_TurningOnNeedsFullAdmin(t *testing.T) {
 	api, r, db := setupProfileTestService(t)
 	r.POST("/api/v1/sso-profiles", api.createProfile)
@@ -141,14 +143,30 @@ func TestProfileLinkExistingUsers_TurningOnNeedsFullAdmin(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.True(t, stored("writer"))
 
-	// Keeping it on (sent again, or omitted) and turning it off stay with
-	// sso-profiles:write.
-	w = performRequest(writer, "PUT", "/api/v1/sso-profiles/writer", profileAttrs("Writer renamed", "writer", on))
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	// While it is on, a non-admin edit that leaves it on is refused (sent
+	// again, or omitted): pointing the provider elsewhere would take over
+	// unclaimed accounts.
+	moved := profileAttrs("Writer", "writer", on)
+	moved["data"].(map[string]interface{})["attributes"].(map[string]interface{})["provider_config"] = map[string]interface{}{
+		"CallbackBaseURL": "http://localhost:8080/",
+		"UseProviders":    []map[string]interface{}{{"Name": "gplus", "Key": "attacker-key", "Secret": "attacker-secret"}},
+	}
+	w = performRequest(writer, "PUT", "/api/v1/sso-profiles/writer", moved)
+	require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
 	w = performRequest(writer, "PUT", "/api/v1/sso-profiles/writer", profileAttrs("Writer renamed", "writer", nil))
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.True(t, stored("writer"))
+	require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	var p models.Profile
+	require.NoError(t, db.Where("profile_id = ?", "writer").First(&p).Error)
+	assert.Equal(t, "Writer", p.Name, "nothing written")
+	assert.NotContains(t, fmt.Sprint(p.ProviderConfig), "attacker-key")
+	assert.True(t, p.LinkExistingUsers)
+
+	// Turning it off stays with sso-profiles:write, and so does any edit
+	// once it is off.
 	w = performRequest(writer, "PUT", "/api/v1/sso-profiles/writer", profileAttrs("Writer renamed", "writer", off))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.False(t, stored("writer"))
+	w = performRequest(writer, "PUT", "/api/v1/sso-profiles/writer", profileAttrs("Writer renamed again", "writer", nil))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.False(t, stored("writer"))
 
