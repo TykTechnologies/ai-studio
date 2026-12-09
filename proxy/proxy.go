@@ -955,10 +955,8 @@ func (p *Proxy) handleOAuthProtectedResourceMetadata(w http.ResponseWriter, r *h
 	}
 	authServerMetadataURL += ".well-known/oauth-authorization-server"
 
-	proxyScheme := "http"
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-		proxyScheme = "https"
-	}
+	// The resource comes from configuration only: never from the request's
+	// Host or forwarding headers, which the caller chooses (TAS-91, C-M8).
 	var resourceBaseURI string
 	if appConf.ProxyOAuthMetadataURL != "" {
 		if parsedMetaURL, err := url.Parse(appConf.ProxyOAuthMetadataURL); err == nil && parsedMetaURL.Scheme != "" && parsedMetaURL.Host != "" {
@@ -971,7 +969,8 @@ func (p *Proxy) handleOAuthProtectedResourceMetadata(w http.ResponseWriter, r *h
 		}
 	}
 	if resourceBaseURI == "" {
-		resourceBaseURI = fmt.Sprintf("%s://%s", proxyScheme, r.Host)
+		respondWithError(w, http.StatusInternalServerError, "protected resource metadata is not configured: set PROXY_URL", nil, false)
+		return
 	}
 
 	metadata := map[string]interface{}{
@@ -3572,19 +3571,13 @@ func (p *Proxy) getMCPServerForTool(toolModel *models.Tool, r *http.Request) (*M
 		}))
 	}
 
-	// Create both SSE and StreamableHTTP servers that will handle this tool's MCP format
-	// We need to get the host from the request to properly configure the servers
-	scheme := "http"
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-		scheme = "https"
-	}
-
-	host := r.Host
-	baseURL := fmt.Sprintf("%s://%s", scheme, host)
-
-	// Create SSE server for legacy support
+	// Create both SSE and StreamableHTTP servers that will handle this tool's MCP format.
+	// The SSE endpoint event is a relative URL, which the client resolves
+	// against the URL it connected to. The server is cached per tool, so a
+	// base URL taken from the first caller's Host would be handed to every
+	// later client (TAS-91, C-M8).
 	sseServer := server.NewSSEServer(mcpServer,
-		server.WithBaseURL(baseURL),
+		server.WithUseFullURLForMessageEndpoint(false),
 		server.WithDynamicBasePath(func(req *http.Request, sessionID string) string {
 			// This tells the server that its base path is /tools/{toolSlug}/mcp
 			return fmt.Sprintf("/tools/%s/mcp", toolSlug)
