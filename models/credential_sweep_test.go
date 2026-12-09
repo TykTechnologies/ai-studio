@@ -1,7 +1,12 @@
 package models
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/fips140"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -11,6 +16,23 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// legacyCFBValue returns plaintext as a legacy AES-CFB "$ENC/" value under
+// key, as releases before the GCM format wrote it (SHA-256 of the key, a
+// random IV, then the CFB stream).
+func legacyCFBValue(t *testing.T, key, plaintext string) string {
+	t.Helper()
+	k := sha256.Sum256([]byte(key))
+	block, err := aes.NewCipher(k[:])
+	require.NoError(t, err)
+	out := make([]byte, aes.BlockSize+len(plaintext))
+	_, err = rand.Read(out[:aes.BlockSize])
+	require.NoError(t, err)
+	fips140.WithoutEnforcement(func() {
+		cipher.NewCFBEncrypter(block, out[:aes.BlockSize]).XORKeyStream(out[aes.BlockSize:], []byte(plaintext)) //nolint:staticcheck // reproduces the legacy format for upgrade tests
+	})
+	return "$ENC/" + base64.URLEncoding.EncodeToString(out)
+}
 
 func rawColumn(t *testing.T, db *gorm.DB, table, column string, id any) string {
 	t.Helper()
@@ -139,7 +161,7 @@ func TestReencryptStoredCredentials_StandardBuildMovesLegacyToV2(t *testing.T) {
 	}
 	t.Setenv("TYK_AI_SECRET_KEY", "credentials-unit-test-key")
 	db := setupTestDB(t)
-	legacy := func(p string) string { return secrets.LegacyEncryptValueForTest(t, p) }
+	legacy := func(p string) string { return legacyCFBValue(t, "credentials-unit-test-key", p) }
 
 	l := bedrockLLM("Bedrock")
 	require.NoError(t, l.Create(db))

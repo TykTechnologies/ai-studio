@@ -2,11 +2,6 @@ package secrets
 
 import (
 	"bytes"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/fips140"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"regexp"
 	"strings"
@@ -98,27 +93,4 @@ func ForceFIPSModeForTest(tb testing.TB) {
 	prev := fipsEnabled
 	fipsEnabled = func() bool { return true }
 	tb.Cleanup(func() { fipsEnabled = prev })
-}
-
-// LegacyEncryptValueForTest returns plaintext as a legacy AES-CFB "$ENC/"
-// value under the configured key, as releases before the GCM format wrote
-// it, for upgrade tests in other packages. Test binaries only.
-func LegacyEncryptValueForTest(tb testing.TB, plaintext string) string {
-	tb.Helper()
-	if !testing.Testing() {
-		panic("secrets.LegacyEncryptValueForTest outside a test binary")
-	}
-	block, err := aes.NewCipher(deriveKey(encryptionKey()))
-	if err != nil {
-		tb.Fatal(err)
-	}
-	out := make([]byte, aes.BlockSize+len(plaintext))
-	if _, err := rand.Read(out[:aes.BlockSize]); err != nil {
-		tb.Fatal(err)
-	}
-	fips140.WithoutEnforcement(func() {
-		stream := cipher.NewCFBEncrypter(block, out[:aes.BlockSize]) //nolint:staticcheck // reproduces the legacy format for upgrade tests
-		stream.XORKeyStream(out[aes.BlockSize:], []byte(plaintext))
-	})
-	return "$ENC/" + base64.URLEncoding.EncodeToString(out)
 }
