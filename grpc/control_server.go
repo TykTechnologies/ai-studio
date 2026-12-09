@@ -1346,8 +1346,13 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 		Int("tool_calls", len(req.ToolCalls)).
 		Msg("AI Studio control server: received analytics pulse from edge")
 
-	// Only for an edge of the credential's namespace.
-	if _, err := s.callerNamespace(ctx, req.EdgeNamespace, req.EdgeId); err != nil {
+	// Only for an edge of the credential's namespace, and only records for
+	// that namespace's Apps, LLMs and tools.
+	namespace, err := s.callerNamespace(ctx, req.EdgeNamespace, req.EdgeId)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.scopePulseRecords(ctx, namespace, req); err != nil {
 		return nil, err
 	}
 

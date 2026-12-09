@@ -202,7 +202,7 @@ func TestSendAnalyticsPulse_RepeatedBatchStoredOnce(t *testing.T) {
 }
 
 func TestSendAnalyticsPulse_RepeatedBatchStoredOnce_Postgres(t *testing.T) {
-	testRepeatedBatchStoredOnce(t, budgetSyncPostgresDB(t))
+	testRepeatedBatchStoredOnce(t, pulsePostgresDB(t))
 }
 
 // The repeat arrives at the second replica while the first is still storing
@@ -229,7 +229,7 @@ func testConcurrentRepeatStoredOnce(t *testing.T, db *gorm.DB) {
 }
 
 func TestSendAnalyticsPulse_ConcurrentRepeatStoredOnce_Postgres(t *testing.T) {
-	testConcurrentRepeatStoredOnce(t, budgetSyncPostgresDB(t))
+	testConcurrentRepeatStoredOnce(t, pulsePostgresDB(t))
 }
 
 // A pulse from an edge that predates batch identities has no boot ID. It is

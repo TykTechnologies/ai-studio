@@ -26,6 +26,7 @@ func capturePulseDB(t *testing.T) (*gorm.DB, *ControlServer) {
 	// in it, App 9 is global, App 10 belongs to another namespace.
 	require.NoError(t, db.Create(&models.EdgeInstance{EdgeID: "edge-1", Namespace: "default"}).Error)
 	for id, ns := range map[uint]string{7: "default", 8: "default", 9: "", 10: "other"} {
+		require.NoError(t, db.Exec("DELETE FROM apps WHERE id = ?", id).Error)
 		require.NoError(t, db.Exec("INSERT INTO apps (id, name, namespace) VALUES (?, ?, ?)", id, "app", ns).Error)
 	}
 	return db, setupControlServer(t, db)
