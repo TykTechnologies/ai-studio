@@ -97,6 +97,12 @@ func (s *Service) UpdateGroupWithRef(id uint, ref models.ExternalRef, name strin
 		return nil, err
 	}
 
+	// Everyone leaving or joining may gain or lose team-derived roles.
+	var affected []uint
+	if current, _, _, _ := group.ExtractAssociationsIDs(); !models.SameIDs(current, userIDs) {
+		affected = append(current, userIDs...)
+	}
+
 	// New members of a team with roles bound to it take admin seats.
 	err = s.inUserChange(func(tx *gorm.DB) error {
 		refChanged := ref.ExternalID != "" && ref.ExternalID != group.ExternalID ||
@@ -123,6 +129,9 @@ func (s *Service) UpdateGroupWithRef(id uint, ref models.ExternalRef, name strin
 		return nil
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := s.syncAdminFlags(affected...); err != nil {
 		return nil, err
 	}
 

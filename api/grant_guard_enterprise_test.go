@@ -116,6 +116,15 @@ func TestGrantGuard_TeamMembership(t *testing.T) {
 		assert.False(t, f.inTeam(t, f.member.ID, f.adminTeam))
 	})
 
+	t.Run("editing the team adds a member beyond the caller's grants", func(t *testing.T) {
+		w := f.do("PATCH", fmt.Sprintf("/api/v1/groups/%d", f.adminTeam), membersBody(f.teamMgr.ID), f.teamMgr)
+		assertDenied(t, w, "full administrator")
+		assert.False(t, f.inTeam(t, f.teamMgr.ID, f.adminTeam))
+		w = f.do("PATCH", fmt.Sprintf("/api/v1/groups/%d", f.llmTeam), membersBody(f.member.ID), f.teamMgr)
+		assertDenied(t, w, "llms:")
+		assert.False(t, f.inTeam(t, f.member.ID, f.llmTeam))
+	})
+
 	t.Run("within the caller's grants", func(t *testing.T) {
 		w := f.do("POST", fmt.Sprintf("/api/v1/groups/%d/users", f.readTeam), joinBody(f.member.ID), f.teamMgr)
 		require.Less(t, w.Code, 300, w.Body.String())
@@ -190,4 +199,28 @@ func TestGrantGuard_UserGroupsAndRoles(t *testing.T) {
 		assert.True(t, f.inTeam(t, f.member.ID, f.adminTeam))
 		assert.True(t, f.inTeam(t, f.member.ID, f.llmTeam))
 	})
+}
+
+// Editing a team's members keeps users.is_admin in step with the team's
+// roles, as the other membership routes do: A1's administrator-account guard
+// reads it. Through the service, since resolving a user's grants (as an API
+// response may) also repairs the flag.
+func TestGrantGuard_TeamEditSyncsAdminFlag(t *testing.T) {
+	f := setupGrantGuardFixture(t)
+	svc := f.api.service
+	isAdmin := func() bool {
+		t.Helper()
+		var flag bool
+		require.NoError(t, svc.DB.Model(&models.User{}).Where("id = ?", f.member.ID).Pluck("is_admin", &flag).Error)
+		return flag
+	}
+	require.False(t, isAdmin())
+
+	_, err := svc.UpdateGroupWithRef(f.adminTeam, models.ExternalRef{}, "Admins", []uint{f.member.ID}, nil, nil, nil)
+	require.NoError(t, err)
+	assert.True(t, isAdmin(), "joining the Administrator team")
+
+	_, err = svc.UpdateGroupWithRef(f.adminTeam, models.ExternalRef{}, "Admins", []uint{}, nil, nil, nil)
+	require.NoError(t, err)
+	assert.False(t, isAdmin(), "leaving the Administrator team")
 }

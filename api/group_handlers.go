@@ -186,6 +186,11 @@ func (a *API) updateGroup(c *gin.Context) {
 		helpers.SendErrorResponse(c, helpers.NewBadRequestError(err.Error()))
 		return
 	}
+	// New members get the team's roles: no more than the caller holds
+	// (E-H2), as on PUT /groups/:id/users.
+	if len(newIDs(base.Members, input.Data.Attributes.Members)) > 0 && !a.mayJoinGroups(c, []uint{uint(id)}) {
+		return
+	}
 	// The lists the body sends (checked live below).
 	var submitted groupLinks
 	if _, ok := present["catalogues"]; ok {
