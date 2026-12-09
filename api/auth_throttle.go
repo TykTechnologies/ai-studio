@@ -78,31 +78,41 @@ type throttleCheck struct {
 	key   string
 }
 
-// over reports whether any check has reached its limit, without counting.
-func (t *authThrottle) over(c *gin.Context, checks ...throttleCheck) (authLimit, bool) {
+// take counts one event against every check and reports the first limit
+// the event goes over. Counting and checking are one store call per key
+// (the count before the increment comes back), so concurrent requests
+// cannot all read the count from before a burst: at most Max get through.
+// A refused event stays counted.
+func (t *authThrottle) take(c *gin.Context, checks ...throttleCheck) (authLimit, bool) {
 	if t == nil {
-		return authLimit{}, false
+		return authLimit{}, true
 	}
+	var refused *authLimit
 	for _, ch := range checks {
-		n, err := t.count(c.Request.Context(), ch.limit, ch.key, 0)
+		n, err := t.count(c.Request.Context(), ch.limit, ch.key, 1)
 		if err != nil {
 			slog.Warn("Auth throttle unavailable", "limit", ch.limit.Name, "error", err)
 			continue
 		}
-		if n >= ch.limit.Max {
-			return ch.limit, true
+		if n >= ch.limit.Max && refused == nil {
+			l := ch.limit
+			refused = &l
 		}
 	}
-	return authLimit{}, false
+	if refused != nil {
+		return *refused, false
+	}
+	return authLimit{}, true
 }
 
-// record counts one event against every check.
-func (t *authThrottle) record(c *gin.Context, checks ...throttleCheck) {
+// giveBack uncounts an event take counted, for one that turned out not to
+// count (a successful login).
+func (t *authThrottle) giveBack(c *gin.Context, checks ...throttleCheck) {
 	if t == nil {
 		return
 	}
 	for _, ch := range checks {
-		if _, err := t.count(c.Request.Context(), ch.limit, ch.key, 1); err != nil {
+		if _, err := t.count(c.Request.Context(), ch.limit, ch.key, -1); err != nil {
 			slog.Warn("Auth throttle unavailable", "limit", ch.limit.Name, "error", err)
 		}
 	}
@@ -120,15 +130,14 @@ func refuseThrottled(c *gin.Context, l authLimit) {
 	})
 }
 
-// allow refuses the request with 429 when a check is over its limit, and
-// otherwise counts it against every check. It reports whether the request
-// may go ahead.
+// allow counts the request against every check and refuses it with 429
+// when that takes it over a limit. It reports whether the request may go
+// ahead.
 func (t *authThrottle) allow(c *gin.Context, checks ...throttleCheck) bool {
-	if l, over := t.over(c, checks...); over {
+	if l, ok := t.take(c, checks...); !ok {
 		refuseThrottled(c, l)
 		return false
 	}
-	t.record(c, checks...)
 	return true
 }
 

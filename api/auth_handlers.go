@@ -162,16 +162,18 @@ func (a *API) handleLogin(c *gin.Context) {
 
 	// Failed logins are counted per email and per client IP (C-L6); past
 	// either limit every login for that key is refused, right or wrong.
+	// Every attempt is counted before the password is checked, so attempts
+	// in flight together cannot all slip under the limit; a successful
+	// login gives its count back.
 	checks := loginChecks(c, input.Data.Attributes.Email)
-	if l, over := a.authThrottle.over(c, checks...); over {
-		refuseThrottled(c, l)
+	if !a.authThrottle.allow(c, checks...) {
 		return
 	}
 	err := a.auth.Login(c, input.Data.Attributes.Email, input.Data.Attributes.Password)
 	if err != nil {
-		a.authThrottle.record(c, checks...)
 		return
 	}
+	a.authThrottle.giveBack(c, checks...)
 
 	u, err := a.service.GetUserByEmail(input.Data.Attributes.Email)
 	if err != nil {

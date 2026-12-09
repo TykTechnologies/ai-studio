@@ -8,7 +8,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -160,4 +162,66 @@ func TestQueryTokenOnlyOnStreams(t *testing.T) {
 	}
 	w = authRequest(f.router, "GET", "/common/chat/999999", "10.8.0.1", nil)
 	assert.Equal(t, http.StatusUnauthorized, w.Code, "control: no key")
+}
+
+// C-L6 (vhgj.106): logins in flight together cannot all get past the limit.
+// Every attempt is counted before its password is checked, so with the
+// compare held as long as a real hash takes, at most Max of a burst at one
+// address reach it.
+func TestLoginThrottle_ConcurrentBurst(t *testing.T) {
+	f := setupPasswordAPI(t)
+	orig := models.IsPasswordValid
+	t.Cleanup(func() { models.IsPasswordValid = orig })
+	models.IsPasswordValid = func(password, hash string) bool {
+		time.Sleep(50 * time.Millisecond)
+		return orig(password, hash)
+	}
+
+	const n = 60
+	var wg sync.WaitGroup
+	codes := make(chan int, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			w := authRequest(f.router, "POST", "/auth/login", fmt.Sprintf("10.9.%d.%d", i/200, i%200+1), loginBody(f.member.Email, "wrong"))
+			codes <- w.Code
+		}(i)
+	}
+	wg.Wait()
+	close(codes)
+	got := map[int]int{}
+	for c := range codes {
+		got[c]++
+	}
+	assert.LessOrEqual(t, got[http.StatusUnauthorized], limitLoginPerEmail.Max, "attempts that reached the password check: %v", got)
+	assert.Equal(t, n, got[http.StatusUnauthorized]+got[http.StatusTooManyRequests], "%v", got)
+
+	// The email flows count the same way.
+	codes = make(chan int, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			w := authRequest(f.router, "POST", "/auth/forgot-password", fmt.Sprintf("10.10.%d.%d", i/200, i%200+1), emailBody("email", "burst@tyk.io"))
+			codes <- w.Code
+		}(i)
+	}
+	wg.Wait()
+	close(codes)
+	got = map[int]int{}
+	for c := range codes {
+		got[c]++
+	}
+	assert.Equal(t, limitEmailPerEmail.Max, got[http.StatusOK], "%v", got)
+}
+
+// A successful login gives its count back: signing in correctly many times
+// never locks the account.
+func TestLoginThrottle_SuccessesDoNotCount(t *testing.T) {
+	f := setupPasswordAPI(t)
+	for i := 0; i < limitLoginPerEmail.Max+5; i++ {
+		w := authRequest(f.router, "POST", "/auth/login", fmt.Sprintf("10.11.0.%d", i+1), loginBody(f.member.Email, oldPassword))
+		require.Equal(t, http.StatusOK, w.Code, "login %d: %s", i+1, w.Body.String())
+	}
 }
