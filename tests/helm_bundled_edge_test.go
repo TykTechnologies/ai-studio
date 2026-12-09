@@ -115,7 +115,7 @@ func TestHelmBundledEdgeCredentialsAndTLS(t *testing.T) {
 	_, err = helmTemplateRelease(t, "test", "--set", "config.microgatewayEncryptionKey=a", "--set", "microgateway.secrets.existingSecret=edge-creds", "--set", "microgateway.secrets.encryptionKey=b")
 	require.NoError(t, err)
 
-	out, err = helmTemplateRelease(t, "test", "--set-string", "config.grpcTlsInsecure=false")
+	out, err = helmTemplateRelease(t, "test", "--set-string", "microgateway.config.tlsEnabled=false")
 	require.Error(t, err)
 	assert.Contains(t, out, "microgateway.config.tlsEnabled is not true")
 	_, err = helmTemplateRelease(t, "test", "--set-string", "config.grpcTlsInsecure=false", "--set-string", "microgateway.config.tlsEnabled=true")
