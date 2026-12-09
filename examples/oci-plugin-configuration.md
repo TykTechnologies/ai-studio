@@ -265,11 +265,9 @@ oci://registry.com/plugin@sha256:abc?pubkey=1
 # Named reference → OCI_PLUGINS_PUBKEY_CI
 oci://registry.com/plugin@sha256:abc?pubkey=CI
 
-# Environment variable → Direct lookup
-oci://registry.com/plugin@sha256:abc?pubkey=env:OCI_PLUGINS_PUBKEY_CI
-
-# File path → Direct file access
-oci://registry.com/plugin@sha256:abc?pubkey=/path/to/key.pub
+# env:, file: and path forms are refused in a command (since 2.4.0):
+# configure the key as OCI_PLUGINS_PUBKEY_<NAME> or OCI_PLUGINS_PUBKEY_FILE_<NAME>
+# and name it as above.
 
 # Default → First available key
 oci://registry.com/plugin@sha256:abc
