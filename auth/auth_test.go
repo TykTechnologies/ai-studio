@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/notifications"
+	"github.com/TykTechnologies/midsommar/v2/pkg/pwhash"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
@@ -20,7 +21,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
-	"github.com/TykTechnologies/midsommar/v2/pkg/pwhash"
 )
 
 func newMockMailService() *notifications.MailService {
@@ -498,19 +498,28 @@ func (suite *AuthServiceTestSuite) TestGetAuthenticatedUser() {
 		err := suite.db.Create(user).Error
 		assert.NoError(suite.T(), err)
 
-		// Setup Gin context with API key in query
-		gin.SetMode(gin.TestMode)
-		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
-		c.Request, _ = http.NewRequest("GET", "/?token=query-api-key", nil)
+		// On an SSE stream the key may come in the query...
+		for route, url := range map[string]string{
+			"/common/chat/:chat_id":                    "/common/chat/7?token=query-api-key",
+			"/common/agents/:id/stream":                "/common/agents/3/stream?token=query-api-key",
+			"/api/v1/workspaces/:ws/agents/:id/stream": "/api/v1/workspaces/w/agents/3/stream?token=query-api-key",
+		} {
+			authUser := suite.authOnRoute("GET", route, url, nil)
+			if assert.NotNil(suite.T(), authUser, route) {
+				assert.Equal(suite.T(), user.ID, authUser.ID)
+			}
+		}
 
-		// Call GetAuthenticatedUser
-		authUser := suite.authService.GetAuthenticatedUser(c)
-
-		// Verify correct user was returned
-		assert.NotNil(suite.T(), authUser)
-		assert.Equal(suite.T(), user.ID, authUser.ID)
-		assert.Equal(suite.T(), user.Email, authUser.Email)
+		// ...and nowhere else: not on a REST route, not on a POST to a
+		// stream's path (C-L6).
+		assert.Nil(suite.T(), suite.authOnRoute("GET", "/api/v1/llms", "/api/v1/llms?token=query-api-key", nil), "REST route")
+		assert.Nil(suite.T(), suite.authOnRoute("POST", "/common/chat/:chat_id", "/common/chat/7?token=query-api-key", nil), "POST")
+		assert.Nil(suite.T(), suite.authOnRoute("GET", "/common/chat/:chat_id/messages", "/common/chat/7/messages?token=query-api-key", nil), "other chat route")
+		// The header still works everywhere.
+		got := suite.authOnRoute("GET", "/api/v1/llms", "/api/v1/llms", http.Header{"Authorization": {"Bearer query-api-key"}})
+		if assert.NotNil(suite.T(), got) {
+			assert.Equal(suite.T(), user.ID, got.ID)
+		}
 	})
 
 	suite.Run("Get user from Authorization header", func() {
@@ -570,14 +579,8 @@ func (suite *AuthServiceTestSuite) TestGetAuthenticatedUser() {
 		err := suite.db.Create(user).Error
 		assert.NoError(suite.T(), err)
 
-		// Setup Gin context with API key
-		gin.SetMode(gin.TestMode)
-		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
-		c.Request, _ = http.NewRequest("GET", "/?token=unverified-api-key", nil)
-
-		// Call GetAuthenticatedUser
-		authUser := suite.authService.GetAuthenticatedUser(c)
+		// API key in the query, on a route that accepts it
+		authUser := suite.authOnRoute("GET", "/common/chat/:chat_id", "/common/chat/1?token=unverified-api-key", nil)
 
 		// Verify no user was returned (email not verified)
 		assert.Nil(suite.T(), authUser)
@@ -588,4 +591,20 @@ func (suite *AuthServiceTestSuite) TestGetAuthenticatedUser() {
 func liveSession() *time.Time {
 	t := time.Now().Add(time.Hour)
 	return &t
+}
+
+// authOnRoute serves one request through a router with route registered,
+// so the context carries its route (gin's FullPath), and returns whom
+// GetAuthenticatedUser found.
+func (suite *AuthServiceTestSuite) authOnRoute(method, route, url string, header http.Header) *models.User {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	var got *models.User
+	r.Handle(method, route, func(c *gin.Context) { got = suite.authService.GetAuthenticatedUser(c) })
+	req := httptest.NewRequest(method, url, nil)
+	for k, v := range header {
+		req.Header[k] = v
+	}
+	r.ServeHTTP(httptest.NewRecorder(), req)
+	return got
 }

@@ -262,8 +262,10 @@ func (a *AuthService) GetAuthenticatedUser(c *gin.Context) *models.User {
 		noteLookupError(c, err)
 	}
 
-	// Try to get token from query parameter
-	if token := c.Query("token"); token != "" {
+	// A key in the URL ends up in access logs, browser history and
+	// Referer headers, so ?token= is only read on the SSE streams an
+	// EventSource opens, which cannot send headers (C-L6).
+	if token := c.Query("token"); token != "" && QueryTokenAllowed(c) {
 		if user := a.userForAPIKey(c, token); user != nil {
 			c.Set(AuthMethodKey, AuthMethodAPIKey)
 			return user
@@ -283,6 +285,19 @@ func (a *AuthService) GetAuthenticatedUser(c *gin.Context) *models.User {
 	}
 
 	return nil
+}
+
+// QueryTokenAllowed reports whether the request may authenticate with
+// ?token=: a GET to the chat stream (/common/chat/:chat_id) or an agent
+// stream (/common/agents/:id/stream and the admin API's
+// .../agents/:id/stream). Every other route takes the key in the
+// Authorization header.
+func QueryTokenAllowed(c *gin.Context) bool {
+	if c.Request.Method != http.MethodGet {
+		return false
+	}
+	p := c.FullPath()
+	return p == "/common/chat/:chat_id" || strings.HasSuffix(p, "/agents/:id/stream")
 }
 
 // hostRefusalKey holds, on the request, a licence limit refusal of the

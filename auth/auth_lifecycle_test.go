@@ -42,9 +42,7 @@ func (suite *AuthServiceTestSuite) TestGetAuthenticatedUser_Lifecycle() {
 		c = suite.lifecycleContext(func(r *http.Request) { r.Header.Set("Authorization", "Bearer off-key") })
 		assert.Nil(suite.T(), suite.authService.GetAuthenticatedUser(c), "header")
 
-		c = suite.lifecycleContext(nil)
-		c.Request, _ = http.NewRequest("GET", "/?token=off-key", nil)
-		assert.Nil(suite.T(), suite.authService.GetAuthenticatedUser(c), "query")
+		assert.Nil(suite.T(), suite.authOnRoute("GET", "/common/chat/:chat_id", "/common/chat/1?token=off-key", nil), "query")
 	})
 
 	suite.Run("an empty key never matches a keyless user", func() {

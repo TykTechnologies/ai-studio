@@ -107,6 +107,9 @@ type API struct {
 	marketplaceManagementService marketplace_management.Service
 	// Audit trail (ENT: records management API activity, CE: no-op)
 	auditService audit.Service
+	// authThrottle counts login, password-reset, registration and OAuth
+	// token attempts (C-L6).
+	authThrottle *authThrottle
 	// webhooksFallback answers webhook routes when the service has no
 	// webhooks implementation attached (community stub semantics).
 	webhooksFallback webhooks.Service
@@ -216,6 +219,7 @@ func New(service *services.Service, disableCORS bool, authService *auth.AuthServ
 	}
 
 	api := &API{
+		authThrottle:     newAuthThrottle(),
 		webhooksFallback: webhooks.NewCommunityService(),
 		tykMCPFallback:   tykmcp.NewCommunityService(),
 		service:          service,
@@ -361,6 +365,9 @@ func (a *API) Shutdown(ctx context.Context) error {
 	if a.auditService != nil {
 		a.auditService.Stop()
 	}
+	if a.authThrottle != nil {
+		_ = a.authThrottle.store.Close()
+	}
 
 	logger.Info("API server stopped successfully")
 	return nil
@@ -481,7 +488,7 @@ func (a *API) setupRoutes() error {
 		oauthGroup.GET("/authorize", a.auth.AuthMiddleware(), refuseServiceAccount(), a.handleOAuthAuthorize)
 		oauthGroup.OPTIONS("/authorize", a.handleOAuthAuthorize)
 		// Token Endpoint - typically requires client authentication
-		oauthGroup.POST("/token", a.handleOAuthToken)
+		oauthGroup.POST("/token", a.authThrottle.perIP(limitOAuthPerIP), a.handleOAuthToken)
 		oauthGroup.OPTIONS("/token", a.handleOAuthToken)
 
 		// Endpoints for consent screen flow - require user authentication
@@ -541,10 +548,10 @@ func (a *API) setupRoutes() error {
 	// verification) are off when a host application authenticates.
 	local := a.localAccountsOnly()
 	public.POST("/auth/login", local, a.handleLogin)
-	public.POST("/auth/register", local, a.handleRegister)
+	public.POST("/auth/register", local, a.authThrottle.perIP(limitRegisterPerIP), a.handleRegister)
 	public.POST("/auth/forgot-password", local, a.handleForgotPassword)
-	public.POST("/auth/reset-password", local, a.handleResetPassword)
-	public.GET("/auth/validate-reset-token", local, a.handleValidateResetToken)
+	public.POST("/auth/reset-password", local, a.authThrottle.perIP(limitResetPerIP), a.handleResetPassword)
+	public.GET("/auth/validate-reset-token", local, a.authThrottle.perIP(limitResetPerIP), a.handleValidateResetToken)
 	public.GET("/auth/verify-email", local, a.handleVerifyEmail)
 	public.POST("/auth/resend-verification", local, a.handleResendVerification)
 	public.GET("/auth/config", a.handleGetConfig)

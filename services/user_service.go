@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"sync"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/services/rbac"
@@ -655,11 +657,17 @@ var (
 func (s *Service) AuthenticateUser(email, password string) (*models.User, error) {
 	user := models.NewUser()
 	if err := user.GetByEmail(s.DB, email); err != nil {
+		// An unknown address costs a password comparison too, so the
+		// response time does not tell which addresses have accounts (C-L6).
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			models.IsPasswordValid(password, dummyPasswordHash())
+		}
 		return nil, err
 	}
 	// A service account never signs in interactively; it is told apart
-	// from a wrong password by nothing.
+	// from a wrong password by nothing, the time taken included.
 	if user.IsServiceAccount() {
+		models.IsPasswordValid(password, dummyPasswordHash())
 		return nil, LoginFailedError
 	}
 
@@ -685,6 +693,17 @@ func (s *Service) AuthenticateUser(email, password string) (*models.User, error)
 
 	return user, nil
 }
+
+// dummyPasswordHash is a hash of a password nobody has, made with the
+// current algorithm and cost, for logins that have no stored hash to
+// compare against.
+var dummyPasswordHash = sync.OnceValue(func() string {
+	h, err := models.HashPassword("no-account-has-this-password")
+	if err != nil {
+		slog.Error("Failed to make the dummy password hash", "error", err)
+	}
+	return h
+})
 
 // upgradePasswordHash stores a new hash of password for the user, but only
 // while the stored hash is still oldHash: a password change or reset that
