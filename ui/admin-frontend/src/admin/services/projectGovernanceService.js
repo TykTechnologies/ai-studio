@@ -32,9 +32,28 @@ export const getProjectMemberUsage = (id, userId, params = {}) =>
 /** One user's spend in each of their projects and outside projects. */
 export const getUserProjects = (userId, params = {}) => read(`/analytics/users/${userId}/projects`, params);
 
+// A refused export answers JSON in a Blob (responseType blob); read it so
+// the error carries the API's message rather than the HTTP status line.
+const readBlobError = async (error) => {
+  const data = error?.response?.data;
+  if (data && typeof data.text === 'function') {
+    try {
+      error.response.data = JSON.parse(await data.text());
+    } catch {
+      // not JSON: keep the generic message
+    }
+  }
+  return error;
+};
+
 const download = (path, params, filename) =>
   call(async () => {
-    const response = await apiClient.get(path, { params, responseType: 'blob' });
+    let response;
+    try {
+      response = await apiClient.get(path, { params, responseType: 'blob' });
+    } catch (error) {
+      throw await readBlobError(error);
+    }
     const url = window.URL.createObjectURL(new Blob([response.data], { type: 'text/csv' }));
     const link = document.createElement('a');
     link.href = url;

@@ -55,7 +55,10 @@ export const MixedCurrencyNote = ({ testId = 'mixed-currency' }) => (
  * break the line). Drawn as SVG so a table of many rows stays light.
  */
 export const Sparkline = ({ daily, width = 120, height = 28, testId }) => {
-  const values = dailyAmounts(daily, seriesCurrency(daily));
+  const currency = seriesCurrency(daily);
+  // A range in several currencies is not drawn: its zero days would read as no spend.
+  if (currency === null) return <span data-testid={testId}>—</span>;
+  const values = dailyAmounts(daily, currency);
   if (values.length < 2) return <span data-testid={testId}>—</span>;
   const max = Math.max(...values.filter((v) => v !== null), 0);
   const x = (i) => (i / (values.length - 1)) * (width - 2) + 1;

@@ -17,6 +17,10 @@ jest.mock('react-chartjs-2', () => ({
     <div data-testid="bar-chart">{data.datasets.map((d) => `${d.label}:${d.data.join(',')}`).join(';')}</div>
   ),
 }));
+const mockCan = jest.fn(() => true);
+jest.mock('../../../context/PermissionsContext', () => ({
+  usePermissions: () => ({ can: mockCan, canAnywhere: mockCan }),
+}));
 jest.mock('../../../services/projectGovernanceService', () => ({
   getProjectOverview: jest.fn(),
   getProjectMemberUsage: jest.fn(),
@@ -34,7 +38,10 @@ const renderIt = () =>
   );
 
 describe('ProjectOverviewTab', () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockCan.mockImplementation(() => true);
+  });
 
   it('shows the period tiles as the API fixture says', async () => {
     getProjectOverview.mockResolvedValue(projectOverview);
@@ -102,6 +109,16 @@ describe('ProjectOverviewTab', () => {
     expect(screen.getByTestId('member-range-tokens-value')).toHaveTextContent('2,500');
     expect(screen.getByTestId('member-models-empty')).toBeInTheDocument();
     expect(screen.getByTestId('member-user-link')).toHaveAttribute('href', '/admin/users/8');
+  });
+
+  it('leaves out the user link for a caller without users read (a Lead or Coordinator)', async () => {
+    mockCan.mockImplementation((perm) => perm !== 'users:read');
+    getProjectOverview.mockResolvedValue(projectOverview);
+    getProjectMemberUsage.mockResolvedValue(memberUsage);
+    renderIt();
+    fireEvent.click(await screen.findByTestId('member-row-8'));
+    expect(await screen.findByTestId('member-allocation-value')).toHaveTextContent('$20.00');
+    expect(screen.queryByTestId('member-user-link')).toBeNull();
   });
 
   it('does not stack a mixed-currency range, and warns', async () => {

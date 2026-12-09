@@ -18,6 +18,8 @@ import SpendOverTime from './SpendOverTime';
 import ModelsTable from './ModelsTable';
 import { formatCount, formatDateTime, formatPercent, formatSpend } from './governanceFormat';
 import { formatMoney } from '../../../../portal/utils/currency';
+import { usePermissions } from '../../../context/PermissionsContext';
+import { P } from '../../../rbac/permissions';
 
 /**
  * One member's figures in a project (DESIGN 13.3): their allocation this
@@ -27,6 +29,9 @@ import { formatMoney } from '../../../../portal/utils/currency';
 const MemberDrilldown = ({ projectId, userId, range, currency, onClose }) => {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  // The user page needs users read, which a Lead or Coordinator may lack.
+  const { canAnywhere, can } = usePermissions();
+  const canReadUsers = (canAnywhere || can)(P.USERS_READ);
 
   useEffect(() => {
     if (!userId) return undefined;
@@ -93,7 +98,7 @@ const MemberDrilldown = ({ projectId, userId, range, currency, onClose }) => {
         )}
       </DialogContent>
       <DialogActions>
-        {data && (
+        {data && canReadUsers && (
           <Box sx={{ flex: 1, pl: 2 }}>
             <Link component={RouterLink} to={`/admin/users/${data.user_id}`} data-testid="member-user-link">
               Spend across all their projects

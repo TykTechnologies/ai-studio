@@ -85,6 +85,11 @@ describe('OrgOverview', () => {
         {
           ...orgOverview.projects[0],
           spent: { USD: 10, EUR: 5 },
+          daily: [
+            { date: '2026-12-08', spent: { USD: 10 }, requests: 1, total_tokens: 1 },
+            { date: '2026-12-09', spent: { EUR: 5 }, requests: 1, total_tokens: 1 },
+            { date: '2026-12-10', spent: {}, requests: 0, total_tokens: 0 },
+          ],
           period: { ...orgOverview.projects[0].period, mixed_currency: true, spent_by_currency: { USD: 10, EUR: 5 }, forecast: null },
         },
       ],
@@ -94,6 +99,7 @@ describe('OrgOverview', () => {
     expect(screen.getByTestId('tile-in-projects-value')).toHaveTextContent('EUR 5.00, USD 10.00');
     expect(screen.getByTestId('overview-period-spent-3')).toHaveTextContent('EUR 5.00, USD 10.00');
     expect(within(screen.getByTestId('overview-row-3')).getByText('Mixed currency')).toBeInTheDocument();
+    expect(screen.getByTestId('sparkline-3')).toHaveTextContent('—');
   });
 
   it('says so when there are no projects', async () => {
