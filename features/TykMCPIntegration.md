@@ -113,7 +113,7 @@ The effective mode is the lower of the declared mode and the probed capabilities
 
 **Host-managed connection** (added 2026-10-02): an embedding host that is a Tyk Dashboard passes `studio.Options.HostTykConnection`; Studio keeps one connection for it under `host_key = "host"`, activates it itself after the normal probe, keeps the host's URL, org, mode and gateway URL read-only (`ErrHostManaged`), and asks the host's `Token` func for the key on every request instead of storing one. See `features/Embedding.md` ("The host's Tyk Dashboard connection").
 
-**Connection lifecycle**: `pending → active → disabled`, plus `degraded` as an overlay flag. Creating or editing URL/token/mode needs `tyk-connections:write`; activating needs `tyk-connections:execute` (the outward-data precedent from webhooks approve). `TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR=true` enforces four-eyes like `WEBHOOKS_REQUIRE_DIFFERENT_APPROVER`.
+**Connection lifecycle**: `pending → active → disabled`, plus `degraded` as an overlay flag. Creating or editing URL/token/mode needs `tyk-connections:write`; activating needs `tyk-connections:execute` (the outward-data precedent from webhooks approve). `TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR` (default `true` since 2.4, TAS-95) enforces four-eyes like `WEBHOOKS_REQUIRE_DIFFERENT_APPROVER` (`tykmcp.ErrSameActivator`, a 403 naming the variable; the dev and UI test stacks set it to `false`).
 
 ### 4a. Gateway segmentation and MDCB (optional per connection)
 
@@ -427,7 +427,7 @@ Admin pages, built on the platform's list/detail/form primitives (`DataTable` + 
 | `TYK_MCP_SYNC_MIN_INTERVAL` | 60s | floor for per-connection interval |
 | `TYK_MCP_REQUEST_TIMEOUT` | 10s | Dashboard reads (writes 30s) |
 | `TYK_MCP_ALLOWED_HOSTS`, `TYK_MCP_DENIED_HOSTS` | empty | URL policy |
-| `TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR` | false | four-eyes on activation |
+| `TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR` | true | four-eyes on activation; false lets the creator activate |
 | `TYK_MCP_SYNC_RUN_RETENTION` | 720h | |
 
 `/common/system` gains `feature_tyk_mcp` = `tykmcp.IsEnterpriseAvailable() && Status().Enabled`.

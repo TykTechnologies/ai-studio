@@ -92,8 +92,8 @@ CRUD handler ──emit──▶ event bus (pkg/eventbridge, synchronous)
 
 Name, description, topic filters, template and concurrency edits do not
 re-pend an approved target (they change what is sent, not where); all edits
-are audited. `WEBHOOKS_REQUIRE_DIFFERENT_APPROVER=true` rejects approval by
-the administrator who created the target. Pause keeps queueing deliveries but
+are audited. `WEBHOOKS_REQUIRE_DIFFERENT_APPROVER` (default `true` since 2.4, TAS-95) rejects approval by
+the administrator who created the target (`webhooks.ErrSameApprover`, a 403 whose detail names the variable); the dev and UI test stacks set it to `false`. `webhook_targets.submitted_by_user_id` records who last put the target up for approval (I2 compares the approver against it). Pause keeps queueing deliveries but
 stops sending; resume drains the backlog. Deliveries are created only for
 approved targets and the worker re-checks approval before every send.
 
@@ -234,7 +234,7 @@ Reject timestamps older than a few minutes to defeat replay.
 | `WEBHOOKS_RETENTION_DAYS` | `14` | Purge succeeded/cancelled deliveries |
 | `WEBHOOKS_DEAD_LETTER_RETENTION_DAYS` | `30` | Purge dead letters |
 | `WEBHOOKS_MAX_RESPONSE_SNIPPET_BYTES` | `4096` | Stored response body per attempt |
-| `WEBHOOKS_REQUIRE_DIFFERENT_APPROVER` | `false` | Four-eyes approval |
+| `WEBHOOKS_REQUIRE_DIFFERENT_APPROVER` | `true` | Four-eyes approval; `false` lets the creator approve |
 | `WEBHOOKS_SECRET_ROTATION_GRACE` | `24h` | Previous secret validity after rotation |
 | `WEBHOOKS_REDACT_KEYS` | — | Extra key fragments to redact |
 | `WEBHOOKS_AUDIT_DELIVERIES` | `false` | Also audit successful deliveries |
