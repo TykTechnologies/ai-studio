@@ -304,7 +304,7 @@ The portal uses these endpoints, under `/common` with your signed-in session:
 | `POST /common/personal-key/rotate` | Rotate your personal key. |
 | `DELETE /common/personal-key` | Revoke your personal key. |
 | `PUT /common/personal-key/default-project` | Set your default project, with `{"data": {"default_project_id": <id>}}`, or `null` for none. |
-| `GET /common/chat-sessions/{id}/project` | A chat session's project. |
+| `GET /common/chat-sessions/{session_id}/project` | A chat session's project. |
 | `PUT /common/chat-sessions/{session_id}/project` | Charge a chat session to one of your projects, with `{"project_id": <id>}`, or `null` for none. |
 
-A project you are not a member of answers 404. Each endpoint answers 402 in the Community Edition.
+A project you are not a member of answers 404. In the Community Edition each endpoint answers 402, except the two chat-session endpoints: the GET answers `project_id: null`, and the PUT accepts `null` and answers 402 only when it names a project.
