@@ -109,6 +109,12 @@ func (s *studio) push(t *testing.T, edgeID string) {
 	t.Helper()
 	res, err := s.pushes.Push(context.Background(), pushes.Request{Scope: pushes.ScopeEdge, EdgeIDs: []string{edgeID}, InitiatedBy: "admin@example.com"})
 	require.NoError(t, err)
+	// Stamp the push as NamespaceService.push does, so the pending views
+	// measure from it. Without the stamp they fall back to the edge's last
+	// sync ack, which a heartbeat racing the asset change can move past it.
+	for _, tg := range res.Targets {
+		require.NoError(t, models.MarkNamespacePushed(s.db, tg.Namespace, time.Now()))
+	}
 	op := res.Operation.OperationID
 	var st *pushes.OperationStatus
 	ok := assert.Eventually(t, func() bool {
