@@ -21,7 +21,7 @@ Dana is in the teams **Research** (ID 4) and **Field Ops** (ID 9), and in the pr
 | Her personal key with no header, default project Apollo | her Apollo member App's team | Apollo, `APL-100` | as for her Apollo member key |
 | Chat in the portal with Hermes chosen for the session | Research, by the same rules, resolved when the record is written | Hermes, `HRM-200` | nothing; chat is not budget-checked |
 
-To have her spend go to Field Ops instead, an administrator sets Dana's **budget team** to Field Ops ([below](#choosing-the-team)). Apps created after that, including member Apps created when she joins a project, are attributed to Field Ops. Her existing Apps keep their team unless an administrator moves them.
+To have her spend go to Field Ops instead, an administrator sets Dana's **budget team** to Field Ops ([below](#choosing-the-team)). Apps created after that, including the member App created when she first joins a project, are attributed to Field Ops. Her existing Apps keep their team unless an administrator moves them; that includes a member App she gets back when she rejoins a project.
 
 ## Teams
 
@@ -74,6 +74,8 @@ A project has a budget code (the charge number), an optional budget ceiling, and
 | Personal key | the user's default project, or 400 `project_required` if there is none | — | the user's member App in that project; 403 `project_not_allowed` if they are not a member, `project_archived` or `membership_suspended` |
 | Token-authentication client | as its bound App's key | as its bound App's key | as its bound App's key |
 
+> **Microgateways:** the personal key row is the rule on AI Studio's gateway. On Microgateways it is not yet fully enforced. If the user owns an ordinary App pinned to the project, the Microgateway can serve the personal key as that App, even when the user is not a member or their membership is suspended. The request is then charged to that App's budget, not to a member allocation. This is being fixed; until then, avoid pinning a user's own ordinary Apps to projects whose members use personal keys through Microgateways.
+
 **Switching projects.** A member of several projects switches by using a different member key, or one personal key with a different `X-Tyk-Project` header per request. Each request is charged on its own, so jobs for different projects can run in parallel.
 
 **What the request becomes.** A personal key request runs as the user's member App in the chosen project:
@@ -89,7 +91,7 @@ The gateway's response carries `X-Tyk-Project` with the budget code it charged. 
 
 **Pinning an ordinary App.** An administrator can charge an ordinary App to a project with **Charge to project** on the App form. Its requests are then charged to that project, and to the App's own team, as before.
 
-**Require a project.** With the project setting `require_project` on (`PUT /api/v1/project-settings`), LLM requests from ordinary Apps that are not pinned are refused with 400 `project_required`. Tool, data source and `/.well-known` requests are not affected.
+**Require a project.** With the project setting `require_project` on (`PUT /api/v1/project-settings`), every request from an ordinary App that is not pinned is refused with 400 `project_required`, including non-LLM routes such as model lists. Only tool, data source and `/.well-known` requests are let through. A request that also sends `X-Tyk-Project` is refused first, with 403 `project_not_applicable`.
 
 ### Chat
 
@@ -99,7 +101,7 @@ Chat is not budget-checked: no team, App, project or LLM budget refuses a chat t
 
 ### Async batches
 
-A native batch job (for example an OpenAI or Anthropic batch) is charged to the project of the App that created it, recorded when the batch is created. It stays charged there even if the App is pinned to another project before the batch settles.
+A native batch job (for example an OpenAI or Anthropic batch) created through AI Studio by an App that is already charged to a project stays charged to that project, even if the App is pinned to another project before the batch settles. A batch created by an App with no project, or through a Microgateway, is charged to the App's project when its spend is recorded, so pinning the App before the batch settles moves the batch's spend too.
 
 ### Budgets: separate caps, not shared pools
 
@@ -116,11 +118,11 @@ Each budget counts its own spend:
 - An LLM's spend counts against the LLM's budget.
 - A project's spend is the sum of all records carrying that project, from every member App, pinned App, deleted App and chat session.
 
-Paying from one budget does not draw down another. A member allocation is a cap on that member's App within the project, not a share taken out of the ceiling in advance. When allocations first add up to more than the ceiling, the `budget.project.over_allocated` event is published.
+Paying from one budget does not draw down another. A member allocation is a cap on that member's App within the project, not a share taken out of the ceiling in advance. For a project with a ceiling, the `budget.project.over_allocated` event is published each time a change takes the allocations from within the ceiling to more than it.
 
 ### When a change takes effect
 
-Records are stamped through a cache that holds each App's team and project for up to **one minute**:
+Spend records are stamped through a cache that holds each App's team and project for up to **one minute**. Microgateway records are stamped when AI Studio receives them. The gateway's own check of `X-Tyk-Project`, and the budget code it returns, use a project cache of up to 30 seconds.
 
 - **Renaming a budget code.** Records written within a minute of the rename may still carry the old code. Each record keeps the code it was written with, so exports group older records under the old code.
 - **Pinning an ordinary App to another project.** Only spend recorded after the change moves, from at most a minute later. Earlier records stay with the old project.
@@ -135,11 +137,12 @@ Microgateways released before project support refuse personal keys, because a pe
 
 ## Rate limits
 
-Rate limit rules belong to an LLM. They can count per App, per user, per key, per model or globally, and there is no per-project count. A rule that counts per App counts each member App separately, so each membership has its own limit. Rate limits are enforced on Microgateways.
+Rate limit rules belong to an LLM. They can count per App, per user, per key, per LLM, per model or globally, and there is no per-project count. A rule that counts per App counts each member App separately, so each membership has its own limit. Rate limits are enforced only on Microgateways.
 
 ## Never double-counted
 
-- Every spend record has one team and at most one project, whichever key, header or route the request used. A request writes one spend record, plus one for each guardrail judge that checked it (the judge's own LLM cost).
+- A request writes one spend record, with one team and at most one project, whichever key, header or route it used.
+- A guardrail judge's own LLM calls write separate records, one per judge call that is not answered from its cache. They count only towards the judge LLM's budget and are charged to no team or project.
 - A personal key request becomes a request of one member App; it is not also charged to the user or another App.
 - Team totals sum records by their team, and project totals sum records by their project. A user in two teams or two projects does not add their spend to both.
 - Moving an App to another team, or pinning it to another project, never rewrites past records.
@@ -149,4 +152,4 @@ Rate limit rules belong to an LLM. They can count per App, per user, per key, pe
 - **Team Costs** on the dashboard, and each team's page: spend by team.
 - `GET /api/v1/projects/{id}/budget`: the project's spend this period against its ceiling, what is allocated, and each member's spend against their allocation.
 - `GET /api/v1/analytics/projects/export/chargeback`: spend per budget code and period, as CSV, for chargeback.
-- `GET /api/v1/analytics/projects/export/records`: the individual spend records with their team, project and budget code.
+- `GET /api/v1/analytics/projects/export/records`: the individual records charged to projects, with their project, budget code, member, App, LLM, tokens and cost (no team column).
