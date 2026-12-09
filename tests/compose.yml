@@ -131,6 +131,10 @@ services:
       # Plugin binaries built by the command above; file:// plugin commands
       # outside this directory are refused by the path validator.
       AI_STUDIO_PLUGIN_ALLOWED_DIRS: /app/bin/plugins
+      # The suite runs as one administrator: let it approve its own webhook
+      # targets and activate its own Tyk connections (both default true).
+      WEBHOOKS_REQUIRE_DIFFERENT_APPROVER: "false"
+      TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR: "false"
     depends_on:
       postgres:
         condition: service_healthy

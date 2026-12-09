@@ -6,6 +6,10 @@ docker-compose.yml (gw1 :18181, gw2 :18182, gw3 :18183 joins mid-run) and the
 demo MCP upstream (tests/tykmcp/mcpsrv on host port 4021). It never prints a
 key or a secret.
 
+The script creates and activates its connection as one administrator, so
+start that Studio with TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR=false (the default
+since 2.4 is true: a second administrator must activate).
+
 Environment:
   STUDIO        AI Studio base URL (default http://localhost:8094)
   STUDIO_KEY    an administrator API key; when unset the script registers the

@@ -1482,7 +1482,9 @@ type WebhooksConfig struct {
 	DeadLetterRetentionDays int
 	// MaxResponseSnippetBytes caps the stored response body per attempt.
 	MaxResponseSnippetBytes int
-	// RequireDifferentApprover rejects approval by the admin who created the target.
+	// RequireDifferentApprover rejects approval by the admin who created the
+	// target (default true; WEBHOOKS_REQUIRE_DIFFERENT_APPROVER=false lets a
+	// single administrator approve their own targets).
 	RequireDifferentApprover bool
 	// SecretRotationGrace is how long the previous signing secret keeps
 	// producing a second signature after a rotation.
@@ -1518,6 +1520,8 @@ func getWebhooksConfig(getenv func(string) string) WebhooksConfig {
 		MaxResponseSnippetBytes: 4096,
 		SecretRotationGrace:     24 * time.Hour,
 		ShutdownDrainTimeout:    15 * time.Second,
+		// Two-person approval by default (TAS-95).
+		RequireDifferentApprover: true,
 	}
 
 	boolEnv := func(key string, dst *bool) {
