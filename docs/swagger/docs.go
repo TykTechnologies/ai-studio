@@ -26922,7 +26922,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Anomalies the caller may see, newest opened first: App anomalies in the Workspaces where the caller reads Apps, LLM anomalies with LLM read, and Team and org anomalies with a global read of Apps. Team anomalies (and scope_type=team) only in Enterprise with a valid license. from and to select anomalies whose window overlaps [from, to). Amounts are in currency units for cost. 404 while SPEND_ANOMALIES_ENABLED is off.",
+                "description": "Anomalies the caller may see, newest opened first: App anomalies in the Workspaces where the caller reads Apps, LLM anomalies with LLM read, and Team and org anomalies with a global read of Apps. Without a global read of Apps, an LLM anomaly's contributors leave out dimensions app, user, on_behalf_of and acting_agent (other Workspaces' traffic) and contributors_redacted is true when any were left out. Team anomalies (and scope_type=team) only in Enterprise with a valid license. from and to select anomalies whose window overlaps [from, to). Amounts are in currency units for cost. 404 while SPEND_ANOMALIES_ENABLED is off.",
                 "produces": [
                     "application/json"
                 ],
@@ -27074,7 +27074,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The anomaly, its hourly series for its window ±48 h (actual, and the expected amount and band upper where a baseline was ready, judged with the current settings), and links to the scope's analytics and request logs over the window. 404 when the anomaly does not exist or is hidden from the caller.",
+                "description": "The anomaly, its hourly series for its window ±48 h (actual, and the expected amount and band upper where a baseline was ready, judged with the current settings), and links to the scope's analytics and request logs over the window. Contributors are redacted as in the list (contributors_redacted). 404 when the anomaly does not exist or is hidden from the caller.",
                 "produces": [
                     "application/json"
                 ],
@@ -42665,10 +42665,14 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "contributors": {
+                    "description": "Contributors are the top 3 by excess. For a caller without a global\nread of Apps, an LLM, Team or org anomaly (traffic from several\nWorkspaces) leaves out the identifying ones (dimensions app, user,\non_behalf_of and acting_agent); contributors_redacted is then true if\nany were left out.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/models.SpendAnomalyContributor"
                     }
+                },
+                "contributors_redacted": {
+                    "type": "boolean"
                 },
                 "currency": {
                     "type": "string"

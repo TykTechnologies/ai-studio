@@ -67,17 +67,23 @@ type SpendAnomalyAttributes struct {
 	Actual        float64  `json:"actual"`
 	Projected     *float64 `json:"projected"`
 	// DeviationPct is null for new activity on an idle scope.
-	DeviationPct  *float64                          `json:"deviation_pct"`
-	NewActivity   bool                              `json:"new_activity"`
-	Excess        float64                           `json:"excess"`
-	Driver        string                            `json:"driver"`
-	Contributors  []models.SpendAnomalyContributor  `json:"contributors"`
-	RelatedScopes []models.SpendAnomalyRelatedScope `json:"related_scopes"`
-	Budget        *models.SpendAnomalyBudget        `json:"budget"`
-	Unpriced      bool                              `json:"unpriced"`
-	OpenedAt      time.Time                         `json:"opened_at"`
-	ResolvedAt    *time.Time                        `json:"resolved_at"`
-	UpdatedAt     time.Time                         `json:"updated_at"`
+	DeviationPct *float64 `json:"deviation_pct"`
+	NewActivity  bool     `json:"new_activity"`
+	Excess       float64  `json:"excess"`
+	Driver       string   `json:"driver"`
+	// Contributors are the top 3 by excess. For a caller without a global
+	// read of Apps, an LLM, Team or org anomaly (traffic from several
+	// Workspaces) leaves out the identifying ones (dimensions app, user,
+	// on_behalf_of and acting_agent); contributors_redacted is then true if
+	// any were left out.
+	Contributors         []models.SpendAnomalyContributor  `json:"contributors"`
+	ContributorsRedacted bool                              `json:"contributors_redacted"`
+	RelatedScopes        []models.SpendAnomalyRelatedScope `json:"related_scopes"`
+	Budget               *models.SpendAnomalyBudget        `json:"budget"`
+	Unpriced             bool                              `json:"unpriced"`
+	OpenedAt             time.Time                         `json:"opened_at"`
+	ResolvedAt           *time.Time                        `json:"resolved_at"`
+	UpdatedAt            time.Time                         `json:"updated_at"`
 	// ActorID and ActionReason are the last action's (0 and "" for the
 	// detector).
 	ActorID      uint   `json:"actor_id"`
@@ -146,7 +152,24 @@ var spendAnomalySortFields = sortable("id", "opened_at", "updated_at", "window_s
 // maxSpendAnomalyReason bounds an action's reason.
 const maxSpendAnomalyReason = 1000
 
-func serializeSpendAnomaly(a *models.SpendAnomaly) SpendAnomalyResponse {
+// spendAnomalyIdentifyingDims are the contributor dimensions that name an
+// App, a user or an agent, hidden across Workspaces (spendAnomalyRedaction).
+var spendAnomalyIdentifyingDims = []string{spendanomaly.DimApp, spendanomaly.DimUser, spendanomaly.DimOnBehalfOf, spendanomaly.DimActingAgent}
+
+// spendAnomalyRedaction reports, per anomaly, whether its identifying
+// contributors are hidden from the caller: anomalies other than an App's
+// sum traffic from every Workspace, so only a global read of Apps sees who
+// contributed. An App anomaly's contributors are its own traffic. Nil
+// (no redaction) for a global reader and for owners, who see only their
+// App's and Team's anomalies.
+func (a *API) spendAnomalyRedaction(c *gin.Context) func(*models.SpendAnomaly) bool {
+	if a.spendAnomalyGlobalRead(c) {
+		return nil
+	}
+	return func(an *models.SpendAnomaly) bool { return an.ScopeType != models.SpendScopeApp }
+}
+
+func serializeSpendAnomaly(a *models.SpendAnomaly, redact func(*models.SpendAnomaly) bool) SpendAnomalyResponse {
 	scale := spendanomaly.AmountScale(a.Metric)
 	attrs := SpendAnomalyAttributes{
 		ScopeType: a.ScopeType, ScopeID: a.ScopeID, ScopeName: a.ScopeName, ScopeExternalID: a.ScopeExternalID,
@@ -163,7 +186,12 @@ func serializeSpendAnomaly(a *models.SpendAnomaly) SpendAnomalyResponse {
 		p := a.Projected * scale
 		attrs.Projected = &p
 	}
+	hide := redact != nil && redact(a)
 	for _, c := range a.Contributors {
+		if hide && slices.Contains(spendAnomalyIdentifyingDims, c.Dimension) {
+			attrs.ContributorsRedacted = true
+			continue
+		}
 		c.Expected *= scale
 		c.Actual *= scale
 		attrs.Contributors = append(attrs.Contributors, c)
@@ -211,7 +239,7 @@ func (a *API) spendAnomalySeries() *spendanomaly.Evaluator {
 }
 
 // spendAnomalyDetail is the anomaly with its series.
-func (a *API) spendAnomalyDetail(c *gin.Context, an *models.SpendAnomaly, links bool) (SpendAnomalyDetailResponse, error) {
+func (a *API) spendAnomalyDetail(c *gin.Context, an *models.SpendAnomaly, links bool, redact func(*models.SpendAnomaly) bool) (SpendAnomalyDetailResponse, error) {
 	from := an.WindowStart.Add(-spendAnomalySeriesHours * time.Hour)
 	to := an.WindowEnd.Add(spendAnomalySeriesHours * time.Hour)
 	series, err := a.spendAnomalySeries().HourlySeries(c.Request.Context(),
@@ -219,7 +247,7 @@ func (a *API) spendAnomalyDetail(c *gin.Context, an *models.SpendAnomaly, links 
 	if err != nil {
 		return SpendAnomalyDetailResponse{}, err
 	}
-	out := SpendAnomalyDetailResponse{SpendAnomalyResponse: serializeSpendAnomaly(an), Series: series}
+	out := SpendAnomalyDetailResponse{SpendAnomalyResponse: serializeSpendAnomaly(an, redact), Series: series}
 	if links {
 		out.Links = spendAnomalyLinks(an)
 	}
@@ -398,7 +426,7 @@ func (a *API) spendAnomalyListFilters(c *gin.Context, q *gorm.DB) (*gorm.DB, boo
 
 // listSpendAnomalyPage answers one page of q, sorted by ?sort (default
 // newest opened first).
-func (a *API) listSpendAnomalyPage(c *gin.Context, q *gorm.DB) {
+func (a *API) listSpendAnomalyPage(c *gin.Context, q *gorm.DB, redact func(*models.SpendAnomaly) bool) {
 	pageSize, pageNumber, all := getPaginationParams(c)
 	if c.IsAborted() {
 		return
@@ -432,7 +460,7 @@ func (a *API) listSpendAnomalyPage(c *gin.Context, q *gorm.DB) {
 	var resp SpendAnomalyListResponse
 	resp.Data = make([]SpendAnomalyResponse, 0, len(rows))
 	for i := range rows {
-		resp.Data = append(resp.Data, serializeSpendAnomaly(&rows[i]))
+		resp.Data = append(resp.Data, serializeSpendAnomaly(&rows[i], redact))
 	}
 	resp.Meta.TotalCount, resp.Meta.PageSize, resp.Meta.PageNumber = total, pageSize, pageNumber
 	resp.Meta.TotalPages = int((total + int64(pageSize) - 1) / int64(pageSize))
@@ -441,7 +469,7 @@ func (a *API) listSpendAnomalyPage(c *gin.Context, q *gorm.DB) {
 
 // listSpendAnomalies godoc
 // @Summary List spend anomalies
-// @Description Anomalies the caller may see, newest opened first: App anomalies in the Workspaces where the caller reads Apps, LLM anomalies with LLM read, and Team and org anomalies with a global read of Apps. Team anomalies (and scope_type=team) only in Enterprise with a valid license. from and to select anomalies whose window overlaps [from, to). Amounts are in currency units for cost. 404 while SPEND_ANOMALIES_ENABLED is off.
+// @Description Anomalies the caller may see, newest opened first: App anomalies in the Workspaces where the caller reads Apps, LLM anomalies with LLM read, and Team and org anomalies with a global read of Apps. Without a global read of Apps, an LLM anomaly's contributors leave out dimensions app, user, on_behalf_of and acting_agent (other Workspaces' traffic) and contributors_redacted is true when any were left out. Team anomalies (and scope_type=team) only in Enterprise with a valid license. from and to select anomalies whose window overlaps [from, to). Amounts are in currency units for cost. 404 while SPEND_ANOMALIES_ENABLED is off.
 // @Tags spend-anomalies
 // @Produce json
 // @Param scope_type query string false "app, team, llm or org"
@@ -465,12 +493,12 @@ func (a *API) listSpendAnomalies(c *gin.Context) {
 	if !ok {
 		return
 	}
-	a.listSpendAnomalyPage(c, q)
+	a.listSpendAnomalyPage(c, q, a.spendAnomalyRedaction(c))
 }
 
 // getSpendAnomaly godoc
 // @Summary Get a spend anomaly
-// @Description The anomaly, its hourly series for its window ±48 h (actual, and the expected amount and band upper where a baseline was ready, judged with the current settings), and links to the scope's analytics and request logs over the window. 404 when the anomaly does not exist or is hidden from the caller.
+// @Description The anomaly, its hourly series for its window ±48 h (actual, and the expected amount and band upper where a baseline was ready, judged with the current settings), and links to the scope's analytics and request logs over the window. Contributors are redacted as in the list (contributors_redacted). 404 when the anomaly does not exist or is hidden from the caller.
 // @Tags spend-anomalies
 // @Produce json
 // @Param id path int true "Anomaly ID"
@@ -483,7 +511,7 @@ func (a *API) getSpendAnomaly(c *gin.Context) {
 	if !ok {
 		return
 	}
-	out, err := a.spendAnomalyDetail(c, an, true)
+	out, err := a.spendAnomalyDetail(c, an, true, a.spendAnomalyRedaction(c))
 	if err != nil {
 		a.spendAnomalyError(c, err)
 		return
@@ -538,7 +566,7 @@ func (a *API) actOnSpendAnomaly(c *gin.Context) {
 		a.spendAnomalyError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": serializeSpendAnomaly(updated)})
+	c.JSON(http.StatusOK, gin.H{"data": serializeSpendAnomaly(updated, a.spendAnomalyRedaction(c))})
 }
 
 func spendAnomalyReason(c *gin.Context, reason string) (string, bool) {
@@ -613,7 +641,7 @@ func (a *API) listMySpendAnomalies(c *gin.Context) {
 	if !ok {
 		return
 	}
-	a.listSpendAnomalyPage(c, q)
+	a.listSpendAnomalyPage(c, q, nil)
 }
 
 // getMySpendAnomaly godoc
@@ -634,7 +662,7 @@ func (a *API) getMySpendAnomaly(c *gin.Context) {
 	if !ok {
 		return
 	}
-	out, err := a.spendAnomalyDetail(c, an, false)
+	out, err := a.spendAnomalyDetail(c, an, false, nil)
 	if err != nil {
 		a.spendAnomalyError(c, err)
 		return
@@ -680,5 +708,5 @@ func (a *API) acknowledgeMySpendAnomaly(c *gin.Context) {
 		a.spendAnomalyError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": serializeSpendAnomaly(updated)})
+	c.JSON(http.StatusOK, gin.H{"data": serializeSpendAnomaly(updated, nil)})
 }
