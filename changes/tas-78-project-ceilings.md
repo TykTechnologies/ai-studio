@@ -8,6 +8,7 @@ A project's budget is now a ceiling that is enforced (TAS-78, Enterprise). The p
 
 - **Hard block:** when a hard-blocking project reaches its ceiling, every member App and pinned App in it is refused, with the usual budget 403. This applies on the embedded gateway and on Microgateways, including edges built before this release; they refuse within one pulse plus the budget sync interval.
 - **Alert only:** an alert-only project is not refused.
+- **Unreadable ceiling:** a request is refused with a retryable 503 (`budget_check_unavailable`) if the project's ceiling can't be read from the database, the project hard-blocks, and no copy of the ceiling is cached. A project whose enforcement isn't known yet is refused the same way. An alert-only project, or a ceiling that was read before, keeps answering from the cached copy.
 - **Independent projects:** projects are enforced independently. A user with Apps in two projects is still served by the one that is under its ceiling.
 - **Member allocations:** a member App whose allocation is used up is refused on its own; the rest of the project is still served.
 - **Over-allocation:** allocations that add up to more than the ceiling are accepted, with an `over_allocated` warning and one `budget.project.over_allocated` event.
