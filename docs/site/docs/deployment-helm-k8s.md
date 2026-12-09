@@ -62,6 +62,8 @@ helm dependency update .
 
 Replace the placeholder secrets with your generated values. The `grpcAuthToken` / `edgeAuthToken` and `microgatewayEncryptionKey` / `encryptionKey` pairs **must match**.
 
+`config.tykAiSecretKey` is required: `helm install` fails without it, and AI Studio refuses to start with one of the example values on this page (`openssl rand -hex 32`). With `config.gatewayMode: control`, `config.grpcAuthToken` and `config.microgatewayEncryptionKey` are required too (`openssl rand -hex 16`).
+
 ```yaml
 midsommar:
   image:

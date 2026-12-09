@@ -66,7 +66,7 @@ Remember that fundamental system parameters are typically set via environment va
 ### Core System Settings
 *   Database Connection (`DATABASE_TYPE`, `DATABASE_URL`, and for Postgres optionally `DATABASE_SCHEMA`)
 *   License Key (`TYK_AI_LICENSE`)
-*   Secrets Encryption Key (`TYK_AI_SECRET_KEY`)
+*   Secrets Encryption Key (`TYK_AI_SECRET_KEY`). Required: from 2.4.0 AI Studio does not start without it, or with an example value from the docs (such as `your-secret-key-here` or a `CHANGE-ME-...` or `__REPLACE_WITH_...` placeholder). Generate one with `openssl rand -hex 32` and keep it: a different key cannot read what the old one stored. See [Secrets](./secrets.md).
 *   Environment variables `$ENV/` references may read (`AI_STUDIO_ENV_REF_ALLOWLIST`, comma-separated; empty by default, so no `$ENV/` reference resolves). See [Secrets](./secrets.md).
 *   Base URL (`SITE_URL`)
 *   Email Server Settings (`SMTP_*`, `FROM_EMAIL`)
