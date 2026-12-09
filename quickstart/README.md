@@ -17,7 +17,7 @@ The env files in `confs/` ship with `__REPLACE_WITH_…__` placeholders instead 
 |-------------|-----------|---------------|
 | `__REPLACE_WITH_RANDOM_SECRET_KEY__` | `TYK_AI_SECRET_KEY` (AI Studio: encrypts stored secrets, authenticates SSO) | `openssl rand -hex 32` |
 | `__REPLACE_WITH_RANDOM_TOKEN__` | `GRPC_AUTH_TOKEN` (AI Studio) and `EDGE_AUTH_TOKEN` (Microgateway): must match | `openssl rand -hex 16` |
-| `__REPLACE_WITH_RANDOM_32B_KEY__` | `MICROGATEWAY_ENCRYPTION_KEY` (AI Studio) and `ENCRYPTION_KEY` (Microgateway): must match, exactly 32 characters | `openssl rand -hex 16` |
+| `__REPLACE_WITH_RANDOM_32B_KEY__` | `MICROGATEWAY_ENCRYPTION_KEY` (AI Studio) and `ENCRYPTION_KEY` (Microgateway): must match, exactly 32 characters | `openssl rand -base64 24` |
 | `__REPLACE_WITH_RANDOM_SECRET__` | `JWT_SECRET` (Microgateway) | `openssl rand -hex 32` |
 
 To fill them all in one go, run this from the `quickstart/` directory. Each placeholder gets one fresh value in every file, so the pairs that must match do:

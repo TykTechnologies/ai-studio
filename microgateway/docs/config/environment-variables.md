@@ -45,7 +45,7 @@ Complete reference for all microgateway environment variables organized by funct
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `JWT_SECRET` | change-me-in-production | JWT token signing secret |
-| `ENCRYPTION_KEY` | change-me-in-production | AES encryption key (32 chars) |
+| `ENCRYPTION_KEY` | change-me-in-production | AES encryption key, exactly 32 characters; must match AI Studio's `MICROGATEWAY_ENCRYPTION_KEY`. Generate with `openssl rand -base64 24` |
 | `BCRYPT_COST` | 10 | bcrypt hashing cost |
 | `TOKEN_LENGTH` | 32 | Generated token length |
 | `SESSION_TIMEOUT` | 24h | Authentication session timeout |
@@ -222,7 +222,8 @@ Complete reference for all microgateway environment variables organized by funct
 | `EDGE_TLS_KEY_PATH` | - | Client key path |
 | `EDGE_TLS_CA_PATH` | - | CA certificate path (PEM) the control plane's certificate is checked against; unset uses the system roots |
 | `EDGE_TLS_SERVER_NAME` | - | Name the control plane's certificate is checked against, when it differs from the host of the control endpoint. Unset, each endpoint of `CONTROL_ENDPOINTS` is checked against its own host; set, the name applies to all of them |
-| `EDGE_SKIP_TLS_VERIFY` | false | Skip TLS certificate verification |
+| `EDGE_SKIP_TLS_VERIFY` | false | Skip verification of the control plane's certificate. Development only: from 2.4.0 the edge refuses to start with it unless `EDGE_ALLOW_INSECURE=true` is also set. Give the edge the CA with `EDGE_TLS_CA_PATH` instead |
+| `EDGE_ALLOW_INSECURE` | false | Development opt-in for an insecure control link: required with `EDGE_TLS_ENABLED=false` and, from 2.4.0, with `EDGE_SKIP_TLS_VERIFY=true`. Never set it in production |
 
 ## Plugin Configuration
 

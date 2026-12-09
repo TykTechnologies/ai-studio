@@ -18,10 +18,10 @@ Generate three secret keys used for encryption and hub-spoke communication:
 
 ```bash
 # Secret key for encryption (used for secrets management and SSO)
-openssl rand -hex 16
+openssl rand -hex 32
 
-# Encryption key for microgateway communication (must be exactly 32 hex chars)
-openssl rand -hex 16
+# Encryption key for microgateway communication (exactly 32 characters)
+openssl rand -base64 24
 
 # gRPC auth token (for hub-spoke communication)
 openssl rand -hex 16
@@ -114,8 +114,8 @@ FROM_EMAIL=noreply@example.com
 DATABASE_TYPE=postgres
 DATABASE_URL=postgresql://tyk:your-db-password@postgres:5432/tyk_ai_studio?sslmode=disable
 
-TYK_AI_SECRET_KEY=CHANGE-ME-generate-with-openssl-rand-hex-16
-MICROGATEWAY_ENCRYPTION_KEY=CHANGE-ME-generate-with-openssl-rand-hex-16
+TYK_AI_SECRET_KEY=CHANGE-ME-generate-with-openssl-rand-hex-32
+MICROGATEWAY_ENCRYPTION_KEY=CHANGE-ME-generate-with-openssl-rand-base64-24
 
 GATEWAY_MODE=control
 GRPC_PORT=50051

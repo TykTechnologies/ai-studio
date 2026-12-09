@@ -193,7 +193,7 @@ From 2.3 the uploaded logo and favicon are stored in the database, not in `data/
 | Setting on Studio | Setting on every edge | Purpose |
 |---|---|---|
 | `GRPC_AUTH_TOKEN` (and `GRPC_AUTH_TOKEN_NEXT` during rotation) | `EDGE_AUTH_TOKEN` | Authenticates edges to the control server. Studio rejects all edges if neither is set. |
-| `MICROGATEWAY_ENCRYPTION_KEY` (exactly 32 characters) | `ENCRYPTION_KEY` | Encrypts provider API keys and other secrets inside configuration snapshots. |
+| `MICROGATEWAY_ENCRYPTION_KEY` (exactly 32 characters) | `ENCRYPTION_KEY` | Encrypts provider API keys and other secrets inside configuration snapshots. The 32 characters are the key itself, so generate it with `openssl rand -base64 24` (24 random bytes); a key from `openssl rand -hex 16` has only 16 random bytes in its 32 characters. Changing an existing key means changing it on AI Studio and every edge together. |
 | `TYK_AI_LICENSE` | `TYK_AI_LICENSE` | Enterprise license. The same license on every Studio replica and every edge. |
 | `TYK_AI_SECRET_KEY` | — | Encrypts secrets at rest in Studio's database. Required: Studio does not start without it, or with an example value from the docs. Back it up: losing it makes stored secrets unreadable. |
 | `CSRF_KEY` | — | Signs the CSRF tokens of the admin UI and portal. Required with more than one Studio replica: without it each replica generates its own key at start, and a form loaded from one replica is refused by another. |

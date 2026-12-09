@@ -31,11 +31,11 @@ Before installing, generate three secret keys:
 
 ```bash
 # Secret key for encryption (used for secrets management and SSO)
-openssl rand -hex 16
-# Example output (SAMPLE ONLY — generate your own, never copy this): xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+openssl rand -hex 32
+# Example output (SAMPLE ONLY — generate your own, never copy this): xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
-# Encryption key for microgateway communication (must be exactly 32 hex chars)
-openssl rand -hex 16
+# Encryption key for microgateway communication (exactly 32 characters)
+openssl rand -base64 24
 # Example output (SAMPLE ONLY — generate your own, never copy this): yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 
 # gRPC auth token (for hub-spoke communication)
@@ -62,7 +62,7 @@ helm dependency update .
 
 Replace the placeholder secrets with your generated values. The `grpcAuthToken` / `edgeAuthToken` and `microgatewayEncryptionKey` / `encryptionKey` pairs **must match**.
 
-`config.tykAiSecretKey` is required: `helm install` fails without it, and AI Studio refuses to start with one of the example values on this page (`openssl rand -hex 32`). With `config.gatewayMode: control`, `config.grpcAuthToken` and `config.microgatewayEncryptionKey` are required too (`openssl rand -hex 16`).
+`config.tykAiSecretKey` is required: `helm install` fails without it, and AI Studio refuses to start with one of the example values on this page (`openssl rand -hex 32`). With `config.gatewayMode: control`, `config.grpcAuthToken` (`openssl rand -hex 16`) and `config.microgatewayEncryptionKey` (`openssl rand -base64 24`) are required too.
 
 ```yaml
 midsommar:
