@@ -115,3 +115,36 @@ func TouchEdgeToken(db *gorm.DB, id string) error {
 		Where("id = ? AND (last_used_at IS NULL OR last_used_at < ?)", id, now.Add(-edgeTokenUsedEvery)).
 		UpdateColumn("last_used_at", now).Error
 }
+
+// ListEdgeTokens returns the tokens of namespace (all namespaces when it is
+// empty), newest first, revoked ones included.
+func ListEdgeTokens(db *gorm.DB, namespace string) ([]EdgeToken, error) {
+	q := db.Order("created_at DESC")
+	if namespace != "" {
+		q = q.Where("namespace = ?", CanonicalNamespace(namespace))
+	}
+	var rows []EdgeToken
+	return rows, q.Find(&rows).Error
+}
+
+// ErrEdgeTokenNotFound: no edge token has this ID.
+var ErrEdgeTokenNotFound = errors.New("edge token not found")
+
+// RevokeEdgeToken revokes the token with this ID and returns its row. A
+// token already revoked keeps its first revocation time. An edge connected
+// with it is dropped at its next heartbeat (EdgeTokenLive).
+func RevokeEdgeToken(db *gorm.DB, id string) (*EdgeToken, error) {
+	if err := db.Model(&EdgeToken{}).
+		Where("id = ? AND revoked_at IS NULL", id).
+		UpdateColumn("revoked_at", time.Now()).Error; err != nil {
+		return nil, err
+	}
+	var row EdgeToken
+	if err := db.Where("id = ?", id).Take(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrEdgeTokenNotFound
+		}
+		return nil, err
+	}
+	return &row, nil
+}

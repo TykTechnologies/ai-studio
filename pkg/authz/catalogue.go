@@ -549,8 +549,8 @@ func init() {
 	// on their own projects through project_roles, not through bindings.
 	Register(Resource{Key: "projects", Scope: ScopeWorkspaceFull, Label: "Projects", Group: "AI Portal", Actions: crud, Privileged: true,
 		Description: "Projects: budget codes, the assets members get, members, invites, roles and budgets. Write changes them (budget and asset changes included); delete removes a project with no spend."})
-	Register(Resource{Key: "edges", Label: "Edge gateways", Group: "AI Portal", Actions: crudx,
-		Description: "Edge gateway instances, namespaces and configuration sync."})
+	Register(Resource{Key: "edges", Label: "Edge gateways", Group: "AI Portal", Actions: crudx, Privileged: true,
+		Description: "Edge gateway instances, namespaces and configuration sync. Execute pushes configuration and creates and revokes edge tokens, which give an edge its namespace's configuration."})
 
 	// Chat
 	Register(Resource{Key: "chats", Label: "Chats", Group: "Chat", Actions: crud})
