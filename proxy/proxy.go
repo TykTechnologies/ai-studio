@@ -2336,6 +2336,8 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	chunkIndex := 0
 	framer := newEventFramer(resp.Header.Get("Content-Type"))
 	dialect := streamDialect(requestFilterFormatFor(r, llm))
+	// A stream cut short is charged from what arrived (analyzeCutStream).
+	cut := cutStream{upstreamStatus: resp.StatusCode, contentType: resp.Header.Get("Content-Type"), contentEncoding: resp.Header.Get("Content-Encoding"), dialect: dialect}
 	// Streamed tool calls are held until classified only when a response
 	// guardrail scans tool calls (stream_toolcalls.go).
 	var hold *toolCallHold
@@ -2398,7 +2400,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 						isErr = true
 						blockedResponseBody := buildFilterBlockedAnalyticsBody(tcMsg, chunkIndex, fullResponse.String())
 						p.goAnalyzeFor(r, func() {
-							p.analyzeStreamingResponse(llm, app, upstreamReq, http.StatusBadRequest, blockedResponseBody, reqBody, responses, time.Now(), "")
+							p.analyzeCutStream(llm, app, upstreamReq, cut.because(cutBlocked), http.StatusBadRequest, blockedResponseBody, fullResponse.Bytes(), reqBody, responses)
 						})
 						sc.complete(http.StatusBadRequest, resp.Header, fullResponse.Bytes(), chunkIndex)
 						return
@@ -2429,7 +2431,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 					// Log with 400 status and include both the block reason and partial LLM response for audit trail
 					blockedResponseBody := buildFilterBlockedAnalyticsBody(blockMsg, chunkIndex, fullResponse.String())
 					p.goAnalyzeFor(r, func() {
-						p.analyzeStreamingResponse(llm, app, upstreamReq, http.StatusBadRequest, blockedResponseBody, reqBody, responses, time.Now(), "")
+						p.analyzeCutStream(llm, app, upstreamReq, cut.because(cutBlocked), http.StatusBadRequest, blockedResponseBody, fullResponse.Bytes(), reqBody, responses)
 					})
 					sc.complete(http.StatusBadRequest, resp.Header, fullResponse.Bytes(), chunkIndex)
 					return
@@ -2502,7 +2504,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				}
 				blockedResponseBody := buildFilterBlockedAnalyticsBody(tcMsg, chunkIndex, fullResponse.String())
 				p.goAnalyzeFor(r, func() {
-					p.analyzeStreamingResponse(llm, app, upstreamReq, http.StatusBadRequest, blockedResponseBody, reqBody, responses, time.Now(), "")
+					p.analyzeCutStream(llm, app, upstreamReq, cut.because(cutBlocked), http.StatusBadRequest, blockedResponseBody, fullResponse.Bytes(), reqBody, responses)
 				})
 				sc.complete(http.StatusBadRequest, resp.Header, fullResponse.Bytes(), chunkIndex)
 				return
@@ -2529,7 +2531,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			isErr = true
 			blockedResponseBody := buildFilterBlockedAnalyticsBody(blockMsg, chunkIndex, fullResponse.String())
 			p.goAnalyzeFor(r, func() {
-				p.analyzeStreamingResponse(llm, app, upstreamReq, http.StatusBadRequest, blockedResponseBody, reqBody, responses, time.Now(), "")
+				p.analyzeCutStream(llm, app, upstreamReq, cut.because(cutBlocked), http.StatusBadRequest, blockedResponseBody, fullResponse.Bytes(), reqBody, responses)
 			})
 			sc.complete(http.StatusBadRequest, resp.Header, fullResponse.Bytes(), chunkIndex)
 			return
@@ -2544,6 +2546,12 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	if !isErr {
 		markStreamTokensUsed(w, r, string(llm.Vendor), resp.Header.Get("Content-Encoding"), fullResponse.Bytes())
 		p.goAnalyzeFor(r, func() {
+			if clientGone {
+				// The caller hung up, and the upstream was not read to its
+				// end: its usage event may not have arrived.
+				p.analyzeCutStream(llm, app, withUpstreamContentType(upstreamReq, resp), cut.because(cutClientGone), resp.StatusCode, nil, fullResponse.Bytes(), reqBody, responses)
+				return
+			}
 			p.analyzeStreamingResponse(llm, app, withUpstreamContentType(upstreamReq, resp), resp.StatusCode, fullResponse.Bytes(), reqBody, responses, time.Now(), resp.Header.Get("Content-Encoding"))
 		})
 
@@ -2551,7 +2559,11 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		sc.complete(resp.StatusCode, resp.Header, fullResponse.Bytes(), chunkIndex)
 	} else {
 		// The upstream broke off mid-stream: the client has a truncated
-		// stream, which no cache may store.
+		// stream, which no cache may store. What it generated so far is
+		// still billed by the vendor, and charged here.
+		p.goAnalyzeFor(r, func() {
+			p.analyzeCutStream(llm, app, withUpstreamContentType(upstreamReq, resp), cut.because(cutUpstreamError), http.StatusBadGateway, nil, fullResponse.Bytes(), reqBody, responses)
+		})
 		sc.complete(http.StatusBadGateway, resp.Header, fullResponse.Bytes(), chunkIndex)
 	}
 }
@@ -2965,6 +2977,13 @@ func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models
 }
 func (p *Proxy) analyzeStreamingResponse(llm *models.LLM, app *models.App, req *http.Request, code int, fullResponse []byte, reqBody []byte, chunks [][]byte, timestamp time.Time, contentEncoding string) {
 	AnalyzeStreamingResponse(p.gatewayService, llm, app, code, fullResponse, reqBody, req, chunks, timestamp, contentEncoding)
+}
+
+// analyzeCutStream records a stream the gateway stopped reading before its
+// end (stream_usage.go): raw is what arrived, logCode and logBody what the
+// proxy log shows (logBody nil: the stream as it arrived).
+func (p *Proxy) analyzeCutStream(llm *models.LLM, app *models.App, req *http.Request, cut cutStream, logCode int, logBody, raw, reqBody []byte, chunks [][]byte) {
+	analyzeCutStream(p.gatewayService, llm, app, cut, logCode, logBody, raw, reqBody, req, chunks, time.Now())
 }
 func readBodyWithoutConsuming(r *http.Request) ([]byte, error) {
 	body, err := io.ReadAll(r.Body)

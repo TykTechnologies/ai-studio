@@ -88,6 +88,13 @@ func AnalyzeStreamingResponse(service services.ServiceInterface, llm *models.LLM
 		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("Failed to analyze streaming response: %v", err)
 		return
 	}
+	recordStreamExchange(service, llm, app, response, statusCode, decompressedResponses, reqBody, r, timestamp)
+}
+
+// recordStreamExchange records a streamed exchange: its proxy log, with
+// statusCode and body, and its chat record and budget usage from response
+// (nil: the proxy log only).
+func recordStreamExchange(service services.ServiceInterface, llm *models.LLM, app *models.App, response models.ITokenResponse, statusCode int, body, reqBody []byte, r *http.Request, timestamp time.Time) {
 	applyDecisionRequest(response, reqBody, r)
 
 	l := &models.ProxyLog{
@@ -98,7 +105,7 @@ func AnalyzeStreamingResponse(service services.ServiceInterface, llm *models.LLM
 		Vendor:       string(llm.Vendor),
 		ModelName:    llm.Name,
 		RequestBody:  truncateString(string(reqBody), maxBodySize),
-		ResponseBody: truncateString(string(decompressedResponses), maxBodySize),
+		ResponseBody: truncateString(string(body), maxBodySize),
 		ResponseCode: statusCode,
 		RequestKind:  requestKindOf(response),
 		ServiceTier:  serviceTierOf(response),
@@ -117,11 +124,11 @@ func AnalyzeStreamingResponse(service services.ServiceInterface, llm *models.LLM
 		// A stream that carries no usage here (an OpenAI background
 		// response, accounted by the native reconciler): log it only.
 		analytics.RecordExchange(ctx, l, nil)
-		captureLLM(r, llm, app, statusCode, nil, reqBody, decompressedResponses, true)
+		captureLLM(r, llm, app, statusCode, nil, reqBody, body, true)
 		return
 	}
 	record := analyzeExchange(service, llm, app, response, ctx, r, l, timestamp)
-	captureLLM(r, llm, app, statusCode, record, reqBody, decompressedResponses, true)
+	captureLLM(r, llm, app, statusCode, record, reqBody, body, true)
 }
 
 // analyzeExchange records a request's proxy log and chat record in one call
@@ -198,6 +205,9 @@ func buildChatRecordFor(service services.ServiceInterface, llm *models.LLM, app 
 		}
 	} else {
 		log.Printf("Price not found for model: %s, vendor: %s", model, llm.Vendor)
+	}
+	if (price == nil || unpriced(price)) && pt+rt+cacheWriteTokens+cacheReadTokens > 0 {
+		noteUnpricedUsage(service, llm, app, model)
 	}
 
 	// Subtract cached tokens from prompt tokens for vendors whose prompt token
