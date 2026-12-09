@@ -33,9 +33,9 @@ func TestCommunityService_CachedMetadataIsNotSignatureChecked(t *testing.T) {
 	client.SetSecurityService(NewService(&Config{OCIConfig: cfg}))
 
 	reg := ocitest.NewRegistry(t)
-	reg.PushPlugin("plugins/demo", "1.0.0", "linux/amd64", []byte("unsigned binary"))
+	desc := reg.PushPlugin("plugins/demo", "1.0.0", "linux/amd64", []byte("unsigned binary"))
 	for _, publicKey := range []string{"", "1"} { // default key and a numbered key
-		ref := &ociplugins.OCIReference{Registry: reg.Host(), Repository: "plugins/demo", Tag: "1.0.0"}
+		ref := &ociplugins.OCIReference{Registry: reg.Host(), Repository: "plugins/demo", Digest: desc.Digest.String()}
 		local, err := client.FetchPlugin(context.Background(), ref,
 			&ociplugins.OCIPluginParams{Architecture: "linux/amd64", PublicKey: publicKey})
 		require.NoError(t, err, "CE loads plugins when signatures are required")

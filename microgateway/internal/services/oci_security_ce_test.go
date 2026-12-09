@@ -28,8 +28,8 @@ func TestHubSpokeContainer_CEEdgeLoadsOCIPluginUnverified(t *testing.T) {
 	require.NotNil(t, client)
 
 	reg := ocitest.NewRegistry(t)
-	reg.PushPlugin("plugins/demo", "1.0.0", "linux/amd64", []byte("binary"))
-	ref := &ociplugins.OCIReference{Registry: reg.Host(), Repository: "plugins/demo", Tag: "1.0.0"}
+	desc := reg.PushPlugin("plugins/demo", "1.0.0", "linux/amd64", []byte("binary"))
+	ref := &ociplugins.OCIReference{Registry: reg.Host(), Repository: "plugins/demo", Digest: desc.Digest.String()}
 	local, err := client.FetchPlugin(context.Background(), ref, &ociplugins.OCIPluginParams{Architecture: "linux/amd64"})
 	require.NoError(t, err)
 	assert.False(t, local.Verified)

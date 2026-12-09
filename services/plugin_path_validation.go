@@ -5,17 +5,26 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/TykTechnologies/midsommar/v2/services/plugin_security"
 	"github.com/rs/zerolog/log"
 )
 
 // pluginAllowedDirsEnv lists directories (separated by os.PathListSeparator)
-// that local plugin executables may be launched from. When set, any plugin
-// command resolving outside these directories is refused. When unset, plugins
-// may run from any location (backwards compatible), but paths are still
-// checked for traversal sequences and basic executable sanity.
+// that local plugin executables may be launched from. Any plugin command
+// resolving outside them is refused. When unset, the directories plugins may
+// be registered from apply (plugin_security.BuiltinPluginDirs and the
+// relative plugins directory), checked after symlinks are resolved.
 const pluginAllowedDirsEnv = "AI_STUDIO_PLUGIN_ALLOWED_DIRS"
+
+// defaultPluginDirs are the launch directories when AI_STUDIO_PLUGIN_ALLOWED_DIRS
+// is unset.
+func defaultPluginDirs() []string {
+	dirs := slices.Clone(plugin_security.BuiltinPluginDirs)
+	return append(dirs, plugin_security.RelativePluginDir)
+}
 
 // validatePluginExecutablePath validates a local plugin executable path
 // before it is handed to exec.Command, and returns the fully resolved
@@ -27,8 +36,8 @@ const pluginAllowedDirsEnv = "AI_STUDIO_PLUGIN_ALLOWED_DIRS"
 // exec.LookPath, matching exec.Command semantics. Symlinks are always
 // resolved before validation. It returns an error when the path is empty,
 // contains traversal segments, does not point at a regular executable file,
-// or (when AI_STUDIO_PLUGIN_ALLOWED_DIRS is set) resolves outside the
-// allowlisted plugin directories.
+// or resolves outside the allowed plugin directories (AI_STUDIO_PLUGIN_ALLOWED_DIRS,
+// or defaultPluginDirs when it is unset).
 func validatePluginExecutablePath(path string) (string, error) {
 	if path == "" {
 		return "", fmt.Errorf("plugin executable path is empty")
@@ -75,14 +84,12 @@ func validatePluginExecutablePath(path string) (string, error) {
 	}
 
 	allowedDirs := os.Getenv(pluginAllowedDirsEnv)
+	dirs := filepath.SplitList(allowedDirs)
 	if allowedDirs == "" {
-		log.Debug().
-			Str("path", resolved).
-			Msgf("%s not set — plugin executable location is not scope-restricted", pluginAllowedDirsEnv)
-		return resolved, nil
+		dirs = defaultPluginDirs()
 	}
 
-	for _, dir := range filepath.SplitList(allowedDirs) {
+	for _, dir := range dirs {
 		if dir == "" {
 			continue
 		}
@@ -105,5 +112,8 @@ func validatePluginExecutablePath(path string) (string, error) {
 		}
 	}
 
-	return "", fmt.Errorf("plugin executable %q is outside the allowed plugin directories (%s=%s)", path, pluginAllowedDirsEnv, allowedDirs)
+	if allowedDirs == "" {
+		return "", fmt.Errorf("plugin executable %q (%s) is outside the allowed plugin directories (%s is unset, so %s): set %s to the directories plugins are installed in", path, resolved, pluginAllowedDirsEnv, strings.Join(dirs, ", "), pluginAllowedDirsEnv)
+	}
+	return "", fmt.Errorf("plugin executable %q (%s) is outside the allowed plugin directories (%s=%s)", path, resolved, pluginAllowedDirsEnv, allowedDirs)
 }
