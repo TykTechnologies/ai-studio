@@ -146,3 +146,51 @@ func (a *API) mayAddUserRoles(c *gin.Context, userID uint, desired []uint) bool 
 	}
 	return a.mayGrantRoles(c, grants)
 }
+
+// mayLeaveGroup refuses the request when it would take a full administrator
+// out of a team that binds a wildcard role globally: that demotes them,
+// which only a full administrator may do (E-H1, as is_admin on PATCH
+// /users/:id). userIDs are the members leaving (every member when the team
+// is deleted). The Owner role is bound to users directly, so no team change
+// removes the last Owner. Writes the 403 and returns false when refused.
+func (a *API) mayLeaveGroup(c *gin.Context, groupID uint, userIDs []uint) bool {
+	if len(userIDs) == 0 || !a.service.Authz().Enabled() || authz.Can(c, authz.FullAdmin) {
+		return true
+	}
+	db := a.service.DB.WithContext(c.Request.Context())
+	var bindings []models.RoleBinding
+	if err := db.Preload("Role").
+		Where("subject_type = ? AND subject_id = ?", models.RoleBindingSubjectGroup, groupID).
+		Find(&bindings).Error; err != nil {
+		helpers.SendErrorResponse(c, err)
+		return false
+	}
+	grantsFullAdmin := false
+	for _, b := range bindings {
+		if b.Role != nil && b.Role.IsWildcard() && rbac.IsGlobalBinding(b.ScopeType, b.ScopeID) {
+			grantsFullAdmin = true
+			break
+		}
+	}
+	if !grantsFullAdmin {
+		return true
+	}
+	var admins int64
+	if err := db.Model(&models.User{}).Where("id IN ? AND is_admin = ?", userIDs, true).Count(&admins).Error; err != nil {
+		helpers.SendErrorResponse(c, err)
+		return false
+	}
+	if admins > 0 {
+		c.JSON(http.StatusForbidden, authz.Denied(authz.FullAdmin))
+		return false
+	}
+	return true
+}
+
+// groupMemberIDs returns the ids of the team's members.
+func (a *API) groupMemberIDs(c *gin.Context, groupID uint) ([]uint, error) {
+	var ids []uint
+	err := a.service.DB.WithContext(c.Request.Context()).Table("user_groups").
+		Where("group_id = ?", groupID).Pluck("user_id", &ids).Error
+	return ids, err
+}

@@ -483,6 +483,9 @@ func (h externalIDRoutes[T]) delete(c *gin.Context) {
 		return
 	}
 	if err := h.remove(c, obj); err != nil {
+		if c.Writer.Written() || c.IsAborted() {
+			return // remove refused and answered
+		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			c.Status(http.StatusNoContent) // deleted concurrently
 			return

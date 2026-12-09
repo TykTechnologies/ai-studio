@@ -122,6 +122,14 @@ func (a *API) groupExternalIDRoutes() externalIDRoutes[models.Group] {
 				helpers.SendErrorResponse(c, helpers.NewBadRequestError("Cannot delete the Default group"))
 				return errGroupResponseWritten
 			}
+			// Deleting the team takes every member out of it (E-H1).
+			members, err := a.groupMemberIDs(c, g.ID)
+			if err != nil {
+				return err
+			}
+			if !a.mayLeaveGroup(c, g.ID, members) {
+				return errGroupResponseWritten
+			}
 			return a.service.DeleteGroupNoEvent(g.ID)
 		},
 		// The catalogues the caller cannot see were dropped where the group
