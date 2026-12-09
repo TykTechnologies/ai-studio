@@ -301,6 +301,7 @@ func (a *API) updateLLM(c *gin.Context) {
 	if _, ok := a.checkLLMWrite(c, llmWrite{
 		Stored: thisLLM, Workspace: refsIn,
 		APIKey: input.Data.Attributes.APIKey, APIEndpoint: input.Data.Attributes.APIEndpoint,
+		Vendor:                   models.Vendor(input.Data.Attributes.Vendor),
 		Metadata:                 input.Data.Attributes.Metadata,
 		TracingContentModeMax:    input.Data.Attributes.TracingContentModeMax,
 		TracingPropagationOptOut: input.Data.Attributes.TracingPropagationOptOut,

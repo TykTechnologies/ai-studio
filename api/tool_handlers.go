@@ -309,6 +309,7 @@ func (a *API) updateTool(c *gin.Context) {
 	if _, _, ok := a.checkToolWrite(c, toolWrite{
 		Stored: tool, Workspace: refsIn,
 		AuthKey:               input.Data.Attributes.AuthKey,
+		OASSpec:               input.Data.Attributes.OASSpec,
 		TracingContentModeMax: input.Data.Attributes.TracingContentModeMax,
 		AllowInternalHost:     input.Data.Attributes.AllowInternalHost,
 		Active:                input.Data.Attributes.Active,
@@ -319,6 +320,7 @@ func (a *API) updateTool(c *gin.Context) {
 	}
 
 	// Update fields
+	before := *tool
 	if input.Data.Attributes.Active != nil {
 		tool.Active = *input.Data.Attributes.Active
 	}
@@ -338,6 +340,9 @@ func (a *API) updateTool(c *gin.Context) {
 	if input.Data.Attributes.TracingContentModeMax != nil {
 		tool.TracingContentModeMax = *input.Data.Attributes.TracingContentModeMax
 	}
+	// New hosts clear the switch unless the request sets it again (C-M6;
+	// checkToolWrite let only an administrator retarget it).
+	services.ClearAllowInternalHostIfRetargeted(&before, tool)
 	if input.Data.Attributes.AllowInternalHost != nil {
 		tool.AllowInternalHost = *input.Data.Attributes.AllowInternalHost
 	}

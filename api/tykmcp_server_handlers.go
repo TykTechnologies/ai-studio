@@ -155,7 +155,9 @@ func (a *API) updateMCPServer(c *gin.Context) {
 			tykMCPErrorResponse(c, err, "Failed to update MCP server")
 			return
 		}
-		if _, ok := allowInternalHostUpdate(c, current.AllowInternalHost, p.AllowInternalHost); !ok {
+		// A patch cannot change the server's upstream (the Dashboard sync
+		// does), so it never retargets the switch.
+		if _, ok := allowInternalHostUpdate(c, current.AllowInternalHost, p.AllowInternalHost, false); !ok {
 			return
 		}
 	}

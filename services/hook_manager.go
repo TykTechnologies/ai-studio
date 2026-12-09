@@ -119,6 +119,8 @@ func (m *HookManager) ExecuteHooks(
 				models.RestoreObjectCredentials(currentObject, modifiedObj)
 				// Nor may a hook change the "Allow internal host" switch.
 				models.KeepAllowInternalHost(currentObject, modifiedObj)
+				// and new hosts clear it (C-M6).
+				ClearAllowInternalHostIfRetargeted(currentObject, modifiedObj)
 				// Nor move it to another Workspace (or out of one).
 				models.KeepWorkspaceID(currentObject, modifiedObj)
 				// Nor pin, unpin or re-home an App's project.
