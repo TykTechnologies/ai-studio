@@ -34,8 +34,13 @@ func TestEdgeToken_Postgres(t *testing.T) {
 		other, _, err := models.NewEdgeToken(db, "team-a", "edge b", 7)
 		require.NoError(t, err)
 		otherID := strings.Split(other, "_")[1]
+		// The last hex digit changed (never to itself: the secret is random).
+		last := byte('0')
+		if token[len(token)-1] == '0' {
+			last = '1'
+		}
 		for name, bad := range map[string]string{
-			"wrong secret":       token[:len(token)-1] + "0",
+			"wrong secret":       token[:len(token)-1] + string(last),
 			"another token's id": "edg_" + otherID + token[len("edg_")+len(row.ID):],
 			"no prefix":          strings.TrimPrefix(token, "edg_"),
 			"no id":              "edg_",
