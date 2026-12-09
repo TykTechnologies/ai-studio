@@ -256,7 +256,8 @@ const SSOProfileEditor = () => {
           </Typography>
           <Typography variant="bodySmallDefault" color="text.defaultSubdued" component="p" sx={{ mt: 1 }}>
             <code>ProviderConstraints.Domain</code> is enforced for every provider type: the email
-            must end in exactly <code>@</code> followed by that domain (subdomains do not match).
+            must end in exactly <code>@</code> followed by that domain. To allow subdomains as well,
+            start the domain with a dot (<code>.example.com</code>).
           </Typography>
         </Box>
         <Paper 
