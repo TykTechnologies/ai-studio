@@ -39,9 +39,10 @@ type ProjectMemberUpdateBody struct {
 
 // MyProjectView is a membership as the member sees it in the portal: the
 // project as the admin API serializes it (serializeProject), not the raw
-// model, plus the membership.
+// model, plus the membership. A member without a project role does not
+// get the project's budget figures (MyProjectAttributes).
 type MyProjectView struct {
-	Project  ProjectResponse        `json:"project"`
+	Project  MyProjectResponse      `json:"project"`
 	Status   string                 `json:"status"`
 	AppID    *uint                  `json:"app_id"`
 	Assets   []projects.Asset       `json:"assets"`
@@ -50,10 +51,65 @@ type MyProjectView struct {
 	Role     string                 `json:"role,omitempty"`
 }
 
+// MyProjectResponse is a project as a member sees it, JSON:API shaped like
+// ProjectResponse.
+type MyProjectResponse struct {
+	Type       string              `json:"type"`
+	ID         string              `json:"id"`
+	Attributes MyProjectAttributes `json:"attributes"`
+}
+
+// MyProjectAttributes are ProjectResponseAttributes without the budget
+// figures, which come only with a project role (Lead or Coordinator,
+// ProjectBudgetAttributes). A plain member sees their own allocation and
+// spend (GET /common/projects/{id}/usage) and the ceiling as a percentage,
+// never the project's budget: with it they could work out the project's
+// spend, and from that the other members' (DESIGN section 11). The keys are
+// absent, not null, since a null budget means "no limit".
+type MyProjectAttributes struct {
+	WorkspaceID uint      `json:"workspace_id"`
+	Name        string    `json:"name"`
+	BudgetCode  string    `json:"budget_code"`
+	Description string    `json:"description"`
+	Status      string    `json:"status"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	ExternalRefAttributes
+	*ProjectBudgetAttributes
+}
+
+// ProjectBudgetAttributes are a project's budget figures, as in
+// ProjectResponseAttributes.
+type ProjectBudgetAttributes struct {
+	MonthlyBudget           *float64   `json:"monthly_budget"`
+	BudgetPeriod            string     `json:"budget_period"`
+	BudgetStartDate         *time.Time `json:"budget_start_date"`
+	Enforcement             string     `json:"enforcement"`
+	DefaultMemberAllocation *float64   `json:"default_member_allocation"`
+}
+
+// memberSeesBudget reports whether the member's project role shows them
+// the project's budget figures.
+func memberSeesBudget(role string) bool {
+	return role == models.ProjectRoleLead || role == models.ProjectRoleCoordinator
+}
+
 func myProjectView(mp *projects.MyProject) MyProjectView {
+	full := serializeProject(&mp.Project)
+	a := full.Attributes
+	attrs := MyProjectAttributes{
+		WorkspaceID: a.WorkspaceID, Name: a.Name, BudgetCode: a.BudgetCode, Description: a.Description,
+		Status: a.Status, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt, ExternalRefAttributes: a.ExternalRefAttributes,
+	}
+	if memberSeesBudget(mp.Role) {
+		attrs.ProjectBudgetAttributes = &ProjectBudgetAttributes{
+			MonthlyBudget: a.MonthlyBudget, BudgetPeriod: a.BudgetPeriod, BudgetStartDate: a.BudgetStartDate,
+			Enforcement: a.Enforcement, DefaultMemberAllocation: a.DefaultMemberAllocation,
+		}
+	}
 	return MyProjectView{
-		Project: serializeProject(&mp.Project), Status: mp.Status, AppID: mp.AppID,
-		Assets: mp.Assets, Usage: mp.Usage, JoinedAt: mp.JoinedAt, Role: mp.Role,
+		Project: MyProjectResponse{Type: full.Type, ID: full.ID, Attributes: attrs},
+		Status:  mp.Status, AppID: mp.AppID, Assets: mp.Assets, Usage: mp.Usage, JoinedAt: mp.JoinedAt, Role: mp.Role,
 	}
 }
 
@@ -206,7 +262,7 @@ func portalProjectUser(c *gin.Context) (*models.User, bool) {
 }
 
 // @Summary Join a project (accept one of my invites)
-// @Description Creates the caller's member App, ready to use: the project's assets, the caller's allocation as its budget, an active key. Accepting an invite already accepted answers the same membership. A closed invite is refused (409); a license limit refuses the join (409) and leaves the invite pending. Enterprise.
+// @Description Creates the caller's member App, ready to use: the project's assets, the caller's allocation as its budget, an active key. Accepting an invite already accepted answers the same membership. A closed invite is refused (409); a license limit refuses the join (409) and leaves the invite pending. The project's budget figures (monthly_budget, budget_period, budget_start_date, enforcement, default_member_allocation) are sent only to its Leads and Coordinators. Enterprise.
 // @Tags portal
 // @Produce json
 // @Param id path int true "Invite ID"
@@ -234,7 +290,7 @@ func (a *API) acceptMyProjectInvite(c *gin.Context) {
 }
 
 // @Summary My projects
-// @Description The caller's memberships (active and suspended) with their status. Enterprise.
+// @Description The caller's memberships (active and suspended) with their status. The project's budget figures (monthly_budget, budget_period, budget_start_date, enforcement, default_member_allocation) are sent only to its Leads and Coordinators. Enterprise.
 // @Tags portal
 // @Produce json
 // @Success 200 {object} MyProjectsBody
@@ -259,7 +315,7 @@ func (a *API) listMyProjects(c *gin.Context) {
 }
 
 // @Summary One of my projects
-// @Description The project, its assets and the caller's membership. Someone else's project answers 404. Enterprise.
+// @Description The project, its assets and the caller's membership. Someone else's project answers 404. The project's budget figures (monthly_budget, budget_period, budget_start_date, enforcement, default_member_allocation) are sent only to its Leads and Coordinators. Enterprise.
 // @Tags portal
 // @Produce json
 // @Param id path int true "Project ID"
