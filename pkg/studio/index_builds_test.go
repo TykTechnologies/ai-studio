@@ -358,3 +358,65 @@ func TestConcurrentIndexBuilds_RetriesWhileNotBuilt(t *testing.T) {
 	}
 	assert.True(t, windowIndexExists(t, db), "the leader dropped the INVALID leftover and built the index")
 }
+
+// fakeClock hands each wait the runner asks for to the test, which ends it.
+type fakeClock struct {
+	waits chan time.Duration
+	fire  chan time.Time
+	stop  chan struct{}
+}
+
+func (c *fakeClock) Now() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
+
+func (c *fakeClock) After(d time.Duration) <-chan time.Time {
+	select {
+	case c.waits <- d:
+	case <-c.stop:
+	}
+	return c.fire
+}
+
+// A build that keeps failing is retried after 5 minutes, then twice as
+// long each time up to 6 hours; gaining the lease retries at once and
+// starts the doubling over.
+func TestConcurrentIndexBuilds_BackoffSchedule(t *testing.T) {
+	// No proxy_logs table: every build fails.
+	db := pgtest.OpenSQLite(t)
+	clock := &fakeClock{waits: make(chan time.Duration), fire: make(chan time.Time), stop: make(chan struct{})}
+	leader := &fakeLeader{leading: true}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runConcurrentIndexBuildsWith(ctx, db, leader, clock)
+	}()
+	t.Cleanup(func() { cancel(); close(clock.stop); <-done })
+
+	next := func() time.Duration {
+		t.Helper()
+		select {
+		case d := <-clock.waits:
+			return d
+		case <-time.After(10 * time.Second):
+			t.Fatal("the runner did not wait for a retry")
+			return 0
+		}
+	}
+	var got []time.Duration
+	for range 9 {
+		got = append(got, next())
+		clock.fire <- time.Time{}
+	}
+	m := time.Minute
+	assert.Equal(t, []time.Duration{5 * m, 10 * m, 20 * m, 40 * m, 80 * m, 160 * m, 320 * m, 360 * m, 360 * m}, got)
+
+	// Gaining the lease (after losing it) retries at once, from 5 minutes.
+	got = got[:0]
+	got = append(got, next())
+	leader.set(true) // ends the pending wait without firing it
+	for range 2 {
+		got = append(got, next())
+		clock.fire <- time.Time{}
+	}
+	assert.Equal(t, []time.Duration{360 * m, 5 * m, 10 * m}, got)
+}
