@@ -117,6 +117,14 @@ func attachProjects(adapter aiservices.ServiceInterface, sc *services.ServiceCon
 	a.SetProjects(services.NewEdgeProjects(sc.DB, a.GetAppByCredentialID)) // an edge App is loaded by its id, as for its key
 }
 
+// attachAccessTokenResolver has the adapter look up, on the control plane,
+// MCP OAuth access tokens minted after the edge's last snapshot.
+func attachAccessTokenResolver(adapter aiservices.ServiceInterface, sc *services.ServiceContainer) {
+	if a, ok := adapter.(*services.GatewayServiceAdapter); ok && sc.AccessTokens != nil {
+		a.SetAccessTokenResolver(sc.AccessTokens)
+	}
+}
+
 // New creates a new server instance
 func New(cfg *config.Config, serviceContainer *services.ServiceContainer, version, buildHash, buildTime string) (*Server, error) {
 	// Set gin mode based on log level
@@ -140,6 +148,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 
 	attachNativeResourceStore(gatewayServiceAdapter, serviceContainer)
 	attachProjects(gatewayServiceAdapter, serviceContainer)
+	attachAccessTokenResolver(gatewayServiceAdapter, serviceContainer)
 	attachLLMBudgetChecker(gatewayServiceAdapter, serviceContainer.BudgetService)
 
 	budgetServiceAdapter := services.NewBudgetServiceAdapter(

@@ -636,6 +636,21 @@ func (c *SimpleEdgeClient) ValidateTokenOnDemandContext(ctx context.Context, tok
 	return resp, nil
 }
 
+// ValidateAccessToken asks the control plane about an MCP OAuth access
+// token this edge does not hold, by its SHA-256 (C-H1). ctx's values are
+// carried, not its cancellation; the call has the token validation timeout.
+func (c *SimpleEdgeClient) ValidateAccessToken(ctx context.Context, req *pb.AccessTokenValidationRequest) (*pb.AccessTokenValidationResponse, error) {
+	_, client := c.connection()
+	if client == nil {
+		return nil, fmt.Errorf("not connected to control instance")
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tokenValidationTimeout)
+	defer cancel()
+	req.EdgeId = c.config.HubSpoke.EdgeID
+	req.EdgeNamespace = c.config.HubSpoke.EdgeNamespace
+	return client.ValidateAccessToken(c.createAuthContext(ctx), req)
+}
+
 // ProvisionTokenClient asks the control plane to resolve a token client
 // (TAS-51): an App for an unbound client, or the App of a bound one this
 // edge does not hold. ctx bounds the call (the provisioning timeout).

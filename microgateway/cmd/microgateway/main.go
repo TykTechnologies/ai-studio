@@ -189,6 +189,7 @@ func main() {
 		serviceContainer.TokenBindings = tokenBindings
 		if edgeClient != nil {
 			serviceContainer.TokenClients = edgeClient
+			serviceContainer.AccessTokens = edgeClient
 		}
 		wirePluginLicensing(serviceContainer.PluginManager, licensingService)
 		

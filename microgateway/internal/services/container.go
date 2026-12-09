@@ -53,6 +53,9 @@ type ServiceContainer struct {
 	// TokenClients asks the control plane about token clients the edge
 	// cannot serve itself (TAS-51 auto-provisioning); nil off an edge.
 	TokenClients TokenClientResolver
+	// AccessTokens asks the control plane about MCP OAuth access tokens
+	// minted after the edge's last snapshot (C-H1); nil off an edge.
+	AccessTokens AccessTokenResolver
 
 	// Plugin management
 	PluginManager         *plugins.PluginManager
