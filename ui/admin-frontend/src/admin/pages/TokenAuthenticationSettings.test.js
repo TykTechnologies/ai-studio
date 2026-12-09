@@ -80,13 +80,22 @@ describe("issuer helpers", () => {
   });
 
   it("validates the slug, header names and unchosen secrets", () => {
-    const d = { ...issuerDraft(null), name: "x", slug: "Bad Slug", issuer_url: "https://i", request_headers: [{ name: "", value: "v" }, { name: "A", value: "$SECRET/" }] };
+    const d = { ...issuerDraft(null), name: "x", slug: "Bad Slug", issuer_url: "https://i", audience: "api://gw", request_headers: [{ name: "", value: "v" }, { name: "A", value: "$SECRET/" }] };
     expect(Object.keys(validateIssuer(d)).sort()).toEqual(["header_0", "header_1", "slug"]);
   });
 
   it("refuses an additional claim named twice", () => {
-    const d = { ...issuerDraft(null), name: "x", slug: "x", issuer_url: "https://i", additional_claims: [{ name: "ver", value: "1" }, { name: " ver ", value: "2" }, { name: "tid", value: "t" }] };
+    const d = { ...issuerDraft(null), name: "x", slug: "x", issuer_url: "https://i", audience: "api://gw", additional_claims: [{ name: "ver", value: "1" }, { name: " ver ", value: "2" }, { name: "tid", value: "t" }] };
     expect(validateIssuer(d)).toEqual({ claim_1: "This claim is already set" });
+  });
+
+  it("needs an audience unless any audience is accepted", () => {
+    const d = { ...issuerDraft(null), name: "x", slug: "x", issuer_url: "https://i" };
+    expect(Object.keys(validateIssuer(d))).toEqual(["audience"]);
+    expect(validateIssuer({ ...d, audience: "  " })).toHaveProperty("audience");
+    expect(validateIssuer({ ...d, allow_any_audience: true })).toEqual({});
+    expect(issuerDraft({ ...storedIssuer, audience: "", allow_any_audience: true }).allow_any_audience).toBe(true);
+    expect(issuerBody(issuerDraft(storedIssuer)).allow_any_audience).toBe(false);
   });
 
   it("gives every row its own key, which the API body leaves out", () => {
@@ -122,6 +131,7 @@ describe("Issuers", () => {
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "My IdP" } });
     expect(within(dialog).getByLabelText("Slug")).toHaveValue("my-idp");
     fireEvent.change(within(dialog).getByLabelText("Issuer URL"), { target: { value: "https://idp.example.com" } });
+    fireEvent.change(within(dialog).getByLabelText("Audience"), { target: { value: "api://gw" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add header" }));
     fireEvent.change(within(dialog).getByLabelText("Header"), { target: { value: "X-Api-Key" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Stored secret" }));
@@ -133,7 +143,7 @@ describe("Issuers", () => {
     await waitFor(() => expect(apiClient.post).toHaveBeenCalled());
     expect(apiClient.post).toHaveBeenCalledWith(
       "/token-auth/issuers",
-      expect.objectContaining({ name: "My IdP", slug: "my-idp", issuer_url: "https://idp.example.com", request_headers: { "X-Api-Key": "$SECRET/IDP_KEY" }, enabled: true }),
+      expect.objectContaining({ name: "My IdP", slug: "my-idp", issuer_url: "https://idp.example.com", audience: "api://gw", allow_any_audience: false, request_headers: { "X-Api-Key": "$SECRET/IDP_KEY" }, enabled: true }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
@@ -181,8 +191,26 @@ describe("Issuers", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Entra" } });
     fireEvent.change(within(dialog).getByLabelText("Issuer URL"), { target: { value: "https://idp.example.com" } });
+    fireEvent.change(within(dialog).getByLabelText("Audience"), { target: { value: "api://gw" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(await within(dialog).findByText(/already used by another issuer/)).toBeInTheDocument();
+  });
+
+  it("asks for an audience, or the switch that accepts any audience, before saving", async () => {
+    renderPage();
+    fireEvent.click(within(await issuersSection()).getByRole("button", { name: "Add issuer" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Any" } });
+    fireEvent.change(within(dialog).getByLabelText("Issuer URL"), { target: { value: "https://idp.example.com" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText(/An audience is required/)).toBeInTheDocument();
+    expect(apiClient.post).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByLabelText("Accept tokens for any audience"));
+    expect(within(dialog).getByText(/issued for any other service is accepted too/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalled());
+    expect(apiClient.post).toHaveBeenCalledWith("/token-auth/issuers", expect.objectContaining({ audience: "", allow_any_audience: true }));
   });
 
   it("asks before Escape or Cancel drops a dialog's edits; closes a clean one at once", async () => {

@@ -45,8 +45,14 @@ type TokenIssuer struct {
 	// JWKSURI is discovered from <issuer>/.well-known/openid-configuration
 	// when empty.
 	JWKSURI string `json:"jwks_uri" gorm:"type:text"`
-	// Audience is checked against aud when set.
+	// Audience is checked against aud when set. It is required unless
+	// AllowAnyAudience is set (E-L1).
 	Audience string `json:"audience" gorm:"type:text"`
+	// AllowAnyAudience lets the issuer have no Audience, so a token minted
+	// by the identity provider for any other service is accepted. Issuers
+	// stored without an audience before 2.4.0 have it set
+	// (BackfillTokenIssuerAudienceWaiver).
+	AllowAnyAudience bool `json:"allow_any_audience" gorm:"not null;default:false"`
 
 	TenantClaim      string `json:"tenant_claim" gorm:"size:255;not null"`
 	ClientIDClaim    string `json:"client_id_claim" gorm:"size:255;not null"`
@@ -89,7 +95,7 @@ func (i *TokenIssuer) ApplyDefaults() {
 var tokenIssuerSlugRE = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // Validate checks the issuer as written (after ApplyDefaults): name, slug
-// and issuer URL are required; literal URLs are https (a reference is
+// and issuer URL are required, and an audience unless AllowAnyAudience; literal URLs are https (a reference is
 // checked once resolved, ValidateTokenIssuerURL); claim names are not
 // blank; header names are valid HTTP field names, each given once.
 func (i *TokenIssuer) Validate() error {
@@ -101,6 +107,9 @@ func (i *TokenIssuer) Validate() error {
 	}
 	if strings.TrimSpace(i.IssuerURL) == "" {
 		return errors.New("issuer URL is required")
+	}
+	if strings.TrimSpace(i.Audience) == "" && !i.AllowAnyAudience {
+		return errors.New("audience is required: set the audience the identity provider puts in aud for this gateway, or set allow_any_audience to accept tokens minted for any service")
 	}
 	for _, u := range []struct{ field, v string }{{"issuer URL", i.IssuerURL}, {"JWKS URI", i.JWKSURI}} {
 		if u.v == "" || secrets.IsReference(u.v) {
@@ -454,4 +463,16 @@ func SaveEndpointTokenAuth(db *gorm.DB, e *EndpointTokenAuth) error {
 func DeleteEndpointTokenAuth(db *gorm.DB, objectType string, objectID uint) error {
 	return db.Where("object_type = ? AND object_id = ?", objectType, objectID).
 		Delete(&EndpointTokenAuth{}).Error
+}
+
+// BackfillTokenIssuerAudienceWaiver sets AllowAnyAudience on issuers stored
+// without an audience (E-L1). An audience is now required unless the waiver
+// is set, and before 2.4.0 an issuer without one accepted any audience, so
+// this keeps every existing issuer behaving as before. Validate refuses an
+// issuer with neither, so only rows from older builds match. It runs on
+// every start and touches only those rows.
+func BackfillTokenIssuerAudienceWaiver(db *gorm.DB) error {
+	return db.Model(&TokenIssuer{}).
+		Where("(audience IS NULL OR TRIM(audience) = '') AND allow_any_audience = ?", false).
+		UpdateColumn("allow_any_audience", true).Error
 }

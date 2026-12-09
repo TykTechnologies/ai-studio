@@ -46,6 +46,7 @@ export const issuerDraft = (issuer) => ({
   issuer_url: issuer?.issuer_url || "",
   jwks_uri: issuer?.jwks_uri || "",
   audience: issuer?.audience || "",
+  allow_any_audience: Boolean(issuer?.allow_any_audience),
   tenant_claim: issuer?.tenant_claim || "",
   client_id_claim: issuer?.client_id_claim || "",
   subject_claim: issuer?.subject_claim || "",
@@ -62,6 +63,8 @@ export const validateIssuer = (d) => {
   if (!d.name.trim()) errors.name = "A name is required";
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(d.slug)) errors.slug = "Lowercase letters, digits and single hyphens";
   if (!d.issuer_url.trim()) errors.issuer_url = "The issuer URL is required";
+  if (!d.audience.trim() && !d.allow_any_audience)
+    errors.audience = "An audience is required, unless you accept tokens for any audience";
   const headerNames = new Set();
   d.request_headers.forEach((h, i) => {
     const key = h.name.trim().toLowerCase();
@@ -166,7 +169,22 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
           {text("jwks_uri", "JWKS URI", {
             helperText: "Leave empty to discover it from <issuer>/.well-known/openid-configuration.",
           })}
-          {text("audience", "Audience", { helperText: "Checked against the token's aud when set." })}
+          {text("audience", "Audience", {
+            helperText: "The token's aud must include it: the value your identity provider issues for this gateway.",
+          })}
+          <Box>
+            <FormControlLabel
+              control={
+                <Switch checked={draft.allow_any_audience} onChange={(e) => set("allow_any_audience", e.target.checked)} />
+              }
+              label="Accept tokens for any audience"
+            />
+            {draft.allow_any_audience && (
+              <Alert severity="warning" sx={{ mt: 1 }}>
+                With no audience set, a token this identity provider issued for any other service is accepted too.
+              </Alert>
+            )}
+          </Box>
           <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 2 }}>
             {CLAIM_FIELDS.map(([field, label, def]) => (
               <TextField

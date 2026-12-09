@@ -258,6 +258,13 @@ func InitModels(db *gorm.DB) error {
 		return err
 	}
 
+	// Migration: token issuers stored without an audience keep accepting
+	// any audience now that one is required (runs every start; touches only
+	// rows with neither an audience nor the waiver).
+	if err := BackfillTokenIssuerAudienceWaiver(db); err != nil {
+		return err
+	}
+
 	// Derived data: rebuild the secret reference index from the object
 	// tables (first boot populates it, later boots repair any drift).
 	if err := BackfillSecretReferences(db); err != nil {

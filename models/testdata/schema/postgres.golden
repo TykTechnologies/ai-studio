@@ -2613,6 +2613,7 @@ TABLE token_issuers
   column issuer_url text(text) nullable=NO
   column jwks_uri text(text) nullable=YES
   column audience text(text) nullable=YES
+  column allow_any_audience boolean(bool) nullable=NO default=false
   column tenant_claim character varying(varchar) nullable=NO len=255
   column client_id_claim character varying(varchar) nullable=NO len=255
   column subject_claim character varying(varchar) nullable=NO len=255
