@@ -42,7 +42,9 @@ The redirect URI is where the authorization code is sent, so registration accept
 | `http` on a loopback host: `localhost`, `127.0.0.0/8` or `[::1]`, any port | yes | `http://127.0.0.1:33418/callback` |
 | A private-use scheme (RFC 8252) | yes | `cursor://anysphere.cursor-retrieval/oauth/callback`, `com.example.app:/oauth2redirect` |
 | `http` on any other host | no | `http://client.example.com/callback` |
-| `javascript:`, `data:`, `file:`, `vbscript:`, `blob:`, `about:`, `filesystem:` | no | |
+| `javascript:`, `data:`, `file:`, `vbscript:`, `blob:`, `about:`, `filesystem:`, `view-source:`, `jar:` | no | |
+| Schemes a browser or website handles: `web+…`, `ws:`, `wss:`, `ftp:`, `intent:`, `mailto:` | no | |
+| A URI with user information (`https://good.example.com@evil.example.com/`) | no | |
 | A relative URI, or one with a fragment (`#…`) or a comma | no | |
 
 A refused registration gets `400` with the RFC 7591 error `invalid_redirect_uri` and a description naming the URI and the rule it broke. At authorize, the `redirect_uri` must match a registered one exactly.
