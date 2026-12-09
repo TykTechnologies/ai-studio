@@ -9,5 +9,6 @@ group: Console and management API
   - Concurrent token requests with the same code could each be issued a token. Redemption is now atomic.
   - The token endpoint logged authorization codes, PKCE values and redirect URIs. It no longer does.
   - `client_secret_basic` was advertised but not accepted. It is now accepted.
+  - OAuth access tokens and authorization codes were stored as their values, and the edge snapshot carried each token encrypted. They are now stored as SHA-256 hashes, and edges receive only the hash they look tokens up by.
 
   See [MCP OAuth](docs/site/docs/mcp-oauth.md).
