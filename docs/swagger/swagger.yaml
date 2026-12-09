@@ -1584,13 +1584,6 @@ definitions:
     type: object
   api.CreateAppRequest:
     properties:
-      budget_period:
-        description: |-
-          BudgetPeriod is "monthly", "weekly", "daily" or "" (unset: the
-          team's period, else monthly).
-        type: string
-      budget_start_date:
-        type: string
       data_source_ids:
         items:
           type: integer
@@ -1614,11 +1607,14 @@ definitions:
         items:
           type: integer
         type: array
-      monthly_budget:
-        type: number
       name:
         type: string
       plugin_resources:
+        description: |-
+          No budget fields: a self-service App takes its owner's team default,
+          else DEFAULT_APP_BUDGET, and only an administrator sets its budget
+          (C-M9). monthly_budget, budget_start_date and budget_period in the
+          body are ignored.
         items:
           $ref: '#/definitions/api.PluginResourceInput'
         type: array
@@ -3326,10 +3322,54 @@ definitions:
       used:
         type: integer
     type: object
+  api.MyProjectAttributes:
+    properties:
+      budget_code:
+        type: string
+      budget_period:
+        type: string
+      budget_start_date:
+        type: string
+      created_at:
+        type: string
+      default_member_allocation:
+        type: number
+      description:
+        type: string
+      enforcement:
+        type: string
+      external_id:
+        type: string
+      managed_by:
+        type: string
+      monthly_budget:
+        type: number
+      name:
+        type: string
+      resource_version:
+        description: The object's version (its last update, RFC 3339 to the microsecond);
+          also the ETag of PUT and GET by external_id.
+        type: string
+      status:
+        type: string
+      updated_at:
+        type: string
+      workspace_id:
+        type: integer
+    type: object
   api.MyProjectBody:
     properties:
       data:
         $ref: '#/definitions/api.MyProjectView'
+    type: object
+  api.MyProjectResponse:
+    properties:
+      attributes:
+        $ref: '#/definitions/api.MyProjectAttributes'
+      id:
+        type: string
+      type:
+        type: string
     type: object
   api.MyProjectUsage:
     properties:
@@ -3366,7 +3406,7 @@ definitions:
       joined_at:
         type: string
       project:
-        $ref: '#/definitions/api.ProjectResponse'
+        $ref: '#/definitions/api.MyProjectResponse'
       role:
         type: string
       status:
@@ -4184,50 +4224,6 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/projects.PendingPush'
-    type: object
-  api.ProjectResponse:
-    properties:
-      attributes:
-        $ref: '#/definitions/api.ProjectResponseAttributes'
-      id:
-        type: string
-      type:
-        type: string
-    type: object
-  api.ProjectResponseAttributes:
-    properties:
-      budget_code:
-        type: string
-      budget_period:
-        type: string
-      budget_start_date:
-        type: string
-      created_at:
-        type: string
-      default_member_allocation:
-        type: number
-      description:
-        type: string
-      enforcement:
-        type: string
-      external_id:
-        type: string
-      managed_by:
-        type: string
-      monthly_budget:
-        type: number
-      name:
-        type: string
-      resource_version:
-        description: The object's version (its last update, RFC 3339 to the microsecond);
-          also the ETag of PUT and GET by external_id.
-        type: string
-      status:
-        type: string
-      updated_at:
-        type: string
-      workspace_id:
-        type: integer
     type: object
   api.ProjectRolesBody:
     properties:
@@ -16875,6 +16871,8 @@ paths:
         assets, the caller''s allocation as its budget, an active key. Accepting an
         invite already accepted answers the same membership. A closed invite is refused
         (409); a license limit refuses the join (409) and leaves the invite pending.
+        The project''s budget figures (monthly_budget, budget_period, budget_start_date,
+        enforcement, default_member_allocation) are sent only to its Leads and Coordinators.
         Enterprise.'
       parameters:
       - description: Invite ID
@@ -16939,6 +16937,8 @@ paths:
   /common/projects:
     get:
       description: The caller's memberships (active and suspended) with their status.
+        The project's budget figures (monthly_budget, budget_period, budget_start_date,
+        enforcement, default_member_allocation) are sent only to its Leads and Coordinators.
         Enterprise.
       produces:
       - application/json
@@ -16959,7 +16959,9 @@ paths:
   /common/projects/{id}:
     get:
       description: The project, its assets and the caller's membership. Someone else's
-        project answers 404. Enterprise.
+        project answers 404. The project's budget figures (monthly_budget, budget_period,
+        budget_start_date, enforcement, default_member_allocation) are sent only to
+        its Leads and Coordinators. Enterprise.
       parameters:
       - description: Project ID
         in: path

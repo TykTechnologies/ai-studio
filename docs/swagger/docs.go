@@ -9263,7 +9263,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Creates the caller's member App, ready to use: the project's assets, the caller's allocation as its budget, an active key. Accepting an invite already accepted answers the same membership. A closed invite is refused (409); a license limit refuses the join (409) and leaves the invite pending. Enterprise.",
+                "description": "Creates the caller's member App, ready to use: the project's assets, the caller's allocation as its budget, an active key. Accepting an invite already accepted answers the same membership. A closed invite is refused (409); a license limit refuses the join (409) and leaves the invite pending. The project's budget figures (monthly_budget, budget_period, budget_start_date, enforcement, default_member_allocation) are sent only to its Leads and Coordinators. Enterprise.",
                 "produces": [
                     "application/json"
                 ],
@@ -9361,7 +9361,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The caller's memberships (active and suspended) with their status. Enterprise.",
+                "description": "The caller's memberships (active and suspended) with their status. The project's budget figures (monthly_budget, budget_period, budget_start_date, enforcement, default_member_allocation) are sent only to its Leads and Coordinators. Enterprise.",
                 "produces": [
                     "application/json"
                 ],
@@ -9392,7 +9392,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The project, its assets and the caller's membership. Someone else's project answers 404. Enterprise.",
+                "description": "The project, its assets and the caller's membership. Someone else's project answers 404. The project's budget figures (monthly_budget, budget_period, budget_start_date, enforcement, default_member_allocation) are sent only to its Leads and Coordinators. Enterprise.",
                 "produces": [
                     "application/json"
                 ],
@@ -37963,13 +37963,6 @@ const docTemplate = `{
                 "tool_ids"
             ],
             "properties": {
-                "budget_period": {
-                    "description": "BudgetPeriod is \"monthly\", \"weekly\", \"daily\" or \"\" (unset: the\nteam's period, else monthly).",
-                    "type": "string"
-                },
-                "budget_start_date": {
-                    "type": "string"
-                },
                 "data_source_ids": {
                     "type": "array",
                     "items": {
@@ -37999,13 +37992,11 @@ const docTemplate = `{
                         "type": "integer"
                     }
                 },
-                "monthly_budget": {
-                    "type": "number"
-                },
                 "name": {
                     "type": "string"
                 },
                 "plugin_resources": {
+                    "description": "No budget fields: a self-service App takes its owner's team default,\nelse DEFAULT_APP_BUDGET, and only an administrator sets its budget\n(C-M9). monthly_budget, budget_start_date and budget_period in the\nbody are ignored.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/api.PluginResourceInput"
@@ -40387,11 +40378,76 @@ const docTemplate = `{
                 }
             }
         },
+        "api.MyProjectAttributes": {
+            "type": "object",
+            "properties": {
+                "budget_code": {
+                    "type": "string"
+                },
+                "budget_period": {
+                    "type": "string"
+                },
+                "budget_start_date": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "default_member_allocation": {
+                    "type": "number"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "enforcement": {
+                    "type": "string"
+                },
+                "external_id": {
+                    "type": "string"
+                },
+                "managed_by": {
+                    "type": "string"
+                },
+                "monthly_budget": {
+                    "type": "number"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "resource_version": {
+                    "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "workspace_id": {
+                    "type": "integer"
+                }
+            }
+        },
         "api.MyProjectBody": {
             "type": "object",
             "properties": {
                 "data": {
                     "$ref": "#/definitions/api.MyProjectView"
+                }
+            }
+        },
+        "api.MyProjectResponse": {
+            "type": "object",
+            "properties": {
+                "attributes": {
+                    "$ref": "#/definitions/api.MyProjectAttributes"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
                 }
             }
         },
@@ -40445,7 +40501,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "project": {
-                    "$ref": "#/definitions/api.ProjectResponse"
+                    "$ref": "#/definitions/api.MyProjectResponse"
                 },
                 "role": {
                     "type": "string"
@@ -41639,71 +41695,6 @@ const docTemplate = `{
             "properties": {
                 "data": {
                     "$ref": "#/definitions/projects.PendingPush"
-                }
-            }
-        },
-        "api.ProjectResponse": {
-            "type": "object",
-            "properties": {
-                "attributes": {
-                    "$ref": "#/definitions/api.ProjectResponseAttributes"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "type": {
-                    "type": "string"
-                }
-            }
-        },
-        "api.ProjectResponseAttributes": {
-            "type": "object",
-            "properties": {
-                "budget_code": {
-                    "type": "string"
-                },
-                "budget_period": {
-                    "type": "string"
-                },
-                "budget_start_date": {
-                    "type": "string"
-                },
-                "created_at": {
-                    "type": "string"
-                },
-                "default_member_allocation": {
-                    "type": "number"
-                },
-                "description": {
-                    "type": "string"
-                },
-                "enforcement": {
-                    "type": "string"
-                },
-                "external_id": {
-                    "type": "string"
-                },
-                "managed_by": {
-                    "type": "string"
-                },
-                "monthly_budget": {
-                    "type": "number"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "resource_version": {
-                    "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
-                    "type": "string"
-                },
-                "status": {
-                    "type": "string"
-                },
-                "updated_at": {
-                    "type": "string"
-                },
-                "workspace_id": {
-                    "type": "integer"
                 }
             }
         },
