@@ -29,6 +29,7 @@ func TestProjectMemberRoutes_Community(t *testing.T) {
 		{"POST", "/common/projects/1/leave"},
 		{"GET", "/common/projects/1/key"},
 		{"POST", "/common/projects/1/key/rotate"},
+		{"GET", "/common/projects/1/usage"},
 	} {
 		w := apitest.PerformAuthRequest(api.router, r.method, r.path, map[string]any{"data": map[string]any{"status": "active"}}, user.APIKey)
 		assert.Equal(t, http.StatusPaymentRequired, w.Code, "%s %s: %s", r.method, r.path, w.Body.String())

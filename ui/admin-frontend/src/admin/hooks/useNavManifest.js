@@ -57,6 +57,7 @@ export const toMenuItems = (items = []) =>
     title: item.title,
     exact: item.exact,
     permission: item.permission,
+    ...(item.badge ? { badge: item.badge } : {}),
     icon: item.icon ? <Icon name={item.icon} /> : undefined,
     ...(item.items ? { subItems: toMenuItems(item.items) } : {}),
   }));
