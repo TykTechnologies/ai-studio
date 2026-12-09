@@ -115,6 +115,11 @@ type WebhookTarget struct {
 	RevokedAt        *time.Time `json:"revoked_at"`
 	RevokedReason    string     `gorm:"size:1024" json:"revoked_reason"`
 
+	// SubmittedByUserID is the user whose change last put the target up
+	// for approval (create, or an edit that re-pends it); the approver
+	// must be someone else.
+	SubmittedByUserID uint `json:"submitted_by_user_id"`
+
 	LastDeliveryAt      *time.Time `json:"last_delivery_at"`
 	LastSuccessAt       *time.Time `json:"last_success_at"`
 	LastFailureAt       *time.Time `json:"last_failure_at"`

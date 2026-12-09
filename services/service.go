@@ -185,6 +185,7 @@ func (s *Service) newProjects(notifier *NotificationService) projects.Service {
 
 		ValidateAssets: s.ValidateProjectAssets,
 		MemberApps:     s,
+		PersonalKeys:   s,
 	}
 	if sp, ok := s.Budget.(budget.ProjectSpender); ok {
 		deps.Spend = sp

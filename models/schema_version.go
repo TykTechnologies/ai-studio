@@ -237,13 +237,22 @@ const (
 	//     the Compliance overview's window counts. Built outside
 	//     AutoMigrate (models.ConcurrentIndexes), concurrently in the
 	//     background on Postgres (midsommar-clean-on6s.6).
-	// 58: proxy_logs.blocked and block_type, compliance_events.action and
+	// 58: edge_tokens and refresh_tokens (new tables),
+	//     users.session_expires_at, webhook_targets.submitted_by_user_id,
+	//     access_tokens.family_id and auth_codes.family_id (nullable), and
+	//     profiles.link_existing_users (defaulted false; profiles that
+	//     predate it get sso_only_for_registered_users' value): the 2.3.1
+	//     security assessment schema (midsommar-clean-vhgj.3; additive).
+	//     Older code ignores them: it authenticates edges with the shared
+	//     token only, issues no refresh tokens, keeps sessions until sign
+	//     out and links SSO sign-ins to existing accounts as before.
+	// 59: proxy_logs.blocked and block_type, compliance_events.action and
 	//     request_id, with idx_compliance_events_action_time and
 	//     idx_compliance_events_request_id (models.ConcurrentIndexes)
 	//     (nullable or defaulted, additive): policy blocks recorded when
 	//     the request is (midsommar-clean-on6s.5). Older code writes them
 	//     NULL, and NULL rows are classified as before.
-	SchemaVersion          = 58
+	SchemaVersion          = 59
 	MinReaderSchemaVersion = 42
 )
 

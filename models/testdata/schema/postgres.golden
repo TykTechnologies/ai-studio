@@ -3,6 +3,7 @@ TABLE access_tokens
   index CREATE UNIQUE INDEX access_tokens_pkey ON access_tokens USING btree (id)
   index CREATE INDEX idx_access_tokens_app_id ON access_tokens USING btree (app_id)
   index CREATE INDEX idx_access_tokens_deleted_at ON access_tokens USING btree (deleted_at)
+  index CREATE INDEX idx_access_tokens_family_id ON access_tokens USING btree (family_id)
   index CREATE UNIQUE INDEX idx_access_tokens_token ON access_tokens USING btree (token)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('access_tokens_id_seq'::regclass)
   column created_at timestamp with time zone(timestamptz) nullable=YES
@@ -14,6 +15,7 @@ TABLE access_tokens
   column scope character varying(varchar) nullable=YES len=255
   column expires_at timestamp with time zone(timestamptz) nullable=NO
   column app_id bigint(int8) nullable=YES precision=64 scale=0
+  column family_id character varying(varchar) nullable=YES len=36
 TABLE agent_configs
   constraint agent_configs_pkey PRIMARY KEY (id)
   constraint fk_agent_configs_app FOREIGN KEY (app_id) REFERENCES apps(id)
@@ -479,6 +481,7 @@ TABLE auth_codes
   column code_challenge_method character varying(varchar) nullable=YES len=50
   column used boolean(bool) nullable=YES default=false
   column app_id bigint(int8) nullable=YES precision=64 scale=0
+  column family_id character varying(varchar) nullable=YES len=36
 TABLE branding_assets
   constraint branding_assets_pkey PRIMARY KEY (kind)
   index CREATE UNIQUE INDEX branding_assets_pkey ON branding_assets USING btree (kind)
@@ -869,6 +872,21 @@ TABLE edge_push_commands
   column created_at timestamp with time zone(timestamptz) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
   column completed_at timestamp with time zone(timestamptz) nullable=YES
+TABLE edge_tokens
+  constraint edge_tokens_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX edge_tokens_pkey ON edge_tokens USING btree (id)
+  index CREATE INDEX idx_edge_tokens_namespace ON edge_tokens USING btree (namespace)
+  index CREATE UNIQUE INDEX idx_edge_tokens_token_hash ON edge_tokens USING btree (token_hash)
+  column id character varying(varchar) nullable=NO len=32
+  column namespace character varying(varchar) nullable=NO len=255
+  column name character varying(varchar) nullable=NO len=200
+  column token_hash character varying(varchar) nullable=NO len=128
+  column prefix character varying(varchar) nullable=YES len=32
+  column created_by bigint(int8) nullable=YES precision=64 scale=0
+  column last_used_at timestamp with time zone(timestamptz) nullable=YES
+  column revoked_at timestamp with time zone(timestamptz) nullable=YES
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE embedders
   constraint embedders_pkey PRIMARY KEY (id)
   constraint fk_embedders_llm FOREIGN KEY (llm_id) REFERENCES llms(id)
@@ -1937,6 +1955,7 @@ TABLE profiles
   column user_group_mapping json(json) nullable=YES
   column user_group_separator text(text) nullable=YES
   column sso_only_for_registered_users boolean(bool) nullable=YES
+  column link_existing_users boolean(bool) nullable=NO default=false
   column new_user_show_portal boolean(bool) nullable=YES
   column new_user_show_chat boolean(bool) nullable=YES
   column selected_provider_type text(text) nullable=YES
@@ -2148,6 +2167,23 @@ TABLE rate_limit_settings
   column redis_url text(text) nullable=YES
   column redis_password text(text) nullable=YES
   column fail_open boolean(bool) nullable=NO
+TABLE refresh_tokens
+  constraint refresh_tokens_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_refresh_tokens_app_id ON refresh_tokens USING btree (app_id)
+  index CREATE INDEX idx_refresh_tokens_family_id ON refresh_tokens USING btree (family_id)
+  index CREATE UNIQUE INDEX idx_refresh_tokens_token_hash ON refresh_tokens USING btree (token_hash)
+  index CREATE UNIQUE INDEX refresh_tokens_pkey ON refresh_tokens USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('refresh_tokens_id_seq'::regclass)
+  column token_hash character varying(varchar) nullable=NO len=255
+  column family_id character varying(varchar) nullable=NO len=36
+  column client_id character varying(varchar) nullable=NO len=255
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column app_id bigint(int8) nullable=YES precision=64 scale=0
+  column scope character varying(varchar) nullable=YES len=255
+  column expires_at timestamp with time zone(timestamptz) nullable=NO
+  column used_at timestamp with time zone(timestamptz) nullable=YES
+  column revoked_at timestamp with time zone(timestamptz) nullable=YES
+  column created_at timestamp with time zone(timestamptz) nullable=YES
 TABLE registered_plugins
   constraint fk_registered_plugins_plugin FOREIGN KEY (plugin_id) REFERENCES plugins(id)
   constraint registered_plugins_pkey PRIMARY KEY (id)
@@ -2908,6 +2944,7 @@ TABLE users
   column api_key_last_used_at timestamp with time zone(timestamptz) nullable=YES
   column disabled boolean(bool) nullable=NO default=false
   column disabled_at timestamp with time zone(timestamptz) nullable=YES
+  column session_expires_at timestamp with time zone(timestamptz) nullable=YES
   column metadata json(json) nullable=YES
   column account_type character varying(varchar) nullable=NO len=16 default=''::character varying
 TABLE webhook_deliveries
@@ -3005,6 +3042,7 @@ TABLE webhook_targets
   column revoked_by_email character varying(varchar) nullable=YES len=255
   column revoked_at timestamp with time zone(timestamptz) nullable=YES
   column revoked_reason character varying(varchar) nullable=YES len=1024
+  column submitted_by_user_id bigint(int8) nullable=YES precision=64 scale=0
   column last_delivery_at timestamp with time zone(timestamptz) nullable=YES
   column last_success_at timestamp with time zone(timestamptz) nullable=YES
   column last_failure_at timestamp with time zone(timestamptz) nullable=YES

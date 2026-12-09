@@ -599,6 +599,12 @@ func (a *API) setupRoutes() error {
 	authed.POST("/projects/:id/leave", a.leaveMyProject)
 	authed.GET("/projects/:id/key", a.getMyProjectKey)
 	authed.POST("/projects/:id/key/rotate", a.rotateMyProjectKey)
+	// ... and their personal key (never the management API key).
+	authed.GET("/personal-key", a.getMyPersonalKey)
+	authed.POST("/personal-key", a.createMyPersonalKey)
+	authed.DELETE("/personal-key", a.revokeMyPersonalKey)
+	authed.POST("/personal-key/rotate", a.rotateMyPersonalKey)
+	authed.PUT("/personal-key/default-project", a.setMyDefaultProject)
 	authed.GET("/apps", a.getUserApps)
 	authed.GET("/apps/usage-summary", a.getUserAppsUsageSummary)
 	authed.POST("/apps", a.createUserApp)

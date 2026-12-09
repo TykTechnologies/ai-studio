@@ -29,6 +29,10 @@ type UserDTO struct {
 	// AccountType is models.AccountTypeUser or models.AccountTypeService.
 	// Set on create; an update that names a different type is refused.
 	AccountType string
+	// Actor is the user making the change, for the Owner rules on an
+	// is_admin change (only an Owner demotes an Owner). Nil only for the
+	// system itself (seeding, host identity), which those rules trust.
+	Actor *models.User
 }
 
 // applyDefaultGroup gives every new user the Default team, in addition to any
@@ -343,6 +347,24 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 				revoked = append(revoked, change)
 			}
 		}
+		// The personal key has no App: switch it off here too, so it never
+		// outlives the account if ending the memberships fails below. The
+		// reason lets the projects rules resume it if the user comes back.
+		var personal []models.Credential
+		if err := tx.Where("kind = ? AND user_id = ? AND active = ?", models.CredentialKindPersonal, id, true).
+			Find(&personal).Error; err != nil {
+			return fmt.Errorf("failed to find the user's personal key: %w", err)
+		}
+		for i := range personal {
+			if err := tx.Model(&personal[i]).Updates(map[string]interface{}{
+				"active": false, "suspended_reason": models.CredentialSuspendedMembershipRemoved,
+			}).Error; err != nil {
+				return fmt.Errorf("failed to deactivate the user's personal key: %w", err)
+			}
+			if change, ok := credentialChange(&personal[i]); ok {
+				revoked = append(revoked, change)
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -442,7 +464,7 @@ func (s *Service) UpdateUser(user *models.User, dto UserDTO) (*models.User, erro
 		// change, subject to the Owner rules (the last Owner cannot be
 		// demoted).
 		if adminChange {
-			if err := s.Authz().SetFullAdmin(rbac.WithTx(context.Background(), tx), nil, user.ID, dto.IsAdmin); err != nil {
+			if err := s.Authz().SetFullAdmin(rbac.WithTx(context.Background(), tx), dto.Actor, user.ID, dto.IsAdmin); err != nil {
 				return rbacRuleError(err)
 			}
 		}

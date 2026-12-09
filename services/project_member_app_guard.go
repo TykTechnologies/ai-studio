@@ -205,8 +205,16 @@ var errMemberAppKey = projects.ErrManagedByProject.WithMessage(
 	"this App is managed by its project, so its key is switched on and off with the membership: suspend, reactivate or remove the member instead")
 
 // refuseMemberCredential refuses a change, through the credentials API or
-// service, to the credential of a member App.
+// service, to the credential of a member App or to a personal key.
 func (s *Service) refuseMemberCredential(credentialID uint) error {
+	var personal int64
+	if err := s.DB.Model(&models.Credential{}).Where("id = ? AND kind = ?", credentialID, models.CredentialKindPersonal).
+		Count(&personal).Error; err != nil {
+		return err
+	}
+	if personal > 0 {
+		return errPersonalKey
+	}
 	var n int64
 	if err := s.DB.Model(&models.App{}).Where("credential_id = ? AND managed_by_project = ?", credentialID, true).
 		Count(&n).Error; err != nil {

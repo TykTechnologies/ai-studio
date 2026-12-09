@@ -18,20 +18,6 @@ import (
 	"github.com/gin-gonic/gin/binding"
 )
 
-// validateAdminPermissions guards changes to administrator accounts: the
-// caller must hold users:write (full administrators always do).
-func (a *API) validateAdminPermissions(c *gin.Context) error {
-	if _, ok := auth.UserFromContext(c); !ok {
-		return helpers.NewUnauthorizedError("User not authenticated")
-	}
-
-	if !authz.Can(c, authz.Write("users")) {
-		return helpers.NewForbiddenError("operation only allowed for admin users")
-	}
-
-	return nil
-}
-
 func (a *API) validateUserInput(userInput UserInput, userId uint, accountType string) error {
 	// The user payload is a JSON:API envelope. A flat body ({"email": ...})
 	// binds cleanly into an empty envelope, so without these checks it used to
@@ -77,7 +63,7 @@ func (a *API) validateUserInput(userInput UserInput, userId uint, accountType st
 }
 
 // @Summary Create a new user
-// @Description Create a new user with the provided information. A person's password must meet the password policy served in /auth/config as password_policy (at least 8 characters with an uppercase letter, a lowercase letter, a digit and a special character, i.e. any character outside A-Z, a-z and 0-9); otherwise 400 with the policy message and no user is created. Optional data.attributes.role_ids (Enterprise) binds roles; it needs roles:write, checked before the user is created. Optional data.attributes.account_type "service" creates a service account: send only name (and is_admin, role_ids); its email (svc-...@service-account.invalid) and API key are generated, the key is returned once in this response, and it has no password, Portal, Chat, teams or notifications (422 service_account otherwise).
+// @Description Create a new user with the provided information. A person's password must meet the password policy served in /auth/config as password_policy (at least 8 characters with an uppercase letter, a lowercase letter, a digit and a special character, i.e. any character outside A-Z, a-z and 0-9); otherwise 400 with the policy message and no user is created. Optional data.attributes.role_ids (Enterprise) binds roles; it needs roles:write, checked before the user is created. Optional data.attributes.account_type "service" creates a service account: send only name (and is_admin, role_ids); its email (svc-...@service-account.invalid) and API key are generated, the key is returned once in this response, and it has no password, Portal, Chat, teams or notifications (422 service_account otherwise). is_admin true needs a full administrator (403).
 // @Tags users
 // @Accept json
 // @Produce json
@@ -104,11 +90,9 @@ func (a *API) createUser(c *gin.Context) {
 	}
 
 	isAdmin := input.Data.Attributes.IsAdmin != nil && *input.Data.Attributes.IsAdmin
-	if isAdmin {
-		if err := a.validateAdminPermissions(c); err != nil {
-			helpers.SendErrorResponse(c, err)
-			return
-		}
+	// is_admin binds Administrator: only a full admin grants it.
+	if isAdmin && !requireFullAdmin(c) {
+		return
 	}
 
 	// Roles are checked before the user exists, so a caller without
@@ -279,7 +263,7 @@ func (a *API) getUser(c *gin.Context) {
 }
 
 // @Summary Update a user
-// @Description Update an existing user's information. account_type cannot change; a service account's email and password cannot be set, nor Portal, Chat, notifications or teams (422). A password is not set here: a non-empty password is refused with 422 password_not_patchable naming POST /users/{id}/password and POST /users/{id}/password-reset.
+// @Description Update an existing user's information. account_type cannot change; a service account's email and password cannot be set, nor Portal, Chat, notifications or teams (422). A password is not set here: a non-empty password is refused with 422 password_not_patchable naming POST /users/{id}/password and POST /users/{id}/password-reset. Changing is_admin, or any change to an administrator, needs a full administrator (403).
 // @Tags users
 // @Accept json
 // @Produce json
@@ -287,6 +271,7 @@ func (a *API) getUser(c *gin.Context) {
 // @Param user body UserInput true "Updated user information"
 // @Success 200 {object} UserResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
 // @Failure 422 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /users/{id} [patch]
@@ -350,19 +335,19 @@ func (a *API) updateUser(c *gin.Context) {
 		return
 	}
 
-	if user.IsAdmin {
-		if err := a.validateAdminPermissions(c); err != nil {
-			helpers.SendErrorResponse(c, err)
-			return
-		}
-	}
-
 	// An omitted is_admin leaves the flag alone. The Enterprise UI manages
 	// access through roles and never sends it.
 	isAdmin := user.IsAdmin
 	if input.Data.Attributes.IsAdmin != nil {
 		isAdmin = *input.Data.Attributes.IsAdmin
 	}
+
+	// Only a full admin changes an administrator account or the is_admin
+	// flag (in either direction).
+	if (user.IsAdmin || isAdmin != user.IsAdmin) && !requireFullAdmin(c) {
+		return
+	}
+	actor, _ := auth.UserFromContext(c)
 
 	updatedUser, err := a.service.UpdateUser(
 		user,
@@ -377,6 +362,7 @@ func (a *API) updateUser(c *gin.Context) {
 			AccessToSSOConfig:    input.Data.Attributes.AccessToSSOConfig,
 			Groups:               input.Data.Attributes.Groups,
 			AccountType:          bindAccountType(c),
+			Actor:                actor,
 		},
 	)
 	if err != nil {
@@ -421,11 +407,8 @@ func (a *API) deleteUser(c *gin.Context) {
 		return
 	}
 
-	if user.IsAdmin {
-		if err := a.validateAdminPermissions(c); err != nil {
-			helpers.SendErrorResponse(c, err)
-			return
-		}
+	if user.IsAdmin && !requireFullAdmin(c) {
+		return
 	}
 
 	err = a.service.DeleteUser(user)
@@ -624,7 +607,7 @@ func errSSOUserAPIKeysForbidden() helpers.ErrorResponse {
 }
 
 // @Summary Roll API Key
-// @Description Issue a new API key for a user, replacing any existing one. Refused for SSO-provisioned users unless ALLOW_SSO_USER_API_KEYS is set.
+// @Description Issue a new API key for a user, replacing any existing one. Refused for SSO-provisioned users unless ALLOW_SSO_USER_API_KEYS is set. An administrator's key needs a full administrator (403).
 // @Tags users
 // @Accept json
 // @Produce json
@@ -646,6 +629,11 @@ func (a *API) rollUserAPIKey(c *gin.Context) {
 	user, err := a.service.GetUserByID(uint(id))
 	if err != nil {
 		helpers.SendErrorResponse(c, helpers.NewNotFoundError("User not found"))
+		return
+	}
+	// The new key is returned to the caller: rolling an administrator's
+	// key would hand over the account.
+	if user.IsAdmin && !requireFullAdmin(c) {
 		return
 	}
 
@@ -676,12 +664,13 @@ func (a *API) rollUserAPIKey(c *gin.Context) {
 }
 
 // @Summary Revoke API Key
-// @Description Clear a user's API key. The key stops working immediately; the user shows as having none issued.
+// @Description Clear a user's API key. The key stops working immediately; the user shows as having none issued. An administrator's key needs a full administrator (403).
 // @Tags users
 // @Produce json
 // @Param id path int true "User ID"
 // @Success 200 {object} UserResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /users/{id}/api-key [delete]
@@ -690,6 +679,15 @@ func (a *API) revokeUserAPIKey(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {
 		helpers.SendErrorResponse(c, helpers.NewBadRequestError("Invalid user ID"))
+		return
+	}
+
+	target, err := a.service.GetUserByID(uint(id))
+	if err != nil {
+		helpers.SendErrorResponse(c, helpers.NewNotFoundError("User not found"))
+		return
+	}
+	if target.IsAdmin && !requireFullAdmin(c) {
 		return
 	}
 
@@ -753,11 +751,8 @@ func (a *API) setUserDisabled(c *gin.Context, disabled bool) {
 		helpers.SendErrorResponse(c, helpers.NewNotFoundError("User not found"))
 		return
 	}
-	if target.IsAdmin {
-		if err := a.validateAdminPermissions(c); err != nil {
-			helpers.SendErrorResponse(c, err)
-			return
-		}
+	if target.IsAdmin && !requireFullAdmin(c) {
+		return
 	}
 
 	user, err := a.service.SetUserDisabled(actorID, uint(id), disabled)
@@ -792,17 +787,14 @@ func (a *API) adminPasswordTarget(c *gin.Context) (*models.User, *models.User) {
 		helpers.SendErrorResponse(c, err)
 		return nil, nil
 	}
-	if target.IsAdmin {
-		if err := a.validateAdminPermissions(c); err != nil {
-			helpers.SendErrorResponse(c, err)
-			return nil, nil
-		}
+	if target.IsAdmin && !requireFullAdmin(c) {
+		return nil, nil
 	}
 	return actor, target
 }
 
 // @Summary Set a user's password
-// @Description An administrator sets another user's password (or their own). The password must meet the password policy (see /auth/config password_policy); otherwise 400 with the policy message and nothing changes. The user's live session and any pending reset token end; the API key is kept. When callers set their own password over a session, the session is re-issued so they stay signed in. Refused with 422 for a service account (service_account) and a host user (host_user); SSO-provisioned users may be given a password. Only an Owner (without roles, the Super Admin) can set an Owner's password (403). Administrator targets need users:write.
+// @Description An administrator sets another user's password (or their own). The password must meet the password policy (see /auth/config password_policy); otherwise 400 with the policy message and nothing changes. The user's live session and any pending reset token end; the API key is kept. When callers set their own password over a session, the session is re-issued so they stay signed in. Refused with 422 for a service account (service_account) and a host user (host_user); SSO-provisioned users may be given a password. Only an Owner (without roles, the Super Admin) can set an Owner's password (403). Administrator targets need a full administrator.
 // @Tags users
 // @Accept json
 // @Produce json
@@ -855,7 +847,7 @@ func (a *API) setUserPassword(c *gin.Context) {
 }
 
 // @Summary Send a user a password reset email
-// @Description Sends the user the same reset link as /auth/forgot-password, so the administrator never knows the new password. The password does not change until the user follows the link. Refused with 422 for a service account (service_account), a host user (host_user) and a disabled user (user_disabled). Only an Owner (without roles, the Super Admin) can send an Owner a reset email (403). Administrator targets need users:write.
+// @Description Sends the user the same reset link as /auth/forgot-password, so the administrator never knows the new password. The password does not change until the user follows the link. Refused with 422 for a service account (service_account), a host user (host_user) and a disabled user (user_disabled). Only an Owner (without roles, the Super Admin) can send an Owner a reset email (403). Administrator targets need a full administrator.
 // @Tags users
 // @Produce json
 // @Param id path int true "User ID"

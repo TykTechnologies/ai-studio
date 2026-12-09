@@ -332,6 +332,37 @@ func upstreamErrorMessage(message string, err error) string {
 	return message
 }
 
+// sanitizeTransportErr returns err with the query string of the URL a
+// *url.Error carries (http.Client.Do wraps every transport failure in one)
+// removed from its text, for logs, analytics and any error text a client
+// sees. A vendor credential or a client's own key can sit in that query
+// (C-H3, C-L1). The result still unwraps to err, so errors.Is/As (timeouts,
+// netguard refusals) see through it.
+func sanitizeTransportErr(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	i := strings.IndexAny(ue.URL, "?#")
+	if i < 0 {
+		return err
+	}
+	return &sanitizedErr{msg: strings.ReplaceAll(err.Error(), ue.URL, ue.URL[:i]), err: err}
+}
+
+// neverFollowRedirects is the CheckRedirect of the vendor stream clients:
+// the redirect response itself is returned.
+func neverFollowRedirects(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// sanitizedErr is an error whose text has been redacted (sanitizeTransportErr).
+type sanitizedErr struct {
+	msg string
+	err error
+}
+
+func (e *sanitizedErr) Error() string { return e.msg }
+func (e *sanitizedErr) Unwrap() error { return e.err }
+
 // loopbackAwareTransportStatus is upstreamTransportStatus for a request that
 // may be the /ai/ loopback hop. Over the loopback, whatever ended the outer
 // attempt reaches the inner hop as context.Canceled: the outer attempt's
@@ -350,7 +381,7 @@ func loopbackAwareTransportStatus(r *http.Request, err error) int {
 // before any response arrived.
 func upstreamFailureBody(status int, err error) []byte {
 	body, _ := json.Marshal(map[string]interface{}{"error": map[string]interface{}{
-		"message": "failed to make upstream request: " + err.Error(),
+		"message": "failed to make upstream request: " + sanitizeTransportErr(err).Error(),
 		"type":    oaiErrorType(status),
 	}})
 	return body
@@ -815,6 +846,12 @@ func budgetDenialError(status int, msg string, err error) *APIError {
 // respondPolicyBlock).
 func respondBudgetDenial(w http.ResponseWriter, r *http.Request, status int, msg string, err error) {
 	if r.Header.Get(hdrInternalHop) == "" {
+		// A spent budget's reason is written for the caller; a check that
+		// could not run is a database error and stays in the log.
+		if status == http.StatusForbidden && !errors.Is(err, services.ErrAppInactive) {
+			respondWithReason(w, status, msg, err)
+			return
+		}
 		respondWithError(w, status, msg, err, false)
 		return
 	}
@@ -982,12 +1019,29 @@ func respondPolicyBlock(w http.ResponseWriter, r *http.Request, err error) {
 	})
 }
 
+// respondWithError writes the pass-through's ErrorResponse. err is logged
+// (its URL query redacted, sanitizeTransportErr) but never sent to the
+// client: it can hold an upstream URL, internal addresses or a driver's
+// detail (C-L1). What the client may know goes in message (e.g.
+// upstreamErrorMessage's netguard reason).
 func respondWithError(w http.ResponseWriter, status int, message string, err error, wwwAuthenticate bool) {
-	slog.Error("api client error", "message", message, "status", status, "error", err)
-	response := ErrorResponse{Status: status, Message: message}
 	if err != nil {
-		response.Error = err.Error()
+		err = sanitizeTransportErr(err)
 	}
+	slog.Error("api client error", "message", message, "status", status, "error", err)
+	writeErrorResponse(w, ErrorResponse{Status: status, Message: message}, wwwAuthenticate)
+}
+
+// respondWithReason is respondWithError for an error whose text is written
+// for the caller (a spent budget's reason), which goes in the body's error
+// field. Never pass it an error from a transport, a driver or the database.
+func respondWithReason(w http.ResponseWriter, status int, message string, reason error) {
+	slog.Error("api client error", "message", message, "status", status, "error", reason)
+	writeErrorResponse(w, ErrorResponse{Status: status, Message: message, Error: reason.Error()}, false)
+}
+
+func writeErrorResponse(w http.ResponseWriter, response ErrorResponse, wwwAuthenticate bool) {
+	status := response.Status
 	w.Header().Set("Content-Type", "application/json")
 	if status == http.StatusUnauthorized && wwwAuthenticate {
 		appConf := config.Get("")
@@ -1019,7 +1073,7 @@ func respondWithOAIError(w http.ResponseWriter, status int, message string, err 
 		HTTPStatusCode: status,
 	}
 	if err != nil {
-		apiError.Message = fmt.Sprintf("[ERROR] msg: %s err: %s", message, err.Error())
+		apiError.Message = fmt.Sprintf("[ERROR] msg: %s err: %s", message, sanitizeTransportErr(err).Error())
 	}
 	response := OAIErrorResponse{Error: apiError}
 	w.Header().Set("Content-Type", "application/json")
@@ -1235,7 +1289,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 	// The director cannot fail a request, so the key is checked here.
 	if err := switches.CheckLLMCredential(llm); err != nil {
 		respStatus = http.StatusBadGateway
-		respondWithError(w, http.StatusBadGateway, "LLM credential not usable", err, false)
+		respondWithError(w, http.StatusBadGateway, "LLM credential not usable: "+err.Error(), err, false)
 		return
 	}
 	r = r.WithContext(exempt.WithContext(r.Context()))
@@ -2163,7 +2217,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	}
 	if err := switches.CheckLLMCredential(llm); err != nil {
 		respStatus = http.StatusBadGateway
-		respondWithError(w, http.StatusBadGateway, "LLM credential not usable", err, false)
+		respondWithError(w, http.StatusBadGateway, "LLM credential not usable: "+err.Error(), err, false)
 		return
 	}
 	r = r.WithContext(exempt.WithContext(r.Context()))
@@ -2222,6 +2276,11 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	client := &http.Client{
 		Timeout:   p.config.llmTimeout(),
 		Transport: upstreamTransport,
+		// A vendor's redirect goes back to the client as it came, as on the
+		// REST path (httputil.ReverseProxy never follows one): following it
+		// would resend the request, credential included, to a host the
+		// outbound policy never checked.
+		CheckRedirect: neverFollowRedirects,
 	}
 	// From here every exit completes the stream for the response hooks; a
 	// transport error with no response does so with the status the client got.

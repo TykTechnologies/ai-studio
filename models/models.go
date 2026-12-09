@@ -61,9 +61,11 @@ func InitModels(db *gorm.DB) error {
 		&OAuthClient{},
 		&AuthCode{},
 		&AccessToken{},
+		&RefreshToken{}, // Rotating MCP OAuth refresh tokens (hash only)
 		&PendingOAuthRequest{},
 		// Hub-and-Spoke Models
 		&EdgeInstance{},       // Edge instance tracking
+		&EdgeToken{},          // Namespace-bound edge credentials (hash only)
 		&ClusterNode{},        // Running Studio replicas (pkg/cluster)
 		&ClusterEvent{},       // Cluster event log (pkg/cluster)
 		&ClusterLease{},       // Leader lease for singleton jobs (pkg/cluster)
