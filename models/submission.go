@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/secrets"
@@ -94,7 +95,10 @@ func (s *Submission) BeforeSave(tx *gorm.DB) error {
 	if s.ResourcePayload != nil {
 		for _, field := range payloadCredentialFields {
 			if val, ok := s.ResourcePayload[field]; ok {
-				if str, ok := val.(string); ok && str != "" && str != "[redacted]" {
+				// Already encrypted: a save that failed after this hook left
+				// the ciphertext on the struct; encrypting it again would
+				// store a value that decrypts to ciphertext.
+				if str, ok := val.(string); ok && str != "" && str != "[redacted]" && !strings.HasPrefix(str, encryptedPrefix) {
 					enc, err := secrets.EncryptValue(str)
 					if err != nil {
 						return fmt.Errorf("submission %s: %w", field, err)

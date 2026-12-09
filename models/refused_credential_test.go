@@ -74,3 +74,23 @@ func TestCredentialsNeedAKeyToBeStored(t *testing.T) {
 	assert.ErrorIs(t, db.Create(&Submission{ResourceType: "tool", ResourcePayload: map[string]interface{}{"auth_key": "k"}}).Error, secrets.ErrEncryptionKeyRequired)
 	assert.ErrorIs(t, db.Create(&RateLimitSettings{Namespace: "ns", RedisURL: "redis://:pw@redis:6379"}).Error, secrets.ErrEncryptionKeyRequired)
 }
+
+// A save that fails after BeforeSave leaves the struct holding ciphertext
+// (AfterSave does not run). Saving that struct again must not encrypt the
+// ciphertext a second time: the stored value would then decrypt to the
+// inner ciphertext, which would be sent upstream as the credential.
+func TestSubmissionSavedAgainAfterAFailedSaveReadsItsCredential(t *testing.T) {
+	t.Setenv("TYK_AI_SECRET_KEY", "the-key-it-was-stored-with")
+	db := setupTestDB(t)
+	first := &Submission{ResourceType: "datasource", ResourcePayload: map[string]interface{}{"name": "first"}}
+	require.NoError(t, db.Create(first).Error)
+
+	sub := &Submission{ID: first.ID, ResourceType: "datasource", ResourcePayload: map[string]interface{}{"db_conn_api_key": "vector-db-key"}}
+	require.Error(t, db.Create(sub).Error, "a duplicate primary key fails the insert after BeforeSave")
+	sub.ID = 0
+	require.NoError(t, db.Create(sub).Error)
+
+	var got Submission
+	require.NoError(t, db.First(&got, sub.ID).Error)
+	assert.Equal(t, "vector-db-key", got.ResourcePayload["db_conn_api_key"])
+}
