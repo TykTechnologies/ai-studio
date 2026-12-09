@@ -42,6 +42,29 @@ func TestSpendRollerFollowsFlag(t *testing.T) {
 	})
 }
 
+// With the flag on, Studio wires the evaluator on the real lifecycle store,
+// roller and settings: in harness mode there is no scheduler, and a run
+// through the evaluator rolls up (completing the backfill) and commits its
+// watermarks through the store.
+func TestSpendDetectionWiring(t *testing.T) {
+	opts := newTestOptions(t)
+	opts.Config.SpendAnomalies.Enabled = true
+	opts.Config.SpendAnomalies.TestHarness = true
+	s, err := New(opts)
+	require.NoError(t, err)
+	d := s.spendAnomalies.detection
+	require.NotNil(t, d)
+	assert.Nil(t, d.scheduler, "harness mode")
+
+	_, err = d.evaluator.RunAt(context.Background(), time.Now())
+	require.NoError(t, err)
+	var st models.SpendAnomalyState
+	require.NoError(t, s.db.First(&st, models.SpendAnomalyStateID).Error)
+	assert.NotNil(t, st.BackfillDoneAt, "the run completed the backfill")
+	assert.NotNil(t, st.HourWatermark, "the store committed the hourly run")
+	stopStudio(t, s)
+}
+
 type runnerRecorder struct{ r spendanomaly.Runner }
 
 func (r *runnerRecorder) SetSpendAnomalyRunner(x spendanomaly.Runner) { r.r = x }
