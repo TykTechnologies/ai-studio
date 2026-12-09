@@ -52,6 +52,14 @@ func TestInternalHostRetargeted(t *testing.T) {
 	}
 	assert.False(t, GuardrailInternalHostRetargeted(guardrail("http://clf:9000/a"), guardrail("http://clf:9000/b")))
 	assert.True(t, GuardrailInternalHostRetargeted(guardrail("http://clf:9000/a"), guardrail("http://clf2:9000/a")))
+	// An endpoint reference is resolved before the exemption: another
+	// reference may be another host. A key reference is not an endpoint.
+	assert.True(t, GuardrailInternalHostRetargeted(guardrail("$SECRET/A"), guardrail("$SECRET/B")))
+	assert.True(t, GuardrailInternalHostRetargeted(guardrail("http://clf:9000/a"), guardrail("$ENV/CLF")))
+	assert.False(t, GuardrailInternalHostRetargeted(guardrail("$SECRET/A"), guardrail("$SECRET/A")))
+	rotated := guardrail("$SECRET/A")
+	rotated["connection"].(map[string]interface{})["api_key"] = "$SECRET/K2"
+	assert.False(t, GuardrailInternalHostRetargeted(guardrail("$SECRET/A"), rotated), "a key rotation")
 }
 
 // C-M6: UpdateLLM (used by the plugin service API, which cannot set the

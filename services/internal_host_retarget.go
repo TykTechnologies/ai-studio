@@ -9,6 +9,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
+	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/TykTechnologies/midsommar/v2/switches"
 	"github.com/TykTechnologies/midsommar/v2/universalclient"
 )
@@ -83,7 +84,10 @@ func opaqueTarget(targets []string) bool {
 }
 
 // GuardrailInternalHostRetargeted is InternalHostRetargeted for a guardrail
-// filter's config: the hosts of its connection's URL values.
+// filter's config: the hosts of its connection's URL values, and its
+// $SECRET/ or $ENV/ references, which are resolved before the exemption is
+// built and so could name any host. Fields the provider marks Secret (keys)
+// are left out, so rotating a key keeps the switch.
 func GuardrailInternalHostRetargeted(before, after map[string]interface{}) bool {
 	return targetsDiffer(guardrailTargets(before), guardrailTargets(after))
 }
@@ -93,14 +97,30 @@ func guardrailTargets(raw map[string]interface{}) []string {
 	if err != nil {
 		return nil
 	}
-	var urls []string
-	for _, v := range cfg.Connection {
-		if strings.Contains(v, "://") {
-			urls = append(urls, v)
+	var targets []string
+	for field, v := range cfg.Connection {
+		if strings.Contains(v, "://") || (secrets.IsReference(v) && !guardrailKeyField(cfg.Provider, field)) {
+			targets = append(targets, v)
 		}
 	}
-	slices.Sort(urls)
-	return urls
+	slices.Sort(targets)
+	return targets
+}
+
+// guardrailKeyField reports whether the provider's catalog marks field
+// Secret (an API key). A field or provider the catalog does not know may
+// hold an endpoint, so it is not a key here.
+func guardrailKeyField(provider, field string) bool {
+	spec, ok := guardrails.ProviderSpec(provider)
+	if !ok {
+		return false
+	}
+	for _, f := range spec.ConnectionFields {
+		if f.Name == field {
+			return f.Secret
+		}
+	}
+	return false
 }
 
 // ClearAllowInternalHostIfRetargeted switches after's "Allow internal host"

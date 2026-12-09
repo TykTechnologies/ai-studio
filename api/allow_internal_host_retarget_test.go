@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,7 +21,9 @@ import (
 func retargetRouter(a *API, admin bool) *gin.Engine {
 	perms := authz.NewSet(authz.Write("llms"), authz.Publish("llms"), authz.Write("embedders"),
 		authz.Write("plugins"), authz.Publish("plugins"), authz.Write("filters"),
-		authz.Write("tools"), authz.Publish("tools"), authz.Write("datasources"), authz.Publish("datasources"))
+		authz.Write("tools"), authz.Publish("tools"), authz.Write("datasources"), authz.Publish("datasources"),
+		// secrets:read, so a $SECRET/ reference is not what refuses a write.
+		authz.Read("secrets"))
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		authz.WithContext(c, authz.NewContext(7, admin, func() (authz.Set, error) { return perms, nil }))
@@ -171,37 +175,60 @@ func TestAllowInternalHost_RetargetNeedsAdmin(t *testing.T) {
 	if config.IsEnterprise() {
 		// Guardrail filters (Enterprise): the switch is in the config, which
 		// every write sends whole.
-		guardrail := func(host string, allow bool) any {
-			return map[string]any{"data": map[string]any{"type": "filters", "attributes": map[string]any{
-				"name": "rt-guardrail", "description": uniq("d"), "kind": "guardrail", "config": map[string]any{
-					"provider": "http", "connection": map[string]any{"endpoint": "http://" + host + ":9000/check"},
-					"detectors": []any{map[string]any{"name": "injection"}},
-					"on_detect": "block", "allow_internal_host": allow,
-				}}}}
+		// endpoint is the connection's endpoint for host: its URL, or (ref) a
+		// $SECRET/ reference to it, resolved only when the guardrail runs.
+		endpoint := func(host string, ref bool) string {
+			if !ref {
+				return "http://" + host + ":9000/check"
+			}
+			name := "RT_" + strings.ReplaceAll(host, ".", "_")
+			var n int64
+			require.NoError(t, db.Model(&secrets.Secret{}).Where("var_name = ?", name).Count(&n).Error)
+			if n == 0 {
+				require.NoError(t, secrets.CreateSecret(db, &secrets.Secret{VarName: name, Value: "http://" + host + ":9000/check"}))
+			}
+			return "$SECRET/" + name
+		}
+		guardrailWith := func(ref bool) func(host string, allow bool) any {
+			return func(host string, allow bool) any {
+				return map[string]any{"data": map[string]any{"type": "filters", "attributes": map[string]any{
+					"name": "rt-guardrail", "description": uniq("d"), "kind": "guardrail", "config": map[string]any{
+						"provider": "http", "connection": map[string]any{"endpoint": endpoint(host, ref)},
+						"detectors": []any{map[string]any{"name": "injection"}},
+						"on_detect": "block", "allow_internal_host": allow,
+					}}}}
+			}
 		}
 		storedGuardrail := func(id string) bool {
 			var f models.Filter
 			require.NoError(t, db.First(&f, id).Error)
 			return guardrailAllowInternalHost(f.Config)
 		}
-		cases = append(cases, retargetCase{
-			name: "guardrail", path: "/filters", explicit: true,
-			create: func(host string) any { return guardrail(host, true) },
-			write: func(id, host string, allow *bool) any {
-				if allow == nil { // as stored
-					return guardrail(host, storedGuardrail(id))
-				}
-				return guardrail(host, *allow)
-			},
-			stored: storedGuardrail,
-			createID: func(body []byte) string {
-				var created struct {
-					ID string `json:"id"`
-				}
-				require.NoError(t, json.Unmarshal(body, &created), string(body))
-				return created.ID
-			},
-		})
+		for _, ref := range []bool{false, true} {
+			guardrail := guardrailWith(ref)
+			name := "guardrail"
+			if ref {
+				name = "guardrail secret reference"
+			}
+			cases = append(cases, retargetCase{
+				name: name, path: "/filters", explicit: true,
+				create: func(host string) any { return guardrail(host, true) },
+				write: func(id, host string, allow *bool) any {
+					if allow == nil { // as stored
+						return guardrail(host, storedGuardrail(id))
+					}
+					return guardrail(host, *allow)
+				},
+				stored: storedGuardrail,
+				createID: func(body []byte) string {
+					var created struct {
+						ID string `json:"id"`
+					}
+					require.NoError(t, json.Unmarshal(body, &created), string(body))
+					return created.ID
+				},
+			})
+		}
 	}
 
 	for _, tc := range cases {
