@@ -493,11 +493,6 @@ func (a *API) createUserApp(c *gin.Context) {
 		return
 	}
 	routerOpts := append(appRouterOptions(modelRouterIDs, semanticRouterIDs), services.WithSelfService())
-	periodOpt, ok := appBudgetPeriodOption(c, req.BudgetPeriod)
-	if !ok {
-		return
-	}
-	routerOpts = append(routerOpts, periodOpt)
 	// Portal Apps land in the Default workspace (Workspaces B4c); the
 	// portal itself shows no Workspaces. Without a Default row the App keeps
 	// 0, which reads as the Default.
@@ -508,9 +503,9 @@ func (a *API) createUserApp(c *gin.Context) {
 	// Create the app (with plugin resources if any)
 	var app *models.App
 	if len(pluginResources) > 0 {
-		app, err = a.service.CreateAppWithResources(req.Name, req.Description, currentUser.ID, req.DataSourceIDs, req.LLMIDs, req.ToolIDs, req.MonthlyBudget, req.BudgetStartDate, nil, pluginResources, routerOpts...)
+		app, err = a.service.CreateAppWithResources(req.Name, req.Description, currentUser.ID, req.DataSourceIDs, req.LLMIDs, req.ToolIDs, nil, nil, nil, pluginResources, routerOpts...)
 	} else {
-		app, err = a.service.CreateApp(req.Name, req.Description, currentUser.ID, req.DataSourceIDs, req.LLMIDs, req.ToolIDs, req.MonthlyBudget, req.BudgetStartDate, nil, routerOpts...)
+		app, err = a.service.CreateApp(req.Name, req.Description, currentUser.ID, req.DataSourceIDs, req.LLMIDs, req.ToolIDs, nil, nil, nil, routerOpts...)
 	}
 	if err != nil {
 		// Check for specific error types and return appropriate responses
@@ -580,16 +575,15 @@ func containsLLM(llms []models.LLM, id uint) bool {
 
 // CreateAppRequest represents the request body for creating a new app
 type CreateAppRequest struct {
-	Name            string     `json:"name" binding:"required"`
-	Description     string     `json:"description" binding:"required"`
-	DataSourceIDs   []uint     `json:"data_source_ids" binding:"required"`
-	LLMIDs          []uint     `json:"llm_ids" binding:"required"`
-	ToolIDs         []uint     `json:"tool_ids" binding:"required"`
-	MonthlyBudget   *float64   `json:"monthly_budget"`
-	BudgetStartDate *time.Time `json:"budget_start_date"`
-	// BudgetPeriod is "monthly", "weekly", "daily" or "" (unset: the
-	// team's period, else monthly).
-	BudgetPeriod    *string    `json:"budget_period,omitempty"`
+	Name          string `json:"name" binding:"required"`
+	Description   string `json:"description" binding:"required"`
+	DataSourceIDs []uint `json:"data_source_ids" binding:"required"`
+	LLMIDs        []uint `json:"llm_ids" binding:"required"`
+	ToolIDs       []uint `json:"tool_ids" binding:"required"`
+	// No budget fields: a self-service App takes its owner's team default,
+	// else DEFAULT_APP_BUDGET, and only an administrator sets its budget
+	// (C-M9). monthly_budget, budget_start_date and budget_period in the
+	// body are ignored.
 	PluginResources []PluginResourceInput `json:"plugin_resources,omitempty"`
 	// MCPServerIDs binds Tyk-managed MCP servers the user's teams can see.
 	MCPServerIDs []uint `json:"mcp_server_ids,omitempty"`
