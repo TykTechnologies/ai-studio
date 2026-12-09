@@ -71,7 +71,7 @@ An Enterprise licence sets how many edge namespaces a deployment may use. The de
 
 - **Registering always works.** An edge in a namespace without a slot registers and stays connected, but gets no configuration: no snapshot, no pushes, and its API tokens are not validated. The Edge Gateways list marks it **Unlicensed namespace**, and the edge keeps any configuration it already had.
 - **Waiting namespaces are admitted automatically.** Namespaces without a slot wait in the order they first had to wait. As soon as a slot is free (the licence allows more namespaces, an Owner releases a slot, or an idle slot frees itself), the longest-waiting namespace with an edge connected gets it, and AI Studio pushes the configuration to its edges straight away. No edge needs a restart or reconnect.
-- **A slot follows a renamed edge.** When an edge is restarted with a new `EDGE_NAMESPACE`, and no other edge is connected in its old namespace, the old namespace's slot moves to the new one. If other edges are still connected in the old namespace, the new namespace needs a free slot or waits for one.
+- **An edge stays in its namespace.** From 2.4.0 an edge ID belongs to the namespace it first registered in (see [Edge tokens and namespaces](#edge-tokens-and-namespaces)). To move an edge, delete it on the Edge Gateways page and register it with a token for the new namespace. The new namespace needs a free slot or waits for one; the old namespace's slot frees itself once it is idle.
 - **Idle slots free themselves.** A namespace with no connected edge for 24 hours loses its slot, which then goes to the next waiting namespace. An edge counts as connected while it is streaming to AI Studio and has sent a heartbeat in the last 90 seconds, so a crashed edge does not hold a slot.
 - **An AI Studio outage costs no slot.** Idle time counts only while AI Studio is running: time while every AI Studio instance is down does not count, and after a restart no slot is freed and the queue is not reordered for the first few minutes, so edges that reconnect keep their own namespaces and waiting namespaces keep their place. A namespace that stops waiting (no edge connected for 24 hours) leaves the queue.
 - **Owners manage slots on the License page.** It lists the namespaces holding a slot (with when an idle one frees), the waiting namespaces in order, and lets an Owner release a slot that has no connected edge (see [License and Quotas](./license.md)).
@@ -489,14 +489,35 @@ An edge keeps serving while no control plane answers, and keeps what it records 
 - **Budgets.** Each edge enforces an App's or LLM's budget on its own count of what it served, which is complete, or on AI Studio's total when that is higher. AI Studio's total catches up when the backlog is delivered. Only what was discarded is missing from it for good, and an App can overrun its budget by what other edges served and could not keep.
 - **Settings.** `max_backlog_bytes` in the pulse file (`analyticsPulse.maxBacklogBytes` in the Helm chart). **Two defaults:** the microgateway keeps up to 256 MiB when the pulse file does not set it, but the Helm chart sets 64 MiB (about 230,000 requests: 75 seconds at 3,000 requests per second) with a default memory limit of 1Gi, which holds an edge's working set at that rate (about 480 MB), that backlog and the rest of the rule above under the edge's overload shedding (85% of the limit). On Kubernetes, raise `analyticsPulse.maxBacklogBytes` and `resources.limits.memory` together. When the backlog first discards records in an outage, the edge's log says how to raise the bound. `0` turns the backlog off: the edge then keeps only the newest `max_buffer_size` records through an outage, as before 2.3, and counts the rest as `reason="over_cap"`. `max_buffer_size` keeps its meaning: the size at which a filling buffer is sent early and the most records one pulse carries.
 
-### The edge token is a hub-wide secret
+### Edge tokens and namespaces
 
-Every edge authenticates to AI Studio with the same token: `EDGE_AUTH_TOKEN` on the edge, matching `GRPC_AUTH_TOKEN` (or `GRPC_AUTH_TOKEN_NEXT` during a rotation) on AI Studio. The token is not bound to an edge or a namespace, so whoever holds it can:
+From 2.4.0, AI Studio takes an edge's namespace from its token, never from what the edge sends:
 
-- register under any edge ID, including one that already exists;
-- claim any namespace and receive that namespace's configuration snapshot;
-- report analytics, budget usage and agent-trace captures for that namespace's Apps;
-- on Enterprise, receive the hashes of that namespace's App keys ([full credential sync](#full-credential-sync-enterprise)). These are not keys and cannot be turned into keys.
+- **Edge tokens** (`edg_...`) are bound to one namespace. An administrator creates one per namespace, or per edge, and sets it as the edge's `EDGE_AUTH_TOKEN`. AI Studio stores only a keyed hash of each token, so a token is shown once, when it is created. In Community Edition every token is for the default namespace.
+- **The shared token** (`GRPC_AUTH_TOKEN`, or `GRPC_AUTH_TOKEN_NEXT` during a rotation) authenticates edges of the **default namespace only**. Community Edition deployments, the quickstart and the bundled Helm edge keep working unchanged.
+- **A request for another namespace is refused.** An edge whose `EDGE_NAMESPACE` names a namespace other than its token's is refused with `token is for namespace "X"`, on every call: registration, configuration, the stream, heartbeats, token validation, analytics, plugin payloads, token client provisioning and credential sync. Leave `EDGE_NAMESPACE` empty to use the token's namespace, or set it to the same name.
+- **An edge ID belongs to its namespace.** An edge that restarts re-registers in the same namespace. A token for another namespace cannot register, unregister, heartbeat or report for that edge ID. To move an edge, delete it on the Edge Gateways page first.
+- **Plugin payloads** an edge sends to AI Studio reach only plugins that are global or in the edge's namespace. A payload for another namespace's plugin is refused for good, and the edge drops it.
+- **Revoking a token** refuses its next call at once, and closes an open connection at the edge's next heartbeat (within about 30 seconds), on whichever AI Studio replica holds it.
+- **The microgateway** logs a refusal as such: `the hub refused this edge's token (EDGE_AUTH_TOKEN)`, with the likely cause (an unknown or revoked token, or a namespace mismatch).
+
+#### Upgrading multi-namespace Enterprise deployments
+
+Before 2.4.0, edges of every namespace shared `GRPC_AUTH_TOKEN`. From 2.4.0 that token serves the default namespace only, so before upgrading AI Studio:
+
+1. List the namespaces your edges use (Edge Gateways page).
+2. After upgrading AI Studio, create an edge token for each namespace other than the default one.
+3. Set each edge's `EDGE_AUTH_TOKEN` to its namespace's token and restart it. Until then, edges outside the default namespace are refused and keep serving the configuration they have.
+4. An edge that was registered in one namespace and now runs with another `EDGE_NAMESPACE` is refused. Delete it on the Edge Gateways page so it can register in the new one.
+
+#### What a token still gives
+
+An edge token reaches one namespace, but within it the token is still a secret for every edge of that namespace, and the shared token is one for every default-namespace edge. Whoever holds a token can:
+
+- register under any new edge ID in its namespace, or as an existing edge of that namespace;
+- receive the namespace's configuration snapshot;
+- report analytics, budget usage and agent-trace captures for the namespace's Apps;
+- on Enterprise, receive the hashes of the namespace's App keys ([full credential sync](#full-credential-sync-enterprise)). These are not keys and cannot be turned into keys.
 
 The snapshot carries the namespace's secrets. Most are encrypted with `MICROGATEWAY_ENCRYPTION_KEY`, which every edge also holds, so the token plus that key decrypts them:
 
@@ -510,17 +531,17 @@ The snapshot carries the namespace's secrets. Most are encrypted with `MICROGATE
 
 **Plugin configuration is not treated as secret.** Apart from the resolved `$SECRET/` references above, every active plugin's configuration travels in the snapshot without that encryption, protected only by the connection, so the token alone is enough to read it. It is also stored as is in AI Studio's database and each edge's database, shown to administrators with plugin access in the UI and the API, and passed to the plugin process. Never put a literal credential in plugin configuration: store it in the secret store and reference it with a top-level `$SECRET/NAME` value (see [Plugin Security](./plugins-security.md#plugin-configuration-and-secrets)). OAuth client secrets (stored as hashes) and App API tokens are not in the snapshot.
 
-Treat the token and `MICROGATEWAY_ENCRYPTION_KEY` as secrets for the whole hub, not for one edge: give them only to edges you control, and store them like a database password.
+Treat edge tokens as secrets for their namespace and `MICROGATEWAY_ENCRYPTION_KEY`, which every edge holds, as a secret for the whole hub: give them only to edges you control, and store them like a database password.
 
 If an edge host is compromised:
 
-- rotate the edge token, with `GRPC_AUTH_TOKEN_NEXT`, and `MICROGATEWAY_ENCRYPTION_KEY`;
+- revoke the edge's token (or, for the shared token, rotate it with `GRPC_AUTH_TOKEN_NEXT`) and rotate `MICROGATEWAY_ENCRYPTION_KEY`;
 - App keys need no rotation for this: the edge holds only their hashes ([full credential sync](#full-credential-sync-enterprise)), which cannot be turned into keys;
 - in every namespace the edge served, rotate the LLM provider keys and each LLM's resource-signing secrets, tool, datasource, embedder and guardrail provider credentials, and any secrets in plugin configuration;
 - revoke the OAuth access tokens issued to MCP clients in those namespaces;
 - optionally, rotate `AGENT_TRACING_KEY` (keeping the old value as `AGENT_TRACING_KEY_PREVIOUS` until payload retention has passed) if forged links into genuine agent sessions matter to you. Fingerprints and exported `user.id` pseudonyms change at the rotation, so sessions that span it lose cross-gateway correlation.
 
-Per-edge credentials, bound to an edge ID and an admin-assigned namespace, are planned separately.
+Per-namespace encryption keys, so that one namespace's edges cannot decrypt another namespace's secrets with `MICROGATEWAY_ENCRYPTION_KEY`, are planned separately.
 
 ### TLS
 
