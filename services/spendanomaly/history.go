@@ -38,11 +38,13 @@ func (e *Evaluator) HourlySeries(ctx context.Context, scope Key, currency string
 	if err != nil {
 		return nil, err
 	}
-	rc, err := e.newRunContext(ctx, now, settings)
-	if err != nil {
-		return nil, err
+	// Only what this one series needs: no run context (first-seen of
+	// every series, every name and price, an org-totals refresh).
+	rc := &runContext{at: now, sensitivity: detect.Sensitivity(settings.Sensitivity)}
+	if _, ok := rc.sensitivity.Z(); !ok {
+		rc.sensitivity = detect.SensitivityMedium
 	}
-	floors, err := rc.floorsFor(currency, m)
+	floors, err := e.seriesFloors(ctx, currency, m)
 	if err != nil {
 		return nil, err
 	}
@@ -60,11 +62,20 @@ func (e *Evaluator) HourlySeries(ctx context.Context, scope Key, currency string
 	if err != nil {
 		return nil, err
 	}
+	if e.cfg.Mutes != nil {
+		// A mute matters only where it overlaps a sample in [sampleFrom, to).
+		if rc.mutes, err = e.cfg.Mutes.Overlapping(ctx, sampleFrom, to); err != nil {
+			return nil, fmt.Errorf("load spend anomaly mutes: %w", err)
+		}
+	}
+	first, seen, err := loadSeriesFirstSeen(ctx, e, scope, currency)
+	if err != nil {
+		return nil, err
+	}
 	scale := 1.0
 	if m == detect.MetricCost {
 		scale = 1.0 / costScale
 	}
-	first, seen := rc.firstSeen[series{Scope: scope, Currency: currency}]
 	out := []SeriesPoint{}
 	for h := from; h.Before(to); h = h.Add(hour) {
 		p := SeriesPoint{Hour: h, Actual: used[h].of(m) * scale}
@@ -101,6 +112,35 @@ func (e *Evaluator) HourlySeries(ctx context.Context, scope Key, currency string
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// seriesFloors returns the floors of one currency and metric: the cached
+// floors of the last run for cost (computed once if no run has refreshed
+// them yet), the unpriced floors otherwise.
+func (e *Evaluator) seriesFloors(ctx context.Context, currency string, m Metric) (Floors, error) {
+	if m != detect.MetricCost {
+		return detect.UnpricedFloors(m)
+	}
+	return e.cfg.Floors.Floors(ctx, currency)
+}
+
+// loadSeriesFirstSeen returns one series' first rollup hour, if it has any
+// (a primary key prefix lookup).
+func loadSeriesFirstSeen(ctx context.Context, e *Evaluator, scope Key, currency string) (time.Time, bool, error) {
+	var first any
+	err := e.cfg.DB.WithContext(ctx).Raw("SELECT MIN(hour) FROM spend_rollup_hours WHERE scope_type = ? AND scope_id = ? AND currency = ?",
+		string(scope.Type), scope.ID, currency).Row().Scan(&first)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("load first spend of %s %d: %w", scope.Type, scope.ID, err)
+	}
+	if first == nil {
+		return time.Time{}, false, nil
+	}
+	t, err := dbTime(first)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	return t, true, nil
 }
 
 // loadScopeHours returns one series' rollup hours in [from, to) by hour.

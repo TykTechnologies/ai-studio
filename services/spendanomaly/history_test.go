@@ -87,3 +87,51 @@ func TestHourlySeriesNegativeRollup_Postgres(t *testing.T) {
 		assert.InDelta(t, -1.0/costScale, pts[0].Actual, 1e-12)
 	})
 }
+
+// TAS-66 (.112): a chart loads only its own series, with the cached floors
+// of the last run: no first-seen of every series, no names or prices, no
+// org-totals refresh. The run context is never built per request.
+func TestHourlySeriesBoundedQueries_Postgres(t *testing.T) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s := newScenario(t, db, "spike", 1, nil)
+		s.run(t)
+		cs := s.lc.candidates()
+		require.Len(t, cs, 1)
+		c := cs[0]
+		key := Key{Type: c.Scope.Type, ID: c.Scope.ID}
+
+		// The floors in effect are what the series uses: a cached floor far
+		// above the spend puts every band at least that far above expected.
+		const floor = 1e9
+		s.ev.cfg.Floors.mu.Lock()
+		s.ev.cfg.Floors.cached = map[string]Floors{normaliseCurrency(c.Currency): {Hourly: floor, Daily: floor}}
+		s.ev.cfg.Floors.mu.Unlock()
+
+		var sqls []string
+		record := func(tx *gorm.DB) { sqls = append(sqls, tx.Statement.SQL.String()) }
+		require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:series_sql", record))
+		require.NoError(t, db.Callback().Row().After("gorm:row").Register("test:series_sql", record))
+		require.NoError(t, db.Callback().Raw().After("gorm:raw").Register("test:series_sql", record))
+		t.Cleanup(func() {
+			_ = db.Callback().Query().Remove("test:series_sql")
+			_ = db.Callback().Row().Remove("test:series_sql")
+			_ = db.Callback().Raw().Remove("test:series_sql")
+		})
+
+		pts, err := s.ev.HourlySeries(context.Background(), key, c.Currency, detect.MetricCost, c.Window.Start, c.Window.Start.Add(time.Hour))
+		require.NoError(t, err)
+		require.Len(t, pts, 1)
+		require.NotNil(t, pts[0].Expected)
+		require.NotNil(t, pts[0].BandUpper)
+		assert.GreaterOrEqual(t, *pts[0].BandUpper-*pts[0].Expected, floor/costScale)
+
+		assert.LessOrEqual(t, len(sqls), 6, "queries: %v", sqls)
+		for _, q := range sqls {
+			assert.NotContains(t, q, "GROUP BY", "no aggregate over every series or org totals")
+			for _, table := range []string{"apps", "llms", "groups", "model_prices"} {
+				assert.NotRegexp(t, `(?i)\bFROM\s+"?`+table+`"?\b`, q, "no %s load", table)
+			}
+		}
+	})
+}
