@@ -31,7 +31,7 @@ func (suite *AuthServiceTestSuite) TestGetAuthenticatedUser_Lifecycle() {
 	suite.authService.Config.SyncAPIKeyTouch = true
 
 	suite.Run("disabled user is rejected on every credential", func() {
-		user := &models.User{Email: "off@example.com", Password: "x", APIKey: "off-key", SessionToken: "off-cookie", EmailVerified: true, Disabled: true}
+		user := &models.User{Email: "off@example.com", Password: "x", APIKey: "off-key", SessionToken: "off-cookie", SessionExpiresAt: liveSession(), EmailVerified: true, Disabled: true}
 		require.NoError(suite.T(), suite.db.Create(user).Error)
 
 		c := suite.lifecycleContext(func(r *http.Request) {
@@ -60,7 +60,7 @@ func (suite *AuthServiceTestSuite) TestGetAuthenticatedUser_Lifecycle() {
 	})
 
 	suite.Run("auth_method is recorded and key use is stamped", func() {
-		user := &models.User{Email: "method@example.com", Password: "x", APIKey: "method-key", SessionToken: "method-cookie", EmailVerified: true}
+		user := &models.User{Email: "method@example.com", Password: "x", APIKey: "method-key", SessionToken: "method-cookie", SessionExpiresAt: liveSession(), EmailVerified: true}
 		require.NoError(suite.T(), suite.db.Create(user).Error)
 
 		c := suite.lifecycleContext(func(r *http.Request) {
