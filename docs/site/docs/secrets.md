@@ -31,7 +31,7 @@ The Secrets Management system aims to:
     *   **CRITICAL:** The `TYK_AI_SECRET_KEY` must be kept confidential and managed securely. Loss of this key will render existing secrets unusable. Changing the key will require re-entering all secrets.
     *   **The key is required** (from 2.4.0). AI Studio refuses to start when it is empty, or when it is an example value from the docs, Helm values or install templates. Generate one with `openssl rand -hex 32`. A secret that cannot be encrypted is not saved: the API returns an error instead of storing it in plaintext.
     *   **A value that does not decrypt** (the key changed) reads as `refused-credential-reference`, never as the stored ciphertext, and is never logged. Saving the object keeps the stored value. Set the original key again, or re-enter the value.
-    *   **Secrets stored without a key.** Versions before 2.4.0 started without `TYK_AI_SECRET_KEY` and stored secrets under an empty key, readable by anyone with database access. When 2.4.0 starts with a key, it re-encrypts those secrets under it and logs how many it converted.
+    *   **Secrets stored without a key.** Versions before 2.4.0 started without `TYK_AI_SECRET_KEY` and stored secrets under an empty key, readable by anyone with database access. When 2.4.0 first starts with a key, it re-encrypts those secrets under it and logs how many it converted. That start checks every stored secret before it serves (about a tenth of a second per secret), so with many secrets it takes longer; later starts skip it.
 
 *   **Reference Syntax:** Sensitive values can be referenced within configuration fields using two syntaxes:
 
