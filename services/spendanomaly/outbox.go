@@ -135,9 +135,11 @@ func (o *Outbox) run(ctx context.Context, becameLeader <-chan struct{}) {
 }
 
 // pass publishes what is pending, records the backlog left and prunes, on
-// the leader only.
+// the leader only. Any other replica records a backlog of 0, so a replica
+// that lost the lease does not keep exporting its last count.
 func (o *Outbox) pass(ctx context.Context) {
 	if !o.isLeader() {
+		o.setBacklog(ctx, 0)
 		return
 	}
 	if _, err := o.PublishPending(ctx); err != nil && ctx.Err() == nil {

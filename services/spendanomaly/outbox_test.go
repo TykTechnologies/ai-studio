@@ -177,16 +177,21 @@ func TestOutboxPassAndStart_Postgres(t *testing.T) {
 		o.isLeader = func() bool { return leader }
 		o.pass(context.Background())
 		assert.Empty(t, pub.ids(), "not the leader")
-		assert.Empty(t, backlog, "only the leader reports the backlog")
+		assert.Equal(t, []int64{0}, backlog, "a replica that is not the leader reports no backlog")
 
 		leader = true
 		o.pass(context.Background())
-		assert.Equal(t, []int64{1}, backlog, "the event is still pending while the bus is down")
+		assert.Equal(t, []int64{0, 1}, backlog, "the event is still pending while the bus is down")
 
-		down = false
+		// Demoted while the event is pending: the old count is not kept.
+		leader = false
+		o.pass(context.Background())
+		assert.Equal(t, []int64{0, 1, 0}, backlog)
+
+		leader, down = true, false
 		o.pass(context.Background())
 		assert.Len(t, pub.ids(), 1)
-		assert.Equal(t, []int64{1, 0}, backlog)
+		assert.Equal(t, []int64{0, 1, 0, 0}, backlog)
 		assert.Equal(t, clk.t, o.lastPrune)
 
 		// Started with real time: a nudge publishes without waiting for the poll.
