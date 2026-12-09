@@ -1816,6 +1816,23 @@ func (s *ControlServer) authenticate(ctx context.Context) error {
 	return status.Error(codes.Unauthenticated, "invalid authorization token")
 }
 
+// snapshotApps narrows q to the Apps a snapshot for namespace carries: the
+// active ones that are global or, for a named namespace, in it.
+func snapshotApps(q *gorm.DB, namespace string) *gorm.DB {
+	q = q.Where("is_active = ?", true)
+	if namespace == "" {
+		// Global namespace - only global apps
+		return q.Where("namespace = ''")
+	}
+	// Specific namespace - global + matching namespace
+	return q.Where("(namespace = '' OR namespace = ?)", namespace)
+}
+
+// snapshotAppIDs is the subquery of the IDs of snapshotApps.
+func snapshotAppIDs(db *gorm.DB, namespace string) *gorm.DB {
+	return snapshotApps(db.Model(&models.App{}).Select("id"), namespace)
+}
+
 // getConfigurationSnapshot generates a complete configuration snapshot for an edge namespace
 func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.ConfigurationSnapshot, error) {
 	// "", "global" and "default" are one namespace: same object set (global
@@ -2038,14 +2055,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 
 	// Get Apps for namespace with relationships
 	var apps []models.App
-	appQuery := s.db.Preload("LLMs").Preload("Tools").Preload("Datasources").Preload("ModelRouters").Preload("SemanticRouters").Where("is_active = ?", true)
-	if namespace == "" {
-		// Global namespace - only global apps
-		appQuery = appQuery.Where("namespace = ''")
-	} else {
-		// Specific namespace - global + matching namespace
-		appQuery = appQuery.Where("(namespace = '' OR namespace = ?)", namespace)
-	}
+	appQuery := snapshotApps(s.db.Preload("LLMs").Preload("Tools").Preload("Datasources").Preload("ModelRouters").Preload("SemanticRouters"), namespace)
 
 	if err := appQuery.Order("id ASC").Find(&apps).Error; err != nil {
 		return nil, fmt.Errorf("failed to get Apps: %w", err)
@@ -2883,9 +2893,13 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 		snapshot.OauthClients = append(snapshot.OauthClients, pbClient)
 	}
 
-	// Get non-expired Access Tokens for MCP authentication on edges
+	// Get non-expired Access Tokens for MCP authentication on edges: only
+	// those bound to an App this snapshot carries (active, and global or in
+	// this namespace), so an edge never holds another namespace's tokens
+	// (E-H4). A token with no App grants nothing, here or on the hub.
 	var accessTokens []models.AccessToken
-	if err := s.db.Where("expires_at > ?", time.Now()).Order("id ASC").Find(&accessTokens).Error; err != nil {
+	if err := s.db.Where("expires_at > ? AND app_id IN (?)", time.Now(), snapshotAppIDs(s.db, namespace)).
+		Order("id ASC").Find(&accessTokens).Error; err != nil {
 		logger.Log.Warn().Err(err).Msg("Failed to get access tokens for edge sync")
 		// Don't fail - OAuth is optional
 	}
