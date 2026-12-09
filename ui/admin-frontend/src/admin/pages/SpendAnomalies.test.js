@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import testTheme from "../utils/testTheme";
 import SpendAnomalies from "./SpendAnomalies";
 import AnomalyLinkRedirect from "../components/spend-anomalies/AnomalyLinkRedirect";
+import AnomalyDrawer from "../components/spend-anomalies/AnomalyDrawer";
 import { spendAnomalyService } from "../services/spendAnomalyService";
 import useSystemFeatures from "../hooks/useSystemFeatures";
 import apiClient from "../utils/apiClient";
@@ -221,6 +222,21 @@ describe("list and URL filters", () => {
     await waitFor(() => expect(search().get("status")).toBeNull());
   });
 
+  it("drops a slower response for earlier filters (.122)", async () => {
+    let finishFirst;
+    spendAnomalyService.list.mockImplementationOnce(
+      () => new Promise((resolve) => { finishFirst = () => resolve({ data: [row("9", { scope_name: "Stale row" })], meta: { total_count: 1 } }); }),
+    );
+    renderPage();
+    await waitFor(() => expect(spendAnomalyService.list).toHaveBeenCalledTimes(1));
+    await userEvent.click(screen.getByLabelText("Status"));
+    await userEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Open" }));
+    await screen.findByText("App: Batch job");
+    await act(async () => finishFirst());
+    expect(screen.queryByText(/Stale row/)).not.toBeInTheDocument();
+    expect(screen.getByText("App: Batch job")).toBeInTheDocument();
+  });
+
   it("opens the drawer from the keyboard and keeps it in the URL", async () => {
     renderPage();
     const first = await screen.findByRole("row", { name: /Support bot/ });
@@ -280,6 +296,29 @@ describe("drawer", () => {
     await within(drawer).findByText("Top contributors");
     expect(within(drawer).getByText(/Some contributors are hidden/)).toBeInTheDocument();
     expect(within(drawer).queryByText(/Contributors not computed/)).not.toBeInTheDocument();
+  });
+
+  it("drops a slower response for the anomaly shown before (.122)", async () => {
+    let finishFirst;
+    spendAnomalyService.get.mockImplementation((id) =>
+      id === "7"
+        ? new Promise((resolve) => { finishFirst = () => resolve(detail({ scope_name: "Stale anomaly" })); })
+        : Promise.resolve({ ...detail({ scope_name: "Batch job" }), id }),
+    );
+    const drawer = (id) => (
+      <ThemeProvider theme={testTheme}>
+        <MemoryRouter>
+          <AnomalyDrawer id={id} onClose={() => {}} />
+        </MemoryRouter>
+      </ThemeProvider>
+    );
+    const { rerender } = render(drawer("7"));
+    await waitFor(() => expect(spendAnomalyService.get).toHaveBeenCalledWith("7"));
+    rerender(drawer("8"));
+    await screen.findByRole("dialog", { name: "App: Batch job" });
+    await act(async () => finishFirst());
+    expect(screen.queryByText(/Stale anomaly/)).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "App: Batch job" })).toBeInTheDocument();
   });
 
   it("Community Edition: the budget link says enforcement is Enterprise", async () => {
@@ -405,6 +444,21 @@ describe("mutes tab", () => {
     expect(spendAnomalyService.listMutes).toHaveBeenCalledWith({ status: "scheduled", all: true });
     expect(await screen.findByText("Active")).toBeInTheDocument();
     expect(screen.getByText("Scheduled")).toBeInTheDocument();
+  });
+
+  it("drops a slower response for the view shown before (.122)", async () => {
+    const finish = [];
+    spendAnomalyService.listMutes.mockImplementation(({ status }) =>
+      status
+        ? new Promise((resolve) => finish.push(() => resolve({ data: [mute(status === "active" ? "1" : "2", { reason: "stale view" })], meta: {} })))
+        : Promise.resolve({ data: [mute("9", { reason: "all view" })], meta: { total_count: 1 } }),
+    );
+    await openTab();
+    await userEvent.click(screen.getByRole("button", { name: "All mutes" }));
+    expect(await screen.findByText("all view")).toBeInTheDocument();
+    await act(async () => finish.forEach((f) => f()));
+    expect(screen.queryByText("stale view")).not.toBeInTheDocument();
+    expect(screen.getByText("all view")).toBeInTheDocument();
   });
 
   it("validates and creates a mute", async () => {

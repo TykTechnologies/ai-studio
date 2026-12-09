@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -54,7 +54,16 @@ const MutesTab = ({ teamScope }) => {
   const [cancelling, setCancelling] = useState(null);
   const [cancelError, setCancelError] = useState("");
 
+  // Only the latest request may set state: a slower response for an earlier
+  // view or page, or one arriving after unmount, is dropped.
+  const loadSeq = useRef(0);
+  useEffect(() => () => {
+    loadSeq.current += 1;
+  }, []);
+
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    const latest = () => seq === loadSeq.current;
     setLoading(true);
     setError("");
     try {
@@ -63,18 +72,21 @@ const MutesTab = ({ teamScope }) => {
           spendAnomalyService.listMutes({ status: "active", all: true }),
           spendAnomalyService.listMutes({ status: "scheduled", all: true }),
         ]);
+        if (!latest()) return;
         setRows([...active.data, ...scheduled.data]);
         setTotal(active.data.length + scheduled.data.length);
       } else {
         const { data, meta } = await spendAnomalyService.listMutes({ page: page + 1, page_size: PAGE_SIZE });
+        if (!latest()) return;
         setRows(data);
         setTotal(meta.total_count || 0);
       }
     } catch (err) {
+      if (!latest()) return;
       setRows([]);
       setError(err.response?.data?.errors?.[0]?.detail || "Could not load the mutes.");
     } finally {
-      setLoading(false);
+      if (latest()) setLoading(false);
     }
   }, [view, page]);
 

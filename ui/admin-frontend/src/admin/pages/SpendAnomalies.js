@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link as RouterLink, useSearchParams } from "react-router-dom";
 import {
   Alert,
@@ -112,19 +112,30 @@ const SpendAnomalies = () => {
 
   const listKey = filtersToSearchParams({ ...filters, anomaly: "", tab: "anomalies" }).toString();
 
+  // Only the latest request may set state: a slower response for earlier
+  // filters, or one arriving after unmount, is dropped.
+  const listSeq = useRef(0);
+  useEffect(() => () => {
+    listSeq.current += 1;
+  }, []);
+
   const load = useCallback(async () => {
+    const seq = ++listSeq.current;
+    const latest = () => seq === listSeq.current;
     setLoading(true);
     setError("");
     try {
       const { data, meta } = await spendAnomalyService.list(toListParams(filters));
+      if (!latest()) return;
       setRows(data);
       setTotal(meta.total_count || 0);
     } catch (err) {
+      if (!latest()) return;
       setRows([]);
       setTotal(0);
       setError(err.response?.data?.errors?.[0]?.detail || "Could not load spend anomalies.");
     } finally {
-      setLoading(false);
+      if (latest()) setLoading(false);
     }
     // listKey holds every filter the list depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps

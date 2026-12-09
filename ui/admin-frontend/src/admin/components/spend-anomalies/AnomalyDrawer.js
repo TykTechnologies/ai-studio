@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import {
   Alert,
@@ -120,14 +120,26 @@ const AnomalyDrawer = ({ id, onClose, onChanged }) => {
   const [suspending, setSuspending] = useState(false);
   const [notice, setNotice] = useState(null);
 
+  // Only the latest request may set state: a slower response for the
+  // anomaly the drawer showed before, or one arriving after unmount, is dropped.
+  const loadSeq = useRef(0);
+  useEffect(() => () => {
+    loadSeq.current += 1;
+  }, []);
+
   // quiet keeps the drawer (and an open action dialog with its error) on
   // screen while the anomaly reloads.
   const load = useCallback(async ({ quiet = false } = {}) => {
+    const seq = ++loadSeq.current;
+    const latest = () => seq === loadSeq.current;
     if (!quiet) setState("loading");
     try {
-      setAnomaly(await spendAnomalyService.get(id));
+      const got = await spendAnomalyService.get(id);
+      if (!latest()) return;
+      setAnomaly(got);
       setState("ready");
     } catch (err) {
+      if (!latest()) return;
       setState(err.response?.status === 404 ? "not_found" : "error");
     }
   }, [id]);
