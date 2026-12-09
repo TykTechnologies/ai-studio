@@ -501,12 +501,32 @@ From 2.4.0, AI Studio takes an edge's namespace from its token, never from what 
 - **Revoking a token** refuses its next call at once, and closes an open connection at the edge's next heartbeat (within about 30 seconds), on whichever AI Studio replica holds it.
 - **The microgateway** logs a refusal as such: `the hub refused this edge's token (EDGE_AUTH_TOKEN)`, with the likely cause (an unknown or revoked token, or a namespace mismatch).
 
+#### Creating and revoking edge tokens
+
+Manage edge tokens on the **Tokens** tab of the Edge Gateways page:
+
+- **Create Token** asks for a name and, on Enterprise, a namespace (empty is the default namespace). The token is shown once, with a copy button. It cannot be shown again: if it is lost, create another and revoke the old one.
+- The list shows each token's name, namespace, prefix (`edg_<id>_…`), when it was created and last used, and whether it is revoked. Revoked tokens stay listed.
+- **Revoke** asks for confirmation. Edges using the token are disconnected at their next heartbeat and cannot reconnect with it. A revoked token cannot be restored.
+
+Listing tokens needs the Edge gateways read permission. Creating and revoking them needs Edge gateways execute, because a token gives an edge its namespace's configuration. The role editor marks the Edge gateways permission as privileged.
+
+The same operations are in the API:
+
+| Method and path | Permission | Notes |
+|---|---|---|
+| `GET /api/v1/edge-tokens?namespace=<ns>` | `edges:read` | Without `namespace`, every namespace (Community Edition: the default namespace only). Token values are never returned. |
+| `POST /api/v1/edge-tokens` | `edges:execute` | Body `{"name": "...", "namespace": "..."}`. Returns `201` with the token in `token`, this once. Community Edition refuses any namespace other than the default one with `400`. |
+| `DELETE /api/v1/edge-tokens/<id>` | `edges:execute` | Revokes the token. The token stays listed as revoked; revoking it again keeps its first revocation time. |
+
+On Enterprise, the audit trail records creating a token as **Create Edge Token** and revoking one as **Delete Edge Token**, with the token itself redacted.
+
 #### Upgrading multi-namespace Enterprise deployments
 
 Before 2.4.0, edges of every namespace shared `GRPC_AUTH_TOKEN`. From 2.4.0 that token serves the default namespace only, so before upgrading AI Studio:
 
 1. List the namespaces your edges use (Edge Gateways page).
-2. After upgrading AI Studio, create an edge token for each namespace other than the default one.
+2. After upgrading AI Studio, create an edge token for each namespace other than the default one (Edge Gateways > Tokens; see [Creating and revoking edge tokens](#creating-and-revoking-edge-tokens)).
 3. Set each edge's `EDGE_AUTH_TOKEN` to its namespace's token and restart it. Until then, edges outside the default namespace are refused and keep serving the configuration they have.
 4. An edge that was registered in one namespace and now runs with another `EDGE_NAMESPACE` is refused. Delete it on the Edge Gateways page so it can register in the new one.
 
