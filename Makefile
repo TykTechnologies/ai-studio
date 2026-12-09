@@ -1370,12 +1370,7 @@ dev:
 	@echo "🚀 Starting minimal development environment..."
 	@echo "   Services: postgres, studio (with hot reload), frontend (with HMR)"
 	@echo ""
-	@if [ ! -f dev/.env ]; then \
-		cp dev/.env.dev dev/.env; \
-		echo "📝 Created dev/.env from template"; \
-		echo "   Edit dev/.env to add your API keys"; \
-		echo ""; \
-	fi
+	@dev/init-env.sh
 	cd dev && docker compose up --build
 
 # Start full development environment (+ Gateway + Plugin watcher)
@@ -1383,16 +1378,8 @@ dev-full:
 	@echo "🚀 Starting full development environment..."
 	@echo "   Services: postgres, studio, frontend, gateway, plugins"
 	@echo ""
-	@if [ ! -f dev/.env ]; then \
-		cp dev/.env.dev dev/.env; \
-		echo "📝 Created dev/.env from template"; \
-		echo "   Edit dev/.env to add your API keys"; \
-		echo ""; \
-	fi
-	@if [ ! -f dev/.env.gateway ]; then \
-		cp dev/.env.gateway.dev dev/.env.gateway; \
-		echo "📝 Created dev/.env.gateway from template"; \
-	fi
+	@dev/init-env.sh
+	@dev/init-env.sh --gateway
 	cd dev && docker compose --profile plugins -f docker-compose.yml -f docker-compose.full.yml up --build
 
 # Start enterprise development environment (minimal)
@@ -1403,10 +1390,7 @@ dev-ent: ent-link
 		exit 1; \
 	fi
 	@echo "🏢 Starting enterprise development environment..."
-	@if [ ! -f dev/.env ]; then \
-		cp dev/.env.dev dev/.env; \
-		echo "📝 Created dev/.env from template"; \
-	fi
+	@dev/init-env.sh
 	@if [ -f dev/.env.secrets ]; then \
 		echo "🔐 Merging dev/.env.secrets into dev/.env"; \
 		while IFS= read -r line || [ -n "$$line" ]; do \
@@ -1434,10 +1418,7 @@ dev-full-ent: ent-link
 		exit 1; \
 	fi
 	@echo "🏢 Starting full enterprise development environment..."
-	@if [ ! -f dev/.env ]; then \
-		cp dev/.env.dev dev/.env; \
-		echo "📝 Created dev/.env from template"; \
-	fi
+	@dev/init-env.sh
 	@if [ -f dev/.env.secrets ]; then \
 		echo "🔐 Merging dev/.env.secrets into dev/.env"; \
 		while IFS= read -r line || [ -n "$$line" ]; do \
@@ -1449,10 +1430,7 @@ dev-full-ent: ent-link
 		done < dev/.env.secrets; \
 		rm -f dev/.env.bak; \
 	fi
-	@if [ ! -f dev/.env.gateway ]; then \
-		cp dev/.env.gateway.dev dev/.env.gateway; \
-		echo "📝 Created dev/.env.gateway from template"; \
-	fi
+	@dev/init-env.sh --gateway
 	cd dev && docker compose $(PLUGIN_PROFILE) -f docker-compose.yml -f docker-compose.full.yml -f docker-compose.ent.yml -f docker-compose.full-ent.yml up --build
 
 # Start full enterprise environment including the plugin builder/watcher.
@@ -1603,24 +1581,15 @@ dev-help:
 # Start minimal dev env in detached mode
 dev-start:
 	@echo "🚀 Starting minimal development environment (detached)..."
-	@if [ ! -f dev/.env ]; then \
-		cp dev/.env.dev dev/.env; \
-		echo "📝 Created dev/.env from template"; \
-	fi
+	@dev/init-env.sh
 	cd dev && docker compose up --build -d
 	@echo "✅ Environment started. Use 'make dev-status' to check."
 
 # Start full dev env in detached mode
 dev-start-full:
 	@echo "🚀 Starting full development environment (detached)..."
-	@if [ ! -f dev/.env ]; then \
-		cp dev/.env.dev dev/.env; \
-		echo "📝 Created dev/.env from template"; \
-	fi
-	@if [ ! -f dev/.env.gateway ]; then \
-		cp dev/.env.gateway.dev dev/.env.gateway; \
-		echo "📝 Created dev/.env.gateway from template"; \
-	fi
+	@dev/init-env.sh
+	@dev/init-env.sh --gateway
 	cd dev && docker compose --profile plugins -f docker-compose.yml -f docker-compose.full.yml up --build -d
 	@echo "✅ Environment started. Use 'make dev-status' to check."
 
@@ -1631,10 +1600,7 @@ dev-start-ent: ent-link
 		exit 1; \
 	fi
 	@echo "🏢 Starting enterprise development environment (detached)..."
-	@if [ ! -f dev/.env ]; then \
-		cp dev/.env.dev dev/.env; \
-		echo "📝 Created dev/.env from template"; \
-	fi
+	@dev/init-env.sh
 	@if [ -f dev/.env.secrets ]; then \
 		echo "🔐 Merging dev/.env.secrets into dev/.env"; \
 		while IFS= read -r line || [ -n "$$line" ]; do \
@@ -1656,10 +1622,7 @@ dev-start-full-ent: ent-link
 		exit 1; \
 	fi
 	@echo "🏢 Starting full enterprise development environment (detached)..."
-	@if [ ! -f dev/.env ]; then \
-		cp dev/.env.dev dev/.env; \
-		echo "📝 Created dev/.env from template"; \
-	fi
+	@dev/init-env.sh
 	@if [ -f dev/.env.secrets ]; then \
 		echo "🔐 Merging dev/.env.secrets into dev/.env"; \
 		while IFS= read -r line || [ -n "$$line" ]; do \
@@ -1671,10 +1634,7 @@ dev-start-full-ent: ent-link
 		done < dev/.env.secrets; \
 		rm -f dev/.env.bak; \
 	fi
-	@if [ ! -f dev/.env.gateway ]; then \
-		cp dev/.env.gateway.dev dev/.env.gateway; \
-		echo "📝 Created dev/.env.gateway from template"; \
-	fi
+	@dev/init-env.sh --gateway
 	cd dev && docker compose $(PLUGIN_PROFILE) -f docker-compose.yml -f docker-compose.full.yml -f docker-compose.ent.yml -f docker-compose.full-ent.yml up --build -d
 	@echo "✅ Environment started. Use 'make dev-status' to check."
 
@@ -1698,14 +1658,8 @@ AA_COMPOSE = docker compose -f docker-compose.active-active.yml
 # Env files and secrets, as for the other dev targets: dev/.env.secrets wins
 # over dev/.env.
 dev-aa-env:
-	@if [ ! -f dev/.env ]; then \
-		cp dev/.env.dev dev/.env; \
-		echo "📝 Created dev/.env from template"; \
-	fi
-	@if [ ! -f dev/.env.gateway ]; then \
-		cp dev/.env.gateway.dev dev/.env.gateway; \
-		echo "📝 Created dev/.env.gateway from template"; \
-	fi
+	@dev/init-env.sh
+	@dev/init-env.sh --gateway
 	@if [ -f dev/.env.secrets ]; then \
 		echo "🔐 Merging dev/.env.secrets into dev/.env"; \
 		while IFS= read -r line || [ -n "$$line" ]; do \
