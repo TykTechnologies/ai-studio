@@ -1701,6 +1701,20 @@ func (p *Proxy) handleToolRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Only headers the operation declares reach the tool; the filters below
+	// may still add their own (see universalclient.DeclaredHeaders).
+	if len(input.Headers) > 0 {
+		client, _, err := p.getParsedOpenAPISpec(tool)
+		if err != nil {
+			respondWithError(w, http.StatusInternalServerError, "failed to read tool specification", err, false)
+			return
+		}
+		if input.Headers, err = client.DeclaredHeaders(input.OperationID, input.Headers); err != nil {
+			respondWithError(w, http.StatusBadRequest, "unknown operation", err, false)
+			return
+		}
+	}
+
 	// Governance filters attached to the tool run on the way in, before the
 	// downstream tool is contacted, and on the way out.
 	identity := toolFilterIdentity(r.Context(), tool)

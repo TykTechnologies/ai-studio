@@ -248,6 +248,10 @@ func (cs *ChatSession) AddTool(id string, t models.Tool) error {
 	// Validate privacy scores with the new tool included, so a tool whose own
 	// score exceeds the LLM's is rejected rather than admitted.
 	cs.stateMu.Lock()
+	if err := operationCollisionLocked(cs.tools, id, t); err != nil {
+		cs.stateMu.Unlock()
+		return err
+	}
 	cs.tools[id] = t
 	if err := cs.validatePrivacyScoresLocked(); err != nil {
 		// If validation fails, remove the tool and return the error
@@ -298,11 +302,51 @@ func (cs *ChatSession) AddTool(id string, t models.Tool) error {
 				dep.Name,
 				*dep)
 			if err != nil {
-				return fmt.Errorf("error adding tool dependency: %v", err)
+				return fmt.Errorf("error adding tool dependency: %w", err)
 			}
 		}
 	}
 
+	return nil
+}
+
+// ErrOperationCollision is returned when a tool would give the model an
+// operation name another tool in the session already gives it. The model
+// calls an operation by name alone, so two tools sharing one would leave it
+// to chance which of them a call reaches.
+var ErrOperationCollision = errors.New("operation name already used by another tool in this chat")
+
+// toolOperationNames is the names the model calls a tool's operations by.
+func toolOperationNames(t models.Tool) []string {
+	if t.ToolType == models.ToolTypeClient {
+		return []string{t.ClientOperation()}
+	}
+	var names []string
+	for _, op := range t.GetOperations() {
+		if op = strings.TrimSpace(op); op != "" {
+			names = append(names, op)
+		}
+	}
+	return names
+}
+
+// operationCollisionLocked refuses t (to be stored under id) when one of its
+// operation names is already given by another tool in tools. The same tool
+// added again is not a collision. Called with stateMu held.
+func operationCollisionLocked(tools map[string]models.Tool, id string, t models.Tool) error {
+	mine := toolOperationNames(t)
+	for otherID, other := range tools {
+		if otherID == id || (t.ID != 0 && other.ID == t.ID) {
+			continue
+		}
+		for _, theirs := range toolOperationNames(other) {
+			for _, op := range mine {
+				if op == theirs {
+					return fmt.Errorf("tool %q: %w: %q is also an operation of tool %q; remove one of them from the chat", t.Name, ErrOperationCollision, op, other.Name)
+				}
+			}
+		}
+	}
 	return nil
 }
 
@@ -820,6 +864,11 @@ func (cs *ChatSession) handleDefaults() error {
 			err = cs.AddTool(
 				toolDef.Name,
 				*toolDef)
+			if errors.Is(err, ErrOperationCollision) {
+				// As a spec that cannot be decoded: leave it out and say so.
+				slog.Error("default tool left out of chat session", "tool", toolDef.Name, "chat_id", cs.chatRef.ID, "error", err)
+				continue
+			}
 			if err != nil {
 				return fmt.Errorf("error adding default tool to chat session: %v", err)
 			}
@@ -1745,6 +1794,16 @@ func (cs *ChatSession) convertLLMArgsToUniversalClientInputs(params []byte, opNa
 				return nil, fmt.Errorf("error converting parameter %s: %v", k, err)
 			}
 			actualParams.Parameters[k] = paramValues
+		}
+	}
+
+	// Only headers the operation declares reach the tool: the model's
+	// arguments are steerable by anyone whose text reaches the chat, so an
+	// undeclared header (X-Forwarded-For, an identity or tenant header) is
+	// dropped here, before the input filters, which may still add their own.
+	if uc != nil {
+		if actualParams.Headers, err = uc.DeclaredHeaders(opName, actualParams.Headers); err != nil {
+			return nil, err
 		}
 	}
 
