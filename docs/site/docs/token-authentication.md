@@ -28,7 +28,8 @@ Add issuers under **Settings > Token authentication > Issuers** (full administra
 | Name, Slug | The slug identifies the issuer in logs, metrics and traces. |
 | Issuer URL | The token's `iss`, https. A trailing slash is ignored when matching. Accepts a secret reference (`$SECRET/NAME`). |
 | JWKS URI | Where the signing keys are, https. Leave it empty to discover it from `<issuer>/.well-known/openid-configuration`. Accepts a secret reference. |
-| Audience | When set, the token's `aud` must contain it. Two issuers can share an issuer URL and be told apart by audience. |
+| Audience | The token's `aud` must contain it: the value your identity provider issues for the APIs behind AI Studio. Required unless **Accept tokens for any audience** is on. Two issuers can share an issuer URL and be told apart by audience. |
+| Accept tokens for any audience | Lets the audience stay empty, so a token the identity provider issued for any of its services, not only for AI Studio, is accepted. Leave it off and set an audience unless the provider puts no usable `aud` in its tokens. Issuers saved without an audience before 2.4.0 have it on. |
 | Tenant claim | The claim holding the client's tenant. Default `tid`. |
 | Client ID claim | The claim holding the client's ID. Default `azp`. |
 | Subject claim | Recorded as the request's on-behalf-of user, for audit only. Default `sub`. |
@@ -42,7 +43,7 @@ Claim names are looked up as a whole top-level claim first, then as a dot path (
 
 **Test connection** fetches the issuer's keys as a Microgateway would and reports how many it found, or what went wrong. The issuers table shows what uses each issuer and, when Microgateways cannot use it, why: for example, a secret reference that does not resolve. An issuer that is still used by an App or an endpoint cannot be deleted; the error lists what uses it.
 
-Request header values are never shown again once saved, and are sent only to the issuer URL's host, to a configured JWKS URI and through redirects that stay on the same host. A discovered JWKS URI on another host is fetched without them (logged as a warning). Using a stored secret in an issuer needs permission to read secrets, and a secret that an issuer uses cannot be deleted. See [Secrets Management](./secrets.md).
+Request header values are never shown again once saved, and are sent only to the issuer URL's host and to a configured JWKS URI. A discovered JWKS URI on another host is fetched without them (logged as a warning). Discovery and key requests never follow a redirect to another host: the fetch fails instead. Using a stored secret in an issuer needs permission to read secrets, and a secret that an issuer uses cannot be deleted. See [Secrets Management](./secrets.md).
 
 Identity providers on an internal network (for example an on-premises Keycloak) need `ALLOW_INTERNAL_NETWORK_ACCESS=true` on the Microgateways and AI Studio, like other outbound calls to internal addresses.
 
@@ -111,7 +112,7 @@ Under **Settings > Token authentication > Validation defaults**:
 | Maximum stale time | 86400 s (at least 60) | When the issuer cannot be reached, Microgateways keep using their cached keys this long past the cache time, logging a warning on each use. After that, tokens are refused until a fetch succeeds. Longer rides out identity provider outages; shorter stops accepting a revoked key sooner. |
 | Clock leeway | 30 s (0 to 300) | Allowed clock difference when checking `exp` and `nbf`. |
 
-Key fetches time out after 10 seconds, accept at most 1 MB and 3 redirects, and use https only.
+Key fetches time out after 10 seconds, accept at most 1 MB and 3 redirects (all on the same host), and use https only.
 
 ## Turning it on for an endpoint
 
