@@ -26,7 +26,7 @@ func TestExecuteResponseFilters_PanickingScriptDoesNotCrash(t *testing.T) {
 	blocked, blockMessage, err := ExecuteResponseFilters(
 		context.Background(), filters, nil,
 		"hello from the model", "openai", "gpt-4",
-		false, false, 0, "", "session-1", 1, 2,
+		false, false, 0, "", "session-1", 1, 2, 0,
 	)
 
 	if err == nil {
@@ -62,7 +62,7 @@ func TestExecuteResponseFilters_HealthyFilterStillBlocks(t *testing.T) {
 	blocked, blockMessage, err := ExecuteResponseFilters(
 		context.Background(), filters, nil,
 		"hello from the model", "openai", "gpt-4",
-		false, false, 0, "", "session-1", 1, 2,
+		false, false, 0, "", "session-1", 1, 2, 0,
 	)
 
 	if err != nil {

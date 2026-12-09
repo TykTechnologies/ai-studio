@@ -3,6 +3,7 @@ package scripting
 import (
 	"sync"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
 
@@ -10,6 +11,9 @@ import (
 type ScriptRunner struct {
 	mu     sync.Mutex
 	source []byte
+	// filter is the filter the script belongs to (NewFilterRunner), whose
+	// Workspace bounds the script's scope; nil reads as the Default one.
+	filter *models.Filter
 }
 
 // NewScriptRunner creates a new script runner

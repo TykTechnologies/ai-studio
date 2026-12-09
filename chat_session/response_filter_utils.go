@@ -27,6 +27,7 @@ func ExecuteResponseFilters(
 	sessionID string,
 	userID uint,
 	chatID uint,
+	llmID uint,
 ) (blocked bool, blockMessage string, err error) {
 	// Filter to only response filters (ResponseFilter = true)
 	responseFilters := []*models.Filter{}
@@ -51,6 +52,9 @@ func ExecuteResponseFilters(
 			"session_id": sessionID,
 			"user_id":    int64(userID),
 			"chat_id":    int64(chatID),
+			// The chat's LLM: tyk.llm calls from the script need a privacy
+			// score at least this LLM's (E-M1).
+			"llm_id": int64(llmID),
 		},
 		IsChat:        true,
 		IsResponse:    true,

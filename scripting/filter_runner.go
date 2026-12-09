@@ -40,7 +40,9 @@ func NewFilterRunner(filter *models.Filter) FilterRunner {
 	if filter.IsGuardrail() {
 		return &guardrailRunner{filter: filter}
 	}
-	return NewScriptRunner(filter.Script)
+	sr := NewScriptRunner(filter.Script)
+	sr.filter = filter
+	return sr
 }
 
 // guardrailRunner maps a filter input onto provider segments, runs the
