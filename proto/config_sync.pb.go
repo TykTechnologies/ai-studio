@@ -2493,8 +2493,17 @@ type AnalyticsEvent struct {
 	// cache TTL (llm_chat_records cache_write_1h_prompt_tokens); 0 from
 	// older edges.
 	CacheWrite_1HPromptTokens uint32 `protobuf:"varint,52,opt,name=cache_write_1h_prompt_tokens,json=cacheWrite1hPromptTokens,proto3" json:"cache_write_1h_prompt_tokens,omitempty"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	// Whether the request was refused by policy (a 403, or a filter or
+	// guardrail block), classified on the edge from the body the client was
+	// sent, so it is right when the body is not stored. Unset from older
+	// edges: the hub leaves proxy_logs.blocked NULL and the compliance counts
+	// fall back to the stored body and block events for those rows.
+	Blocked *bool `protobuf:"varint,53,opt,name=blocked,proto3,oneof" json:"blocked,omitempty"`
+	// The kind of violation the refusal named (filter_block, budget_exceeded,
+	// model_access, ...); empty when it named none.
+	BlockType     string `protobuf:"bytes,54,opt,name=block_type,json=blockType,proto3" json:"block_type,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AnalyticsEvent) Reset() {
@@ -2889,6 +2898,20 @@ func (x *AnalyticsEvent) GetCacheWrite_1HPromptTokens() uint32 {
 		return x.CacheWrite_1HPromptTokens
 	}
 	return 0
+}
+
+func (x *AnalyticsEvent) GetBlocked() bool {
+	if x != nil && x.Blocked != nil {
+		return *x.Blocked
+	}
+	return false
+}
+
+func (x *AnalyticsEvent) GetBlockType() string {
+	if x != nil {
+		return x.BlockType
+	}
+	return ""
 }
 
 // Budget usage event for pulse batching
@@ -5398,7 +5421,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x0fmax_buffer_size\x18\x05 \x01(\rR\rmaxBufferSize\x126\n" +
 	"\x17include_proxy_summaries\x18\x06 \x01(\bR\x15includeProxySummaries\x120\n" +
 	"\x14edge_retention_hours\x18\a \x01(\rR\x12edgeRetentionHours\x12)\n" +
-	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\xa9\x0f\n" +
+	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\xf3\x0f\n" +
 	"\x0eAnalyticsEvent\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x15\n" +
@@ -5462,8 +5485,13 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\rtrace_span_id\x181 \x01(\tR\vtraceSpanId\x12'\n" +
 	"\x0frequested_model\x182 \x01(\tR\x0erequestedModel\x12.\n" +
 	"\x10price_multiplier\x183 \x01(\x01H\x00R\x0fpriceMultiplier\x88\x01\x01\x12>\n" +
-	"\x1ccache_write_1h_prompt_tokens\x184 \x01(\rR\x18cacheWrite1hPromptTokensB\x13\n" +
-	"\x11_price_multiplier\"\xa2\x03\n" +
+	"\x1ccache_write_1h_prompt_tokens\x184 \x01(\rR\x18cacheWrite1hPromptTokens\x12\x1d\n" +
+	"\ablocked\x185 \x01(\bH\x01R\ablocked\x88\x01\x01\x12\x1d\n" +
+	"\n" +
+	"block_type\x186 \x01(\tR\tblockTypeB\x13\n" +
+	"\x11_price_multiplierB\n" +
+	"\n" +
+	"\b_blocked\"\xa2\x03\n" +
 	"\x10BudgetUsageEvent\x12\x15\n" +
 	"\x06app_id\x18\x01 \x01(\rR\x05appId\x12\x15\n" +
 	"\x06llm_id\x18\x02 \x01(\rR\x05llmId\x12\x1f\n" +

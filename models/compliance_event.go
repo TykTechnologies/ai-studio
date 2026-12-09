@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -27,4 +28,50 @@ type ComplianceEvent struct {
 	// guardrail filter with evidence.share_with_app_owners): the App's
 	// owners may see the event's summary in the portal.
 	OwnerVisible bool `json:"owner_visible" gorm:"index:idx_ce_app_owner_time,priority:2"`
+	// Action and RequestID are the "action" (block, quarantine, redact, ...)
+	// and "request_id" the metadata records, copied into columns when the
+	// event is written (BeforeCreate) so compliance counts need not parse
+	// the metadata. "" when the metadata names none; NULL on an event
+	// written before the columns existed.
+	Action    *string `json:"action,omitempty" gorm:"size:32"`
+	RequestID *string `json:"request_id,omitempty" gorm:"size:64"`
+}
+
+// BeforeCreate fills Action and RequestID from the metadata, on every path
+// that writes an event (Studio's filters and an edge's pulse alike).
+func (e *ComplianceEvent) BeforeCreate(*gorm.DB) error {
+	e.fillMetadataColumns()
+	return nil
+}
+
+// fillMetadataColumns copies the metadata's top-level "action" and
+// "request_id" strings into their columns, unless already set. Metadata
+// that is not a JSON object leaves them "".
+func (e *ComplianceEvent) fillMetadataColumns() {
+	if e.Action != nil && e.RequestID != nil {
+		return
+	}
+	var m struct {
+		Action    json.RawMessage `json:"action"`
+		RequestID json.RawMessage `json:"request_id"`
+	}
+	_ = json.Unmarshal([]byte(e.Metadata), &m)
+	if e.Action == nil {
+		a := jsonString(m.Action, 32)
+		e.Action = &a
+	}
+	if e.RequestID == nil {
+		id := jsonString(m.RequestID, 64)
+		e.RequestID = &id
+	}
+}
+
+// jsonString is raw's value when it is a JSON string no longer than max,
+// else "" (a value too long for the column is not one the gateway wrote).
+func jsonString(raw json.RawMessage, max int) string {
+	var s string
+	if len(raw) == 0 || json.Unmarshal(raw, &s) != nil || len(s) > max {
+		return ""
+	}
+	return s
 }

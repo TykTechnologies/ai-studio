@@ -35,7 +35,20 @@ const ProxyLogWindowIndex = "idx_proxy_logs_window_code"
 // They need the analytics tables (analytics.Migrate).
 var ConcurrentIndexes = []ConcurrentIndex{
 	{Name: ProxyLogWindowIndex, On: "ON proxy_logs (time_stamp, response_code) WHERE deleted_at IS NULL"},
+	// The block events of a window (the Compliance overview's policy
+	// blocks): action = 'block' over the window, and the action IS NULL
+	// events written before the column existed.
+	{Name: ComplianceEventActionIndex, On: "ON compliance_events (action, time_stamp) WHERE deleted_at IS NULL"},
+	// A request's compliance events, by the id its proxy log row carries.
+	{Name: ComplianceEventRequestIDIndex, On: "ON compliance_events (request_id) WHERE deleted_at IS NULL"},
 }
+
+// ComplianceEventActionIndex and ComplianceEventRequestIDIndex index the
+// action and request_id columns of compliance_events (ComplianceEvent).
+const (
+	ComplianceEventActionIndex    = "idx_compliance_events_action_time"
+	ComplianceEventRequestIDIndex = "idx_compliance_events_request_id"
+)
 
 // BuildIndexesInBackground reports whether EnsureConcurrentIndexes should
 // run in the background (on the leader replica): on Postgres it builds

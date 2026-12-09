@@ -802,6 +802,7 @@ func (c *nativeCall) log() {
 		ResponseBody: truncateString(string(c.respBody), maxBodySize),
 		ResponseCode: c.status,
 	}
+	l.MarkBlock() // before the body is dropped
 	if llm.DontLogBodies {
 		l.RequestBody, l.ResponseBody = "", ""
 	}

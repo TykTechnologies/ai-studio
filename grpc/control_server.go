@@ -1428,6 +1428,17 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 				proxyLogs[i].RequestID = edgeRequestID(event.RequestId)
 			}
 			proxyLogs[i].ClientRequestID = requestid.SanitizeClient(event.ClientRequestId)
+			// Policy block, as the edge classified it. An older edge sends
+			// none: the row stays NULL and the compliance counts fall back
+			// to its body and block events. The type is an edge value, so
+			// only a known one is kept.
+			if event.Blocked != nil {
+				blocked := event.GetBlocked()
+				proxyLogs[i].Blocked = &blocked
+				if blocked && models.KnownViolationType(event.BlockType) {
+					proxyLogs[i].BlockType = event.BlockType
+				}
+			}
 			// The spend record links to its proxy log by the same id, and
 			// says it came from an edge.
 			chatRecords[i].RequestID = proxyLogs[i].RequestID

@@ -644,6 +644,8 @@ TABLE compliance_events
   column `model_name` text
   column `time_stamp` datetime
   column `owner_visible` numeric
+  column `action` text
+  column `request_id` text
   index CREATE INDEX `idx_ce_app_owner_time` ON `compliance_events`(`app_id`,`owner_visible`,`time_stamp`)
   index CREATE INDEX `idx_ce_app_time` ON `compliance_events`(`app_id`,`time_stamp`)
   index CREATE INDEX `idx_ce_time` ON `compliance_events`(`time_stamp`)
@@ -653,6 +655,8 @@ TABLE compliance_events
   index CREATE INDEX `idx_compliance_events_llm_id` ON `compliance_events`(`llm_id`)
   index CREATE INDEX `idx_compliance_events_severity` ON `compliance_events`(`severity`)
   index CREATE INDEX `idx_compliance_events_user_id` ON `compliance_events`(`user_id`)
+  index CREATE INDEX idx_compliance_events_action_time ON compliance_events (action, time_stamp) WHERE deleted_at IS NULL
+  index CREATE INDEX idx_compliance_events_request_id ON compliance_events (request_id) WHERE deleted_at IS NULL
 TABLE credentials
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -1964,6 +1968,8 @@ TABLE proxy_logs
   column `trace_span_id` text
   column `request_id` text
   column `client_request_id` text
+  column `blocked` numeric
+  column `block_type` text DEFAULT ""
   index CREATE INDEX `idx_proxy_logs_app_code_time` ON `proxy_logs`(`app_id`,`response_code`,`time_stamp`)
   index CREATE INDEX `idx_proxy_logs_app_time` ON `proxy_logs`(`app_id`,`time_stamp`)
   index CREATE INDEX `idx_proxy_logs_code` ON `proxy_logs`(`response_code`)

@@ -97,6 +97,7 @@ func RecordProxyLog(ctx context.Context, log *models.ProxyLog) {
 	stampIdentity(ctx, log, nil)
 	stampTraceSpan(ctx, log)
 	stampRequestIDs(ctx, log)
+	log.MarkBlock()
 
 	h, release := handlerFor(ctx)
 	defer release()
@@ -116,6 +117,9 @@ func RecordExchange(ctx context.Context, log *models.ProxyLog, rec *models.LLMCh
 	stampIdentity(ctx, log, rec)
 	stampTraceSpan(ctx, log)
 	stampRequestIDs(ctx, log)
+	// Proxy paths that drop the body (dont_log_bodies) mark it first; any
+	// other writer is marked from the body it hands over.
+	log.MarkBlock()
 	if rec != nil {
 		// The spend record links to its proxy log by the gateway request id.
 		if rec.RequestID == "" && log != nil {
