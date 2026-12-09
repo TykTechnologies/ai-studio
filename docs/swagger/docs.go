@@ -21251,7 +21251,7 @@ const docTemplate = `{
         },
         "/oauth/token": {
             "post": {
-                "description": "Exchanges an authorization code for an access token.",
+                "description": "Exchanges an authorization code, or a refresh token, for a short-lived access token and a new refresh token.",
                 "consumes": [
                     "application/x-www-form-urlencoded"
                 ],
@@ -21265,24 +21265,28 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Must be 'authorization_code'",
+                        "description": "'authorization_code' or 'refresh_token'",
                         "name": "grant_type",
                         "in": "formData",
                         "required": true
                     },
                     {
                         "type": "string",
-                        "description": "Authorization code",
+                        "description": "Authorization code (authorization_code)",
                         "name": "code",
-                        "in": "formData",
-                        "required": true
+                        "in": "formData"
                     },
                     {
                         "type": "string",
-                        "description": "Redirect URI used in authorization request",
+                        "description": "Redirect URI used in authorization request (authorization_code)",
                         "name": "redirect_uri",
-                        "in": "formData",
-                        "required": true
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Refresh token (refresh_token)",
+                        "name": "refresh_token",
+                        "in": "formData"
                     },
                     {
                         "type": "string",
@@ -21299,10 +21303,9 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "PKCE Code Verifier",
+                        "description": "PKCE Code Verifier (authorization_code)",
                         "name": "code_verifier",
-                        "in": "formData",
-                        "required": true
+                        "in": "formData"
                     }
                 ],
                 "responses": {

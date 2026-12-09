@@ -167,6 +167,16 @@ MCP clients register themselves through dynamic client registration (`/oauth/reg
 | `OAUTH_REGISTRATION_POLICY` | `open` | `open` accepts any redirect URI that passes the rules above. `allowlist` also requires its host or scheme to be listed in `OAUTH_REGISTRATION_REDIRECT_HOSTS`. Any other value stops AI Studio from starting. |
 | `OAUTH_REGISTRATION_REDIRECT_HOSTS` | | Comma-separated host names (matched against `http` and `https` redirect URIs on any port) and schemes with a trailing colon (`cursor:`, `vscode:`). Required with `allowlist`. |
 
+### MCP OAuth tokens
+The MCP OAuth token endpoint issues short-lived access tokens and single-use refresh tokens (see [MCP OAuth](./mcp-oauth.md#tokens)).
+
+| Variable | Default | Description |
+|---|---|---|
+| `OAUTH_ACCESS_TOKEN_TTL` | `1h` | How long an access token is valid, as a Go duration (`15m`, `1h`). |
+| `OAUTH_REFRESH_TOKEN_TTL` | `720h` | How long a refresh token is valid. Each refresh issues a new refresh token with this lifetime, so a client that keeps refreshing stays signed in. |
+
+A value that is not a positive duration stops AI Studio from starting.
+
 ### Serving under a path prefix
 
 To serve AI Studio under a path such as `https://example.com/ai-studio` instead of at the root of its own host name, set `BASE_PATH=/ai-studio` and include the prefix in `SITE_URL` (`SITE_URL=https://example.com/ai-studio`). The admin interface, portal, chat and API are then served under the prefix, and session and CSRF cookies are scoped to it. A reverse proxy in front of Studio may forward requests with or without the prefix; both work. OAuth clients that discover the authorization server from its issuer URL look for the metadata at `/.well-known/oauth-authorization-server/ai-studio` on the host root, so route that path to Studio's `/ai-studio/.well-known/oauth-authorization-server`. The OAuth consent redirect and the endpoints in that metadata are built from the origin of `SITE_URL` (`AUTH_SERVER_URL`) plus `BASE_PATH`, so a path in `SITE_URL` without `BASE_PATH` does not move them.
