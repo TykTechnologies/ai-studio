@@ -87,3 +87,49 @@ type AppPeriodSpend struct {
 type SpendAnalyzer interface {
 	AnalyzeAppSpend(spend map[uint]AppPeriodSpend)
 }
+
+// ProjectCeiling is a project's budget ceiling as the budget service
+// enforces it (Enterprise projects).
+type ProjectCeiling struct {
+	ProjectID uint
+	Name      string
+	// Budget is the ceiling per period; 0 refuses at once when HardBlock.
+	Budget    float64
+	Period    PeriodKind
+	StartDate *time.Time
+	HardBlock bool
+}
+
+// ProjectChecker is the projects service's side of project ceilings: their
+// configuration, the Apps they cover and the alert recipients. The budget
+// service keeps the spend and runs the check (ProjectAware).
+type ProjectChecker interface {
+	// ProjectCeiling returns the ceiling of a project (cached); false when
+	// the project has none or is unknown.
+	ProjectCeiling(projectID uint) (ProjectCeiling, bool)
+	// HardBlockingCeilings lists the ceilings of the live projects that
+	// hard-block (edge blocks).
+	HardBlockingCeilings() ([]ProjectCeiling, error)
+	// ProjectAppIDs returns the live Apps charged to each project (member
+	// and pinned Apps).
+	ProjectAppIDs(projectIDs []uint) (map[uint][]uint, error)
+	// ProjectThreshold raises a ceiling alert (80 or 100) for the period
+	// [start, end), at most once per period, amount and threshold.
+	ProjectThreshold(c ProjectCeiling, spent float64, start, end time.Time, threshold int)
+	// MemberThreshold is the project's part of a member App's budget alert
+	// (its Leads and Coordinators, the member threshold event).
+	MemberThreshold(app *models.App, spent, budget float64, start, end time.Time, threshold int)
+}
+
+// ProjectAware is implemented by budget services that enforce project
+// ceilings (Enterprise). The community stub does not.
+type ProjectAware interface {
+	SetProjectChecker(ProjectChecker)
+}
+
+// ProjectSpender is implemented by budget services that track project
+// spend (Enterprise): a project's spend since start, the figure the ceiling
+// check uses, in all and by currency (amounts, not cost units).
+type ProjectSpender interface {
+	ProjectPeriodSpend(projectID uint, start time.Time) (spent float64, byCurrency map[string]float64, err error)
+}

@@ -23932,6 +23932,98 @@
                 }
             }
         },
+        "/projects/{id}/budget": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The project's ceiling, period and enforcement; spend this period (API and chat, by currency; the figure the ceiling check uses); the members' allocations (allocated, unallocated) with the flags over_budget, blocking (a hard-blocking project whose Apps are refused) and over_allocated (allowed, a warning); and one row per member (not removed) with their allocation and their member App's spend this period. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "A project's budget",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectBudgetBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/budget/reset": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Starts a new budget period now (budget_start_date becomes now): spend before it no longer counts against the ceiling, and a blocked project's Apps are served again. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Reset a project's budget",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectBudgetBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/projects/{id}/invites": {
             "get": {
                 "security": [
@@ -40385,6 +40477,14 @@
                 }
             }
         },
+        "api.ProjectBudgetBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/projects.BudgetReport"
+                }
+            }
+        },
         "api.ProjectInboxBody": {
             "type": "object",
             "properties": {
@@ -46660,6 +46760,95 @@
                 "type": {
                     "description": "models.ProjectAsset*",
                     "type": "string"
+                }
+            }
+        },
+        "projects.BudgetReport": {
+            "type": "object",
+            "properties": {
+                "allocated": {
+                    "type": "number"
+                },
+                "archived": {
+                    "type": "boolean"
+                },
+                "blocking": {
+                    "description": "Blocking: the project hard-blocks and its Apps are being refused.",
+                    "type": "boolean"
+                },
+                "budget_code": {
+                    "type": "string"
+                },
+                "budget_period": {
+                    "description": "stored value; \"\" is monthly",
+                    "type": "string"
+                },
+                "budget_start_date": {
+                    "type": "string"
+                },
+                "chat_spent": {
+                    "type": "number"
+                },
+                "default_member_allocation": {
+                    "type": "number"
+                },
+                "enforcement": {
+                    "type": "string"
+                },
+                "managed": {
+                    "type": "boolean"
+                },
+                "members": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.MemberBudget"
+                    }
+                },
+                "mixed_currency": {
+                    "type": "boolean"
+                },
+                "monthly_budget": {
+                    "type": "number"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "over_allocated": {
+                    "type": "boolean"
+                },
+                "over_budget": {
+                    "type": "boolean"
+                },
+                "period_end": {
+                    "type": "string"
+                },
+                "period_start": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "spent": {
+                    "description": "Spent is all spend charged to the project this period (API and chat,\ndeleted Apps included); ChatSpent is the chat part.",
+                    "type": "number"
+                },
+                "spent_by_currency": {
+                    "description": "SpentByCurrency splits Spent by currency; MixedCurrency is set when\nthere is more than one (enforcement then refuses, as team budgets).",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "status": {
+                    "type": "string"
+                },
+                "unallocated": {
+                    "description": "negative when over-allocated",
+                    "type": "number"
+                },
+                "usage": {
+                    "description": "percent of MonthlyBudget",
+                    "type": "number"
                 }
             }
         },
