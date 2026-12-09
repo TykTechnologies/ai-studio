@@ -12,6 +12,7 @@ package rbac
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
@@ -46,6 +47,33 @@ var (
 	// fixed, and assigned only on a project's page.
 	ErrProjectRole = errors.New("the Project Lead and Project Coordinator roles are fixed: they are assigned on a project's page (PUT /projects/{id}/roles), never through role bindings, and cannot be edited, cloned or deleted")
 )
+
+// No grant beyond your own (E-H2): unless the caller is a full
+// administrator, a role it creates or edits and a role it binds hold only
+// permissions it holds itself (in the binding's Workspace for a scoped
+// binding). Both errors are answered 403 permission_denied.
+var (
+	// ErrGrantBeyondOwn: the caller lacks permissions it tried to grant;
+	// returned as a *GrantBeyondOwnError naming them.
+	ErrGrantBeyondOwn = errors.New("you can only grant permissions you hold yourself")
+	// ErrFullAdminRequired: assigning or removing a role that holds every
+	// permission (Administrator, or any other wildcard role) needs a full
+	// administrator.
+	ErrFullAdminRequired = errors.New("only a full administrator can assign or remove the Administrator role or another role holding every permission")
+)
+
+// GrantBeyondOwnError is ErrGrantBeyondOwn with the permissions the caller
+// lacks.
+type GrantBeyondOwnError struct {
+	Missing []string
+}
+
+func (e *GrantBeyondOwnError) Error() string {
+	return ErrGrantBeyondOwn.Error() + "; missing: " + strings.Join(e.Missing, ", ")
+}
+
+// Is makes errors.Is(err, ErrGrantBeyondOwn) match.
+func (e *GrantBeyondOwnError) Is(target error) bool { return target == ErrGrantBeyondOwn }
 
 // Subject identifies who a role is bound to.
 type Subject struct {
