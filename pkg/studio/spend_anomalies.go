@@ -23,6 +23,8 @@ type spendAnomalies struct {
 	store         *spendanomaly.Store
 	outbox        *spendanomaly.Outbox
 	stopDeletions func()
+	// detection is the evaluator and its scheduler (startDetection).
+	detection *spendDetection
 	// notifications is the notification subscriber (nil when off).
 	notifications *spendanomaly.Notifications
 }
@@ -75,11 +77,32 @@ func startSpendAnomalies(conf config.SpendAnomaliesConfig, db *gorm.DB, bus even
 	return a
 }
 
+// startDetection starts evaluation on a's lifecycle store and roller, with
+// the stored settings and mutes, and returns the floors in effect for the
+// settings API. Each run first rolls up what is new, so the first run
+// completes the backfill before judging anything; the settings store's
+// enabled_since keeps the time detection was switched off unevaluated
+// (EC-23). Team scopes are evaluated only with Enterprise Teams and a valid
+// license (licenseValid).
+func (a *spendAnomalies) startDetection(conf config.SpendAnomaliesConfig, db *gorm.DB, licenseValid func() bool, api spendRunnerSetter) *spendanomaly.ScaledFloors {
+	a.detection = startSpendDetection(conf, spendanomaly.EvaluatorConfig{
+		DB:              db,
+		Lifecycle:       a.store,
+		Settings:        spendanomaly.NewSettingsStore(db),
+		Mutes:           spendanomaly.NewMuteStore(db),
+		Roller:          a.roller,
+		TeamScopeActive: func() bool { return spendanomaly.TeamScopeActive(licenseValid) },
+	}, api)
+	return a.detection.evaluator.FloorProvider()
+}
+
 // stop stops what start started; nil-safe.
 func (a *spendAnomalies) stop() {
 	if a == nil {
 		return
 	}
+	// Detection first: its runs write through the store and roll up.
+	a.detection.Stop()
 	a.stopDeletions()
 	a.outbox.Stop()
 	// Before the cluster (Studio.Stop stops it after this): the leader

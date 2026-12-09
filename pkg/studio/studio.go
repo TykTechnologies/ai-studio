@@ -868,8 +868,8 @@ func New(opts Options) (_ *Studio, err error) {
 	})
 	s.api.SetDatabaseReadyGrace(conf.DatabaseReadyGrace)
 	if s.spendAnomalies != nil {
-		// The evaluator's floors join when it does (S1-d).
-		s.api.SetSpendAnomalies(s.spendAnomalies.store, nil)
+		floors := s.spendAnomalies.startDetection(conf.SpendAnomalies, s.db, s.licensing.IsValid, s.api)
+		s.api.SetSpendAnomalies(s.spendAnomalies.store, floors)
 	}
 	if tracker := dbstate.For(s.db); tracker != nil {
 		metrics.SetDatabaseState(func() (bool, int64) {

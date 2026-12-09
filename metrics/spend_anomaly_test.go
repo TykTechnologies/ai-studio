@@ -15,6 +15,7 @@ func TestSpendAnomalyMetrics(t *testing.T) {
 	RecordSpendAnomalyLateRows(ctx, 3)
 	SetSpendAnomalyOutboxBacklog(ctx, 5)
 	RecordSpendAnomalySkippedRun(ctx, "hourly")
+	RecordSpendAnomalyContributorsSkipped(ctx, "hourly", 4)
 
 	body := scrape(t, h)
 	for _, name := range []string{
@@ -24,6 +25,7 @@ func TestSpendAnomalyMetrics(t *testing.T) {
 		"aistudio_spend_anomaly_late_rows_total",
 		"aistudio_spend_anomaly_outbox_backlog",
 		"aistudio_spend_anomaly_skipped_runs_total",
+		"aistudio_spend_anomaly_contributors_skipped_total",
 	} {
 		if !strings.Contains(body, name) {
 			t.Errorf("missing %s", name)

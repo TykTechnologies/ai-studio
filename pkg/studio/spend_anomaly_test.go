@@ -3,13 +3,16 @@
 package studio
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/spendanomaly"
 )
 
 // The spend rollups run only with SPEND_ANOMALIES_ENABLED: off, no roller
@@ -37,4 +40,48 @@ func TestSpendRollerFollowsFlag(t *testing.T) {
 		}, 30*time.Second, 50*time.Millisecond)
 		stopStudio(t, s)
 	})
+}
+
+// With the flag on, Studio wires the evaluator on the real lifecycle store,
+// roller and settings: in harness mode there is no scheduler, and a run
+// through the evaluator rolls up (completing the backfill) and commits its
+// watermarks through the store.
+func TestSpendDetectionWiring(t *testing.T) {
+	opts := newTestOptions(t)
+	opts.Config.SpendAnomalies.Enabled = true
+	opts.Config.SpendAnomalies.TestHarness = true
+	s, err := New(opts)
+	require.NoError(t, err)
+	d := s.spendAnomalies.detection
+	require.NotNil(t, d)
+	assert.Nil(t, d.scheduler, "harness mode")
+
+	_, err = d.evaluator.RunAt(context.Background(), time.Now())
+	require.NoError(t, err)
+	var st models.SpendAnomalyState
+	require.NoError(t, s.db.First(&st, models.SpendAnomalyStateID).Error)
+	assert.NotNil(t, st.BackfillDoneAt, "the run completed the backfill")
+	assert.NotNil(t, st.HourWatermark, "the store committed the hourly run")
+	stopStudio(t, s)
+}
+
+type runnerRecorder struct{ r spendanomaly.Runner }
+
+func (r *runnerRecorder) SetSpendAnomalyRunner(x spendanomaly.Runner) { r.r = x }
+
+type noLifecycle struct{}
+
+func (noLifecycle) Apply(context.Context, spendanomaly.RunResult) error { return nil }
+
+// The evaluator always backs the harness endpoint; the scheduler runs only
+// outside harness mode.
+func TestSpendDetectionSchedulerOffInHarnessMode(t *testing.T) {
+	cfg := spendanomaly.EvaluatorConfig{Lifecycle: noLifecycle{}}
+	for _, harness := range []bool{true, false} {
+		api := &runnerRecorder{}
+		d := startSpendDetection(config.SpendAnomaliesConfig{Enabled: true, TestHarness: harness}, cfg, api)
+		assert.Same(t, d.evaluator, api.r)
+		assert.Equal(t, !harness, d.scheduler != nil)
+		d.Stop()
+	}
 }
