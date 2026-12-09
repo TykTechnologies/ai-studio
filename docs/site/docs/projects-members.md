@@ -223,7 +223,7 @@ An administrator can **pin** an App you built to a project for charging. Its req
 
 ## Refusals
 
-A refused request gets an error in the format of the API you called, with a code that says why:
+A refused request gets an error with a code that says why, in the format of the API you called (a spent budget is the exception, [below](#budget-refusals)):
 
 | Code | HTTP status | Why | What to do |
 |---|---|---|---|
@@ -234,7 +234,7 @@ A refused request gets an error in the format of the API you called, with a code
 | `membership_suspended` | 403 | Your membership of that project is suspended. | Ask a Lead or Coordinator of the project. |
 | `project_required` | 400 | A personal key sent no header and has no default project, or the App is not charged to a project while a project is required. | Send `X-Tyk-Project`, set a default project, or use a project key. |
 | `personal_keys_unavailable` | 403 | The edge gateway you called cannot use personal keys ([below](#edge-gateways)). | Use your project key on that gateway, or ask your administrator. |
-| `budget_exceeded` | 403 | Your allocation for this period, or the project's budget, is spent. | Wait for the next period, or ask a Lead or administrator. |
+| `budget_exceeded` | 403 | Your allocation for this period, or the project's budget, is spent. Only the OpenAI-compatible addresses carry this code ([below](#budget-refusals)). | Wait for the next period, or ask a Lead or administrator. |
 
 The message names the budget code, for example `project_not_allowed: you are not an active member of project "HRM-200"`.
 
@@ -252,11 +252,27 @@ On the OpenAI-compatible addresses (`/ai/...` and `/v1`) the body is OpenAI's er
 
 An Anthropic model provider's native address and `/anthropic/` answer in Anthropic's format (`"type": "error"`, with the code at the start of `error.message`), and Bedrock's native address in the AWS format the AWS SDKs read. In each case the message starts with the code.
 
+### Budget refusals
+
+A spent budget is refused with 403 on every address, but only the OpenAI-compatible addresses (`/ai/...` and `/v1`) carry the `budget_exceeded` code, in the OpenAI format shown above with the message `Budget limit exceeded: ...`.
+
+The native addresses (`/llm/rest/...` and `/llm/call/...`, including an Anthropic model provider's native address), on AI Studio and on edge gateways, answer with the gateway's own error body and no code:
+
+```json
+{
+  "status": 403,
+  "message": "Budget limit exceeded",
+  "error": "app monthly budget exceeded"
+}
+```
+
+The `error` text describes which budget is spent and differs between AI Studio and edge gateways. `/anthropic/` answers in Anthropic's format, with the message `Budget limit exceeded: ...` and no code. Treat a 403 whose message starts with `Budget limit exceeded` as `budget_exceeded`.
+
 A temporary failure to look up the project answers 503. Retry it.
 
 ## Budgets
 
-- **Your allocation** is the most you may spend in a project per budget period (monthly, weekly or daily, as the project's). When it is spent, your requests in that project are refused with `budget_exceeded` until the next period. Your other projects are not affected.
+- **Your allocation** is the most you may spend in a project per budget period (monthly, weekly or daily, as the project's). When it is spent, your requests in that project are refused with 403 ([`budget_exceeded`](#budget-refusals)) until the next period. Your other projects are not affected.
 - **The project's budget** covers everyone's spend in the project, including chat. When the administrator has set the project to block, every member's requests are refused once it is spent, whatever is left of their own allocation. The project page shows how much of it has been used, as a percentage.
 
 Your Leads and Coordinators are alerted as you approach your allocation.
