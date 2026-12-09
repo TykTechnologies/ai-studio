@@ -1,7 +1,7 @@
 from sentence_transformers import SentenceTransformer
 from flask import Flask, request, jsonify
 import torch
-from transformers import pipeline
+from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 
 
 app = Flask(__name__)
@@ -13,22 +13,25 @@ def summarize():
     hf_name = 'pszemraj/led-large-book-summary'
     wall_of_text = data["input"]
 
-    summarizer = pipeline(
-        "summarization",
-        hf_name,
-        device=0 if torch.cuda.is_available() else -1,
-    )
+    # transformers 5 has no summarization pipeline: run the model directly.
+    device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    tokenizer = AutoTokenizer.from_pretrained(hf_name)
+    model = AutoModelForSeq2SeqLM.from_pretrained(hf_name).to(device)
+    inputs = tokenizer(wall_of_text, return_tensors="pt", truncation=True).to(device)
+    with torch.no_grad():
+        output = model.generate(
+            **inputs,
+            min_length=16,
+            max_length=256,
+            no_repeat_ngram_size=3,
+            encoder_no_repeat_ngram_size=3,
+            repetition_penalty=3.5,
+            num_beams=4,
+            early_stopping=True,
+        )
 
-    result = summarizer(
-        wall_of_text,
-        min_length=16,
-        max_length=256,
-        no_repeat_ngram_size=3,
-        encoder_no_repeat_ngram_size=3,
-        repetition_penalty=3.5,
-        num_beams=4,
-        early_stopping=True,
-    )
+    # The same shape the summarization pipeline returned.
+    result = [{"summary_text": tokenizer.decode(output[0], skip_special_tokens=True)}]
 
     response_data = {
         "summary": result 
