@@ -22075,7 +22075,7 @@ const docTemplate = `{
         },
         "/oauth/token": {
             "post": {
-                "description": "Exchanges an authorization code for an access token.",
+                "description": "Exchanges an authorization code, or a refresh token, for a short-lived access token and a new refresh token.",
                 "consumes": [
                     "application/x-www-form-urlencoded"
                 ],
@@ -22089,24 +22089,28 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Must be 'authorization_code'",
+                        "description": "'authorization_code' or 'refresh_token'",
                         "name": "grant_type",
                         "in": "formData",
                         "required": true
                     },
                     {
                         "type": "string",
-                        "description": "Authorization code",
+                        "description": "Authorization code (authorization_code)",
                         "name": "code",
-                        "in": "formData",
-                        "required": true
+                        "in": "formData"
                     },
                     {
                         "type": "string",
-                        "description": "Redirect URI used in authorization request",
+                        "description": "Redirect URI used in authorization request (authorization_code)",
                         "name": "redirect_uri",
-                        "in": "formData",
-                        "required": true
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Refresh token (refresh_token)",
+                        "name": "refresh_token",
+                        "in": "formData"
                     },
                     {
                         "type": "string",
@@ -22123,10 +22127,9 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "PKCE Code Verifier",
+                        "description": "PKCE Code Verifier (authorization_code)",
                         "name": "code_verifier",
-                        "in": "formData",
-                        "required": true
+                        "in": "formData"
                     }
                 ],
                 "responses": {
@@ -24107,7 +24110,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Edges (other than disconnected ones) in a namespace that serves an App charged to any project, which did not report the projects_v1 capability. They refuse personal project keys and X-Tyk-Project resolution until upgraded. Empty when no App is charged to a project.",
+                "description": "Edges (other than disconnected ones) in a namespace that serves an App charged to any project, which did not report the projects_v1 capability. They refuse personal project keys and X-Tyk-Project resolution until upgraded. without_personal_keys lists the edges that did report projects_v1 but not personal_keys_v1: they run without full credential sync (EDGE_CREDENTIAL_SYNC=full) and refuse personal keys with 403 personal_keys_unavailable. Both are empty when no App is charged to a project.",
                 "produces": [
                     "application/json"
                 ],
@@ -41047,6 +41050,12 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.OlderProjectEdge"
+                    }
+                },
+                "without_personal_keys": {
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/services.OlderProjectEdge"

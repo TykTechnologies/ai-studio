@@ -16,6 +16,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/singleflight"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -338,6 +339,19 @@ func (h *HybridGatewayService) validateWithControl(ctx context.Context, token, k
 			// the embedded gateway does (403 "app is inactive"), not as a bad key.
 			if resp.ErrorMessage == coresvc.AppInactiveMessage {
 				return nil, fmt.Errorf("invalid token: %w", coresvc.ErrAppInactive)
+			}
+			// A personal key: the hub resolves those only through the
+			// credential sync (DESIGN section 9). Refused as such (403
+			// personal_keys_unavailable), not as a bad key.
+			if resp.ErrorMessage == projects.PersonalKeyOnDemandMessage {
+				if h.credentials != nil {
+					// Full credential sync, but the key is not on the list:
+					// the edge serves none of the user's projects, or the
+					// list is not current yet.
+					return nil, fmt.Errorf("invalid token: %w", projects.ErrPersonalKeysUnavailable.WithMessage(
+						"this gateway does not hold this personal key: it serves none of your projects, or its credential list is not up to date yet"))
+				}
+				return nil, fmt.Errorf("invalid token: %w", projects.ErrPersonalKeysUnavailable)
 			}
 			return nil, fmt.Errorf("invalid token: %s", resp.ErrorMessage)
 		}

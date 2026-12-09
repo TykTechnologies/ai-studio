@@ -339,8 +339,17 @@ func (c *SimpleEdgeClient) registerWithControl() error {
 
 // edgeCapabilities is what this edge reports in its registration metadata
 // (models.EdgeMetadataCapabilities), comma-separated. The hub warns about
-// edges in a namespace serving project Apps that lack projects_v1.
-var edgeCapabilities = strings.Join([]string{models.EdgeCapabilityProjects}, ",")
+// edges in a namespace serving project Apps that lack projects_v1, or that
+// lack personal_keys_v1: personal keys resolve only from the credential
+// sync, so only an edge running full credential sync (EDGE_CREDENTIAL_SYNC=
+// full on an Enterprise build) reports it.
+func edgeCapabilities(cfg *config.Config) string {
+	caps := []string{models.EdgeCapabilityProjects}
+	if cfg != nil && services.FullCredentialSyncConfigured(cfg.HubSpoke) {
+		caps = append(caps, models.EdgeCapabilityPersonalKeys)
+	}
+	return strings.Join(caps, ",")
+}
 
 // registrationMetadata is the metadata this edge registers with. The hub
 // replaces the edge's stored metadata with it on each registration.
@@ -348,7 +357,7 @@ func (c *SimpleEdgeClient) registrationMetadata() map[string]string {
 	return map[string]string{
 		"test":                          "true",
 		"build_time":                    c.buildTime,
-		models.EdgeMetadataCapabilities: edgeCapabilities,
+		models.EdgeMetadataCapabilities: edgeCapabilities(c.config),
 	}
 }
 

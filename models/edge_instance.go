@@ -73,6 +73,12 @@ const EdgeMetadataCapabilities = "capabilities"
 // refuses personal keys.
 const EdgeCapabilityProjects = "projects_v1"
 
+// EdgeCapabilityPersonalKeys: the edge resolves personal project keys, which
+// it does only with full credential sync (EDGE_CREDENTIAL_SYNC=full). An
+// edge with projects_v1 but without it refuses personal keys with 403
+// personal_keys_unavailable (DESIGN section 9).
+const EdgeCapabilityPersonalKeys = "personal_keys_v1"
+
 // HasCapability reports whether the edge listed capability in its last
 // registration's metadata. Registration replaces the metadata, so an edge
 // downgraded to a release without it no longer reports it.

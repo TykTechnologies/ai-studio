@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/rs/zerolog/log"
 )
 
@@ -558,6 +559,12 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 			if err != nil && respondCredentialLookupError(w, err) {
 				return
 			}
+			// A personal key this gateway cannot resolve (a Microgateway
+			// without full credential sync): refused as such.
+			if pe, ok := projects.AsError(err); ok {
+				cv.refuseProject(w, r, pe)
+				return
+			}
 
 			// Both OAuth token and app secret lookups failed
 			respondWithError(w, http.StatusUnauthorized, "Invalid or expired bearer token", nil, true)
@@ -766,6 +773,11 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 	if err != nil {
 		log.Debug().Ctx(reqLogCtx(r)).Err(err).Str("api_key_prefix", apiKey[:min(len(apiKey), 8)]).
 			Msg("CheckAPICredential: GetCredentialBySecret failed")
+		// A personal key this gateway cannot resolve (a Microgateway
+		// without full credential sync) is refused as such, not as a bad key.
+		if _, ok := projects.AsError(err); ok {
+			return &apiKeyDenial{project: err}, r
+		}
 		return &apiKeyDenial{status: apiKeyInvalid.status, message: apiKeyInvalid.message, err: err}, r
 	}
 	if !cred.Active {

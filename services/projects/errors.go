@@ -31,6 +31,9 @@ const (
 	// CodeProjectRequired: no project could be resolved where one is needed
 	// (require_project on, or a personal key without a usable default).
 	CodeProjectRequired Code = "project_required"
+	// CodePersonalKeysUnavailable: a personal key on a gateway that cannot
+	// resolve personal keys (a Microgateway without full credential sync).
+	CodePersonalKeysUnavailable Code = "personal_keys_unavailable"
 	// CodeManagedByProject: a change to a member App outside its project.
 	CodeManagedByProject Code = "managed_by_project"
 )
@@ -97,9 +100,18 @@ var (
 		Message: "your membership of the project is suspended"}
 	ErrProjectRequired = &Error{Code: CodeProjectRequired, Status: http.StatusBadRequest,
 		Message: "a project is required: send X-Tyk-Project with a budget code"}
+	ErrPersonalKeysUnavailable = &Error{Code: CodePersonalKeysUnavailable, Status: http.StatusForbidden,
+		Message: "this gateway does not accept personal keys: it needs full credential sync (EDGE_CREDENTIAL_SYNC=full); use a project App key here, or ask an administrator"}
 	ErrManagedByProject = &Error{Code: CodeManagedByProject, Status: http.StatusConflict,
 		Message: "this App is managed by its project: change the project or the membership instead"}
 )
+
+// PersonalKeyOnDemandMessage is the error message of a rejected on-demand
+// token validation (ControlServer.ValidateToken) for a personal key. The hub
+// resolves personal keys only through the credential sync (DESIGN section
+// 9); a Microgateway that receives this message refuses the request with
+// ErrPersonalKeysUnavailable instead of a generic 401.
+const PersonalKeyOnDemandMessage = "personal keys need full credential sync"
 
 // Errors of the management API. Handlers map ErrValidation onto 400,
 // ErrNotFound and ErrInviteNotFound onto 404, ErrConflict,

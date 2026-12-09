@@ -476,8 +476,12 @@ func TestCredentialSyncEnabled(t *testing.T) {
 	assert.False(t, CredentialSyncEnabled(config.HubSpokeConfig{CredentialSync: "on_demand"}))
 	assert.False(t, CredentialSyncEnabled(config.HubSpokeConfig{}))
 
+	assert.True(t, FullCredentialSyncConfigured(config.HubSpokeConfig{CredentialSync: "full"}))
+	assert.False(t, FullCredentialSyncConfigured(config.HubSpokeConfig{CredentialSync: "on_demand"}))
+
 	fullCredentialSyncAvailable = false
 	assert.False(t, CredentialSyncEnabled(config.HubSpokeConfig{CredentialSync: "full"}), "a Community edge given full stays on demand")
+	assert.False(t, FullCredentialSyncConfigured(config.HubSpokeConfig{CredentialSync: "full"}))
 	assert.Equal(t, fullCredentialSyncBuild, was, "the default follows the build")
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
@@ -760,6 +761,29 @@ func TestControlServer_ValidateToken(t *testing.T) {
 				// Named as such, so the edge can answer 403 "app is inactive" like
 				// the embedded gateway instead of a 401 for a bad key.
 				assert.Equal(t, services.AppInactiveMessage, response.ErrorMessage)
+			},
+		},
+		{
+			// A personal key has no App: edges resolve it only from the
+			// credential sync, and an on-demand edge is told so, to refuse
+			// it with 403 personal_keys_unavailable (midsommar-clean-uise.143).
+			name: "personal key",
+			request: &pb.TokenValidationRequest{
+				Token:         "personal-token",
+				EdgeId:        "edge-001",
+				EdgeNamespace: "test",
+			},
+			setupDB: func() {
+				uid := uint(42)
+				db.Create(&models.Credential{KeyID: "personal-key-id", Secret: "personal-token", Active: true,
+					Kind: models.CredentialKindPersonal, UserID: &uid})
+			},
+			expectErr: false,
+			validate: func(t *testing.T, response *pb.TokenValidationResponse) {
+				assert.False(t, response.Valid)
+				assert.Equal(t, projects.PersonalKeyOnDemandMessage, response.ErrorMessage)
+				assert.Zero(t, response.AppId)
+				assert.Nil(t, response.App)
 			},
 		},
 		{
