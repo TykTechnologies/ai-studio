@@ -183,6 +183,24 @@ func TestHandleOAuthToken_RefreshChecks(t *testing.T) {
 		require.Equal(t, "invalid_grant", oe.Error)
 	})
 
+	t.Run("inactive app credential", func(t *testing.T) {
+		issued := f.exchange(t)
+		credentials := f.db.Model(&models.Credential{}).Where("id = (SELECT credential_id FROM apps WHERE id = ?)", f.appID)
+		require.NoError(t, credentials.Update("active", false).Error)
+		defer func() {
+			require.NoError(t, f.db.Model(&models.Credential{}).Where("id = (SELECT credential_id FROM apps WHERE id = ?)", f.appID).Update("active", true).Error)
+		}()
+		status, oe, body := f.token(f.refreshForm(issued.RefreshToken), nil)
+		require.Equal(t, http.StatusBadRequest, status, body)
+		require.Equal(t, "invalid_grant", oe.Error)
+		require.Equal(t, "App credentials are inactive.", oe.ErrorDescription)
+
+		status, oe, body = f.token(f.form(f.code(t, testPKCEChallenge), testPKCEVerifier), nil)
+		require.Equal(t, http.StatusBadRequest, status, body)
+		require.Equal(t, "invalid_grant", oe.Error, "a code is refused too")
+		require.Equal(t, "App credentials are inactive.", oe.ErrorDescription)
+	})
+
 	t.Run("disabled user", func(t *testing.T) {
 		issued := f.exchange(t)
 		require.NoError(t, f.db.Model(&models.User{}).Where("id = ?", f.user.ID).Update("disabled", true).Error)
