@@ -160,7 +160,7 @@ The development environment uses separate environment files for different compon
 | `.env.secrets` | **Your secrets** (license, API keys) | Created manually |
 | `.env.otel` | OTel export settings for studio and gateway (optional) | `.env.otel.dev`, by `make dev-otel` |
 
-These files (except `.env.secrets`) are automatically created when you run `make dev` or `make dev-full`.
+These files (except `.env.secrets`) are automatically created when you run `make dev` or `make dev-full`, by `dev/init-env.sh`. It gives each new `.env` its own random `TYK_AI_SECRET_KEY`, `MICROGATEWAY_ENCRYPTION_KEY` and `GRPC_AUTH_TOKEN`, and copies the last two into `.env.gateway` as `ENCRYPTION_KEY` and `EDGE_AUTH_TOKEN`, so AI Studio and the edge agree. Existing files are never overwritten. Deleting `.env` while keeping the database volume gives Studio a new `TYK_AI_SECRET_KEY` that cannot read the secrets already stored: run `make dev-clean` too, or keep the old key.
 
 ### Secrets File (`.env.secrets`)
 
@@ -179,9 +179,9 @@ ANTHROPIC_AI_KEY=sk-ant-...
 
 ### AI Studio Environment (`.env`)
 
-Copy the template and customize:
+Created by `make dev` (or `dev/init-env.sh`) from the template, then customize:
 ```bash
-cp dev/.env.dev dev/.env
+dev/init-env.sh
 ```
 
 Key variables:
@@ -192,16 +192,16 @@ Key variables:
 | `LOG_LEVEL` | `trace`, `debug`, `info`, `warn`, `error` | `debug` |
 | `OPENAI_API_KEY` | OpenAI API key | (empty) |
 | `ANTHROPIC_AI_KEY` | Anthropic API key | (empty) |
-| `TYK_AI_SECRET_KEY` | Encryption key | `dev-secret-key...` |
+| `TYK_AI_SECRET_KEY` | Encryption key | generated |
 | `TYK_AI_LICENSE` | Enterprise license key | (empty) |
-| `GRPC_AUTH_TOKEN` | gRPC auth token for edge connections | `dev-grpc-auth-token...` |
+| `GRPC_AUTH_TOKEN` | gRPC auth token for edge connections | generated |
 | `GATEWAY_MODE` | `standalone` or `control` | `control` |
 
 ### Microgateway Environment (`.env.gateway`)
 
-For full stack mode, the gateway needs its own configuration:
+For full stack mode, the gateway needs its own configuration, created by `make dev-full` with the key and token from `dev/.env`:
 ```bash
-cp dev/.env.gateway.dev dev/.env.gateway
+dev/init-env.sh --gateway
 ```
 
 Key variables:
@@ -211,7 +211,7 @@ Key variables:
 | `GATEWAY_MODE` | `standalone`, `control`, or `edge` | `edge` |
 | `CONTROL_ENDPOINT` | Control plane gRPC endpoint | `studio:50051` |
 | `EDGE_ID` | Unique identifier for this edge | `edge-dev-docker` |
-| `EDGE_AUTH_TOKEN` | Auth token (must match Studio's `GRPC_AUTH_TOKEN`) | `dev-grpc-auth-token...` |
+| `EDGE_AUTH_TOKEN` | Auth token (must match Studio's `GRPC_AUTH_TOKEN`) | copied from `dev/.env` |
 | `PLUGINS_CONFIG_PATH` | Path to analytics config | `/app/dev/analytics-pulse-config.yaml` |
 
 ### Analytics Configuration
