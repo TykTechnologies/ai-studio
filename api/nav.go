@@ -329,6 +329,9 @@ func portalNav(in portalNavInputs) []NavItem {
 		{ID: "my-apps", Text: "Apps", Icon: "grid-2-plus", Path: "/portal/apps"},
 	}
 	out = append(out, when(in.projects, NavItem{ID: "projects", Text: "Projects", Icon: "layer-group", Path: "/portal/projects"})...)
+	// Spend anomalies of the scopes the user owns (TAS-66).
+	out = append(out, when(f("feature_spend_anomalies"),
+		NavItem{ID: "my-spend-anomalies", Text: "Spend anomalies", Icon: "triangle-exclamation", Path: "/portal/spend-anomalies"})...)
 	out = append(out,
 		browse,
 		group("contributions", "Community", "puzzle-piece", []NavItem{
