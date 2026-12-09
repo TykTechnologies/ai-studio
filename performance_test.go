@@ -210,7 +210,6 @@ func TestAnalyticsPulseBatchProcessing_Performance(t *testing.T) {
 
 	pulse := &pb.AnalyticsPulse{
 		EdgeId:          "perf-test-edge",
-		EdgeNamespace:   "test",
 		SequenceNumber:  1,
 		TotalRecords:    uint32(eventCount),
 		AnalyticsEvents: events,
@@ -218,7 +217,7 @@ func TestAnalyticsPulseBatchProcessing_Performance(t *testing.T) {
 
 	// Measure batch processing performance
 	startTime := time.Now()
-	response, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	response, err := server.SendAnalyticsPulse(grpc.EdgeContext(context.Background(), models.DefaultNamespace), pulse)
 	batchProcessingTime := time.Since(startTime)
 
 	require.NoError(t, err)

@@ -330,7 +330,7 @@ func TestAppByExternalIDContextFields_Postgres(t *testing.T) {
 		require.NoError(t, err)
 		appID := extTestID(t, decodeApp(t, f.do(http.MethodGet, appByExt+extID, nil)).ID)
 		entry := func() string {
-			snap, err := server.GetFullConfiguration(context.Background(), &pb.ConfigurationRequest{})
+			snap, err := server.GetFullConfiguration(midsommargrpc.EdgeContext(context.Background(), models.DefaultNamespace), &pb.ConfigurationRequest{})
 			require.NoError(t, err)
 			for _, app := range snap.Apps {
 				if uint(app.Id) == appID {
