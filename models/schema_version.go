@@ -252,8 +252,16 @@ const (
 	//     (nullable or defaulted, additive): policy blocks recorded when
 	//     the request is (midsommar-clean-on6s.5). Older code writes them
 	//     NULL, and NULL rows are classified as before.
-	SchemaVersion          = 59
-	MinReaderSchemaVersion = 42
+	// 60: access_tokens.token and auth_codes.code hold "sha256:<hex>" of
+	//     the value (models.HashOAuthSecret), not the value
+	//     (midsommar-clean-vhgj.14). No column changes; the start-up
+	//     migration hashes existing tokens and deletes unhashed codes.
+	//     Older code looks tokens and codes up by their value and finds
+	//     none: every OAuth token it checks would be refused, and a hub
+	//     snapshot it builds would carry the hash as a token. A stored-data
+	//     format change, so the minimum reader is raised to 60.
+	SchemaVersion          = 60
+	MinReaderSchemaVersion = 60
 )
 
 // studioSchemaRowID is the one row of studio_schema.

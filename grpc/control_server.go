@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
@@ -2895,19 +2894,15 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	}
 
 	for _, token := range accessTokens {
-		// Encrypt token string for secure transit (fail-closed: skip token if encryption fails)
-		encryptedToken := ""
-		tokenHash := ""
-		if token.Token != "" {
-			encrypted, err := s.encryptForMicrogateway(token.Token)
-			if err != nil {
-				logger.Log.Error().Err(err).Uint("token_id", token.ID).Msg("Failed to encrypt access token - excluding from snapshot")
-				continue
-			}
-			encryptedToken = encrypted
-			// Compute SHA-256 hash for O(1) lookup on edge (avoids iterating all tokens)
-			h := sha256.Sum256([]byte(token.Token))
-			tokenHash = fmt.Sprintf("%x", h[:])
+		// The hub stores only "sha256:<hex>" of a token (models.HashOAuthSecret);
+		// the edge looks tokens up by the same hex digest, so the snapshot
+		// carries the digest and never the token.
+		tokenHash := strings.TrimPrefix(token.Token, models.OAuthSecretHashPrefix)
+		if tokenHash == token.Token || tokenHash == "" {
+			// Not hashed yet (models.HashOAuthSecretsAtRest runs at start):
+			// leave it out rather than send it.
+			logger.Log.Warn().Uint("token_id", token.ID).Msg("Access token not stored hashed - excluding from snapshot")
+			continue
 		}
 
 		// The app binding travels with the token: without it the edge cannot run
@@ -2919,7 +2914,6 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 
 		pbToken := &pb.AccessTokenConfig{
 			Id:             uint32(token.ID),
-			TokenEncrypted: encryptedToken,
 			TokenHash:      tokenHash,
 			ClientId:       token.ClientID,
 			UserId:         uint32(token.UserID),

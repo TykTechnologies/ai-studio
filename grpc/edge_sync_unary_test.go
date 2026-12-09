@@ -195,7 +195,7 @@ func TestControlServer_getConfigurationSnapshot_TokenChurnKeepsChecksum(t *testi
 
 	appID := uint(1)
 	require.NoError(t, db.Create(&models.AccessToken{
-		Token: "expires-soon", ClientID: "c1", UserID: 1, AppID: &appID,
+		Token: models.HashOAuthSecret("expires-soon"), ClientID: "c1", UserID: 1, AppID: &appID,
 		ExpiresAt: time.Now().Add(700 * time.Millisecond),
 	}).Error)
 
@@ -205,7 +205,7 @@ func TestControlServer_getConfigurationSnapshot_TokenChurnKeepsChecksum(t *testi
 
 	time.Sleep(900 * time.Millisecond)
 	require.NoError(t, db.Create(&models.AccessToken{
-		Token: "fresh", ClientID: "c1", UserID: 1, AppID: &appID,
+		Token: models.HashOAuthSecret("fresh"), ClientID: "c1", UserID: 1, AppID: &appID,
 		ExpiresAt: time.Now().Add(15 * time.Minute),
 	}).Error)
 

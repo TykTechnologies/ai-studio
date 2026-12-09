@@ -56,7 +56,7 @@ func TestGetValidAccessTokenByToken(t *testing.T) {
 		token, err := service.GetValidAccessTokenByToken(validTokenValue)
 		assert.NoError(t, err)
 		assert.NotNil(t, token)
-		assert.Equal(t, validTokenValue, token.Token)
+		assert.Equal(t, models.HashOAuthSecret(validTokenValue), token.Token, "the row holds the hash, not the token")
 		assert.Equal(t, user.ID, token.UserID)
 	})
 
