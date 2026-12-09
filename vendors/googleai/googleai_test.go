@@ -224,3 +224,17 @@ func TestIsSSEFormat(t *testing.T) {
 		})
 	}
 }
+
+// The LLM's key goes in x-goog-api-key only; a key= the client sent (its
+// Tyk key) is removed and never replaced by the LLM's (C-H3).
+func TestProxySetAuthHeader_KeyInHeaderOnly(t *testing.T) {
+	for _, target := range []string{
+		"/v1beta/models/m:streamGenerateContent?alt=sse&key=client-tyk-key",
+		"/v1beta/models/m:generateContent",
+	} {
+		r := httptest.NewRequest(http.MethodPost, target, nil)
+		require.NoError(t, (&GoogleAI{}).ProxySetAuthHeader(r, &models.LLM{Vendor: models.GOOGLEAI, APIKey: "llm-key"}))
+		assert.Equal(t, "llm-key", r.Header.Get("x-goog-api-key"), target)
+		assert.False(t, r.URL.Query().Has("key"), target)
+	}
+}

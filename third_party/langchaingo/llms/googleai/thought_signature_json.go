@@ -348,10 +348,47 @@ func WithThoughtSignatures() Option {
 // host's credentials when opts have none) and carries thought signatures
 // (SignatureTransport), for a REST client built from opts.
 func SignatureHTTPClientOption(ctx context.Context, opts []option.ClientOption) (option.ClientOption, error) {
+	return restHTTPClientOption(ctx, SignatureTransport(nil), opts)
+}
+
+// Tyk: restHTTPClientOption returns an option.WithHTTPClient whose client
+// authenticates as opts say and sends through base. An API key goes in the
+// x-goog-api-key header, never the URL (keyInHeader), and the caller's
+// request URL is never written to (ownURL), so transport errors, which
+// quote it, never carry the key (C-H3).
+func restHTTPClientOption(ctx context.Context, base http.RoundTripper, opts []option.ClientOption) (option.ClientOption, error) {
 	opts = append([]option.ClientOption{internaloption.WithDefaultScopes(cloudPlatformScope)}, opts...)
-	t, err := htransport.NewTransport(ctx, SignatureTransport(nil), opts...)
+	t, err := htransport.NewTransport(ctx, keyInHeader{base}, opts...)
 	if err != nil {
 		return nil, err
 	}
-	return option.WithHTTPClient(&http.Client{Transport: t}), nil
+	return option.WithHTTPClient(&http.Client{Transport: ownURL{t}}), nil
+}
+
+// Tyk: ownURL hands the transports below it a clone of the request. The
+// API key transport option.WithAPIKey installs copies the request shallowly
+// and sets key= on the URL it shares with the caller's request, the URL
+// http.Client quotes in its errors.
+type ownURL struct{ base http.RoundTripper }
+
+func (t ownURL) RoundTrip(req *http.Request) (*http.Response, error) {
+	return t.base.RoundTrip(req.Clone(req.Context()))
+}
+
+// Tyk: keyInHeader moves an API key from the URL (key=, where
+// option.WithAPIKey puts it) to the x-goog-api-key header Google AI also
+// accepts, so it is not in the URL logs and errors show.
+type keyInHeader struct{ base http.RoundTripper }
+
+func (t keyInHeader) RoundTrip(req *http.Request) (*http.Response, error) {
+	q := req.URL.Query()
+	key := q.Get("key")
+	if key == "" {
+		return t.base.RoundTrip(req)
+	}
+	r := req.Clone(req.Context())
+	q.Del("key")
+	r.URL.RawQuery = q.Encode()
+	r.Header.Set("x-goog-api-key", key)
+	return t.base.RoundTrip(r)
 }

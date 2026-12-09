@@ -129,7 +129,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	// (streamCompletion); the last resort is a broken stream's 502.
 	sc := p.newStreamCompletion(r, llm, app, reqBody)
 	defer sc.complete(http.StatusBadGateway, nil, nil, 0)
-	resp, err := (&http.Client{Timeout: p.config.llmTimeout(), Transport: upstreamTransport}).Do(upReq)
+	resp, err := (&http.Client{Timeout: p.config.llmTimeout(), Transport: upstreamTransport, CheckRedirect: neverFollowRedirects}).Do(upReq)
 	if err != nil {
 		// A vendor that cannot be reached answers 502 (a timeout 504) and
 		// leaves its row, as on every other stream.

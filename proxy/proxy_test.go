@@ -956,9 +956,8 @@ func TestHandleToolRequest_BackendServerError(t *testing.T) {
 	err = json.Unmarshal(rr.Body.Bytes(), &errorResponse)
 	require.NoError(t, err, "Failed to unmarshal error response")
 	assert.Contains(t, errorResponse.Message, "failed to call tool operation", "Error message should indicate tool operation call failed")
-	assert.Contains(t, errorResponse.Error, "request failed with status code", "Error should mention status code")
-	// The universalclient.Client.CallOperation method returns an error that includes the status code from the server
-	assert.Contains(t, errorResponse.Error, "error: 500", "Error message should contain the 500 status code")
+	// The tool client's error (upstream URL, status) is logged, not sent (C-L1).
+	assert.Empty(t, errorResponse.Error, "the upstream error is not sent to the client")
 
 	// 7. Assert Mock Server Received Request (even though it failed)
 	require.Len(t, mockServerConfig.ReceivedRequests, 1, "Mock server should have received one request")
