@@ -416,6 +416,13 @@ The behavior of the Proxy for a specific route is determined by the correspondin
 
 By centralizing LLM access through the Proxy, Tyk AI Studio provides a robust layer for security, control, and observability over AI interactions.
 
+### Upstream credentials and errors
+
+*   **Google AI key.** From 2.4 the gateway sends a Google AI LLM's key in the `x-goog-api-key` header only, never in the URL. A `key=` query parameter in the client's request (an App key, which the Google AI routes accept there) is removed before the request goes to Google.
+*   **Error responses.** When the gateway cannot complete a request (the vendor cannot be reached, times out or drops the connection, or a tool call fails), the JSON error body has `status` and `message`, and no `error` field. The underlying error stays in the gateway's log, so upstream URLs, internal addresses and driver detail do not reach the client. A refusal by the outbound network policy and an LLM credential that cannot be used still name their reason in `message`, and a spent budget still gives its reason in `error`. Before 2.4 every such body also carried an `error` field with the underlying error text.
+*   **Logs and analytics.** When the gateway logs or records a failed vendor call, it strips the query string from the upstream URL in the error text.
+*   **Redirects.** Streaming requests no longer follow a vendor's redirect. The redirect response goes back to the client as it came, as on non-streaming requests. This applies to Bedrock streams too.
+
 ### Outbound network policy
 
 Since 2.3, AI Studio and the Microgateway refuse outbound connections to internal network addresses by default: loopback (`localhost`, `127.0.0.0/8`, `::1`), private ranges (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), shared address space (`100.64/10`), link-local and cloud metadata addresses (`169.254/16`, `fe80::/10`), multicast, reserved and benchmarking ranges, and IPv6 prefixes that embed an IPv4 address (NAT64, 6to4). The check runs on the address actually dialled, after DNS resolution, so a hostname that resolves to an internal address, or is re-pointed at one later, is refused too, and so is a redirect to one.
