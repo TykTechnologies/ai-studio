@@ -289,8 +289,13 @@ func SetEncryptionKey(key string) {
 }
 
 // testEncryptionKey is the key of a test binary that sets none (see
-// encryptionKey).
+// encryptionKey). It is public, so CheckEncryptionKey refuses it outside
+// test binaries.
 const testEncryptionKey = "test-binary-secret-key-not-for-production"
+
+// inTestBinary reports whether this is a test binary; a variable so a test
+// can check the production refusal of testEncryptionKey.
+var inTestBinary = testing.Testing
 
 // encryptionKey returns the key installed with SetEncryptionKey, or the value
 // of TYK_AI_SECRET_KEY when none was installed. Studio refuses to start
@@ -657,6 +662,9 @@ func CheckEncryptionKey(key string) error {
 	key = strings.TrimSpace(key)
 	if key == "" {
 		return ErrEncryptionKeyRequired
+	}
+	if key == testEncryptionKey && !inTestBinary() {
+		return fmt.Errorf("%s is the test-binary key from the source, which anyone can read; set a random key (generate one with: openssl rand -hex 32)", midsommarSecret)
 	}
 	for _, p := range placeholderKeys {
 		if key == p {
