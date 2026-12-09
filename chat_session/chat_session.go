@@ -951,6 +951,7 @@ func (cs *ChatSession) scanFiles(refs []string) (string, bool) {
 						"user_id":    int64(cs.userID),     // Convert uint to int64 for Tengo
 						"chat_id":    int64(cs.chatRef.ID), // Convert uint to int64 for Tengo
 						"file_ref":   refs[i],
+						"llm_id":     int64(cs.chatRef.LLM.ID), // privacy floor of tyk.llm calls (E-M1)
 					},
 					IsChat: true,
 					Ctx:    cs.ctx,
@@ -1285,6 +1286,7 @@ func (cs *ChatSession) HandleLLMResponse(w *LLMResponseWrapper) (continued bool,
 			cs.id,
 			cs.userID,
 			cs.chatRef.ID,
+			cs.chatRef.LLM.ID,
 		)
 		if filterErr != nil {
 			slog.Error("chat response filter execution error", "error", filterErr)
@@ -1957,12 +1959,14 @@ func (cs *ChatSession) executeRESTToolCall(ctx context.Context, t llms.ToolCall,
 	}
 
 	identity := scripting.ToolFilterIdentity{
-		ToolID:    toolDef.ID,
-		ToolName:  toolDef.Name,
-		UserID:    cs.userID,
-		SessionID: cs.ID(),
-		CallID:    t.ID,
-		IsChat:    true,
+		ToolID:       toolDef.ID,
+		ToolName:     toolDef.Name,
+		UserID:       cs.userID,
+		SessionID:    cs.ID(),
+		CallID:       t.ID,
+		IsChat:       true,
+		PrivacyScore: toolDef.PrivacyScore,
+		LLMID:        cs.chatRef.LLM.ID,
 	}
 
 	// Request-side filters see the arguments before they leave for the tool,
@@ -2125,6 +2129,7 @@ func (cs *ChatSession) streamingFunc(ctx context.Context, chunk []byte) error {
 				cs.id,
 				cs.userID,
 				cs.chatRef.ID,
+				cs.chatRef.LLM.ID,
 			)
 		}
 
