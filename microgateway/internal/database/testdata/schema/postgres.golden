@@ -171,6 +171,7 @@ TABLE apps
   column project_id bigint(int8) nullable=NO precision=64 scale=0 default=0
   column project_code character varying(varchar) nullable=NO len=64 default=''::character varying
   column project_archived boolean(bool) nullable=NO default=false
+  column managed_by_project boolean(bool) nullable=NO default=false
 TABLE budget_blocks
   constraint budget_blocks_pkey PRIMARY KEY (app_id)
   index CREATE UNIQUE INDEX budget_blocks_pkey ON budget_blocks USING btree (app_id)

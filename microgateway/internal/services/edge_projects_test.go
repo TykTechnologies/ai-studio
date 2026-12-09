@@ -15,6 +15,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // edgeProjectsFixture is an edge holding what sync gives it for one user
@@ -147,6 +148,20 @@ func TestEdgeProjects_AppKeys(t *testing.T) {
 		assert.Nil(t, res)
 		_, err = f.e.ResolveRequest(ctx, nil, unpinned, "PROJ-A")
 		assert.Equal(t, projects.CodeProjectNotApplicable, projectCode(t, err))
+
+		// An archived project: an App pinned to it keeps working, its
+		// member App is refused (fail closed, should the hub's key switch
+		// not have reached this edge).
+		archivedID := uint(3)
+		inArchived := &models.App{ID: 3, ProjectID: &archivedID}
+		res, err = f.e.ResolveRequest(ctx, nil, inArchived, "")
+		require.NoError(t, err, "a pinned App of an archived project is not refused")
+		assert.Equal(t, "PROJ-C", res.BudgetCode)
+		require.NoError(t, db.Model(&database.App{}).Where("id = ?", 3).Update("managed_by_project", true).Error)
+		_, err = f.e.ResolveRequest(ctx, nil, inArchived, "")
+		assert.Equal(t, projects.CodeProjectArchived, projectCode(t, err))
+		_, err = f.e.ResolveRequest(ctx, nil, member, "")
+		require.NoError(t, err, "a member App of an active project is not refused")
 	})
 }
 
@@ -229,4 +244,32 @@ func TestCredentialSync_PersonalKey(t *testing.T) {
 	require.Error(t, err, "on demand a personal key is refused")
 	assert.NotErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable)
 	assert.Equal(t, 1, e.control.calls)
+}
+
+// managed_by_project (a member App) arrives with the App, from the
+// configuration snapshot and from the credential sync alike, and a change
+// to it alone is stored.
+func TestEdgeSync_StoresManagedByProject(t *testing.T) {
+	db := setupEdgeSyncTestDB(t)
+	now := timestamppb.New(time.Now())
+	snapshot := &pb.ConfigurationSnapshot{Version: "1", SnapshotTime: timestamppb.Now(), Apps: []*pb.AppConfig{
+		{Id: 1, Name: "member", IsActive: true, ProjectId: 4, ProjectCode: "ENG-4", ManagedByProject: true, CreatedAt: now, UpdatedAt: now},
+		{Id: 2, Name: "pinned", IsActive: true, ProjectId: 4, ProjectCode: "ENG-4", CreatedAt: now, UpdatedAt: now},
+	}}
+	require.NoError(t, NewEdgeSyncService(db, "").SyncConfiguration(snapshot))
+	var member, pinned database.App
+	require.NoError(t, db.First(&member, 1).Error)
+	require.NoError(t, db.First(&pinned, 2).Error)
+	assert.True(t, member.ManagedByProject)
+	assert.False(t, pinned.ManagedByProject)
+
+	synced := &pb.AppConfig{Id: 9, Name: "synced", IsActive: true, ProjectId: 4, ProjectCode: "ENG-4", ManagedByProject: true, CreatedAt: now, UpdatedAt: now}
+	require.NoError(t, storeApps(db, []*pb.AppConfig{synced}))
+	var stored database.App
+	require.NoError(t, db.First(&stored, 9).Error)
+	assert.True(t, stored.ManagedByProject)
+	synced.ManagedByProject = false
+	require.NoError(t, storeApps(db, []*pb.AppConfig{synced}))
+	require.NoError(t, db.First(&stored, 9).Error)
+	assert.False(t, stored.ManagedByProject)
 }

@@ -172,6 +172,10 @@ message AppConfig {
   uint32 project_id = 28;
   string project_code = 29;
   bool project_archived = 30;
+  // managed_by_project: a project's member App. An edge refuses it while
+  // its project is archived (project_archived), as the hub does; other
+  // Apps pinned to an archived project keep working.
+  bool managed_by_project = 31;
 }
 
 // TokenConfig represents an API token configuration

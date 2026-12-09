@@ -557,6 +557,8 @@ func (p *GRPCProvider) convertPBAppToDatabase(pbApp *pb.AppConfig) *database.App
 		ProjectID:       uint(pbApp.ProjectId),
 		ProjectCode:     pbApp.ProjectCode,
 		ProjectArchived: pbApp.ProjectArchived,
+
+		ManagedByProject: pbApp.ManagedByProject,
 	}
 }
 

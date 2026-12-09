@@ -45,5 +45,6 @@ func (s *ControlServer) setAppProject(pbApp *pb.AppConfig, app *models.App) {
 		pbApp.ProjectId = uint32(p.ProjectID)
 		pbApp.ProjectCode = p.BudgetCode
 		pbApp.ProjectArchived = p.Archived
+		pbApp.ManagedByProject = app.ManagedByProject
 	}
 }

@@ -80,11 +80,28 @@ func (e *EdgeProjects) ResolveRequest(ctx context.Context, cred *models.Credenti
 	if !ok {
 		return nil, fmt.Errorf("project of App %d is not on this gateway", app.ID)
 	}
+	// A member App of an archived project is refused, as on the hub: the
+	// hub switches its key off, and this fails closed should that not have
+	// reached the edge. Other Apps pinned to the project keep working.
+	if p.Archived && e.memberApp(app.ID) {
+		return nil, projects.ErrProjectArchived.WithMessage(fmt.Sprintf("project %q is archived", p.BudgetCode))
+	}
 	if code != "" && models.BudgetCodeKey(code) != models.BudgetCodeKey(p.BudgetCode) {
 		return nil, projects.ErrProjectMismatch.WithMessage(fmt.Sprintf(
 			"this App is charged to project %q, not %s", p.BudgetCode, quoteCode(code)))
 	}
 	return &projects.Resolution{ProjectID: p.ProjectID, BudgetCode: p.BudgetCode, App: app}, nil
+}
+
+// memberApp reports whether the synced App is a project's member App. A
+// failed read counts as one, so the archived refusal fails closed.
+func (e *EdgeProjects) memberApp(appID uint) bool {
+	var managed []bool
+	if err := e.db.Unscoped().Model(&database.App{}).Where("id = ?", appID).
+		Limit(1).Pluck("managed_by_project", &managed).Error; err != nil {
+		return true
+	}
+	return len(managed) == 1 && managed[0]
 }
 
 // resolvePersonal is the hub's resolvePersonal over the edge's database: the

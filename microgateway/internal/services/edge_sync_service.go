@@ -652,6 +652,8 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 			ProjectID:       uint(pbApp.ProjectId),
 			ProjectCode:     pbApp.ProjectCode,
 			ProjectArchived: pbApp.ProjectArchived,
+
+			ManagedByProject: pbApp.ManagedByProject,
 		}
 
 		// Handle JSON fields with proper conversion

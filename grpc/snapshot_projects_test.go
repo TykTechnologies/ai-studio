@@ -65,6 +65,10 @@ func TestSnapshot_ProjectsLeaveTheDefaultUnchanged(t *testing.T) {
 	assert.Equal(t, uint32(pid), got.ProjectId)
 	assert.Equal(t, "ENG-1", got.ProjectCode)
 	assert.True(t, got.ProjectArchived)
+	assert.False(t, got.ManagedByProject, "a pinned App is not a member App")
+	pinned.ManagedByProject = true
+	assert.True(t, server.convertAppToProto(pinned).ManagedByProject, "a member App says so, for the edge's archived check")
+	pinned.ManagedByProject = false
 	for _, a := range after.Apps {
 		if a.Id == uint32(pinned.ID) {
 			assert.Equal(t, "ENG-1", a.ProjectCode, "the snapshot's App carries its project")

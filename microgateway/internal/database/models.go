@@ -149,6 +149,10 @@ type App struct {
 	// is refused (project_archived).
 	ProjectArchived bool `gorm:"not null;default:false" json:"project_archived"`
 
+	// ManagedByProject: a project's member App, refused while its project
+	// is archived (project_archived); other pinned Apps are not.
+	ManagedByProject bool `gorm:"not null;default:false" json:"managed_by_project"`
+
 	// Relationships
 	Credentials []Credential     `gorm:"foreignKey:AppID"`
 	Tokens      []APIToken       `gorm:"foreignKey:AppID"`

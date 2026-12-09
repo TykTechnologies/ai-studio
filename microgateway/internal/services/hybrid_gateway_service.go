@@ -793,6 +793,8 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 			ProjectID:       uint(pbApp.ProjectId),
 			ProjectCode:     pbApp.ProjectCode,
 			ProjectArchived: pbApp.ProjectArchived,
+
+			ManagedByProject: pbApp.ManagedByProject,
 		}
 
 		// Handle budget start date if available
@@ -826,6 +828,8 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 				"project_id":        app.ProjectID,
 				"project_code":      app.ProjectCode,
 				"project_archived":  app.ProjectArchived,
+
+				"managed_by_project": app.ManagedByProject,
 				"updated_at":        time.Now(),
 				"deleted_at":        nil,
 			}).

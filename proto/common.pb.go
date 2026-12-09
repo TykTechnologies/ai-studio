@@ -841,8 +841,12 @@ type AppConfig struct {
 	ProjectId       uint32 `protobuf:"varint,28,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
 	ProjectCode     string `protobuf:"bytes,29,opt,name=project_code,json=projectCode,proto3" json:"project_code,omitempty"`
 	ProjectArchived bool   `protobuf:"varint,30,opt,name=project_archived,json=projectArchived,proto3" json:"project_archived,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// managed_by_project: a project's member App. An edge refuses it while
+	// its project is archived (project_archived), as the hub does; other
+	// Apps pinned to an archived project keep working.
+	ManagedByProject bool `protobuf:"varint,31,opt,name=managed_by_project,json=managedByProject,proto3" json:"managed_by_project,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *AppConfig) Reset() {
@@ -1081,6 +1085,13 @@ func (x *AppConfig) GetProjectCode() string {
 func (x *AppConfig) GetProjectArchived() bool {
 	if x != nil {
 		return x.ProjectArchived
+	}
+	return false
+}
+
+func (x *AppConfig) GetManagedByProject() bool {
+	if x != nil {
+		return x.ManagedByProject
 	}
 	return false
 }
@@ -4384,7 +4395,7 @@ const file_proto_common_proto_rawDesc = "" +
 	"\abackend\x18\x02 \x01(\tR\abackend\x12.\n" +
 	"\x13redis_url_encrypted\x18\x03 \x01(\tR\x11redisUrlEncrypted\x128\n" +
 	"\x18redis_password_encrypted\x18\x04 \x01(\tR\x16redisPasswordEncrypted\x12\x1b\n" +
-	"\tfail_open\x18\x05 \x01(\bR\bfailOpen\"\xfa\b\n" +
+	"\tfail_open\x18\x05 \x01(\bR\bfailOpen\"\xa8\t\n" +
 	"\tAppConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -4421,7 +4432,8 @@ const file_proto_common_proto_rawDesc = "" +
 	"\n" +
 	"project_id\x18\x1c \x01(\rR\tprojectId\x12!\n" +
 	"\fproject_code\x18\x1d \x01(\tR\vprojectCode\x12)\n" +
-	"\x10project_archived\x18\x1e \x01(\bR\x0fprojectArchived\"\xe8\x02\n" +
+	"\x10project_archived\x18\x1e \x01(\bR\x0fprojectArchived\x12,\n" +
+	"\x12managed_by_project\x18\x1f \x01(\bR\x10managedByProject\"\xe8\x02\n" +
 	"\vTokenConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12\x12\n" +
