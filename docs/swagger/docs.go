@@ -9016,6 +9016,215 @@ const docTemplate = `{
                 }
             }
         },
+        "/common/personal-key": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The caller's personal key (shown again, as App keys are), default project and eligibility. Without a key the key fields are empty. A suspended key carries suspended_reason (personal_keys_disabled or too_few_memberships) and resumes by itself. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "My personal key",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PersonalKeyBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Needs personal keys on and active membership of at least two projects (403 otherwise), and a default project among them (400). One per user (409). Enterprise.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Create my personal key",
+                "parameters": [
+                    {
+                        "description": "Default project",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.PersonalKeyCreateBody"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.PersonalKeyBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The key stops working at once. Enterprise.",
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Revoke my personal key",
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/personal-key/default-project": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The project a personal key charges when a request has no X-Tyk-Project: one of the caller's active projects (400 otherwise), or null for none (such requests are then refused with project_required). Leaving the default project clears it. Enterprise.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Set my default project",
+                "parameters": [
+                    {
+                        "description": "Default project",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.DefaultProjectBody"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PersonalKeyBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/personal-key/rotate": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "A new secret; the old key stops working at once on every replica and edge. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Rotate my personal key",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PersonalKeyBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/common/project-invites": {
             "get": {
                 "security": [
@@ -37606,6 +37815,19 @@ const docTemplate = `{
                 }
             }
         },
+        "api.DefaultProjectBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "default_project_id": {
+                            "type": "integer"
+                        }
+                    }
+                }
+            }
+        },
         "api.DependencyListResponse": {
             "description": "Dependency list response model",
             "type": "object",
@@ -39903,6 +40125,30 @@ const docTemplate = `{
                 "version": {
                     "description": "Version changes whenever a plugin registers or removes permission\nresources, so clients can tell a cached catalogue is stale.",
                     "type": "integer"
+                }
+            }
+        },
+        "api.PersonalKeyBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/projects.PersonalKey"
+                }
+            }
+        },
+        "api.PersonalKeyCreateBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "object",
+                    "required": [
+                        "default_project_id"
+                    ],
+                    "properties": {
+                        "default_project_id": {
+                            "type": "integer"
+                        }
+                    }
                 }
             }
         },
@@ -46985,6 +47231,35 @@ const docTemplate = `{
                 "use_default": {
                     "description": "UseDefault drops the member's override (back to the default).",
                     "type": "boolean"
+                }
+            }
+        },
+        "projects.PersonalKey": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "type": "boolean"
+                },
+                "credential_id": {
+                    "type": "integer"
+                },
+                "default_project_id": {
+                    "type": "integer"
+                },
+                "eligible": {
+                    "type": "boolean"
+                },
+                "key_id": {
+                    "type": "string"
+                },
+                "last_used_at": {
+                    "type": "string"
+                },
+                "secret": {
+                    "type": "string"
+                },
+                "suspended_reason": {
+                    "type": "string"
                 }
             }
         },

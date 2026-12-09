@@ -137,7 +137,7 @@ func writeProjectError(c *gin.Context, err error) {
 	case errors.Is(err, projects.ErrDuplicateBudgetCode), errors.Is(err, projects.ErrConflict),
 		errors.Is(err, models.ErrExternalIDImmutable):
 		simpleError(c, http.StatusConflict, "Conflict", err.Error())
-	case errors.Is(err, projects.ErrForbidden):
+	case errors.Is(err, projects.ErrForbidden), errors.Is(err, projects.ErrNotEligible):
 		simpleError(c, http.StatusForbidden, "Forbidden", err.Error())
 	case models.IsUniqueViolation(err):
 		simpleError(c, http.StatusConflict, "Conflict", "another project has that external_id")

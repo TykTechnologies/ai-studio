@@ -53,6 +53,9 @@ type Deps struct {
 	// checks use (budget reports). Nil without one (Community Edition,
 	// tests): reports then sum the records directly.
 	Spend budget.ProjectSpender
+	// PersonalKeys writes personal key credentials. Nil refuses personal
+	// keys (tests that need none).
+	PersonalKeys PersonalKeyStore
 }
 
 // FactoryFunc builds a projects service. The enterprise submodule
