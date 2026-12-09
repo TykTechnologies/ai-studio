@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"fmt"
 	"testing"
 
@@ -52,7 +51,7 @@ func TestSnapshotFailsWhenAttachmentsCannotBeRead(t *testing.T) {
 	_, err := server.getConfigurationSnapshot("")
 	require.Error(t, err)
 
-	resp, err := server.RegisterEdge(context.Background(), &pb.EdgeRegistrationRequest{EdgeId: "edge-x", EdgeNamespace: "", Version: "1"})
+	resp, err := server.RegisterEdge(edgeCtx("default"), &pb.EdgeRegistrationRequest{EdgeId: "edge-x", EdgeNamespace: "", Version: "1"})
 	require.NoError(t, err)
 	assert.True(t, resp.Success)
 	assert.Nil(t, resp.InitialConfig, "no empty configuration that would retire the edge's own")

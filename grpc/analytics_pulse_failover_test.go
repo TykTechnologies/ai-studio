@@ -37,7 +37,7 @@ func TestSendAnalyticsPulse_FailoverMarkerPersisted(t *testing.T) {
 		},
 	}
 
-	resp, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	resp, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 	time.Sleep(200 * time.Millisecond) // async analytics
@@ -74,7 +74,7 @@ func TestSendAnalyticsPulse_FailoverAttemptWithoutFromID(t *testing.T) {
 		},
 	}
 
-	resp, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	resp, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 	time.Sleep(200 * time.Millisecond) // async analytics
@@ -159,7 +159,7 @@ var onePulseStored = pulseStored{logs: 3, records: 2, events: 1, calls: 1, batch
 // sending it.
 func testRepeatedBatchStoredOnce(t *testing.T, db *gorm.DB) {
 	a, b := pulseReplicas(t, db)
-	ctx := context.Background()
+	ctx := requestCtx("test")
 
 	// Replica A stores the batch. Its answer never reaches the edge.
 	resp, err := a.SendAnalyticsPulse(ctx, batchPulse("boot-1", 7))
@@ -218,7 +218,7 @@ func testConcurrentRepeatStoredOnce(t *testing.T, db *gorm.DB) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			resp, err := server.SendAnalyticsPulse(context.Background(), batchPulse("boot-1", 3))
+			resp, err := server.SendAnalyticsPulse(requestCtx("test"), batchPulse("boot-1", 3))
 			if assert.NoError(t, err) {
 				assert.True(t, resp.Success)
 			}
@@ -237,7 +237,7 @@ func TestSendAnalyticsPulse_ConcurrentRepeatStoredOnce_Postgres(t *testing.T) {
 func TestSendAnalyticsPulse_OldFormatWithoutBatchIDIsStored(t *testing.T) {
 	db := setupPulseTestDB(t)
 	a, b := pulseReplicas(t, db)
-	ctx := context.Background()
+	ctx := requestCtx("test")
 
 	old := batchPulse("", 7)
 	resp, err := a.SendAnalyticsPulse(ctx, old)
@@ -265,13 +265,13 @@ func TestSendAnalyticsPulse_StoreFailureIsReportedAndRetryable(t *testing.T) {
 
 	// The hub cannot record the batch.
 	require.NoError(t, db.Migrator().RenameTable("edge_analytics_batches", "edge_analytics_batches_away"))
-	_, err := a.SendAnalyticsPulse(context.Background(), batchPulse("boot-1", 1))
+	_, err := a.SendAnalyticsPulse(requestCtx("test"), batchPulse("boot-1", 1))
 	require.Error(t, err)
 	assert.Equal(t, codes.Unavailable, status.Code(err), "a retryable error, not a refusal")
 	require.NoError(t, db.Migrator().RenameTable("edge_analytics_batches_away", "edge_analytics_batches"))
 	assert.Equal(t, pulseStored{}, countPulseStored(t, db), "nothing of a batch that was not stored is kept")
 
-	resp, err := b.SendAnalyticsPulse(context.Background(), batchPulse("boot-1", 1))
+	resp, err := b.SendAnalyticsPulse(requestCtx("test"), batchPulse("boot-1", 1))
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 	assert.Equal(t, "Analytics pulse processed successfully", resp.Message)
@@ -285,7 +285,7 @@ func TestSendAnalyticsPulse_HandlerWithoutBatchSupport(t *testing.T) {
 	a, _ := pulseReplicas(t, db)
 	rec := &pulseRecorder{}
 
-	resp, err := a.SendAnalyticsPulse(analytics.WithHandler(context.Background(), rec), batchPulse("boot-1", 1))
+	resp, err := a.SendAnalyticsPulse(analytics.WithHandler(requestCtx("test"), rec), batchPulse("boot-1", 1))
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 	rec.mu.Lock()
@@ -374,7 +374,7 @@ func TestSendAnalyticsPulse_SameRowsWithAndWithoutBatchID(t *testing.T) {
 	// Without a boot ID: the background writer.
 	asyncDB := setupPulseTestDB(t)
 	a, _ := pulseReplicas(t, asyncDB)
-	_, err := a.SendAnalyticsPulse(context.Background(), proto.Clone(pulse).(*pb.AnalyticsPulse))
+	_, err := a.SendAnalyticsPulse(requestCtx("test"), proto.Clone(pulse).(*pb.AnalyticsPulse))
 	require.NoError(t, err)
 	want := onePulseStored
 	want.batches = 0
@@ -386,7 +386,7 @@ func TestSendAnalyticsPulse_SameRowsWithAndWithoutBatchID(t *testing.T) {
 	b, _ := pulseReplicas(t, syncDB)
 	withID := proto.Clone(pulse).(*pb.AnalyticsPulse)
 	withID.BootId = "boot-1"
-	_, err = b.SendAnalyticsPulse(context.Background(), withID)
+	_, err = b.SendAnalyticsPulse(requestCtx("test"), withID)
 	require.NoError(t, err)
 	gotLogs, gotRecords, gotEvents, gotCalls := pulseRows(t, syncDB)
 

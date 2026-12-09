@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -12,6 +11,8 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -90,7 +91,7 @@ func TestSendAnalyticsPulse_CaptureEventsStaged(t *testing.T) {
 	withHubTracing(t, true)
 
 	a, b := edgeCaptureEvent(1, 7), edgeCaptureEvent(2, 8)
-	resp, err := server.SendAnalyticsPulse(context.Background(), capturePulse(1, a, b))
+	resp, err := server.SendAnalyticsPulse(edgeCtx("default"), capturePulse(1, a, b))
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 	assert.Equal(t, uint64(2), resp.ProcessedRecords)
@@ -126,7 +127,7 @@ func TestSendAnalyticsPulse_CaptureEventsStaged(t *testing.T) {
 	}
 
 	// A retried pulse (the edge never saw the answer) adds nothing.
-	resp, err = server.SendAnalyticsPulse(context.Background(), capturePulse(1, a, b))
+	resp, err = server.SendAnalyticsPulse(edgeCtx("default"), capturePulse(1, a, b))
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 	assert.Len(t, stagedCapture(t, db), 2)
@@ -136,7 +137,7 @@ func TestSendAnalyticsPulse_CaptureIgnoredWhenTracingOff(t *testing.T) {
 	db, server := capturePulseDB(t)
 	withHubTracing(t, false)
 
-	resp, err := server.SendAnalyticsPulse(context.Background(), capturePulse(1, edgeCaptureEvent(1, 7)))
+	resp, err := server.SendAnalyticsPulse(edgeCtx("default"), capturePulse(1, edgeCaptureEvent(1, 7)))
 	require.NoError(t, err)
 	assert.True(t, resp.Success)
 	assert.Empty(t, stagedCapture(t, db))
@@ -148,13 +149,13 @@ func TestSendAnalyticsPulse_CaptureWriteFailure(t *testing.T) {
 	require.NoError(t, db.Exec("DROP TABLE agent_trace_capture_events").Error)
 
 	// Capture only: fail the pulse so the edge retries it.
-	_, err := server.SendAnalyticsPulse(context.Background(), capturePulse(1, edgeCaptureEvent(1, 7)))
+	_, err := server.SendAnalyticsPulse(edgeCtx("default"), capturePulse(1, edgeCaptureEvent(1, 7)))
 	require.Error(t, err)
 
 	// Mixed with other records: never fail (they would be counted twice).
 	mixed := capturePulse(2, edgeCaptureEvent(2, 7))
 	mixed.ToolCalls = []*pb.ToolCallProto{{ToolId: 1, OperationId: "op", ExecTimeMs: 3, Timestamp: timestamppb.Now()}}
-	resp, err := server.SendAnalyticsPulse(context.Background(), mixed)
+	resp, err := server.SendAnalyticsPulse(edgeCtx("default"), mixed)
 	require.NoError(t, err)
 	assert.True(t, resp.Success)
 }
@@ -164,7 +165,7 @@ func TestSendAnalyticsPulse_CaptureNeedsEdgeID(t *testing.T) {
 	withHubTracing(t, true)
 	p := capturePulse(1, edgeCaptureEvent(1, 7))
 	p.EdgeId = ""
-	_, err := server.SendAnalyticsPulse(context.Background(), p)
+	_, err := server.SendAnalyticsPulse(edgeCtx("default"), p)
 	require.Error(t, err)
 }
 
@@ -178,7 +179,7 @@ func TestSendAnalyticsPulse_CaptureDroppedReportOnly(t *testing.T) {
 	withHubTracing(t, true)
 	p := capturePulse(1)
 	p.CaptureDropped = map[string]uint64{agenttrace.DropSpan: 3}
-	resp, err := server.SendAnalyticsPulse(context.Background(), p)
+	resp, err := server.SendAnalyticsPulse(edgeCtx("default"), p)
 	require.NoError(t, err)
 	assert.True(t, resp.Success)
 }
@@ -192,8 +193,8 @@ func TestSendAnalyticsPulse_CaptureScopedToRegisteredEdge(t *testing.T) {
 	withHubTracing(t, true)
 
 	p := capturePulse(1, edgeCaptureEvent(1, 7), edgeCaptureEvent(2, 9), edgeCaptureEvent(3, 10), edgeCaptureEvent(4, 0), edgeCaptureEvent(5, 404))
-	p.EdgeNamespace = "other" // a claim, not the registered namespace
-	resp, err := server.SendAnalyticsPulse(context.Background(), p)
+	p.EdgeNamespace = "" // the namespace is the token's (E-H4); a claim of another is refused
+	resp, err := server.SendAnalyticsPulse(edgeCtx("default"), p)
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 	var apps []uint
@@ -204,7 +205,7 @@ func TestSendAnalyticsPulse_CaptureScopedToRegisteredEdge(t *testing.T) {
 
 	spoof := capturePulse(2, edgeCaptureEvent(6, 7))
 	spoof.EdgeId = "edge-never-registered"
-	resp, err = server.SendAnalyticsPulse(context.Background(), spoof)
+	resp, err = server.SendAnalyticsPulse(edgeCtx("default"), spoof)
 	require.NoError(t, err, "a spoofed edge id is discarded, not retried")
 	require.True(t, resp.Success)
 	assert.Len(t, stagedCapture(t, db), 3)
@@ -221,7 +222,7 @@ func TestSendAnalyticsPulse_CaptureNamespaceAliases(t *testing.T) {
 		require.NoError(t, db.Create(&models.EdgeInstance{EdgeID: edgeID, Namespace: ns}).Error)
 		p := capturePulse(1, edgeCaptureEvent(1, 7), edgeCaptureEvent(2, 9), edgeCaptureEvent(3, 10))
 		p.EdgeId = edgeID
-		resp, err := server.SendAnalyticsPulse(context.Background(), p)
+		resp, err := server.SendAnalyticsPulse(edgeCtx("default"), p)
 		require.NoError(t, err)
 		require.True(t, resp.Success)
 		var apps []uint
@@ -232,23 +233,25 @@ func TestSendAnalyticsPulse_CaptureNamespaceAliases(t *testing.T) {
 	}
 }
 
-// jyx.102: when the edge registry cannot be read, a capture-only pulse is
-// retried, and a pulse with other records keeps them and drops the capture
-// (a retry would count those records twice).
+// jyx.102: when the edge registry cannot be read, a pulse is retried. Since
+// E-H4 the edge's namespace is checked before anything is stored, so a
+// pulse with other records is retried too and nothing is counted twice.
 func TestSendAnalyticsPulse_CaptureScopeUnavailable(t *testing.T) {
 	db, server := capturePulseDB(t)
 	withHubTracing(t, true)
 	require.NoError(t, db.Exec("DROP TABLE edge_instances").Error)
 
-	_, err := server.SendAnalyticsPulse(context.Background(), capturePulse(1, edgeCaptureEvent(1, 7)))
-	require.Error(t, err)
+	_, err := server.SendAnalyticsPulse(edgeCtx("default"), capturePulse(1, edgeCaptureEvent(1, 7)))
+	assert.Equal(t, codes.Unavailable, status.Code(err))
 
 	mixed := capturePulse(2, edgeCaptureEvent(2, 7))
 	mixed.ToolCalls = []*pb.ToolCallProto{{ToolId: 1, OperationId: "op", ExecTimeMs: 3, Timestamp: timestamppb.Now()}}
-	resp, err := server.SendAnalyticsPulse(context.Background(), mixed)
-	require.NoError(t, err)
-	assert.True(t, resp.Success)
+	_, err = server.SendAnalyticsPulse(edgeCtx("default"), mixed)
+	assert.Equal(t, codes.Unavailable, status.Code(err))
 	assert.Empty(t, stagedCapture(t, db))
+	var toolCalls int64
+	require.NoError(t, db.Model(&models.ToolCallRecord{}).Count(&toolCalls).Error)
+	assert.Zero(t, toolCalls, "nothing stored before the retry")
 }
 
 func TestBearerMatches(t *testing.T) {

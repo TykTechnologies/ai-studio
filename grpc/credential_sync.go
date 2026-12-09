@@ -24,6 +24,11 @@ import (
 // SyncCredentials implements the RPC: the handler registered with
 // credsync.Register, or Unimplemented.
 func (s *ControlServer) SyncCredentials(req *pb.CredentialSyncRequest, stream grpc.ServerStreamingServer[pb.CredentialSyncPage]) error {
+	// Only for an edge of the credential's namespace: the handler answers
+	// for the edge's registered namespace, so it must be that one.
+	if _, err := s.callerNamespace(stream.Context(), req.EdgeNamespace, req.EdgeId); err != nil {
+		return err
+	}
 	h := credsync.Registered()
 	if h == nil {
 		return status.Error(codes.Unimplemented, "credential sync is not available on this control plane")

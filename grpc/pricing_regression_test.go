@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -275,7 +274,7 @@ func TestPricingRegression_EdgeRowsRepricedLikeEmbedded(t *testing.T) {
 				Vendor: vendor, StatusCode: 200, RequestTokens: 1000, ResponseTokens: 200, TotalTokens: 1200,
 				Cost: cost, Currency: "EUR", PriceMultiplier: mult, Timestamp: timestamppb.New(now.Add(at))}
 		}
-		resp, err := server.SendAnalyticsPulse(context.Background(), &pb.AnalyticsPulse{
+		resp, err := server.SendAnalyticsPulse(edgeCtx("default"), &pb.AnalyticsPulse{
 			EdgeId: "edge-1", EdgeNamespace: "default", SequenceNumber: 1, TotalRecords: 2,
 			AnalyticsEvents: []*pb.AnalyticsEvent{event("sync", protobuf.Float64(1), 0), event("batch", protobuf.Float64(0.5), time.Second)},
 		})

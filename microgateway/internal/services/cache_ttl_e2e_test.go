@@ -57,7 +57,7 @@ func TestCacheWrite1h_HubPriceToEdgeAndEdgeUsageToHub(t *testing.T) {
 			require.NoError(t, hub.Create(&llm).Error)
 
 			// A push: the edge applies the hub's snapshot.
-			snap, err := server.GetFullConfiguration(context.Background(), &pb.ConfigurationRequest{})
+			snap, err := server.GetFullConfiguration(studiogrpc.EdgeContext(context.Background(), "default"), &pb.ConfigurationRequest{})
 			require.NoError(t, err)
 			require.NoError(t, NewEdgeSyncService(edge, "").SyncConfiguration(snap))
 			var stored database.ModelPrice

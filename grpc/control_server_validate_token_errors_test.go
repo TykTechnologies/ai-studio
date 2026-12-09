@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"testing"
 
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
@@ -29,7 +28,7 @@ func TestControlServer_ValidateToken_DatabaseErrorsAreNotRejections(t *testing.T
 			createTestCredentialAndApp(db, token)
 			require.NoError(t, db.Exec("DROP TABLE "+table).Error)
 
-			resp, err := server.ValidateToken(context.Background(), &pb.TokenValidationRequest{
+			resp, err := server.ValidateToken(requestCtx("test"), &pb.TokenValidationRequest{
 				Token: token, EdgeId: "edge-001", EdgeNamespace: "test",
 			})
 
