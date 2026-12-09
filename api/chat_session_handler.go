@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -126,6 +127,12 @@ func (a *API) acquireChatSession(c *gin.Context, sessionID string, mode chat_ses
 		jsonError(c, http.StatusConflict, "Session mismatch", "Session is not a chat session")
 		return nil, nil, false
 	}
+	if cs.UserID() != userID {
+		// Another user's live session: as if it did not exist.
+		rel()
+		jsonError(c, http.StatusNotFound, "Session not found", "Chat session does not exist and could not be loaded")
+		return nil, nil, false
+	}
 	if mode != chat_session.OutputModeAny && cs.OutputMode() != mode {
 		// A session reloaded through a mutation endpoint starts in raw mode;
 		// the v2 client may take it over as long as nobody else holds it and
@@ -156,8 +163,12 @@ func (a *API) HandleChatSSE(c *gin.Context) {
 	}
 
 	chat, err := a.service.GetChatByID(uint(chatID))
-	if err != nil {
+	if err != nil || !a.hasChatAccess(thisUser.ID, chat.ID) {
 		jsonError(c, http.StatusNotFound, "Chat not found", "No chat found with the provided ID")
+		return
+	}
+	if sid := c.Query("session_id"); sid != "" && !a.sessionBelongsTo(sid, thisUser.ID) {
+		jsonError(c, http.StatusNotFound, "Session not found", "Chat session does not exist and could not be loaded")
 		return
 	}
 
@@ -201,6 +212,11 @@ func (a *API) HandleChatSSE(c *gin.Context) {
 			return
 		}
 		cs, isChat := hs.(*chat_session.ChatSession)
+		if isChat && cs.UserID() != uint(userID) {
+			rel()
+			sendSSEMessage(c.Writer, eventError, "Failed to load existing session")
+			return
+		}
 		if !isChat || cs.OutputMode() != chat_session.OutputModeRaw {
 			rel()
 			sendSSEMessage(c.Writer, eventError, "Session is attached to a different chat API version")
@@ -350,6 +366,13 @@ func handleSSEOutgoingMessages(w http.ResponseWriter, cs *chat_session.ChatSessi
 }
 
 func (a *API) loadExistingSession(sessionID string, userID uint) (*chat_session.ChatSession, error) {
+	// Only the owner's own persisted session loads, and only while the user
+	// may still use its chat. Checked before the history is opened, which
+	// would otherwise create a record for an unknown session ID.
+	record, err := a.service.GetChatHistoryRecordBySessionID(sessionID)
+	if err != nil || record.UserID != userID || !a.hasChatAccess(userID, record.ChatID) {
+		return nil, errChatSessionNotFound
+	}
 	history := chat_session.NewGormChatMessageHistory(a.service.DB, sessionID, 0, userID, "")
 	chatFromHistory, err := history.GetAssociatedChat(context.Background())
 	if err != nil {
@@ -591,6 +614,9 @@ func readFileContents(file multipart.File) ([]byte, error) {
 func (a *API) editMessageInChatSession(c *gin.Context) {
 	sessionID := c.Param("session_id")
 	msgIDStr := c.Param("message_id")
+	if !a.assertSessionOwner(c, sessionID) {
+		return
+	}
 
 	var req struct {
 		NewContent json.RawMessage `json:"new_content" binding:"required"`
@@ -629,4 +655,33 @@ func (a *API) editMessageInChatSession(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "Message updated"})
+}
+
+// errChatSessionNotFound: the session does not exist, belongs to another
+// user, or its chat is no longer available to the user. Callers answer 404
+// whichever it is.
+var errChatSessionNotFound = errors.New("chat session not found")
+
+// hasChatAccess reports whether userID may use the chat: it is among the
+// chats their groups give them (every chat in CE), or they are an admin.
+func (a *API) hasChatAccess(userID, chatID uint) bool {
+	ok, err := a.service.CanAccessChat(userID, chatID)
+	if err != nil {
+		slog.Error("chat access: failed to check entitlement", "user_id", userID, "chat_id", chatID, "error", err)
+		return false
+	}
+	return ok
+}
+
+// sessionBelongsTo reports whether sessionID is userID's chat session: a
+// live one by its own user, whether or not its history record exists yet,
+// a dormant one by its history record.
+func (a *API) sessionBelongsTo(sessionID string, userID uint) bool {
+	if hs, live := getChatHub().Get(sessionID); live {
+		if cs, isChat := hs.(*chat_session.ChatSession); isChat {
+			return cs.UserID() == userID
+		}
+	}
+	record, err := a.service.GetChatHistoryRecordBySessionID(sessionID)
+	return err == nil && record.UserID == userID
 }

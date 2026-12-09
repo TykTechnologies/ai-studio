@@ -193,7 +193,12 @@ func TestChatSessionProject_ChargedPerTurn(t *testing.T) {
 func TestChatSessionProject_CreateV2Refused(t *testing.T) {
 	f := newChatProjectFixture(t)
 	f.api.service.Projects = enabledProjects{}
-	chat := &models.Chat{Name: "room"}
+	// The chat is given to a team the user is in (Enterprise checks the
+	// chat entitlement first), so the refusal is the project's.
+	team := &models.Group{Name: "room team"}
+	require.NoError(t, f.api.service.DB.Create(team).Error)
+	require.NoError(t, f.api.service.AddUserToGroup(f.user.ID, team.ID))
+	chat := &models.Chat{Name: "room", Groups: []models.Group{*team}}
 	require.NoError(t, f.api.service.DB.Create(chat).Error)
 	var before int64
 	require.NoError(t, f.api.service.DB.Model(&models.ChatHistoryRecord{}).Count(&before).Error)

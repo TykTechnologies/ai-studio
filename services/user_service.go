@@ -790,6 +790,32 @@ func (ue *UserEntitlements) HasToolAccess(toolID uint) bool {
 	return false
 }
 
+// CanAccessChat reports whether the user may open the chat: admins may open
+// any; other users the chats their groups are given (every chat in CE). It
+// gives the same answer as the chats in GetUserEntitlements with one count
+// query, without loading the user's catalogues and chats.
+func (s *Service) CanAccessChat(userID, chatID uint) (bool, error) {
+	user, err := s.GetUserByID(userID)
+	if err != nil {
+		return false, fmt.Errorf("failed to get user: %w", err)
+	}
+	if user.IsAdmin {
+		return true, nil
+	}
+	q := s.DB.Model(&models.Chat{}).Where("chats.id = ?", chatID)
+	if s.GroupAccessService.IsFilteringEnabled() {
+		q = q.Joins("JOIN chat_groups ON chat_groups.chat_id = chats.id").
+			Joins("JOIN user_groups ON user_groups.group_id = chat_groups.group_id").
+			Joins("JOIN groups ON groups.id = user_groups.group_id AND groups.deleted_at IS NULL").
+			Where("user_groups.user_id = ?", userID)
+	}
+	var n int64
+	if err := q.Count(&n).Error; err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 // GetUserEntitlements retrieves all entitlements for a given user
 // CE: Returns all catalogues (no filtering)
 // ENT: Returns catalogues filtered by user's group memberships
