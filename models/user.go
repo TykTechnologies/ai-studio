@@ -454,7 +454,7 @@ func (u *User) UpdateGroupMemberships(db *gorm.DB, groupIDs ...string) error {
 		return fmt.Errorf("failed to update user group memberships: %w", err)
 	}
 
-	return nil
+	return PruneGroupOwners(db)
 }
 
 func (u *User) ParseGroupAssociations(groupIDs []uint) {
@@ -491,11 +491,17 @@ func (u *User) ReplaceGroupAssociation(db *gorm.DB, groups []Group) error {
 	if u.IsServiceAccount() && len(groups) > 0 {
 		return ErrServiceAccountTeams
 	}
-	return db.Model(u).Association("Groups").Replace(groups)
+	if err := db.Model(u).Association("Groups").Replace(groups); err != nil {
+		return err
+	}
+	return PruneGroupOwners(db)
 }
 
 func (u *User) DeleteGroupAssociation(db *gorm.DB) error {
-	return db.Model(u).Association("Groups").Clear()
+	if err := db.Model(u).Association("Groups").Clear(); err != nil {
+		return err
+	}
+	return PruneGroupOwners(db)
 }
 
 // RefuseServiceAccountMembers returns ErrServiceAccountTeams when any of

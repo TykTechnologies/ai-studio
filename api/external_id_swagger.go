@@ -573,3 +573,89 @@ func swaggerProjectByExternalIDPut() {}
 // @Router /projects/by-external-id/{external_id} [get]
 // @Security BearerAuth
 func swaggerProjectByExternalIDGet() {}
+
+// @Summary Create or update the spend anomaly settings by external_id
+// @Description Idempotent apply of the one settings row: creates it (201), takes over a stored row that has no external_id, or updates it (200); an unchanged body writes nothing (200). Takes the PUT /spend-anomaly-settings input (enabled is required). Settings managed under another external_id are a 409. 404 while SPEND_ANOMALIES_ENABLED is off.
+// @Tags spend-anomalies
+// @Accept json
+// @Produce json
+// @Param external_id path string true "The caller-defined ID (URL-encoded; may contain /)"
+// @Param body body SpendAnomalySettingsInput true "The settings, plus optional managed_by"
+// @Success 200 {object} SpendAnomalySettingsResponse
+// @Success 201 {object} SpendAnomalySettingsResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
+// @Router /spend-anomaly-settings/by-external-id/{external_id} [put]
+// @Security BearerAuth
+func swaggerSpendAnomalySettingsByExternalIDPut() {}
+
+// @Summary Get the spend anomaly settings by external_id
+// @Description The settings stored under this external_id. The ETag header carries their resource_version.
+// @Tags spend-anomalies
+// @Produce json
+// @Param external_id path string true "The caller-defined ID (URL-encoded; may contain /)"
+// @Success 200 {object} SpendAnomalySettingsResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /spend-anomaly-settings/by-external-id/{external_id} [get]
+// @Security BearerAuth
+func swaggerSpendAnomalySettingsByExternalIDGet() {}
+
+// @Summary Delete the spend anomaly settings by external_id
+// @Description Removes the settings stored under this external_id, so the defaults apply again: 204, also when there are none.
+// @Tags spend-anomalies
+// @Param external_id path string true "The caller-defined ID (URL-encoded; may contain /)"
+// @Success 204 "No Content"
+// @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
+// @Router /spend-anomaly-settings/by-external-id/{external_id} [delete]
+// @Security BearerAuth
+func swaggerSpendAnomalySettingsByExternalIDDelete() {}
+
+// @Summary Create or update a spend anomaly mute by external_id
+// @Description Idempotent apply of the whole mute: creates it (201, validated as a POST) or updates it (200); an unchanged body writes nothing (200). An update may keep a start in the past and revives a cancelled mute; it cannot change the scope (400). 404 while SPEND_ANOMALIES_ENABLED is off.
+// @Tags spend-anomalies
+// @Accept json
+// @Produce json
+// @Param external_id path string true "The caller-defined ID (URL-encoded; may contain /)"
+// @Param body body SpendAnomalyMuteInput true "The mute, plus optional managed_by"
+// @Success 200 {object} SpendAnomalyMuteResponse
+// @Success 201 {object} SpendAnomalyMuteResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
+// @Router /spend-anomaly-mutes/by-external-id/{external_id} [put]
+// @Security BearerAuth
+func swaggerSpendAnomalyMuteByExternalIDPut() {}
+
+// @Summary Get a spend anomaly mute by external_id
+// @Description The mute with this external_id. The ETag header carries its resource_version.
+// @Tags spend-anomalies
+// @Produce json
+// @Param external_id path string true "The caller-defined ID (URL-encoded; may contain /)"
+// @Success 200 {object} SpendAnomalyMuteResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /spend-anomaly-mutes/by-external-id/{external_id} [get]
+// @Security BearerAuth
+func swaggerSpendAnomalyMuteByExternalIDGet() {}
+
+// @Summary Cancel a spend anomaly mute by external_id
+// @Description Cancels the mute with this external_id: 204, also when there is none. A later PUT under the same external_id revives it.
+// @Tags spend-anomalies
+// @Param external_id path string true "The caller-defined ID (URL-encoded; may contain /)"
+// @Success 204 "No Content"
+// @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
+// @Router /spend-anomaly-mutes/by-external-id/{external_id} [delete]
+// @Security BearerAuth
+func swaggerSpendAnomalyMuteByExternalIDDelete() {}

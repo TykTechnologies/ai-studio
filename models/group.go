@@ -1,6 +1,12 @@
 package models
 
-import "github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+import (
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
 
 const (
 	DefaultGroupID   uint   = 1 // Deprecated: Use name-based lookup instead
@@ -74,7 +80,13 @@ func (g *Group) Update(db *gorm.DB) error {
 }
 
 func (g *Group) ReplaceAssociation(db *gorm.DB, associationName string, values interface{}) error {
-	return db.Model(g).Association(associationName).Replace(values)
+	if err := db.Model(g).Association(associationName).Replace(values); err != nil {
+		return err
+	}
+	if associationName == "Users" {
+		return PruneGroupOwners(db)
+	}
+	return nil
 }
 
 func (g *Group) Delete(db *gorm.DB) error {
@@ -89,7 +101,59 @@ func (g *Group) AddUser(db *gorm.DB, user *User) error {
 }
 
 func (g *Group) RemoveUser(db *gorm.DB, user *User) error {
-	return db.Model(g).Association("Users").Delete(user)
+	if err := db.Model(g).Association("Users").Delete(user); err != nil {
+		return err
+	}
+	return PruneGroupOwners(db)
+}
+
+// ErrGroupOwnerNotMember refuses a team owner who is not a member.
+var ErrGroupOwnerNotMember = errors.New("a team owner must be a member of the team")
+
+// PruneGroupOwners deletes every ownership whose user is no longer a member
+// of the team: removing a member removes their ownership. Every writer of
+// team membership calls it.
+func PruneGroupOwners(db *gorm.DB) error {
+	return db.Exec(`DELETE FROM group_owners WHERE NOT EXISTS (SELECT 1 FROM user_groups
+		WHERE user_groups.group_id = group_owners.group_id AND user_groups.user_id = group_owners.user_id)`).Error
+}
+
+// GroupOwnerIDs returns the team's owners, in id order.
+func GroupOwnerIDs(db *gorm.DB, groupID uint) ([]uint, error) {
+	ids := []uint{}
+	err := db.Table("group_owners").Where("group_id = ?", groupID).Order("user_id").Pluck("user_id", &ids).Error
+	return ids, err
+}
+
+// SetGroupOwners replaces the team's owners. Each must be a member
+// (ErrGroupOwnerNotMember).
+func SetGroupOwners(db *gorm.DB, groupID uint, ownerIDs []uint) error {
+	if len(ownerIDs) > 0 {
+		var members []uint
+		if err := db.Table("user_groups").Where("group_id = ? AND user_id IN ?", groupID, ownerIDs).
+			Pluck("user_id", &members).Error; err != nil {
+			return err
+		}
+		for _, id := range ownerIDs {
+			if !slices.Contains(members, id) {
+				return fmt.Errorf("%w: user %d", ErrGroupOwnerNotMember, id)
+			}
+		}
+	}
+	if err := db.Exec("DELETE FROM group_owners WHERE group_id = ?", groupID).Error; err != nil {
+		return err
+	}
+	seen := map[uint]bool{}
+	for _, id := range ownerIDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if err := db.Exec("INSERT INTO group_owners (group_id, user_id) VALUES (?, ?)", groupID, id).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (g *Group) GetGroupUsers(db *gorm.DB) error {
@@ -284,6 +348,9 @@ func (g *Group) GetAssociationsToUpdate(userIDs, catalogueIDs, dataCatalogueIDs,
 }
 
 func (g *Group) ClearAssociations(db *gorm.DB) error {
+	if err := db.Exec("DELETE FROM group_owners WHERE group_id = ?", g.ID).Error; err != nil {
+		return err
+	}
 	if err := db.Model(g).Association("Users").Clear(); err != nil {
 		return err
 	}

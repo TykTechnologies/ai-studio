@@ -83,20 +83,24 @@ func TestResolveManual_Postgres(t *testing.T) {
 	})
 }
 
-// A mute over an open anomaly emits status_changed (muted) with the mute's
-// reason and period and leaves the anomaly as it is; a scope without an open
-// anomaly emits nothing.
-func TestMuteCreated_Postgres(t *testing.T) {
+// A mute created over an open anomaly emits status_changed (muted) with the
+// mute's reason and period, in the mute's transaction, and leaves the
+// anomaly as it is; a scope without an open anomaly emits nothing.
+func TestCreateMute_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s, _ := newTestStore(db)
 		ctx := context.Background()
 		a := openOne(t, s, db)
 		mute := models.SpendAnomalyMute{ScopeType: "app", ScopeID: 7, StartsAt: t0.Add(2 * time.Hour),
 			EndsAt: t0.Add(6 * time.Hour), Reason: "load test", CreatedBy: 4}
-		require.NoError(t, s.MuteCreated(ctx, mute))
+		require.NoError(t, s.CreateMute(ctx, &mute))
+		assert.NotZero(t, mute.ID)
 		other := mute
-		other.ScopeID = 8
-		require.NoError(t, s.MuteCreated(ctx, other))
+		other.ID, other.ScopeID = 0, 8
+		require.NoError(t, s.CreateMute(ctx, &other))
+		var n int64
+		require.NoError(t, db.Model(&models.SpendAnomalyMute{}).Count(&n).Error)
+		assert.Equal(t, int64(2), n)
 
 		rows := outbox(t, db)
 		require.Equal(t, []string{TopicOpened, TopicStatusChanged}, topics(rows))

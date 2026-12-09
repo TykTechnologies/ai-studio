@@ -851,6 +851,10 @@ func New(opts Options) (_ *Studio, err error) {
 		return cluster.Snapshot(ctx, s.db, nodeID, s.clusterLog, s.relay)
 	})
 	s.api.SetDatabaseReadyGrace(conf.DatabaseReadyGrace)
+	if s.spendAnomalies != nil {
+		// The evaluator's floors join when it does (S1-d).
+		s.api.SetSpendAnomalies(s.spendAnomalies.store, nil)
+	}
 	if tracker := dbstate.For(s.db); tracker != nil {
 		metrics.SetDatabaseState(func() (bool, int64) {
 			st := tracker.Status()

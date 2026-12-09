@@ -76,33 +76,6 @@ func (s *Store) act(ctx context.Context, id, actorID uint, reason string, action
 	return &a, nil
 }
 
-// MuteCreated tells the holders of the muted scope's open anomalies: each
-// emits cost.anomaly.status_changed (action muted, with the mute's reason,
-// creator and period). The anomaly itself is left as it is; detection skips
-// the scope while the mute lasts (EC-40). A scope without an open anomaly
-// emits nothing (the mute itself is audited by the API).
-func (s *Store) MuteCreated(ctx context.Context, mute models.SpendAnomalyMute) error {
-	return s.tx(ctx, func(w *writer) error {
-		var open []models.SpendAnomaly
-		if err := w.locked().Where("scope_type = ? AND scope_id = ? AND status IN ?",
-			mute.ScopeType, mute.ScopeID, openStatuses).Order("id").Find(&open).Error; err != nil {
-			return fmt.Errorf("load open spend anomalies: %w", err)
-		}
-		at := s.now().UTC()
-		starts, ends := mute.StartsAt.UTC(), mute.EndsAt.UTC()
-		for i := range open {
-			change := &EventChange{
-				Action: ActionMuted, ActorID: mute.CreatedBy, Reason: mute.Reason,
-				StartsAt: &starts, EndsAt: &ends,
-			}
-			if err := w.emit(&open[i], TopicStatusChanged, change, at); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
 // resolveOpen resolves every open or acknowledged anomaly matching where
 // with reason (scope removal, edition change). Rows are locked in id order,
 // so two sweeps over overlapping scopes do not deadlock; one resolved by a

@@ -457,3 +457,18 @@ func (s *Service) UpdateGroupCatalogues(id uint, catalogueIDs, dataCatalogueIDs,
 
 	return tx.Commit().Error
 }
+
+// GroupOwnerIDs returns the team's owners (models.GroupOwnerIDs).
+func (s *Service) GroupOwnerIDs(groupID uint) ([]uint, error) {
+	return models.GroupOwnerIDs(s.DB, groupID)
+}
+
+// SetGroupOwners replaces the team's owners, who receive its spend anomaly
+// notifications and see its anomalies. Each must be a member
+// (models.ErrGroupOwnerNotMember); removing a member later removes their
+// ownership.
+func (s *Service) SetGroupOwners(groupID uint, ownerIDs []uint) error {
+	return s.DB.Transaction(func(tx *gorm.DB) error {
+		return models.SetGroupOwners(tx, groupID, ownerIDs)
+	})
+}

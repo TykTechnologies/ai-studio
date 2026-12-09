@@ -275,6 +275,15 @@ type externalIDRoutes[T any] struct {
 	api *API
 	// resource is the path segment and the authz resource ("model-prices").
 	resource string
+	// permResource, when set, is the authz resource instead of resource,
+	// whose read and write actions also cover DELETE (spend anomaly
+	// settings and mutes are spend-anomalies, which has no delete action).
+	permResource string
+	// resolve, when set, finds the id of the object with an external_id
+	// instead of services.ResolveExternalID, for a table outside the
+	// external-ID registry (one without deleted_at); not found is
+	// services.ErrExternalIDNotFound.
+	resolve func(c *gin.Context, extID string) (uint, error)
 	// kind is the services kind (table, event object type).
 	kind services.ExternalKind
 	// decode binds (ShouldBindBodyWith) and validates the request body,
@@ -317,6 +326,12 @@ func registerExternalIDRoutes[T any](r *permRouter, h externalIDRoutes[T]) {
 	h.mustBeComplete()
 	h.api = r.api
 	path := "/" + h.resource + "/by-external-id/*" + externalIDParam
+	if h.permResource != "" {
+		r.PUT(path, authz.Write(h.permResource), h.put)
+		r.GET(path, authz.Read(h.permResource), h.get)
+		r.DELETE(path, authz.Write(h.permResource), h.delete)
+		return
+	}
 	r.PUT(path, authz.Write(h.resource), h.put)
 	r.GET(path, authz.Read(h.resource), h.get)
 	r.DELETE(path, authz.Delete(h.resource), h.delete)
@@ -356,7 +371,13 @@ func (h externalIDRoutes[T]) serializeFor(c *gin.Context, obj *T) interface{} {
 
 // lookup resolves extID to the live object, nil when there is none.
 func (h externalIDRoutes[T]) lookup(c *gin.Context, a *API, extID string) (*T, error) {
-	id, err := services.ResolveExternalID(a.service.DB, h.kind, extID)
+	resolve := func(c *gin.Context, extID string) (uint, error) {
+		return services.ResolveExternalID(a.service.DB, h.kind, extID)
+	}
+	if h.resolve != nil {
+		resolve = h.resolve
+	}
+	id, err := resolve(c, extID)
 	if errors.Is(err, services.ErrExternalIDNotFound) {
 		return nil, nil
 	}
@@ -469,7 +490,9 @@ func (h externalIDRoutes[T]) delete(c *gin.Context) {
 		a.writeExternalIDError(c, h.kind, extID, err)
 		return
 	}
-	if a.service.SystemEvents != nil {
+	// Kinds outside the registry (h.resolve) are not system objects and
+	// raise no system.*.deleted event.
+	if a.service.SystemEvents != nil && h.resolve == nil {
 		a.service.SystemEvents.EmitObjectDeleted(string(h.kind), h.idOf(obj), currentUserID(c), extID)
 	}
 	c.Status(http.StatusNoContent)

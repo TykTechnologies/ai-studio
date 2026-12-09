@@ -128,6 +128,8 @@ type GroupAttributes struct {
 	DataCatalogues []DataCatalogueResponse `json:"data_catalogues,omitempty"`
 	ToolCatalogues []ToolCatalogueResponse `json:"tool_catalogues,omitempty"`
 	Roles          []rbac.RoleSummary      `json:"roles,omitempty"`
+	// OwnerIDs are the team's owners (members), set on create and update.
+	OwnerIDs []uint `json:"owner_ids"`
 
 	ExternalRefAttributes
 }
