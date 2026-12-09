@@ -23,8 +23,9 @@ The env files in `confs/` ship with `__REPLACE_WITH_…__` placeholders instead 
 To fill them all in one go, run this from the `quickstart/` directory. Each placeholder gets one fresh value in every file, so the pairs that must match do:
 
 ```bash
-for p in RANDOM_SECRET_KEY:32 RANDOM_TOKEN:16 RANDOM_32B_KEY:16 RANDOM_SECRET:32; do
-  sed -i.bak "s/__REPLACE_WITH_${p%%:*}__/$(openssl rand -hex ${p##*:})/g" confs/*.env
+for p in RANDOM_SECRET_KEY:hex:32 RANDOM_TOKEN:hex:16 RANDOM_32B_KEY:base64:24 RANDOM_SECRET:hex:32; do
+  IFS=: read -r name format bytes <<<"$p"
+  sed -i.bak "s|__REPLACE_WITH_${name}__|$(openssl rand -"$format" "$bytes")|g" confs/*.env
 done
 rm confs/*.env.bak
 grep -l __REPLACE_WITH_ confs/*.env || echo "All placeholders replaced"
