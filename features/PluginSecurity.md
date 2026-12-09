@@ -230,9 +230,14 @@ OCI_PLUGINS_PUBKEY_FILE_COSIGN=/etc/ai-studio/cosign.pub
 
 # 5. Environment variable reference
 # Reference: "env:OCI_PLUGINS_PUBKEY_CI"
+# Forms 3 (file:), 4 and 5 are for configured default keys only: a ?pubkey=
+# in a plugin command using them is refused (ociplugins.CommandKeyID) unless
+# that exact reference is a configured default key.
 
 # 6. The embedded Tyk key: "embedded:default" (always the first default key)
 ```
+
+**Command-supplied pins and keys** (`OCIPluginClient.checkPinAndKey`, in `FetchPlugin` and `GetPlugin` before any registry or cache access): with a security service that reports `VerifiesSignatures() == false` (Community Edition) a reference without a digest is refused (`ErrDigestRequired`); and `?pubkey=` must pass `CommandKeyID`. CE marketplace installs refuse an entry with no `OCIDigest`.
 
 **Which key is tried** (`OCIPluginClient.signatureKeys`): a command with `?pubkey=` is checked with that key only. A command without it (every marketplace install) is checked with each configured default key in turn (`DefaultPublicKeys`, from `LoadPublicKeysFromEnv`: the embedded Tyk key first, then `OCI_PLUGINS_PUBKEY_<n>`, named and file keys), for the index and then the platform-manifest fallback; the first key that verifies wins. Operators trust a third-party publisher by adding its key on Studio and every gateway, never by editing the install command; adding a key therefore lets it verify any unpinned plugin. The key that verified is recorded in the cache metadata (`SignatureKey`). A cache hit with `?pubkey=` needs that exact key recorded; one without needs the recorded key to still be configured, so removing a key revokes the plugins it verified (`""`, recorded by releases before this, is the default key and stays valid). The cache records the key ID, not the key's fingerprint, so replacing the PEM behind an existing name is not detected (midsommar-clean-0388).
 
