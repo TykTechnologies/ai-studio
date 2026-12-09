@@ -55,7 +55,7 @@ A tool is a chat capability first. It can also be opened to [Apps](./apps.md) on
 |---|---|---|
 | **Chat** | LLMs invoke the tool's operations during conversations. This is the primary use case. | Always on |
 | **REST API** | Developers call the tool's operations over HTTP at `/tools/{slug}`, with their App credential. | Off for a new tool |
-| **MCP** | MCP clients such as Claude Desktop connect to the tool at `/tools/{slug}/mcp`, with the App credential or by signing in with OAuth. The tool's operations become MCP tools. | Off for a new tool |
+| **MCP** | MCP clients such as Claude Desktop connect to the tool at `/tools/{slug}/mcp`, with the App credential or by [signing in with OAuth](./mcp-oauth.md). The tool's operations become MCP tools. | Off for a new tool |
 
 The switches are on the tool form and in the last step of the import wizard, under **Access methods**, together with the gateway URL of each method that is on. The Tools list shows them in its **Access** column. Tools that existed before the switches were introduced keep both methods on.
 
