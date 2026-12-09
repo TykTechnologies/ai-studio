@@ -186,10 +186,18 @@ describe("GuardrailConfigForm", () => {
     expect(screen.getByText(/Fail closed blocks every request while the provider is unreachable/)).toBeInTheDocument();
   });
 
-  it("names the response-filter fail-mode default as letting the response through", async () => {
+  // E-M3: a new response filter fails closed unless told otherwise.
+  it("names the response-filter fail-mode default as blocking the response", async () => {
     render(<Harness initial={emptyGuardrailConfig()} responseFilter />);
     await screen.findByTestId("guardrail-detector-secrets");
-    expect(screen.getByText("Let the response through (default)")).toBeInTheDocument();
+    expect(screen.getByText("Block the response (default)")).toBeInTheDocument();
+    expect(screen.queryByText("Let the response through (default)")).not.toBeInTheDocument();
+  });
+
+  it("names closed as a response shadow filter's default fail mode", async () => {
+    render(<Harness initial={{ ...emptyGuardrailConfig(), on_detect: "log", shadow: true }} responseFilter />);
+    expect(await screen.findByTestId("guardrail-fail-mode-help")).toHaveTextContent("never blocks or changes traffic");
+    expect(screen.getByRole("combobox", { name: "If the provider fails" })).toHaveTextContent("Record as closed (default)");
   });
 
   it("explains that connection URLs resolve from the gateway's network, not the browser", async () => {

@@ -1067,13 +1067,13 @@ const GuardrailConfigForm = ({ value, onChange, responseFilter = false, errors =
               onChange={(e) => update({ fail_mode: e.target.value })}
               inputProps={{ "data-testid": "guardrail-fail-mode" }}
             >
-              {/* Server default: closed for request filters, open for response filters. */}
+              {/* Server default: closed on both sides (E-M3; response filters defaulted to open before 2.4). */}
               {/* o4a.8: a shadow filter never changes traffic; its fail mode only labels guardrail.error events. */}
               <MenuItem value="">
                 {config.shadow
-                  ? `Record as ${responseFilter ? "open" : "closed"} (default)`
+                  ? "Record as closed (default)"
                   : responseFilter
-                  ? "Let the response through (default)"
+                  ? "Block the response (default)"
                   : "Block the request (default)"}
               </MenuItem>
               <MenuItem value="closed">{config.shadow ? "Record as closed" : responseFilter ? "Block the response" : "Block the request"}</MenuItem>
