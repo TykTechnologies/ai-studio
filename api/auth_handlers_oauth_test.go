@@ -253,6 +253,12 @@ func performOAuthRequest(r http.Handler, method, path string, body interface{}, 
 	return w
 }
 
+// A valid PKCE pair: testPKCEChallenge is BASE64URL(SHA256(testPKCEVerifier)).
+const (
+	testPKCEVerifier  = "dBjftJeZ4CVP-mJ92K9DJDvNPTd2fVqyrTBTXOM1gFM"
+	testPKCEChallenge = "jYV73r05ElA7kELVxUfh0YnmFufGR8j_IzmgF1F9pIk"
+)
+
 var testUserGlobal = &models.User{Model: gorm.Model{ID: 1}, Email: "testuser@example.com", Name: "Test User", IsAdmin: false}
 
 // Helper to ensure user exists in DB for tests
@@ -390,14 +396,14 @@ func TestHandleOAuthAuthorize_ConsentRedirectKeepsSitePath(t *testing.T) {
 			mockAuthSvc.SimulateAuthError = nil
 
 			clientSvc := services.NewOAuthClientService(testDB)
-			testClient, _, err := clientSvc.CreateClient(fmt.Sprintf("AuthzPathClient%d", i), []string{"http://client.example.com/callback"}, &currentUser.ID, "mcp")
+			testClient, _, err := clientSvc.CreateClient(fmt.Sprintf("AuthzPathClient%d", i), []string{"https://client.example.com/callback"}, &currentUser.ID, "mcp")
 			require.NoError(t, err)
 
 			appConf := config.Get("")
 			originalSiteURL := appConf.SiteURL
 			appConf.SiteURL = tc.siteURL
 			defer func() { appConf.SiteURL = originalSiteURL }()
-			authURL := "/oauth/authorize?response_type=code&client_id=" + testClient.ClientID + "&redirect_uri=" + url.QueryEscape("http://client.example.com/callback") + "&code_challenge=challenge&code_challenge_method=S256&scope=mcp&state=123"
+			authURL := "/oauth/authorize?response_type=code&client_id=" + testClient.ClientID + "&redirect_uri=" + url.QueryEscape("https://client.example.com/callback") + "&code_challenge=" + testPKCEChallenge + "&code_challenge_method=S256&scope=mcp&state=123"
 			w := performOAuthRequest(router, "GET", authURL, nil, nil)
 			require.Equal(t, http.StatusFound, w.Code, "Body: "+w.Body.String())
 			location := w.Header().Get("Location")
@@ -415,14 +421,14 @@ func TestHandleOAuthAuthorize_SuccessRedirectsToConsent(t *testing.T) {
 	mockAuthSvc.SimulateAuthError = nil
 
 	clientSvc := services.NewOAuthClientService(testDB)
-	testClient, _, err := clientSvc.CreateClient("AuthzTestClient", []string{"http://client.example.com/callback"}, &currentUser.ID, "mcp")
+	testClient, _, err := clientSvc.CreateClient("AuthzTestClient", []string{"https://client.example.com/callback"}, &currentUser.ID, "mcp")
 	require.NoError(t, err)
 
 	appConf := config.Get("")
 	originalSiteURL := appConf.SiteURL
 	appConf.SiteURL = "http://dashboard.example.com"
 	defer func() { appConf.SiteURL = originalSiteURL }()
-	authURL := "/oauth/authorize?response_type=code&client_id=" + testClient.ClientID + "&redirect_uri=" + url.QueryEscape("http://client.example.com/callback") + "&code_challenge=challenge&code_challenge_method=S256&scope=mcp&state=123"
+	authURL := "/oauth/authorize?response_type=code&client_id=" + testClient.ClientID + "&redirect_uri=" + url.QueryEscape("https://client.example.com/callback") + "&code_challenge=" + testPKCEChallenge + "&code_challenge_method=S256&scope=mcp&state=123"
 	w := performOAuthRequest(router, "GET", authURL, nil, nil)
 	require.Equal(t, http.StatusFound, w.Code, "Body: "+w.Body.String())
 	location := w.Header().Get("Location")
@@ -499,14 +505,14 @@ func TestHandleOAuthToken_ValidCode(t *testing.T) {
 	require.NoError(t, testDB.Model(&models.Credential{}).Where("id = ?", testApp.CredentialID).Update("active", true).Error)
 
 	oauthClientService := services.NewOAuthClientService(testDB)
-	client, plainSecret, err := oauthClientService.CreateClient("TokenTestClient", []string{"http://client.example.com/cb"}, &dbUser.ID, "mcp")
+	client, plainSecret, err := oauthClientService.CreateClient("TokenTestClient", []string{"https://client.example.com/cb"}, &dbUser.ID, "mcp")
 	require.NoError(t, err)
 
 	authCodeService := services.NewAuthCodeService(testDB)
-	codeVerifier := "testverifier"
+	codeVerifier := testPKCEVerifier
 	realChallenge := helpers.CalculatePKCEChallengeS256(codeVerifier)
 	codeArgs := services.CreateAuthCodeArgs{
-		ClientID: client.ClientID, UserID: dbUser.ID, RedirectURI: "http://client.example.com/cb",
+		ClientID: client.ClientID, UserID: dbUser.ID, RedirectURI: "https://client.example.com/cb",
 		Scope: "mcp", ExpiresIn: 10 * time.Minute, CodeChallenge: realChallenge, CodeChallengeMethod: "S256",
 		AppID: &testApp.ID, // Associate with the created app
 	}
@@ -515,7 +521,7 @@ func TestHandleOAuthToken_ValidCode(t *testing.T) {
 	require.NotNil(t, authCodeInstance)
 
 	form := url.Values{
-		"grant_type": {"authorization_code"}, "code": {codeValue}, "redirect_uri": {"http://client.example.com/cb"},
+		"grant_type": {"authorization_code"}, "code": {codeValue}, "redirect_uri": {"https://client.example.com/cb"},
 		"client_id": {client.ClientID}, "client_secret": {plainSecret}, "code_verifier": {codeVerifier},
 	}
 	w := performOAuthRequest(router, "POST", "/oauth/token", form.Encode(), map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
@@ -558,7 +564,7 @@ func TestHandleGetConsentDetails_Success(t *testing.T) {
 	mockAuthSvc.SimulateAuthError = nil
 
 	clientSvc := services.NewOAuthClientService(testDB)
-	client, _, _ := clientSvc.CreateClient("ConsentTestClient", []string{"http://cb"}, &currentUser.ID, "mcp profile")
+	client, _, _ := clientSvc.CreateClient("ConsentTestClient", []string{"https://cb.example.com/cb"}, &currentUser.ID, "mcp profile")
 	pendingSvc := services.NewPendingAuthRequestService(testDB)
 	pendingReqArgs := services.StorePendingAuthRequestArgs{
 		ClientID: client.ClientID, UserID: currentUser.ID, RedirectURI: "http://cb", Scope: "mcp profile",
@@ -610,10 +616,10 @@ func TestHandleSubmitConsent_Approved(t *testing.T) {
 	require.NoError(t, testDB.Model(&models.Credential{}).Where("id = ?", testApp.CredentialID).Update("active", true).Error)
 
 	clientSvc := services.NewOAuthClientService(testDB)
-	client, _, _ := clientSvc.CreateClient("ConsentSubmitClient", []string{"http://client.com/cb"}, &currentUser.ID, "mcp")
+	client, _, _ := clientSvc.CreateClient("ConsentSubmitClient", []string{"https://client.com/cb"}, &currentUser.ID, "mcp")
 	pendingSvc := services.NewPendingAuthRequestService(testDB)
 	pendingReqArgs := services.StorePendingAuthRequestArgs{
-		ClientID: client.ClientID, UserID: currentUser.ID, RedirectURI: "http://client.com/cb", State: "s123",
+		ClientID: client.ClientID, UserID: currentUser.ID, RedirectURI: "https://client.com/cb", State: "s123",
 		Scope: "mcp", ExpiresIn: 5 * time.Minute, CodeChallenge: "ch", CodeChallengeMethod: "S256",
 	}
 	pendingReq, _ := pendingSvc.StorePendingAuthRequest(pendingReqArgs)
@@ -621,7 +627,7 @@ func TestHandleSubmitConsent_Approved(t *testing.T) {
 	w := performOAuthRequest(router, "POST", "/oauth/submit_consent", input, nil)
 	require.Equal(t, http.StatusFound, w.Code)
 	location := w.Header().Get("Location")
-	require.Contains(t, location, "http://client.com/cb?")
+	require.Contains(t, location, "https://client.com/cb?")
 	require.Contains(t, location, "code=")
 }
 
@@ -634,10 +640,10 @@ func TestHandleSubmitConsent_Denied(t *testing.T) {
 	mockAuthSvc.SimulateAuthError = nil
 
 	clientSvc := services.NewOAuthClientService(testDB)
-	client, _, _ := clientSvc.CreateClient("ConsentDenyClient", []string{"http://client.deny.com/cb"}, &currentUser.ID, "mcp")
+	client, _, _ := clientSvc.CreateClient("ConsentDenyClient", []string{"https://client.deny.com/cb"}, &currentUser.ID, "mcp")
 	pendingSvc := services.NewPendingAuthRequestService(testDB)
 	pendingReqArgs := services.StorePendingAuthRequestArgs{
-		ClientID: client.ClientID, UserID: currentUser.ID, RedirectURI: "http://client.deny.com/cb", State: "denystate",
+		ClientID: client.ClientID, UserID: currentUser.ID, RedirectURI: "https://client.deny.com/cb", State: "denystate",
 		Scope: "mcp", ExpiresIn: 5 * time.Minute, CodeChallenge: "ch", CodeChallengeMethod: "S256",
 	}
 	pendingReq, _ := pendingSvc.StorePendingAuthRequest(pendingReqArgs)
@@ -645,7 +651,7 @@ func TestHandleSubmitConsent_Denied(t *testing.T) {
 	w := performOAuthRequest(router, "POST", "/oauth/submit_consent", input, nil)
 	require.Equal(t, http.StatusFound, w.Code)
 	location := w.Header().Get("Location")
-	require.Contains(t, location, "http://client.deny.com/cb?")
+	require.Contains(t, location, "https://client.deny.com/cb?")
 	require.Contains(t, location, "error=access_denied")
 }
 
@@ -661,7 +667,7 @@ func TestHandleOAuthAuthorize_ScopeValidation(t *testing.T) {
 	mockAuthSvc.SimulateAuthError = nil
 
 	clientSvc := services.NewOAuthClientService(testDB)
-	testClient, _, err := clientSvc.CreateClient("ScopeTestClient", []string{"http://client.example.com/callback"}, &currentUser.ID, "mcp")
+	testClient, _, err := clientSvc.CreateClient("ScopeTestClient", []string{"https://client.example.com/callback"}, &currentUser.ID, "mcp")
 	require.NoError(t, err)
 
 	appConf := config.Get("")
@@ -671,8 +677,8 @@ func TestHandleOAuthAuthorize_ScopeValidation(t *testing.T) {
 
 	authURL := func(scope string) string {
 		return "/oauth/authorize?response_type=code&client_id=" + testClient.ClientID +
-			"&redirect_uri=" + url.QueryEscape("http://client.example.com/callback") +
-			"&code_challenge=challenge&code_challenge_method=S256&state=123&scope=" + url.QueryEscape(scope)
+			"&redirect_uri=" + url.QueryEscape("https://client.example.com/callback") +
+			"&code_challenge=" + testPKCEChallenge + "&code_challenge_method=S256&state=123&scope=" + url.QueryEscape(scope)
 	}
 
 	pendingReqService := services.NewPendingAuthRequestService(testDB)

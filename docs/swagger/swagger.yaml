@@ -1559,6 +1559,24 @@ definitions:
         type: string
       no_apps_message:
         type: string
+      redirect_host:
+        type: string
+      redirect_kind:
+        description: |-
+          RedirectKind is https, loopback or custom_scheme (empty for a URI
+          registered before the redirect policy that it would now refuse).
+        type: string
+      redirect_uri:
+        description: |-
+          RedirectURI is where the authorization code goes on approval, and
+          RedirectHost its host (for a private-use scheme, the scheme and host).
+        type: string
+      redirect_warning:
+        description: |-
+          RedirectWarning is set for anything but https on a named host: a
+          loopback or custom-scheme redirect is received by whichever local
+          program listens on it.
+        type: boolean
       scopes:
         items:
           type: string
@@ -4377,6 +4395,7 @@ definitions:
       redirect_uris:
         items:
           type: string
+        minItems: 1
         type: array
       response_types:
         items:

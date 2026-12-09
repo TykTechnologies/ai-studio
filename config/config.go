@@ -17,6 +17,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails/templates"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
+	"github.com/TykTechnologies/midsommar/v2/pkg/oauthredirect"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ociplugins"
 	"github.com/TykTechnologies/midsommar/v2/services/plugin_security"
 )
@@ -43,6 +44,10 @@ type AppConf struct {
 	// PluginSourcePolicy limits the plugin deployment types (oci, file,
 	// grpc) Studio accepts (AI_STUDIO_PLUGIN_ALLOWED_SOURCES; all when unset).
 	PluginSourcePolicy plugin_security.SourcePolicy `json:"-"`
+	// OAuthRegistration is the redirect URI policy for MCP OAuth client
+	// registration (OAUTH_REGISTRATION_POLICY and
+	// OAUTH_REGISTRATION_REDIRECT_HOSTS; open when unset).
+	OAuthRegistration oauthredirect.Policy `json:"-"`
 	// AllowInternalUpstreams is LLM_UPSTREAM_BLOCK_INTERNAL=false: outbound
 	// connections to internal addresses (LLM upstreams, guardrail providers,
 	// filter HTTP calls) are allowed. The zero value blocks them; studio.New
@@ -924,6 +929,14 @@ func loadFrom(fromEnv bool, getenv func(string) string) *AppConf {
 		if !sourcePolicy.AllowsAll() {
 			cfgLog.Info().Msgf("Plugin sources limited by AI_STUDIO_PLUGIN_ALLOWED_SOURCES: %s", sourcePolicy)
 		}
+	}
+
+	// MCP OAuth client registration: which redirect URIs it accepts. A
+	// security setting, so an invalid value refuses to start.
+	if regPolicy, err := oauthredirect.ParsePolicy(getenv(oauthredirect.EnvPolicy), getenv(oauthredirect.EnvHosts)); err != nil {
+		conf.ConfigErrors = append(conf.ConfigErrors, err)
+	} else {
+		conf.OAuthRegistration = regPolicy
 	}
 
 	// Internal-address blocking for outbound calls (pkg/netguard), on unless

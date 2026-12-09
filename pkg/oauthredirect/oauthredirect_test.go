@@ -1,0 +1,122 @@
+package oauthredirect
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestClassify(t *testing.T) {
+	cases := []struct {
+		uri      string
+		wantKind Kind
+		wantHost string
+	}{
+		{"https://client.example.com/callback", KindHTTPS, "client.example.com"},
+		{"https://client.example.com:8443/cb?x=1", KindHTTPS, "client.example.com:8443"},
+		{"http://localhost:7070/callback", KindLoopback, "localhost:7070"},
+		{"http://LOCALHOST/cb", KindLoopback, "LOCALHOST"},
+		{"http://127.0.0.1:33418/callback", KindLoopback, "127.0.0.1:33418"},
+		{"http://127.8.9.10/cb", KindLoopback, "127.8.9.10"},
+		{"http://[::1]:9000/cb", KindLoopback, "[::1]:9000"},
+		{"https://localhost:3000/cb", KindLoopback, "localhost:3000"},
+		{"cursor://anysphere.cursor-retrieval/oauth/callback", KindCustomScheme, "cursor://anysphere.cursor-retrieval"},
+		{"vscode://vscode.github-authentication/did-authenticate", KindCustomScheme, "vscode://vscode.github-authentication"},
+		{"com.example.app:/oauth2redirect", KindCustomScheme, "com.example.app:"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.uri, func(t *testing.T) {
+			kind, host, err := Classify(tc.uri)
+			if err != nil {
+				t.Fatalf("Classify(%q) refused: %v", tc.uri, err)
+			}
+			if kind != tc.wantKind || host != tc.wantHost {
+				t.Fatalf("Classify(%q) = %s %q, want %s %q", tc.uri, kind, host, tc.wantKind, tc.wantHost)
+			}
+		})
+	}
+}
+
+func TestClassify_Refused(t *testing.T) {
+	for _, uri := range []string{
+		"",
+		" https://client.example.com/cb",
+		"/relative/callback",
+		"client.example.com/cb",
+		"http://client.example.com/callback",
+		"http://10.0.0.5/cb",
+		"http://localhost.evil.com/cb",
+		"http://127.0.0.1.nip.io/cb",
+		"https:///no-host",
+		"https://client.example.com/cb#frag",
+		"https://a.example.com/cb,https://b.example.com/cb",
+		"javascript:alert(document.cookie)",
+		"JavaScript://%0aalert(1)",
+		"data:text/html,<script>alert(1)</script>",
+		"file:///etc/passwd",
+		"vbscript:msgbox(1)",
+		"blob:https://example.com/uuid",
+		"about:blank",
+	} {
+		t.Run(uri, func(t *testing.T) {
+			if _, _, err := Classify(uri); !errors.Is(err, ErrInvalidRedirectURI) {
+				t.Fatalf("Classify(%q) = %v, want ErrInvalidRedirectURI", uri, err)
+			}
+		})
+	}
+}
+
+func TestParsePolicy(t *testing.T) {
+	for _, policy := range []string{"", "open", " OPEN "} {
+		p, err := ParsePolicy(policy, "")
+		if err != nil || p.IsAllowlist() {
+			t.Fatalf("ParsePolicy(%q) = %+v, %v; want open", policy, p, err)
+		}
+	}
+	if _, err := ParsePolicy("closed", ""); err == nil {
+		t.Fatal("an unknown policy must be an error, not a fallback to open")
+	}
+	if _, err := ParsePolicy("allowlist", " , "); err == nil {
+		t.Fatal("allowlist without hosts must be an error")
+	}
+	if p, err := ParsePolicy("allowlist", "app.example.com"); err != nil || !p.IsAllowlist() {
+		t.Fatalf("ParsePolicy(allowlist) = %+v, %v", p, err)
+	}
+}
+
+func TestPolicyCheck(t *testing.T) {
+	open := Policy{}
+	if err := open.Check([]string{"https://any.example.com/cb", "http://localhost:1/cb", "cursor://x/cb"}); err != nil {
+		t.Fatalf("open policy refused valid URIs: %v", err)
+	}
+	if err := open.Check(nil); !errors.Is(err, ErrInvalidRedirectURI) {
+		t.Fatalf("no URIs: %v", err)
+	}
+	if err := open.Check([]string{"https://ok.example.com/cb", "javascript:alert(1)"}); !errors.Is(err, ErrInvalidRedirectURI) {
+		t.Fatalf("one bad URI must refuse the lot: %v", err)
+	}
+
+	allow, err := ParsePolicy("allowlist", "App.Example.com, localhost, cursor:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ok := range []string{
+		"https://app.example.com/cb",
+		"https://app.example.com:8443/cb",
+		"http://localhost:7070/cb",
+		"cursor://anysphere.cursor-retrieval/oauth/callback",
+	} {
+		if err := allow.Check([]string{ok}); err != nil {
+			t.Errorf("allowlist refused %q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{
+		"https://other.example.com/cb",
+		"http://127.0.0.1:7070/cb",
+		"vscode://vscode.github-authentication/cb",
+		"javascript:alert(1)",
+	} {
+		if err := allow.Check([]string{bad}); !errors.Is(err, ErrInvalidRedirectURI) {
+			t.Errorf("allowlist accepted %q: %v", bad, err)
+		}
+	}
+}

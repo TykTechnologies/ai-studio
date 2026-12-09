@@ -1,0 +1,87 @@
+import React from 'react';
+import { render, screen } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { ThemeProvider } from '@mui/material/styles';
+import axios from 'axios';
+import theme from '../../admin/theme';
+import OAuthConsentPage from './OAuthConsentPage';
+
+jest.mock('axios');
+jest.mock('./AuthLayout', () => ({ children }) => <div>{children}</div>);
+jest.mock('../../admin/utils/urlUtils', () => ({ fetchCSRFToken: jest.fn() }));
+
+
+const details = (redirect) => ({
+  data: {
+    auth_req_id: 'req-1',
+    client_name: 'Cursor',
+    scopes: ['mcp'],
+    available_apps: [{ id: 1, name: 'My App', description: '', tools: ['search'] }],
+    ...redirect,
+  },
+});
+
+const renderPage = () =>
+  render(
+    <ThemeProvider theme={theme}>
+      <MemoryRouter initialEntries={['/oauth/consent?auth_req_id=req-1']}>
+        <Routes>
+          <Route path="/oauth/consent" element={<OAuthConsentPage />} />
+        </Routes>
+      </MemoryRouter>
+    </ThemeProvider>
+  );
+
+describe('OAuthConsentPage redirect target', () => {
+  let consoleError;
+  beforeEach(() => {
+    consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    consoleError.mockRestore();
+    jest.resetAllMocks();
+  });
+
+  test('shows the host and full URI of an https redirect, without a warning', async () => {
+    axios.get.mockResolvedValue(details({
+      redirect_uri: 'https://client.example.com/oauth/callback',
+      redirect_host: 'client.example.com',
+      redirect_kind: 'https',
+      redirect_warning: false,
+    }));
+    renderPage();
+
+    expect(await screen.findByText('client.example.com')).toBeInTheDocument();
+    expect(screen.getByText('https://client.example.com/oauth/callback')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test('warns about a loopback redirect', async () => {
+    axios.get.mockResolvedValue(details({
+      redirect_uri: 'http://127.0.0.1:33418/callback',
+      redirect_host: '127.0.0.1:33418',
+      redirect_kind: 'loopback',
+      redirect_warning: true,
+    }));
+    renderPage();
+
+    expect(await screen.findByText('127.0.0.1:33418')).toBeInTheDocument();
+    expect(screen.getByText('http://127.0.0.1:33418/callback')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(/on your own computer/);
+  });
+
+  test('warns about a custom-scheme redirect', async () => {
+    axios.get.mockResolvedValue(details({
+      redirect_uri: 'cursor://anysphere.cursor-retrieval/oauth/callback',
+      redirect_host: 'cursor://anysphere.cursor-retrieval',
+      redirect_kind: 'custom_scheme',
+      redirect_warning: true,
+    }));
+    renderPage();
+
+    expect(await screen.findByText('cursor://anysphere.cursor-retrieval')).toBeInTheDocument();
+    expect(screen.getByText('cursor://anysphere.cursor-retrieval/oauth/callback')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(/custom app link/);
+  });
+});

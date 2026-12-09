@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"html"
@@ -16,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/corsutil"
+	"github.com/TykTechnologies/midsommar/v2/pkg/oauthredirect"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
@@ -610,7 +612,7 @@ func emailVerifiedHandler(w http.ResponseWriter, home string) {
 // OAuth Client Registration
 type RegisterOAuthClientInput struct {
 	ClientName              string   `json:"client_name" binding:"required"`
-	RedirectURIs            []string `json:"redirect_uris" binding:"required,dive,url"`
+	RedirectURIs            []string `json:"redirect_uris" binding:"required,min=1"`
 	Scope                   string   `json:"scope"` // Optional
 	GrantTypes              []string `json:"grant_types"`
 	ResponseTypes           []string `json:"response_types"`
@@ -674,6 +676,11 @@ func (a *API) handleRegisterOAuthClient(c *gin.Context) {
 
 	oauthClientService := services.NewOAuthClientService(a.config.DB)
 	client, plainSecret, err := oauthClientService.CreateClientWithAuthMethod(input.ClientName, input.RedirectURIs, userID, input.Scope, tokenAuthMethod)
+	if errors.Is(err, oauthredirect.ErrInvalidRedirectURI) {
+		// RFC 7591 section 3.2.2.
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_redirect_uri", ErrorDescription: err.Error()})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {
@@ -752,9 +759,20 @@ func (a *API) handleOAuthAuthorize(c *gin.Context) {
 		return
 	}
 
-	// Only validate PKCE method if PKCE is being used
-	if codeChallengeMethod != "" && codeChallengeMethod != "S256" {
+	// PKCE with S256 is required (OAuth 2.1, MCP authorization). Without
+	// it, a code intercepted on its way to the redirect URI can be redeemed
+	// by whoever holds it. An omitted method means plain (RFC 7636 4.3),
+	// which is refused too.
+	if codeChallenge == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "code_challenge is required (PKCE with S256)"})
+		return
+	}
+	if codeChallengeMethod != "S256" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "code_challenge_method must be 'S256'"})
+		return
+	}
+	if !helpers.ValidPKCEValue(codeChallenge) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "code_challenge must be 43 to 128 characters of [A-Za-z0-9-._~]"})
 		return
 	}
 
@@ -975,12 +993,28 @@ func (a *API) handleGetConsentDetails(c *gin.Context) {
 		noAppsMessage = "No approved apps with MCP-enabled tools found. Please create an app in the developer portal and add a tool with MCP access to it before using OAuth access."
 	}
 
+	// Where the code will be sent, so the user can tell a client that
+	// claims a familiar name but redirects somewhere unexpected. A URI
+	// registered before the redirect policy existed may not classify; show
+	// it with the warning.
+	redirectKind, redirectHost, err := oauthredirect.Classify(pendingRequest.RedirectURI)
+	if err != nil {
+		redirectKind = ""
+		if u, perr := url.Parse(pendingRequest.RedirectURI); perr == nil {
+			redirectHost = u.Host
+		}
+	}
+
 	resp := ConsentDetailsResponse{
-		AuthRequestID: authRequestID,
-		ClientName:    clientDetails.ClientName,
-		Scopes:        scopesList,
-		AvailableApps: availableApps,
-		NoAppsMessage: noAppsMessage,
+		AuthRequestID:   authRequestID,
+		ClientName:      clientDetails.ClientName,
+		Scopes:          scopesList,
+		AvailableApps:   availableApps,
+		NoAppsMessage:   noAppsMessage,
+		RedirectURI:     pendingRequest.RedirectURI,
+		RedirectHost:    redirectHost,
+		RedirectKind:    string(redirectKind),
+		RedirectWarning: redirectKind != oauthredirect.KindHTTPS,
 	}
 	c.JSON(http.StatusOK, resp)
 }
@@ -991,6 +1025,17 @@ type ConsentDetailsResponse struct {
 	Scopes        []string       `json:"scopes"`
 	AvailableApps []AppWithTools `json:"available_apps"`
 	NoAppsMessage string         `json:"no_apps_message,omitempty"`
+	// RedirectURI is where the authorization code goes on approval, and
+	// RedirectHost its host (for a private-use scheme, the scheme and host).
+	RedirectURI  string `json:"redirect_uri"`
+	RedirectHost string `json:"redirect_host"`
+	// RedirectKind is https, loopback or custom_scheme (empty for a URI
+	// registered before the redirect policy that it would now refuse).
+	RedirectKind string `json:"redirect_kind"`
+	// RedirectWarning is set for anything but https on a named host: a
+	// loopback or custom-scheme redirect is received by whichever local
+	// program listens on it.
+	RedirectWarning bool `json:"redirect_warning"`
 }
 
 type AppWithTools struct {
@@ -1202,8 +1247,32 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "unsupported_grant_type", ErrorDescription: "grant_type must be 'authorization_code'"})
 		return
 	}
-	if code == "" || redirectURI == "" || clientID == "" || codeVerifier == "" {
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Missing required parameters: code, redirect_uri, client_id, code_verifier"})
+
+	// client_secret_basic (RFC 6749 section 2.3.1): the client ID and secret,
+	// each form-urlencoded, in an Authorization: Basic header. A client uses
+	// one authentication method per request.
+	if basicID, basicSecret, ok, err := clientSecretBasic(c.Request); err != nil {
+		c.JSON(http.StatusUnauthorized, OAuthErrorResponse{Error: "invalid_client", ErrorDescription: "Malformed Basic client credentials."})
+		return
+	} else if ok {
+		if clientSecret != "" {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Use either client_secret_basic or client_secret_post, not both."})
+			return
+		}
+		if clientID != "" && clientID != basicID {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "client_id does not match the Basic client credentials."})
+			return
+		}
+		clientID, clientSecret = basicID, basicSecret
+	}
+
+	if code == "" || redirectURI == "" || clientID == "" {
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Missing required parameters: code, redirect_uri, client_id"})
+		return
+	}
+	// PKCE is required: every code was issued against an S256 challenge.
+	if codeVerifier == "" {
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "code_verifier is required (PKCE)."})
 		return
 	}
 
@@ -1246,7 +1315,8 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 	authCodeService := services.NewAuthCodeService(a.config.DB)
 	storedAuthCode, err_auth_code := authCodeService.GetValidAuthCodeByCode(code)
 	if err_auth_code != nil {
-		log.Printf("Token endpoint: GetValidAuthCodeByCode for code %s failed: %v", code, err_auth_code)
+		// Never log the code itself: it is a bearer credential until used.
+		log.Printf("Token endpoint: authorization code lookup for client %s failed: %v", clientID, err_auth_code)
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Invalid or expired authorization code."})
 		return
 	}
@@ -1257,25 +1327,25 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		return
 	}
 	if storedAuthCode.RedirectURI != redirectURI {
-		log.Printf("Token endpoint: Auth code redirect_uri mismatch. Expected %s, got %s", storedAuthCode.RedirectURI, redirectURI)
+		log.Printf("Token endpoint: Auth code redirect_uri mismatch for client %s", clientID)
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Authorization code redirect_uri mismatch."})
 		return
 	}
 
-	// Validate PKCE if it was used during authorization
-	if storedAuthCode.CodeChallengeMethod == "S256" {
-		calculatedChallenge := helpers.CalculatePKCEChallengeS256(codeVerifier)
-		if calculatedChallenge != storedAuthCode.CodeChallenge {
-			log.Printf("Token endpoint: PKCE challenge failed for client %s. Expected %s, got %s (from verifier %s)", clientID, storedAuthCode.CodeChallenge, calculatedChallenge, codeVerifier)
-			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "PKCE code_verifier challenge failed."})
-			return
-		}
-	} else if storedAuthCode.CodeChallengeMethod != "" {
-		log.Printf("Token endpoint: Unsupported code_challenge_method %s for client %s", storedAuthCode.CodeChallengeMethod, clientID)
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Unsupported code_challenge_method."})
+	// PKCE: the verifier must hash to the challenge sent at authorize. A
+	// code without an S256 challenge (issued before PKCE was required) is
+	// refused. Neither value is logged.
+	if storedAuthCode.CodeChallengeMethod != "S256" || storedAuthCode.CodeChallenge == "" {
+		log.Printf("Token endpoint: auth code for client %s has no S256 PKCE challenge", clientID)
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Authorization code was not issued with PKCE S256."})
 		return
 	}
-	// If no PKCE was used (CodeChallengeMethod is empty), skip PKCE validation
+	if !helpers.ValidPKCEValue(codeVerifier) ||
+		subtle.ConstantTimeCompare([]byte(helpers.CalculatePKCEChallengeS256(codeVerifier)), []byte(storedAuthCode.CodeChallenge)) != 1 {
+		log.Printf("Token endpoint: PKCE verification failed for client %s", clientID)
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "PKCE code_verifier challenge failed."})
+		return
+	}
 
 	// The code was minted by a user; if that account has since been
 	// disabled it must not be exchangeable for the app's secret.
@@ -1285,9 +1355,16 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		return
 	}
 
+	// Redeem atomically: of concurrent requests with the same code, exactly
+	// one marks it used; the others get invalid_grant.
 	err_mark_used := authCodeService.MarkAuthCodeAsUsed(code)
+	if errors.Is(err_mark_used, services.ErrAuthCodeNotRedeemable) {
+		log.Printf("Token endpoint: auth code for client %s was already redeemed or expired", clientID)
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Invalid or expired authorization code."})
+		return
+	}
 	if err_mark_used != nil {
-		log.Printf("Token endpoint: Failed to mark auth code %s as used: %v", code, err_mark_used)
+		log.Printf("Token endpoint: Failed to mark auth code as used for client %s: %v", clientID, err_mark_used)
 		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Failed to process authorization code."})
 		return
 	}
@@ -1325,6 +1402,29 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		ExpiresIn:   0, // App secrets don't expire
 		Scope:       storedAuthCode.Scope,
 	})
+}
+
+// clientSecretBasic reads client_secret_basic credentials from an
+// Authorization: Basic header. ok is false when there is no Basic header;
+// err is set when there is one that cannot be decoded.
+func clientSecretBasic(r *http.Request) (clientID, secret string, ok bool, err error) {
+	rawID, rawSecret, present := r.BasicAuth()
+	if !present {
+		if strings.HasPrefix(strings.ToLower(r.Header.Get("Authorization")), "basic ") {
+			return "", "", false, errors.New("malformed Basic credentials")
+		}
+		return "", "", false, nil
+	}
+	if clientID, err = url.QueryUnescape(rawID); err != nil {
+		return "", "", false, err
+	}
+	if secret, err = url.QueryUnescape(rawSecret); err != nil {
+		return "", "", false, err
+	}
+	if clientID == "" {
+		return "", "", false, errors.New("empty client ID in Basic credentials")
+	}
+	return clientID, secret, true, nil
 }
 
 // OAuthErrorResponse defines the structure for OAuth 2.0 error responses.
