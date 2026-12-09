@@ -894,6 +894,8 @@ func (s *Studio) wireControlPlane(version string, tlsConfig *tls.Config) error {
 	// Licensed namespaces (Enterprise licence slots) gate edge config.
 	control.SetEntitlements(service.EntitlementsService())
 	control.SetGovernedMetadataReader(service.GovernedMetadataService)
+	// Edges get the projects settings and each App's project (TAS-78/79).
+	control.SetProjects(service.ProjectsService())
 	// Enterprise: edges learn which Apps to refuse (budget 0, team over a
 	// hard-blocking budget) and edge spend raises budget alerts.
 	if src, ok := service.Budget.(grpc.EdgeBudgetSource); ok {

@@ -3496,6 +3496,13 @@ definitions:
         additionalProperties: true
         type: object
     type: object
+  api.OlderProjectEdgesBody:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/services.OlderProjectEdge'
+        type: array
+    type: object
   api.OperationInput:
     description: Operation input model
     properties:
@@ -8953,6 +8960,17 @@ definitions:
       total:
         description: Total counts every dependent, including Hidden ones.
         type: integer
+    type: object
+  services.OlderProjectEdge:
+    properties:
+      edge_id:
+        type: string
+      namespace:
+        type: string
+      status:
+        type: string
+      version:
+        type: string
     type: object
   services.PendingChange:
     properties:
@@ -25929,6 +25947,24 @@ paths:
       summary: Update the project settings
       tags:
       - projects
+  /project-settings/older-edges:
+    get:
+      description: Edges (other than disconnected ones) in a namespace that serves
+        an App charged to any project, which did not report the projects_v1 capability.
+        They refuse personal project keys and X-Tyk-Project resolution until upgraded.
+        Empty when no App is charged to a project.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.OlderProjectEdgesBody'
+      security:
+      - BearerAuth: []
+      summary: List older edges serving project Apps
+      tags:
+      - projects
   /projects:
     get:
       description: Projects in the Workspaces the caller can read, and those they
@@ -26457,6 +26493,32 @@ paths:
       security:
       - BearerAuth: []
       summary: Change a project member
+      tags:
+      - projects
+  /projects/{id}/older-edges:
+    get:
+      description: As /project-settings/older-edges, for the namespaces serving this
+        project's member and pinned Apps.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.OlderProjectEdgesBody'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List older edges serving a project's Apps
       tags:
       - projects
   /projects/{id}/roles:
@@ -32012,7 +32074,7 @@ paths:
         account: send only name (and is_admin, role_ids); its email (svc-...@service-account.invalid)
         and API key are generated, the key is returned once in this response, and
         it has no password, Portal, Chat, teams or notifications (422 service_account
-        otherwise).'
+        otherwise). is_admin true needs a full administrator (403).'
       parameters:
       - description: User information
         in: body
@@ -32118,7 +32180,8 @@ paths:
         a service account''s email and password cannot be set, nor Portal, Chat, notifications
         or teams (422). A password is not set here: a non-empty password is refused
         with 422 password_not_patchable naming POST /users/{id}/password and POST
-        /users/{id}/password-reset.'
+        /users/{id}/password-reset. Changing is_admin, or any change to an administrator,
+        needs a full administrator (403).'
       parameters:
       - description: User ID
         in: path
@@ -32142,6 +32205,10 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "422":
           description: Unprocessable Entity
           schema:
@@ -32158,7 +32225,8 @@ paths:
   /users/{id}/api-key:
     delete:
       description: Clear a user's API key. The key stops working immediately; the
-        user shows as having none issued.
+        user shows as having none issued. An administrator's key needs a full administrator
+        (403).
       parameters:
       - description: User ID
         in: path
@@ -32174,6 +32242,10 @@ paths:
             $ref: '#/definitions/api.UserResponse'
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "404":
@@ -32327,7 +32399,7 @@ paths:
         signed in. Refused with 422 for a service account (service_account) and a
         host user (host_user); SSO-provisioned users may be given a password. Only
         an Owner (without roles, the Super Admin) can set an Owner's password (403).
-        Administrator targets need users:write.
+        Administrator targets need a full administrator.
       parameters:
       - description: User ID
         in: path
@@ -32375,7 +32447,7 @@ paths:
         until the user follows the link. Refused with 422 for a service account (service_account),
         a host user (host_user) and a disabled user (user_disabled). Only an Owner
         (without roles, the Super Admin) can send an Owner a reset email (403). Administrator
-        targets need users:write.
+        targets need a full administrator.
       parameters:
       - description: User ID
         in: path
@@ -32417,7 +32489,8 @@ paths:
       consumes:
       - application/json
       description: Issue a new API key for a user, replacing any existing one. Refused
-        for SSO-provisioned users unless ALLOW_SSO_USER_API_KEYS is set.
+        for SSO-provisioned users unless ALLOW_SSO_USER_API_KEYS is set. An administrator's
+        key needs a full administrator (403).
       parameters:
       - description: User ID
         in: path

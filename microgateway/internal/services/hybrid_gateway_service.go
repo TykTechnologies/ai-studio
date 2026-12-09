@@ -11,6 +11,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/credhash"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
@@ -218,6 +219,16 @@ func (h *HybridGatewayService) validateFromSyncedList(key string) (res *TokenVal
 	if !row.Active || row.Deleted {
 		c.counted(ValidationLocal)
 		return nil, fmt.Errorf("invalid token: the credential is not active"), true
+	}
+	// A personal project key has no App: the gateway resolves it to one of
+	// its user's project Apps (EdgeProjects.ResolveRequest).
+	if row.Kind == models.CredentialKindPersonal && row.UserID != 0 {
+		c.counted(ValidationLocal)
+		return &TokenValidationResult{
+			TokenID:        row.CredentialID,
+			TokenName:      "synced-personal-key",
+			PersonalUserID: row.UserID,
+		}, nil, true
 	}
 	// A credential the control plane sent without an App has none this
 	// edge may serve: refused here, like an inactive one.
@@ -778,6 +789,12 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 			BudgetPeriod:  pbApp.BudgetPeriod,
 			RateLimitRPM:  int(pbApp.RateLimitRpm),
 			Namespace:     pbApp.Namespace,
+
+			ProjectID:       uint(pbApp.ProjectId),
+			ProjectCode:     pbApp.ProjectCode,
+			ProjectArchived: pbApp.ProjectArchived,
+
+			ManagedByProject: pbApp.ManagedByProject,
 		}
 
 		// Handle budget start date if available
@@ -808,6 +825,11 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 				"rate_limit_rpm":    app.RateLimitRPM,
 				"namespace":         app.Namespace,
 				"metadata":          app.Metadata,
+				"project_id":        app.ProjectID,
+				"project_code":      app.ProjectCode,
+				"project_archived":  app.ProjectArchived,
+
+				"managed_by_project": app.ManagedByProject,
 				"updated_at":        time.Now(),
 				"deleted_at":        nil,
 			}).

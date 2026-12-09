@@ -124,6 +124,10 @@ type ControlServer struct {
 	// Governed metadata reader (Enterprise); nil means no governed metadata in snapshots.
 	governedMetadata governed_metadata.SnapshotReader
 
+	// projects: the projects settings and App projects edges get
+	// (snapshot_projects.go); nil: none.
+	projects ProjectsSource
+
 	// snapshotDigests holds the keyed plaintext digest of each secret
 	// ciphertext encryptForMicrogateway returned, until the snapshot that
 	// carries it is checksummed (snapshot_secret_digests.go).
@@ -2178,6 +2182,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			}
 		}
 
+		s.setAppProject(pbApp, &app)
 		snapshot.Apps = append(snapshot.Apps, pbApp)
 	}
 	snapshot.PromptTemplates = snapshotPromptTemplates(s.db, apps, takenAt)
@@ -2190,6 +2195,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	if snapshot.TokenAuthSettings, err = snapshotTokenAuthSettings(s.db); err != nil {
 		return nil, fmt.Errorf("failed to read token auth settings: %w", err)
 	}
+	snapshot.ProjectSettings = s.snapshotProjectSettings()
 
 	// Get Filters for namespace
 	var filters []models.Filter
@@ -3400,6 +3406,10 @@ const (
 	// the snapshot (LLM rate-limit rules change with system.llm.updated).
 	topicRateLimitSettingsChanged = "system.rate_limit_settings.changed"
 
+	// Projects settings: require_project and personal_keys_enabled are in
+	// the snapshot while one is on (snapshot_projects.go).
+	topicProjectSettingsChanged = "system.project_settings.changed"
+
 	// Token authentication: issuers, settings and endpoint token auth are
 	// in the snapshot.
 	topicTokenAuthChanged = "system.token_auth.changed"
@@ -3452,6 +3462,7 @@ func (s *ControlServer) subscribeToConfigChanges() {
 		topicGuardrailExceptionsChanged,
 		topicRateLimitSettingsChanged,
 		topicTokenAuthChanged,
+		topicProjectSettingsChanged,
 	}
 
 	for _, topic := range configTopics {
@@ -3615,7 +3626,7 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 	// Setting it to 0 here avoids an expensive SUM(cost) query on llm_chat_records
 	// for every token validation, and prevents overwriting the edge's local budget data.
 
-	return &pb.AppConfig{
+	out := &pb.AppConfig{
 		Id:                 uint32(app.ID),
 		Name:               app.Name,
 		Description:        app.Description,
@@ -3637,6 +3648,8 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		CreatedAt:          timestamppb.New(app.CreatedAt),
 		UpdatedAt:          timestamppb.New(app.UpdatedAt),
 	}
+	s.setAppProject(out, app)
+	return out
 }
 
 // SetGovernedMetadataReader wires the governed metadata service so gateway-visible

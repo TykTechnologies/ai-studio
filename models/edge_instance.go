@@ -1,6 +1,7 @@
 package models
 
 import (
+	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/fipsinfo"
@@ -62,6 +63,28 @@ const (
 // EdgeLicenseStateUnlicensed marks an edge whose namespace holds no licensed
 // slot (EdgeInstance.LicenseState).
 const EdgeLicenseStateUnlicensed = "unlicensed"
+
+// EdgeMetadataCapabilities is the registration metadata key under which an
+// edge lists its capabilities, comma-separated.
+const EdgeMetadataCapabilities = "capabilities"
+
+// EdgeCapabilityProjects: the edge resolves personal project keys and
+// X-Tyk-Project from synced project data (TAS-78/79). An edge without it
+// refuses personal keys.
+const EdgeCapabilityProjects = "projects_v1"
+
+// HasCapability reports whether the edge listed capability in its last
+// registration's metadata. Registration replaces the metadata, so an edge
+// downgraded to a release without it no longer reports it.
+func (e *EdgeInstance) HasCapability(capability string) bool {
+	v, _ := e.Metadata[EdgeMetadataCapabilities].(string)
+	for _, c := range strings.Split(v, ",") {
+		if strings.TrimSpace(c) == capability {
+			return true
+		}
+	}
+	return false
+}
 
 // Edge sync status constants
 const (

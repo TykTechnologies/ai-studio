@@ -15,6 +15,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/fipsinfo"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
@@ -336,6 +337,21 @@ func (c *SimpleEdgeClient) registerWithControl() error {
 	return nil
 }
 
+// edgeCapabilities is what this edge reports in its registration metadata
+// (models.EdgeMetadataCapabilities), comma-separated. The hub warns about
+// edges in a namespace serving project Apps that lack projects_v1.
+var edgeCapabilities = strings.Join([]string{models.EdgeCapabilityProjects}, ",")
+
+// registrationMetadata is the metadata this edge registers with. The hub
+// replaces the edge's stored metadata with it on each registration.
+func (c *SimpleEdgeClient) registrationMetadata() map[string]string {
+	return map[string]string{
+		"test":                          "true",
+		"build_time":                    c.buildTime,
+		models.EdgeMetadataCapabilities: edgeCapabilities,
+	}
+}
+
 // registerOn registers this edge through client.
 func (c *SimpleEdgeClient) registerOn(ctx context.Context, client pb.ConfigurationSyncServiceClient) (*pb.EdgeRegistrationResponse, error) {
 	// Create registration request
@@ -344,10 +360,7 @@ func (c *SimpleEdgeClient) registerOn(ctx context.Context, client pb.Configurati
 		EdgeNamespace: c.config.HubSpoke.EdgeNamespace,
 		Version:       c.version,
 		BuildHash:     c.buildHash,
-		Metadata: map[string]string{
-			"test":       "true",
-			"build_time": c.buildTime,
-		},
+		Metadata:      c.registrationMetadata(),
 		Health: &pb.HealthStatus{
 			Status:    pb.HealthStatus_HEALTHY,
 			Message:   "Starting up",
@@ -811,10 +824,7 @@ func (c *SimpleEdgeClient) establishStream() error {
 				EdgeNamespace: c.config.HubSpoke.EdgeNamespace,
 				Version:       c.version,
 				BuildHash:     c.buildHash,
-				Metadata: map[string]string{
-					"test":       "true",
-					"build_time": c.buildTime,
-				},
+				Metadata:      c.registrationMetadata(),
 				Health: &pb.HealthStatus{
 					Status:    pb.HealthStatus_HEALTHY,
 					Message:   "Streaming connection established",

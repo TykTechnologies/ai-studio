@@ -78,6 +78,12 @@ func NewService(deps Deps) Service {
 	return newCommunityService()
 }
 
+// NewCommunityService is the Community Edition stub whatever is linked in:
+// "no projects" on the request path, ErrEnterpriseFeature elsewhere. A
+// gateway that implements the request path itself (a Microgateway) embeds
+// it for the rest.
+func NewCommunityService() Service { return newCommunityService() }
+
 // IsEnterpriseAvailable reports whether the enterprise implementation is linked in.
 func IsEnterpriseAvailable() bool {
 	return enterpriseFactory != nil

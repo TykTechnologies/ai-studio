@@ -4990,16 +4990,23 @@ func (x *CredentialSyncRequest) GetHashVersion() string {
 
 // SyncedCredential is one App credential as an edge holds it: never the secret.
 type SyncedCredential struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	CredentialId  uint32                 `protobuf:"varint,1,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
-	KeyId         string                 `protobuf:"bytes,2,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
-	SecretHash    string                 `protobuf:"bytes,3,opt,name=secret_hash,json=secretHash,proto3" json:"secret_hash,omitempty"` // pkg/credhash hash ("v1:" + 64 hex) under MICROGATEWAY_ENCRYPTION_KEY
-	Active        bool                   `protobuf:"varint,4,opt,name=active,proto3" json:"active,omitempty"`
-	Deleted       bool                   `protobuf:"varint,5,opt,name=deleted,proto3" json:"deleted,omitempty"` // soft-deleted on the hub: the edge removes or refuses it
-	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	AppId         uint32                 `protobuf:"varint,7,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"` // 0 when no App uses the credential
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	CredentialId uint32                 `protobuf:"varint,1,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	KeyId        string                 `protobuf:"bytes,2,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
+	SecretHash   string                 `protobuf:"bytes,3,opt,name=secret_hash,json=secretHash,proto3" json:"secret_hash,omitempty"` // pkg/credhash hash ("v1:" + 64 hex) under MICROGATEWAY_ENCRYPTION_KEY
+	Active       bool                   `protobuf:"varint,4,opt,name=active,proto3" json:"active,omitempty"`
+	Deleted      bool                   `protobuf:"varint,5,opt,name=deleted,proto3" json:"deleted,omitempty"` // soft-deleted on the hub: the edge removes or refuses it
+	UpdatedAt    *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	AppId        uint32                 `protobuf:"varint,7,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"` // 0 when no App uses the credential
+	// Personal project keys (TAS-79): kind "personal", the user they belong
+	// to and the user's default project (0: none). An App key has kind ""
+	// and neither. Edges that predate them ignore the fields: a personal key
+	// has no App, so they refuse it.
+	Kind             string `protobuf:"bytes,8,opt,name=kind,proto3" json:"kind,omitempty"`
+	UserId           uint32 `protobuf:"varint,9,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	DefaultProjectId uint32 `protobuf:"varint,10,opt,name=default_project_id,json=defaultProjectId,proto3" json:"default_project_id,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *SyncedCredential) Reset() {
@@ -5077,6 +5084,27 @@ func (x *SyncedCredential) GetUpdatedAt() *timestamppb.Timestamp {
 func (x *SyncedCredential) GetAppId() uint32 {
 	if x != nil {
 		return x.AppId
+	}
+	return 0
+}
+
+func (x *SyncedCredential) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *SyncedCredential) GetUserId() uint32 {
+	if x != nil {
+		return x.UserId
+	}
+	return 0
+}
+
+func (x *SyncedCredential) GetDefaultProjectId() uint32 {
+	if x != nil {
+		return x.DefaultProjectId
 	}
 	return 0
 }
@@ -5672,7 +5700,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\aedge_id\x18\x01 \x01(\tR\x06edgeId\x12%\n" +
 	"\x0eedge_namespace\x18\x02 \x01(\tR\redgeNamespace\x12\x14\n" +
 	"\x05since\x18\x03 \x01(\x04R\x05since\x12!\n" +
-	"\fhash_version\x18\x04 \x01(\tR\vhashVersion\"\xf3\x01\n" +
+	"\fhash_version\x18\x04 \x01(\tR\vhashVersion\"\xce\x02\n" +
 	"\x10SyncedCredential\x12#\n" +
 	"\rcredential_id\x18\x01 \x01(\rR\fcredentialId\x12\x15\n" +
 	"\x06key_id\x18\x02 \x01(\tR\x05keyId\x12\x1f\n" +
@@ -5682,7 +5710,11 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\adeleted\x18\x05 \x01(\bR\adeleted\x129\n" +
 	"\n" +
 	"updated_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12\x15\n" +
-	"\x06app_id\x18\a \x01(\rR\x05appId\"\xec\x01\n" +
+	"\x06app_id\x18\a \x01(\rR\x05appId\x12\x12\n" +
+	"\x04kind\x18\b \x01(\tR\x04kind\x12\x17\n" +
+	"\auser_id\x18\t \x01(\rR\x06userId\x12,\n" +
+	"\x12default_project_id\x18\n" +
+	" \x01(\rR\x10defaultProjectId\"\xec\x01\n" +
 	"\x12CredentialSyncPage\x12@\n" +
 	"\vcredentials\x18\x01 \x03(\v2\x1e.microgateway.SyncedCredentialR\vcredentials\x12+\n" +
 	"\x04apps\x18\x02 \x03(\v2\x17.microgateway.AppConfigR\x04apps\x12\x12\n" +

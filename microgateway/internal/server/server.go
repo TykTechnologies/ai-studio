@@ -106,6 +106,17 @@ func attachNativeResourceStore(adapter aiservices.ServiceInterface, sc *services
 	}
 }
 
+// attachProjects gives the gateway adapter the projects request path over
+// the edge's database (TAS-78/79): X-Tyk-Project, personal keys and
+// require_project, as on the hub.
+func attachProjects(adapter aiservices.ServiceInterface, sc *services.ServiceContainer) {
+	a, ok := adapter.(*services.GatewayServiceAdapter)
+	if !ok || sc.DB == nil {
+		return
+	}
+	a.SetProjects(services.NewEdgeProjects(sc.DB, a.GetAppByCredentialID)) // an edge App is loaded by its id, as for its key
+}
+
 // New creates a new server instance
 func New(cfg *config.Config, serviceContainer *services.ServiceContainer, version, buildHash, buildTime string) (*Server, error) {
 	// Set gin mode based on log level
@@ -128,6 +139,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 	)
 
 	attachNativeResourceStore(gatewayServiceAdapter, serviceContainer)
+	attachProjects(gatewayServiceAdapter, serviceContainer)
 	attachLLMBudgetChecker(gatewayServiceAdapter, serviceContainer.BudgetService)
 
 	budgetServiceAdapter := services.NewBudgetServiceAdapter(
