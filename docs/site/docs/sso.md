@@ -42,9 +42,11 @@ Administrators configure SSO providers within the Tyk AI Studio administration i
 4.  **Group Mapping (Optional but Recommended):** Configure rules to automatically assign users to Tyk AI Studio [Groups](./user-management.md) based on group information received from the IdP.
     *   *Example:* If the IdP sends a `groups` claim containing "Tyk AI Studio Admins", map this to automatically add the user to the "Administrators" group in Tyk AI Studio.
     *   Team membership is re-read from the claims on every login, so the IdP stays the source of truth. Because RBAC roles bind to teams, this is also how an IdP group grants access to the administration console.
+    *   A profile can only map sign-ins to teams you could add members to yourself: unless you are a full administrator, every team in the group mapping and the default team must hold only roles you hold. This is checked whenever the profile is saved, for every team it maps, not only new ones.
 5.  **New User Defaults:** Choose which surfaces users provisioned through this profile start with: `new_user_show_portal` (the AI Portal) and `new_user_show_chat` (Chat). Both default to on. They are applied only when the user is first created; existing users keep whatever an administrator has set. A typical enterprise setup is "new users see the AI Portal, and land in the team their IdP group maps to", with console access coming from a role bound to that team.
-6.  **Link Existing Users:** Choose whether this profile may sign someone in to a local account that already exists with the same email (`link_existing_users`, off by default). With it off, the profile only signs in users it provisioned itself. Only a full administrator can create or edit a profile with this setting on; turning it off needs only `sso-profiles:write`.
-7.  **Enable Provider:** Activate the configured IdP for user login.
+6.  **Domain:** Optionally limit the profile to one email domain (`ProviderConstraints.Domain`). It is enforced for every provider type: the email's domain must equal it exactly, so `example.com` does not let `evil-example.com` or `eu.example.com` in. Start it with a dot (`.example.com`) to also allow its subdomains.
+7.  **Link Existing Users:** Choose whether this profile may sign someone in to a local account that already exists with the same email (`link_existing_users`, off by default). With it off, the profile only signs in users it provisioned itself. Only a full administrator can create or edit a profile with this setting on; turning it off needs only `sso-profiles:write`.
+8.  **Enable Provider:** Activate the configured IdP for user login.
 
 ## Login Flow
 
@@ -60,7 +62,12 @@ When SSO is enabled:
 8.  Group memberships are updated based on configured mapping rules.
 9.  The user is logged into Tyk AI Studio.
 
-A user that an administrator has disabled in Tyk AI Studio is refused at step 7, before anything about the account is updated.
+A user that an administrator has disabled in Tyk AI Studio is refused at step 7, before anything about the account is updated. Step 7 also refuses, before anything is written:
+
+*   a sign-in that does not name a known profile (`sso_profile_required`);
+*   an email outside the profile's domain (`sso_domain_not_allowed`);
+*   an account that another profile provisioned or signs in (`sso_profile_mismatch`): each account signs in through one profile;
+*   an existing local account the profile did not provision, unless the profile has **Link Existing Users** on (`sso_account_exists`: "An account with this email already exists; ask an administrator to allow this identity provider to sign in to it").
 
 ## Provisioned Users, API Keys and Offboarding
 
