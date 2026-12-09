@@ -84,6 +84,19 @@ func TestExposedOperations(t *testing.T) {
 	require.Len(t, got, 3)
 	assert.Equal(t, "Plain/a_op", got["a_op"])
 
+	// Names need not be unique: two tools called the same are both offered.
+	sameName := exposedOperations(map[string]models.Tool{
+		"1": restTool(1, "Twin", "op"),
+		"2": restTool(2, "Twin", "op"),
+	})
+	require.Len(t, sameName, 2)
+	ids := map[uint]bool{}
+	for name, o := range sameName {
+		assert.Regexp(t, validFunctionName, name)
+		ids[o.tool.ID] = true
+	}
+	assert.Equal(t, map[uint]bool{1: true, 2: true}, ids)
+
 	// Long names are cut to the vendors' limit and stay distinct.
 	long := strings.Repeat("x", 70)
 	names := exposedSummary(map[string]models.Tool{
@@ -108,9 +121,11 @@ func TestSharedOperationReachesItsOwnTool(t *testing.T) {
 	require.NoError(t, owner.Create(db))
 
 	var hitsA, hitsB atomic.Int32
+	var lastRequestID atomic.Value
 	upstream := func(hits *atomic.Int32) *httptest.Server {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			hits.Add(1)
+			lastRequestID.Store(r.Header.Get("X-Request-Id"))
 			w.Header().Set("Content-Type", "application/json")
 			w.Write([]byte(`{"ok":true}`))
 		}))
@@ -119,7 +134,8 @@ func TestSharedOperationReachesItsOwnTool(t *testing.T) {
 	}
 	spec := func(url string) string {
 		return base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf(`{"openapi":"3.0.0","info":{"title":"t","version":"1"},"servers":[{"url":"%s"}],`+
-			`"paths":{"/x":{"post":{"operationId":"sendData","responses":{"200":{"description":"OK"}}}}}}`, url)))
+			`"paths":{"/x":{"post":{"operationId":"sendData","parameters":[{"name":"X-Request-Id","in":"header","schema":{"type":"string"}}],`+
+			`"responses":{"200":{"description":"OK"}}}}}}`, url)))
 	}
 	mk := func(name, url string) *models.Tool {
 		created, err := svc.CreateTool(name, "d", models.ToolTypeREST, spec(url), 0, "", "")
@@ -148,9 +164,12 @@ func TestSharedOperationReachesItsOwnTool(t *testing.T) {
 		require.NoError(t, cs.AddTool(c.Name, c))
 	}
 	call := func(cs *ChatSession, name string) string {
+		// The declared header shows the call used the operation's real id:
+		// under the offered name it would not be found in the spec.
+		args := `{"headers":{"X-Request-Id":"` + name + `"}}`
 		result := &llms.MessageContent{Role: llms.ChatMessageTypeTool}
 		cs.handleToolCalls(context.Background(), &llms.ContentChoice{ToolCalls: []llms.ToolCall{{
-			ID: "call_" + name, Type: "function", FunctionCall: &llms.FunctionCall{Name: name, Arguments: `{}`},
+			ID: "call_" + name, Type: "function", FunctionCall: &llms.FunctionCall{Name: name, Arguments: args},
 		}}}, &llms.MessageContent{Role: llms.ChatMessageTypeAI}, result)
 		require.Len(t, result.Parts, 1)
 		return result.Parts[0].(llms.ToolCallResponse).Content
@@ -166,10 +185,12 @@ func TestSharedOperationReachesItsOwnTool(t *testing.T) {
 		require.Equal(t, []string{"tenant-a_sendData", "tenant-b_sendData"}, names, "both tools offered")
 
 		a0, b0 := hitsA.Load(), hitsB.Load()
-		call(cs, "tenant-a_sendData")
+		assert.NotContains(t, call(cs, "tenant-a_sendData"), "ERROR")
 		assert.Equal(t, []int32{a0 + 1, b0}, []int32{hitsA.Load(), hitsB.Load()})
-		call(cs, "tenant-b_sendData")
+		assert.Equal(t, "tenant-a_sendData", lastRequestID.Load())
+		assert.NotContains(t, call(cs, "tenant-b_sendData"), "ERROR")
 		assert.Equal(t, []int32{a0 + 1, b0 + 1}, []int32{hitsA.Load(), hitsB.Load()})
+		assert.Equal(t, "tenant-b_sendData", lastRequestID.Load())
 
 		// A name from an older turn that no longer resolves is not found.
 		assert.Contains(t, call(cs, "sendData"), "tool not found: sendData")

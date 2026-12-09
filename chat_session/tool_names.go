@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -52,6 +53,7 @@ func toolOperationNames(t models.Tool) []string {
 // exposedOperations maps each name the model is offered to the tool and
 // operation it calls. The result depends only on the tools, not on the order
 // they were added in. A tool stored under several keys is offered once.
+// Two tools with the same name are still two tools.
 func exposedOperations(tools map[string]models.Tool) map[string]toolOperation {
 	keys := make([]string, 0, len(tools))
 	for k := range tools {
@@ -61,13 +63,14 @@ func exposedOperations(tools map[string]models.Tool) map[string]toolOperation {
 
 	var ops []toolOperation
 	seenTools := map[string]bool{}
-	users := map[string]map[string]bool{} // operation -> tool names offering it
+	users := map[string]map[string]bool{} // operation -> tools offering it
 	for _, k := range keys {
 		t := tools[k]
-		if seenTools[t.Name] {
+		id := toolIdentity(t)
+		if seenTools[id] {
 			continue
 		}
-		seenTools[t.Name] = true
+		seenTools[id] = true
 		seenOps := map[string]bool{}
 		for _, op := range toolOperationNames(t) {
 			if seenOps[op] {
@@ -78,7 +81,7 @@ func exposedOperations(tools map[string]models.Tool) map[string]toolOperation {
 			if users[op] == nil {
 				users[op] = map[string]bool{}
 			}
-			users[op][t.Name] = true
+			users[op][id] = true
 		}
 	}
 
@@ -110,6 +113,15 @@ func exposedNames(exposed map[string]toolOperation) map[[2]string]string {
 		out[[2]string{o.key, o.operation}] = name
 	}
 	return out
+}
+
+// toolIdentity tells tools apart: by ID, as names need not be unique, and by
+// name for a tool not yet stored.
+func toolIdentity(t models.Tool) string {
+	if t.ID != 0 {
+		return "id:" + strconv.FormatUint(uint64(t.ID), 10)
+	}
+	return "name:" + t.Name
 }
 
 func toolSlug(t models.Tool) string {
