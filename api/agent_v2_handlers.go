@@ -171,11 +171,16 @@ func (a *API) createAgentSessionV2(c *gin.Context) {
 			return
 		}
 		defer release()
+		if as.AgentConfig().ID != agentConfig.ID {
+			// The caller's own session, but of another agent.
+			jsonError(c, http.StatusNotFound, "Session not found", "The agent session does not belong to this agent")
+			return
+		}
 		c.JSON(http.StatusOK, agentSessionResponse(as))
 		return
 	}
 
-	pluginClient, err := a.service.GetPluginClient(agentConfig.PluginID)
+	pluginClient, err := agentPluginClient(a, agentConfig.PluginID)
 	if err != nil {
 		slog.Error("Failed to get plugin client", "error", err, "plugin_id", agentConfig.PluginID)
 		jsonError(c, http.StatusServiceUnavailable, "Agent unavailable", fmt.Sprintf("Failed to connect to agent plugin: %v", err))
@@ -192,7 +197,7 @@ func (a *API) createAgentSessionV2(c *gin.Context) {
 	}
 
 	sessionID := agent_session.NewSessionID()
-	queue, err := chat_session.CreateDefaultQueueFactoryWithSharedDB(a.service.DB).CreateQueue(sessionID, nil)
+	queue, err := createAgentQueue(a, sessionID)
 	if err != nil {
 		slog.Error("Failed to create message queue", "error", err, "session_id", sessionID)
 		jsonError(c, http.StatusInternalServerError, "Session error", "Failed to create message queue")
