@@ -23,6 +23,11 @@ This page is for people who build or configure such clients, and for administrat
 4. **Consent.** The consent page shows the client's name, where the access will be sent (see [the consent page](#the-consent-page)), and the user's Apps that have at least one tool with MCP access. The user picks the App the client may use.
 5. **Token.** The client posts the code with its `code_verifier` to `/oauth/token`. A code can be exchanged once, within 10 minutes.
 
+## Resource metadata and the SSE endpoint
+
+- **Protected resource metadata.** `/.well-known/oauth-protected-resource`, and the `resource_metadata_uri` in a `401`'s `WWW-Authenticate` header, name the resource from configuration: `PROXY_OAUTH_METADATA_URL`, or `PROXY_URL`. From 2.4 they never use the request's `Host` or `X-Forwarded-Proto`, which the caller chooses; with neither setting usable the metadata endpoint answers `500` and names `PROXY_URL`. Set `PROXY_URL` to the address your MCP clients reach.
+- **SSE endpoint.** A tool's legacy SSE transport (`/tools/{slug}/mcp/sse`) tells the client where to post messages with a relative URL, `/tools/{slug}/mcp/message?sessionId=…`, which the client resolves against the URL it connected to. Before 2.4 it was an absolute URL built from the `Host` of the first request to reach the tool after a gateway start or tool change, and every later client was given the same one. The Streamable HTTP transport (`/tools/{slug}/mcp`) is unchanged.
+
 ## PKCE
 
 PKCE with `S256` is required:

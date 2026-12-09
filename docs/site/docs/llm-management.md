@@ -30,6 +30,7 @@ Administrators can configure connections to different LLM providers through the 
 
 4.  **Model Selection:**
     *   **Allowed Models:** Specify the exact model names from the vendor that can be used via this configuration (e.g., `gpt-4-turbo`, `claude-sonnet-5-5`).
+        Each entry is a regular expression matched anywhere in the model name, so `gpt-4.*` also allows `legacy-gpt-4o`. Anchor it with `^` and `$` (`^gpt-4.*$`) to match the whole name. Saving a pattern that is not anchored at both ends returns a warning (see [Allowed model patterns](./proxy.md#request-limits-and-client-headers)).
     *   **Default Model:** The model used if a request doesn't specify one.
 
 5.  **LLM Slug:** A unique identifier (auto-generated from the LLM name) used in API paths to target this specific LLM configuration. Two LLMs cannot share a slug, in any namespace. A name that differs from another LLM's only in case, spaces or punctuation is refused (`400` from the admin API, `AlreadyExists` from the plugin service API). The proxy endpoints use this slug:

@@ -211,6 +211,12 @@ The gateway's OpenAI-compatible ingress (`{base}/chat/completions`, `{base}/comp
 
 The Microgateway reads the **same settings under different names** — `GATEWAY_UNIFIED_ROUTER_PATH` and `GATEWAY_UNIFIED_ROUTER_DISABLED`. Set both sides to the same value in a hub-and-spoke deployment: the Developer Portal advertises the Main Ingress on an App's detail page using the **hub's** value, so a hub and edge that disagree send developers to a URL the edge does not serve. See [Proxy & API Gateway](./proxy.md#configuring-the-main-ingress).
 
+### Gateway request limits
+The embedded gateway and the Microgateway read the same variable names. See [Request limits and client headers](./proxy.md#request-limits-and-client-headers).
+
+*   Largest request body in bytes (`PROXY_MAX_REQUEST_BODY_BYTES`): default `67108864` (64 MiB). Unset, `0` or an invalid value keeps the default; a larger body is refused with `413`. Native API operations keep their own limits (below).
+*   Extra client headers never forwarded to a vendor (`PROXY_STRIP_CLIENT_HEADERS`): comma-separated header names, added to the built-in list; a trailing `*` names a prefix (`X-Internal-*`). Default: none.
+
 ### Native API operations (Message Batches)
 SDK features served as native API operations on `/llm/call/{llmSlug}/...`, such as Anthropic Message Batches, have a few limits of their own. Unset or `0` keeps the default, and the Microgateway reads the same variable names.
 
