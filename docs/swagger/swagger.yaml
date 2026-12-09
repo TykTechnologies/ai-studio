@@ -20986,7 +20986,10 @@ paths:
         PUT never moves the object to another Workspace (400). Enterprise (Community
         Edition: 402). Catalogues by external_id: catalogue_external_ids, data_catalogue_external_ids,
         tool_catalogue_external_ids. Members are not set by apply (a body with members
-        is a 400).'
+        is a 400). owner_ids (team owners) is operator-owned: omitted empties it,
+        and every owner must already be a member (400), so a create takes no owners.
+        Provisioning order: create the group (PUT without owner_ids), add its members
+        with /groups/{id}/users, then PUT again with owner_ids.'
       parameters:
       - description: The caller-defined ID (URL-encoded; may contain /)
         in: path
