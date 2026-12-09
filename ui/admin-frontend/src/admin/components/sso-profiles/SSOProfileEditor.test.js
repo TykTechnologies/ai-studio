@@ -583,6 +583,49 @@ describe('SSOProfileEditor', () => {
     expect(apiClient.post).not.toHaveBeenCalled();
   });
 
+  test('Link existing users toggle writes LinkExistingUsers into the profile and saves it', async () => {
+    render(
+      <TestWrapper>
+        <SSOProfileEditor />
+      </TestWrapper>
+    );
+    const toggle = screen.getByRole('checkbox', { name: 'Link existing users' });
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByText(/Allow this profile to sign in to an existing local account with the same email/)).toBeInTheDocument();
+    expect(screen.getByText(/is enforced for every provider type/)).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).toBeChecked();
+    expect(JSON.parse(screen.getByTestId('monaco-editor-textarea').value).LinkExistingUsers).toBe(true);
+
+    fireEvent.click(screen.getByText('Save profile'));
+    await waitFor(() => {
+      expect(mapUIProfileToApi).toHaveBeenCalledWith(expect.objectContaining({ LinkExistingUsers: true }));
+    });
+
+    fireEvent.click(toggle);
+    expect(JSON.parse(screen.getByTestId('monaco-editor-textarea').value).LinkExistingUsers).toBe(false);
+  });
+
+  test('Link existing users toggle shows the loaded profile and follows the JSON', async () => {
+    require('react-router-dom').useParams.mockReturnValue({ profileId: mockProfileId });
+    mapApiToUIProfile.mockReturnValue({ ...mockExistingProfile, LinkExistingUsers: true });
+    render(
+      <TestWrapper initialEntries={[`/admin/sso-profiles/${mockProfileId}`]}>
+        <SSOProfileEditor />
+      </TestWrapper>
+    );
+    const toggle = await screen.findByRole('checkbox', { name: 'Link existing users' });
+    expect(toggle).toBeChecked();
+
+    // Editing the JSON moves the toggle; JSON that does not parse disables it.
+    const textarea = screen.getByTestId('monaco-editor-textarea');
+    fireEvent.change(textarea, { target: { value: JSON.stringify({ ...mockExistingProfile, LinkExistingUsers: false }) } });
+    expect(toggle).not.toBeChecked();
+    fireEvent.change(textarea, { target: { value: '{ not json' } });
+    expect(toggle).toBeDisabled();
+  });
+
   test('back button has correct link to SSO profiles list', () => {
     render(
       <TestWrapper>

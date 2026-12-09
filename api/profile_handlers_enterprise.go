@@ -65,6 +65,7 @@ func serializeProfile(profile *models.Profile) ProfileResponse {
 	resp.Attributes.UserGroupMapping = profile.UserGroupMapping
 	resp.Attributes.UserGroupSeparator = profile.UserGroupSeparator
 	resp.Attributes.SSOOnlyForRegisteredUsers = profile.SSOOnlyForRegisteredUsers
+	resp.Attributes.LinkExistingUsers = profile.LinkExistingUsers
 	resp.Attributes.NewUserShowPortal = profile.NewUserShowPortal
 	resp.Attributes.NewUserShowChat = profile.NewUserShowChat
 	resp.Attributes.ProfileID = profile.ProfileID
@@ -182,6 +183,8 @@ func (a *API) createProfile(c *gin.Context) {
 	}
 
 	uid := currentUser.ID
+	// Linking existing accounts is opt-in (E-H3).
+	linkExisting := boolOrDefault(input.Data.Attributes.LinkExistingUsers, false)
 	profile := &models.Profile{
 		Name:                      input.Data.Attributes.Name,
 		OrgID:                     input.Data.Attributes.OrgID,
@@ -201,6 +204,7 @@ func (a *API) createProfile(c *gin.Context) {
 		UserGroupMapping:          input.Data.Attributes.UserGroupMapping,
 		UserGroupSeparator:        input.Data.Attributes.UserGroupSeparator,
 		SSOOnlyForRegisteredUsers: input.Data.Attributes.SSOOnlyForRegisteredUsers,
+		LinkExistingUsers:         linkExisting,
 		NewUserShowPortal:         boolOrDefault(input.Data.Attributes.NewUserShowPortal, true),
 		NewUserShowChat:           boolOrDefault(input.Data.Attributes.NewUserShowChat, true),
 		ProfileID:                 input.Data.Attributes.ProfileID,
@@ -276,6 +280,14 @@ func (a *API) updateProfile(c *gin.Context) {
 	currentUser := userObj.(*models.User)
 	uid := currentUser.ID
 
+	// An update that omits link_existing_users keeps the stored setting.
+	linkExisting := false
+	if v := input.Data.Attributes.LinkExistingUsers; v != nil {
+		linkExisting = *v
+	} else if stored, err := a.service.GetProfileByID(id); err == nil {
+		linkExisting = stored.LinkExistingUsers
+	}
+
 	updatedProfile := &models.Profile{
 		Name:                      input.Data.Attributes.Name,
 		OrgID:                     input.Data.Attributes.OrgID,
@@ -295,6 +307,7 @@ func (a *API) updateProfile(c *gin.Context) {
 		UserGroupMapping:          input.Data.Attributes.UserGroupMapping,
 		UserGroupSeparator:        input.Data.Attributes.UserGroupSeparator,
 		SSOOnlyForRegisteredUsers: input.Data.Attributes.SSOOnlyForRegisteredUsers,
+		LinkExistingUsers:         linkExisting,
 		NewUserShowPortal:         boolOrDefault(input.Data.Attributes.NewUserShowPortal, true),
 		NewUserShowChat:           boolOrDefault(input.Data.Attributes.NewUserShowChat, true),
 		ProfileID:                 input.Data.Attributes.ProfileID,
