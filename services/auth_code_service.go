@@ -48,8 +48,10 @@ func (s *AuthCodeService) CreateAuthCode(args CreateAuthCodeArgs) (*models.AuthC
 		return nil, "", err
 	}
 
+	// Only the hash is stored (models.HashOAuthSecret); the value goes to
+	// the client once, in the redirect.
 	authCode := &models.AuthCode{
-		Code:                codeValue,
+		Code:                models.HashOAuthSecret(codeValue),
 		ClientID:            args.ClientID,
 		UserID:              args.UserID,
 		RedirectURI:         args.RedirectURI,
@@ -71,7 +73,7 @@ func (s *AuthCodeService) CreateAuthCode(args CreateAuthCodeArgs) (*models.AuthC
 // checking for expiry and if it has already been used.
 func (s *AuthCodeService) GetValidAuthCodeByCode(codeValue string) (*models.AuthCode, error) {
 	var authCode models.AuthCode
-	err := s.db.Where("code = ?", codeValue).First(&authCode).Error
+	err := s.db.Where("code = ?", models.HashOAuthSecret(codeValue)).First(&authCode).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, errors.New("authorization code not found")

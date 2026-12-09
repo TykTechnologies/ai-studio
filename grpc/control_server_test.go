@@ -2,6 +2,8 @@ package grpc
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"sync"
@@ -11,14 +13,14 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 const (
@@ -162,11 +164,11 @@ func createTestCredentialAndApp(db *gorm.DB, token string) (*models.Credential, 
 // TestNewControlServer tests the control server creation and configuration validation
 func TestNewControlServer(t *testing.T) {
 	tests := []struct {
-		name        string
-		setupEnv    func()
-		config      *Config
-		expectErr   bool
-		errMsg      string
+		name      string
+		setupEnv  func()
+		config    *Config
+		expectErr bool
+		errMsg    string
 	}{
 		{
 			name: "valid configuration",
@@ -179,7 +181,7 @@ func TestNewControlServer(t *testing.T) {
 				AuthToken:            testAuthToken,
 				MaxConcurrentStreams: 1000,
 			},
-			expectErr:   false,
+			expectErr: false,
 		},
 		{
 			name: "missing encryption key",
@@ -189,8 +191,8 @@ func TestNewControlServer(t *testing.T) {
 			config: &Config{
 				AuthToken: testAuthToken,
 			},
-			expectErr:   true,
-			errMsg:      "MICROGATEWAY_ENCRYPTION_KEY is required",
+			expectErr: true,
+			errMsg:    "MICROGATEWAY_ENCRYPTION_KEY is required",
 		},
 		{
 			name: "invalid encryption key length",
@@ -200,8 +202,8 @@ func TestNewControlServer(t *testing.T) {
 			config: &Config{
 				AuthToken: testAuthToken,
 			},
-			expectErr:   true,
-			errMsg:      "must be exactly 32 characters long",
+			expectErr: true,
+			errMsg:    "must be exactly 32 characters long",
 		},
 		{
 			name: "default insecure key",
@@ -211,8 +213,8 @@ func TestNewControlServer(t *testing.T) {
 			config: &Config{
 				AuthToken: testAuthToken,
 			},
-			expectErr:   true,
-			errMsg:      "cannot use the default insecure key",
+			expectErr: true,
+			errMsg:    "cannot use the default insecure key",
 		},
 		{
 			name: "zero max concurrent streams - should use default",
@@ -223,7 +225,7 @@ func TestNewControlServer(t *testing.T) {
 				AuthToken:            testAuthToken,
 				MaxConcurrentStreams: 0,
 			},
-			expectErr:   false,
+			expectErr: false,
 		},
 	}
 
@@ -317,17 +319,17 @@ func TestControlServer_authenticate(t *testing.T) {
 			expectErr: false,
 		},
 		{
-			name:      "missing metadata",
-			authToken: testAuthToken,
-			metadata:  nil,
-			expectErr: true,
+			name:       "missing metadata",
+			authToken:  testAuthToken,
+			metadata:   nil,
+			expectErr:  true,
 			expectCode: codes.Unauthenticated,
 		},
 		{
-			name:      "missing authorization header",
-			authToken: testAuthToken,
-			metadata:  map[string]string{},
-			expectErr: true,
+			name:       "missing authorization header",
+			authToken:  testAuthToken,
+			metadata:   map[string]string{},
+			expectErr:  true,
 			expectCode: codes.Unauthenticated,
 		},
 		{
@@ -452,12 +454,12 @@ func TestControlServer_RegisterEdge(t *testing.T) {
 	server, db := setupTestServer(t, nil)
 
 	tests := []struct {
-		name        string
-		request     *pb.EdgeRegistrationRequest
-		expectErr   bool
-		expectCode  codes.Code
-		setupDB     func()
-		validateDB  func(t *testing.T)
+		name       string
+		request    *pb.EdgeRegistrationRequest
+		expectErr  bool
+		expectCode codes.Code
+		setupDB    func()
+		validateDB func(t *testing.T)
 	}{
 		{
 			name: "new edge registration",
@@ -684,7 +686,7 @@ func TestControlServer_ValidateToken(t *testing.T) {
 				assert.True(t, response.Valid)
 				assert.Equal(t, uint32(app.ID), response.AppId)
 				assert.Equal(t, app.Name, response.AppName)
-				assert.Empty(t, response.Scopes) // AI Studio doesn't use scopes
+				assert.Empty(t, response.Scopes)  // AI Studio doesn't use scopes
 				assert.Nil(t, response.ExpiresAt) // AI Studio credentials don't expire
 			},
 		},
@@ -1055,11 +1057,11 @@ func TestControlServer_getConfigurationSnapshot(t *testing.T) {
 
 	// Create test model price
 	modelPrice := models.ModelPrice{
-		Vendor:      "openai",
-		ModelName:   "gpt-4",
-		CPT:         0.03,
-		CPIT:        0.06,
-		Currency:    "USD",
+		Vendor:    "openai",
+		ModelName: "gpt-4",
+		CPT:       0.03,
+		CPIT:      0.06,
+		Currency:  "USD",
 	}
 	db.Create(&modelPrice)
 
@@ -1682,7 +1684,7 @@ func TestControlServer_SnapshotCarriesAccessTokenAppBinding(t *testing.T) {
 	boundAppID := uint(42)
 	tokens := []models.AccessToken{
 		{
-			Token:     "bound-access-token",
+			Token:     models.HashOAuthSecret("bound-access-token"),
 			ClientID:  "mcp-client",
 			UserID:    7,
 			Scope:     "mcp",
@@ -1690,7 +1692,7 @@ func TestControlServer_SnapshotCarriesAccessTokenAppBinding(t *testing.T) {
 			AppID:     &boundAppID,
 		},
 		{
-			Token:     "unbound-access-token",
+			Token:     models.HashOAuthSecret("unbound-access-token"),
 			ClientID:  "mcp-client",
 			UserID:    7,
 			Scope:     "mcp",
@@ -1722,4 +1724,26 @@ func TestControlServer_SnapshotCarriesAccessTokenAppBinding(t *testing.T) {
 	// AppID so the validator fails it closed rather than resolving app 0.
 	require.NotNil(t, unbound, "the unbound token should still be in the snapshot")
 	assert.Equal(t, uint32(0), unbound.AppId)
+
+	// The snapshot carries the hex SHA-256 the edge looks tokens up by, and
+	// never the token: the hub no longer has it.
+	sum := sha256.Sum256([]byte("bound-access-token"))
+	assert.Equal(t, hex.EncodeToString(sum[:]), bound.TokenHash)
+	for _, tok := range snapshot.AccessTokens {
+		assert.Empty(t, tok.TokenEncrypted, "no token value in the snapshot")
+	}
+}
+
+// A row still holding a raw token (written before hashing, not yet
+// migrated) is left out of the snapshot rather than sent.
+func TestControlServer_SnapshotSkipsUnhashedAccessToken(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	appID := uint(1)
+	require.NoError(t, db.Create(&models.AccessToken{
+		Token: "raw-legacy-token", ClientID: "c1", UserID: 1, AppID: &appID, ExpiresAt: time.Now().Add(time.Hour),
+	}).Error)
+
+	snapshot, err := server.getConfigurationSnapshot("")
+	require.NoError(t, err)
+	assert.Empty(t, snapshot.AccessTokens)
 }

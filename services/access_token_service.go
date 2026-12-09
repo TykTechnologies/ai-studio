@@ -39,8 +39,10 @@ func (s *AccessTokenService) CreateAccessToken(args CreateAccessTokenArgs) (*mod
 		return nil, "", err
 	}
 
+	// Only the hash is stored (models.HashOAuthSecret); the value goes to
+	// the client once.
 	accessToken := &models.AccessToken{
-		Token:     tokenValue,
+		Token:     models.HashOAuthSecret(tokenValue),
 		ClientID:  args.ClientID,
 		UserID:    args.UserID,
 		Scope:     args.Scope,
@@ -57,7 +59,7 @@ func (s *AccessTokenService) CreateAccessToken(args CreateAccessTokenArgs) (*mod
 // GetValidAccessTokenByToken retrieves an access token by its value and checks if it's valid (not expired).
 func (s *AccessTokenService) GetValidAccessTokenByToken(tokenValue string) (*models.AccessToken, error) {
 	var accessToken models.AccessToken
-	err := s.db.Where("token = ?", tokenValue).First(&accessToken).Error
+	err := s.db.Where("token = ?", models.HashOAuthSecret(tokenValue)).First(&accessToken).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, errors.New("access token not found")

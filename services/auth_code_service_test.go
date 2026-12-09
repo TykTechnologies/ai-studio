@@ -54,7 +54,7 @@ func TestAuthCodeService(t *testing.T) {
 
 		// Verify it's in DB
 		var dbAuthCode models.AuthCode
-		err = db.First(&dbAuthCode, "code = ?", authCodeValue).Error
+		err = db.First(&dbAuthCode, "code = ?", models.HashOAuthSecret(authCodeValue)).Error
 		require.NoError(t, err)
 		require.Equal(t, authCodeModel.ID, dbAuthCode.ID)
 	})
@@ -84,7 +84,7 @@ func TestAuthCodeService(t *testing.T) {
 
 		// Verify it's marked as used
 		var dbAuthCode models.AuthCode
-		db.First(&dbAuthCode, "code = ?", createdAuthCodeValue)
+		db.First(&dbAuthCode, "code = ?", models.HashOAuthSecret(createdAuthCodeValue))
 		require.True(t, dbAuthCode.Used)
 
 		// Try to get it again, should fail as it's used
