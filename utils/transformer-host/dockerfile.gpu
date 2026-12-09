@@ -1,5 +1,8 @@
 # Use an official Python runtime as a parent image
-FROM python:3.11-slim@sha256:9358444059ed78e2975ada2c189f1c1a3144a5dab6f35bff8c981afb38946634
+FROM python:3.11-slim-trixie@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
+
+# Take the Debian security fixes released since the base image was built
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 
 # Set the working directory in the container to /app
 WORKDIR /app
@@ -8,8 +11,10 @@ WORKDIR /app
 ADD . /app
 
 # Install any needed packages specified in requirements.txt
-RUN pip install --no-cache-dir --no-deps --upgrade pip
+RUN pip install --no-cache-dir --no-deps --upgrade pip==26.3
 RUN pip install --no-cache-dir --no-deps -r requirements.txt
+# Installers are not needed at runtime (pip vendors an old setuptools)
+RUN pip uninstall -y setuptools wheel pip
 
 # Make port 5000 available for the app
 EXPOSE 8000

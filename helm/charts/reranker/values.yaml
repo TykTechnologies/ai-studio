@@ -1,8 +1,8 @@
 enabled: false # Disabled by default
 
 image:
-  repository: midsommar/reranker
-  tag: latest
+  repository: tykio/reranker_cpu
+  tag: v1.0.0 # Published by .github/workflows/python-extras.yml
   pullPolicy: IfNotPresent
 
 service:
