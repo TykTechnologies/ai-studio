@@ -104,6 +104,11 @@ export const P = Object.freeze({
   WORKSPACES_READ: p('workspaces', 'read'),
   WORKSPACES_WRITE: p('workspaces', 'write'),
   WORKSPACES_DELETE: p('workspaces', 'delete'),
+  // Projects (Enterprise): billable budget codes. Project Leads and
+  // Coordinators reach their own projects without these (project roles).
+  PROJECTS_READ: p('projects', 'read'),
+  PROJECTS_WRITE: p('projects', 'write'),
+  PROJECTS_DELETE: p('projects', 'delete'),
   SSO_PROFILES_READ: p('sso-profiles', 'read'),
   SSO_PROFILES_WRITE: p('sso-profiles', 'write'),
   SSO_PROFILES_DELETE: p('sso-profiles', 'delete'),

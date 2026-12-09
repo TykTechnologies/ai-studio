@@ -97,6 +97,10 @@ func adminNav(in navInputs) []NavItem {
 				page("groups", "Teams", "/admin/groups", r("groups"))),
 			when(f("feature_rbac"), page("roles", "Roles", "/admin/roles", r("roles"))),
 			when(f("feature_rbac"), page("workspaces", "Workspaces", "/admin/workspaces", r("workspaces"))),
+			// Projects (Enterprise): shown in every edition, so the
+			// Community Edition opens the upgrade prompt. Project Leads and
+			// Coordinators see it too (getNavManifest).
+			[]NavItem{page("projects", "Projects", "/admin/projects", r("projects"))},
 			when(in.identityProviders, page("sso-profiles", "Identity providers", "/admin/sso-profiles", r("sso-profiles"))),
 		),
 	)
@@ -458,6 +462,14 @@ func (a *API) getNavManifest(c *gin.Context) {
 	// The admin surface shows for anyone holding something, globally or in a
 	// Workspace (the same rule as admin_nav_hint on /common/me).
 	hasAdmin := authz.CanAnywhere(c, authz.AnyAdmin)
+	// A Project Lead or Coordinator manages their projects in the admin UI
+	// (admin_nav_hint on /common/me): the admin surface and the Projects
+	// page show for them even without any permission.
+	projectRole := false
+	if x, ok := authz.FromContext(c); ok {
+		projectRole = x.HoldsProjectRole(authz.ProjectCoordinator)
+	}
+	hasAdmin = hasAdmin || projectRole
 	if hasAdmin {
 		manifest.Surfaces = append(manifest.Surfaces, NavItem{ID: "admin", Text: "Admin", Icon: "gear", Path: "/admin"})
 	}
@@ -475,7 +487,10 @@ func (a *API) getNavManifest(c *gin.Context) {
 		// Workspace resource, in any Workspace: the route gate's rule.
 		// Workspace grants never satisfy a global permission (D2), so
 		// global-only entries stay global.
-		allow := func(p string) bool { return authz.CanAnywhere(c, authz.Permission(p)) }
+		projectsRead := string(authz.Read("projects"))
+		allow := func(p string) bool {
+			return authz.CanAnywhere(c, authz.Permission(p)) || (projectRole && p == projectsRead)
+		}
 		var plugins []services.SidebarMenuItem
 		if a.service.PluginManifestService != nil {
 			plugins, err = a.service.PluginManifestService.GetSidebarMenuItemsFor(allow)
