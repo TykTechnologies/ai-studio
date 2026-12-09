@@ -99,10 +99,13 @@ type API struct {
 	// Spend anomalies (TAS-64): the running lifecycle store and floors
 	// (SetSpendAnomalies), and a store on the API's database when Studio
 	// did not hand one over.
-	spendStore                   *spendanomaly.Store
-	spendFloors                  spendanomaly.FloorProvider
-	spendStoreOnce               sync.Once
-	spendStoreFallback           *spendanomaly.Store
+	spendStore         *spendanomaly.Store
+	spendFloors        spendanomaly.FloorProvider
+	spendStoreOnce     sync.Once
+	spendStoreFallback *spendanomaly.Store
+	// spendSeriesEval computes an anomaly's chart series (built on first use).
+	spendSeriesOnce              sync.Once
+	spendSeriesEval              *spendanomaly.Evaluator
 	pluginSecurityService        plugin_security.Service
 	marketplaceManagementService marketplace_management.Service
 	// Audit trail (ENT: records management API activity, CE: no-op)
@@ -625,6 +628,12 @@ func (a *API) setupRoutes() error {
 	authed.POST("/apps/:id/mcp/credentials", a.mintUserAppMCPCredential)
 	authed.POST("/apps/:id/mcp/credentials/:cid/rotate", a.rotateUserAppMCPCredential)
 	authed.POST("/apps/:id/mcp/credentials/:cid/revoke", a.revokeUserAppMCPCredential)
+	// Spend anomalies of the scopes the caller owns (TAS-66); 404 while
+	// SPEND_ANOMALIES_ENABLED is off and for anyone else's anomaly.
+	mySpend := authed.Group("", a.requireSpendAnomaliesEnabled())
+	mySpend.GET("/spend-anomalies", a.listMySpendAnomalies)
+	mySpend.GET("/spend-anomalies/:id", a.getMySpendAnomaly)
+	mySpend.POST("/spend-anomalies/:id/acknowledge", a.acknowledgeMySpendAnomaly)
 
 	// CHAT FEATURES
 	authed.GET("/data-catalogues/:id/datasources", a.getDataCatalogueDatasources)
@@ -1123,6 +1132,12 @@ func (a *API) setupRoutes() error {
 	spend.PATCH("/spend-anomaly-mutes/:id", authz.Write("spend-anomalies"), a.updateSpendAnomalyMute)
 	spend.DELETE("/spend-anomaly-mutes/:id", authz.Write("spend-anomalies"), a.cancelSpendAnomalyMute)
 	registerExternalIDRoutes(spend, a.spendAnomalyMuteExternalIDRoutes())
+	// Anomalies (TAS-66): App and LLM anomalies are further hidden (404)
+	// where their object is not visible, Team and org ones without a global
+	// read of Apps (spend_anomaly_handlers.go).
+	spend.GET("/spend-anomalies", authz.Read("spend-anomalies"), a.listSpendAnomalies)
+	spend.GET("/spend-anomalies/:id", authz.Read("spend-anomalies"), a.getSpendAnomaly)
+	spend.PATCH("/spend-anomalies/:id", authz.Write("spend-anomalies"), a.actOnSpendAnomaly)
 
 	// Native token authentication (TAS-51, Enterprise; 402 otherwise):
 	// issuers, settings and template mappings for full administrators (issuer

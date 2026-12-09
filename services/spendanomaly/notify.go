@@ -3,7 +3,6 @@ package spendanomaly
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -361,7 +360,7 @@ func (n *Notifications) recipients(ctx context.Context, ev EventV1) ([]recipient
 		out = append(out, recipient{ID: id, IsAdmin: true})
 	}
 
-	owners, err := n.owners(ctx, ev.Scope)
+	owners, err := ScopeOwners(ctx, n.db, Key{Type: ev.Scope.Type, ID: ev.Scope.ID})
 	if err != nil {
 		return nil, err
 	}
@@ -379,46 +378,6 @@ func (n *Notifications) recipients(ctx context.Context, ev EventV1) ([]recipient
 		}
 	}
 	return out, nil
-}
-
-// owners are the user IDs that own the scope: the App's owner and its
-// Team's owners, or the Team's owners. A deleted App or Team has none
-// (EC-25: the administrators are still told).
-func (n *Notifications) owners(ctx context.Context, scope EventScope) ([]uint, error) {
-	db := n.db.WithContext(ctx)
-	var ids []uint
-	var team uint
-	switch scope.Type {
-	case ScopeApp:
-		var app models.App
-		err := db.Select("id", "user_id", "team_id").Take(&app, scope.ID).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("load App %d: %w", scope.ID, err)
-		}
-		if app.UserID != 0 {
-			ids = append(ids, app.UserID)
-		}
-		if app.TeamID != nil {
-			team = *app.TeamID
-		}
-	case ScopeTeam:
-		team = scope.ID
-	}
-	if team != 0 {
-		var teamOwners []uint
-		if err := db.Table("group_owners").
-			Joins("JOIN groups ON groups.id = group_owners.group_id AND groups.deleted_at IS NULL").
-			Where("group_owners.group_id = ?", team).
-			Order("group_owners.user_id").
-			Pluck("group_owners.user_id", &teamOwners).Error; err != nil {
-			return nil, fmt.Errorf("load Team %d owners: %w", team, err)
-		}
-		ids = append(ids, teamOwners...)
-	}
-	return ids, nil
 }
 
 // anomalyLink is the in-app path of an anomaly (id 0: the list), on the

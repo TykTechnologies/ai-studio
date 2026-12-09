@@ -236,7 +236,8 @@ func (a *API) spendAnomalyError(c *gin.Context, err error) {
 		simpleError(c, http.StatusBadRequest, "Bad Request", err.Error())
 	case errors.Is(err, spendanomaly.ErrNotFound):
 		simpleError(c, http.StatusNotFound, "Not Found", err.Error())
-	case errors.Is(err, spendanomaly.ErrMuteCancelled), errors.Is(err, models.ErrExternalIDImmutable),
+	case errors.Is(err, spendanomaly.ErrMuteCancelled), errors.Is(err, spendanomaly.ErrInvalidTransition),
+		errors.Is(err, models.ErrExternalIDImmutable),
 		errors.Is(err, errSpendSettingsManaged):
 		simpleError(c, http.StatusConflict, "Conflict", err.Error())
 	case models.IsUniqueViolation(err):
