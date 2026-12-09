@@ -48,6 +48,13 @@ type AppConf struct {
 	// registration (OAUTH_REGISTRATION_POLICY and
 	// OAUTH_REGISTRATION_REDIRECT_HOSTS; open when unset).
 	OAuthRegistration oauthredirect.Policy `json:"-"`
+	// OAuthAccessTokenTTL is how long an access token minted by the MCP
+	// OAuth token endpoint is valid (OAUTH_ACCESS_TOKEN_TTL, default 1h).
+	OAuthAccessTokenTTL time.Duration `json:"-"`
+	// OAuthRefreshTokenTTL is how long a refresh token is valid; each
+	// refresh issues a new one with a fresh TTL (OAUTH_REFRESH_TOKEN_TTL,
+	// default 720h).
+	OAuthRefreshTokenTTL time.Duration `json:"-"`
 	// AllowInternalUpstreams is LLM_UPSTREAM_BLOCK_INTERNAL=false: outbound
 	// connections to internal addresses (LLM upstreams, guardrail providers,
 	// filter HTTP calls) are allowed. The zero value blocks them; studio.New
@@ -948,6 +955,11 @@ func loadFrom(fromEnv bool, getenv func(string) string) *AppConf {
 		conf.OAuthRegistration = regPolicy
 	}
 
+	// MCP OAuth token lifetimes. Security settings, so an invalid value
+	// refuses to start rather than falling back to the default.
+	conf.OAuthAccessTokenTTL = parseSecurityTTL(getenv, &conf.ConfigErrors, "OAUTH_ACCESS_TOKEN_TTL", time.Hour)
+	conf.OAuthRefreshTokenTTL = parseSecurityTTL(getenv, &conf.ConfigErrors, "OAUTH_REFRESH_TOKEN_TTL", 720*time.Hour)
+
 	// Internal-address blocking for outbound calls (pkg/netguard), on unless
 	// LLM_UPSTREAM_BLOCK_INTERNAL=false. A security setting, so an invalid
 	// value refuses to start.
@@ -1787,6 +1799,21 @@ func parseDurationWithDefault(getenv func(string) string, envVar string, default
 	}
 
 	return duration
+}
+
+// parseSecurityTTL reads a positive Go duration from envVar, or def when it
+// is unset. An invalid or non-positive value is recorded in errs.
+func parseSecurityTTL(getenv func(string) string, errs *[]error, envVar string, def time.Duration) time.Duration {
+	value := getenv(envVar)
+	if value == "" {
+		return def
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil || d <= 0 {
+		*errs = append(*errs, fmt.Errorf("invalid %s %q: want a positive duration such as \"1h\"", envVar, value))
+		return def
+	}
+	return d
 }
 
 // splitHeaderList parses a comma-separated list of header names into

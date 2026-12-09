@@ -1244,16 +1244,17 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 }
 
 // @Summary OAuth Token Endpoint
-// @Description Exchanges an authorization code for an access token.
+// @Description Exchanges an authorization code, or a refresh token, for a short-lived access token and a new refresh token.
 // @Tags oauth
 // @Accept x-www-form-urlencoded
 // @Produce json
-// @Param grant_type formData string true "Must be 'authorization_code'"
-// @Param code formData string true "Authorization code"
-// @Param redirect_uri formData string true "Redirect URI used in authorization request"
+// @Param grant_type formData string true "'authorization_code' or 'refresh_token'"
+// @Param code formData string false "Authorization code (authorization_code)"
+// @Param redirect_uri formData string false "Redirect URI used in authorization request (authorization_code)"
+// @Param refresh_token formData string false "Refresh token (refresh_token)"
 // @Param client_id formData string true "Client ID"
 // @Param client_secret formData string false "Client Secret (for confidential clients using client_secret_post)"
-// @Param code_verifier formData string true "PKCE Code Verifier"
+// @Param code_verifier formData string false "PKCE Code Verifier (authorization_code)"
 // @Success 200 {object} AccessTokenResponse
 // @Failure 400 {object} OAuthErrorResponse "e.g., invalid_request, invalid_grant"
 // @Failure 401 {object} OAuthErrorResponse "e.g., invalid_client"
@@ -1273,9 +1274,10 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 	clientID := c.PostForm("client_id")
 	clientSecret := c.PostForm("client_secret")
 	codeVerifier := c.PostForm("code_verifier")
+	refreshToken := c.PostForm("refresh_token")
 
-	if grantType != "authorization_code" {
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "unsupported_grant_type", ErrorDescription: "grant_type must be 'authorization_code'"})
+	if grantType != "authorization_code" && grantType != "refresh_token" {
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "unsupported_grant_type", ErrorDescription: "grant_type must be 'authorization_code' or 'refresh_token'"})
 		return
 	}
 
@@ -1297,15 +1299,34 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		clientID, clientSecret = basicID, basicSecret
 	}
 
-	if code == "" || redirectURI == "" || clientID == "" {
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Missing required parameters: code, redirect_uri, client_id"})
+	if grantType == "refresh_token" {
+		if refreshToken == "" || clientID == "" {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Missing required parameters: refresh_token, client_id"})
+			return
+		}
+	} else {
+		if code == "" || redirectURI == "" || clientID == "" {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Missing required parameters: code, redirect_uri, client_id"})
+			return
+		}
+		// PKCE is required: every code was issued against an S256 challenge.
+		if codeVerifier == "" {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "code_verifier is required (PKCE)."})
+			return
+		}
+	}
+
+	// Access tokens live OAUTH_ACCESS_TOKEN_TTL and refresh tokens
+	// OAUTH_REFRESH_TOKEN_TTL. Unset (a configuration not built by
+	// config.Load) issues nothing rather than tokens that never expire or
+	// are born expired.
+	appConf := config.Get("")
+	if appConf.OAuthAccessTokenTTL <= 0 || appConf.OAuthRefreshTokenTTL <= 0 {
+		log.Printf("Token endpoint: OAuth token lifetimes are not configured")
+		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Token issuance is not configured."})
 		return
 	}
-	// PKCE is required: every code was issued against an S256 challenge.
-	if codeVerifier == "" {
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "code_verifier is required (PKCE)."})
-		return
-	}
+	tokens := services.NewOAuthTokenService(a.config.DB, appConf.OAuthAccessTokenTTL, appConf.OAuthRefreshTokenTTL)
 
 	oauthClientService := services.NewOAuthClientService(a.config.DB)
 	client, err := oauthClientService.GetClient(clientID)
@@ -1343,11 +1364,18 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		}
 	}
 
+	if grantType == "refresh_token" {
+		a.refreshOAuthToken(c, tokens, clientID, refreshToken)
+		return
+	}
+
 	authCodeService := services.NewAuthCodeService(a.config.DB)
 	storedAuthCode, err_auth_code := authCodeService.GetValidAuthCodeByCode(code)
 	if err_auth_code != nil {
 		// Never log the code itself: it is a bearer credential until used.
 		log.Printf("Token endpoint: authorization code lookup for client %s failed: %v", clientID, err_auth_code)
+		// A code presented again after it was redeemed revokes what it issued.
+		a.revokeReusedAuthCode(tokens, code, clientID)
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Invalid or expired authorization code."})
 		return
 	}
@@ -1391,52 +1419,139 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		return
 	}
 
+	if status, oe := a.checkOAuthGrantApp(storedAuthCode.AppID, storedAuthCode.UserID, clientID); oe != nil {
+		c.JSON(status, *oe)
+		return
+	}
+
 	// Redeem atomically: of concurrent requests with the same code, exactly
-	// one marks it used; the others get invalid_grant.
-	err_mark_used := authCodeService.MarkAuthCodeAsUsed(code)
-	if errors.Is(err_mark_used, services.ErrAuthCodeNotRedeemable) {
+	// one marks it used and gets tokens; the others get invalid_grant and
+	// revoke what it issued (the code has been presented twice).
+	issued, err := tokens.RedeemAuthCode(code, storedAuthCode)
+	if errors.Is(err, services.ErrAuthCodeNotRedeemable) {
 		log.Printf("Token endpoint: auth code for client %s was already redeemed or expired", clientID)
+		a.revokeReusedAuthCode(tokens, code, clientID)
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Invalid or expired authorization code."})
 		return
 	}
-	if err_mark_used != nil {
-		log.Printf("Token endpoint: Failed to mark auth code as used for client %s: %v", clientID, err_mark_used)
+	if err != nil {
+		log.Printf("Token endpoint: failed to redeem auth code for client %s: %v", clientID, err)
 		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Failed to process authorization code."})
 		return
 	}
+	writeIssuedTokens(c, issued)
+}
 
-	// Always return app secret instead of generating temporary tokens
-	if storedAuthCode.AppID == nil {
+// refreshOAuthToken answers the refresh_token grant for an authenticated
+// client: the token must be the client's, its user active and its App
+// still the user's and active. The token is rotated; one that was already
+// used revokes its family.
+func (a *API) refreshOAuthToken(c *gin.Context, tokens *services.OAuthTokenService, clientID, refreshToken string) {
+	invalid := OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Invalid or expired refresh token."}
+	rt, err := tokens.FindRefreshToken(refreshToken)
+	if errors.Is(err, services.ErrRefreshTokenInvalid) {
+		log.Printf("Token endpoint: unknown refresh token presented by client %s", clientID)
+		c.JSON(http.StatusBadRequest, invalid)
+		return
+	}
+	if err != nil {
+		log.Printf("Token endpoint: refresh token lookup for client %s failed: %v", clientID, err)
+		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Failed to process refresh token."})
+		return
+	}
+	// A refresh token is bound to the client it was issued to (RFC 6749
+	// section 6). Another client presenting it gets invalid_grant; the
+	// token is left as it was.
+	if rt.ClientID != clientID {
+		log.Printf("Token endpoint: refresh token of another client presented by client %s", clientID)
+		c.JSON(http.StatusBadRequest, invalid)
+		return
+	}
+	if user, err := a.service.GetUserByID(rt.UserID); err != nil || user.Disabled {
+		log.Printf("Token endpoint: user %d of a refresh token is unavailable or disabled", rt.UserID)
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Authorizing user is not active."})
+		return
+	}
+	if status, oe := a.checkOAuthGrantApp(rt.AppID, rt.UserID, clientID); oe != nil {
+		c.JSON(status, *oe)
+		return
+	}
+
+	issued, err := tokens.Refresh(refreshToken, rt)
+	switch {
+	case errors.Is(err, services.ErrRefreshTokenReused):
+		log.Printf("Token endpoint: reused refresh token presented by client %s; token family %s revoked", clientID, rt.FamilyID)
+		c.JSON(http.StatusBadRequest, invalid)
+		return
+	case errors.Is(err, services.ErrRefreshTokenInvalid):
+		log.Printf("Token endpoint: expired refresh token presented by client %s", clientID)
+		c.JSON(http.StatusBadRequest, invalid)
+		return
+	case err != nil:
+		log.Printf("Token endpoint: refresh for client %s failed: %v", clientID, err)
+		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Failed to process refresh token."})
+		return
+	}
+	writeIssuedTokens(c, issued)
+}
+
+// checkOAuthGrantApp checks the App a grant is bound to: it must be set,
+// owned by userID, active, and have an active credential. A failure is
+// returned as the response to send.
+func (a *API) checkOAuthGrantApp(appID *uint, userID uint, clientID string) (int, *OAuthErrorResponse) {
+	if appID == nil {
 		log.Printf("Token endpoint: No app selected for client %s", clientID)
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "No app selected for OAuth access."})
-		return
+		return http.StatusBadRequest, &OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "No app selected for OAuth access."}
 	}
-
-	// Get the selected app and return its secret
 	appModel := &models.App{}
-	if err := appModel.Get(a.config.DB, *storedAuthCode.AppID); err != nil {
-		log.Printf("Token endpoint: Failed to fetch app %d: %v", *storedAuthCode.AppID, err)
-		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Failed to retrieve app credentials."})
-		return
+	if err := appModel.Get(a.config.DB, *appID); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			log.Printf("Token endpoint: app %d of client %s no longer exists", *appID, clientID)
+			return http.StatusBadRequest, &OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "The selected app no longer exists."}
+		}
+		log.Printf("Token endpoint: Failed to fetch app %d: %v", *appID, err)
+		return http.StatusInternalServerError, &OAuthErrorResponse{Error: "server_error", ErrorDescription: "Failed to retrieve the selected app."}
 	}
-
-	if appModel.UserID != storedAuthCode.UserID {
-		log.Printf("Token endpoint: App %d ownership mismatch for user %d", *storedAuthCode.AppID, storedAuthCode.UserID)
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "App ownership mismatch."})
-		return
+	if appModel.UserID != userID {
+		log.Printf("Token endpoint: App %d ownership mismatch for user %d", *appID, userID)
+		return http.StatusBadRequest, &OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "App ownership mismatch."}
 	}
-
+	if !appModel.IsActive {
+		log.Printf("Token endpoint: App %d is inactive", *appID)
+		return http.StatusBadRequest, &OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "The selected app is inactive."}
+	}
 	if !appModel.Credential.Active {
-		log.Printf("Token endpoint: App %d has inactive credentials", *storedAuthCode.AppID)
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "App credentials are inactive."})
+		log.Printf("Token endpoint: App %d has inactive credentials", *appID)
+		return http.StatusBadRequest, &OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "App credentials are inactive."}
+	}
+	return 0, nil
+}
+
+// revokeReusedAuthCode revokes the token family of a code presented again
+// after it was redeemed. A failure is logged: the request is refused
+// either way.
+func (a *API) revokeReusedAuthCode(tokens *services.OAuthTokenService, code, clientID string) {
+	revoked, err := tokens.RevokeReusedAuthCode(code)
+	if err != nil {
+		log.Printf("Token endpoint: revoking the tokens of a reused auth code (client %s) failed: %v", clientID, err)
 		return
 	}
+	if len(revoked) > 0 {
+		log.Printf("Token endpoint: reused auth code presented by client %s; %d access token(s) of its family revoked", clientID, len(revoked))
+	}
+}
 
+// writeIssuedTokens sends the token response. It never carries the App's
+// key: the access token is a token of its own, valid for MCP tool routes.
+func writeIssuedTokens(c *gin.Context, issued *services.IssuedTokens) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
 	c.JSON(http.StatusOK, AccessTokenResponse{
-		AccessToken: appModel.Credential.Secret,
-		TokenType:   "Bearer",
-		ExpiresIn:   0, // App secrets don't expire
-		Scope:       storedAuthCode.Scope,
+		AccessToken:  issued.AccessToken,
+		TokenType:    "Bearer",
+		ExpiresIn:    int(issued.ExpiresIn / time.Second),
+		RefreshToken: issued.RefreshToken,
+		Scope:        issued.Scope,
 	})
 }
 
@@ -1543,7 +1658,7 @@ func (a *API) handleOAuthMetadata(c *gin.Context) {
 		RegistrationEndpoint:              resolve("/oauth/register_client"),
 		ScopesSupported:                   oauthscope.Supported,
 		ResponseTypesSupported:            []string{"code"},
-		GrantTypesSupported:               []string{"authorization_code"},
+		GrantTypesSupported:               []string{"authorization_code", "refresh_token"},
 		TokenEndpointAuthMethodsSupported: []string{"client_secret_post", "client_secret_basic", "none"},
 		CodeChallengeMethodsSupported:     []string{"S256"},
 	}

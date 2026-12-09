@@ -103,9 +103,19 @@ var ErrAuthCodeNotRedeemable = errors.New("authorization code already used, expi
 // to read the code and then Save it, and two requests could both pass the
 // read.)
 func (s *AuthCodeService) MarkAuthCodeAsUsed(codeValue string) error {
-	res := s.db.Model(&models.AuthCode{}).
+	return markAuthCodeUsed(s.db, codeValue, "")
+}
+
+// markAuthCodeUsed is MarkAuthCodeAsUsed on db, recording familyID (the
+// token family the code is redeemed for) on the code when it is set.
+func markAuthCodeUsed(db *gorm.DB, codeValue, familyID string) error {
+	updates := map[string]interface{}{"used": true}
+	if familyID != "" {
+		updates["family_id"] = familyID
+	}
+	res := db.Model(&models.AuthCode{}).
 		Where("code = ? AND used = ? AND expires_at > ?", models.HashOAuthSecret(codeValue), false, time.Now()).
-		Update("used", true)
+		Updates(updates)
 	if res.Error != nil {
 		return res.Error
 	}
