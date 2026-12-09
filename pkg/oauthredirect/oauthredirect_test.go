@@ -56,6 +56,20 @@ func TestClassify_Refused(t *testing.T) {
 		"vbscript:msgbox(1)",
 		"blob:https://example.com/uuid",
 		"about:blank",
+		"https://good.example.com@evil.example.com/cb",
+		"https://user:pass@client.example.com/cb",
+		"http://localhost@evil.example.com/cb",
+		"cursor://user@anysphere.cursor-retrieval/cb",
+		"web+evil:/cb",
+		"WEB+evil://x/cb",
+		"ws://localhost:1/cb",
+		"wss://client.example.com/cb",
+		"ftp://client.example.com/cb",
+		"view-source:https://client.example.com/",
+		"jar:https://client.example.com/a.jar!/",
+		"intent://cb#Intent;scheme=x;end",
+		"intent://cb",
+		"mailto:someone@example.com",
 	} {
 		t.Run(uri, func(t *testing.T) {
 			if _, _, err := Classify(uri); !errors.Is(err, ErrInvalidRedirectURI) {

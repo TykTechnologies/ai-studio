@@ -1140,6 +1140,13 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 
 	defer pendingAuthService.DeletePendingAuthRequest(pendingRequest.ID)
 
+	// A request stored before the redirect policy was enforced at authorize
+	// may name a URI it refuses: never redirect there.
+	if err := config.Get("").OAuthRegistration.Check([]string{pendingRequest.RedirectURI}); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": err.Error() + "; re-register the client"})
+		return
+	}
+
 	finalRedirectURL, _ := url.Parse(pendingRequest.RedirectURI)
 	qParams := finalRedirectURL.Query()
 

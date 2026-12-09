@@ -55,6 +55,9 @@ func TestHandleRegisterOAuthClient_RedirectPolicy(t *testing.T) {
 		"http://192.168.1.10/cb",
 		"https://client.example.com/cb#fragment",
 		"/relative",
+		"https://good.example.com@evil.example.com/cb",
+		"web+evil:/cb",
+		"wss://client.example.com/cb",
 	} {
 		resp, body := register(bad)
 		require.Equal(t, http.StatusBadRequest, resp.StatusCode, "%s accepted: %s", bad, body)
@@ -391,4 +394,23 @@ func TestOAuth_ExistingClientWithRefusedRedirect(t *testing.T) {
 			require.Equal(t, "invalid_grant", oe.Error)
 		})
 	}
+}
+
+// A consent request stored before the policy was enforced at authorize is
+// never redirected to a refused URI.
+func TestHandleSubmitConsent_RefusedRedirectNotFollowed(t *testing.T) {
+	f := newTokenFixture(t)
+	user := f.user
+	f.auth.SimulateAuthenticatedUser = &user
+	pending, err := services.NewPendingAuthRequestService(f.db).StorePendingAuthRequest(services.StorePendingAuthRequestArgs{
+		ClientID: f.client.ClientID, UserID: user.ID, RedirectURI: "javascript:alert(1)", Scope: "mcp",
+		ExpiresIn: 5 * time.Minute, CodeChallenge: testPKCEChallenge, CodeChallengeMethod: "S256",
+	})
+	require.NoError(t, err)
+
+	w := performOAuthRequest(f.router, "POST", "/oauth/submit_consent",
+		url.Values{"auth_req_id": {pending.ID}, "decision": {"denied"}}.Encode(),
+		map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	require.Empty(t, w.Header().Get("Location"))
 }

@@ -10,7 +10,11 @@
 //     clients that listen on a local port (RFC 8252 section 7.3);
 //   - a private-use scheme such as cursor:// or com.example.app:/ (RFC 8252
 //     section 7.1), other than the schemes browsers run or read locally
-//     (javascript:, data:, file:, vbscript:, blob:, about:, filesystem:).
+//     (javascript:, data:, file:, vbscript:, blob:, about:, filesystem:,
+//     view-source:, jar:) and those a browser or website handles (web+*,
+//     ws:, wss:, ftp:, intent:, mailto:).
+//
+// A URI with user information (user@host) is refused on every scheme.
 //
 // A URI carrying a fragment is refused (RFC 6749 section 3.1.2), as is one
 // containing a comma, since registered URIs are stored comma-separated.
@@ -51,16 +55,24 @@ const (
 // with the RFC 7591 invalid_redirect_uri error.
 var ErrInvalidRedirectURI = errors.New("invalid redirect_uri")
 
-// refusedSchemes run or read content in the browser itself rather than
-// handing the code to an application.
+// refusedSchemes run or read content in the browser itself, or are handled
+// by a browser or a website rather than by an installed application, so a
+// code sent there does not reach the client that registered.
 var refusedSchemes = map[string]bool{
-	"javascript": true,
-	"data":       true,
-	"file":       true,
-	"vbscript":   true,
-	"blob":       true,
-	"about":      true,
-	"filesystem": true,
+	"javascript":  true,
+	"data":        true,
+	"file":        true,
+	"vbscript":    true,
+	"blob":        true,
+	"about":       true,
+	"filesystem":  true,
+	"ws":          true,
+	"wss":         true,
+	"ftp":         true,
+	"view-source": true,
+	"jar":         true,
+	"intent":      true,
+	"mailto":      true,
 }
 
 // Classify checks raw against the scheme rules and reports its kind and the
@@ -86,6 +98,11 @@ func Classify(raw string) (Kind, string, error) {
 	if u.Fragment != "" || strings.Contains(raw, "#") {
 		return refuse("must not contain a fragment")
 	}
+	// https://good.example.com@evil.example.com/ reads as one host and
+	// goes to another.
+	if u.User != nil {
+		return refuse("must not contain user information (user@host)")
+	}
 	scheme := strings.ToLower(u.Scheme)
 	switch {
 	case scheme == "https":
@@ -103,6 +120,9 @@ func Classify(raw string) (Kind, string, error) {
 		return KindLoopback, u.Host, nil
 	case refusedSchemes[scheme]:
 		return refuse("the " + scheme + ": scheme is not allowed")
+	case strings.HasPrefix(scheme, "web+"):
+		// A website claims web+ schemes (registerProtocolHandler).
+		return refuse("web+ schemes are handled by websites, not applications")
 	default:
 		host := scheme + ":"
 		if u.Host != "" {
