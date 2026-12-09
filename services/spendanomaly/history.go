@@ -77,7 +77,13 @@ func (e *Evaluator) HourlySeries(ctx context.Context, scope Key, currency string
 			if err != nil {
 				return nil, err
 			}
-			if bl.Status == detect.BaselineReady {
+			// A negative amount in the hour or its baseline leaves expected
+			// and band empty, as a run skips such a series (skipNegative).
+			base := make([]usage, 0, len(bl.Starts)+1)
+			for _, t := range bl.Starts {
+				base = append(base, used[t])
+			}
+			if bl.Status == detect.BaselineReady && !negative(append(base, used[h])...) {
 				samples := make([]float64, len(bl.Starts))
 				for i, t := range bl.Starts {
 					samples[i] = used[t].of(m)
