@@ -1623,6 +1623,11 @@ type ProfileInput struct {
 			UserGroupMapping          map[string]string      `json:"user_group_mapping"`
 			UserGroupSeparator        string                 `json:"user_group_separator"`
 			SSOOnlyForRegisteredUsers bool                   `json:"sso_only_for_registered_users"`
+			// LinkExistingUsers lets a sign-in through this profile take
+			// over an existing local account with the same email that no
+			// profile has claimed. Omitted: false on create, unchanged on
+			// update.
+			LinkExistingUsers *bool `json:"link_existing_users"`
 			// Provisioning defaults for users this profile creates. Pointers so
 			// that an omitted field means "show" rather than "hide".
 			NewUserShowPortal *bool `json:"new_user_show_portal"`
@@ -1656,6 +1661,7 @@ type ProfileResponse struct {
 		UserGroupMapping          map[string]string      `json:"user_group_mapping"`
 		UserGroupSeparator        string                 `json:"user_group_separator"`
 		SSOOnlyForRegisteredUsers bool                   `json:"sso_only_for_registered_users"`
+		LinkExistingUsers         bool                   `json:"link_existing_users"`
 		NewUserShowPortal         bool                   `json:"new_user_show_portal"`
 		NewUserShowChat           bool                   `json:"new_user_show_chat"`
 		SelectedProviderType      string                 `json:"selected_provider_type"`
