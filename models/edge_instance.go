@@ -189,14 +189,23 @@ func (e *EdgeInstance) CleanupStaleEdges(db *gorm.DB, maxAge time.Duration) erro
 		Update("status", EdgeStatusDisconnected).Error
 }
 
-// UpdateSyncStatus updates the sync status for an edge
+// UpdateSyncStatus updates the sync status for an edge. e holds the edge's
+// stored state, which the update is compared with.
+//
+// The ack time (last_sync_ack, a pending-changes baseline when the
+// namespace has no recorded push) advances only when the edge becomes
+// in_sync or reports a new loaded checksum. A heartbeat from an edge that
+// stays in sync on the same checksum leaves it alone: the namespace's
+// expected checksum is recomputed after a change commits, so such a
+// heartbeat can land after the change and would otherwise move the
+// baseline past it, hiding the change from the pending views.
 func (e *EdgeInstance) UpdateSyncStatus(db *gorm.DB, checksum, version, status string) error {
 	updates := map[string]interface{}{
 		"loaded_checksum": checksum,
 		"loaded_version":  version,
 		"sync_status":     status,
 	}
-	if status == EdgeSyncStatusInSync {
+	if status == EdgeSyncStatusInSync && (e.SyncStatus != EdgeSyncStatusInSync || e.LoadedChecksum != checksum || e.LastSyncAck == nil) {
 		now := time.Now()
 		e.LastSyncAck = &now
 		updates["last_sync_ack"] = now
@@ -234,15 +243,6 @@ func (e *EdgeInstance) LatestSyncAck(db *gorm.DB, namespace string) (*EdgeInstan
 		return nil, err
 	}
 	return &edge, nil
-}
-
-// MarkStaleEdges marks edges that have been pending sync for too long as stale
-func (e *EdgeInstance) MarkStaleEdges(db *gorm.DB, staleThreshold time.Duration) error {
-	cutoff := time.Now().Add(-staleThreshold)
-	return db.Model(&EdgeInstance{}).
-		Where("sync_status = ? AND (last_sync_ack IS NULL OR last_sync_ack < ?)", EdgeSyncStatusPending, cutoff).
-		Where("status IN ?", []string{EdgeStatusConnected, EdgeStatusRegistered}).
-		Update("sync_status", EdgeSyncStatusStale).Error
 }
 
 // CountEdgesBySyncStatus returns the count of edges by sync status in a namespace

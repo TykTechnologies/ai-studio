@@ -250,6 +250,10 @@ func (s *NamespaceService) push(req pushes.Request, onlyWorkspaceID ...uint) (*p
 	if len(onlyWorkspaceID) > 0 {
 		req.Precheck = s.stainPrecheck(onlyWorkspaceID[0])
 	}
+	// Stamped with the time before the push: Push starts local delivery
+	// before it returns, so an edge can fetch its snapshot first, and a
+	// change made after that fetch must still show as pending.
+	at := time.Now()
 	res, err := s.pushes.Push(context.Background(), req)
 	if err != nil {
 		return nil, err
@@ -260,7 +264,7 @@ func (s *NamespaceService) push(req pushes.Request, onlyWorkspaceID ...uint) (*p
 	for _, t := range res.Targets {
 		if !stamped[t.Namespace] {
 			stamped[t.Namespace] = true
-			s.markNamespacePushed(t.Namespace)
+			s.markNamespacePushed(t.Namespace, at)
 		}
 	}
 	return res, nil
@@ -269,8 +273,8 @@ func (s *NamespaceService) push(req pushes.Request, onlyWorkspaceID ...uint) (*p
 // markNamespacePushed stamps NamespaceSyncStatus.LastPushAt for the
 // namespace (DB spelling: "" for global). A failure is logged, not returned:
 // the reload itself must not be blocked by the bookkeeping.
-func (s *NamespaceService) markNamespacePushed(dbNamespace string) {
-	if err := models.MarkNamespacePushed(s.db, dbNamespace, time.Now()); err != nil {
+func (s *NamespaceService) markNamespacePushed(dbNamespace string, at time.Time) {
+	if err := models.MarkNamespacePushed(s.db, dbNamespace, at); err != nil {
 		fmt.Printf("Warning: failed to record push for namespace '%s': %v\n", dbNamespace, err)
 	}
 }
