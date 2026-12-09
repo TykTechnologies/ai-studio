@@ -22,6 +22,7 @@ import { usePermissions } from '../../context/PermissionsContext';
 import { P } from '../../rbac/permissions';
 import { listProjects } from '../../services/projectsService';
 import ProjectStatusChip from '../../components/projects/ProjectStatusChip';
+import OrgOverview from '../../components/projects/governance/OrgOverview';
 import { listWorkspaces } from '../../services/workspacesService';
 import { isEnterpriseFeature, isPermissionDenied } from '../../utils/apiErrors';
 
@@ -30,8 +31,8 @@ const SEARCH_DEBOUNCE_MS = 300;
 /**
  * Projects (Enterprise; DESIGN section 12): billable budget codes, listed
  * for the Workspaces the caller can read plus the projects they are a Lead
- * or Coordinator of. The organisation overview (governance) goes above the
- * list. In Community Edition the API answers 402 and the page shows the
+ * or Coordinator of, under the organisation overview (governance, DESIGN
+ * 13.1). In Community Edition the API answers 402 and the page shows the
  * upgrade prompt.
  */
 const Projects = () => {
@@ -127,7 +128,10 @@ const Projects = () => {
         )}
       </TitleBox>
       <ContentBox>
-        {/* The organisation overview (governance tiles and table) goes here. */}
+        <OrgOverview wsLabel={wsLabel} showWorkspace={rbacEnabled} />
+        <Typography variant="headingMedium" component="h2" sx={{ mb: 2 }}>
+          All projects
+        </Typography>
         <Box sx={{ display: 'flex', gap: 2, mb: 2, flexWrap: 'wrap' }}>
           <TextField
             size="small"

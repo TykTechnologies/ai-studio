@@ -12,6 +12,10 @@ import { EnterpriseFeatureError, PermissionDeniedError } from '../../utils/apiEr
 const mockNavigate = jest.fn();
 jest.mock('react-router-dom', () => ({ ...jest.requireActual('react-router-dom'), useNavigate: () => mockNavigate }));
 jest.mock('../../services/projectsService', () => ({ listProjects: jest.fn() }));
+jest.mock('../../components/projects/governance/OrgOverview', () => ({
+  __esModule: true,
+  default: () => <div data-testid="org-overview" />,
+}));
 jest.mock('../../services/workspacesService', () => ({ listWorkspaces: jest.fn(async () => []) }));
 jest.mock('../../context/PermissionsContext', () => ({ usePermissions: jest.fn() }));
 jest.mock('../../../components/common/Icon', () => ({
