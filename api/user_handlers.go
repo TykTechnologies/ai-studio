@@ -101,6 +101,14 @@ func (a *API) createUser(c *gin.Context) {
 	if roleIDs != nil && !a.mayAssignRolesOnCreate(c, *roleIDs, isAdmin, accountType) {
 		return
 	}
+	// Nor may the new user join a team, or get a role, beyond the caller's
+	// own grants (E-H2).
+	if roleIDs != nil && !a.mayAddUserRoles(c, 0, *roleIDs) {
+		return
+	}
+	if !a.mayJoinGroups(c, input.Data.Attributes.Groups) {
+		return
+	}
 
 	user, err := a.service.CreateUser(services.UserDTO{
 		Email:                input.Data.Attributes.Email,
@@ -345,6 +353,14 @@ func (a *API) updateUser(c *gin.Context) {
 	// Only a full admin changes an administrator account or the is_admin
 	// flag (in either direction).
 	if (user.IsAdmin || isAdmin != user.IsAdmin) && !requireFullAdmin(c) {
+		return
+	}
+	// Teams joined and roles added give no more than the caller holds
+	// (E-H2); checked before anything is written.
+	if !a.mayJoinGroups(c, newIDs(user.ExtractGroupIDs(), input.Data.Attributes.Groups)) {
+		return
+	}
+	if roleIDs := bindRoleIDs(c); roleIDs != nil && !a.mayAddUserRoles(c, user.ID, *roleIDs) {
 		return
 	}
 	actor, _ := auth.UserFromContext(c)
