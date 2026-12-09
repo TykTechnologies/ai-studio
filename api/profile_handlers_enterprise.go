@@ -297,10 +297,8 @@ func (a *API) updateProfile(c *gin.Context) {
 	// it on needs a full administrator, as turning it on does on create;
 	// an update that turns it off does not.
 	linkExisting := false
-	var mapped []uint
 	if stored, err := a.service.GetProfileByID(id); err == nil {
 		linkExisting = stored.LinkExistingUsers
-		mapped = profileGroupIDs(stored.DefaultUserGroupID, stored.UserGroupMapping)
 	}
 	if v := input.Data.Attributes.LinkExistingUsers; v != nil {
 		linkExisting = *v
@@ -308,9 +306,11 @@ func (a *API) updateProfile(c *gin.Context) {
 	if linkExisting && !requireFullAdmin(c) {
 		return
 	}
-	// Teams the profile newly maps sign-ins to stay within the caller's own
-	// grants (E-H2); the ones it already maps were checked when added.
-	if !a.mayJoinGroups(c, newIDs(mapped, profileGroupIDs(input.Data.Attributes.DefaultUserGroupID, input.Data.Attributes.UserGroupMapping))) {
+	// Every team the saved profile maps sign-ins to stays within the
+	// caller's own grants (E-H2), not only newly mapped ones: re-pointing
+	// the provider, or re-keying a mapping, sends new users into the teams
+	// it already maps.
+	if !a.mayJoinGroups(c, profileGroupIDs(input.Data.Attributes.DefaultUserGroupID, input.Data.Attributes.UserGroupMapping)) {
 		return
 	}
 
@@ -468,6 +468,13 @@ func (a *API) getLoginPageProfile(c *gin.Context) {
 
 // boolOrDefault reads an optional payload flag, using def when the client
 // omitted it.
+func boolOrDefault(v *bool, def bool) bool {
+	if v == nil {
+		return def
+	}
+	return *v
+}
+
 // profileGroupIDs returns the teams a profile adds signed-in users to: its
 // default team and the targets of its group mapping. IDs that do not parse
 // are left out; the profile service refuses them.
@@ -485,11 +492,4 @@ func profileGroupIDs(defaultGroupID string, mapping map[string]string) []uint {
 		add(raw)
 	}
 	return ids
-}
-
-func boolOrDefault(v *bool, def bool) bool {
-	if v == nil {
-		return def
-	}
-	return *v
 }

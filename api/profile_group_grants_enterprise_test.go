@@ -18,8 +18,8 @@ import (
 // A profile's default team and group mapping decide which teams its
 // sign-ins join, so with sso-profiles:write alone a caller could map their
 // own identity provider onto an Administrator team and sign in as a new
-// user (2bg6). Saving a profile that newly maps a team holding roles beyond
-// the caller's own needs a full administrator, as adding members does (A3).
+// user (2bg6). Saving a profile that maps a team holding roles beyond the
+// caller's own needs a full administrator, as adding members does (A3).
 func TestProfileGroupMappingWithinOwnGrants(t *testing.T) {
 	f := setupGrantGuardFixture(t)
 	db := f.api.service.DB
@@ -82,16 +82,34 @@ func TestProfileGroupMappingWithinOwnGrants(t *testing.T) {
 	assert.Equal(t, id(plain.ID), p.DefaultUserGroupID)
 	assert.Equal(t, id(f.llmTeam), p.UserGroupMapping["llm"])
 
-	// A full administrator maps the Administrator team; the writer can still
-	// edit the profile without adding teams, but not add another.
+	// Edits that keep the profile within the caller's grants are allowed.
+	w = f.do("PUT", "/api/v1/sso-profiles/mine", attrs("Mine renamed", "mine", plain.ID, map[string]string{"llm-team": id(f.llmTeam)}), writer)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, "Mine renamed", stored("mine").Name)
+
+	// A full administrator maps the Administrator team. The writer may not
+	// edit that profile at all: pointing it at their own identity provider,
+	// or re-keying the mapping so everyone lands in that team, adds no new
+	// team but signs new users into it.
 	w = f.do("POST", "/api/v1/sso-profiles", attrs("Admins", "admins", plain.ID, map[string]string{"idp-admins": id(f.adminTeam)}), f.owner)
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
-	w = f.do("PUT", "/api/v1/sso-profiles/admins", attrs("Admins renamed", "admins", plain.ID, map[string]string{"idp-admins": id(f.adminTeam)}), writer)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.Equal(t, "Admins renamed", stored("admins").Name)
-	w = f.do("PUT", "/api/v1/sso-profiles/admins", attrs("Admins renamed", "admins", plain.ID,
-		map[string]string{"idp-admins": id(f.adminTeam), "readers": id(f.readTeam)}), writer)
-	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	moved := attrs("Admins", "admins", plain.ID, map[string]string{"idp-admins": id(f.adminTeam)})
+	moved["data"].(map[string]interface{})["attributes"].(map[string]interface{})["provider_config"] = map[string]interface{}{
+		"CallbackBaseURL": "http://localhost:8080/",
+		"UseProviders":    []map[string]interface{}{{"Name": "gplus", "Key": "attacker-key", "Secret": "attacker-secret"}},
+	}
+	for name, body := range map[string]map[string]interface{}{
+		"provider re-pointed": moved,
+		"mapping re-keyed":    attrs("Admins", "admins", plain.ID, map[string]string{"everyone": id(f.adminTeam)}),
+		"renamed only":        attrs("Admins renamed", "admins", plain.ID, map[string]string{"idp-admins": id(f.adminTeam)}),
+	} {
+		w = f.do("PUT", "/api/v1/sso-profiles/admins", body, writer)
+		assert.Equal(t, http.StatusForbidden, w.Code, "%s: %s", name, w.Body.String())
+	}
+	p = stored("admins")
+	assert.Equal(t, "Admins", p.Name, "nothing written")
+	assert.NotContains(t, fmt.Sprint(p.ProviderConfig), "attacker-key")
+	assert.Equal(t, map[string]string{"idp-admins": id(f.adminTeam)}, map[string]string(p.UserGroupMapping))
 
 	// The full administrator may map anything.
 	w = f.do("PUT", "/api/v1/sso-profiles/mine", attrs("Mine", "mine", f.adminTeam, map[string]string{"llm": id(f.adminTeam)}), f.owner)
