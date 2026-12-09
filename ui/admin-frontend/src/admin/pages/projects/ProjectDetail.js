@@ -11,6 +11,7 @@ import ProjectActivityTab from '../../components/projects/ProjectActivityTab';
 import ProjectSettingsTab from '../../components/projects/ProjectSettingsTab';
 import { projectAccess, useMyProjectRoles } from '../../components/projects/projectAccess';
 import ProjectStatusChip from '../../components/projects/ProjectStatusChip';
+import OlderEdgesBanner from '../../components/projects/OlderEdgesBanner';
 import { usePermissions } from '../../context/PermissionsContext';
 import { getProject, getProjectRoles } from '../../services/projectsService';
 import { getWorkspace } from '../../services/workspacesService';
@@ -99,6 +100,7 @@ const ProjectDetail = () => {
         )}
         {project && (
           <>
+            <OlderEdgesBanner projectId={id} />
             <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 3 }}>
               {TABS.map((label) => (
                 <Tab key={label} label={label} data-testid={`project-tab-${label.toLowerCase()}`} />
