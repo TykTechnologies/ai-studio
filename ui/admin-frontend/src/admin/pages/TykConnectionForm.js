@@ -61,7 +61,7 @@ const TykConnectionForm = () => {
   const { id } = useParams();
   const { hash } = useLocation();
   const editing = Boolean(id);
-  const { can } = usePermissions();
+  const { can, isFullAdmin } = usePermissions();
   const canExecute = can(P.TYK_CONNECTIONS_EXECUTE);
   const canWrite = can(P.TYK_CONNECTIONS_WRITE);
   const { notify, snackbarProps } = useFeedbackSnackbar();
@@ -410,7 +410,7 @@ const TykConnectionForm = () => {
                   onChange={set("sync_interval_seconds")}
                 />
               </Grid>
-              {canExecute && (
+              {isFullAdmin && (
                 <Grid item xs={12}>
                   <FormControlLabel
                     control={<Checkbox checked={form.allow_internal_host} onChange={setBool("allow_internal_host")} disabled={hostManaged} />}
@@ -555,7 +555,7 @@ const TykConnectionForm = () => {
                   autoComplete="new-password"
                 />
               </Grid>
-              {canExecute && (
+              {isFullAdmin && (
                 <Grid item xs={12}>
                   <FormControlLabel
                     control={<Checkbox checked={form.mdcb_allow_internal_host} onChange={setBool("mdcb_allow_internal_host")} />}

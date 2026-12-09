@@ -12,12 +12,13 @@ jest.mock("../utils/apiClient", () => ({
   default: { get: jest.fn(), post: jest.fn(), patch: jest.fn(), delete: jest.fn() },
 }));
 
+let mockIsFullAdmin = true;
 jest.mock("../context/PermissionsContext", () => ({
   usePermissions: () => ({
     can: () => true,
     canAny: () => true,
     canAll: () => true,
-    isFullAdmin: true,
+    isFullAdmin: mockIsFullAdmin,
     hasAdminAccess: true,
     rbacEnabled: false,
   }),
@@ -84,6 +85,19 @@ describe("TykConnectionForm", () => {
     });
     apiClient.post.mockResolvedValue({ data: { id: 5 } });
     apiClient.patch.mockResolvedValue({ data: { ...existing, lock_version: 4 } });
+    mockIsFullAdmin = true;
+  });
+
+  it("offers the internal-host switches to administrators only, not to holders of execute (E-L3)", async () => {
+    renderForm("/admin/tyk-connections/new");
+    expect(await screen.findByText(/Dashboard host to be on an internal network address/)).toBeInTheDocument();
+  });
+
+  it("hides the internal-host switches from a non-administrator with execute", async () => {
+    mockIsFullAdmin = false;
+    renderForm("/admin/tyk-connections/new");
+    expect(await screen.findByText("Connect a Tyk Dashboard")).toBeInTheDocument();
+    expect(screen.queryByText(/on an internal network address/)).not.toBeInTheDocument();
   });
 
   it("creates a connection with the template id and navigates back with a snackbar", async () => {
