@@ -27,6 +27,11 @@ type Profile struct {
 	UserGroupMapping          StringMap `gorm:"type:json"`
 	UserGroupSeparator        string
 	SSOOnlyForRegisteredUsers bool
+	// LinkExistingUsers lets a sign-in through this profile take over an
+	// existing local account with the same email that no profile has
+	// claimed yet. Off by default; profiles from before the setting get
+	// SSOOnlyForRegisteredUsers' value (MigrateProfiles).
+	LinkExistingUsers bool `gorm:"not null;default:false"`
 	// NewUserShowPortal and NewUserShowChat are the provisioning defaults
 	// applied to users this profile creates on their first login. They are
 	// only consulted at creation time; existing users keep whatever an
@@ -52,10 +57,23 @@ func NewProfile() *Profile {
 // predate the provisioning defaults are backfilled to "show both surfaces",
 // which is what admin-created users get, so upgrading never hides the
 // Portal or Chat from newly provisioned SSO users.
+//
+// Profiles that predate LinkExistingUsers get SSOOnlyForRegisteredUsers'
+// value: a profile limited to registered users only ever signed in to
+// existing accounts, so it keeps doing that; any other profile stops
+// taking over unclaimed local accounts until an administrator allows it.
 func MigrateProfiles(db *gorm.DB) error {
-	backfill := db.Migrator().HasTable(&Profile{}) && !db.Migrator().HasColumn(&Profile{}, "NewUserShowPortal")
+	hasTable := db.Migrator().HasTable(&Profile{})
+	backfill := hasTable && !db.Migrator().HasColumn(&Profile{}, "NewUserShowPortal")
+	backfillLink := hasTable && !db.Migrator().HasColumn(&Profile{}, "LinkExistingUsers")
 	if err := db.AutoMigrate(&Profile{}); err != nil {
 		return err
+	}
+	if backfillLink {
+		if err := db.Model(&Profile{}).Where("sso_only_for_registered_users = ?", true).
+			Update("link_existing_users", true).Error; err != nil {
+			return err
+		}
 	}
 	if !backfill {
 		return nil
