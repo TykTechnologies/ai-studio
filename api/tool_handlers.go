@@ -1685,7 +1685,9 @@ func (a *API) callToolOperation(c *gin.Context) {
 		return
 	}
 
-	result, err := a.service.CallToolOperation(
+	// Only the headers the operation declares reach the tool (TAS-91, C-L4).
+	result, err := a.service.CallToolOperationFromCaller(
+		c.Request.Context(),
 		uint(toolID),
 		input.Data.Attributes.OperationID,
 		input.Data.Attributes.Parameters,

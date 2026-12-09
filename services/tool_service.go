@@ -914,6 +914,35 @@ func (s *Service) CallToolOperationContext(ctx context.Context, toolID uint, ope
 	return result, nil
 }
 
+// CallToolOperationFromCaller is CallToolOperationContext for headers a
+// caller supplied (the REST call-operation route, plugins' CallToolOperation
+// and ExecuteTool): only the headers the operation declares, and trace
+// context, reach the tool (TAS-91, C-L4). An agent plugin can pass model
+// output straight through, so an undeclared header (X-Forwarded-For, an
+// identity or tenant header) is dropped. CallToolOperation itself stays
+// unfiltered for headers the gateway or a filter sets.
+func (s *Service) CallToolOperationFromCaller(ctx context.Context, toolID uint, operationID string, params map[string][]string, payload map[string]interface{}, headers map[string][]string) (interface{}, error) {
+	if len(headers) == 0 {
+		return s.CallToolOperationContext(ctx, toolID, operationID, params, payload, nil)
+	}
+	tool, err := s.GetToolByID(toolID)
+	if err != nil {
+		return nil, err
+	}
+	client, err := s.getCachedUniversalClient(tool, tool.AuthSchemaName, secrets.GetValue(tool.AuthKey, false))
+	if err != nil {
+		return nil, err
+	}
+	if headers, err = client.DeclaredHeaders(operationID, headers); err != nil {
+		return nil, err
+	}
+	result, err := client.CallOperationWithContext(ctx, operationID, params, payload, headers)
+	if err != nil {
+		return nil, fmt.Errorf("failed to call operation: %w", err)
+	}
+	return result, nil
+}
+
 // ToolOperationDetail represents detailed information about a tool operation
 type ToolOperationDetail struct {
 	OperationID string
