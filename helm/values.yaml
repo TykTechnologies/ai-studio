@@ -210,7 +210,7 @@ config:
     # Validity of the generated CA and certificate, in days.
     validityDays: 3650
   grpcAuthToken: ""           # Sensitive — stored in Secret. Required when gatewayMode is control. Generate with: openssl rand -hex 16
-  microgatewayEncryptionKey: ""  # Sensitive — stored in Secret. Required when gatewayMode is control. Generate with: openssl rand -hex 16
+  microgatewayEncryptionKey: ""  # Sensitive — stored in Secret. Required when gatewayMode is control. 32 characters, used as the AES-256 key. Generate with: openssl rand -base64 24
 
   # Proxy / Display URLs
   # proxyUrl auto-resolves to the microgateway k8s service if left empty.
