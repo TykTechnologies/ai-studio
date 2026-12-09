@@ -8,7 +8,9 @@ data = collections.defaultdict(list)  # (tag, win, mode, ep) -> [secs]
 for tag in tags:
     for d in glob.glob(os.path.join(root, f"{tag}-r*-*d")):
         win = d.rsplit("-", 1)[1]
-        for line in open(os.path.join(d, "timings.tsv")).read().splitlines()[1:]:
+        with open(os.path.join(d, "timings.tsv")) as f:
+            lines = f.read().splitlines()[1:]
+        for line in lines:
             mode, run, ep, secs = line.split("\t")
             data[(tag, win, mode, ep)].append(float(secs))
 rows = [("isolated", e) for e in ["summary", "high-risk-apps", "policy-violations", "budget-alerts", "errors"]] + \

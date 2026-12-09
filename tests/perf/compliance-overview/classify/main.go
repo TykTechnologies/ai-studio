@@ -12,12 +12,14 @@ import (
 )
 
 func main() {
+	w := bufio.NewWriter(os.Stdout)
+	defer w.Flush()
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	for sc.Scan() {
 		code, body, _ := strings.Cut(sc.Text(), "|")
 		c, _ := strconv.Atoi(code)
 		b, t := models.ClassifyBlock(c, body)
-		fmt.Printf("%d\t%v\t%q\t%s\n", c, b, t, body)
+		fmt.Fprintf(w, "%d\t%v\t%q\t%s\n", c, b, t, body)
 	}
 }

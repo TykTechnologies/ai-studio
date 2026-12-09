@@ -186,7 +186,8 @@ BEGIN
                 WHEN f.action = 'text' THEN 'legacy free-text metadata'
                 ELSE '{"action":"' || f.action || '","filter":"' || f.filter_name || '","request_id":"' || request_id || '"}' END,
            vendor, model_name, time_stamp + interval '60 milliseconds', f.action = 'alert'
-      FROM (SELECT *, random() AS fr FROM proxy_logs
+      FROM (SELECT time_stamp, app_id, user_id, llm_id, request_id, vendor, model_name, random() AS fr
+              FROM proxy_logs
              WHERE time_stamp >= d0 AND time_stamp < d1 AND response_code = 200 OFFSET 0) p
       JOIN LATERAL (
         SELECT * FROM (VALUES
@@ -222,20 +223,22 @@ SELECT date_trunc('day', now()) + interval '1 day' AS anchor \gset
 \echo anchor :anchor
 CALL perf_gen(:rows, :days, :apps, :llms, :'anchor');
 
--- Budgets from the generated spend in each owner's current period, so the
--- alert levels spread: pct = 1.2 * random()^2 of the budget is spent.
+-- Budgets from the generated spend in each owner's period that holds the
+-- dataset's last day (the day before the anchor; today for the default anchor),
+-- so the alert levels spread: pct = 1.2 * random()^2 of the budget is spent.
+SELECT (:'anchor'::timestamptz - interval '1 microsecond') AS last_ts \gset
 UPDATE apps a SET monthly_budget = round(greatest(s.spent / (0.01 + 1.2 * power(random(), 2)), 1)::numeric, 2)
   FROM (SELECT a2.id, COALESCE((SELECT sum(cost) / 10000.0 FROM llm_chat_records r
                                  WHERE r.app_id = a2.id AND r.deleted_at IS NULL
                                    AND r.time_stamp >= date_trunc(CASE a2.budget_period WHEN 'weekly' THEN 'week'
-                                                                  WHEN 'daily' THEN 'day' ELSE 'month' END, now())
+                                                                  WHEN 'daily' THEN 'day' ELSE 'month' END, :'last_ts'::timestamptz)
                                    AND r.time_stamp < :'anchor'), 0) AS spent
           FROM apps a2) s
  WHERE a.id = s.id AND a.id % 5 IN (0, 1, 2);
 UPDATE llms l SET monthly_budget = round(greatest(s.spent / (0.01 + 1.2 * power(random(), 2)), 1)::numeric, 2)
   FROM (SELECT l2.id, COALESCE((SELECT sum(cost) / 10000.0 FROM llm_chat_records r
                                  WHERE r.llm_id = l2.id AND r.deleted_at IS NULL
-                                   AND r.time_stamp >= date_trunc('month', now()) AND r.time_stamp < :'anchor'), 0) AS spent
+                                   AND r.time_stamp >= date_trunc('month', :'last_ts'::timestamptz) AND r.time_stamp < :'anchor'), 0) AS spent
           FROM llms l2) s
  WHERE l.id = s.id AND l.id % 2 = 0;
 

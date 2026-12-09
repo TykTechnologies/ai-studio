@@ -79,8 +79,7 @@ go build -o /tmp/classify ./tests/perf/compliance-overview/classify
 proxy_logs then matches `perf` row for row. compliance_events and chat-record
 costs have the same totals but can land on different rows (the generator's
 per-row `random()` follows the scan order, which the newer schema's indexes can
-change), and budgets depend on the day the generator runs. To compare figures
-between builds, run both on the same database.
+change). To compare figures between builds, run both on the same database.
 
 ## Lessons
 

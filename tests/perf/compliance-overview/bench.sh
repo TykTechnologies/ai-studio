@@ -40,9 +40,12 @@ for run in $(seq 1 "$RUNS"); do
   flush
   t0=$(date +%s.%N); pids=()
   for ep in ${PAGE_EPS:-${EPS[*]}}; do
-    ( read -r code secs < <(call "$ep" /dev/null); printf 'page\t%s\t%s\t%s\n' "$run" "$ep" "$secs" >> "$OUT/timings.tsv" ) & pids+=($!)
+    ( read -r code secs < <(call "$ep" /dev/null)
+      [ "$code" = 200 ] || { echo "page $ep -> HTTP $code" >&2; exit 1; }
+      printf 'page\t%s\t%s\t%s\n' "$run" "$ep" "$secs" >> "$OUT/timings.tsv" ) & pids+=($!)
   done
-  wait "${pids[@]}"
+  failed=0; for p in "${pids[@]}"; do wait "$p" || failed=1; done
+  [ "$failed" = 0 ] || exit 1
   printf 'page\t%s\tfirst\t%s\n' "$run" "$(awk -F'\t' -v r="$run" '$1=="page" && $2==r && $3!="all" && $3!="first" {print $4}' "$OUT/timings.tsv" | sort -n | head -1)" >> "$OUT/timings.tsv"
   printf 'page\t%s\tall\t%s\n' "$run" "$(echo "$(date +%s.%N) - $t0" | bc)" >> "$OUT/timings.tsv"
 done

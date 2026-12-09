@@ -18,11 +18,13 @@ mkdir -p "$OUT"
 PERF_DB=$DB nohup "$KIT/run-studio.sh" "$BIN" "$OUT/studio-$TAG.log" >/dev/null 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
+ready=false
 for i in $(seq 1 60); do
-  curl -s -o /dev/null -w '%{http_code}' "$STUDIO_URL/auth/config" 2>/dev/null | grep -q 200 && break
+  if curl -s -o /dev/null -w '%{http_code}' "$STUDIO_URL/auth/config" 2>/dev/null | grep -q 200; then ready=true; break; fi
   kill -0 "$pid" 2>/dev/null || { echo "Studio exited; see $OUT/studio-$TAG.log" >&2; exit 1; }
   sleep 3
 done
+$ready || { echo "Studio not ready after 180 s; see $OUT/studio-$TAG.log" >&2; exit 1; }
 if [ "$WIN" != 30 ]; then echo "== $TAG 7d"; "$KIT/bench.sh" "$OUT/$TAG-7d" "$START7" "$END" "$RUNS"; fi
 if [ "$WIN" != 7 ]; then echo "== $TAG 30d"; "$KIT/bench.sh" "$OUT/$TAG-30d" "$START30" "$END" "$RUNS"; fi
 kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
