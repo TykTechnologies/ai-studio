@@ -240,6 +240,21 @@ can mint on a user's behalf, rotate, suspend, resume and revoke from AI
 Portal → MCP credentials; every one of those is an `execute` action on the
 `mcp-credentials` resource.
 
+Only an **active** key can be rotated. Rotating a suspended key would mint an
+active one and lift the suspension, so AI Studio refuses it with "resume it
+first". If minting the new key fails, the old key keeps its status. If the new
+key is minted but the old one can't be revoked on the Dashboard:
+- The new key is still returned.
+- The old credential stays **rotating out**, with the Dashboard error in its
+  last error. The owner sees it on the App page, and administrators see it
+  in AI Portal → MCP credentials (filter by status `rotating_out`).
+- The failure is audited and logged.
+- Every connection sync retries the revoke once until it succeeds, logging
+  each failure.
+
+A key left rotating out because a rotation stopped before its new key was
+minted is not revoked by sync, so the App never loses its only key.
+
 ### Drift
 
 A key's desired policies change when a bundle is re-pinned, the App gains or
@@ -321,11 +336,19 @@ tool names instead. Community submissions never trigger it.
 
 The upstream header value travels to the Dashboard in the create request
 and is stored nowhere in AI Studio. The definition AI Studio keeps masks it,
-as it masks `upstream.authentication`, and the server page's editor works
+as it masks `upstream.authentication`, credential-looking headers added by
+any request-header transform (global or per operation), and secret settings
+under `server.authentication` (a JWT `source`, OAuth notification shared
+secrets, introspection client secrets). The server page's editor works
 on that masked copy: when a definition is pushed back, every masked value is
 restored from the live document, the push is refused if the proxy changed
 on the Dashboard since it was loaded, and a Dashboard-origin proxy needs an
 explicit confirmation before AI Studio overwrites it.
+
+Registering a server (or running tool discovery) with an upstream URL that
+carries a credential in its query string (`?api_key=`,
+`?token=`, `?key=`, `?sig=`, ...) is refused: send it in the upstream auth
+header, which AI Studio masks.
 
 Deleting a Studio-registered proxy removes it from the Dashboard; keys that
 would be left without access are revoked when the administrator says so.
@@ -614,4 +637,5 @@ npx mcp-remote http://localhost:8080/<listen-path>/mcp \
   policy fields for MCP are documented, but a Dashboard 5.14 rejects or drops
   them, so primitive-level rules are made on the Dashboard.
 - Key rotation has no grace window: the old key stops when the new one is
-  shown.
+  shown. If the Dashboard refuses the revoke, the old key keeps working
+  until a sync revokes it (see [Minting](#minting)).
