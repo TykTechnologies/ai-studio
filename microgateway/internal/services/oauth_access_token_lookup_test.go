@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 )
@@ -233,4 +235,39 @@ func TestAccessTokenLookup_ConcurrentLookupsShareOneCall(t *testing.T) {
 		}
 	}
 	assert.LessOrEqual(t, hub.calls.Load(), int64(2))
+}
+
+// oauth.tokens.revoked deletes the named tokens and nothing else; a token
+// deleted so is refused (the control plane no longer knows it).
+func TestOAuthTokensRevokedHandler(t *testing.T) {
+	hub := &fakeTokenHub{answer: func(string) (*pb.AccessTokenValidationResponse, error) {
+		return &pb.AccessTokenValidationResponse{NotFound: true}, nil
+	}}
+	a := newLookupAdapter(t, hub)
+	revokedToken, keptToken := mintedToken(10), mintedToken(11)
+	for i, tok := range []string{revokedToken, keptToken} {
+		require.NoError(t, a.db.Create(&database.AccessTokenEdge{
+			TokenHash: tokenHashOf(tok), ClientID: "c", UserID: 1, AppID: uint(70 + i), ExpiresAt: time.Now().Add(time.Hour),
+		}).Error)
+	}
+	_, err := a.GetValidAccessTokenByToken(revokedToken)
+	require.NoError(t, err)
+
+	handle := OAuthTokensRevokedHandler(a.db)
+	handle(eventbridge.Event{ID: "bad", Payload: []byte(`{"hashes":["nope"]}`)})
+	handle(eventbridge.Event{ID: "empty", Payload: []byte(`{}`)})
+	var count int64
+	require.NoError(t, a.db.Model(&database.AccessTokenEdge{}).Count(&count).Error)
+	assert.EqualValues(t, 2, count, "an unreadable payload deletes nothing")
+
+	payload, err := json.Marshal(eventbridge.OAuthTokensRevoked{Hashes: []string{tokenHashOf(revokedToken)}})
+	require.NoError(t, err)
+	handle(eventbridge.Event{ID: "ok", Payload: payload})
+
+	_, err = a.GetValidAccessTokenByToken(revokedToken)
+	require.Error(t, err)
+	_, err = a.GetValidAccessTokenByToken(keptToken)
+	require.NoError(t, err)
+	require.NoError(t, a.db.Unscoped().Model(&database.AccessTokenEdge{}).Count(&count).Error)
+	assert.EqualValues(t, 1, count, "the revoked token is deleted, not soft-deleted")
 }

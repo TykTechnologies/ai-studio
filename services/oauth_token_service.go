@@ -3,11 +3,14 @@ package services
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -33,12 +36,20 @@ type OAuthTokenService struct {
 	db         *gorm.DB
 	accessTTL  time.Duration
 	refreshTTL time.Duration
+	events     eventbridge.Bus
 }
 
 // NewOAuthTokenService returns an OAuthTokenService minting access tokens
 // valid for accessTTL and refresh tokens valid for refreshTTL.
 func NewOAuthTokenService(db *gorm.DB, accessTTL, refreshTTL time.Duration) *OAuthTokenService {
 	return &OAuthTokenService{db: db, accessTTL: accessTTL, refreshTTL: refreshTTL}
+}
+
+// WithEvents has RevokeFamily raise oauth.tokens.revoked on bus, so edges
+// delete the revoked access tokens they hold (eventbridge.OAuthTokensRevoked).
+func (s *OAuthTokenService) WithEvents(bus eventbridge.Bus) *OAuthTokenService {
+	s.events = bus
+	return s
 }
 
 // IssuedTokens is what the token endpoint returns to the client. The values
@@ -180,20 +191,21 @@ func (s *OAuthTokenService) reused(familyID string) error {
 
 // RevokeFamily revokes every token of familyID: its refresh tokens are
 // marked revoked and its access tokens are deleted. It returns the stored
-// hashes (models.HashOAuthSecret) of the access tokens it deleted.
+// hashes (models.HashOAuthSecret) of the access tokens it deleted, and
+// tells the edges (WithEvents) about those that had not expired yet.
 func (s *OAuthTokenService) RevokeFamily(familyID string) ([]string, error) {
 	if familyID == "" {
 		return nil, nil
 	}
-	var hashes []string
+	var deleted []models.AccessToken
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&models.RefreshToken{}).
 			Where("family_id = ? AND revoked_at IS NULL", familyID).
 			Update("revoked_at", time.Now()).Error; err != nil {
 			return err
 		}
-		if err := tx.Unscoped().Model(&models.AccessToken{}).
-			Where("family_id = ?", familyID).Pluck("token", &hashes).Error; err != nil {
+		if err := tx.Unscoped().Select("token", "expires_at").
+			Where("family_id = ?", familyID).Find(&deleted).Error; err != nil {
 			return err
 		}
 		return tx.Unscoped().Where("family_id = ?", familyID).Delete(&models.AccessToken{}).Error
@@ -201,7 +213,30 @@ func (s *OAuthTokenService) RevokeFamily(familyID string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	hashes := make([]string, 0, len(deleted))
+	var live []string
+	now := time.Now()
+	for _, t := range deleted {
+		hashes = append(hashes, t.Token)
+		if h, ok := strings.CutPrefix(t.Token, models.OAuthSecretHashPrefix); ok && now.Before(t.ExpiresAt) {
+			live = append(live, h)
+		}
+	}
+	s.publishRevoked(live)
 	return hashes, nil
+}
+
+// publishRevoked raises oauth.tokens.revoked for the edges. It is best
+// effort: an edge that misses it drops the tokens at its next snapshot.
+func (s *OAuthTokenService) publishRevoked(hexHashes []string) {
+	if s.events == nil || len(hexHashes) == 0 {
+		return
+	}
+	err := eventbridge.PublishDown(s.events, "control", eventbridge.OAuthTokensRevokedTopic,
+		eventbridge.OAuthTokensRevoked{Hashes: hexHashes})
+	if err != nil {
+		logger.Log.Warn().Err(err).Msg("oauth.tokens.revoked: the event could not be raised; edges drop the tokens at their next snapshot or the tokens' expiry")
+	}
 }
 
 // issue stores a new access token and refresh token for grant on tx.

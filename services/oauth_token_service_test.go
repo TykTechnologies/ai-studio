@@ -5,10 +5,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	apitesting "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -224,4 +226,50 @@ func TestOAuthRefresh_ConcurrentReuseRevokesFamily_Postgres(t *testing.T) {
 		require.Zero(t, access, "reuse revokes the family's access tokens")
 		require.Zero(t, live, "reuse revokes the family's refresh tokens")
 	})
+}
+
+// Revoking a family tells the edges which of its access tokens to delete:
+// the live ones, as the hex SHA-256 the edges store.
+func TestOAuthTokenService_RevocationEvent(t *testing.T) {
+	db := apitesting.SetupTestDB(t)
+	user := models.User{Email: "family-event@example.com", Name: "Family"}
+	require.NoError(t, db.Create(&user).Error)
+	appID := uint(42)
+	bus := eventbridge.NewBus()
+	events := make(chan eventbridge.Event, 4)
+	bus.Subscribe(eventbridge.OAuthTokensRevokedTopic, func(ev eventbridge.Event) { events <- ev })
+	tokens := services.NewOAuthTokenService(db, time.Hour, time.Hour).WithEvents(bus)
+
+	code, row := newRedeemableCode(t, db, user.ID, &appID)
+	first, err := tokens.RedeemAuthCode(code, row)
+	require.NoError(t, err)
+	rt, err := tokens.FindRefreshToken(first.RefreshToken)
+	require.NoError(t, err)
+	second, err := tokens.Refresh(first.RefreshToken, rt)
+	require.NoError(t, err)
+	// The first access token has expired: the edges refuse it already.
+	require.NoError(t, db.Model(&models.AccessToken{}).Where("token = ?", models.HashOAuthSecret(first.AccessToken)).
+		Update("expires_at", time.Now().Add(-time.Minute)).Error)
+
+	_, err = tokens.Refresh(first.RefreshToken, rt) // reuse
+	require.ErrorIs(t, err, services.ErrRefreshTokenReused)
+
+	select {
+	case ev := <-events:
+		assert.Equal(t, eventbridge.DirDown, ev.Dir)
+		revoked, err := eventbridge.ParseOAuthTokensRevoked(ev.Payload)
+		require.NoError(t, err)
+		assert.Equal(t, []string{strings.TrimPrefix(models.HashOAuthSecret(second.AccessToken), models.OAuthSecretHashPrefix)}, revoked.Hashes)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no oauth.tokens.revoked event")
+	}
+
+	// A family with nothing left to delete raises nothing.
+	_, err = tokens.RevokeFamily(rt.FamilyID)
+	require.NoError(t, err)
+	select {
+	case ev := <-events:
+		t.Fatalf("unexpected event %s", ev.Payload)
+	case <-time.After(100 * time.Millisecond):
+	}
 }

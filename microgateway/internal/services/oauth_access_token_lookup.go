@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
@@ -188,4 +189,26 @@ func (l *accessTokenLookup) rememberMissing(tokenHash string) {
 		}
 	}
 	l.notFound[tokenHash] = now.Add(l.ttl)
+}
+
+// OAuthTokensRevokedHandler acts on an oauth.tokens.revoked event from the
+// control plane (eventbridge.OAuthTokensRevokedTopic): the edge deletes the
+// access tokens it holds with those hashes, so a revoked token family
+// stops working here at once. It only ever deletes. A payload that cannot
+// be read is logged and ignored: the next snapshot, which no longer
+// carries the tokens, removes them, and they expire meanwhile.
+func OAuthTokensRevokedHandler(db *gorm.DB) func(eventbridge.Event) {
+	return func(event eventbridge.Event) {
+		revoked, err := eventbridge.ParseOAuthTokensRevoked(event.Payload)
+		if err != nil {
+			log.Warn().Err(err).Str("event_id", event.ID).Msg("Ignoring an oauth.tokens.revoked event that cannot be read")
+			return
+		}
+		res := db.Unscoped().Where("token_hash IN ?", revoked.Hashes).Delete(&database.AccessTokenEdge{})
+		if res.Error != nil {
+			log.Error().Err(res.Error).Msg("oauth.tokens.revoked: deleting the revoked access tokens failed; they stay until the next snapshot or their expiry")
+			return
+		}
+		log.Debug().Int64("deleted", res.RowsAffected).Msg("oauth.tokens.revoked: deleted revoked access tokens")
+	}
 }

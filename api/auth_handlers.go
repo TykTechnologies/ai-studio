@@ -1326,7 +1326,8 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Token issuance is not configured."})
 		return
 	}
-	tokens := services.NewOAuthTokenService(a.config.DB, appConf.OAuthAccessTokenTTL, appConf.OAuthRefreshTokenTTL)
+	tokens := services.NewOAuthTokenService(a.config.DB, appConf.OAuthAccessTokenTTL, appConf.OAuthRefreshTokenTTL).
+		WithEvents(a.service.EventBus)
 
 	oauthClientService := services.NewOAuthClientService(a.config.DB)
 	client, err := oauthClientService.GetClient(clientID)
