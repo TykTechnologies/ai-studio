@@ -348,6 +348,9 @@ func (a *API) reconcileUserRoles(c *gin.Context, userID uint, desired []uint) bo
 		c.JSON(http.StatusForbidden, authz.Denied(authz.Write("roles")))
 		return false
 	}
+	if !a.mayAddUserRoles(c, userID, desired) {
+		return false
+	}
 	actor, _ := auth.UserFromContext(c)
 	// One transaction under the licence seat guard: a role is an admin seat.
 	err = a.service.EntitlementsService().GuardUserChange(a.service.DB, func(tx *gorm.DB) error {

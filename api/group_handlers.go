@@ -186,6 +186,11 @@ func (a *API) updateGroup(c *gin.Context) {
 		helpers.SendErrorResponse(c, helpers.NewBadRequestError(err.Error()))
 		return
 	}
+	// New members get the team's roles: no more than the caller holds
+	// (E-H2), as on PUT /groups/:id/users.
+	if len(newIDs(base.Members, input.Data.Attributes.Members)) > 0 && !a.mayJoinGroups(c, []uint{uint(id)}) {
+		return
+	}
 	// The lists the body sends (checked live below).
 	var submitted groupLinks
 	if _, ok := present["catalogues"]; ok {
@@ -400,6 +405,11 @@ func (a *API) addUserToGroup(c *gin.Context) {
 		return
 	}
 
+	// Joining a team gives its roles: no more than the caller holds (E-H2).
+	if !a.mayJoinGroups(c, []uint{uint(groupID)}) {
+		return
+	}
+
 	err = a.service.AddUserToGroup(uint(userID), uint(groupID))
 	if ee, exceeded := entitlements.AsExceeded(err); exceeded {
 		helpers.SendErrorResponse(c, ee.HTTPError())
@@ -535,6 +545,18 @@ func (a *API) updateGroupUsers(c *gin.Context) {
 	var input GroupUsersInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		helpers.SendErrorResponse(c, helpers.NewBadRequestError("Malformed request body"))
+		return
+	}
+
+	// New members get the team's roles: no more than the caller holds
+	// (E-H2). Removing members grants nothing.
+	var current []uint
+	if err := a.service.DB.WithContext(c.Request.Context()).Table("user_groups").
+		Where("group_id = ?", id).Pluck("user_id", &current).Error; err != nil {
+		helpers.SendErrorResponse(c, helpers.NewInternalServerError("Failed to read group members: "+err.Error()))
+		return
+	}
+	if len(newIDs(current, input.Data.Attributes.Members)) > 0 && !a.mayJoinGroups(c, []uint{uint(id)}) {
 		return
 	}
 
