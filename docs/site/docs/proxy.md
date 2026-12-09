@@ -423,6 +423,21 @@ By centralizing LLM access through the Proxy, Tyk AI Studio provides a robust la
 *   **Logs and analytics.** When the gateway logs or records a failed vendor call, it strips the query string from the upstream URL in the error text.
 *   **Redirects.** Streaming requests no longer follow a vendor's redirect. The redirect response goes back to the client as it came, as on non-streaming requests. This applies to Bedrock streams too.
 
+### Request limits and client headers
+
+*   **Request body size.** From 2.4 the gateway reads at most `PROXY_MAX_REQUEST_BODY_BYTES` of a request body (default 64 MiB) on every route: `/llm/`, `/ai/`, `/anthropic/`, `/v1`, tools, MCP and data sources. A larger body is refused with `413` in the route's error format (OpenAI-style on `/ai/` and `/v1`, Anthropic-style on `/anthropic/`). A body whose declared length is over the limit is refused before it is read, and a body without a declared length is refused once reading passes the limit. The vendor is never called. Native API operations keep their own limits, such as `NATIVE_API_MAX_BODY_BYTES` for a batch create, which can be up to 256 MiB. A large inline image under the limit is served as before, streamed or not.
+*   **Slow clients.** AI Studio's gateway port and the Microgateway allow a client 30 seconds to send its request headers (`ReadHeaderTimeout`), or the server's read timeout if that is shorter. A client that takes longer is disconnected.
+*   **Client headers that never reach the vendor.** On `/llm/rest/` and `/llm/stream/` (and the routes that use them: `/llm/call/`, `/ai/`, `/v1`), the gateway removes these client headers before it calls the vendor:
+
+    | Kind | Headers |
+    |---|---|
+    | Vendor credentials | `Authorization`, `X-Api-Key`, `Api-Key`, `X-Goog-Api-Key`, `X-Amz-Security-Token` |
+    | Vendor account selectors | `OpenAI-Organization`, `OpenAI-Project`, `X-Goog-User-Project` |
+    | The caller's cookies and network details | `Cookie`, `Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `Proxy-*` |
+
+    The vendor's own credential is then set from the LLM's stored key, so the call is billed and scoped to the LLM's account, not one the caller names. The gateway does not add `X-Forwarded-For` either, so the vendor does not see the caller's address. Vendor feature headers pass: `anthropic-beta`, `anthropic-version`, `openai-beta` and `x-stainless-*`. Add your own with `PROXY_STRIP_CLIENT_HEADERS`, a comma-separated list of header names in which a trailing `*` names a prefix (`X-Internal-*`). Native API operations forward only the headers each operation declares.
+*   **Allowed model patterns.** An LLM's allowed models are regular expressions matched anywhere in the requested model name, so `gpt-4.*` also lets `legacy-gpt-4o` through. Anchor a pattern at both ends to match the whole name: `^gpt-4.*$`. From 2.4, saving an LLM with a pattern that is not anchored at both ends succeeds and returns a warning in the response's `meta.warnings` (`POST` and `PATCH /api/v1/llms`), and the LLM form shows the same warning. Existing patterns are not changed.
+
 ### Outbound network policy
 
 Since 2.3, AI Studio and the Microgateway refuse outbound connections to internal network addresses by default: loopback (`localhost`, `127.0.0.0/8`, `::1`), private ranges (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), shared address space (`100.64/10`), link-local and cloud metadata addresses (`169.254/16`, `fe80::/10`), multicast, reserved and benchmarking ranges, and IPv6 prefixes that embed an IPv4 address (NAT64, 6to4). The check runs on the address actually dialled, after DNS resolution, so a hostname that resolves to an internal address, or is re-pointed at one later, is refused too, and so is a redirect to one.
