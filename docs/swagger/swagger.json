@@ -9625,6 +9625,187 @@
                 }
             }
         },
+        "/common/spend-anomalies": {
+            "get": {
+                "description": "Anomalies of the Apps the caller owns or that belong to a Team they own, and of the Teams they own (Enterprise with a valid license), newest opened first. Same filters as the admin list. 404 while SPEND_ANOMALIES_ENABLED is off.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "common"
+                ],
+                "summary": "List the anomalies of the scopes the caller owns",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "app or team",
+                        "name": "scope_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "open, acknowledged, expected or resolved",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "hourly, daily, early_signal or new_spender",
+                        "name": "type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "medium, high or critical",
+                        "name": "severity",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Window overlaps from (RFC 3339)",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Window overlaps until (RFC 3339)",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "opened_at, updated_at, window_start, excess or id; prefix - for descending",
+                        "name": "sort",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/spend-anomalies/{id}": {
+            "get": {
+                "description": "The anomaly and its hourly series for its window ±48 h. 404 unless the caller owns its App or Team.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "common"
+                ],
+                "summary": "Get an anomaly of a scope the caller owns",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Anomaly ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyDetailResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/spend-anomalies/{id}/acknowledge": {
+            "post": {
+                "description": "Marks an open anomaly acknowledged with the caller as the actor, and emits cost.anomaly.status_changed. Resolving and marking expected are for administrators. 404 unless the caller owns its App or Team; 409 when it is not open.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "common"
+                ],
+                "summary": "Acknowledge an anomaly of a scope the caller owns",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Anomaly ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Reason",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyAcknowledgeInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/common/system": {
             "get": {
                 "description": "Returns the current system feature set from licensing",
@@ -26728,6 +26909,105 @@
                 }
             }
         },
+        "/spend-anomalies": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Anomalies the caller may see, newest opened first: App anomalies in the Workspaces where the caller reads Apps, LLM anomalies with LLM read, and Team and org anomalies with a global read of Apps. Team anomalies (and scope_type=team) only in Enterprise with a valid license. from and to select anomalies whose window overlaps [from, to). Amounts are in currency units for cost. 404 while SPEND_ANOMALIES_ENABLED is off.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "List spend anomalies",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "app, team, llm or org",
+                        "name": "scope_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Scope id",
+                        "name": "scope_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "hourly, daily, early_signal or new_spender",
+                        "name": "type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "medium, high or critical",
+                        "name": "severity",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "open, acknowledged, expected or resolved",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Window overlaps from (RFC 3339)",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Window overlaps until (RFC 3339)",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "opened_at, updated_at, window_start, excess or id; prefix - for descending",
+                        "name": "sort",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/spend-anomalies/evaluate": {
             "post": {
                 "security": [
@@ -26774,6 +27054,108 @@
                     },
                     "503": {
                         "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/spend-anomalies/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The anomaly, its hourly series for its window ±48 h (actual, and the expected amount and band upper where a baseline was ready, judged with the current settings), and links to the scope's analytics and request logs over the window. 404 when the anomaly does not exist or is hidden from the caller.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Get a spend anomaly",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Anomaly ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyDetailResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "acknowledge (open only) keeps detection updating the anomaly; resolve closes it (reason manual) and emits cost.anomaly.resolved; expected closes it, keeps its window out of later baselines and stops further alerts for it. Acknowledge and expected emit cost.anomaly.status_changed. Each records the caller and the reason. 409 when the anomaly's status does not allow the action.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Acknowledge, resolve or mark a spend anomaly expected",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Anomaly ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Action",
+                        "name": "action",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyActionInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -42213,6 +42595,182 @@
                 }
             }
         },
+        "api.SpendAnomalyAcknowledgeInput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "attributes": {
+                            "type": "object",
+                            "properties": {
+                                "reason": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "api.SpendAnomalyActionInput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "attributes": {
+                            "type": "object",
+                            "properties": {
+                                "action": {
+                                    "description": "Action is acknowledge, resolve or expected.",
+                                    "type": "string"
+                                },
+                                "reason": {
+                                    "description": "Reason is recorded with the action and carried in its event.",
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "api.SpendAnomalyAttributes": {
+            "type": "object",
+            "properties": {
+                "action_reason": {
+                    "type": "string"
+                },
+                "actor_id": {
+                    "description": "ActorID and ActionReason are the last action's (0 and \"\" for the\ndetector).",
+                    "type": "integer"
+                },
+                "actual": {
+                    "type": "number"
+                },
+                "band_upper": {
+                    "type": "number"
+                },
+                "budget": {
+                    "$ref": "#/definitions/models.SpendAnomalyBudget"
+                },
+                "confidence": {
+                    "type": "string"
+                },
+                "contributors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.SpendAnomalyContributor"
+                    }
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "deviation_pct": {
+                    "description": "DeviationPct is null for new activity on an idle scope.",
+                    "type": "number"
+                },
+                "driver": {
+                    "type": "string"
+                },
+                "excess": {
+                    "type": "number"
+                },
+                "expected": {
+                    "type": "number"
+                },
+                "floor": {
+                    "type": "number"
+                },
+                "granularity": {
+                    "type": "string"
+                },
+                "metric": {
+                    "description": "Metric is cost, tokens or requests.",
+                    "type": "string"
+                },
+                "new_activity": {
+                    "type": "boolean"
+                },
+                "opened_at": {
+                    "type": "string"
+                },
+                "projected": {
+                    "type": "number"
+                },
+                "related_scopes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.SpendAnomalyRelatedScope"
+                    }
+                },
+                "resolve_reason": {
+                    "type": "string"
+                },
+                "resolved_at": {
+                    "type": "string"
+                },
+                "scope_external_id": {
+                    "type": "string"
+                },
+                "scope_id": {
+                    "type": "integer"
+                },
+                "scope_name": {
+                    "type": "string"
+                },
+                "scope_type": {
+                    "type": "string"
+                },
+                "severity": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status is open, acknowledged, expected or resolved.",
+                    "type": "string"
+                },
+                "type": {
+                    "description": "Type is hourly, daily, early_signal or new_spender.",
+                    "type": "string"
+                },
+                "unpriced": {
+                    "type": "boolean"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "window_end": {
+                    "type": "string"
+                },
+                "window_start": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.SpendAnomalyDetailResponse": {
+            "type": "object",
+            "properties": {
+                "attributes": {
+                    "$ref": "#/definitions/api.SpendAnomalyAttributes"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "links": {
+                    "$ref": "#/definitions/api.SpendAnomalyLinks"
+                },
+                "series": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/spendanomaly.SeriesPoint"
+                    }
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
         "api.SpendAnomalyFloorOverrideInput": {
             "type": "object",
             "properties": {
@@ -42235,6 +42793,45 @@
                 },
                 "source": {
                     "type": "string"
+                }
+            }
+        },
+        "api.SpendAnomalyLinks": {
+            "type": "object",
+            "properties": {
+                "analytics": {
+                    "type": "string"
+                },
+                "request_logs": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.SpendAnomalyListResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.SpendAnomalyResponse"
+                    }
+                },
+                "meta": {
+                    "type": "object",
+                    "properties": {
+                        "page_number": {
+                            "type": "integer"
+                        },
+                        "page_size": {
+                            "type": "integer"
+                        },
+                        "total_count": {
+                            "type": "integer"
+                        },
+                        "total_pages": {
+                            "type": "integer"
+                        }
+                    }
                 }
             }
         },
@@ -42361,6 +42958,20 @@
                             "type": "string"
                         }
                     }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.SpendAnomalyResponse": {
+            "type": "object",
+            "properties": {
+                "attributes": {
+                    "$ref": "#/definitions/api.SpendAnomalyAttributes"
                 },
                 "id": {
                     "type": "string"
@@ -46330,6 +46941,37 @@
                 }
             }
         },
+        "models.SpendAnomalyBudget": {
+            "type": "object",
+            "properties": {
+                "has_budget": {
+                    "type": "boolean"
+                },
+                "limit": {
+                    "type": "number"
+                },
+                "pct_used": {
+                    "type": "number"
+                }
+            }
+        },
+        "models.SpendAnomalyContributor": {
+            "type": "object",
+            "properties": {
+                "actual": {
+                    "type": "number"
+                },
+                "dimension": {
+                    "type": "string"
+                },
+                "expected": {
+                    "type": "number"
+                },
+                "value": {
+                    "type": "string"
+                }
+            }
+        },
         "models.SpendAnomalyFloorOverride": {
             "type": "object",
             "properties": {
@@ -46338,6 +46980,20 @@
                 },
                 "hourly": {
                     "type": "number"
+                }
+            }
+        },
+        "models.SpendAnomalyRelatedScope": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
                 }
             }
         },
@@ -48072,6 +48728,23 @@
                     "type": "string"
                 },
                 "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "spendanomaly.SeriesPoint": {
+            "type": "object",
+            "properties": {
+                "actual": {
+                    "type": "number"
+                },
+                "band_upper": {
+                    "type": "number"
+                },
+                "expected": {
+                    "type": "number"
+                },
+                "hour": {
                     "type": "string"
                 }
             }

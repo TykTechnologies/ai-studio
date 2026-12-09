@@ -4954,6 +4954,126 @@ definitions:
       name:
         type: string
     type: object
+  api.SpendAnomalyAcknowledgeInput:
+    properties:
+      data:
+        properties:
+          attributes:
+            properties:
+              reason:
+                type: string
+            type: object
+        type: object
+    type: object
+  api.SpendAnomalyActionInput:
+    properties:
+      data:
+        properties:
+          attributes:
+            properties:
+              action:
+                description: Action is acknowledge, resolve or expected.
+                type: string
+              reason:
+                description: Reason is recorded with the action and carried in its
+                  event.
+                type: string
+            type: object
+        type: object
+    type: object
+  api.SpendAnomalyAttributes:
+    properties:
+      action_reason:
+        type: string
+      actor_id:
+        description: |-
+          ActorID and ActionReason are the last action's (0 and "" for the
+          detector).
+        type: integer
+      actual:
+        type: number
+      band_upper:
+        type: number
+      budget:
+        $ref: '#/definitions/models.SpendAnomalyBudget'
+      confidence:
+        type: string
+      contributors:
+        items:
+          $ref: '#/definitions/models.SpendAnomalyContributor'
+        type: array
+      currency:
+        type: string
+      deviation_pct:
+        description: DeviationPct is null for new activity on an idle scope.
+        type: number
+      driver:
+        type: string
+      excess:
+        type: number
+      expected:
+        type: number
+      floor:
+        type: number
+      granularity:
+        type: string
+      metric:
+        description: Metric is cost, tokens or requests.
+        type: string
+      new_activity:
+        type: boolean
+      opened_at:
+        type: string
+      projected:
+        type: number
+      related_scopes:
+        items:
+          $ref: '#/definitions/models.SpendAnomalyRelatedScope'
+        type: array
+      resolve_reason:
+        type: string
+      resolved_at:
+        type: string
+      scope_external_id:
+        type: string
+      scope_id:
+        type: integer
+      scope_name:
+        type: string
+      scope_type:
+        type: string
+      severity:
+        type: string
+      status:
+        description: Status is open, acknowledged, expected or resolved.
+        type: string
+      type:
+        description: Type is hourly, daily, early_signal or new_spender.
+        type: string
+      unpriced:
+        type: boolean
+      updated_at:
+        type: string
+      window_end:
+        type: string
+      window_start:
+        type: string
+    type: object
+  api.SpendAnomalyDetailResponse:
+    properties:
+      attributes:
+        $ref: '#/definitions/api.SpendAnomalyAttributes'
+      id:
+        type: string
+      links:
+        $ref: '#/definitions/api.SpendAnomalyLinks'
+      series:
+        items:
+          $ref: '#/definitions/spendanomaly.SeriesPoint'
+        type: array
+      type:
+        type: string
+    type: object
   api.SpendAnomalyFloorOverrideInput:
     properties:
       daily:
@@ -4969,6 +5089,31 @@ definitions:
         type: number
       source:
         type: string
+    type: object
+  api.SpendAnomalyLinks:
+    properties:
+      analytics:
+        type: string
+      request_logs:
+        type: string
+    type: object
+  api.SpendAnomalyListResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.SpendAnomalyResponse'
+        type: array
+      meta:
+        properties:
+          page_number:
+            type: integer
+          page_size:
+            type: integer
+          total_count:
+            type: integer
+          total_pages:
+            type: integer
+        type: object
     type: object
   api.SpendAnomalyMuteAttributes:
     properties:
@@ -5060,6 +5205,15 @@ definitions:
             description: Status is scheduled, active, ended or cancelled.
             type: string
         type: object
+      id:
+        type: string
+      type:
+        type: string
+    type: object
+  api.SpendAnomalyResponse:
+    properties:
+      attributes:
+        $ref: '#/definitions/api.SpendAnomalyAttributes'
       id:
         type: string
       type:
@@ -7942,12 +8096,41 @@ definitions:
       type:
         type: string
     type: object
+  models.SpendAnomalyBudget:
+    properties:
+      has_budget:
+        type: boolean
+      limit:
+        type: number
+      pct_used:
+        type: number
+    type: object
+  models.SpendAnomalyContributor:
+    properties:
+      actual:
+        type: number
+      dimension:
+        type: string
+      expected:
+        type: number
+      value:
+        type: string
+    type: object
   models.SpendAnomalyFloorOverride:
     properties:
       daily:
         type: number
       hourly:
         type: number
+    type: object
+  models.SpendAnomalyRelatedScope:
+    properties:
+      id:
+        type: integer
+      name:
+        type: string
+      type:
+        type: string
     type: object
   models.TeamCostRow:
     properties:
@@ -9169,6 +9352,17 @@ definitions:
       released_at:
         type: string
       version:
+        type: string
+    type: object
+  spendanomaly.SeriesPoint:
+    properties:
+      actual:
+        type: number
+      band_upper:
+        type: number
+      expected:
+        type: number
+      hour:
         type: string
     type: object
   sso.NonceTokenRequest:
@@ -16791,6 +16985,133 @@ paths:
           schema:
             $ref: '#/definitions/api.ErrorResponse'
       summary: Get messages for a session
+      tags:
+      - common
+  /common/spend-anomalies:
+    get:
+      description: Anomalies of the Apps the caller owns or that belong to a Team
+        they own, and of the Teams they own (Enterprise with a valid license), newest
+        opened first. Same filters as the admin list. 404 while SPEND_ANOMALIES_ENABLED
+        is off.
+      parameters:
+      - description: app or team
+        in: query
+        name: scope_type
+        type: string
+      - description: open, acknowledged, expected or resolved
+        in: query
+        name: status
+        type: string
+      - description: hourly, daily, early_signal or new_spender
+        in: query
+        name: type
+        type: string
+      - description: medium, high or critical
+        in: query
+        name: severity
+        type: string
+      - description: Window overlaps from (RFC 3339)
+        in: query
+        name: from
+        type: string
+      - description: Window overlaps until (RFC 3339)
+        in: query
+        name: to
+        type: string
+      - description: opened_at, updated_at, window_start, excess or id; prefix - for
+          descending
+        in: query
+        name: sort
+        type: string
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Page size
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: List the anomalies of the scopes the caller owns
+      tags:
+      - common
+  /common/spend-anomalies/{id}:
+    get:
+      description: The anomaly and its hourly series for its window ±48 h. 404 unless
+        the caller owns its App or Team.
+      parameters:
+      - description: Anomaly ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyDetailResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: Get an anomaly of a scope the caller owns
+      tags:
+      - common
+  /common/spend-anomalies/{id}/acknowledge:
+    post:
+      consumes:
+      - application/json
+      description: Marks an open anomaly acknowledged with the caller as the actor,
+        and emits cost.anomaly.status_changed. Resolving and marking expected are
+        for administrators. 404 unless the caller owns its App or Team; 409 when it
+        is not open.
+      parameters:
+      - description: Anomaly ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Reason
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/api.SpendAnomalyAcknowledgeInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: Acknowledge an anomaly of a scope the caller owns
       tags:
       - common
   /common/system:
@@ -28023,6 +28344,149 @@ paths:
       summary: Test a draft semantic router
       tags:
       - semantic-routers
+  /spend-anomalies:
+    get:
+      description: 'Anomalies the caller may see, newest opened first: App anomalies
+        in the Workspaces where the caller reads Apps, LLM anomalies with LLM read,
+        and Team and org anomalies with a global read of Apps. Team anomalies (and
+        scope_type=team) only in Enterprise with a valid license. from and to select
+        anomalies whose window overlaps [from, to). Amounts are in currency units
+        for cost. 404 while SPEND_ANOMALIES_ENABLED is off.'
+      parameters:
+      - description: app, team, llm or org
+        in: query
+        name: scope_type
+        type: string
+      - description: Scope id
+        in: query
+        name: scope_id
+        type: integer
+      - description: hourly, daily, early_signal or new_spender
+        in: query
+        name: type
+        type: string
+      - description: medium, high or critical
+        in: query
+        name: severity
+        type: string
+      - description: open, acknowledged, expected or resolved
+        in: query
+        name: status
+        type: string
+      - description: Window overlaps from (RFC 3339)
+        in: query
+        name: from
+        type: string
+      - description: Window overlaps until (RFC 3339)
+        in: query
+        name: to
+        type: string
+      - description: opened_at, updated_at, window_start, excess or id; prefix - for
+          descending
+        in: query
+        name: sort
+        type: string
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Page size
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List spend anomalies
+      tags:
+      - spend-anomalies
+  /spend-anomalies/{id}:
+    get:
+      description: The anomaly, its hourly series for its window ±48 h (actual, and
+        the expected amount and band upper where a baseline was ready, judged with
+        the current settings), and links to the scope's analytics and request logs
+        over the window. 404 when the anomaly does not exist or is hidden from the
+        caller.
+      parameters:
+      - description: Anomaly ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyDetailResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a spend anomaly
+      tags:
+      - spend-anomalies
+    patch:
+      consumes:
+      - application/json
+      description: acknowledge (open only) keeps detection updating the anomaly; resolve
+        closes it (reason manual) and emits cost.anomaly.resolved; expected closes
+        it, keeps its window out of later baselines and stops further alerts for it.
+        Acknowledge and expected emit cost.anomaly.status_changed. Each records the
+        caller and the reason. 409 when the anomaly's status does not allow the action.
+      parameters:
+      - description: Anomaly ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Action
+        in: body
+        name: action
+        required: true
+        schema:
+          $ref: '#/definitions/api.SpendAnomalyActionInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Acknowledge, resolve or mark a spend anomaly expected
+      tags:
+      - spend-anomalies
   /spend-anomalies/evaluate:
     post:
       description: Runs the roll-up and every spend anomaly evaluation due at `at`
