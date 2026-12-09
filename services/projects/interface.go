@@ -369,11 +369,13 @@ type Service interface {
 	UserProjects(ctx context.Context, actor *models.User, userID uint, r Range) (*UserProjects, error)
 
 	// Request path (gateway beads). ResolveRequest resolves the project of a
-	// request authenticated with cred (App key or personal key) and its
-	// X-Tyk-Project value (code, "" when absent), returning the App the
-	// request continues as, or one of the *Error refusals. A nil Resolution
-	// with a nil error is a request charged to no project. CE: an App key
-	// with no header resolves to nothing; anything else is refused.
+	// request authenticated with cred (App key or personal key; nil when
+	// app was named another way: a token client, an auth plugin, the
+	// loopback hand-off) and its X-Tyk-Project value (code, "" when
+	// absent), returning the App the request continues as, or one of the
+	// *Error refusals. A nil Resolution with a nil error is a request
+	// charged to no project. CE: an App with no header resolves to nothing;
+	// anything else is refused.
 	ResolveRequest(ctx context.Context, cred *models.Credential, app *models.App, code string) (*Resolution, error)
 	// ProjectForApp is the project spend of an App is charged to (cached;
 	// deleted Apps and archived projects included). ok is false when none.
