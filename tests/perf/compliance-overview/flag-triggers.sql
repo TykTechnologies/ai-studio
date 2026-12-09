@@ -31,8 +31,10 @@ BEGIN
 END $$;
 CREATE OR REPLACE FUNCTION perf_flag_compliance_events() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  NEW.action := substring(NEW.metadata from '"action":"([^"\\]*)"');
-  NEW.request_id := substring(NEW.metadata from '"request_id":"([^"\\]*)"');
+  -- '' when the key is missing or the metadata is not JSON, as the gateway
+  -- writes (models.ComplianceEvent.fillMetadataColumns); NULL means a legacy row.
+  NEW.action := COALESCE(substring(NEW.metadata from '"action":"([^"\\]*)"'), '');
+  NEW.request_id := COALESCE(substring(NEW.metadata from '"request_id":"([^"\\]*)"'), '');
   RETURN NEW;
 END $$;
 CREATE TRIGGER perf_flag_proxy_logs BEFORE INSERT ON proxy_logs FOR EACH ROW EXECUTE FUNCTION perf_flag_proxy_logs();

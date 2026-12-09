@@ -115,7 +115,7 @@ SELECT 'llms', count(*),
   FROM llms WHERE deleted_at IS NULL;
 
 -- ===================================================================
--- C. Plans for the queries the bead names (current window)
+-- C. Plans for the overview's queries (current window)
 -- ===================================================================
 \echo '== C1 /summary: countPolicyBlocks (policyBlockCond)'
 EXPLAIN (ANALYZE, BUFFERS, SETTINGS)
