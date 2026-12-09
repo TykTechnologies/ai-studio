@@ -19,7 +19,7 @@ func TestSpendRollerFollowsFlag(t *testing.T) {
 	t.Run("off", func(t *testing.T) {
 		s, err := New(newTestOptions(t))
 		require.NoError(t, err)
-		assert.Nil(t, s.spendRoller)
+		assert.Nil(t, s.spendAnomalies)
 		stopStudio(t, s)
 		var n int64
 		require.NoError(t, s.db.Model(&models.SpendAnomalyState{}).Count(&n).Error)
@@ -30,7 +30,7 @@ func TestSpendRollerFollowsFlag(t *testing.T) {
 		opts.Config.SpendAnomalies.Enabled = true
 		s, err := New(opts)
 		require.NoError(t, err)
-		require.NotNil(t, s.spendRoller)
+		require.NotNil(t, s.spendAnomalies)
 		require.Eventually(t, func() bool {
 			var st models.SpendAnomalyState
 			return s.db.First(&st, models.SpendAnomalyStateID).Error == nil && st.BackfillDoneAt != nil

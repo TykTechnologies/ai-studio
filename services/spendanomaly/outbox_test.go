@@ -168,16 +168,25 @@ func TestOutboxPassAndStart_Postgres(t *testing.T) {
 		s, clk := newTestStore(db)
 		writeEvents(t, s, db, 1)
 		<-s.Written()
-		pub := &fakePublisher{}
+		down := true
+		pub := &fakePublisher{down: func() bool { return down }}
 		o := newTestOutbox(db, pub, clk)
+		var backlog []int64
+		o.setBacklog = func(_ context.Context, n int64) { backlog = append(backlog, n) }
 		leader := false
 		o.isLeader = func() bool { return leader }
 		o.pass(context.Background())
 		assert.Empty(t, pub.ids(), "not the leader")
+		assert.Empty(t, backlog, "only the leader reports the backlog")
 
 		leader = true
 		o.pass(context.Background())
+		assert.Equal(t, []int64{1}, backlog, "the event is still pending while the bus is down")
+
+		down = false
+		o.pass(context.Background())
 		assert.Len(t, pub.ids(), 1)
+		assert.Equal(t, []int64{1, 0}, backlog)
 		assert.Equal(t, clk.t, o.lastPrune)
 
 		// Started with real time: a nudge publishes without waiting for the poll.

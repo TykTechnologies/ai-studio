@@ -12,10 +12,14 @@ import (
 )
 
 // spendAnomalies is the hub side of spend anomaly detection (TAS-64,
-// services/spendanomaly): the lifecycle store, the outbox publisher (it
-// publishes on the leader only) and the deletion subscriber. It runs only
-// with SPEND_ANOMALIES_ENABLED.
+// services/spendanomaly): the hourly rollups, the lifecycle store, the
+// outbox publisher (it publishes on the leader only) and the deletion
+// subscriber. It runs only with SPEND_ANOMALIES_ENABLED.
 type spendAnomalies struct {
+	// roller keeps the hourly spend rollups: the leader rolls chat records
+	// up by hour (and backfills 35 days in the background); every replica
+	// prunes.
+	roller        *spendanomaly.Roller
 	store         *spendanomaly.Store
 	outbox        *spendanomaly.Outbox
 	stopDeletions func()
@@ -59,11 +63,13 @@ func startSpendAnomalies(conf config.SpendAnomaliesConfig, db *gorm.DB, bus even
 	pub.Subscribers = append(pub.Subscribers, &spendanomaly.Audit{Service: subs.audit})
 	store := spendanomaly.NewStore(db)
 	a := &spendAnomalies{
+		roller:        spendanomaly.NewRoller(db),
 		store:         store,
 		outbox:        spendanomaly.NewOutbox(db, pub, nodeID, store.Written()),
 		stopDeletions: store.SubscribeDeletions(context.Background(), bus),
 		notifications: notifications,
 	}
+	a.roller.Start()
 	a.outbox.Start()
 	logger.Info("Spend anomaly detection started")
 	return a
@@ -76,6 +82,9 @@ func (a *spendAnomalies) stop() {
 	}
 	a.stopDeletions()
 	a.outbox.Stop()
+	// Before the cluster (Studio.Stop stops it after this): the leader
+	// lease gates the roller's writes.
+	a.roller.Stop()
 	if a.notifications != nil {
 		a.notifications.Stop()
 	}

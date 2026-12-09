@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/replicas"
@@ -59,6 +60,9 @@ type Outbox struct {
 	now    Clock
 	// isLeader gates every pass (replicas.IsLeader).
 	isLeader func() bool
+	// setBacklog records the backlog after each pass
+	// (metrics.SetSpendAnomalyOutboxBacklog).
+	setBacklog func(context.Context, int64)
 	// wake nudges a pass after the lifecycle committed events.
 	wake <-chan struct{}
 
@@ -71,12 +75,13 @@ type Outbox struct {
 // NewOutbox returns the outbox publisher. wake is Store.Written.
 func NewOutbox(db *gorm.DB, pub Publisher, nodeID string, wake <-chan struct{}) *Outbox {
 	return &Outbox{
-		db:       db,
-		pub:      pub,
-		nodeID:   nodeID,
-		now:      time.Now,
-		isLeader: replicas.IsLeader,
-		wake:     wake,
+		db:         db,
+		pub:        pub,
+		nodeID:     nodeID,
+		now:        time.Now,
+		isLeader:   replicas.IsLeader,
+		setBacklog: metrics.SetSpendAnomalyOutboxBacklog,
+		wake:       wake,
 	}
 }
 
@@ -129,13 +134,21 @@ func (o *Outbox) run(ctx context.Context, becameLeader <-chan struct{}) {
 	}
 }
 
-// pass publishes what is pending and prunes, on the leader only.
+// pass publishes what is pending, records the backlog left and prunes, on
+// the leader only.
 func (o *Outbox) pass(ctx context.Context) {
 	if !o.isLeader() {
 		return
 	}
 	if _, err := o.PublishPending(ctx); err != nil && ctx.Err() == nil {
 		logger.Log.Warn().Err(err).Msg("Spend anomaly outbox: publishing stopped; retrying on the next pass")
+	}
+	if n, err := o.Backlog(ctx); err != nil {
+		if ctx.Err() == nil {
+			logger.Log.Warn().Err(err).Msg("Spend anomaly outbox: counting the backlog failed")
+		}
+	} else {
+		o.setBacklog(ctx, n)
 	}
 	if now := o.now(); now.Sub(o.lastPrune) >= outboxPruneEvery {
 		if _, err := o.Prune(ctx); err != nil && ctx.Err() == nil {
