@@ -581,8 +581,14 @@ integration refuses to run without it.
 Dashboard and MDCB URLs go through the same URL policy as webhook targets:
 `http`/`https` only, no credentials in the URL, internal ranges and
 `localhost`/`.local`/`.internal` refused unless the connection's
-**allow internal host** flag is set (an `execute` action, shown as a
-warning), re-checked against the resolved address on every connection.
+**allow internal host** flag is set, re-checked against the resolved
+address on every connection. The flags (Dashboard or Gateway hosts, and
+MDCB) let AI Studio's own probe, sync and gateway calls reach an internal
+address, so only an administrator may set or clear them, as on every other
+asset. While a flag is on, only an administrator may change the URLs it
+covers (the Dashboard URL and gateway node URLs, or the MDCB URL): anyone
+else is refused with a 403, so the exemption cannot follow the connection to
+a new host.
 Tool discovery uses the same policy without that flag: an upstream on an
 internal address must be named exactly in `TYK_MCP_ALLOWED_HOSTS`, and once
 that variable is set, upstream hosts need to be listed alongside the
