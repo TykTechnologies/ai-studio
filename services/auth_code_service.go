@@ -104,7 +104,7 @@ var ErrAuthCodeNotRedeemable = errors.New("authorization code already used, expi
 // read.)
 func (s *AuthCodeService) MarkAuthCodeAsUsed(codeValue string) error {
 	res := s.db.Model(&models.AuthCode{}).
-		Where("code = ? AND used = ? AND expires_at > ?", codeValue, false, time.Now()).
+		Where("code = ? AND used = ? AND expires_at > ?", models.HashOAuthSecret(codeValue), false, time.Now()).
 		Update("used", true)
 	if res.Error != nil {
 		return res.Error

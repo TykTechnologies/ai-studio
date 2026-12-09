@@ -26,7 +26,7 @@ func HashOAuthSecret(value string) string {
 
 // oauthSecretsHashedSchemaVersion is the schema version from which every
 // writer stores tokens and codes hashed.
-const oauthSecretsHashedSchemaVersion = 59
+const oauthSecretsHashedSchemaVersion = 60
 
 // HashOAuthSecretsAtRest converts rows written before tokens and codes were
 // stored hashed: every access token still holding its value is replaced by
