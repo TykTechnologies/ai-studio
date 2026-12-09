@@ -14,6 +14,7 @@ import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import BulkDeleteConfirmationDialog from "../components/common/BulkDeleteConfirmationDialog";
 import BulkResultAlert from "../components/common/BulkResultAlert";
 import FeedbackSnackbar, { useFeedbackSnackbar } from "../components/common/FeedbackSnackbar";
+import { periodUnit } from "../utils/budgetFormatter";
 import {
   TitleBox,
   ContentBox,
@@ -49,6 +50,15 @@ const TokenClientBadges = ({ client }) =>
     </>
   ) : null;
 
+// An App's budget as the list and the approval dialog show it: "$25.00 /
+// week", or "No limit" for null (0 is a budget of zero: requests are
+// refused).
+export const appBudgetText = (app) => {
+  const budget = app?.attributes?.monthly_budget;
+  if (budget === null || budget === undefined) return "No limit";
+  return `$${parseFloat(budget).toFixed(2)} / ${periodUnit(app.attributes.budget_period)}`;
+};
+
 const AppList = () => {
   const navigate = useNavigate();
   const { canOn, canAnywhere } = useWorkspaceAccess();
@@ -69,6 +79,8 @@ const AppList = () => {
     appId: null,
     appName: "",
   });
+  // The App whose credential the approval dialog is for (null: closed).
+  const [approveApp, setApproveApp] = useState(null);
 
   const { queryParams, sortConfig, updatePaginationData, searchTerm, tableProps, handlePageChange } = useListQuery({
     initialSort: { field: "id", direction: "desc" },
@@ -195,8 +207,12 @@ const AppList = () => {
   };
 
   // Approve = activate the app's credential, the same PATCH the app form
-  // sends from its "active" switch.
-  const handleApproveCredentials = async (app) => {
+  // sends from its "active" switch. The dialog shows the App's budget first:
+  // a self-service App gets its team default or DEFAULT_APP_BUDGET, which
+  // the administrator approves with it (C-M9).
+  const handleApproveCredentials = async () => {
+    const app = approveApp;
+    setApproveApp(null);
     const credentialId = app?.attributes?.credential_id;
     if (!credentialId) return;
     try {
@@ -265,11 +281,7 @@ const AppList = () => {
       field: "monthly_budget",
       headerName: "Budget",
       sortable: true,
-      // null is "no limit"; 0 is a budget of zero (requests are refused).
-      renderCell: (app) =>
-        app.attributes.monthly_budget === null || app.attributes.monthly_budget === undefined
-          ? "No limit"
-          : `$${parseFloat(app.attributes.monthly_budget).toFixed(2)}`,
+      renderCell: (app) => appBudgetText(app),
     },
     ...(workspaceColumn ? [workspaceColumn] : []),
   ];
@@ -294,7 +306,7 @@ const AppList = () => {
       icon: <SecurityIcon sx={{ mr: 1, fontSize: 20 }} />,
       hidden: (app) =>
         !app || getApprovalStatus(app) !== APP_STATUS.AWAITING_APPROVAL || !on(app, P.CREDENTIALS_WRITE),
-      onClick: handleApproveCredentials,
+      onClick: (app) => setApproveApp(app),
     },
     {
       key: "disable",
@@ -396,6 +408,17 @@ const AppList = () => {
       />
 
       <FeedbackSnackbar {...snackbarProps} />
+
+      <ConfirmationDialog
+        open={Boolean(approveApp)}
+        title="Approve App Credentials"
+        message={`Approve credentials for "${approveApp?.attributes?.name ?? ""}"? Budget: ${approveApp ? appBudgetText(approveApp) : ""}.`}
+        confirmText="The app can use the API, within this budget, at once. Change the budget in the app first if it is not right."
+        buttonLabel="Approve Credentials"
+        onConfirm={handleApproveCredentials}
+        onCancel={() => setApproveApp(null)}
+        data-testid="approve-credentials-dialog"
+      />
 
       <ConfirmationDialog
         open={confirmDialog.open}

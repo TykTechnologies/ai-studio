@@ -29,7 +29,7 @@ jest.mock("react-router-dom", () => ({
 
 const apps = [
   { id: "1", attributes: { name: "Approved App", description: "", user_id: 1, credential_id: 11, credential_active: true } },
-  { id: "2", attributes: { name: "Waiting App", description: "", user_id: 1, credential_id: 12, credential_active: false } },
+  { id: "2", attributes: { name: "Waiting App", description: "", user_id: 1, credential_id: 12, credential_active: false, monthly_budget: 25, budget_period: "weekly" } },
   { id: "3", attributes: { name: "Bare App", description: "", user_id: 1, credential_id: null, credential_active: null } },
   { id: "4", attributes: { name: "Off App", description: "", user_id: 1, credential_id: 11, credential_active: true, is_active: false } },
 ];
@@ -86,12 +86,37 @@ describe("AppList status labels and approval", () => {
     await waitFor(() => expect(within(waiting).getByText("Awaiting approval")).toBeInTheDocument());
     fireEvent.click(within(waiting).getByRole("button"));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Approve credentials/ }));
+    // C-M9: the approval shows the budget the App will run with first.
+    const dialog = await screen.findByTestId("approve-credentials-dialog");
+    expect(within(dialog).getByText(/Budget: \$25\.00 \/ week/)).toBeInTheDocument();
+    expect(apiClient.patch).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Approve Credentials" }));
     await waitFor(() =>
       expect(apiClient.patch).toHaveBeenCalledWith("/credentials/12", {
         data: { type: "credentials", attributes: { active: true } },
       }),
     );
     expect(await screen.findByText("App credentials approved")).toBeInTheDocument();
+  });
+
+  it("shows an App without a budget as No limit when approving it", async () => {
+    apiClient.get.mockImplementation((url) => {
+      if (url === "/apps")
+        return Promise.resolve({
+          data: { data: [{ id: "5", attributes: { name: "Unlimited App", description: "", user_id: 1, credential_id: 15, credential_active: false, monthly_budget: null } }] },
+          headers: { "x-total-count": "1", "x-total-pages": "1" },
+        });
+      return Promise.resolve({ data: { data: [] } });
+    });
+    renderList();
+    const row = await rowFor("Unlimited App");
+    expect(within(row).getByText("No limit")).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Approve credentials/ }));
+    const dialog = await screen.findByTestId("approve-credentials-dialog");
+    expect(within(dialog).getByText(/Budget: No limit/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(apiClient.patch).not.toHaveBeenCalled();
   });
 
   it("does not offer Approve credentials on an approved app", async () => {

@@ -1,9 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -226,29 +229,58 @@ func TestSetTeamBudget_RefusesUnknownPeriod(t *testing.T) {
 	assert.Nil(t, tb, "nothing stored")
 }
 
-// The portal's App create takes budget_period too.
-func TestPortalCreateApp_BudgetPeriod(t *testing.T) {
+// C-M9: a self-service (portal) App create ignores monthly_budget,
+// budget_start_date and budget_period: the App gets its owner's team
+// default, else DEFAULT_APP_BUDGET, else no limit, on the default period.
+// Only an administrator sets an App's budget.
+func TestPortalCreateApp_IgnoresBudgetFields(t *testing.T) {
 	api, db, service := setupTestAPIForCommonTests(t)
 	user := createTestUser(t, service)
-	req := func(name string, period *string) CreateAppRequest {
-		return CreateAppRequest{Name: name, Description: "d", DataSourceIDs: []uint{}, LLMIDs: []uint{}, ToolIDs: []uint{}, BudgetPeriod: period}
+	create := func(name string, budget map[string]any) models.App {
+		t.Helper()
+		body := map[string]any{"name": name, "description": "d", "data_source_ids": []uint{}, "llm_ids": []uint{}, "tool_ids": []uint{}}
+		for k, v := range budget {
+			body[k] = v
+		}
+		payload, _ := json.Marshal(body)
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request, _ = http.NewRequest(http.MethodPost, "/common/apps", bytes.NewBuffer(payload))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Set("user", user)
+		api.createUserApp(c)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		var app models.App
+		require.NoError(t, db.Where("name = ?", name).First(&app).Error)
+		return app
 	}
-	weekly, bad := "weekly", "Weekly"
-	w := portalCreateApp(t, api, user, req("portal weekly", &weekly))
-	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
-	var app models.App
-	require.NoError(t, db.Where("name = ?", "portal weekly").First(&app).Error)
-	assert.Equal(t, "weekly", app.BudgetPeriod)
+	requests := map[string]map[string]any{
+		"null":   {"monthly_budget": nil},
+		"zero":   {"monthly_budget": 0},
+		"huge":   {"monthly_budget": 1e12, "budget_start_date": "2020-01-01T00:00:00Z"},
+		"daily":  {"monthly_budget": 5, "budget_period": "daily"},
+		"bogus":  {"budget_period": "Fortnightly"},
+		"absent": nil,
+	}
 
-	w = portalGet(t, api.getUserAppDetails, user, gin.Param{Key: "id", Value: idOf(app.ID)})
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.Contains(t, w.Body.String(), `"budget_period":"weekly"`)
+	for name, budget := range requests {
+		app := create("no default "+name, budget)
+		assert.Nil(t, app.MonthlyBudget, name)
+		assert.Nil(t, app.BudgetStartDate, name)
+		assert.Equal(t, "", app.BudgetPeriod, name)
+	}
 
-	w = portalCreateApp(t, api, user, req("portal bad", &bad))
-	assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
-	w = portalCreateApp(t, api, user, req("portal unset", nil))
-	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
-	var unset models.App
-	require.NoError(t, db.Where("name = ?", "portal unset").First(&unset).Error)
-	assert.Equal(t, "", unset.BudgetPeriod)
+	conf := config.Get("")
+	saved := conf.DefaultAppBudget
+	defer func() { conf.DefaultAppBudget = saved }()
+	def := 25.0
+	conf.DefaultAppBudget = &def
+	for name, budget := range requests {
+		app := create("default "+name, budget)
+		require.NotNil(t, app.MonthlyBudget, name)
+		assert.Equal(t, 25.0, *app.MonthlyBudget, name)
+		require.NotNil(t, app.BudgetStartDate, name)
+		assert.True(t, app.BudgetStartDate.After(time.Now().Add(-time.Hour)), "%s: starts now, not the requested date", name)
+		assert.Equal(t, "", app.BudgetPeriod, name)
+	}
 }
