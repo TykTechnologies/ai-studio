@@ -1932,6 +1932,10 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 
 		// The native API resource signing keys travel encrypted the same way.
 		signing := llm.ResourceSigningKeys()
+		if llm.ResourceSigningSecretUnreadable() {
+			logger.Log.Error().Uint("llm_id", llm.ID).Msg("LLM resource signing secret does not decrypt with TYK_AI_SECRET_KEY - excluding LLM from snapshot")
+			continue
+		}
 		encryptedSigningSecret, err := s.encryptForMicrogateway(signing.Secret)
 		if err != nil {
 			logger.Log.Error().Err(err).Uint("llm_id", llm.ID).Msg("Failed to encrypt LLM resource signing secret - excluding LLM from snapshot")

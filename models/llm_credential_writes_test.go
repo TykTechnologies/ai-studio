@@ -17,7 +17,7 @@ import (
 // themselves are listed in allowed, by file and a fragment of the line.
 func TestLLMCredentialColumnsAreOnlySavedWhole(t *testing.T) {
 	allowed := map[string]string{
-		"services/llm_service.go":   "EncryptLLMMetadata(",         // UpdateLLMMetadata
+		"services/llm_service.go":   `Update("metadata", stored)`,  // UpdateLLMMetadata (EncryptLLMMetadata)
 		"models/llm_credentials.go": "q.UpdateColumns(map[string]", // the backfill
 	}
 	columnUpdate := regexp.MustCompile(`\.(Update|UpdateColumn)\(\s*"(api_key|metadata)"`)

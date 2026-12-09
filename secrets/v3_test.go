@@ -209,7 +209,7 @@ func TestReencrypt_StandardModeLeavesV3(t *testing.T) {
 func TestEncryptValue_FIPSModeWritesV3(t *testing.T) {
 	t.Setenv(midsommarSecret, "env-key")
 	forceFIPS(t)
-	enc := EncryptValue("payload")
+	enc := MustEncryptValue(t, "payload")
 	assert.True(t, strings.HasPrefix(enc, "$ENC/"+encV3Prefix), enc)
 	assert.Equal(t, "payload", DecryptValue(enc))
 	if !fips140.Enabled() {
@@ -237,7 +237,7 @@ func TestLegacyRead_OnlyTheSweepReadsUnderEnforcement(t *testing.T) {
 
 	_, err := decrypt("fixture-key", legacyFixture)
 	assert.ErrorIs(t, err, errLegacyUnderEnforcement)
-	assert.Equal(t, "$ENC/"+legacyFixture, DecryptValue("$ENC/"+legacyFixture), "returned untouched, with an error logged")
+	assert.Equal(t, RefusedCredential, DecryptValue("$ENC/"+legacyFixture), "refused, with an error logged")
 
 	require.NoError(t, db.Create(&Secret{VarName: "LEGACY", Value: legacyFixture}).Error)
 	migrated, err := ReencryptLegacySecrets(db)

@@ -499,7 +499,11 @@ func (s *Service) UpdateLLMMetadata(id uint, metadata models.JSONMap) error {
 	}
 	// A column update runs no struct hook: the credentials are put in their
 	// stored form here (encrypted at rest, see models/llm_credentials.go).
-	return s.DB.Model(&llm).Update("metadata", models.EncryptLLMMetadata(id, metadata)).Error
+	stored, err := models.EncryptLLMMetadata(id, metadata)
+	if err != nil {
+		return err
+	}
+	return s.DB.Model(&llm).Update("metadata", stored).Error
 }
 
 // The following functions remain unchanged

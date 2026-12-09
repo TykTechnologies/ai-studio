@@ -165,7 +165,11 @@ func NewControlPlane(opts ControlPlaneOptions) (_ *ControlPlane, err error) {
 	secrets.SetEncryptionKey(conf.SecretKey)
 	analytics.SetBufferSize(conf.AnalyticsBufferSize)
 	metrics.SetLegacyNames(!conf.MetricsNoLegacyNames)
-	secrets.WarnIfEncryptionUnconfigured()
+	// Refused before anything touches the database: values stored without a
+	// key, or under a placeholder anyone can read, are not secret.
+	if err := secrets.CheckEncryptionKey(conf.SecretKey); err != nil {
+		return nil, err
+	}
 
 	backgroundCtx, cancel := context.WithCancel(context.Background())
 	c.cancelBackground = cancel

@@ -315,7 +315,11 @@ func New(opts Options) (_ *Studio, err error) {
 	analytics.SetBufferSize(conf.AnalyticsBufferSize)
 	metrics.SetLegacyNames(!conf.MetricsNoLegacyNames)
 	corsutil.SetAllowedOrigins(conf.CORSAllowedOrigins)
-	secrets.WarnIfEncryptionUnconfigured()
+	// Refused before anything touches the database: values stored without a
+	// key, or under a placeholder anyone can read, are not secret.
+	if err := secrets.CheckEncryptionKey(conf.SecretKey); err != nil {
+		return nil, err
+	}
 	if filterscript.OSModuleAllowed() {
 		logger.Log.Error().Msg(filterscript.OSModuleWarning)
 	}

@@ -1,7 +1,6 @@
 package services
 
 import (
-	"os"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -89,9 +88,7 @@ func TestChatService(t *testing.T) {
 // This is a regression test for a bug where the SSE handler bypassed secret resolution.
 func TestGetChatByID_ResolvesSecrets(t *testing.T) {
 	// Set up the secret key environment variable
-	originalKey := os.Getenv("TYK_AI_SECRET_KEY")
-	os.Setenv("TYK_AI_SECRET_KEY", "test-secret-key-for-encryption")
-	defer os.Setenv("TYK_AI_SECRET_KEY", originalKey)
+	t.Setenv("TYK_AI_SECRET_KEY", "test-secret-key-for-encryption")
 
 	db := setupTestDB(t)
 	service := NewService(db)

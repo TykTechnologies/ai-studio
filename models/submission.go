@@ -87,13 +87,19 @@ func NewSubmission() *Submission {
 // payloadCredentialFields are the keys in ResourcePayload that contain secrets
 var payloadCredentialFields = []string{"db_conn_api_key", "embed_api_key", "auth_key", "db_conn_string", "upstream_auth_token"}
 
-// BeforeSave encrypts credential fields in ResourcePayload before writing to DB
+// BeforeSave encrypts credential fields in ResourcePayload before writing to
+// DB. It refuses to save when one cannot be encrypted (no key, or a value
+// that did not decrypt when read).
 func (s *Submission) BeforeSave(tx *gorm.DB) error {
 	if s.ResourcePayload != nil {
 		for _, field := range payloadCredentialFields {
 			if val, ok := s.ResourcePayload[field]; ok {
 				if str, ok := val.(string); ok && str != "" && str != "[redacted]" {
-					s.ResourcePayload[field] = secrets.EncryptValue(str)
+					enc, err := secrets.EncryptValue(str)
+					if err != nil {
+						return fmt.Errorf("submission %s: %w", field, err)
+					}
+					s.ResourcePayload[field] = enc
 				}
 			}
 		}
@@ -101,7 +107,14 @@ func (s *Submission) BeforeSave(tx *gorm.DB) error {
 	return nil
 }
 
-// AfterFind decrypts credential fields in ResourcePayload after reading from DB
+// AfterSave restores plaintext on the in-memory struct, so a caller that
+// keeps using it after a save (an update's response, an approval creating
+// the resource) never sees the ciphertext.
+func (s *Submission) AfterSave(tx *gorm.DB) error { return s.AfterFind(tx) }
+
+// AfterFind decrypts credential fields in ResourcePayload after reading from
+// DB. One that does not decrypt reads as secrets.RefusedCredential, never its
+// ciphertext, so an approval never creates a resource that sends it upstream.
 func (s *Submission) AfterFind(tx *gorm.DB) error {
 	if s.ResourcePayload != nil {
 		for _, field := range payloadCredentialFields {

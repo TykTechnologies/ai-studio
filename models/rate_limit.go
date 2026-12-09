@@ -2,6 +2,7 @@ package models
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -221,17 +222,22 @@ func RateLimitSettingsNamespace(ns string) string {
 // userinfo) and a literal password encrypted, as LLM keys are (plaintext
 // without TYK_AI_SECRET_KEY); password references are stored as written.
 func (s *RateLimitSettings) BeforeSave(*gorm.DB) error {
-	s.RedisURL = encryptAtRest(s.RedisURL)
+	var err error
+	if s.RedisURL, err = encryptAtRest(s.RedisURL); err != nil {
+		return fmt.Errorf("rate-limit settings Redis URL: %w", err)
+	}
 	if !secrets.IsReference(s.RedisPassword) {
-		s.RedisPassword = encryptAtRest(s.RedisPassword)
+		if s.RedisPassword, err = encryptAtRest(s.RedisPassword); err != nil {
+			return fmt.Errorf("rate-limit settings Redis password: %w", err)
+		}
 	}
 	return nil
 }
 
 // encryptAtRest encrypts a credential for storage (TYK_AI_SECRET_KEY), once.
-func encryptAtRest(v string) string {
+func encryptAtRest(v string) (string, error) {
 	if v == "" || strings.HasPrefix(v, encryptedPrefix) {
-		return v
+		return v, nil
 	}
 	return secrets.EncryptValue(v)
 }
@@ -252,7 +258,7 @@ func (s *RateLimitSettings) decryptRateLimitValue(field, v string) string {
 	if !strings.HasPrefix(v, encryptedPrefix) {
 		return v
 	}
-	if v = secrets.DecryptValue(v); strings.HasPrefix(v, encryptedPrefix) {
+	if v = secrets.DecryptValue(v); v == secrets.RefusedCredential {
 		logger.Errorf("rate-limit settings %q: the stored Redis %s does not decrypt with TYK_AI_SECRET_KEY (unset or changed); it is refused until it is set again", s.Namespace, field)
 		return secrets.RefusedCredential
 	}

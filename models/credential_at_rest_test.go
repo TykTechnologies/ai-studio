@@ -764,7 +764,7 @@ func TestMigrateCredentialsAtRest_ConvertsEncValueRows(t *testing.T) {
 	ids := insertLegacy(t, db, "enc-form")
 	plain := "legacy-secret-of-enc-form"
 	require.NoError(t, db.Exec("UPDATE credentials SET secret = ?, secret_hash = ? WHERE id = ?",
-		secrets.EncryptValue(plain), secrets.LookupHash(plain), ids["enc-form"]).Error)
+		secrets.MustEncryptValue(t, plain), secrets.LookupHash(plain), ids["enc-form"]).Error)
 
 	var read Credential
 	require.NoError(t, read.Get(db, ids["enc-form"]))
