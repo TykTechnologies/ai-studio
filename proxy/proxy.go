@@ -146,6 +146,7 @@ type Proxy struct {
 	budgetService           services.BudgetServiceInterface
 	serverMu                sync.Mutex
 	server                  *http.Server // set by Start, read by Stop under serverMu
+	strippedHeaders         *headerMatcher // client headers never sent to a vendor
 	stopped                 bool         // Stop was called; a later Start does not listen
 	llms                    map[string]*models.LLM
 	llmsByID       map[uint]*models.LLM // same entries as llms, keyed by id for failover rungs
@@ -256,6 +257,17 @@ type Config struct {
 	// Anthropic batch's results_url. Empty: those URLs are root-relative.
 	// The request's Host and forwarding headers are never used instead.
 	NativePublicURL string
+
+	// MaxRequestBodyBytes caps every request body the gateway reads
+	// (PROXY_MAX_REQUEST_BODY_BYTES); a larger body is refused with 413.
+	// Native operations keep their own caps (NativeMaxBodyBytes). Zero:
+	// DefaultMaxRequestBodyBytes (64 MiB).
+	MaxRequestBodyBytes int64
+
+	// StripClientHeaders names client headers, in addition to the built-in
+	// denylist, that are never forwarded to an LLM vendor
+	// (PROXY_STRIP_CLIENT_HEADERS). A trailing "*" names a prefix.
+	StripClientHeaders []string
 
 	// NativeMaxBodyBytes caps the body of a native create (an Anthropic
 	// message batch). Zero: 64 MiB. Larger values are capped at 256 MiB.
@@ -387,6 +399,25 @@ func upstreamFailureBody(status int, err error) []byte {
 	return body
 }
 
+// newServer is the standalone server Start runs handler on.
+func (p *Proxy) newServer(handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              fmt.Sprintf(":%d", p.config.Port),
+		Handler:           handler,
+		ReadHeaderTimeout: ReadHeaderTimeout(p.config.serverReadTimeout()),
+		ReadTimeout:       p.config.serverReadTimeout(),
+		WriteTimeout:      p.config.serverWriteTimeout(),
+		IdleTimeout:       p.config.serverIdleTimeout(),
+	}
+}
+
+func (c *Config) stripClientHeaders() []string {
+	if c == nil {
+		return nil
+	}
+	return c.StripClientHeaders
+}
+
 func (c *Config) serverReadTimeout() time.Duration {
 	if c != nil && c.ServerReadTimeout > 0 {
 		return c.ServerReadTimeout
@@ -419,6 +450,7 @@ func New(gatewayService services.ServiceInterface, budgetService services.Budget
 		failoverToken:       newFailoverToken(),
 		datasources:         make(map[string]*models.Datasource),
 		config:              cfg,
+		strippedHeaders:     newHeaderMatcher(defaultStrippedClientHeaders, cfg.stripClientHeaders()),
 		filters:             make([]*models.Filter, 0),
 		mcpServers:          make(map[string]*MCPServerCache),
 		openAPICache:        make(map[string]*OpenAPICache),
@@ -516,13 +548,7 @@ func (p *Proxy) Start() error {
 		})
 	}
 
-	server := &http.Server{
-		Addr:         fmt.Sprintf(":%d", p.config.Port),
-		Handler:      handler,
-		ReadTimeout:  p.config.serverReadTimeout(),
-		WriteTimeout: p.config.serverWriteTimeout(),
-		IdleTimeout:  p.config.serverIdleTimeout(),
-	}
+	server := p.newServer(handler)
 	p.serverMu.Lock()
 	if p.stopped {
 		p.serverMu.Unlock()
@@ -582,7 +608,7 @@ func (p *Proxy) Reload() error {
 // Handler returns the HTTP handler for the proxy, allowing it to be used
 // with existing HTTP servers instead of starting its own server
 func (p *Proxy) Handler() http.Handler {
-	return withRequestID(fixDoubleSlash(p.createHandler()))
+	return withRequestID(fixDoubleSlash(p.limitRequestBody(p.createHandler())))
 }
 
 func (p *Proxy) loadResources() error {
@@ -1325,8 +1351,12 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 			*req, upstreamCall = *out, cs
 		}
 		injectUpstreamTrace(req.Context(), req.Header, llm)
-		// Clear the Auth header, some vendors don't use it for auth and return error if its present(e.g Google AI)
-		req.Header.Del("Authorization")
+		// The client's credentials, account selectors, cookies and network
+		// details never reach the vendor (Authorization among them: some
+		// vendors, Google AI for one, refuse a request that carries it).
+		p.stripClientHeaders(req.Header)
+		// A nil X-Forwarded-For stops ReverseProxy adding the caller's address.
+		req.Header["X-Forwarded-For"] = nil
 		// The loopback failover marker is ours alone; never show it to a vendor.
 		stripFailoverHeaders(req.Header)
 		// Nor the X-Tyk-* agent tracing headers, in every edition.
@@ -2247,6 +2277,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// Clear the Auth header, some vendors don't use it for auth and return error if its present(e.g Google AI)
 	r.Header.Del("Authorization")
 	upstreamReq.Header = r.Header.Clone()
+	// As the REST director: the client's credentials, account selectors,
+	// cookies and network details never reach the vendor.
+	p.stripClientHeaders(upstreamReq.Header)
 	// The length is upstreamReq.ContentLength; the caller's framing headers
 	// describe the body before any filter rewrote it.
 	upstreamReq.Header.Del("Content-Length")

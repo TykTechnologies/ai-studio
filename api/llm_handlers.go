@@ -161,6 +161,7 @@ func (a *API) createLLM(c *gin.Context) {
 		}
 	}
 
+	meta = withWarnings(meta, unanchoredModelPatternWarnings(llm.AllowedModels))
 	c.JSON(http.StatusCreated, dataWithMeta(a.withLLMGovernedMetadataOne(a.serializeLLM(llm)), meta))
 }
 
@@ -402,6 +403,7 @@ func (a *API) updateLLM(c *gin.Context) {
 	}
 
 	meta := a.persistGovernedMetadata(c, models.GovernedObjectTypeLLM, models.BuiltinObjectID(llm.ID), input.Data.Attributes.GovernedMetadata)
+	meta = withWarnings(meta, unanchoredModelPatternWarnings(llm.AllowedModels))
 	c.JSON(http.StatusOK, dataWithMeta(a.withLLMGovernedMetadataOne(a.serializeLLM(llm)), meta))
 }
 

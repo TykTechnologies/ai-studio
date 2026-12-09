@@ -88,6 +88,11 @@ type Config struct {
 	// for the URLs native API extensions hand out (proxy.Config.NativePublicURL).
 	NativePublicURL string
 
+	// MaxRequestBodyBytes and StripClientHeaders: see the proxy.Config
+	// fields of the same names.
+	MaxRequestBodyBytes int64
+	StripClientHeaders  []string
+
 	// Native API extension limits; zero keeps the default. See the
 	// proxy.Config fields of the same names.
 	NativeMaxBodyBytes         int64
@@ -178,6 +183,8 @@ func NewWithAnalytics(
 		DisableUnifiedRouter:  config.DisableUnifiedRouter,
 		ServerTiming:          config.ServerTiming,
 		NativePublicURL:       config.NativePublicURL,
+		MaxRequestBodyBytes:   config.MaxRequestBodyBytes,
+		StripClientHeaders:    config.StripClientHeaders,
 
 		NativeMaxBodyBytes:         config.NativeMaxBodyBytes,
 		NativeMaxConcurrentCreates: config.NativeMaxConcurrentCreates,
