@@ -172,6 +172,9 @@ func (a *AuthService) SetUserSession(c *gin.Context, user *models.User) error {
 	})
 
 	user.SessionToken = token
+	// The session ends server-side at the same time as the cookie (C-M1):
+	// a cookie kept past its expiry, or copied elsewhere, stops working.
+	user.SessionExpiresAt = &expirationTime
 	if err := user.Update(a.Config.DB); err != nil {
 		return err
 	}
@@ -249,7 +252,7 @@ func (a *AuthService) GetAuthenticatedUser(c *gin.Context) *models.User {
 	if err == nil && cookie != "" {
 		// Cookie exists, validate it
 		user := &models.User{}
-		err := a.Config.DB.Where("session_token = ?", cookie).First(user).Error
+		err := a.Config.DB.Where("session_token = ? AND session_expires_at > ?", cookie, time.Now()).First(user).Error
 		// A service account's session token (one minted by an older
 		// build, say) is not honored.
 		if err == nil && !user.Disabled && !user.IsServiceAccount() {
@@ -505,6 +508,7 @@ func (a *AuthService) Logout(c *gin.Context) error {
 	}
 
 	user.SessionToken = ""
+	user.SessionExpiresAt = nil
 	if err := user.Update(a.Config.DB); err != nil {
 		return err
 	}
@@ -633,11 +637,17 @@ func (a *AuthService) UpdatePassword(user *models.User, oldPassword, newPassword
 		return err
 	}
 
+	// As every other password change: the old password's live session and
+	// any pending reset token end with it (C-M1).
+	if err := models.SetPasswordHash(a.Config.DB, user.ID, hashedPassword); err != nil {
+		return err
+	}
 	user.Password = hashedPassword
+	user.SessionToken = ""
+	user.SessionExpiresAt = nil
 	user.ResetToken = ""
 	user.ResetTokenExpiry = time.Time{}
-
-	return user.Update(a.Config.DB)
+	return nil
 }
 
 // ValidatePasswordComplexity checks password against the password policy

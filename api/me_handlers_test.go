@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -69,7 +70,7 @@ func TestMe_ProfileFields(t *testing.T) {
 
 	// An SSO-origin user without a key can only be checked through a
 	// session; give them one and read the policy flag.
-	require.NoError(t, f.auth.Config.DB.Model(&models.User{}).Where("id = ?", f.ssoUser.ID).Update("session_token", "sso-session").Error)
+	require.NoError(t, f.auth.Config.DB.Model(&models.User{}).Where("id = ?", f.ssoUser.ID).Updates(map[string]interface{}{"session_token": "sso-session", "session_expires_at": time.Now().Add(time.Hour)}).Error)
 	attrs = meAttrs(t, cookieRequest(f.router, "/common/me?skip_entitlements=true", "sso-session"))
 	assert.Equal(t, models.AuthSourceSSO, attrs["auth_source"])
 	assert.Equal(t, false, attrs["has_api_key"])
@@ -126,7 +127,7 @@ func TestMe_RollAPIKeyKeepsSession(t *testing.T) {
 	db := f.auth.Config.DB
 
 	// The member is signed in through a browser session as well.
-	require.NoError(t, db.Model(&models.User{}).Where("id = ?", f.member.ID).Update("session_token", "member-session").Error)
+	require.NoError(t, db.Model(&models.User{}).Where("id = ?", f.member.ID).Updates(map[string]interface{}{"session_token": "member-session", "session_expires_at": time.Now().Add(time.Hour)}).Error)
 	require.Equal(t, http.StatusOK, cookieRequest(f.router, "/common/me?skip_entitlements=true", "member-session").Code)
 
 	oldKey := f.member.APIKey
@@ -150,7 +151,7 @@ func TestMe_RollAPIKeyKeepsSession(t *testing.T) {
 func TestMe_RollAPIKeySSOPolicy(t *testing.T) {
 	f := setupLifecycleAPI(t)
 	db := f.auth.Config.DB
-	require.NoError(t, db.Model(&models.User{}).Where("id = ?", f.ssoUser.ID).Update("session_token", "sso-session").Error)
+	require.NoError(t, db.Model(&models.User{}).Where("id = ?", f.ssoUser.ID).Updates(map[string]interface{}{"session_token": "sso-session", "session_expires_at": time.Now().Add(time.Hour)}).Error)
 
 	roll := func() *httptest.ResponseRecorder {
 		// A session-authenticated POST would need a CSRF token; the policy
@@ -188,7 +189,7 @@ func TestMe_RollAPIKeySSOPolicy(t *testing.T) {
 func TestMe_RevokeAPIKeyKeepsSession(t *testing.T) {
 	f := setupLifecycleAPI(t)
 	db := f.auth.Config.DB
-	require.NoError(t, db.Model(&models.User{}).Where("id = ?", f.member.ID).Update("session_token", "member-session").Error)
+	require.NoError(t, db.Model(&models.User{}).Where("id = ?", f.member.ID).Updates(map[string]interface{}{"session_token": "member-session", "session_expires_at": time.Now().Add(time.Hour)}).Error)
 
 	w := apitest.PerformAuthRequest(f.router, "DELETE", "/common/me/api-key", nil, f.member.APIKey)
 	assert.Equal(t, http.StatusNoContent, w.Code, w.Body.String())

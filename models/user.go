@@ -237,6 +237,7 @@ func SetDisabled(db *gorm.DB, userID uint, disabled bool) error {
 	if disabled {
 		updates["disabled_at"] = time.Now()
 		updates["session_token"] = ""
+		updates["session_expires_at"] = nil
 		updates["reset_token"] = ""
 	}
 	return db.Model(&User{}).Where("id = ?", userID).Updates(updates).Error
@@ -249,6 +250,7 @@ func SetPasswordHash(db *gorm.DB, userID uint, hash string) error {
 	return db.Model(&User{}).Where("id = ?", userID).Updates(map[string]interface{}{
 		"password":           hash,
 		"session_token":      "",
+		"session_expires_at": nil,
 		"reset_token":        "",
 		"reset_token_expiry": time.Time{},
 	}).Error

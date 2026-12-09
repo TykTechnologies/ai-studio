@@ -472,7 +472,7 @@ func (suite *AuthServiceTestSuite) TestSetUserSession() {
 func (suite *AuthServiceTestSuite) TestGetAuthenticatedUser() {
 	suite.Run("Get user from cookie", func() {
 		// Create a test user with session token
-		user := &models.User{Email: "cookie-auth@example.com", Password: "password", SessionToken: "cookie-token", EmailVerified: true}
+		user := &models.User{Email: "cookie-auth@example.com", Password: "password", SessionToken: "cookie-token", SessionExpiresAt: liveSession(), EmailVerified: true}
 		err := suite.db.Create(user).Error
 		assert.NoError(suite.T(), err)
 
@@ -582,4 +582,10 @@ func (suite *AuthServiceTestSuite) TestGetAuthenticatedUser() {
 		// Verify no user was returned (email not verified)
 		assert.Nil(suite.T(), authUser)
 	})
+}
+
+// liveSession is a session expiry an hour from now.
+func liveSession() *time.Time {
+	t := time.Now().Add(time.Hour)
+	return &t
 }
