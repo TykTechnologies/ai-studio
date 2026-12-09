@@ -164,6 +164,11 @@ func (cs *ChatSession) ID() string {
 	return cs.id
 }
 
+// UserID is the user the session belongs to.
+func (cs *ChatSession) UserID() uint {
+	return cs.userID
+}
+
 func (cs *ChatSession) Errors() <-chan error {
 	return cs.queue.ConsumeErrors(context.Background())
 }

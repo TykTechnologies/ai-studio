@@ -182,24 +182,36 @@ func clientToolInfos(cs *chat_session.ChatSession) []V2ClientToolInfo {
 	return out
 }
 
-// assertSessionOwner rejects access to a persisted session that belongs to
-// another user. A session with no history record yet is allowed through (it
-// is brand new and only reachable through the hub).
+// assertSessionOwner rejects access to a session that belongs to another
+// user. A live chat session is checked against its own user, whether or not
+// its history record exists yet; a dormant one against its history record.
+// A session that is neither is not found.
 func (a *API) assertSessionOwner(c *gin.Context, sessionID string) bool {
 	uObj, ok := c.Get("user")
 	if !ok {
 		jsonError(c, http.StatusUnauthorized, "Unauthorized", "User not found")
 		return false
 	}
+	owner := uObj.(*models.User).ID
+	if hs, live := getChatHub().Get(sessionID); live {
+		if cs, isChat := hs.(*chat_session.ChatSession); isChat {
+			if cs.UserID() != owner {
+				jsonError(c, http.StatusForbidden, "Forbidden", "You don't have permission to access this session")
+				return false
+			}
+			return true
+		}
+	}
 	record, err := a.service.GetChatHistoryRecordBySessionID(sessionID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return true
+			jsonError(c, http.StatusNotFound, "Not Found", "Session not found")
+			return false
 		}
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		return false
 	}
-	if record.UserID != uObj.(*models.User).ID {
+	if record.UserID != owner {
 		jsonError(c, http.StatusForbidden, "Forbidden", "You don't have permission to access this session")
 		return false
 	}
@@ -222,7 +234,7 @@ func (a *API) createChatSessionV2(c *gin.Context) {
 		return
 	}
 	chat, err := a.service.GetChatByID(uint(chatID))
-	if err != nil {
+	if err != nil || !a.hasChatAccess(userID, chat.ID) {
 		jsonError(c, http.StatusNotFound, "Chat not found", "No chat found with the provided ID")
 		return
 	}

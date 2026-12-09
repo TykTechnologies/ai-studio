@@ -768,6 +768,20 @@ func (ue *UserEntitlements) HasToolAccess(toolID uint) bool {
 	return false
 }
 
+// HasChatAccess reports whether the user may open the chat: admins may open
+// any; other users the chats their groups are given (every chat in CE).
+func (ue *UserEntitlements) HasChatAccess(chatID uint) bool {
+	if ue.User.IsAdmin {
+		return true
+	}
+	for _, chat := range ue.Chats {
+		if chat.ID == chatID {
+			return true
+		}
+	}
+	return false
+}
+
 // GetUserEntitlements retrieves all entitlements for a given user
 // CE: Returns all catalogues (no filtering)
 // ENT: Returns catalogues filtered by user's group memberships
