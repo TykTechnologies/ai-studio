@@ -1269,6 +1269,17 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 			ErrorMessage: "Associated app not found or inactive",
 		}, nil
 	}
+	// An App of another namespace is not served here: answered exactly as an
+	// unknown key, so an edge cannot use the hub to test other namespaces'
+	// keys or learn their Apps (E-H4).
+	if !s.shouldIncludeAppInResponse(app.Namespace, edgeNamespace) {
+		logger.Log.Info().Str("token_prefix", tokenPrefix).Str("edge_namespace", edgeNamespace).
+			Msg("AI Studio control server: credential belongs to an App of another namespace")
+		return &pb.TokenValidationResponse{
+			Valid:        false,
+			ErrorMessage: "Invalid token",
+		}, nil
+	}
 	if !app.IsActive {
 		// Said in so many words: the edge answers 403 "app is inactive" for
 		// this, as the embedded gateway does, rather than 401 for a bad key.
@@ -1294,8 +1305,8 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 		ExpiresAt: nil,                // AI Studio credentials don't expire
 	}
 
-	// Check if App should be included for pull-on-miss sync (namespace match)
-	if s.shouldIncludeAppInResponse(app.Namespace, edgeNamespace) {
+	// The App for pull-on-miss sync (its namespace was checked above).
+	{
 		response.App = s.convertAppToProto(&app)
 
 		logger.Log.Debug().

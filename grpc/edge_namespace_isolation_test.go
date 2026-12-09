@@ -165,6 +165,33 @@ func TestEdgeNamespaceIsolation_EveryRPC_Postgres(t *testing.T) {
 		assert.Equal(t, "team-b", row.Namespace)
 		assert.Equal(t, models.EdgeStatusRegistered, row.Status)
 
+		// A key of another namespace's App is answered as an unknown key,
+		// with nothing about the App; the namespace's own and global Apps'
+		// keys validate.
+		owner := models.User{Email: "iso@example.com", Name: "iso"}
+		require.NoError(t, db.Create(&owner).Error)
+		for _, k := range []struct{ secret, ns string }{{"key-of-b", "team-b"}, {"key-of-a", "team-a"}, {"key-global", ""}} {
+			cred := &models.Credential{KeyID: k.secret + "-id", Secret: k.secret, Active: true}
+			require.NoError(t, db.Create(cred).Error)
+			require.NoError(t, db.Create(&models.App{Name: "app-" + k.secret, UserID: owner.ID, CredentialID: cred.ID, IsActive: true, Namespace: k.ns}).Error)
+		}
+		v, err := client.ValidateToken(as(tokA), &pb.TokenValidationRequest{Token: "key-of-b"})
+		require.NoError(t, err)
+		assert.False(t, v.Valid)
+		assert.Equal(t, "Invalid token", v.ErrorMessage)
+		assert.Zero(t, v.AppId)
+		assert.Empty(t, v.AppName)
+		assert.Nil(t, v.App)
+		for _, key := range []string{"key-of-a", "key-global"} {
+			v, err := client.ValidateToken(as(tokA), &pb.TokenValidationRequest{Token: key})
+			require.NoError(t, err)
+			assert.True(t, v.Valid, key)
+			assert.NotNil(t, v.App, key)
+		}
+		v, err = client.ValidateToken(as(testAuthToken), &pb.TokenValidationRequest{Token: "key-of-a"})
+		require.NoError(t, err)
+		assert.False(t, v.Valid, "the shared token is for the default namespace")
+
 		// An unknown edge ID registers in the token's namespace.
 		_, err = client.RegisterEdge(as(tokA), &pb.EdgeRegistrationRequest{EdgeId: "edge-a", Version: "1"})
 		require.NoError(t, err)

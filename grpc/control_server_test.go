@@ -928,11 +928,14 @@ func TestControlServer_ValidateToken_PullOnMissAppSync(t *testing.T) {
 			EdgeNamespace: "region-eu", // Different namespace
 		})
 
+		// Another namespace's key is answered as an unknown one: nothing
+		// about its App (E-H4, hna2).
 		require.NoError(t, err)
-		assert.True(t, response.Valid)
-		assert.Nil(t, response.App, "Mismatched namespace app should NOT be included in response")
-		// But AppId should still be returned for basic validation
-		assert.Equal(t, uint32(app.ID), response.AppId)
+		assert.False(t, response.Valid)
+		assert.Equal(t, "Invalid token", response.ErrorMessage)
+		assert.Nil(t, response.App)
+		assert.Zero(t, response.AppId)
+		assert.Empty(t, response.AppName)
 	})
 
 	t.Run("app includes llm ids", func(t *testing.T) {
