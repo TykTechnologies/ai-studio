@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/marketplace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/replicas"
@@ -448,6 +449,11 @@ func (s *MarketplaceService) InstallFromMarketplace(ctx context.Context, req *ma
 
 	// Build OCI reference
 	ociRef := marketplacePlugin.OCIReference()
+	// Community Edition does not verify signatures, so it installs only what
+	// the index pins to a digest (ociplugins.ErrDigestRequired at load).
+	if marketplacePlugin.OCIDigest == "" && !config.IsEnterprise() {
+		return nil, fmt.Errorf("marketplace entry %s %s has no OCI digest: this edition does not verify plugin signatures and installs only digest-pinned plugins", req.PluginID, req.Version)
+	}
 	if err := s.checkSource(ociRef); err != nil {
 		return nil, err
 	}
