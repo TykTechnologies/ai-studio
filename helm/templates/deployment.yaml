@@ -1,5 +1,6 @@
 {{- include "midsommar.validateReplicas" . }}
 {{- include "midsommar.validateEdge" . }}
+{{- include "midsommar.validateGrpcTls" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -90,6 +91,12 @@ spec:
                   name: {{ . }}
                   key: {{ default "token" $.Values.metrics.bearerTokenSecret.key }}
             {{- end }}
+            {{- if include "midsommar.grpcTls" . }}
+            - name: GRPC_TLS_CERT_PATH
+              value: /opt/tyk-ai-studio/grpc-tls/tls.crt
+            - name: GRPC_TLS_KEY_PATH
+              value: /opt/tyk-ai-studio/grpc-tls/tls.key
+            {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -141,6 +148,11 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /opt/tyk-ai-studio/data
+            {{- if include "midsommar.grpcTls" . }}
+            - name: grpc-tls
+              mountPath: /opt/tyk-ai-studio/grpc-tls
+              readOnly: true
+            {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -151,6 +163,16 @@ spec:
       volumes:
         - name: data
           emptyDir: {}
+        {{- if include "midsommar.grpcTls" . }}
+        - name: grpc-tls
+          secret:
+            secretName: {{ include "midsommar.grpcTlsSecretName" . }}
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+        {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

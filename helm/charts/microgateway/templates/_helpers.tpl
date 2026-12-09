@@ -125,6 +125,24 @@ matches the Service it renders (midsommar.validateEdge), and refuses with
 the value to set when it does not (a name override, another gRPC port).
 Installed on its own, this chart needs config.controlEndpoint(s).
 */}}
+{{/*
+The Secret holding the CA the edge trusts for the control plane's gRPC
+certificate: config.tlsCaSecret, or, with TLS on and the default control
+endpoint, the bundled AI Studio's generated "<studio>-grpc-tls". Empty: the
+system trust store.
+*/}}
+{{- define "microgateway.tlsCaSecret" -}}
+{{- if eq (toString .Values.config.tlsEnabled) "true" -}}
+{{- if .Values.config.tlsCaSecret -}}
+{{- .Values.config.tlsCaSecret -}}
+{{- else if and (not .Values.config.controlEndpoint) (not .Values.config.controlEndpoints) -}}
+{{- $studio := printf "%s-midsommar" .Release.Name -}}
+{{- if contains "midsommar" .Release.Name -}}{{- $studio = .Release.Name -}}{{- end -}}
+{{- printf "%s-grpc-tls" ($studio | trunc 63 | trimSuffix "-") -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
 {{- define "microgateway.defaultControlEndpoint" -}}
 {{- $studio := printf "%s-midsommar" .Release.Name -}}
 {{- if contains "midsommar" .Release.Name -}}
