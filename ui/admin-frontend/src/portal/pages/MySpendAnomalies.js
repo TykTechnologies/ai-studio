@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Alert,
@@ -61,27 +61,35 @@ const MySpendAnomalies = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const params = { page: page + 1, page_size: pageSize };
-      if (STATUS_TABS[tab].value) params.status = STATUS_TABS[tab].value;
-      const { data, meta } = await mySpendAnomalyService.list(params);
-      setRows(data);
-      setTotal(meta.total_count || 0);
-    } catch (err) {
-      setRows([]);
-      setTotal(0);
-      setError(err.response?.data?.errors?.[0]?.detail || "Could not load spend anomalies.");
-    } finally {
-      setLoading(false);
-    }
-  }, [tab, page, pageSize]);
-
   useEffect(() => {
-    if (enabled) load();
-  }, [enabled, load]);
+    if (!enabled) return undefined;
+    // Only the latest request may set state: a slower response for an
+    // earlier tab or page, or one arriving after unmount, is dropped.
+    let ignore = false;
+    const load = async () => {
+      setLoading(true);
+      setError("");
+      try {
+        const params = { page: page + 1, page_size: pageSize };
+        if (STATUS_TABS[tab].value) params.status = STATUS_TABS[tab].value;
+        const { data, meta } = await mySpendAnomalyService.list(params);
+        if (ignore) return;
+        setRows(data);
+        setTotal(meta.total_count || 0);
+      } catch (err) {
+        if (ignore) return;
+        setRows([]);
+        setTotal(0);
+        setError(err.response?.data?.errors?.[0]?.detail || "Could not load spend anomalies.");
+      } finally {
+        if (!ignore) setLoading(false);
+      }
+    };
+    load();
+    return () => {
+      ignore = true;
+    };
+  }, [enabled, tab, page, pageSize]);
 
   if (featuresLoading) {
     return (
