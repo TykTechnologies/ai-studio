@@ -5,10 +5,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/TykTechnologies/midsommar/v2/data_session"
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
+	"github.com/TykTechnologies/midsommar/v2/pkg/netguard/conntargets"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/TykTechnologies/midsommar/v2/switches"
 	"github.com/TykTechnologies/midsommar/v2/universalclient"
@@ -31,7 +31,7 @@ func internalHostTargets(obj any) ([]string, bool) {
 	case *models.Tool:
 		return []string{toolBaseURL(o.OASSpec)}, true
 	case *models.Datasource:
-		return data_session.ConnectionTargets(o.DBConnString), true
+		return conntargets.Of(o.DBConnString), true
 	case *models.Embedder:
 		return []string{o.Endpoint}, true
 	case *models.Plugin:

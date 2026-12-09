@@ -12,6 +12,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
+	"github.com/TykTechnologies/midsommar/v2/pkg/netguard/conntargets"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/vectorstores/pgvector"
@@ -34,27 +35,7 @@ import (
 // exemption is the datasource's exemption for the host of its connection
 // string: a URL, or a Postgres DSN (URL or key=value form).
 func exemption(d *models.Datasource) netguard.Exemption {
-	return netguard.ExemptionFor(d.AllowInternalHost, ConnectionTargets(d.DBConnString)...)
-}
-
-// ConnectionTargets are the targets (netguard.ExemptionFor) of a
-// datasource's connection string: the hosts of a Postgres DSN (URL or
-// key=value form, fallbacks included), else the string itself.
-func ConnectionTargets(conn string) []string {
-	if !strings.Contains(conn, "://") || isPostgresURL(conn) {
-		if cfg, err := pgconn.ParseConfig(conn); err == nil {
-			hosts := []string{cfg.Host}
-			for _, fb := range cfg.Fallbacks {
-				hosts = append(hosts, fb.Host)
-			}
-			return hosts
-		}
-	}
-	return []string{conn}
-}
-
-func isPostgresURL(s string) bool {
-	return strings.HasPrefix(s, "postgres://") || strings.HasPrefix(s, "postgresql://")
+	return netguard.ExemptionFor(d.AllowInternalHost, conntargets.Of(d.DBConnString)...)
 }
 
 // httpClient is the client of an HTTP vector store (Chroma, Pinecone's REST
