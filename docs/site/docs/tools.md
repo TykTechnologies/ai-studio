@@ -98,6 +98,23 @@ When a user interacts with an LLM via the [Chat Interface](./chat-interface.md):
 9.  It sends the tool's response back to the LLM.
 10. The LLM uses the tool's response to formulate its final answer to the user.
 
+### Headers a caller can send
+
+A tool call can carry request headers: the model passes them in a chat, and Apps, plugins and API clients pass them when they call a tool directly. From 2.4.0 only the headers the operation declares reach the tool. These are the operation's `in: header` parameters and those of its path, matched without regard to case. Trace context (`traceparent`, `baggage`) is always passed on. Any other header (`X-Forwarded-For`, or an identity or tenant header that the tool's API trusts) is dropped before the tool's request filters run. Request filters can still set headers of their own.
+
+The rule applies wherever a caller supplies headers:
+
+- tool calls in chats and agents;
+- the gateway's REST access method (`/tools/...`), which answers `400` for an operation the tool does not have;
+- `POST /api/v1/tools/{id}/call-operation`;
+- the plugin service API's `CallToolOperation` and an agent's `ExecuteTool` (`headers_json`).
+
+A tool whose API needs a header from callers should declare it as a header parameter of the operation in its OpenAPI document.
+
+### Operation names in a chat
+
+The model calls a tool operation by name alone. When two tools in a chat both have an operation with the same `operationId` (two tools for one API, or two APIs that both have `list` or `get`), each tool offers it as `<tool-slug>_<operationId>` instead, for example `billing-eu_listInvoices` and `billing-us_listInvoices`. The name is cut to the 64 characters vendors allow, and ends with a short hash when it is cut. An operation that no other tool in the chat shares keeps its own name. Before 2.4.0 the two tools were offered under one name, and a call reached either of them.
+
 ## Creating & Managing Tools (Admin)
 
 Administrators define and manage Tools via the UI or API:
