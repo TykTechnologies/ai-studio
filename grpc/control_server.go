@@ -658,11 +658,8 @@ func (s *ControlServer) RegisterEdge(ctx context.Context, req *pb.EdgeRegistrati
 	// Update edge sync status - since the edge is receiving the latest config at registration,
 	// it should be marked as in_sync to avoid false "pending" status before first heartbeat
 	if initialConfig != nil && initialConfig.Checksum != "" {
-		now := time.Now()
-		edgeInstance.SyncStatus = models.EdgeSyncStatusInSync
-		edgeInstance.LoadedChecksum = initialConfig.Checksum
-		edgeInstance.LoadedVersion = initialConfig.Version
-		edgeInstance.LastSyncAck = &now
+		// UpdateSyncStatus sets the fields and compares with the stored
+		// state to decide whether the ack time advances.
 		if err := edgeInstance.UpdateSyncStatus(s.db, initialConfig.Checksum, initialConfig.Version, models.EdgeSyncStatusInSync); err != nil {
 			logger.Log.Error().Err(err).Str("edge_id", req.EdgeId).Msg("Failed to update edge sync status on registration")
 		} else {
