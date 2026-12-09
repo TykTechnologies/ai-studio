@@ -322,7 +322,11 @@ func encrypt(keyString string, stringToEncrypt string) (encryptedString string, 
 
 	prefix := encVersionPrefix
 	var key []byte
-	if fipsEnabled() {
+	// Under a test binary's implicit key, v3 at the test iteration count:
+	// scrypt (~100 ms a value) made tests that encrypt under a database
+	// lock, such as parallel creates on SQLite, overrun its busy timeout.
+	// Every build reads v3.
+	if fipsEnabled() || keyString == testEncryptionKey {
 		iter := v3Iterations()
 		prefix = encV3Prefix + strconv.Itoa(iter) + ":"
 		key, err = deriveKeyPBKDF2(keyString, salt, iter)
