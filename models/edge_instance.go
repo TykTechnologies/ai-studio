@@ -245,15 +245,6 @@ func (e *EdgeInstance) LatestSyncAck(db *gorm.DB, namespace string) (*EdgeInstan
 	return &edge, nil
 }
 
-// MarkStaleEdges marks edges that have been pending sync for too long as stale
-func (e *EdgeInstance) MarkStaleEdges(db *gorm.DB, staleThreshold time.Duration) error {
-	cutoff := time.Now().Add(-staleThreshold)
-	return db.Model(&EdgeInstance{}).
-		Where("sync_status = ? AND (last_sync_ack IS NULL OR last_sync_ack < ?)", EdgeSyncStatusPending, cutoff).
-		Where("status IN ?", []string{EdgeStatusConnected, EdgeStatusRegistered}).
-		Update("sync_status", EdgeSyncStatusStale).Error
-}
-
 // CountEdgesBySyncStatus returns the count of edges by sync status in a namespace
 func (e *EdgeInstance) CountEdgesBySyncStatus(db *gorm.DB, namespace string) (map[string]int64, error) {
 	type Result struct {

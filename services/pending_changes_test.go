@@ -241,6 +241,13 @@ func TestReload_StampsLastPush(t *testing.T) {
 	var afterEdge models.NamespaceSyncStatus
 	require.NoError(t, afterEdge.GetByNamespace(db, "default"))
 	assert.True(t, afterEdge.LastPushAt.After(first), "a single-edge reload also counts as a push")
+
+	// The stamp is taken before the push is issued, never after it: Push
+	// starts delivery before it returns, so a later stamp could hide a
+	// change made after an edge fetched its snapshot (midsommar-clean-uise.136).
+	var op models.PushOperation
+	require.NoError(t, db.Order("created_at DESC").First(&op).Error)
+	assert.False(t, afterEdge.LastPushAt.After(op.CreatedAt), "stamped %v, push recorded %v", *afterEdge.LastPushAt, op.CreatedAt)
 }
 
 func TestEnsurePendingChangeIndexes_IsIdempotent(t *testing.T) {
