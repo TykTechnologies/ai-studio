@@ -43,6 +43,8 @@ Open **Access → Roles** in the administration UI (you need the `roles:read` pe
 
 The Owner role can only be assigned to users (not teams) and only by another Owner.
 
+Adding someone to a team gives them the team's roles, so it follows the same rule as assigning a role: unless you are a full administrator (Owner or Administrator), you can add a member to a team, yourself included, only when every role the team has holds just permissions you hold yourself. This applies whether you edit the team or the user's teams and roles. Adding a member to a team that has Administrator, or any other role holding every permission, needs a full administrator. So does taking a full administrator out of such a team, or deleting it, since that removes their access. Removing anyone else is unaffected. A refusal is `403` with `"code": "permission_denied"`, and its detail names the permission you lack.
+
 ### Roles within a Workspace
 
 A role can also be assigned **within a [Workspace](./workspaces)**, to a user, a service account or a team, from the Workspace's **Access** tab. It then applies only to that Workspace's objects:
