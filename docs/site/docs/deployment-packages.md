@@ -39,10 +39,10 @@ Before configuring, generate the required secret keys:
 
 ```bash
 # Secret key for encryption (used for secrets management and SSO)
-openssl rand -hex 16
+openssl rand -hex 32
 
-# Encryption key for microgateway communication (must be exactly 32 hex chars)
-openssl rand -hex 16
+# Encryption key for microgateway communication (exactly 32 characters)
+openssl rand -base64 24
 
 # gRPC auth token (for hub-spoke communication)
 openssl rand -hex 16

@@ -127,7 +127,7 @@ Invalid input returns `400 Bad Request` with security-focused error messages:
 **Default Behavior:**
 - **TLS Enabled by Default**: `EDGE_TLS_ENABLED=true` (secure-by-default)
 - **Explicit Insecure Opt-in**: Requires `EDGE_ALLOW_INSECURE=true` for development
-- **Certificate Validation**: `EDGE_SKIP_TLS_VERIFY=false` by default
+- **Certificate Validation**: `EDGE_SKIP_TLS_VERIFY=false` by default; from 2.4.0 `EDGE_SKIP_TLS_VERIFY=true` also requires `EDGE_ALLOW_INSECURE=true`
 
 **Environment Variables:**
 ```bash

@@ -87,7 +87,8 @@ GATEWAY_MODE=edge
 | `EDGE_TLS_CERT_PATH` | If mutual TLS | - | Client certificate path |
 | `EDGE_TLS_KEY_PATH` | If mutual TLS | - | Client private key path |
 | `EDGE_TLS_CA_PATH` | If custom CA | - | CA certificate path |
-| `EDGE_SKIP_TLS_VERIFY` | No | `false` | Skip TLS certificate verification |
+| `EDGE_SKIP_TLS_VERIFY` | No | `false` | Skip verification of the control plane's certificate. Development only: from 2.4.0 the edge refuses to start with it unless `EDGE_ALLOW_INSECURE=true` is also set. Give the edge the CA with `EDGE_TLS_CA_PATH` instead |
+| `EDGE_ALLOW_INSECURE` | No | `false` | Development opt-in for an insecure control link: required with `EDGE_TLS_ENABLED=false` and, from 2.4.0, with `EDGE_SKIP_TLS_VERIFY=true`. Never set it in production |
 
 ## Control Instance Configuration
 
@@ -203,7 +204,7 @@ When the control instance uses TLS:
 # Enable TLS
 EDGE_TLS_ENABLED=true
 
-# Skip verification (development only)
+# Skip verification (development only; from 2.4.0 it also needs EDGE_ALLOW_INSECURE=true)
 EDGE_SKIP_TLS_VERIFY=false
 
 # Custom CA (if using internal certificates)

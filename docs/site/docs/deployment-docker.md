@@ -30,11 +30,11 @@ Before starting, generate the required secret keys. These will be used in the co
 
 ```bash
 # Secret key for encryption (used for secrets management and SSO)
-openssl rand -hex 16
-# Example output (SAMPLE ONLY — generate your own, never copy this): xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+openssl rand -hex 32
+# Example output (SAMPLE ONLY — generate your own, never copy this): xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
-# Encryption key for microgateway communication (must be exactly 32 hex chars)
-openssl rand -hex 16
+# Encryption key for microgateway communication (exactly 32 characters)
+openssl rand -base64 24
 # Example output (SAMPLE ONLY — generate your own, never copy this): yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 
 # gRPC auth token (for hub-spoke communication)
@@ -143,8 +143,8 @@ DATABASE_URL=postgresql://tyk:your-db-password@postgres:5432/tyk_ai_studio?sslmo
 # =============================================================================
 # Security — CHANGE THESE (use values from "Generate Secrets" above)
 # =============================================================================
-TYK_AI_SECRET_KEY=CHANGE-ME-generate-with-openssl-rand-hex-16
-MICROGATEWAY_ENCRYPTION_KEY=CHANGE-ME-generate-with-openssl-rand-hex-16
+TYK_AI_SECRET_KEY=CHANGE-ME-generate-with-openssl-rand-hex-32
+MICROGATEWAY_ENCRYPTION_KEY=CHANGE-ME-generate-with-openssl-rand-base64-24
 
 # =============================================================================
 # Hub-Spoke: Control Plane Mode

@@ -174,7 +174,7 @@ TOKEN_LENGTH=32                   # Generated token length
 SESSION_TIMEOUT=24h               # Default token lifetime
 
 # Encryption settings
-ENCRYPTION_KEY=your-32-char-key   # AES encryption key (exactly 32 chars)
+ENCRYPTION_KEY=your-32-char-key   # AES encryption key (exactly 32 chars): openssl rand -base64 24
 BCRYPT_COST=10                    # bcrypt hashing cost
 ```
 
