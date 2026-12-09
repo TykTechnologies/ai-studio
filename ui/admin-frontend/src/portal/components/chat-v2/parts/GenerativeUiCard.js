@@ -6,7 +6,9 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { renderGenerativeUI, defaultGenerativeUILibrary } from '@assistant-ui/react-generative-ui';
 import { toGenerativeTree } from './generativeTree';
-import { safeBackground, safeImageSrc } from './generativeSafety';
+import { isExternalImage, safeBackground, safeImageSrc } from './generativeSafety';
+import BlockedImage from '../../chat/BlockedImage';
+import { useChatUi } from '../ChatUiContext';
 
 /**
  * Generative UI: the "present" client tool. The model composes a tree of
@@ -23,9 +25,15 @@ import { safeBackground, safeImageSrc } from './generativeSafety';
  * this renderer understands.
  */
 
-const Markdown = ({ value }) => (
+// With the chat's "Render images in responses" off, a Markdown image is a
+// link that is never loaded, as in the chat's own messages (C-M7).
+const blockedImageComponents = { img: ({ node, src, alt }) => <BlockedImage src={src} alt={alt} /> };
+
+const Markdown = ({ value, renderImages }) => (
   <Box data-aui="markdown" sx={{ '& p': { m: 0, mb: 1 }, '& p:last-child': { mb: 0 } }}>
-    <ReactMarkdown remarkPlugins={[remarkGfm]}>{typeof value === 'string' ? value : ''}</ReactMarkdown>
+    <ReactMarkdown remarkPlugins={[remarkGfm]} components={renderImages ? undefined : blockedImageComponents}>
+      {typeof value === 'string' ? value : ''}
+    </ReactMarkdown>
   </Box>
 );
 
@@ -34,12 +42,15 @@ const Markdown = ({ value }) => (
  * without raw HTML, so model text cannot inject markup), a Button that also
  * accepts `text` (the flat schema tempts models into using Header's prop
  * name for the label), and guards on the props that reach attributes or
- * inline styles: image sources are limited to http(s), same-origin paths
- * and inline images; backgrounds to colours and gradients.
+ * inline styles: backgrounds are limited to colours and gradients, and
+ * image sources to same-origin paths and inline images, plus other http(s)
+ * URLs when the chat renders images (renderImages). An external image the
+ * chat does not render, in an Image or in Markdown, is a link that is never
+ * loaded.
  */
-export const studioGenerativeLibrary = {
+const buildGenerativeLibrary = (renderImages) => ({
   ...defaultGenerativeUILibrary,
-  Markdown: { ...defaultGenerativeUILibrary.Markdown, render: ({ value }) => <Markdown value={value} /> },
+  Markdown: { ...defaultGenerativeUILibrary.Markdown, render: ({ value }) => <Markdown value={value} renderImages={renderImages} /> },
   Button: {
     ...defaultGenerativeUILibrary.Button,
     render: ({ label, text, value, ...rest }) => defaultGenerativeUILibrary.Button.render({ label: label ?? text ?? value, ...rest }),
@@ -47,7 +58,10 @@ export const studioGenerativeLibrary = {
   Image: {
     ...defaultGenerativeUILibrary.Image,
     render: ({ src, alt, ...rest }) => {
-      const safe = safeImageSrc(src);
+      const safe = safeImageSrc(src, { renderImages });
+      if (!safe && !renderImages && isExternalImage(src)) {
+        return <BlockedImage src={src.trim()} alt={typeof alt === 'string' ? alt : ''} />;
+      }
       if (!safe) return <span data-aui="image-blocked">{typeof alt === 'string' ? alt : ''}</span>;
       return defaultGenerativeUILibrary.Image.render({ src: safe, alt, ...rest });
     },
@@ -60,7 +74,13 @@ export const studioGenerativeLibrary = {
     ...defaultGenerativeUILibrary.Box,
     render: ({ background, ...rest }) => defaultGenerativeUILibrary.Box.render({ background: safeBackground(background), ...rest }),
   },
-};
+});
+
+const imagesLibrary = buildGenerativeLibrary(true);
+const noImagesLibrary = buildGenerativeLibrary(false);
+
+/** The vocabulary for a chat's "Render images in responses" setting. */
+export const generativeLibraryFor = (renderImages) => (renderImages ? imagesLibrary : noImagesLibrary);
 
 /**
  * The arguments are final once the part stops running. A parked client
@@ -283,6 +303,8 @@ const useActionDispatch = () => {
 /** Renders one `present` call. */
 export const GenerativeUiCard = ({ args, result, status, addResult }) => {
   const dispatch = useActionDispatch();
+  const { session } = useChatUi();
+  const renderImages = session?.chat?.render_images === true;
   const done = argsReady(status) || result !== undefined;
   const answered = useRef(false);
 
@@ -298,13 +320,13 @@ export const GenerativeUiCard = ({ args, result, status, addResult }) => {
 
   const tree = useMemo(() => {
     try {
-      return renderGenerativeUI(toGenerativeTree(args), studioGenerativeLibrary, { status: done ? 'done' : 'streaming', dispatch });
+      return renderGenerativeUI(toGenerativeTree(args), generativeLibraryFor(renderImages), { status: done ? 'done' : 'streaming', dispatch });
     } catch (e) {
       // eslint-disable-next-line no-console
       console.error('generative UI failed to render', e);
       return <Typography variant="bodySmallDefault" color="error">This content could not be displayed.</Typography>;
     }
-  }, [args, done, dispatch]);
+  }, [args, done, dispatch, renderImages]);
 
   if (status?.type === 'incomplete' && result === undefined) return null;
   return (
