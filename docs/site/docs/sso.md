@@ -43,7 +43,8 @@ Administrators configure SSO providers within the Tyk AI Studio administration i
     *   *Example:* If the IdP sends a `groups` claim containing "Tyk AI Studio Admins", map this to automatically add the user to the "Administrators" group in Tyk AI Studio.
     *   Team membership is re-read from the claims on every login, so the IdP stays the source of truth. Because RBAC roles bind to teams, this is also how an IdP group grants access to the administration console.
 5.  **New User Defaults:** Choose which surfaces users provisioned through this profile start with: `new_user_show_portal` (the AI Portal) and `new_user_show_chat` (Chat). Both default to on. They are applied only when the user is first created; existing users keep whatever an administrator has set. A typical enterprise setup is "new users see the AI Portal, and land in the team their IdP group maps to", with console access coming from a role bound to that team.
-6.  **Enable Provider:** Activate the configured IdP for user login.
+6.  **Link Existing Users:** Choose whether this profile may sign someone in to a local account that already exists with the same email (`link_existing_users`, off by default). With it off, the profile only signs in users it provisioned itself. Only a full administrator can create or edit a profile with this setting on; turning it off needs only `sso-profiles:write`.
+7.  **Enable Provider:** Activate the configured IdP for user login.
 
 ## Login Flow
 
@@ -105,6 +106,7 @@ SSO profiles include the following key configuration options:
 *   **Provider Type:** OIDC, SAML, LDAP, or social provider
 *   **Provider Settings:** Client ID, secrets, discovery URLs, certificates
 *   **User Group Mapping:** Rules for assigning users to groups based on IdP claims
+*   **Link Existing Users:** Whether the profile may sign in to an existing local account with the same email (`link_existing_users`, default off; full administrator only)
 *   **Attribute Mapping:** How IdP attributes map to Tyk AI Studio user fields
 
 ### Example: Creating an OIDC Profile
