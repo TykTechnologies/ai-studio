@@ -166,6 +166,7 @@ MCP clients register themselves through dynamic client registration (`/oauth/reg
 |---|---|---|
 | `OAUTH_REGISTRATION_POLICY` | `open` | `open` accepts any redirect URI that passes the rules above. `allowlist` also requires its host or scheme to be listed in `OAUTH_REGISTRATION_REDIRECT_HOSTS`. Any other value stops AI Studio from starting. |
 | `OAUTH_REGISTRATION_REDIRECT_HOSTS` | | Comma-separated host names (matched against `http` and `https` redirect URIs on any port) and schemes with a trailing colon (`cursor:`, `vscode:`). Required with `allowlist`. |
+| `OAUTH_EXTRA_REDIRECT_SCHEMES` | | Comma-separated private-use redirect schemes to accept in addition to reverse-domain schemes and the built-in `cursor`, `vscode` and `vscode-insiders` (see [MCP OAuth](./mcp-oauth.md#redirect-uris)). An entry that is not a URI scheme, or is `http`, `https`, a `web+` scheme or an always-refused scheme such as `javascript`, stops AI Studio from starting. |
 
 ### MCP OAuth tokens
 The MCP OAuth token endpoint issues short-lived access tokens and single-use refresh tokens (see [MCP OAuth](./mcp-oauth.md#tokens)).
