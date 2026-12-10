@@ -191,6 +191,10 @@ func (a *API) updateGroup(c *gin.Context) {
 	if len(newIDs(base.Members, input.Data.Attributes.Members)) > 0 && !a.mayJoinGroups(c, []uint{uint(id)}) {
 		return
 	}
+	// Members who leave may lose full administrator (E-H1).
+	if !a.mayLeaveGroup(c, uint(id), newIDs(input.Data.Attributes.Members, base.Members)) {
+		return
+	}
 	// The lists the body sends (checked live below).
 	var submitted groupLinks
 	if _, ok := present["catalogues"]; ok {
@@ -295,6 +299,15 @@ func (a *API) deleteGroup(c *gin.Context) {
 
 	if group.IsDefault() {
 		helpers.SendErrorResponse(c, helpers.NewBadRequestError("Cannot delete the Default group"))
+		return
+	}
+	// Deleting the team takes every member out of it (E-H1).
+	members, err := a.groupMemberIDs(c, uint(id))
+	if err != nil {
+		helpers.SendErrorResponse(c, helpers.NewInternalServerError("Failed to read group members: "+err.Error()))
+		return
+	}
+	if !a.mayLeaveGroup(c, uint(id), members) {
 		return
 	}
 
@@ -468,6 +481,11 @@ func (a *API) removeUserFromGroup(c *gin.Context) {
 		return
 	}
 
+	// Leaving a team that makes them a full administrator demotes them (E-H1).
+	if !a.mayLeaveGroup(c, uint(groupID), []uint{uint(userID)}) {
+		return
+	}
+
 	err = a.service.RemoveUserFromGroup(uint(userID), uint(groupID))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
@@ -550,13 +568,16 @@ func (a *API) updateGroupUsers(c *gin.Context) {
 
 	// New members get the team's roles: no more than the caller holds
 	// (E-H2). Removing members grants nothing.
-	var current []uint
-	if err := a.service.DB.WithContext(c.Request.Context()).Table("user_groups").
-		Where("group_id = ?", id).Pluck("user_id", &current).Error; err != nil {
+	current, err := a.groupMemberIDs(c, uint(id))
+	if err != nil {
 		helpers.SendErrorResponse(c, helpers.NewInternalServerError("Failed to read group members: "+err.Error()))
 		return
 	}
 	if len(newIDs(current, input.Data.Attributes.Members)) > 0 && !a.mayJoinGroups(c, []uint{uint(id)}) {
+		return
+	}
+	// Members who leave may lose full administrator (E-H1).
+	if !a.mayLeaveGroup(c, uint(id), newIDs(input.Data.Attributes.Members, current)) {
 		return
 	}
 
