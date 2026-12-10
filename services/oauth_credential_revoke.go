@@ -1,0 +1,28 @@
+package services
+
+import (
+	"fmt"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+)
+
+// revokeCredentialOAuthGrants revokes the MCP OAuth tokens issued for the
+// Apps that use credential credID, after it was deactivated, given a new
+// secret or deleted (TAS-89 QA D2). A token is bound to its App, not to the
+// key, so it outlived a switched-off or rotated key until it expired. The
+// token endpoint already refuses an inactive credential; this ends what was
+// issued before. Edges delete the tokens on oauth.tokens.revoked, or at
+// their next snapshot when they miss it.
+func (s *Service) revokeCredentialOAuthGrants(credID uint) error {
+	if credID == 0 {
+		return nil
+	}
+	var appIDs []uint
+	if err := s.DB.Unscoped().Model(&models.App{}).Where("credential_id = ?", credID).Pluck("id", &appIDs).Error; err != nil {
+		return fmt.Errorf("find the Apps of credential %d: %w", credID, err)
+	}
+	if _, err := NewOAuthTokenService(s.DB, 0, 0).WithEvents(s.EventBus).RevokeApps(appIDs); err != nil {
+		return fmt.Errorf("revoke the MCP OAuth tokens of credential %d's Apps: %w", credID, err)
+	}
+	return nil
+}

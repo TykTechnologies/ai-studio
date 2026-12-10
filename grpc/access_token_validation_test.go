@@ -132,6 +132,38 @@ func TestControlServer_ValidateAccessToken(t *testing.T) {
 		requireNotFound(t, validate(t, issued.AccessToken, "edge-a"))                         // the token itself
 	})
 
+	// TAS-89 QA D2: a key that is switched off or regenerated takes the
+	// App's issued tokens with it, so an edge that asks gets not_found.
+	t.Run("a token whose App credential was deactivated or regenerated", func(t *testing.T) {
+		svc := services.NewService(db)
+		for _, change := range []struct {
+			name  string
+			apply func(t *testing.T, credID uint)
+		}{
+			{"deactivated", func(t *testing.T, credID uint) { require.NoError(t, svc.DeactivateCredential(credID)) }},
+			{"regenerated", func(t *testing.T, credID uint) {
+				cred, err := svc.GetCredentialByID(credID)
+				require.NoError(t, err)
+				fresh, err := models.NewCredential()
+				require.NoError(t, err)
+				cred.Secret = fresh.Secret
+				require.NoError(t, svc.UpdateCredential(cred))
+			}},
+		} {
+			t.Run(change.name, func(t *testing.T) {
+				cred, err := svc.CreateCredential()
+				require.NoError(t, err)
+				require.NoError(t, cred.Activate(db))
+				app := w.app(t, "D2 "+change.name, "team-a")
+				require.NoError(t, db.Model(app).Update("credential_id", cred.ID).Error)
+				issued, _ := w.mint(t, app.ID)
+				require.True(t, validate(t, edgeHash(issued.AccessToken), "edge-a").Valid)
+				change.apply(t, cred.ID)
+				requireNotFound(t, validate(t, edgeHash(issued.AccessToken), "edge-a"))
+			})
+		}
+	})
+
 	t.Run("expired", func(t *testing.T) {
 		issued, _ := w.mint(t, teamApp.ID)
 		require.NoError(t, db.Model(&models.AccessToken{}).Where("token = ?", models.HashOAuthSecret(issued.AccessToken)).

@@ -197,18 +197,34 @@ func (s *OAuthTokenService) RevokeFamily(familyID string) ([]string, error) {
 	if familyID == "" {
 		return nil, nil
 	}
+	return s.revoke("family_id = ?", familyID)
+}
+
+// RevokeApps revokes every token issued for the Apps appIDs, as
+// RevokeFamily does for one family: the grants of an App whose credential
+// was deactivated, regenerated or deleted (TAS-89 QA D2).
+func (s *OAuthTokenService) RevokeApps(appIDs []uint) ([]string, error) {
+	if len(appIDs) == 0 {
+		return nil, nil
+	}
+	return s.revoke("app_id IN ?", appIDs)
+}
+
+// revoke marks the refresh tokens matching where revoked and deletes the
+// matching access tokens, then tells the edges about the live ones.
+func (s *OAuthTokenService) revoke(where string, args ...interface{}) ([]string, error) {
 	var deleted []models.AccessToken
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&models.RefreshToken{}).
-			Where("family_id = ? AND revoked_at IS NULL", familyID).
+			Where(where, args...).Where("revoked_at IS NULL").
 			Update("revoked_at", time.Now()).Error; err != nil {
 			return err
 		}
 		if err := tx.Unscoped().Select("token", "expires_at").
-			Where("family_id = ?", familyID).Find(&deleted).Error; err != nil {
+			Where(where, args...).Find(&deleted).Error; err != nil {
 			return err
 		}
-		return tx.Unscoped().Where("family_id = ?", familyID).Delete(&models.AccessToken{}).Error
+		return tx.Unscoped().Where(where, args...).Delete(&models.AccessToken{}).Error
 	})
 	if err != nil {
 		return nil, err

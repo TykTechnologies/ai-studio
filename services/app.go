@@ -892,7 +892,7 @@ func (s *Service) deactivateAppCredential(appID uint, projectHost bool) error {
 	}
 	s.syncAppMCPGrants(app.ID)
 	s.appCredentialChanged(app)
-	return nil
+	return s.revokeCredentialOAuthGrants(app.CredentialID)
 }
 
 // ResetAppBudget resets the budget period for an app by setting the start date to today
