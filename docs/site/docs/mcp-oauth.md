@@ -17,11 +17,12 @@ This page is for people who build or configure such clients, and for administrat
 
 ## The flow
 
-1. **Discovery.** The client reads `/.well-known/oauth-authorization-server`. The metadata advertises the `authorization_code` grant, the `mcp` scope, PKCE method `S256`, and the client authentication methods `client_secret_post`, `client_secret_basic` and `none`.
+1. **Discovery.** The client reads `/.well-known/oauth-authorization-server`. The metadata advertises the `authorization_code` and `refresh_token` grants, the `mcp` scope, PKCE method `S256`, and the client authentication methods `client_secret_post`, `client_secret_basic` and `none`.
 2. **Registration.** The client registers through dynamic client registration (RFC 7591) at `/oauth/register_client`. Registration is open, as MCP clients expect, but the redirect URIs must pass the [redirect policy](#redirect-uris). A public client (`token_endpoint_auth_method: none`) gets no secret.
 3. **Authorization.** The client sends the user to `/oauth/authorize` with `response_type=code`, its `client_id`, a registered `redirect_uri`, and a [PKCE](#pkce) `code_challenge` with `code_challenge_method=S256`. The user signs in to AI Studio if they are not signed in already.
 4. **Consent.** The consent page shows the client's name, where the access will be sent (see [the consent page](#the-consent-page)), and the user's Apps that have at least one tool with MCP access. The user picks the App the client may use.
-5. **Token.** The client posts the code with its `code_verifier` to `/oauth/token`. A code can be exchanged once, within 10 minutes.
+5. **Token.** The client posts the code with its `code_verifier` to `/oauth/token`. A code can be exchanged once, within 10 minutes. The answer is a short-lived access token and a refresh token (see [Tokens](#tokens)).
+6. **Refresh.** Before the access token expires, the client exchanges the refresh token for new tokens (see [Refreshing](#refreshing)).
 
 ## Resource metadata and the SSE endpoint
 
@@ -88,3 +89,67 @@ A confidential client authenticates with its secret in one of two ways:
 - `client_secret_basic`: an `Authorization: Basic` header holding the form-urlencoded client ID and secret (RFC 6749 section 2.3.1). `client_id` may be repeated in the body, but it must match.
 
 A request that uses both methods gets `invalid_request`. A public client sends only `client_id` and relies on PKCE.
+
+## Tokens
+
+From 2.4.0 the token endpoint issues tokens of its own. Before 2.4.0 it returned the selected App's API key as the access token, with no expiry, and that key worked on every route the App could reach, not only the tool's MCP endpoint.
+
+A token response looks like this:
+
+```json
+{
+  "access_token": "mcpat_…",
+  "token_type": "Bearer",
+  "expires_in": 3600,
+  "refresh_token": "mcprt_…",
+  "scope": "mcp"
+}
+```
+
+- **Access token** (`mcpat_` followed by 64 hex characters). It is valid for `OAUTH_ACCESS_TOKEN_TTL` (default `1h`), and `expires_in` gives that lifetime in seconds. It is bound to the client, the user who consented and the App they picked. It works only on the `/tools/{slug}/…` routes of the App's tools that have MCP access. LLM, datasource and `/ai` routes refuse it, and an expired token gets `401`.
+- **Refresh token** (`mcprt_` followed by 64 hex characters). It is valid for `OAUTH_REFRESH_TOKEN_TTL` (default `720h`, 30 days) and can be used once.
+
+AI Studio stores only the SHA-256 hash of each token. Both lifetimes are set in [Configuration](./configuration.md#mcp-oauth-tokens). The response carries `Cache-Control: no-store`.
+
+## Refreshing
+
+The client posts `grant_type=refresh_token` with the `refresh_token` to `/oauth/token`. It authenticates the same way as for the code exchange: a confidential client sends its secret, and a public client sends only its `client_id`. No PKCE values are sent.
+
+The answer has the same shape as the first one: a new access token and a new refresh token, each with a full lifetime. The refresh token that was sent is now used and cannot be exchanged again. The previous access token is not revoked; it stays valid until it expires.
+
+A refresh is refused with `invalid_grant` when:
+
+- the refresh token is unknown or expired;
+- it was issued to another client (the token is left as it was);
+- the user who consented has been disabled;
+- the App has been deactivated, its credential deactivated, or it no longer belongs to that user;
+- it was already used (see below).
+
+The user then has to sign in again.
+
+## Reuse and revocation
+
+A refresh token or an authorization code that is presented a second time may have been stolen. AI Studio then revokes the whole token family, which is everything issued from the same sign-in:
+
+- **A used refresh token presented again** gets `invalid_grant` and revokes every refresh token and access token of its family, including those issued by the refresh that used it first (RFC 6819 section 5.2.2.3).
+- **A used authorization code presented again** gets `invalid_grant` and revokes the tokens it was exchanged for, and everything refreshed from them.
+
+Revoked access tokens stop working at once, on AI Studio and on [edges](#edges). The client's user has to sign in again.
+
+**Two concurrent refreshes with the same refresh token count as reuse.** Exactly one of them succeeds. The other is refused and revokes the family, including the tokens the first one just received, so the client has to sign in again. This is the standard reuse detection, not a fault. A client that refreshes from several threads or processes must serialize its refreshes and share the result.
+
+## Edges
+
+A Microgateway learns about access tokens through its configuration snapshot, which only carries the tokens that existed when it was sent. When it is presented an `mcpat_` token it does not hold, it looks the token up on AI Studio by its hash (the `ValidateAccessToken` call; the token itself is never sent). A valid token is stored on the edge with its App and OAuth client, and the request that presented it is served. So a newly issued token works on an edge from its first request.
+
+- A token AI Studio does not know, or one that is expired, revoked or belongs to an App outside the edge's namespace, is refused. The edge remembers that answer for 30 seconds, so repeating a bad token does not reach AI Studio again.
+- A token whose user is disabled, or whose App is inactive, is refused and not remembered.
+- When AI Studio cannot be reached, or does not support the lookup, the edge refuses the token (fails closed) and does not remember the answer.
+
+When AI Studio revokes a token family, it sends the `oauth.tokens.revoked` event to the edges, and they delete those tokens at once. The event can only delete tokens on an edge, never add or extend one. An edge that misses it, for example because it was disconnected, drops the tokens at its next snapshot, or when they expire.
+
+## Upgrading to 2.4.0
+
+- **Rotate the App keys that were handed out through OAuth.** Before 2.4.0, a client that signed in through MCP OAuth received the selected App's API key, which never expires and works on the App's LLM, datasource and tool routes. MCP clients keep that key until they sign in again. Rotate the key of every App that users picked on the consent page. The clients then get `401` and sign in again, and from then on they hold `mcpat_` tokens.
+- **Upgrade edges with AI Studio.** An edge older than 2.4.0 cannot look up a token issued after its last snapshot, so it refuses new tokens until the next snapshot reaches it. Its configuration checksum does not cover tokens, so it does not show as Stale. It also ignores `oauth.tokens.revoked`, so it accepts a revoked token until its next snapshot or until the token expires.
+- **Clients must use the refresh token.** Access tokens now expire after `OAUTH_ACCESS_TOKEN_TTL`. MCP clients that follow the MCP authorization specification refresh on their own. With a client that does not, the user signs in again each time the access token expires.

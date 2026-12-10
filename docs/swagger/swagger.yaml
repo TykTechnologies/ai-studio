@@ -24074,22 +24074,25 @@ paths:
     post:
       consumes:
       - application/x-www-form-urlencoded
-      description: Exchanges an authorization code for an access token.
+      description: Exchanges an authorization code, or a refresh token, for a short-lived
+        access token and a new refresh token.
       parameters:
-      - description: Must be 'authorization_code'
+      - description: '''authorization_code'' or ''refresh_token'''
         in: formData
         name: grant_type
         required: true
         type: string
-      - description: Authorization code
+      - description: Authorization code (authorization_code)
         in: formData
         name: code
-        required: true
         type: string
-      - description: Redirect URI used in authorization request
+      - description: Redirect URI used in authorization request (authorization_code)
         in: formData
         name: redirect_uri
-        required: true
+        type: string
+      - description: Refresh token (refresh_token)
+        in: formData
+        name: refresh_token
         type: string
       - description: Client ID
         in: formData
@@ -24100,10 +24103,9 @@ paths:
         in: formData
         name: client_secret
         type: string
-      - description: PKCE Code Verifier
+      - description: PKCE Code Verifier (authorization_code)
         in: formData
         name: code_verifier
-        required: true
         type: string
       produces:
       - application/json
