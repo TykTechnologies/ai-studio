@@ -210,6 +210,13 @@ func (s *OAuthTokenService) RevokeApps(appIDs []uint) ([]string, error) {
 	return s.revoke("app_id IN ?", appIDs)
 }
 
+// RevokeUser revokes every token issued to userID, as RevokeFamily does
+// for one family: a disabled or deleted user's grants. Edges do not know a
+// user is disabled, so the tokens they hold must go.
+func (s *OAuthTokenService) RevokeUser(userID uint) ([]string, error) {
+	return s.revoke("user_id = ?", userID)
+}
+
 // revoke marks the refresh tokens matching where revoked and deletes the
 // matching access tokens, then tells the edges about the live ones.
 func (s *OAuthTokenService) revoke(where string, args ...interface{}) ([]string, error) {

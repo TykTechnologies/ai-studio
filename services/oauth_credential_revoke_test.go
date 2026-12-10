@@ -138,3 +138,80 @@ func TestCredentialChangeRevokesAppOAuthTokens(t *testing.T) {
 		requireLive(t, otherIssued, otherFamily)
 	})
 }
+
+// Disabling or deleting a user revokes every token issued to them: edges
+// do not know the user's state, so they would serve the tokens they hold
+// until expiry (midsommar-clean-bwix). Another user's tokens stay.
+func TestUserDisableOrDeleteRevokesOAuthTokens(t *testing.T) {
+	db := apitesting.SetupTestDB(t)
+	svc := services.NewService(db)
+	bus := eventbridge.NewBus()
+	events := make(chan eventbridge.Event, 16)
+	bus.Subscribe(eventbridge.OAuthTokensRevokedTopic, func(ev eventbridge.Event) { events <- ev })
+	svc.EventBus = bus
+	tokens := services.NewOAuthTokenService(db, time.Hour, time.Hour)
+	actor := models.User{Email: "d2-actor@example.com", Name: "Actor", IsAdmin: true}
+	require.NoError(t, db.Create(&actor).Error)
+
+	mintFor := func(t *testing.T, email string) (models.User, *services.IssuedTokens, string) {
+		t.Helper()
+		user := models.User{Email: email, Name: email}
+		require.NoError(t, db.Create(&user).Error)
+		cred, err := svc.CreateCredential()
+		require.NoError(t, err)
+		require.NoError(t, cred.Activate(db))
+		app := &models.App{Name: email, UserID: user.ID, IsActive: true, CredentialID: cred.ID}
+		require.NoError(t, db.Create(app).Error)
+		code, row := newRedeemableCode(t, db, user.ID, &app.ID)
+		issued, err := tokens.RedeemAuthCode(code, row)
+		require.NoError(t, err)
+		rt, err := tokens.FindRefreshToken(issued.RefreshToken)
+		require.NoError(t, err)
+		return user, issued, rt.FamilyID
+	}
+	requireRevokedWithEvent := func(t *testing.T, issued *services.IssuedTokens, family string) {
+		t.Helper()
+		access, liveRefresh := familyState(t, db, family)
+		assert.Zero(t, access)
+		assert.Zero(t, liveRefresh)
+		want := strings.TrimPrefix(models.HashOAuthSecret(issued.AccessToken), models.OAuthSecretHashPrefix)
+		deadline := time.After(5 * time.Second)
+		for {
+			select {
+			case ev := <-events:
+				revoked, err := eventbridge.ParseOAuthTokensRevoked(ev.Payload)
+				require.NoError(t, err)
+				for _, h := range revoked.Hashes {
+					if h == want {
+						return
+					}
+				}
+			case <-deadline:
+				t.Fatal("no oauth.tokens.revoked event with the user's token")
+			}
+		}
+	}
+
+	_, keptIssued, keptFamily := mintFor(t, "d2-kept@example.com")
+
+	t.Run("disabling the user", func(t *testing.T) {
+		user, issued, family := mintFor(t, "d2-disabled@example.com")
+		_, err := svc.SetUserDisabled(actor.ID, user.ID, true)
+		require.NoError(t, err)
+		requireRevokedWithEvent(t, issued, family)
+	})
+
+	t.Run("deleting the user", func(t *testing.T) {
+		user, issued, family := mintFor(t, "d2-deleted@example.com")
+		require.NoError(t, svc.DeleteUser(&user))
+		requireRevokedWithEvent(t, issued, family)
+	})
+
+	t.Run("another user's tokens stay", func(t *testing.T) {
+		access, liveRefresh := familyState(t, db, keptFamily)
+		assert.Equal(t, int64(1), access)
+		assert.Equal(t, int64(1), liveRefresh)
+		_, err := svc.GetValidAccessTokenByToken(keptIssued.AccessToken)
+		assert.NoError(t, err)
+	})
+}

@@ -26,3 +26,14 @@ func (s *Service) revokeCredentialOAuthGrants(credID uint) error {
 	}
 	return nil
 }
+
+// revokeUserOAuthGrants revokes the MCP OAuth tokens issued to userID once
+// the user is disabled or deleted. Studio refuses a disabled user's tokens
+// itself, but an edge does not know the user's state and would serve the
+// tokens it holds until they expired.
+func (s *Service) revokeUserOAuthGrants(userID uint) error {
+	if _, err := NewOAuthTokenService(s.DB, 0, 0).WithEvents(s.EventBus).RevokeUser(userID); err != nil {
+		return fmt.Errorf("revoke the MCP OAuth tokens of user %d: %w", userID, err)
+	}
+	return nil
+}
