@@ -30,8 +30,8 @@ const ProjectEdgeWarnings = ({ older = [], withoutPersonalKeys = [], what = 'pro
       <Alert severity="warning" sx={{ mb: 2 }} data-testid="older-edges-warning">
         <AlertTitle>{`${count(older.length)} ${older.length === 1 ? 'needs' : 'need'} an upgrade`}</AlertTitle>
         <Typography variant="bodyMediumDefault" component="p" sx={{ mb: 1 }}>
-          These edge gateways serve {what} but were released before project support. They refuse personal project keys and
-          the X-Tyk-Project header until they are upgraded.
+          These edge gateways serve {what} but were released before project support. They refuse personal project keys, and
+          ignore the X-Tyk-Project header (passing it on to the vendor), until they are upgraded.
         </Typography>
         <EdgeList edges={older} testId="older-edge" />
       </Alert>
