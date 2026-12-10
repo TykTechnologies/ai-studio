@@ -21,15 +21,19 @@ var encValue = regexp.MustCompile(`^\$ENC/(?:v2:)?[A-Za-z0-9_\-]+=*$`)
 func WritesFIPSFormat() bool { return fipsEnabled() }
 
 // ReencryptEncValue re-encrypts, in the format this process writes, a column
-// value that is wholly a legacy or v2 EncryptValue output. Anything else (a
-// v3 value, plain text, text containing a token, a value that does not
-// decrypt with the configured key) comes back unchanged, with ok false.
+// value that is wholly an EncryptValue output in an older format: a legacy
+// AES-CFB value, or (in FIPS mode) a v2 value. Anything else (a current
+// value, plain text, text containing a token, a value that does not decrypt
+// with the configured key) comes back unchanged, with ok false.
 // Legacy AES-CFB values are read outside FIPS 140-only enforcement
 // (decryptForMigration): this is a migration.
 func ReencryptEncValue(value string) (string, bool) {
 	key := encryptionKey()
 	if key == "" || !encValue.MatchString(value) {
 		return value, false
+	}
+	if !fipsEnabled() && strings.HasPrefix(value, "$ENC/"+encVersionPrefix) {
+		return value, false // v2 is what a standard build writes
 	}
 	plain, err := decryptForMigration(key, strings.TrimPrefix(value, "$ENC/"))
 	if err != nil {

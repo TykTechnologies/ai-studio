@@ -144,14 +144,19 @@ func (s *Service) findOrCreateStandaloneEmbedder(db *gorm.DB, spec models.Embedd
 		if err := models.LockEmbedderConfig(tx, "standalone", string(spec.Vendor), spec.Endpoint, spec.APIKey, spec.Model); err != nil {
 			return err
 		}
-		ferr := tx.Where("llm_id IS NULL AND vendor = ? AND endpoint = ? AND api_key = ? AND model = ? AND privacy_score >= ?",
-			spec.Vendor, spec.Endpoint, spec.APIKey, spec.Model, minPrivacy).
-			Order("id").First(&e).Error
-		if ferr == nil {
-			return nil
+		// The key is compared after the read: a literal key is stored
+		// encrypted, with a random nonce.
+		var candidates []models.Embedder
+		if err := tx.Where("llm_id IS NULL AND vendor = ? AND endpoint = ? AND model = ? AND privacy_score >= ?",
+			spec.Vendor, spec.Endpoint, spec.Model, minPrivacy).
+			Order("id").Find(&candidates).Error; err != nil {
+			return err
 		}
-		if !errors.Is(ferr, gorm.ErrRecordNotFound) {
-			return ferr
+		for _, c := range candidates {
+			if c.APIKey == spec.APIKey {
+				e = c
+				return nil
+			}
 		}
 		e = models.Embedder{
 			Vendor:       spec.Vendor,

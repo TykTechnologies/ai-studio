@@ -71,12 +71,23 @@ func TestListTools_SendsHeaders(t *testing.T) {
 
 	_, err := ListTools(context.Background(), srv.URL+"/mcp", Options{HTTPClient: srv.Client()})
 	require.Error(t, err, "no token")
-	assert.Contains(t, Describe(err), "401")
+	assert.Contains(t, Describe(err), "status 401")
 
 	res, err := ListTools(context.Background(), srv.URL+"/mcp", Options{HTTPClient: srv.Client(), Headers: map[string]string{"Authorization": "Bearer s3cret"}})
 	require.NoError(t, err)
 	require.Len(t, res.Tools, 1)
 	assert.Equal(t, "ping", res.Tools[0].Name)
+}
+
+func TestListTools_InitializeErrorKeepsStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+	}))
+	t.Cleanup(srv.Close)
+
+	_, err := ListTools(context.Background(), srv.URL+"/mcp", Options{HTTPClient: srv.Client()})
+	require.Error(t, err)
+	assert.Contains(t, Describe(err), "status 403")
 }
 
 func TestListTools_MaxTools(t *testing.T) {

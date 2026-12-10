@@ -255,6 +255,47 @@ func (s *Service) EdgeReach(_ context.Context, appIDs []uint) (int, []string, er
 // ack, as pending changes measures it (projects.MemberApps).
 func (s *Service) PendingProjectApps(_ context.Context, projectID uint) ([]projects.PendingApp, error) {
 	out := []projects.PendingApp{}
+	byProject, err := s.pendingAppsByProject([]uint{projectID})
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range byProject[projectID] {
+		out = append(out, *p)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].At.Equal(out[j].At) {
+			return out[i].At.After(out[j].At)
+		}
+		return out[i].AppID < out[j].AppID
+	})
+	return out, nil
+}
+
+// PendingProjectCounts counts, for each of the projects (nil: every
+// project), its Apps that PendingProjectApps lists, in one query per edge
+// namespace however many projects there are. A project with none is left
+// out (projects.MemberApps).
+func (s *Service) PendingProjectCounts(_ context.Context, projectIDs []uint) (map[uint]int, error) {
+	out := map[uint]int{}
+	if projectIDs != nil && len(projectIDs) == 0 {
+		return out, nil
+	}
+	byProject, err := s.pendingAppsByProject(projectIDs)
+	if err != nil {
+		return nil, err
+	}
+	for id, apps := range byProject {
+		if len(apps) > 0 {
+			out[id] = len(apps)
+		}
+	}
+	return out, nil
+}
+
+// pendingAppsByProject is PendingProjectApps for the projects (nil: every
+// project), by project and then App.
+func (s *Service) pendingAppsByProject(projectIDs []uint) (map[uint]map[uint]*projects.PendingApp, error) {
+	out := map[uint]map[uint]*projects.PendingApp{}
 	edges, err := s.edgeNamespaces()
 	if err != nil || len(edges) == 0 {
 		return out, err
@@ -263,16 +304,19 @@ func (s *Service) PendingProjectApps(_ context.Context, projectID uint) ([]proje
 	if sync == nil {
 		sync = NewSyncStatusService(s.DB)
 	}
-	byApp := map[uint]*projects.PendingApp{}
 	for _, ns := range edges {
 		since, _, err := sync.pendingSince(ns)
 		if err != nil {
 			return nil, err
 		}
 		q := s.DB.Unscoped().Model(&models.App{}).
-			Select("id", "name", "managed_by_project", "created_at", "updated_at", "deleted_at").
-			Where("project_id = ?", projectID).
+			Select("id", "project_id", "name", "managed_by_project", "created_at", "updated_at", "deleted_at").
 			Where("(namespace = '' OR namespace IN ?)", models.NamespaceAliases(ns))
+		if projectIDs == nil {
+			q = q.Where("project_id IS NOT NULL")
+		} else {
+			q = q.Where("project_id IN ?", projectIDs)
+		}
 		if since == nil {
 			q = q.Where("deleted_at IS NULL")
 		} else {
@@ -280,6 +324,7 @@ func (s *Service) PendingProjectApps(_ context.Context, projectID uint) ([]proje
 		}
 		var rows []struct {
 			ID               uint
+			ProjectID        uint
 			Name             string
 			ManagedByProject bool
 			CreatedAt        time.Time
@@ -298,6 +343,11 @@ func (s *Service) PendingProjectApps(_ context.Context, projectID uint) ([]proje
 			if !ok {
 				continue
 			}
+			byApp := out[r.ProjectID]
+			if byApp == nil {
+				byApp = map[uint]*projects.PendingApp{}
+				out[r.ProjectID] = byApp
+			}
 			p := byApp[r.ID]
 			if p == nil {
 				p = &projects.PendingApp{AppID: r.ID, Name: r.Name, Member: r.ManagedByProject}
@@ -309,14 +359,5 @@ func (s *Service) PendingProjectApps(_ context.Context, projectID uint) ([]proje
 			p.Namespaces = append(p.Namespaces, ns)
 		}
 	}
-	for _, p := range byApp {
-		out = append(out, *p)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if !out[i].At.Equal(out[j].At) {
-			return out[i].At.After(out[j].At)
-		}
-		return out[i].AppID < out[j].AppID
-	})
 	return out, nil
 }

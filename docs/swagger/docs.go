@@ -48770,6 +48770,10 @@ const docTemplate = `{
                     "description": "OverBudget and Blocking count the listed projects with that flag.",
                     "type": "integer"
                 },
+                "pending_pushes": {
+                    "description": "PendingPushes counts the listed projects with an App change no edge\nhas yet (MemberApps.PendingProjectCounts): an administrator's push\nis pending, and each project's pending-push view lists the Apps.",
+                    "type": "integer"
+                },
                 "projects": {
                     "type": "array",
                     "items": {

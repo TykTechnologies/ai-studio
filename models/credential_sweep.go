@@ -23,6 +23,9 @@ var encryptedColumns = []struct {
 	{"tyk_gateway_definitions", []string{"definition"}},
 	{"submissions", []string{"resource_payload"}},
 	{"mcp_credentials", []string{"tyk_key_plain_token"}},
+	{"tools", []string{"auth_key"}},
+	{"datasources", []string{"db_conn_api_key"}},
+	{"embedders", []string{"api_key"}},
 }
 
 // jsonColumns are the encryptedColumns that hold a JSON object whose
@@ -47,14 +50,15 @@ func reencryptColumn(table, column, value string) (string, int) {
 var reencryptBatch = 100
 
 // ReencryptStoredCredentials moves every "$ENC/" value outside the Secret
-// table to the format a FIPS-mode process writes (v3): legacy AES-CFB and v2
-// (scrypt) values are re-encrypted, v3 values left alone. It runs only in
-// FIPS 140-3 mode and does nothing otherwise, so standard builds behave as
-// before. Each row is written only while it still holds what was read, so a
-// value saved meanwhile (through the API, or by another replica) keeps its
-// new value. Returns how many values were re-encrypted.
+// table to the format this process writes: a standard build moves legacy
+// AES-CFB values to v2 (scrypt+AES-GCM), a FIPS-mode process moves legacy
+// and v2 values to v3; current values are left alone. Legacy values are
+// refused on normal reads once the sweep has run (secrets.OpenLegacyReadWindow).
+// Each row is written only while it still holds what was read, so a value
+// saved meanwhile (through the API, or by another replica) keeps its new
+// value. Returns how many values were re-encrypted.
 func ReencryptStoredCredentials(db *gorm.DB) (int, error) {
-	if !secrets.WritesFIPSFormat() || !secrets.EncryptionKeyConfigured() {
+	if !secrets.EncryptionKeyConfigured() {
 		return 0, nil
 	}
 	total := 0

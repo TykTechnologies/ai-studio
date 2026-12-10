@@ -61,10 +61,11 @@ x-studio-env: &studio-env
   # Chat sessions must work whichever replica a request lands on.
   QUEUE_TYPE: postgres
   # Identical on both sites (features/ActiveActive.md): the secrets below
-  # come from dev/.env, the same file for both replicas, with these fallbacks.
-  GRPC_AUTH_TOKEN: ${GRPC_AUTH_TOKEN:-ad115047f87092ae29e1270b6323ea71}
-  TYK_AI_SECRET_KEY: ${TYK_AI_SECRET_KEY:-ad115047f87092ae29e1270b6323ea71}
-  MICROGATEWAY_ENCRYPTION_KEY: ${MICROGATEWAY_ENCRYPTION_KEY:-ad115047f87092ae29e1270b6323ea71}
+  # come from dev/.env, the same file for both replicas, which make dev-aa
+  # creates with generated values (dev/init-env.sh). No shared fallback.
+  GRPC_AUTH_TOKEN: ${GRPC_AUTH_TOKEN:?set in dev/.env (make dev-aa creates it)}
+  TYK_AI_SECRET_KEY: ${TYK_AI_SECRET_KEY:?set in dev/.env (make dev-aa creates it)}
+  MICROGATEWAY_ENCRYPTION_KEY: ${MICROGATEWAY_ENCRYPTION_KEY:?set in dev/.env (make dev-aa creates it)}
   CSRF_KEY: ${CSRF_KEY:-dev-aa-csrf-key-not-for-production}
   TYK_AI_LICENSE: ${TYK_AI_LICENSE:-}
   ALLOW_INTERNAL_NETWORK_ACCESS: "true"
@@ -94,8 +95,8 @@ x-edge-env: &edge-env
   # dev/.env.gateway names one control plane; here each edge lists two
   # (CONTROL_ENDPOINTS below), and setting both is a start-up error.
   CONTROL_ENDPOINT: ""
-  EDGE_AUTH_TOKEN: ${GRPC_AUTH_TOKEN:-ad115047f87092ae29e1270b6323ea71}
-  ENCRYPTION_KEY: ${MICROGATEWAY_ENCRYPTION_KEY:-ad115047f87092ae29e1270b6323ea71}
+  EDGE_AUTH_TOKEN: ${GRPC_AUTH_TOKEN:?set in dev/.env (make dev-aa creates it)}
+  ENCRYPTION_KEY: ${MICROGATEWAY_ENCRYPTION_KEY:?set in dev/.env (make dev-aa creates it)}
   EDGE_TLS_ENABLED: "false"
   EDGE_ALLOW_INSECURE: "true"
   EDGE_RECONNECT_INTERVAL: 2s

@@ -156,6 +156,8 @@ func (l *LLM) AfterDelete(tx *gorm.DB) error {
 
 // AfterSave keeps the secret_references rows for this tool current.
 func (t *Tool) AfterSave(tx *gorm.DB) error {
+	// BeforeSave stored the key encrypted: give the caller back plaintext.
+	toolAuthKey.decrypt(t.ID, &t.AuthKey)
 	if t.ID == 0 {
 		return nil
 	}
@@ -181,6 +183,8 @@ func (t *Tool) AfterDelete(tx *gorm.DB) error {
 
 // AfterSave keeps the secret_references rows for this datasource current.
 func (d *Datasource) AfterSave(tx *gorm.DB) error {
+	// BeforeSave stored the key encrypted: give the caller back plaintext.
+	datasourceConnAPIKey.decrypt(d.ID, &d.DBConnAPIKey)
 	if d.ID == 0 {
 		return nil
 	}
@@ -208,6 +212,8 @@ func (d *Datasource) AfterDelete(tx *gorm.DB) error {
 // linked embedder carries no credentials of its own (its LLM's are indexed
 // under the LLM).
 func (e *Embedder) AfterSave(tx *gorm.DB) error {
+	// BeforeSave stored the key encrypted: give the caller back plaintext.
+	embedderAPIKey.decrypt(e.ID, &e.APIKey)
 	if e.ID == 0 {
 		return nil
 	}

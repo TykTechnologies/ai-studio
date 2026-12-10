@@ -63,18 +63,40 @@ func TestHandleOAuthToken_BasicFailureIsChallenged(t *testing.T) {
 	assert.Empty(t, resp.Header.Get("WWW-Authenticate"))
 }
 
-func TestHandleOAuthToken_RegisteredAuthMethodEnforced(t *testing.T) {
-	t.Run("a client_secret_post client may not use Basic", func(t *testing.T) {
+func TestHandleOAuthToken_ClientAuthMethod(t *testing.T) {
+	// A confidential client may use either secret method, whatever it
+	// registered: the MCP TypeScript SDK 1.17.5 registers
+	// client_secret_post (or nothing) and then sends Basic, because the
+	// metadata lists client_secret_basic first (midsommar-clean-vhgj.184).
+	t.Run("a client_secret_post client may use Basic", func(t *testing.T) {
 		f := newTokenFixture(t)
+		resp, _ := f.tokenResponse(f.basicForm(f.code(t, testPKCEChallenge)), basicHeader(f.client.ClientID, f.clientSecret))
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+	})
+	t.Run("a client_secret_basic client may post its secret", func(t *testing.T) {
+		f := newTokenFixture(t)
+		require.NoError(t, f.db.Model(f.client).Update("token_endpoint_auth_method", "client_secret_basic").Error)
+		resp, _ := f.tokenResponse(f.form(f.code(t, testPKCEChallenge), testPKCEVerifier), nil)
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+	})
+	t.Run("a wrong secret is refused by either method", func(t *testing.T) {
+		f := newTokenFixture(t)
+		resp, oe := f.tokenResponse(f.basicForm(f.code(t, testPKCEChallenge)), basicHeader(f.client.ClientID, "wrong"))
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+		assert.Equal(t, "invalid_client", oe.Error)
+		form := f.form(f.code(t, testPKCEChallenge), testPKCEVerifier)
+		form.Set("client_secret", "wrong")
+		resp, oe = f.tokenResponse(form, nil)
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+		assert.Equal(t, "invalid_client", oe.Error)
+	})
+	t.Run("a public client may not authenticate with a secret", func(t *testing.T) {
+		f := newTokenFixture(t)
+		require.NoError(t, f.db.Model(f.client).Update("token_endpoint_auth_method", "none").Error)
 		resp, oe := f.tokenResponse(f.basicForm(f.code(t, testPKCEChallenge)), basicHeader(f.client.ClientID, f.clientSecret))
 		require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 		assert.Equal(t, "invalid_client", oe.Error)
-		assert.NotEmpty(t, resp.Header.Get("WWW-Authenticate"))
-	})
-	t.Run("a client_secret_basic client may not post its secret", func(t *testing.T) {
-		f := newTokenFixture(t)
-		require.NoError(t, f.db.Model(f.client).Update("token_endpoint_auth_method", "client_secret_basic").Error)
-		resp, oe := f.tokenResponse(f.form(f.code(t, testPKCEChallenge), testPKCEVerifier), nil)
+		resp, oe = f.tokenResponse(f.form(f.code(t, testPKCEChallenge), testPKCEVerifier), nil)
 		require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 		assert.Equal(t, "invalid_client", oe.Error)
 	})
@@ -148,12 +170,13 @@ func TestHandleRegisterOAuthClient_AuthMethodAndGrantTypes(t *testing.T) {
 		return c
 	}
 
+	// An omitted method is client_secret_basic (RFC 7591 section 2).
 	code, out := register(gin.H{})
 	require.Equal(t, http.StatusCreated, code, out)
-	assert.Equal(t, "client_secret_post", out["token_endpoint_auth_method"])
+	assert.Equal(t, "client_secret_basic", out["token_endpoint_auth_method"])
 	assert.Equal(t, []interface{}{"authorization_code", "refresh_token"}, out["grant_types"])
 	c := stored(t, out["client_id"].(string))
-	assert.Equal(t, "client_secret_post", c.TokenEndpointAuthMethod)
+	assert.Equal(t, "client_secret_basic", c.TokenEndpointAuthMethod)
 	assert.Equal(t, "authorization_code refresh_token", c.GrantTypes)
 
 	code, out = register(gin.H{"token_endpoint_auth_method": "client_secret_basic", "grant_types": []string{"authorization_code"}})

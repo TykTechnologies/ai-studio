@@ -164,3 +164,6 @@ examples/plugins/studio/portal-feedback/portal-feedback
 # Never commit them here.
 *_entlink_test.go
 *_entlink.go
+
+# Cookie jars from curl logins (never commit session cookies)
+cookies.txt

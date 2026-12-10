@@ -309,6 +309,15 @@ func New(opts Options) (_ *Studio, err error) {
 	}
 
 	secrets.SetEncryptionKey(conf.SecretKey)
+	// Legacy AES-CFB values stay readable through start-up and until the
+	// background re-encryption sweep below has moved them; then they are
+	// refused.
+	closeLegacyReads := secrets.OpenLegacyReadWindow()
+	defer func() {
+		if err != nil {
+			closeLegacyReads()
+		}
+	}()
 	services.SetBrandingStoragePath(conf.BrandingStoragePath)
 	// Tuning settings shared with the microgateway: the packages read them
 	// from the environment unless Studio sets them.
@@ -451,6 +460,12 @@ func New(opts Options) (_ *Studio, err error) {
 	} else if n > 0 {
 		logger.Infof("Encrypted the stored credentials of %d LLM(s)", n)
 	}
+	// Tool auth keys, datasource and embedder API keys likewise.
+	if n, err := models.BackfillResourceCredentialEncryption(s.db); err != nil {
+		return nil, fmt.Errorf("studio: encrypt tool, datasource and embedder keys at rest: %w", err)
+	} else if n > 0 {
+		logger.Infof("Encrypted %d stored tool, datasource or embedder key(s)", n)
+	}
 	// Rate Limiter plugin installs become built-in rate limiting rules and
 	// settings, once per install (TAS-50). Under the migration lock, so
 	// replicas never import twice; a failure is retried at the next start.
@@ -476,6 +491,7 @@ func New(opts Options) (_ *Studio, err error) {
 	s.background.Add(1)
 	safe.Go("legacy secret re-encryption", func() {
 		defer s.background.Done()
+		defer closeLegacyReads()
 		reencryptSecrets(backgroundCtx, s.db)
 	})
 

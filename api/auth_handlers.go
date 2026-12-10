@@ -676,7 +676,8 @@ func (a *API) handleRegisterOAuthClient(c *gin.Context) {
 	// Default token endpoint auth method if not provided
 	tokenAuthMethod := input.TokenEndpointAuthMethod
 	if tokenAuthMethod == "" {
-		tokenAuthMethod = "client_secret_post" // Default as per RFC7591
+		// RFC 7591 section 2: an omitted method means client_secret_basic.
+		tokenAuthMethod = "client_secret_basic"
 	}
 	// The token endpoint enforces both, so an unknown value is refused here
 	// rather than stored (RFC 7591 section 3.2.2).
@@ -1348,9 +1349,13 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		return
 	}
 
-	// A client registered with a method uses only that one (RFC 7591
-	// section 2); one registered before 2.4 has none stored.
-	if client.TokenEndpointAuthMethod != "" && authMethod != client.TokenEndpointAuthMethod {
+	// A public client (registered with none) never authenticates with a
+	// secret, and a confidential one always does, by either secret method:
+	// clients such as the MCP TypeScript SDK send Basic whatever they
+	// registered, because the metadata lists client_secret_basic
+	// (midsommar-clean-vhgj.184). One registered before 2.4 has no method
+	// stored and keeps the earlier behavior.
+	if client.TokenEndpointAuthMethod != "" && (authMethod == "none") != (client.TokenEndpointAuthMethod == "none") {
 		log.Printf("Token endpoint: client %s authenticated with %s, registered %s", clientID, authMethod, client.TokenEndpointAuthMethod)
 		invalidClient(c, "Client authentication failed (the client must use its registered token_endpoint_auth_method).")
 		return

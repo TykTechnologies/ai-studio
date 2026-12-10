@@ -182,10 +182,15 @@ func encryptLLMCredential(id uint, field, plain string) (string, error) {
 // ciphertext, which a vendor client would send as the key; it is logged
 // without the value, and remembered so a save keeps the stored ciphertext.
 func decryptLLMCredential(id uint, field, stored string) string {
+	return decryptStoredCredential("LLM", id, field, stored)
+}
+
+// decryptStoredCredential is decryptLLMCredential for the credential field
+// of any object (kind names it in the log).
+func decryptStoredCredential(kind string, id uint, field, stored string) string {
 	plain := secrets.DecryptValue(stored)
 	if plain == secrets.RefusedCredential {
-		logger.Errorf("LLM %d: the stored %s does not decrypt with TYK_AI_SECRET_KEY (unset or changed); it is refused until it is set again", id, field)
-		plain = secrets.RefusedCredential
+		logger.Errorf("%s %d: the stored %s does not decrypt with TYK_AI_SECRET_KEY (unset or changed); it is refused until it is set again", kind, id, field)
 	}
 	rememberLLMCredential(id, field, plain, stored)
 	return plain
