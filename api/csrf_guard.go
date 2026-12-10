@@ -90,8 +90,11 @@ func csrfGuard(csrfMiddleware func(http.Handler) http.Handler) gin.HandlerFunc {
 
 		// The SAML ACS takes the IdP's SAMLResponse from an auto-submitted
 		// cross-site form (HTTP-POST binding), which cannot carry the CSRF
-		// token. The response's signature, audience and InResponseTo checks
-		// protect it instead.
+		// token. The SAML library's checks protect it instead: the IdP's
+		// signature, the audience restriction, the bearer subject
+		// confirmation and the Destination. IdP-initiated responses are
+		// accepted (TIB sets AllowIDPInitiated), so there is no InResponseTo
+		// check.
 		if isSAMLACSPath(c.Request.URL.Path) {
 			c.Next()
 			return
