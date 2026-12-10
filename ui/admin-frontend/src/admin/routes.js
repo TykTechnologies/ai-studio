@@ -82,6 +82,8 @@ import Marketplace from "./components/marketplace/Marketplace";
 import MarketplaceSettings from "./pages/MarketplaceSettings";
 import BrandingSettings from "./pages/BrandingSettings";
 import RateLimitingSettings from "./pages/RateLimitingSettings";
+import SpendAnomalies from "./pages/SpendAnomalies";
+import AnomalyLinkRedirect from "./components/spend-anomalies/AnomalyLinkRedirect";
 import TokenAuthenticationSettings from "./pages/TokenAuthenticationSettings";
 import License from "./pages/License";
 import RequireOwner from "./components/rbac/RequireOwner";
@@ -146,6 +148,9 @@ const mainAdminRoutes = [
   { index: true, element: <Overview /> },
   { path: "dash", element: <Dashboard />, permission: P.ANALYTICS_READ },
   { path: "dashboard", element: <Dashboard />, permission: P.ANALYTICS_READ },
+  { path: "spend-anomalies", element: <SpendAnomalies />, permission: P.SPEND_ANOMALIES_READ },
+  // The link in spend anomaly events and admin notifications.
+  { path: "spend-anomalies/:id", element: <AnomalyLinkRedirect />, permission: P.SPEND_ANOMALIES_READ },
   { path: "branding", element: <BrandingSettings />, permission: P.BRANDING_WRITE },
   // Full administrators only, as the rate-limit settings API.
   { path: "rate-limiting", element: <RateLimitingSettings />, permission: FULL_ADMIN },

@@ -22,6 +22,9 @@ export const P = Object.freeze({
   // Analytics
   ANALYTICS_READ: p('analytics', 'read'),
   PROXY_LOGS_READ: p('proxy-logs', 'read'),
+  // Spend anomalies (TAS-64): read lists and settings, write acts on them.
+  SPEND_ANOMALIES_READ: p('spend-anomalies', 'read'),
+  SPEND_ANOMALIES_WRITE: p('spend-anomalies', 'write'),
   // Agent Call Tracing (Enterprise): execute exports, delete purges.
   TRACES_READ: p('traces', 'read'),
   TRACES_WRITE: p('traces', 'write'),

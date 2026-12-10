@@ -10,6 +10,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
+import { useTheme } from "@mui/material/styles";
 import {
   CategoryScale,
   Chart as ChartJS,
@@ -48,24 +49,27 @@ const inWindow = (hour, windowStart, windowEnd) => {
 const AnomalyChart = ({ series, metric, currency, windowStart, windowEnd, granularity }) => {
   const [view, setView] = useState("chart");
   const points = useMemo(() => series || [], [series]);
+  // Theme colors, so the lines keep their contrast in dark mode.
+  const { palette } = useTheme();
+  const colors = { actual: palette.error.main, expected: palette.primary.main, band: palette.text.secondary };
 
   const data = useMemo(
     () => ({
       labels: points.map((p) => formatHour(p.hour)),
       datasets: [
-        { label: "Actual", data: points.map((p) => p.actual), borderColor: "#d32f2f", backgroundColor: "#d32f2f", tension: 0.2 },
-        { label: "Expected", data: points.map((p) => p.expected ?? null), borderColor: "#1976d2", backgroundColor: "#1976d2", tension: 0.2 },
+        { label: "Actual", data: points.map((p) => p.actual), borderColor: colors.actual, backgroundColor: colors.actual, tension: 0.2 },
+        { label: "Expected", data: points.map((p) => p.expected ?? null), borderColor: colors.expected, backgroundColor: colors.expected, tension: 0.2 },
         {
           label: "Upper edge of the expected range",
           data: points.map((p) => p.band_upper ?? null),
-          borderColor: "#757575",
-          backgroundColor: "#757575",
+          borderColor: colors.band,
+          backgroundColor: colors.band,
           borderDash: [6, 4],
           pointRadius: 0,
         },
       ],
     }),
-    [points]
+    [points, colors.actual, colors.expected, colors.band]
   );
   const options = useMemo(
     () => ({
@@ -119,15 +123,18 @@ const AnomalyChart = ({ series, metric, currency, windowStart, windowEnd, granul
             </TableRow>
           </TableHead>
           <TableBody>
-            {points.map((p) => (
-              <TableRow key={p.hour} selected={inWindow(p.hour, windowStart, windowEnd)}>
-                <TableCell>{formatHour(p.hour)}</TableCell>
-                <TableCell align="right">{formatAmount(metric, currency, p.actual)}</TableCell>
-                <TableCell align="right">{p.expected == null ? "—" : formatAmount(metric, currency, p.expected)}</TableCell>
-                <TableCell align="right">{p.band_upper == null ? "—" : formatAmount(metric, currency, p.band_upper)}</TableCell>
-                <TableCell>{inWindow(p.hour, windowStart, windowEnd) ? "Yes" : ""}</TableCell>
-              </TableRow>
-            ))}
+            {points.map((p) => {
+              const anomalous = inWindow(p.hour, windowStart, windowEnd);
+              return (
+                <TableRow key={p.hour} selected={anomalous}>
+                  <TableCell>{formatHour(p.hour)}</TableCell>
+                  <TableCell align="right">{formatAmount(metric, currency, p.actual)}</TableCell>
+                  <TableCell align="right">{p.expected == null ? "—" : formatAmount(metric, currency, p.expected)}</TableCell>
+                  <TableCell align="right">{p.band_upper == null ? "—" : formatAmount(metric, currency, p.band_upper)}</TableCell>
+                  <TableCell>{anomalous ? "Yes" : ""}</TableCell>
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
       )}

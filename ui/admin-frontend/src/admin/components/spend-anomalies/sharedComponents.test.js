@@ -92,6 +92,23 @@ describe("chips", () => {
   });
 });
 
+describe("AnomalyChart colors", () => {
+  it("takes the line colors from the theme, so dark mode keeps their contrast", () => {
+    const { ThemeProvider, createTheme } = jest.requireActual("@mui/material/styles");
+    const dark = createTheme({ palette: { mode: "dark" } });
+    render(
+      <ThemeProvider theme={dark}>
+        <AnomalyChart series={series} metric="cost" currency="USD" windowStart="2026-03-10T13:00:00Z" windowEnd="2026-03-10T14:00:00Z" granularity="hour" />
+      </ThemeProvider>,
+    );
+    expect(mockChartData.datasets.map((d) => d.borderColor)).toEqual([
+      dark.palette.error.main,
+      dark.palette.primary.main,
+      dark.palette.text.secondary,
+    ]);
+  });
+});
+
 describe("AnomalyChart registration", () => {
   it("registers the Chart.js parts it uses", () => {
     const { Chart } = jest.requireActual("chart.js");

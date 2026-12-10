@@ -90,6 +90,9 @@ func adminNav(in navInputs) []NavItem {
 		{ID: "overview", Text: "Overview", Icon: "house", Path: "/admin", Exact: true},
 		{ID: "dashboard", Text: "Analytics", Icon: "monitor-waveform", Path: "/admin/dash", Permission: string(r("analytics"))},
 	}
+	// Spend anomalies (TAS-66) sit next to the analytics they explain.
+	out = append(out, when(f("feature_spend_anomalies"), NavItem{ID: "spend-anomalies", Text: "Spend anomalies",
+		Icon: "triangle-exclamation", Path: "/admin/spend-anomalies", Permission: string(r("spend-anomalies"))})...)
 	out = append(out,
 		group("access", "Access", "users",
 			[]NavItem{page("users", "Users", "/admin/users", r("users"))},
