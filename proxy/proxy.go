@@ -949,11 +949,15 @@ func (p *Proxy) handleOAuthProtectedResourceMetadata(w http.ResponseWriter, r *h
 		respondWithError(w, http.StatusInternalServerError, "Server configuration not loaded", nil, false)
 		return
 	}
-	authServerMetadataURL := appConf.AuthServerURL
-	if !strings.HasSuffix(authServerMetadataURL, "/") {
-		authServerMetadataURL += "/"
+	// RFC 9728 authorization_servers lists issuers, exactly as the
+	// authorization server's metadata states them (Studio's issuer is
+	// AUTH_SERVER_URL verbatim). Clients derive the metadata URL from the
+	// issuer (RFC 8414 section 3); listing the metadata URL itself made them
+	// append the well-known path a second time.
+	if appConf.AuthServerURL == "" {
+		respondWithError(w, http.StatusInternalServerError, "protected resource metadata is not configured: set AUTH_SERVER_URL", nil, false)
+		return
 	}
-	authServerMetadataURL += ".well-known/oauth-authorization-server"
 
 	// The resource comes from configuration only: never from the request's
 	// Host or forwarding headers, which the caller chooses (TAS-91, C-M8).
@@ -974,7 +978,7 @@ func (p *Proxy) handleOAuthProtectedResourceMetadata(w http.ResponseWriter, r *h
 	}
 
 	metadata := map[string]interface{}{
-		"resource": resourceBaseURI, "authorization_servers": []string{authServerMetadataURL},
+		"resource": resourceBaseURI, "authorization_servers": []string{appConf.AuthServerURL},
 		// Only scopes that are actually enforced are advertised. This used to claim
 		// mcp_read and mcp_write, which no client ever requested, no token ever
 		// carried and nothing ever checked - and it disagreed with the list the
@@ -1072,7 +1076,7 @@ func writeErrorResponse(w http.ResponseWriter, response ErrorResponse, wwwAuthen
 		appConf := config.Get("")
 		metadataURL := appConf.ProxyOAuthMetadataURL
 		if metadataURL != "" {
-			w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer realm=\"MCPResources\", resource_metadata_uri=\"%s\"", metadataURL))
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer realm=\"MCPResources\", resource_metadata=\"%s\"", metadataURL))
 		} else {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="MCPResources"`)
 		}
@@ -1106,7 +1110,7 @@ func respondWithOAIError(w http.ResponseWriter, status int, message string, err 
 		appConf := config.Get("")
 		metadataURL := appConf.ProxyOAuthMetadataURL
 		if metadataURL != "" {
-			w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer realm=\"MCPResources\", resource_metadata_uri=\"%s\"", metadataURL))
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer realm=\"MCPResources\", resource_metadata=\"%s\"", metadataURL))
 		} else {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="MCPResources"`)
 		}
