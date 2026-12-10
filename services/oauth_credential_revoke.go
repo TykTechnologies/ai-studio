@@ -37,3 +37,14 @@ func (s *Service) revokeUserOAuthGrants(userID uint) error {
 	}
 	return nil
 }
+
+// revokeAppOAuthGrants revokes the MCP OAuth tokens issued for appID once
+// the App is deactivated or deleted (midsommar-clean-vhgj.186). Studio
+// refuses an inactive App's tokens itself, but an edge serves the tokens it
+// holds until oauth.tokens.revoked, its next snapshot or their expiry.
+func (s *Service) revokeAppOAuthGrants(appID uint) error {
+	if _, err := NewOAuthTokenService(s.DB, 0, 0).WithEvents(s.EventBus).RevokeApps([]uint{appID}); err != nil {
+		return fmt.Errorf("revoke the MCP OAuth tokens of App %d: %w", appID, err)
+	}
+	return nil
+}

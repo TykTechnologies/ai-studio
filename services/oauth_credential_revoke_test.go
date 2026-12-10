@@ -125,6 +125,48 @@ func TestCredentialChangeRevokesAppOAuthTokens(t *testing.T) {
 		drain()
 	})
 
+	// QA defect C (midsommar-clean-vhgj.186): switching the App itself off,
+	// or deleting it, revokes its tokens too, so edges drop them at once.
+	t.Run("deactivating the App", func(t *testing.T) {
+		app := newApp(t)
+		issued, family := mint(t, app)
+		_, err := svc.SetAppActive(app.ID, false, 0)
+		require.NoError(t, err)
+		requireRevoked(t, issued, family)
+		drain()
+		// Reactivating does not bring the tokens back.
+		_, err = svc.SetAppActive(app.ID, true, 0)
+		require.NoError(t, err)
+		_, err = svc.GetValidAccessTokenByToken(issued.AccessToken)
+		assert.Error(t, err)
+	})
+
+	t.Run("deleting the App", func(t *testing.T) {
+		app := newApp(t)
+		issued, family := mint(t, app)
+		require.NoError(t, svc.DeleteApp(app.ID))
+		requireRevoked(t, issued, family)
+		drain()
+	})
+
+	t.Run("deleting an App without a credential", func(t *testing.T) {
+		app := &models.App{Name: t.Name(), UserID: user.ID, IsActive: true}
+		require.NoError(t, db.Create(app).Error)
+		issued, family := mint(t, app)
+		require.NoError(t, svc.DeleteApp(app.ID))
+		requireRevoked(t, issued, family)
+		drain()
+	})
+
+	t.Run("activating an App revokes nothing", func(t *testing.T) {
+		app := newApp(t)
+		require.NoError(t, db.Model(app).Update("is_active", false).Error)
+		issued, family := mint(t, app)
+		_, err := svc.SetAppActive(app.ID, true, 0)
+		require.NoError(t, err)
+		requireLive(t, issued, family)
+	})
+
 	t.Run("an update that keeps the secret and the key active revokes nothing", func(t *testing.T) {
 		app := newApp(t)
 		issued, family := mint(t, app)
