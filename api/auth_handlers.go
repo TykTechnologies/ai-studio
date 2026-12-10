@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -677,19 +678,29 @@ func (a *API) handleRegisterOAuthClient(c *gin.Context) {
 	if tokenAuthMethod == "" {
 		tokenAuthMethod = "client_secret_post" // Default as per RFC7591
 	}
-	// Support client_secret_post, client_secret_basic, and none (for public clients)
-	if tokenAuthMethod != "client_secret_post" && tokenAuthMethod != "client_secret_basic" && tokenAuthMethod != "none" {
-		c.JSON(http.StatusBadRequest, ErrorResponse{
-			Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Bad Request", Detail: "Unsupported token_endpoint_auth_method. Supported methods: client_secret_post, client_secret_basic, none"}},
-		})
+	// The token endpoint enforces both, so an unknown value is refused here
+	// rather than stored (RFC 7591 section 3.2.2).
+	if !slices.Contains([]string{"client_secret_post", "client_secret_basic", "none"}, tokenAuthMethod) {
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "Unsupported token_endpoint_auth_method. Supported methods: client_secret_post, client_secret_basic, none"})
+		return
+	}
+	grantTypes := input.GrantTypes
+	if len(grantTypes) == 0 {
+		grantTypes = models.OAuthGrantTypesDefault
+	}
+	for _, g := range grantTypes {
+		if !slices.Contains(models.OAuthGrantTypesDefault, g) {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "Unsupported grant type " + strconv.Quote(g) + ". Supported grant types: authorization_code, refresh_token"})
+			return
+		}
+	}
+	if !slices.Contains(grantTypes, "authorization_code") {
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "grant_types must include authorization_code: it is how a client gets its first tokens"})
 		return
 	}
 
 	oauthClientService := services.NewOAuthClientService(a.config.DB)
-	client, plainSecret, err := oauthClientService.CreateClientWithAuthMethod(input.ClientName, input.RedirectURIs, userID, input.Scope, tokenAuthMethod)
+	client, plainSecret, err := oauthClientService.CreateClientWithAuthMethod(input.ClientName, input.RedirectURIs, userID, input.Scope, tokenAuthMethod, grantTypes)
 	if errors.Is(err, oauthredirect.ErrInvalidRedirectURI) {
 		// RFC 7591 section 3.2.2.
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_redirect_uri", ErrorDescription: err.Error()})
@@ -705,10 +716,6 @@ func (a *API) handleRegisterOAuthClient(c *gin.Context) {
 		return
 	}
 
-	grantTypes := input.GrantTypes
-	if len(grantTypes) == 0 {
-		grantTypes = []string{"authorization_code"}
-	}
 	responseTypes := input.ResponseTypes
 	if len(responseTypes) == 0 {
 		responseTypes = []string{"code"}
@@ -719,9 +726,9 @@ func (a *API) handleRegisterOAuthClient(c *gin.Context) {
 		ClientName:              client.ClientName,
 		RedirectURIs:            input.RedirectURIs,
 		Scope:                   client.Scope,
-		GrantTypes:              grantTypes,
+		GrantTypes:              strings.Fields(client.GrantTypes),
 		ResponseTypes:           responseTypes,
-		TokenEndpointAuthMethod: tokenAuthMethod,
+		TokenEndpointAuthMethod: client.TokenEndpointAuthMethod,
 		ClientSecretExpiresAt:   0,
 	}
 
@@ -1284,8 +1291,9 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 	// client_secret_basic (RFC 6749 section 2.3.1): the client ID and secret,
 	// each form-urlencoded, in an Authorization: Basic header. A client uses
 	// one authentication method per request.
+	authMethod := "none"
 	if basicID, basicSecret, ok, err := clientSecretBasic(c.Request); err != nil {
-		c.JSON(http.StatusUnauthorized, OAuthErrorResponse{Error: "invalid_client", ErrorDescription: "Malformed Basic client credentials."})
+		invalidClient(c, "Malformed Basic client credentials.")
 		return
 	} else if ok {
 		if clientSecret != "" {
@@ -1297,6 +1305,9 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 			return
 		}
 		clientID, clientSecret = basicID, basicSecret
+		authMethod = "client_secret_basic"
+	} else if clientSecret != "" {
+		authMethod = "client_secret_post"
 	}
 
 	if grantType == "refresh_token" {
@@ -1333,7 +1344,15 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 	client, err := oauthClientService.GetClient(clientID)
 	if err != nil {
 		log.Printf("Token endpoint: Client not found %s: %v", clientID, err)
-		c.JSON(http.StatusUnauthorized, OAuthErrorResponse{Error: "invalid_client", ErrorDescription: "Client authentication failed."})
+		invalidClient(c, "Client authentication failed.")
+		return
+	}
+
+	// A client registered with a method uses only that one (RFC 7591
+	// section 2); one registered before 2.4 has none stored.
+	if client.TokenEndpointAuthMethod != "" && authMethod != client.TokenEndpointAuthMethod {
+		log.Printf("Token endpoint: client %s authenticated with %s, registered %s", clientID, authMethod, client.TokenEndpointAuthMethod)
+		invalidClient(c, "Client authentication failed (the client must use its registered token_endpoint_auth_method).")
 		return
 	}
 
@@ -1349,20 +1368,26 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		// Confidential client - client secret is required
 		if clientSecret == "" {
 			log.Printf("Token endpoint: Client secret not provided by client %s", clientID)
-			c.JSON(http.StatusUnauthorized, OAuthErrorResponse{Error: "invalid_client", ErrorDescription: "Client authentication failed (missing secret)."})
+			invalidClient(c, "Client authentication failed (missing secret).")
 			return
 		}
 		validSecret, err_validate := oauthClientService.ValidateClientSecret(client, clientSecret)
 		if err_validate != nil {
 			log.Printf("Token endpoint: Error validating client secret for %s: %v", clientID, err_validate)
-			c.JSON(http.StatusUnauthorized, OAuthErrorResponse{Error: "invalid_client", ErrorDescription: "Client authentication failed."})
+			invalidClient(c, "Client authentication failed.")
 			return
 		}
 		if !validSecret {
 			log.Printf("Token endpoint: Invalid client secret for %s", clientID)
-			c.JSON(http.StatusUnauthorized, OAuthErrorResponse{Error: "invalid_client", ErrorDescription: "Client authentication failed (invalid secret)."})
+			invalidClient(c, "Client authentication failed (invalid secret).")
 			return
 		}
+	}
+
+	// RFC 6749 section 5.2: a grant the client did not register.
+	if !client.AllowsGrantType(grantType) {
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "unauthorized_client", ErrorDescription: "The client is not registered for the " + grantType + " grant."})
+		return
 	}
 
 	if grantType == "refresh_token" {
@@ -1554,6 +1579,17 @@ func writeIssuedTokens(c *gin.Context, issued *services.IssuedTokens) {
 		RefreshToken: issued.RefreshToken,
 		Scope:        issued.Scope,
 	})
+}
+
+// invalidClient answers a failed client authentication at the token
+// endpoint: 401 invalid_client, with a WWW-Authenticate challenge for the
+// Basic scheme when the client authenticated with an Authorization: Basic
+// header, as RFC 6749 section 5.2 requires.
+func invalidClient(c *gin.Context, description string) {
+	if strings.HasPrefix(strings.ToLower(c.GetHeader("Authorization")), "basic ") {
+		c.Header("WWW-Authenticate", `Basic realm="oauth", charset="UTF-8"`)
+	}
+	c.JSON(http.StatusUnauthorized, OAuthErrorResponse{Error: "invalid_client", ErrorDescription: description})
 }
 
 // clientSecretBasic reads client_secret_basic credentials from an

@@ -1719,6 +1719,8 @@ TABLE o_auth_clients
   column redirect_uris text(text) nullable=NO
   column user_id bigint(int8) nullable=YES precision=64 scale=0
   column scope character varying(varchar) nullable=YES len=255
+  column token_endpoint_auth_method character varying(varchar) nullable=NO len=32 default=''::character varying
+  column grant_types character varying(varchar) nullable=NO len=255 default=''::character varying
 TABLE object_metadata
   constraint object_metadata_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_object_metadata_deleted_at ON object_metadata USING btree (deleted_at)

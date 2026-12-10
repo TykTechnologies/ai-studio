@@ -221,6 +221,8 @@ func basicHeader(id, secret string) map[string]string {
 
 func TestHandleOAuthToken_ClientSecretBasic(t *testing.T) {
 	f := newTokenFixture(t)
+	// The fixture's client registered client_secret_post; this one uses Basic.
+	require.NoError(t, f.db.Model(f.client).Update("token_endpoint_auth_method", "client_secret_basic").Error)
 
 	basicForm := func(code string, withClientID bool) url.Values {
 		v := f.form(code, testPKCEVerifier)

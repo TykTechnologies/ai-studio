@@ -260,7 +260,14 @@ const (
 	//     none: every OAuth token it checks would be refused, and a hub
 	//     snapshot it builds would carry the hash as a token. A stored-data
 	//     format change, so the minimum reader is raised to 60.
-	SchemaVersion          = 60
+	// 61: reserved for token_issuers.allow_any_audience (H4, #1456).
+	// 62: oauth_clients.token_endpoint_auth_method and grant_types
+	//     (defaulted '', additive): the token endpoint accepts only the
+	//     registered client authentication method and grant types
+	//     (midsommar-clean-vhgj.177). Rows that predate them keep '',
+	//     which allows what was allowed before. Older code ignores them:
+	//     it accepts either secret method and both grants for any client.
+	SchemaVersion          = 62
 	MinReaderSchemaVersion = 60
 )
 

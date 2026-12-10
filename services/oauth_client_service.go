@@ -28,13 +28,15 @@ func NewOAuthClientService(db *gorm.DB) *OAuthClientService {
 // It returns the client object and the plain text client secret (which should be shown to the user once).
 // For public clients (isPublic=true), no client secret is generated.
 func (s *OAuthClientService) CreateClient(name string, redirectURIs []string, userID *uint, scope string) (*models.OAuthClient, string, error) {
-	return s.CreateClientWithAuthMethod(name, redirectURIs, userID, scope, "client_secret_post")
+	return s.CreateClientWithAuthMethod(name, redirectURIs, userID, scope, "client_secret_post", nil)
 }
 
-// CreateClientWithAuthMethod creates a new OAuth client with specified auth method.
+// CreateClientWithAuthMethod creates a new OAuth client with specified auth
+// method and grant types (models.OAuthGrantTypesDefault when empty), which
+// the token endpoint then enforces. The caller validates both.
 // The redirect URIs must pass the registration policy (pkg/oauthredirect and
 // OAUTH_REGISTRATION_POLICY); a refusal wraps oauthredirect.ErrInvalidRedirectURI.
-func (s *OAuthClientService) CreateClientWithAuthMethod(name string, redirectURIs []string, userID *uint, scope string, authMethod string) (*models.OAuthClient, string, error) {
+func (s *OAuthClientService) CreateClientWithAuthMethod(name string, redirectURIs []string, userID *uint, scope string, authMethod string, grantTypes []string) (*models.OAuthClient, string, error) {
 	if err := config.Get("").OAuthRegistration.Check(redirectURIs); err != nil {
 		return nil, "", err
 	}
@@ -77,6 +79,12 @@ func (s *OAuthClientService) CreateClientWithAuthMethod(name string, redirectURI
 		RedirectURIs: strings.Join(redirectURIs, ","), // Store as comma-separated string
 		UserID:       userID,
 		Scope:        scope,
+
+		TokenEndpointAuthMethod: authMethod,
+		GrantTypes:              strings.Join(grantTypes, " "),
+	}
+	if len(grantTypes) == 0 {
+		client.GrantTypes = strings.Join(models.OAuthGrantTypesDefault, " ")
 	}
 
 	if err := s.db.Create(client).Error; err != nil {
