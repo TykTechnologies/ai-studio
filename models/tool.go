@@ -175,9 +175,16 @@ func NewTool() *Tool {
 // BeforeSave computes the slug from the tool name before saving, and
 // refuses a slug another tool already has (*SlugConflictError). The check
 // runs when the tool itself is created or saved; a column update (Updates
-// with a map) goes through PrepareToolUpdates instead.
+// with a map) goes through PrepareToolUpdates instead. It also encrypts the
+// auth key (see resourceCredential) unless the save is a column update.
 func (t *Tool) BeforeSave(tx *gorm.DB) error {
 	t.Slug = slug.Make(t.Name)
+	if !writesStruct(tx) {
+		return nil
+	}
+	if err := toolAuthKey.encrypt(t.ID, &t.AuthKey); err != nil {
+		return err
+	}
 	if dest, ok := tx.Statement.Dest.(*Tool); !ok || dest != t {
 		return nil
 	}

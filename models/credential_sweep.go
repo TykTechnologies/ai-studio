@@ -23,6 +23,9 @@ var encryptedColumns = []struct {
 	{"tyk_gateway_definitions", []string{"definition"}},
 	{"submissions", []string{"resource_payload"}},
 	{"mcp_credentials", []string{"tyk_key_plain_token"}},
+	{"tools", []string{"auth_key"}},
+	{"datasources", []string{"db_conn_api_key"}},
+	{"embedders", []string{"api_key"}},
 }
 
 // jsonColumns are the encryptedColumns that hold a JSON object whose

@@ -451,6 +451,12 @@ func New(opts Options) (_ *Studio, err error) {
 	} else if n > 0 {
 		logger.Infof("Encrypted the stored credentials of %d LLM(s)", n)
 	}
+	// Tool auth keys, datasource and embedder API keys likewise.
+	if n, err := models.BackfillResourceCredentialEncryption(s.db); err != nil {
+		return nil, fmt.Errorf("studio: encrypt tool, datasource and embedder keys at rest: %w", err)
+	} else if n > 0 {
+		logger.Infof("Encrypted %d stored tool, datasource or embedder key(s)", n)
+	}
 	// Rate Limiter plugin installs become built-in rate limiting rules and
 	// settings, once per install (TAS-50). Under the migration lock, so
 	// replicas never import twice; a failure is retried at the next start.
