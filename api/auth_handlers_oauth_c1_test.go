@@ -58,6 +58,9 @@ func TestHandleRegisterOAuthClient_RedirectPolicy(t *testing.T) {
 		"https://good.example.com@evil.example.com/cb",
 		"web+evil:/cb",
 		"wss://client.example.com/cb",
+		"chrome-extension://abcdefghijklmnop/cb",
+		"evil:alert(1)",
+		"cursorx://anysphere.cursor-mcp/oauth/callback",
 	} {
 		resp, body := register(bad)
 		require.Equal(t, http.StatusBadRequest, resp.StatusCode, "%s accepted: %s", bad, body)
@@ -65,13 +68,21 @@ func TestHandleRegisterOAuthClient_RedirectPolicy(t *testing.T) {
 		require.NoError(t, json.Unmarshal(body, &oe))
 		require.Equal(t, "invalid_redirect_uri", oe.Error, bad)
 	}
+
+	// Cursor's real registration: its private-use scheme and its loopback
+	// callback in one request (TAS-89 QA D4).
+	w := performOAuthRequest(router, "POST", "/oauth/register_client", gin.H{
+		"client_name": "Cursor", "token_endpoint_auth_method": "none",
+		"redirect_uris": []string{"cursor://anysphere.cursor-mcp/oauth/callback", "http://localhost:8787/callback"},
+	}, nil)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 }
 
 func TestHandleRegisterOAuthClient_Allowlist(t *testing.T) {
 	_, router, _, _, _, _, mockAuthSvc := setupTestAPIWithMocks(t)
 	mockAuthSvc.SimulateAuthenticatedUser = testUserGlobal
 
-	policy, err := oauthredirect.ParsePolicy("allowlist", "client.example.com,localhost,cursor:")
+	policy, err := oauthredirect.ParsePolicy("allowlist", "client.example.com,localhost,cursor:", "")
 	require.NoError(t, err)
 	conf := config.Get("")
 	saved := conf.OAuthRegistration

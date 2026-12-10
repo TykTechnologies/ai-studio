@@ -8,11 +8,15 @@
 //   - https with a host;
 //   - http on a loopback host (localhost, 127.0.0.0/8, ::1), for native
 //     clients that listen on a local port (RFC 8252 section 7.3);
-//   - a private-use scheme such as cursor:// or com.example.app:/ (RFC 8252
-//     section 7.1), other than the schemes browsers run or read locally
-//     (javascript:, data:, file:, vbscript:, blob:, about:, filesystem:,
-//     view-source:, jar:) and those a browser or website handles (web+*,
-//     ws:, wss:, ftp:, intent:, mailto:).
+//   - a private-use scheme (RFC 8252 section 7.1) in reverse-domain form,
+//     such as com.example.app:/ (the scheme contains a dot), or one of the
+//     single-label schemes of known MCP clients: cursor:, vscode: and
+//     vscode-insiders:, plus those in OAUTH_EXTRA_REDIRECT_SCHEMES. Any
+//     other scheme (chrome-extension:, evil:) is refused, and the schemes
+//     browsers run or read locally (javascript:, data:, file:, vbscript:,
+//     blob:, about:, filesystem:, view-source:, jar:) or that a browser or
+//     website handles (web+*, ws:, wss:, ftp:, intent:, mailto:) are
+//     refused even in reverse-domain form or when listed.
 //
 // A URI with user information (user@host) is refused on every scheme.
 //
@@ -28,14 +32,21 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 )
 
 // Environment variables for the registration policy.
 const (
-	EnvPolicy = "OAUTH_REGISTRATION_POLICY"
-	EnvHosts  = "OAUTH_REGISTRATION_REDIRECT_HOSTS"
+	EnvPolicy       = "OAUTH_REGISTRATION_POLICY"
+	EnvHosts        = "OAUTH_REGISTRATION_REDIRECT_HOSTS"
+	EnvExtraSchemes = "OAUTH_EXTRA_REDIRECT_SCHEMES"
 )
+
+// clientSchemes are the single-label private-use schemes of known MCP
+// clients, accepted without a dot: Cursor (cursor://anysphere.cursor-mcp/
+// oauth/callback) and VS Code. Claude Code uses loopback http only.
+var clientSchemes = []string{"cursor", "vscode", "vscode-insiders"}
 
 // Kind classifies an accepted redirect URI for the consent screen.
 type Kind string
@@ -78,7 +89,7 @@ var refusedSchemes = map[string]bool{
 // Classify checks raw against the scheme rules and reports its kind and the
 // host to show on the consent screen (for a private-use scheme, the scheme
 // followed by its host, if it has one).
-func Classify(raw string) (Kind, string, error) {
+func (p Policy) Classify(raw string) (Kind, string, error) {
 	refuse := func(why string) (Kind, string, error) {
 		return "", "", fmt.Errorf("%w %q: %s", ErrInvalidRedirectURI, raw, why)
 	}
@@ -123,6 +134,9 @@ func Classify(raw string) (Kind, string, error) {
 	case strings.HasPrefix(scheme, "web+"):
 		// A website claims web+ schemes (registerProtocolHandler).
 		return refuse("web+ schemes are handled by websites, not applications")
+	case !reverseDomain(scheme) && !slices.Contains(clientSchemes, scheme) && !p.extraSchemes[scheme]:
+		return refuse("a private-use scheme must be in reverse-domain form (com.example.app:) or a known MCP client's (" +
+			strings.Join(clientSchemes, ":, ") + ":); add others with " + EnvExtraSchemes)
 	default:
 		host := scheme + ":"
 		if u.Host != "" {
@@ -130,6 +144,21 @@ func Classify(raw string) (Kind, string, error) {
 		}
 		return KindCustomScheme, host, nil
 	}
+}
+
+// reverseDomain reports whether scheme is in reverse-domain form (RFC 8252
+// section 7.1): dot-separated labels, none of them empty.
+func reverseDomain(scheme string) bool {
+	labels := strings.Split(scheme, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	for _, l := range labels {
+		if l == "" {
+			return false
+		}
+	}
+	return true
 }
 
 func isLoopback(host string) bool {
@@ -140,35 +169,63 @@ func isLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// Policy is the registration policy. The zero value is the open policy:
-// every URI that passes Classify is accepted.
+// Policy is the registration policy. The zero value is the open policy
+// with only the built-in client schemes: every URI that passes Classify is
+// accepted.
 type Policy struct {
-	allowlist bool
-	hosts     map[string]bool // lowercased hostnames
-	schemes   map[string]bool // lowercased private-use schemes, without ':'
+	// extraSchemes are the single-label schemes OAUTH_EXTRA_REDIRECT_SCHEMES
+	// adds to clientSchemes, lowercased, without ':'.
+	extraSchemes map[string]bool
+	allowlist    bool
+	hosts        map[string]bool // lowercased hostnames
+	schemes      map[string]bool // lowercased private-use schemes, without ':'
 }
 
 // ParsePolicy reads OAUTH_REGISTRATION_POLICY (open, the default, or
-// allowlist) and OAUTH_REGISTRATION_REDIRECT_HOSTS: a comma-separated list
+// allowlist), OAUTH_REGISTRATION_REDIRECT_HOSTS: a comma-separated list
 // of hostnames (matched against http and https URIs, port ignored) and of
-// private-use schemes written with a trailing colon (cursor:, vscode:).
-// An unknown policy, or allowlist with an empty list, is an error: this is
-// a security setting and must not fall back to open.
-func ParsePolicy(policy, hosts string) (Policy, error) {
+// private-use schemes written with a trailing colon (cursor:, vscode:),
+// and OAUTH_EXTRA_REDIRECT_SCHEMES: comma-separated single-label schemes
+// accepted besides the built-in client schemes (with or without the
+// colon). An unknown policy, allowlist with an empty list, an allowlist
+// scheme Classify would refuse (not reverse-domain, built-in or extra), or an extra
+// scheme that is not a valid scheme or is one that is always refused
+// (javascript:, data:, ...) is an error: this is a security setting and
+// must not fall back to open.
+func ParsePolicy(policy, hosts, extraSchemes string) (Policy, error) {
+	extra := map[string]bool{}
+	for _, entry := range strings.Split(extraSchemes, ",") {
+		scheme := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(entry)), ":")
+		switch {
+		case scheme == "":
+		case !validScheme(scheme):
+			return Policy{}, fmt.Errorf("invalid %s entry %q: not a URI scheme", EnvExtraSchemes, entry)
+		case refusedSchemes[scheme] || strings.HasPrefix(scheme, "web+") || scheme == "http" || scheme == "https":
+			return Policy{}, fmt.Errorf("invalid %s entry %q: the %s: scheme cannot be allowed", EnvExtraSchemes, entry, scheme)
+		default:
+			extra[scheme] = true
+		}
+	}
 	switch strings.ToLower(strings.TrimSpace(policy)) {
 	case "", "open":
-		return Policy{}, nil
+		return Policy{extraSchemes: extra}, nil
 	case "allowlist":
 	default:
 		return Policy{}, fmt.Errorf("invalid %s %q: want open or allowlist", EnvPolicy, policy)
 	}
-	p := Policy{allowlist: true, hosts: map[string]bool{}, schemes: map[string]bool{}}
+	p := Policy{extraSchemes: extra, allowlist: true, hosts: map[string]bool{}, schemes: map[string]bool{}}
 	for _, entry := range strings.Split(hosts, ",") {
 		entry = strings.ToLower(strings.TrimSpace(entry))
 		switch {
 		case entry == "":
 		case strings.HasSuffix(entry, ":"):
-			p.schemes[strings.TrimSuffix(entry, ":")] = true
+			scheme := strings.TrimSuffix(entry, ":")
+			if !reverseDomain(scheme) && !slices.Contains(clientSchemes, scheme) && !extra[scheme] {
+				// Classify refuses this scheme, so listing it here alone
+				// would refuse every URI using it without saying why.
+				return Policy{}, fmt.Errorf("invalid %s entry %q: private-use scheme %s: is refused unless it is also listed in %s", EnvHosts, entry, scheme, EnvExtraSchemes)
+			}
+			p.schemes[scheme] = true
 		default:
 			p.hosts[entry] = true
 		}
@@ -177,6 +234,20 @@ func ParsePolicy(policy, hosts string) (Policy, error) {
 		return Policy{}, fmt.Errorf("%s=allowlist needs %s (hostnames, or schemes such as cursor:)", EnvPolicy, EnvHosts)
 	}
 	return p, nil
+}
+
+// validScheme reports whether s is a URI scheme (RFC 3986 section 3.1):
+// a letter followed by letters, digits, '+', '-' or '.'.
+func validScheme(s string) bool {
+	for i, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z':
+		case i > 0 && (r >= '0' && r <= '9' || r == '+' || r == '-' || r == '.'):
+		default:
+			return false
+		}
+	}
+	return s != ""
 }
 
 // IsAllowlist reports whether the allowlist policy is in force.
@@ -189,7 +260,7 @@ func (p Policy) Check(uris []string) error {
 		return fmt.Errorf("%w: at least one redirect_uri is required", ErrInvalidRedirectURI)
 	}
 	for _, raw := range uris {
-		kind, _, err := Classify(raw)
+		kind, _, err := p.Classify(raw)
 		if err != nil {
 			return err
 		}

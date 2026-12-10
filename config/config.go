@@ -949,7 +949,7 @@ func loadFrom(fromEnv bool, getenv func(string) string) *AppConf {
 
 	// MCP OAuth client registration: which redirect URIs it accepts. A
 	// security setting, so an invalid value refuses to start.
-	if regPolicy, err := oauthredirect.ParsePolicy(getenv(oauthredirect.EnvPolicy), getenv(oauthredirect.EnvHosts)); err != nil {
+	if regPolicy, err := oauthredirect.ParsePolicy(getenv(oauthredirect.EnvPolicy), getenv(oauthredirect.EnvHosts), getenv(oauthredirect.EnvExtraSchemes)); err != nil {
 		conf.ConfigErrors = append(conf.ConfigErrors, err)
 	} else {
 		conf.OAuthRegistration = regPolicy

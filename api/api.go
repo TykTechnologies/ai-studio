@@ -178,7 +178,7 @@ func New(service *services.Service, disableCORS bool, authService *auth.AuthServ
 
 	// Only add Gin's request logger if debug logging is enabled
 	if logger.IsDebugEnabled() {
-		router.Use(gin.Logger())
+		router.Use(requestLogger())
 	}
 
 	// Add debug middleware only if DEBUG_HTTP=true
