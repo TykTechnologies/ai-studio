@@ -91,11 +91,14 @@ jobs:
       matrix:
         component: [studio, microgateway]
         edition: [ce, ent]
+        # golang_cross is pinned by digest to an image with the go.mod
+        # toolchain (go1.26.12, GOTOOLCHAIN=local); move it with the
+        # toolchain line and GOLANG_CROSS_IMAGE in the Makefile.
         include:
           # Studio CE
           - component: studio
             edition: ce
-            golang_cross: 1.26-bullseye
+            golang_cross: 1.26-bullseye@sha256:057bd7e4243ed2723393971f357b026072aa991d44510fde5f1ada9d85f1d9c2
             goreleaser: "ci/goreleaser/goreleaser.yml"
             goflags: ""
             cgo: 1
@@ -107,7 +110,7 @@ jobs:
           # Studio ENT
           - component: studio
             edition: ent
-            golang_cross: 1.26-bullseye
+            golang_cross: 1.26-bullseye@sha256:057bd7e4243ed2723393971f357b026072aa991d44510fde5f1ada9d85f1d9c2
             goreleaser: "ci/goreleaser/goreleaser.yml"
             goflags: "-tags=enterprise"
             cgo: 1
@@ -123,7 +126,7 @@ jobs:
           # Microgateway CE
           - component: microgateway
             edition: ce
-            golang_cross: 1.26-bullseye
+            golang_cross: 1.26-bullseye@sha256:057bd7e4243ed2723393971f357b026072aa991d44510fde5f1ada9d85f1d9c2
             goreleaser: "ci/goreleaser/goreleaser-microgateway.yml"
             goflags: ""
             cgo: 1
@@ -135,7 +138,7 @@ jobs:
           # Microgateway ENT
           - component: microgateway
             edition: ent
-            golang_cross: 1.26-bullseye
+            golang_cross: 1.26-bullseye@sha256:057bd7e4243ed2723393971f357b026072aa991d44510fde5f1ada9d85f1d9c2
             goreleaser: "ci/goreleaser/goreleaser-microgateway.yml"
             goflags: "-tags=enterprise"
             cgo: 1
