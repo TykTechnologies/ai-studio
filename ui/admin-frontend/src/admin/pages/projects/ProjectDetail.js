@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { Alert, Box, Stack, Tab, Tabs, Typography } from '@mui/material';
 import { ContentBox, SecondaryLinkButton, TitleBox } from '../../styles/sharedStyles';
@@ -9,6 +9,7 @@ import ProjectDetailsTab from '../../components/projects/ProjectDetailsTab';
 import ProjectAssetsTab from '../../components/projects/ProjectAssetsTab';
 import ProjectActivityTab from '../../components/projects/ProjectActivityTab';
 import ProjectSettingsTab from '../../components/projects/ProjectSettingsTab';
+import ProjectOverviewTab from '../../components/projects/governance/ProjectOverviewTab';
 import { projectAccess, useMyProjectRoles } from '../../components/projects/projectAccess';
 import ProjectStatusChip from '../../components/projects/ProjectStatusChip';
 import { usePermissions } from '../../context/PermissionsContext';
@@ -16,24 +17,25 @@ import { getProject, getProjectRoles } from '../../services/projectsService';
 import { getWorkspace } from '../../services/workspacesService';
 import { isEnterpriseFeature } from '../../utils/apiErrors';
 
-export const TABS = ['Details', 'Assets', 'Activity', 'Settings'];
+export const TABS = ['Overview', 'Details', 'Assets', 'Activity', 'Settings'];
 
 /**
- * One project (DESIGN section 12): Details, Assets (edited with the impact
+ * One project (DESIGN section 12): Overview (governance, DESIGN 13.2), Details, Assets (edited with the impact
  * preview, linking pending pushes), Activity (its audit trail) and Settings
- * (administrators). Members, Invites, Budget and Overview tabs come with
+ * (administrators). Members, Invites and Budget tabs come with
  * their own pages. A Project Lead edits the assets they are entitled to; a
  * Coordinator reads.
  */
 const ProjectDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { canIn } = usePermissions();
   const { roles: myRoles } = useMyProjectRoles();
   const [project, setProject] = useState(null);
   const [roles, setRoles] = useState([]);
   const [workspaceName, setWorkspaceName] = useState('');
-  const [tab, setTab] = useState(0);
+  const [tab, setTab] = useState(Math.max(0, TABS.indexOf(location.state?.tab || 'Overview')));
   const [error, setError] = useState('');
   const [notFound, setNotFound] = useState(false);
   const [enterprise, setEnterprise] = useState(true);
@@ -104,10 +106,11 @@ const ProjectDetail = () => {
                 <Tab key={label} label={label} data-testid={`project-tab-${label.toLowerCase()}`} />
               ))}
             </Tabs>
-            <Box hidden={tab !== 0}>
+            {TABS[tab] === 'Overview' && <ProjectOverviewTab projectId={id} />}
+            <Box hidden={TABS[tab] !== 'Details'}>
               <ProjectDetailsTab project={project} roles={roles} workspaceName={workspaceName} />
             </Box>
-            {tab === 1 && (
+            {TABS[tab] === 'Assets' && (
               <ProjectAssetsTab
                 projectId={id}
                 canEdit={access.canEditAssets}
@@ -115,8 +118,8 @@ const ProjectDetail = () => {
                 archived={a.status === 'archived'}
               />
             )}
-            {tab === 2 && <ProjectActivityTab projectId={id} />}
-            {tab === 3 && (
+            {TABS[tab] === 'Activity' && <ProjectActivityTab projectId={id} />}
+            {TABS[tab] === 'Settings' && (
               <ProjectSettingsTab
                 project={project}
                 roles={roles}
