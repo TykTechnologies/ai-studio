@@ -219,7 +219,7 @@ An anomaly is **open** when it is raised. It stays open, and keeps being updated
 | Mark expected | Administrators | Open or acknowledged | **Expected**: the spend was planned (a load test, a migration). The anomaly is closed, no further alerts are sent for it, and its window is left out of later baselines. |
 | Resolve | Administrators | Open or acknowledged | **Resolved** by hand (reason "manual"). |
 
-Each action records who took it and an optional reason (up to 1,000 characters), and raises an event. Detection resolves an anomaly by itself after three checks in a row back in band, and for the other reasons listed in [Events and notifications](./spend-anomaly-events.md#topics).
+Each action records who took it and an optional reason (up to 1,000 characters), and raises an event. Detection resolves an anomaly by itself after three checks in a row back in band, and for the other reasons listed in [Events and notifications](./spend-anomaly-events.md#topics). It does not resolve it while that day's spend is still over its daily range (the completed day, or the day so far as projected): the anomaly then resolves on the first quiet hour after the day is back in range.
 
 ## Mutes
 
