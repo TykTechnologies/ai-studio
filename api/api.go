@@ -503,6 +503,14 @@ func (a *API) setupRoutes() error {
 	// AS Metadata - public
 	public.GET("/.well-known/oauth-authorization-server", a.handleOAuthMetadata)
 	public.OPTIONS("/.well-known/oauth-authorization-server", a.handleOAuthMetadata)
+	if a.basePath != "" {
+		// Under a base path the issuer carries it, and RFC 8414 clients ask
+		// the host root for /.well-known/oauth-authorization-server/ai-studio.
+		// A request that reaches Studio without the prefix is routed as is
+		// (withBasePath), so serve it here too instead of the SPA fallback.
+		public.GET("/.well-known/oauth-authorization-server"+a.basePath, a.handleOAuthMetadata)
+		public.OPTIONS("/.well-known/oauth-authorization-server"+a.basePath, a.handleOAuthMetadata)
+	}
 
 	// Serve index.html for all other routes, including /reset-password
 	a.router.NoRoute(func(c *gin.Context) {

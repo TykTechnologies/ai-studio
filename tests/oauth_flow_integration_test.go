@@ -183,6 +183,53 @@ func loginUserForSession(t *testing.T, client *http.Client, dashboardURL string)
 	// Cookies are now in client.Jar
 }
 
+// An MCP client discovers the authorization server the way the MCP SDKs do:
+// the 401 challenge names the protected-resource metadata (RFC 9728
+// resource_metadata), that lists the issuer, and the issuer's RFC 8414
+// metadata URL returns JSON whose issuer matches. This uses the real proxy
+// handler; the fake proxy server above does not serve these documents.
+func TestMCPAuthorizationServerDiscovery(t *testing.T) {
+	_, dashboardURL, _ := setupIntegrationTestEnv(t)
+	defer teardownIntegrationTestEnv()
+	realProxy := httptest.NewServer(proxyInstance.Handler())
+	defer realProxy.Close()
+	conf := config.Get("")
+	conf.ProxyURL = realProxy.URL
+	conf.ProxyOAuthMetadataURL = realProxy.URL + "/.well-known/oauth-protected-resource"
+
+	resp, err := http.Post(realProxy.URL+"/tools/does-not-matter/mcp", "application/json", strings.NewReader(`{}`))
+	require.NoError(t, err)
+	resp.Body.Close()
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	challenge := resp.Header.Get("WWW-Authenticate")
+	require.Contains(t, challenge, `resource_metadata="`+conf.ProxyOAuthMetadataURL+`"`)
+	require.NotContains(t, challenge, "resource_metadata_uri")
+
+	getJSON := func(u string, v interface{}) {
+		resp, err := http.Get(u)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode, u)
+		require.Contains(t, resp.Header.Get("Content-Type"), "application/json", u)
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(v), u)
+	}
+	var prm struct {
+		AuthorizationServers []string `json:"authorization_servers"`
+	}
+	getJSON(conf.ProxyOAuthMetadataURL, &prm)
+	require.Equal(t, []string{dashboardURL}, prm.AuthorizationServers)
+
+	issuer, err := url.Parse(prm.AuthorizationServers[0])
+	require.NoError(t, err)
+	var asm struct {
+		Issuer        string `json:"issuer"`
+		TokenEndpoint string `json:"token_endpoint"`
+	}
+	getJSON(issuer.Scheme+"://"+issuer.Host+"/.well-known/oauth-authorization-server"+strings.TrimSuffix(issuer.Path, "/"), &asm)
+	require.Equal(t, prm.AuthorizationServers[0], asm.Issuer)
+	require.Equal(t, dashboardURL+"/oauth/token", asm.TokenEndpoint)
+}
+
 func TestDCRFlow(t *testing.T) {
 	client, dashboardURL, _ := setupIntegrationTestEnv(t)
 	defer teardownIntegrationTestEnv()
