@@ -42,6 +42,20 @@ const PANELS = {
 // tab is first opened, not with the page (Filter Events loads its own data).
 const TAB_PANELS = ["policy", "budget", "errors"];
 
+// MAX_RANGE_DAYS is the API's limit on a date range, end day included
+// (complianceMaxRangeDays in api/compliance_handlers.go).
+const MAX_RANGE_DAYS = 366;
+
+// rangeError says why the picker's dates (YYYY-MM-DD) cannot be applied, or
+// returns null.
+const rangeError = (start, end) => {
+  if (!start || !end) return "Choose a start and an end date";
+  const days = (Date.parse(end) - Date.parse(start)) / (24 * 60 * 60 * 1000) + 1;
+  if (!(days >= 1)) return "The start date must not be after the end date";
+  if (days > MAX_RANGE_DAYS) return `The date range must not exceed ${MAX_RANGE_DAYS} days`;
+  return null;
+};
+
 const PERMISSION_DENIED_MESSAGE = "Your role does not include access to the compliance overview";
 
 // PanelContent shows a panel's spinner or error, else its content.
@@ -77,6 +91,8 @@ const ComplianceOverview = () => {
   // range is the date range the panels show: the picker's dates as of its
   // last Update (a new object each time, so Update always refreshes).
   const [range, setRange] = useState(() => ({ start: startDate, end: endDate }));
+  // rangeMessage is why the picker's last Update was not applied.
+  const [rangeMessage, setRangeMessage] = useState(null);
 
   // ?event=<id> links one compliance event (guardrail alerts and outcome
   // events carry the link): it opens the Filter Events tab with that event
@@ -165,6 +181,9 @@ const ComplianceOverview = () => {
   }, [isEnterpriseAvailable, activeTab, range, loadPanel]);
 
   const handleDateChange = () => {
+    const message = rangeError(startDate, endDate);
+    setRangeMessage(message);
+    if (message) return;
     setRange({ start: startDate, end: endDate });
   };
 
@@ -277,6 +296,11 @@ const ComplianceOverview = () => {
           </Button>
         </Box>
       </TitleBox>
+      {rangeMessage && (
+        <Alert severity="warning" sx={{ mx: 3, mt: 2 }}>
+          {rangeMessage}
+        </Alert>
+      )}
 
       {checking ? (
         <Box sx={{ display: "flex", justifyContent: "center", p: 5 }}>

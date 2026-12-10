@@ -36,10 +36,25 @@ jest.mock("../components/compliance/ErrorsTab", () => ({ data }) => <div data-te
 jest.mock("../components/compliance/AppRiskModal", () => ({ startDate }) => (
   <span data-testid="app-risk-start">{startDate}</span>
 ));
-// The date picker sets a new start date and applies it.
-jest.mock("../components/common/DateRangePicker", () => ({ onStartDateChange, onUpdate }) => (
+// The date picker sets a new start date, or both dates, and applies them.
+jest.mock("../components/common/DateRangePicker", () => ({ onStartDateChange, onEndDateChange, onUpdate }) => (
   <div>
     <button onClick={() => onStartDateChange("2026-01-01")}>set start</button>
+    {[
+      ["2023-01-01", "2024-01-01"],
+      ["2023-01-01", "2024-01-02"],
+      ["2024-03-11", "2024-03-10"],
+    ].map(([start, end]) => (
+      <button
+        key={start + end}
+        onClick={() => {
+          onStartDateChange(start);
+          onEndDateChange(end);
+        }}
+      >
+        {`set ${start}..${end}`}
+      </button>
+    ))}
     <button onClick={onUpdate}>update range</button>
   </div>
 ));
@@ -309,5 +324,50 @@ describe("ComplianceOverview loads each panel on its own", () => {
     await act(async () => pending["/compliance/summary"][1].resolve({ data: { marker: "new" } }));
     await act(async () => pending["/compliance/summary"][0].resolve({ data: { marker: "old" } }));
     expect(screen.getByTestId("summary-cards")).toHaveTextContent("new");
+  });
+});
+
+// The API answers 400 for a range over 366 days (end day included) or one
+// that runs backwards (TestComplianceDateRangeBounds); the page says so and
+// keeps the range it shows.
+describe("ComplianceOverview checks the date range before applying it", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    apiClient.get.mockImplementation((url) =>
+      Promise.resolve({ data: url === "/compliance/available" ? { available: true } : {} })
+    );
+  });
+
+  const summaryRanges = () =>
+    apiClient.get.mock.calls
+      .filter(([url]) => url === "/compliance/summary")
+      .map(([, opts]) => `${opts.params.start_date}..${opts.params.end_date}`);
+
+  test("366 days, end day included, is applied", async () => {
+    renderAt("/admin/compliance");
+    await screen.findByTestId("summary-cards");
+    fireEvent.click(screen.getByText("set 2023-01-01..2024-01-01"));
+    fireEvent.click(screen.getByText("update range"));
+    await waitFor(() => expect(summaryRanges()).toContain("2023-01-01..2024-01-01"));
+    expect(screen.queryByText(/must not/)).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ["2023-01-01..2024-01-02", "The date range must not exceed 366 days"],
+    ["2024-03-11..2024-03-10", "The start date must not be after the end date"],
+  ])("%s is not applied: %s", async (dates, message) => {
+    renderAt("/admin/compliance");
+    await screen.findByTestId("summary-cards");
+    const before = summaryRanges();
+    fireEvent.click(screen.getByText(`set ${dates}`));
+    fireEvent.click(screen.getByText("update range"));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(summaryRanges()).toEqual(before);
+
+    // A valid range afterwards clears the message and applies.
+    fireEvent.click(screen.getByText("set 2023-01-01..2024-01-01"));
+    fireEvent.click(screen.getByText("update range"));
+    await waitFor(() => expect(summaryRanges()).toContain("2023-01-01..2024-01-01"));
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
   });
 });
