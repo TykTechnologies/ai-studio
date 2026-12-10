@@ -115,6 +115,8 @@ Administrators can manage SSO profiles programmatically using the following API 
 | `GET/POST` | `/auth/{profileId}/{provider}/callback` | SSO callback handler |
 | `GET/POST` | `/auth/{profileId}/saml/metadata` | SAML metadata endpoint |
 
+The SAML callback, `POST /auth/{profileId}/saml/callback`, is the assertion consumer service. The identity provider's sign-in page posts the SAML response to it from a form, which can't carry AI Studio's CSRF token, so this one route is exempt from the CSRF check. The checks on the SAML response protect it instead: the identity provider's signature, the audience restriction, the bearer subject confirmation and the `Destination`. IdP-initiated responses are accepted, so AI Studio doesn't check `InResponseTo`. That means SAML login CSRF remains possible: an attacker who holds an account at your identity provider can post their own signed response from a page the victim visits, and the victim is signed in to AI Studio as the attacker. Every other provider's callback, and every other route, keeps the CSRF check.
+
 ### Profile Configuration
 
 SSO profiles include the following key configuration options:
