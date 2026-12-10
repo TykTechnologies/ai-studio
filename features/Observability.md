@@ -135,6 +135,13 @@ conventions, so they keep their own names:
 | `aistudio_guardrail_calls_abandoned_total` | counter | `provider`; a provider call given up on after `timeout_ms` + 100ms (its goroutine still running) |
 | `aistudio_guardrail_templates_total` | counter | `provider`, `result` (`hit`, `miss`, `mimicry`, `over_cap`, `backstop_only`); trusted prompt templates ([TrustedPromptTemplates.md](TrustedPromptTemplates.md)) |
 | `aistudio_guardrail_template_exempt_share` | histogram | `provider`; share of a matched message's characters left unscored |
+| `aistudio_spend_anomaly_run_duration_seconds` | histogram | `kind` (`roll`, `hourly`, `daily`, `early_signal`); duration of one rollup cycle or one evaluated window |
+| `aistudio_spend_anomaly_scopes_evaluated_total` | counter | `kind` (`hourly`, `daily`, `early_signal`); scope and currency pairs evaluated |
+| `aistudio_spend_anomaly_candidates_total` | counter | `kind`; candidates found, before the lifecycle opens, escalates or updates anomalies |
+| `aistudio_spend_anomaly_late_rows_total` | counter | none; chat records rolled up for an hour already evaluated (that hour is not evaluated again). A restart or leader change may count those of the last two minutes again |
+| `aistudio_spend_anomaly_outbox_backlog` | gauge | none; spend anomaly events written but not yet published. Reported by the leader; other replicas report 0 (take the max across replicas) |
+| `aistudio_spend_anomaly_skipped_runs_total` | counter | `kind` (`scheduled`); scheduler ticks skipped because the previous run was still in flight |
+| `aistudio_spend_anomaly_contributors_skipped_total` | counter | `kind`; candidates recorded without contributors because their window had more than 200 (a mass event) |
 
 The `aistudio_native_*` series cover the native API extensions
 ([NativeAPIExtensions.md](NativeAPIExtensions.md)): `operation` is the
@@ -142,6 +149,11 @@ extension's operation name (`anthropic.message_batches.results`), or
 `method_not_allowed`. Batch usage itself is recorded through the normal
 chat-record path, so it appears in `aistudio_llm_cost_total` and the token
 metrics like any other usage.
+
+The `aistudio_spend_anomaly_*` series cover spend anomaly detection
+([SpendAnomalies.md](SpendAnomalies.md)). Evaluation runs only on the leader.
+Every replica records `kind="roll"` durations, since every replica prunes old
+rollups; only the leader rolls up new records.
 
 ### Legacy metrics
 

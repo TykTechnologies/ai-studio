@@ -263,6 +263,236 @@ For plugin tests, see the examples in:
 - `enterprise/plugins/advanced-llm-cache/tests/`
 - `enterprise/plugins/llm-load-balancer/tests/`
 
+## Spend Anomaly Test Harness (TAS-64)
+
+Spend anomaly detection is tested with seeded traffic. A scenario plus a
+seed always produces the same rows. Then an evaluation is run at a chosen
+instant, so the test never waits for the clock. The harness has three
+parts:
+
+- `services/spendanomaly/trafficgen`: the scenarios and the generator. It
+  creates its own sim Team, Apps, LLMs and model prices and writes
+  `llm_chat_records` rows, or sends them as edge analytics pulses.
+- `cmd/spend-traffic`: the command line front end.
+- `POST /api/v1/spend-anomalies/evaluate?at=<RFC 3339>`: runs the roll-up
+  and every evaluation due at `at`, synchronously, and returns what each run
+  found. It exists only when Studio runs with
+  `SPEND_ANOMALIES_TEST_HARNESS=true`. It is for full administrators only,
+  and answers 404 while `SPEND_ANOMALIES_ENABLED` is off. Harness mode also
+  stops the background scheduler, so evaluations happen only when you ask
+  for them. Never set it in production; Studio logs a warning at startup
+  when it is on.
+
+### Automated tests
+
+```bash
+# Generator, CLI and the evaluate endpoint (SQLite)
+go test ./services/spendanomaly/... ./cmd/spend-traffic/
+go test ./api/ -run SpendAnomal
+
+# The same on Postgres too: the *_Postgres tests run each case on SQLite
+# and Postgres (pgtest.ForEachEngine). CI runs them in the spend-anomalies
+# suite of scripts/ci-postgres-tests.sh.
+DATABASE_URL='postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable' \
+  PGTEST_REQUIRED=1 go test ./services/spendanomaly/...
+
+# Enterprise build
+GOWORK=$PWD/enterprise.work go test -tags enterprise ./services/spendanomaly/... ./cmd/spend-traffic/
+```
+
+In Go tests, use the generator directly:
+
+```go
+ds, err := trafficgen.Generate("spike", trafficgen.Options{Seed: 1, Start: start})
+ids, err := trafficgen.WriteDB(ctx, db, ds, 0)
+for _, at := range ds.EvaluateAt {
+    runs, err := runner.RunAt(ctx, at)
+    // ...
+}
+```
+
+### Scenarios
+
+Every scenario has `--days` of history (28 by default) before an *event
+day*. Times below are relative to the start of the event day (00:00 UTC).
+The usual App spends about $5 an hour: 20 requests of about $0.25, with a
+daily profile (half the rate at 03:00, 1.5 times at 15:00) and ±10% hourly
+noise. The CLI prints the expected result of each scenario and the
+instants to evaluate at. `spend-traffic --list` shows them all.
+
+| Scenario | Traffic | Expected result |
+|---|---|---|
+| `steady` | One App at about $5/h, through the whole event day | No anomaly |
+| `spike` | 4x the requests from 12:00 to 13:00 | One hourly anomaly on the App (driver volume). The org and LLM candidates are suppressed into its related scopes |
+| `model_switch` | The same requests from 00:00 to 06:00, on a model 10x the price | Hourly anomalies on the App from the first hour (driver mix) |
+| `loop` | 8x the requests from 00:00 to 06:00 at the usual size | Hourly anomalies on the App (driver volume) |
+| `idle` | A second App, idle since one request on day one, spends about $6.80 (the usual App's noon rate) from 12:00 to 13:00 | An hourly anomaly on the idle App, reported as new activity (expected 0). The busy App stays in band |
+| `flapping` | 4x and normal hours alternate from 08:00 to 16:00 | One anomaly opens at 08:00 and is updated, never reopened. It does not resolve, because in-band hours never come 3 in a row |
+| `multi_currency` | One App spends in USD and EUR; EUR is 4x from 12:00 to 13:00 | One EUR hourly anomaly; USD stays in band. Currencies are never added together |
+| `new_app` | A new App first seen at 09:00, at $3/h | A `new_spender` anomaly (confidence low) once its spend reaches the $5 daily floor, raised at most once |
+| `tiny_org` | An org at $0.20/h reaches $1.50 from 12:00 to 13:00 | An hourly anomaly: $1.50 clears the $1 hourly floor (TAS-63 AC6) |
+| `large_org` | 40 Apps at about $50/h each (about $48k a day, hourly floor about $100); at 12:00 app-01 doubles and app-02 goes 6x | Only app-02 raises. app-01's excess (about $50) stays under the floor, and there is no org anomaly |
+| `early_signal` | 5x the requests from 00:00, generated up to 08:00 | At 08:00, an `early_signal` anomaly projects about 5x the day's expected spend. The latest complete hour (06:00, due at 07:05) also raises an hourly anomaly |
+| `large_request` | One 2M-token request ($20) at 12:30 among the usual traffic | An hourly anomaly (driver size) |
+| `unpriced` | A model with no price: 10 requests of 1,200 tokens an hour; 200 small requests from 12:00 to 13:00 | A requests anomaly: 200 clears the 50 requests/h floor, while tokens (about 24k) stay under their band (about 62k) |
+| `unpriced_tokens` | The same model and baseline; the usual 10 requests at 20x the size from 12:00 to 13:00 | A tokens anomaly: about 240k tokens clears the 50k tokens/h floor, while requests stay in band |
+| `no_noise` | One App at about $5/h with ±30% hourly noise, history only | No candidates at any hour of the last day (TAS-63 AC5) |
+
+Only one metric is reported per scope, currency and window: cost, then
+tokens, then requests. The unpriced floors (50 requests and 50k tokens an
+hour) and the sensitivity are awaiting product sign-off. If they change,
+the expected results of `unpriced` and `unpriced_tokens` change with them.
+
+### QA runbook on the dev stack
+
+The dev stack is shared: agree on it before starting it. Use a probe
+account, never your own login (one session per user).
+
+1. **Turn the harness on.** Add the harness flag to `dev/.env` (detection
+   itself is on by default) and start (or restart) Studio:
+
+   ```bash
+   cat >> dev/.env <<'ENV'
+   SPEND_ANOMALIES_TEST_HARNESS=true
+   ENV
+   make dev-full-ent        # Enterprise; make dev-full for Community
+   # already running: make dev-restart-studio
+   make dev-tail-studio     # look for the SPEND_ANOMALIES_TEST_HARNESS warning
+   ```
+
+2. **Get an administrator API key.** In the admin UI, under Users, create
+   a service account with administrator rights (Administrator, or the
+   administrator role where Enterprise roles are in use). Its API key is
+   shown once; copy it.
+
+   ```bash
+   export SPEND_TRAFFIC_API_TOKEN=<the service account's key>
+   export DB='postgres://postgres:postgres@localhost:55432/midsommar?sslmode=disable'
+   # Studio's key, so the sim LLMs' secrets are stored encrypted, as Studio stores them
+   export TYK_AI_SECRET_KEY=$(grep '^TYK_AI_SECRET_KEY=' dev/.env | cut -d= -f2-)
+   go build -o /tmp/spend-traffic ./cmd/spend-traffic
+   ```
+
+   To see owner notifications, pass `--owner-id <probe user id>` so the sim
+   Apps belong to the probe account. Without it the Apps have no owner and
+   only administrators are notified.
+
+3. **Run a scenario and evaluate it.**
+
+   ```bash
+   /tmp/spend-traffic --scenario spike --seed 1 --db "$DB" --api http://localhost:8080
+   ```
+
+   The command prints the scenario's expected result, the event window and
+   the instants to evaluate at. It writes the rows, then calls the evaluate
+   endpoint at each instant in order and prints each response (abridged
+   here):
+
+   ```json
+   {"at": "...", "runs": [{"kind": "hourly", "granularity": "hour",
+     "window_start": "...", "window_end": "...", "evaluated": 3, "in_band": 2,
+     "candidates": [{"scope_type": "app", "scope_name": "sim-spike-s1-app",
+       "currency": "USD", "metric": "cost", "type": "hourly", "expected": ...,
+       "band_upper": ..., "floor": ..., "actual": ..., "excess": ...,
+       "deviation_pct": ..., "severity": "...", "confidence": "...",
+       "driver": "volume"}]}]}
+   ```
+
+   `at` is treated as the current time. A run first rolls up, then
+   evaluates every window due at `at` after the last evaluated one: an hour
+   H is due at H+1h05, a day D at D+24h05, and an early signal 15 minutes
+   after the last one. On a fresh stack the first run evaluates only the
+   latest window due (one hour, plus one day if one is due), never the
+   history before it. Later runs catch up on every window due since. So
+   run the instants in increasing order: an `at` at or before the last
+   evaluated window is a no-op.
+
+   Compare the candidates with the scenario's expected result. Then check
+   the anomaly on the Spend anomalies page, the notifications and the audit
+   log.
+
+   To evaluate by hand, leave out `--api` and call:
+
+   ```bash
+   curl -s -X POST -H "Authorization: Bearer $SPEND_TRAFFIC_API_TOKEN" \
+     "http://localhost:8080/api/v1/spend-anomalies/evaluate?at=2026-12-06T13:05:00Z"
+   ```
+
+   Without `--db`, the command is a dry run: it only prints the plan.
+
+4. **Reset between scenarios.** Run one scenario at a time. The floors
+   are scaled from the whole installation's spend, the org scope adds up
+   every App, and the evaluated windows are tracked for the whole
+   installation. A second scenario on the same days would therefore change
+   the first one's floors and org totals, and its instants would be no-ops.
+   Before the next scenario, remove the sim spend and the detection state:
+
+   ```sql
+   DELETE FROM llm_chat_records WHERE app_id IN (SELECT id FROM apps WHERE name LIKE 'sim-%');
+   DELETE FROM proxy_logs WHERE app_id IN (SELECT id FROM apps WHERE name LIKE 'sim-%');
+   DELETE FROM spend_rollup_hours;
+   DELETE FROM spend_anomaly_exclusions;
+   DELETE FROM spend_anomaly_outbox;
+   DELETE FROM spend_anomalies;
+   DELETE FROM spend_anomaly_state;
+   ```
+
+   Mutes and settings are kept. Cancel any mute you created on a sim scope
+   if the next scenario must not see it.
+
+   With no state row, the next roll-up starts afresh: it rebuilds 35 days
+   of rollups (real traffic included) from the remaining records, and the
+   next evaluation behaves as on a fresh stack. The sim Apps, LLMs, Team and
+   prices stay, and are reused. `make dev-clean` (an empty database) works
+   too.
+   - Every sim object is named `sim-<scenario>-s<seed>-<part>`, so each
+     seed has Apps of its own.
+   - A scenario and seed is written once, through either path: writing it
+     again over its own rows is refused, as it would double the spend.
+     After the reset above, the same seed can be written again.
+   - By default the event day is yesterday. `--start YYYY-MM-DD` fixes the
+     first history day instead, and `--days` sets the history length.
+
+5. **Through the edge path.** `--via-edge` sends the rows as Microgateway
+   analytics pulses to the hub's gRPC receiver (port 50051), the path edge
+   traffic takes. `--db` is still needed: the sim Apps, LLMs and prices are
+   created there, and the pulses refer to their IDs.
+
+   ```bash
+   EDGE_TOKEN=$(grep '^GRPC_AUTH_TOKEN=' dev/.env | cut -d= -f2-)
+   /tmp/spend-traffic --scenario spike --seed 2 --db "$DB" \
+     --via-edge --edge-token "$EDGE_TOKEN" --api http://localhost:8080
+   ```
+
+   - `--replay` sends every pulse twice. The hub must store each one once,
+     so the row count equals the records the command reports.
+   - The pulses carry a boot ID made from the scenario and seed. After the
+     reset above, pass a new `--boot-id` to send the scenario again: the hub
+     remembers the pulses it stored, and would acknowledge them without
+     writing anything.
+   - A wrong `--edge-token` fails on the first pulse with
+     `Unauthenticated`.
+   - `--late-flush` holds back the pulses for the event window. It sends
+     them only after the evaluation, as an edge that was offline would. The
+     late rows must be counted as late and must not re-evaluate a window
+     that was already evaluated.
+
+   Check the row counts:
+
+   ```sql
+   SELECT a.name, COUNT(*), SUM(r.cost) / 10000 AS dollars
+   FROM llm_chat_records r JOIN apps a ON a.id = r.app_id
+   WHERE a.name LIKE 'sim-%' GROUP BY a.name ORDER BY a.name;
+   ```
+
+6. **Community edition.** Repeat a few scenarios on `make dev-full` with no
+   license. Team scopes are not evaluated there.
+
+7. **Flag off.** Set `SPEND_ANOMALIES_ENABLED=false` (removing it leaves
+   detection on, the default) and restart Studio. The evaluate endpoint and the spend anomaly routes
+   answer 404, and the navigation entry is gone. Without
+   `SPEND_ANOMALIES_TEST_HARNESS`, the evaluate endpoint does not exist.
+
 ## Troubleshooting
 
 ### Tests Timeout
@@ -317,6 +547,64 @@ go test -v -run TestMyFunction ./path/to/package/...
 # With enterprise tag
 go test -v -tags enterprise -run TestMyFunction ./path/to/package/...
 ```
+
+## Projects (TAS-78/79/80)
+
+Projects are specified in [features/Projects.md](features/Projects.md). They are Enterprise, so most of their behavior is tested with `-tags enterprise`. The Community Edition stub is tested without the tag.
+
+### Unit and Postgres tests
+
+| What | Where |
+|---|---|
+| Budget code rules, settings defaults, `KeepProjectID`, budget helpers | `models/project_test.go` |
+| Budget code uniqueness (live rows, without regard to case), partial unique indexes (one pending invite per user or email, one personal key per user), the App project guard | `models/project_test.go`, the `*_Postgres` tests |
+| Community Edition stub: every management call is 402, the request path has no projects, error codes and statuses | `services/projects/community_test.go` |
+
+The `*_Postgres` tests run in the `studio` suite of `scripts/ci-postgres-tests.sh` (package `./models/`). Run them locally against a disposable Postgres:
+
+```bash
+docker run -d --name projects-pg -p 127.0.0.1:55470:5432 -e POSTGRES_PASSWORD=postgres postgres:16
+DATABASE_URL='postgres://postgres:postgres@127.0.0.1:55470/postgres?sslmode=disable' PGTEST_REQUIRED=1 \
+  go test -count=1 -run 'Project' ./models/
+go test -count=1 ./services/projects/
+```
+
+`PGTEST_REQUIRED=1` fails instead of skipping when the database is missing. In a pull request, check the "Go Postgres Tests" job log for `--- PASS: Test...Project..._Postgres` lines: a skipped test shows `--- SKIP`.
+
+A schema change to a project table needs `make schema-golden` (Studio tables in `models/testdata/schema/`, edge tables in `microgateway/internal/database/testdata/schema/`).
+
+### Live checks on the dev stack
+
+Attribution, enforcement and personal keys are App-keyed and cross the gateway, the analytics writer and the edge sync, so they are also checked end to end on the dev stack:
+
+1. Start the full Enterprise stack with a Microgateway: `make dev-full-ent` (Studio API `:8080`, embedded gateway `:9090`, Microgateway `:8081` in namespace `default`). The dev database is shared, so record starting counts (for example `select max(id) from llm_chat_records`) and measure only rows after them.
+2. Log in as a **probe account** (for example `probe-projects@tyk.io`, registered and then promoted to administrator in the dev database), never as an account a person is using: Studio keeps one session per user, so a script login logs that person out. Create member probes through `POST /api/v1/users` with `email_verified: true`, and use each probe's API key (`POST /common/me/api-key/roll`) for its calls.
+3. Point a test LLM at a deterministic upstream on `midsommar-dev-network`: an OpenAI-shaped server that answers fixed `usage` figures, so every request has a known cost under a test model price, and that logs the headers it receives. The upstream must never see `X-Tyk-Project`.
+4. Create a project, invite the probes, accept as each probe, and read the member key from the portal API. Send requests through the embedded gateway and the Microgateway with the member key, a pinned ordinary App's key and a personal key, with and without `X-Tyk-Project`, and check the status, the error code and the `X-Tyk-Project` response header against the table in features/Projects.md section 5.
+5. For edge checks, push the namespace (`POST /api/v1/namespaces/default/reload`) and wait for `GET /api/v1/sync/status/default` to show the edge in sync before sending requests. For the old-edge checks, run a second Enterprise Microgateway built from a commit before the edge projects work, against the same hub and namespace: member and pinned App keys and project ceilings must work, and personal keys must be refused.
+
+Check the spend records after the requests:
+
+```sql
+-- Every record of a project App carries that project and its code; expect no rows.
+select r.id, r.app_id, a.project_id, r.project_id, r.budget_code
+from llm_chat_records r join apps a on a.id = r.app_id
+where r.id > :start and r.interaction_type <> 'chat'
+  and (r.project_id is distinct from a.project_id
+       or (r.project_id is not null and r.budget_code = '')
+       or (r.project_id is null and r.budget_code <> ''));
+
+-- Totals reconcile for any range: projects + unattributed = total, per currency.
+select currency,
+       sum(cost) filter (where project_id is not null) / 10000 as in_projects,
+       sum(cost) filter (where project_id is null) / 10000     as unattributed,
+       sum(cost) / 10000                                        as total
+from llm_chat_records
+where deleted_at is null and time_stamp >= :from and time_stamp < :to
+group by currency;
+```
+
+`llm_chat_records.cost` is stored multiplied by 10000. A re-pinned ordinary App can show records with its old project for up to a minute after the change (the stamper's cache), which the first query reports as expected rows.
 
 ## Legacy Test Commands
 

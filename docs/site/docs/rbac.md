@@ -47,7 +47,7 @@ The Owner role can only be assigned to users (not teams) and only by another Own
 
 A role can also be assigned **within a [Workspace](./workspaces)**, to a user, a service account or a team, from the Workspace's **Access** tab. It then applies only to that Workspace's objects:
 
-- Only the role's permissions on Workspace objects count there (model providers, Apps, tools, data sources, routers, catalogues and the other kinds listed in [Workspaces](./workspaces#what-is-visible-across-workspaces)). Its permissions on global resources (users, teams, roles, plugins, webhooks, edges, analytics, settings) **do not apply inside a Workspace**: give those with a global role.
+- Only the role's permissions on Workspace objects count there (model providers, Apps, tools, data sources, routers, catalogues and the other kinds listed in [Workspaces](./workspaces#what-is-visible-across-workspaces)). Its permissions on global resources (users, teams, roles, plugins, webhooks, edges, analytics, spend anomalies, settings) **do not apply inside a Workspace**: give those with a global role.
 - *Administrator* within a Workspace means everything inside that Workspace, not administration of the installation.
 - The Owner role cannot be assigned within a Workspace (`409 owner_scope_forbidden`).
 - Assigning roles within a Workspace needs `roles:write` globally.
@@ -78,6 +78,7 @@ Installed plugins with pages or resource types add their own rows to the Plugins
 |  | Proxy logs | `proxy-logs` | read | Global | sensitive |
 |  | Agent traces | `traces` | read, write, delete, execute | Global |  |
 |  | Agent trace content | `trace-content` | read | Global | sensitive |
+|  | Spend anomalies | `spend-anomalies` | read, write | Global |  |
 | Plugins | Installed plugins | `plugins` | read, write, delete, execute, publish | Global | grants access |
 |  | Marketplace | `marketplace` | read, write, delete, execute | Global |  |
 | Model management | Model providers | `llms` | read, write, delete, publish | Shared building block |  |
@@ -118,7 +119,7 @@ Installed plugins with pages or resource types add their own rows to the Plugins
 |  | Data catalogues | `data-catalogues` | read, write, delete | Owned |  |
 |  | Tool catalogues | `tool-catalogues` | read, write, delete | Owned |  |
 
-Built-in roles map onto this table as follows. **Editor** has everything except `roles`, `workspaces`, `sso-profiles`, `audit`, `exports`, `proxy-logs`, `chat-history` and `trace-content`; it only reads `users`, `groups`, `metadata` and `traces`, and has only read and execute on `plugins` and `marketplace`. **Viewer** has read on everything except `proxy-logs`, `chat-history`, `exports`, `audit`, `credentials`, `sso-profiles` and `trace-content`. **Auditor** is Viewer plus read on `audit`, `compliance`, `proxy-logs`, `chat-history` and `exports`. Owner and Administrator have everything.
+Built-in roles map onto this table as follows. **Editor** has everything except `roles`, `workspaces`, `sso-profiles`, `audit`, `exports`, `proxy-logs`, `chat-history` and `trace-content`; it only reads `users`, `groups`, `metadata`, `traces` and `spend-anomalies`, and has only read and execute on `plugins` and `marketplace`. **Viewer** has read on everything except `proxy-logs`, `chat-history`, `exports`, `audit`, `credentials`, `sso-profiles` and `trace-content`. **Auditor** is Viewer plus read on `audit`, `compliance`, `proxy-logs`, `chat-history` and `exports`. Owner and Administrator have everything.
 
 ## API
 
