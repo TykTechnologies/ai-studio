@@ -2593,6 +2593,12 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			f.Flush()
 		}
 	}
+	if !isErr && !clientGone && !streamEnded(fullResponse.Bytes(), cut) {
+		// The upstream closed the stream cleanly but before its end event:
+		// it was cut short, as if the connection had broken.
+		log.Warn().Ctx(r.Context()).Str("vendor", string(llm.Vendor)).Msg("Upstream closed the stream before its end")
+		isErr = true
+	}
 	if !isErr {
 		markStreamTokensUsed(w, r, string(llm.Vendor), resp.Header.Get("Content-Encoding"), fullResponse.Bytes())
 		p.goAnalyzeFor(r, func() {
@@ -2602,7 +2608,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				p.analyzeCutStream(llm, app, withUpstreamContentType(upstreamReq, resp), cut.because(cutClientGone), resp.StatusCode, nil, fullResponse.Bytes(), reqBody, responses)
 				return
 			}
-			p.analyzeStreamingResponse(llm, app, withUpstreamContentType(upstreamReq, resp), resp.StatusCode, fullResponse.Bytes(), reqBody, responses, time.Now(), resp.Header.Get("Content-Encoding"))
+			analyzeEndedStream(p.gatewayService, llm, app, cut, fullResponse.Bytes(), reqBody, withUpstreamContentType(upstreamReq, resp), responses, time.Now())
 		})
 
 		// Execute OnStreamComplete hook for plugins (e.g., caching)
