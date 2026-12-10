@@ -60,6 +60,14 @@ func (cv *CredentialValidator) RegisterValidator(vendor string, validator Creden
 // The middleware wraps the router, so mux route vars are not populated yet and
 // the path has to be split by hand. fixDoubleSlash runs ahead of auth, so
 // "//tools/x" cannot dodge this.
+func toolSlugFromPath(path string) string {
+	pathParts := strings.Split(path, "/")
+	if len(pathParts) >= 3 && pathParts[1] == "tools" {
+		return pathParts[2]
+	}
+	return ""
+}
+
 // mcpToolSlugFromPath returns the tool slug of an MCP transport path
 // (/tools/{slug}/mcp, /tools/{slug}/mcp/sse, /tools/{slug}/mcp/message),
 // or "" for any other path, the REST tool route /tools/{slug} included.
@@ -72,14 +80,6 @@ func mcpToolSlugFromPath(path string) string {
 	case len(rest) == 0,
 		len(rest) == 1 && (rest[0] == "sse" || rest[0] == "message"):
 		return parts[2]
-	}
-	return ""
-}
-
-func toolSlugFromPath(path string) string {
-	pathParts := strings.Split(path, "/")
-	if len(pathParts) >= 3 && pathParts[1] == "tools" {
-		return pathParts[2]
 	}
 	return ""
 }
