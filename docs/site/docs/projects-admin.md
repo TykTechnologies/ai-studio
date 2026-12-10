@@ -56,9 +56,12 @@ What each may do, **on the project they are assigned to only**:
 | Edit the project's assets | no | yes, see below | yes |
 | Set the default and per-member allocations | no | yes | yes |
 | Change the ceiling, period, enforcement; reset the period | no | no | yes |
-| Change the name or budget code; archive or delete | no | no | yes |
+| Change the name or budget code; archive or unarchive | no | no | yes |
+| Delete the project | no | no | needs `projects` delete |
 | Assign or remove Leads and Coordinators | no | no | yes |
-| Push to edges; Settings > Projects | no | no | yes |
+| Settings > Projects | no | no | needs `projects` access across the whole installation |
+
+Pushing configuration to edge gateways is not a project permission: it needs `edges` execute.
 
 **The Lead asset limit.** A Lead may add only assets they could use in an App of their own (their own catalogue entitlements in the portal), and may remove any asset. The privacy check always applies. An administrator may add any asset the Workspace allows.
 
@@ -71,11 +74,11 @@ Project Lead and Project Coordinator appear on the **Roles** page as read-only s
 Invite from the project's **Invites** tab with **Invite people**, as an administrator, Lead or Coordinator:
 
 - **Users**: people who already have an account.
-- **Email addresses**: for people without an account yet. The invite waits until they sign in with that address, provided AI Studio trusts it: accounts created through single sign-on or by an administrator are trusted, and a self-registered account once its email address is verified.
+- **Email addresses**: for people without an account yet. The invite waits until they sign in with that address, provided AI Studio trusts it: an account whose email address is verified is trusted. Single sign-on marks it verified; an administrator creating an account must turn on **Email Verified** (off by default); a self-registered account is trusted once its owner verifies the address.
 - **Allocation**: the project default, or an amount of their own (administrators and Leads only).
 - **Expires after**: 1 to 90 days, 14 by default.
 
-Invitees are told by email and in the portal. The tab lists invites by status (pending, expired, declined, revoked, accepted, or all). A pending invite can be **resent** or **revoked**. Inviting someone who is already a member is refused, and an archived project takes no new invites. A declined, revoked or expired invite can no longer be accepted (`409`, "the invite is no longer open"); send a new one.
+The tab lists invites by status (pending, expired, declined, revoked, accepted, or all). A user is told by email and in the portal; an email address gets the email only. A pending invite can be **resent** (which restarts its expiry at 14 days) or **revoked**. Inviting someone who is already a member is refused, and an archived project takes no new invites. A declined, revoked or expired invite can no longer be accepted (`409`, "the invite is no longer open"); send a new one.
 
 When someone **joins**, AI Studio creates their member App in the project's Workspace, named after the project and the member, with the project's assets, their allocation as its budget, the project's budget period and one active key, already approved. Your license limits apply: a join they would exceed is refused with the reason, and the invite stays pending. When someone **declines**, the project's Leads and Coordinators are told.
 
@@ -91,7 +94,7 @@ The **Members** tab lists each member's status, allocation, spend this period, w
 
 A removed member needs a new invite to come back. Rejoining reactivates the same member App with the project's current assets.
 
-**Member Apps are managed by the project.** The App pages, the App API, the portal and object hooks cannot change a member App's assets, project, owner, Workspace, budget, period or name, nor delete it: they get `409 managed_by_project`. Manage the member from the project instead. Binding a [token authentication](./token-authentication.md) client to a member App is allowed. Member Apps do not appear in the portal's Apps list.
+**Member Apps are managed by the project.** The App pages, the App API and the portal cannot change a member App's assets, project, owner, Workspace, budget, period or name, nor delete it: they get `409 managed_by_project`. An object hook that changes the name, owner, budget, period or assets gets the same `409`; a hook's changes to the project or Workspace are silently put back. Manage the member from the project instead. Binding a [token authentication](./token-authentication.md) client to a member App is allowed. Member Apps do not appear in the portal's Apps list.
 
 When a user is disabled or deleted, their memberships end and their personal key goes with them.
 
@@ -107,16 +110,16 @@ Edge gateways do not get the change until you push it. The tab then says how man
 
 The project's page, and Settings > Projects, warn about edge gateways serving project Apps that refuse personal project keys:
 
-- **Edges released before project support.** They also refuse requests that name a project in the `X-Tyk-Project` header. Upgrade them.
+- **Edges released before project support.** Besides refusing personal keys, they ignore the `X-Tyk-Project` header: they do not check it against the App's project and forward it to the vendor with the request, and they do not apply **Require a project**. Upgrade them.
 - **Edges without full credential sync.** They support projects but refuse personal keys (`403 personal_keys_unavailable`). Set `EDGE_CREDENTIAL_SYNC=full` on them; see [Full credential sync](./edge-gateways.md#full-credential-sync-enterprise).
 
 Project keys of member Apps and pinned Apps work on both kinds: spend is still charged to the project, and the ceiling and allocations are still enforced there.
 
 ## Pinning ordinary Apps
 
-An administrator can charge an ordinary App's spend to a project with **Charge to project** on the App form. The App keeps its own assets; only its spend moves. Re-pinning an App moves only the spend recorded after the change (give or take a minute of caching), never past spend.
+An administrator can charge an ordinary App's spend to a project with **Charge to project** on the App form (this needs permission to publish Apps and `projects` read in the App's Workspace). The App keeps its own assets; only its spend moves. Re-pinning an App moves only the spend recorded after the change (give or take a minute of caching), never past spend.
 
-A pinned App's key may send `X-Tyk-Project` naming its own project. Any other code is refused (`403 project_mismatch`). An unpinned ordinary App that sends the header is refused (`403 project_not_applicable`), so a request never silently goes uncharged.
+A pinned App's key may send `X-Tyk-Project` naming its own project. Any other code is refused (`403 project_mismatch`). An unpinned ordinary App that sends the header is refused (`403 project_not_applicable`), so a request never silently goes uncharged. Edge gateways released before project support do not make these checks (see [Older edge gateways](#older-edge-gateways)).
 
 ## Budgets and allocations
 
@@ -126,7 +129,7 @@ The **Budget** tab shows the current period, spend this period (API and chat), t
 
 **The ceiling** ("Project budget") is the most all of the project's Apps may spend together in a period: every member App and every pinned App, including removed members' Apps, chat and deleted Apps' records.
 
-- **No ceiling**, or a fixed amount. An amount of 0 refuses every request.
+- **No ceiling**, or a fixed amount. With **Block requests**, an amount of 0 refuses every request; with **Alert only** it refuses nothing and raises no alerts.
 - **Period**: monthly (the default), weekly or daily, as for [budget periods](./budgeting.md#budget-periods).
 - **At the ceiling**: **Alert only**, or **Block requests**. When blocking, every member and pinned App of the project is refused once spend reaches the ceiling, until the next period, a reset or a higher ceiling.
 - **Reset period** starts a new period now.
@@ -139,9 +142,9 @@ Only administrators change the ceiling, period and enforcement, or reset the per
 
 **Team budgets apply too.** A member App belongs to a team like any App, from its owner. Team budgets and the project ceiling apply independently: whichever refuses first refuses the request. See [How Spend Is Attributed](./spend-attribution.md).
 
-**Alerts.** At 80% and 100% of the ceiling, administrators, Leads and Coordinators are told by email and in AI Studio, once per period, and a `budget.project.threshold` event is published. `budget.project.over_allocated` is published when a change first makes allocations exceed the ceiling. A member reaching 80% or 100% of their allocation gets the usual App budget alert, which also goes to the project's Leads and Coordinators, with a `budget.project.member_threshold` event. Events can be sent to [webhooks](./webhooks.md).
+**Alerts.** At 80% and 100% of the ceiling, administrators, Leads and Coordinators are told by email and in AI Studio, once per period for each ceiling amount (changing the amount can alert again), and a `budget.project.threshold` event is published. `budget.project.over_allocated` is published when a change first makes allocations exceed the ceiling. A member reaching 80% or 100% of their allocation gets the usual App budget alert, which also goes to the project's Leads and Coordinators, with a `budget.project.member_threshold` event. Events can be sent to [webhooks](./webhooks.md).
 
-Spend in more than one currency in the same period cannot be summed, so the ceiling then refuses, as team budgets do.
+Spend in more than one currency in the same period cannot be summed, so a ceiling set to **Block requests** then refuses, as team budgets do. **Alert only** never refuses a request.
 
 ## Rate limits
 
@@ -151,9 +154,9 @@ Spend in more than one currency in the same period cannot be summed, so the ceil
 
 **Organization overview** (top of Access > Projects): spend in projects against unattributed spend, projects over budget or blocking, and a row per project with its budget code, Workspace, spend against the ceiling, forecast, allocations, members, tokens, requests, a 30-day trend and flags. Totals reconcile: for any range, the spend of all projects plus unattributed spend is the total spend.
 
-**Project Overview tab**: spend against the ceiling with the period dates, forecast, allocated and unallocated, cost per active member, spend over time by model or by member, the token mix, spend by model and LLM, API against chat, and the assets with how many members hold each. Select a member for their spend and tokens over time, the models they used and their allocation history.
+**Project Overview tab**: spend against the ceiling with the period dates, forecast, allocated and unallocated, cost per active member, spend over time by model or by member, the token mix, spend by model and LLM, API against chat, and the assets with how many members hold each. Select a member for their spend and tokens over time, the models they used and their current allocation.
 
-The **forecast** is spend so far divided by the elapsed part of the period. It appears only after the first 48 hours of the period and is labeled as an estimate.
+The **forecast** is spend so far divided by the elapsed part of the period. It appears only after the first 48 hours of the period, so never on a daily period, and not when the period's spend is in more than one currency. It is labeled as an estimate.
 
 **Exports**, on the overview and on each project's Overview tab:
 
@@ -169,7 +172,7 @@ An export covers at most 366 days. Leads and Coordinators can export their own p
 These apply to every project and edge gateway, and need `projects` access across the whole installation (a grant limited to a Workspace is not enough).
 
 - **Personal keys** (off by default). When on, a user with two or more active memberships may create one personal key and choose the project of each request with the `X-Tyk-Project` header. Turning it off suspends every personal key; turning it on again resumes them. A personal key is also suspended while its user has fewer than two active memberships, and resumes when they have two again. On edge gateways, personal keys need full credential sync (see [Older edge gateways](#older-edge-gateways)).
-- **Require a project** (off by default). When on, requests of ordinary Apps that are not charged to a project are refused (`400 project_required`), and such Apps cannot be created or approved without a project. Member Apps and pinned Apps are not affected. Pin existing ordinary Apps before turning it on.
+- **Require a project** (off by default). When on, LLM requests of ordinary Apps that are not charged to a project are refused (`400 project_required`); tool, data source and discovery requests are not. An administrator cannot create an unpinned ordinary App. Apps created self-service in the portal, or provisioned by token authentication, are created unpinned and cannot be approved until an administrator pins them. Member Apps and pinned Apps are not affected. Pin existing ordinary Apps before turning it on.
 
 The page also lists edge gateways that refuse personal keys, as above.
 
@@ -177,8 +180,8 @@ The page also lists edge gateways that refuse personal keys, as above.
 
 On a project's **Settings** tab:
 
-- **Archive** refuses the project's requests made with member keys and personal keys (`403 project_archived`), and keeps its history and reports. **Unarchive** lets its members' keys work again.
-- **Delete** (needs `projects` delete) works only for a project with no spend. A project with spend history cannot be deleted: archive it instead.
+- **Archive** switches the member Apps' keys off, so they are refused as invalid keys (`401`). Personal keys naming the project are refused with `403 project_archived`. Pinned ordinary Apps keep working. History and reports stay. **Unarchive** switches back on the member keys that archiving switched off.
+- **Delete** (needs `projects` delete) works only for a project that has no spend and never had an App: once anyone has joined or an App has been pinned to it, even if those Apps are deleted, archive it instead.
 
 ## Access reviews
 
@@ -190,4 +193,4 @@ Without Enterprise, Access > Projects opens an upgrade prompt, Settings > Projec
 
 ## API
 
-The admin endpoints are under `/api/v1/projects`, `/api/v1/project-invites`, `/api/v1/project-settings` and `/api/v1/analytics/projects`. The generated API reference (Swagger, in `docs/swagger/`) lists every endpoint with its request and response shapes.
+The admin endpoints are under `/api/v1/projects`, `/api/v1/project-invites`, `/api/v1/project-settings` `/api/v1/analytics/projects` and `/api/v1/analytics/users/{id}/projects`. The generated API reference (Swagger, in `docs/swagger/`) lists every endpoint with its request and response shapes.
