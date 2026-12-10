@@ -189,6 +189,7 @@ func main() {
 		serviceContainer.TokenBindings = tokenBindings
 		if edgeClient != nil {
 			serviceContainer.TokenClients = edgeClient
+			serviceContainer.AccessTokens = edgeClient
 		}
 		wirePluginLicensing(serviceContainer.PluginManager, licensingService)
 		
@@ -241,6 +242,9 @@ func main() {
 				})
 
 				grpcProvider.SetEdgeClient(edgeClient)
+				// An OAuth token family revoked on the control plane (a reused
+				// refresh token or code): delete its access tokens here now.
+				edgeClient.GetEventBus().Subscribe(eventbridge.OAuthTokensRevokedTopic, services.OAuthTokensRevokedHandler(db))
 
 				// /ready and microgateway_control_connected say which control
 				// endpoint the edge is on.

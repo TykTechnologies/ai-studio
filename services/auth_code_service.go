@@ -92,20 +92,20 @@ func (s *AuthCodeService) GetValidAuthCodeByCode(codeValue string) (*models.Auth
 	return &authCode, nil
 }
 
-// ErrAuthCodeNotRedeemable is returned by MarkAuthCodeAsUsed when the code
-// does not exist, has expired, or was already used (possibly by a
-// concurrent request).
+// ErrAuthCodeNotRedeemable is returned by OAuthTokenService.RedeemAuthCode
+// when the code does not exist, has expired, or was already used (possibly
+// by a concurrent request).
 var ErrAuthCodeNotRedeemable = errors.New("authorization code already used, expired or unknown")
 
-// MarkAuthCodeAsUsed redeems an authorization code. It is a single
-// conditional UPDATE, so of any number of concurrent redemptions of the same
-// code exactly one succeeds; the rest get ErrAuthCodeNotRedeemable. (It used
-// to read the code and then Save it, and two requests could both pass the
-// read.)
-func (s *AuthCodeService) MarkAuthCodeAsUsed(codeValue string) error {
-	res := s.db.Model(&models.AuthCode{}).
+// markAuthCodeUsed redeems an authorization code on db for the token family
+// familyID. It is a single conditional UPDATE, so of any number of
+// concurrent redemptions of the same code exactly one succeeds; the rest
+// get ErrAuthCodeNotRedeemable. (It used to read the code and then Save it,
+// and two requests could both pass the read.)
+func markAuthCodeUsed(db *gorm.DB, codeValue, familyID string) error {
+	res := db.Model(&models.AuthCode{}).
 		Where("code = ? AND used = ? AND expires_at > ?", models.HashOAuthSecret(codeValue), false, time.Now()).
-		Update("used", true)
+		Updates(map[string]interface{}{"used": true, "family_id": familyID})
 	if res.Error != nil {
 		return res.Error
 	}

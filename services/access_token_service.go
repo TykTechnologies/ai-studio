@@ -27,7 +27,15 @@ type CreateAccessTokenArgs struct {
 	// AppID binds the token to the app chosen at consent. A token minted without
 	// it authorises no resource at the gateway.
 	AppID *uint
+	// FamilyID is the token family (OAuthTokenService) the token belongs
+	// to, so a reused code or refresh token revokes it.
+	FamilyID string
 }
+
+// AccessTokenPrefix starts every access token CreateAccessToken mints. An
+// edge asks the control plane only about bearer tokens of this shape (it
+// does not hold a token minted after its last configuration snapshot).
+const AccessTokenPrefix = "mcpat_"
 
 // CreateAccessToken generates, stores, and returns a new access token.
 // The actual token value is also returned for immediate use.
@@ -38,6 +46,7 @@ func (s *AccessTokenService) CreateAccessToken(args CreateAccessTokenArgs) (*mod
 	if err != nil {
 		return nil, "", err
 	}
+	tokenValue = AccessTokenPrefix + tokenValue
 
 	// Only the hash is stored (models.HashOAuthSecret); the value goes to
 	// the client once.
@@ -48,6 +57,7 @@ func (s *AccessTokenService) CreateAccessToken(args CreateAccessTokenArgs) (*mod
 		Scope:     args.Scope,
 		ExpiresAt: time.Now().Add(args.ExpiresIn),
 		AppID:     args.AppID,
+		FamilyID:  args.FamilyID,
 	}
 
 	if err := s.db.Create(accessToken).Error; err != nil {

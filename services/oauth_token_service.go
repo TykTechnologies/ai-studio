@@ -1,0 +1,277 @@
+package services
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// RefreshTokenPrefix starts every refresh token the MCP OAuth token
+// endpoint issues.
+const RefreshTokenPrefix = "mcprt_"
+
+// ErrRefreshTokenInvalid is returned for a refresh token that is unknown,
+// expired or issued to another client. invalid_grant; nothing is revoked.
+var ErrRefreshTokenInvalid = errors.New("refresh token unknown, expired or issued to another client")
+
+// ErrRefreshTokenReused is returned for a refresh token that was already
+// exchanged or revoked. Its family has been revoked. invalid_grant.
+var ErrRefreshTokenReused = errors.New("refresh token already used; its token family is revoked")
+
+// OAuthTokenService issues the tokens of the MCP OAuth token endpoint
+// (C-H1): a short-lived access token and a refresh token, in a family that
+// starts at an authorization code. Each refresh rotates the refresh token.
+// Presenting a used refresh token or a used code again revokes the whole
+// family: its refresh tokens are marked revoked and its access tokens are
+// deleted.
+type OAuthTokenService struct {
+	db         *gorm.DB
+	accessTTL  time.Duration
+	refreshTTL time.Duration
+	events     eventbridge.Bus
+}
+
+// NewOAuthTokenService returns an OAuthTokenService minting access tokens
+// valid for accessTTL and refresh tokens valid for refreshTTL.
+func NewOAuthTokenService(db *gorm.DB, accessTTL, refreshTTL time.Duration) *OAuthTokenService {
+	return &OAuthTokenService{db: db, accessTTL: accessTTL, refreshTTL: refreshTTL}
+}
+
+// WithEvents has RevokeFamily raise oauth.tokens.revoked on bus, so edges
+// delete the revoked access tokens they hold (eventbridge.OAuthTokensRevoked).
+func (s *OAuthTokenService) WithEvents(bus eventbridge.Bus) *OAuthTokenService {
+	s.events = bus
+	return s
+}
+
+// IssuedTokens is what the token endpoint returns to the client. The values
+// are never stored; only their hashes are.
+type IssuedTokens struct {
+	AccessToken  string
+	RefreshToken string
+	ExpiresIn    time.Duration
+	Scope        string
+}
+
+// tokenGrant is what a family's tokens are bound to.
+type tokenGrant struct {
+	familyID string
+	clientID string
+	userID   uint
+	appID    *uint
+	scope    string
+}
+
+// RedeemAuthCode redeems code (looked up and checked by the caller as
+// authCode) and issues the first tokens of a new family. The code is
+// marked used, with the family, in the same transaction that stores the
+// tokens. A code that is already used, expired or unknown gives
+// ErrAuthCodeNotRedeemable; the caller then calls RevokeReusedAuthCode.
+func (s *OAuthTokenService) RedeemAuthCode(codeValue string, authCode *models.AuthCode) (*IssuedTokens, error) {
+	grant := tokenGrant{
+		familyID: uuid.NewString(),
+		clientID: authCode.ClientID,
+		userID:   authCode.UserID,
+		appID:    authCode.AppID,
+		scope:    authCode.Scope,
+	}
+	var issued *IssuedTokens
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := markAuthCodeUsed(tx, codeValue, grant.familyID); err != nil {
+			return err
+		}
+		var err error
+		issued, err = s.issue(tx, grant)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return issued, nil
+}
+
+// RevokeReusedAuthCode revokes the family of an authorization code that
+// was presented again after it was redeemed (RFC 6749 section 4.1.2). A
+// code that is unknown, unused or carries no family revokes nothing.
+// It returns the hashes of the access tokens it deleted.
+func (s *OAuthTokenService) RevokeReusedAuthCode(codeValue string) ([]string, error) {
+	var authCode models.AuthCode
+	err := s.db.Where("code = ?", models.HashOAuthSecret(codeValue)).First(&authCode).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !authCode.Used || authCode.FamilyID == "" {
+		return nil, nil
+	}
+	return s.RevokeFamily(authCode.FamilyID)
+}
+
+// FindRefreshToken returns the refresh token with value refreshValue,
+// whatever its state, or ErrRefreshTokenInvalid when there is none.
+func (s *OAuthTokenService) FindRefreshToken(refreshValue string) (*models.RefreshToken, error) {
+	var rt models.RefreshToken
+	err := s.db.Where("token_hash = ?", models.HashOAuthSecret(refreshValue)).First(&rt).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrRefreshTokenInvalid
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &rt, nil
+}
+
+// Refresh exchanges refreshValue, a token of rt (from FindRefreshToken,
+// already checked by the caller against the client, user and App), for a
+// new access token and refresh token in the same family.
+//
+// The exchange is one conditional UPDATE, so of concurrent exchanges of one
+// token exactly one succeeds. A token that was already used or revoked
+// revokes its family and gives ErrRefreshTokenReused; an expired one gives
+// ErrRefreshTokenInvalid and revokes nothing.
+func (s *OAuthTokenService) Refresh(refreshValue string, rt *models.RefreshToken) (*IssuedTokens, error) {
+	if rt.UsedAt != nil || rt.RevokedAt != nil {
+		return nil, s.reused(rt.FamilyID)
+	}
+	now := time.Now()
+	if !now.Before(rt.ExpiresAt) {
+		return nil, ErrRefreshTokenInvalid
+	}
+	var issued *IssuedTokens
+	errLostRace := errors.New("refresh token exchanged concurrently")
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&models.RefreshToken{}).
+			Where("token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?", models.HashOAuthSecret(refreshValue), now).
+			Update("used_at", now)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return errLostRace
+		}
+		var err error
+		issued, err = s.issue(tx, tokenGrant{
+			familyID: rt.FamilyID,
+			clientID: rt.ClientID,
+			userID:   rt.UserID,
+			appID:    rt.AppID,
+			scope:    rt.Scope,
+		})
+		return err
+	})
+	if errors.Is(err, errLostRace) {
+		// Another request exchanged (or revoked) it between the read and
+		// the UPDATE: the token has been presented twice.
+		return nil, s.reused(rt.FamilyID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return issued, nil
+}
+
+// reused revokes familyID after a reused refresh token and returns
+// ErrRefreshTokenReused, or the revocation's error.
+func (s *OAuthTokenService) reused(familyID string) error {
+	if _, err := s.RevokeFamily(familyID); err != nil {
+		return fmt.Errorf("revoking the token family of a reused refresh token: %w", err)
+	}
+	return ErrRefreshTokenReused
+}
+
+// RevokeFamily revokes every token of familyID: its refresh tokens are
+// marked revoked and its access tokens are deleted. It returns the stored
+// hashes (models.HashOAuthSecret) of the access tokens it deleted, and
+// tells the edges (WithEvents) about those that had not expired yet.
+func (s *OAuthTokenService) RevokeFamily(familyID string) ([]string, error) {
+	if familyID == "" {
+		return nil, nil
+	}
+	var deleted []models.AccessToken
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&models.RefreshToken{}).
+			Where("family_id = ? AND revoked_at IS NULL", familyID).
+			Update("revoked_at", time.Now()).Error; err != nil {
+			return err
+		}
+		if err := tx.Unscoped().Select("token", "expires_at").
+			Where("family_id = ?", familyID).Find(&deleted).Error; err != nil {
+			return err
+		}
+		return tx.Unscoped().Where("family_id = ?", familyID).Delete(&models.AccessToken{}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	hashes := make([]string, 0, len(deleted))
+	var live []string
+	now := time.Now()
+	for _, t := range deleted {
+		hashes = append(hashes, t.Token)
+		if h, ok := strings.CutPrefix(t.Token, models.OAuthSecretHashPrefix); ok && now.Before(t.ExpiresAt) {
+			live = append(live, h)
+		}
+	}
+	s.publishRevoked(live)
+	return hashes, nil
+}
+
+// publishRevoked raises oauth.tokens.revoked for the edges. It is best
+// effort: an edge that misses it drops the tokens at its next snapshot.
+func (s *OAuthTokenService) publishRevoked(hexHashes []string) {
+	if s.events == nil || len(hexHashes) == 0 {
+		return
+	}
+	err := eventbridge.PublishDown(s.events, "control", eventbridge.OAuthTokensRevokedTopic,
+		eventbridge.OAuthTokensRevoked{Hashes: hexHashes})
+	if err != nil {
+		logger.Log.Warn().Err(err).Msg("oauth.tokens.revoked: the event could not be raised; edges drop the tokens at their next snapshot or the tokens' expiry")
+	}
+}
+
+// issue stores a new access token and refresh token for grant on tx.
+func (s *OAuthTokenService) issue(tx *gorm.DB, grant tokenGrant) (*IssuedTokens, error) {
+	_, accessValue, err := NewAccessTokenService(tx).CreateAccessToken(CreateAccessTokenArgs{
+		ClientID:  grant.clientID,
+		UserID:    grant.userID,
+		Scope:     grant.scope,
+		ExpiresIn: s.accessTTL,
+		AppID:     grant.appID,
+		FamilyID:  grant.familyID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	refreshValue, err := GenerateSecureRandomString(32)
+	if err != nil {
+		return nil, err
+	}
+	refreshValue = RefreshTokenPrefix + refreshValue
+	if err := tx.Create(&models.RefreshToken{
+		TokenHash: models.HashOAuthSecret(refreshValue),
+		FamilyID:  grant.familyID,
+		ClientID:  grant.clientID,
+		UserID:    grant.userID,
+		AppID:     grant.appID,
+		Scope:     grant.scope,
+		ExpiresAt: time.Now().Add(s.refreshTTL),
+	}).Error; err != nil {
+		return nil, err
+	}
+	return &IssuedTokens{
+		AccessToken:  accessValue,
+		RefreshToken: refreshValue,
+		ExpiresIn:    s.accessTTL,
+		Scope:        grant.scope,
+	}, nil
+}

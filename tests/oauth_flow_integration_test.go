@@ -378,6 +378,10 @@ func TestFullAuthorizationCodeFlowAndProxyAccess(t *testing.T) {
 	require.True(t, ok)
 	require.NotEmpty(t, accessToken)
 	require.Equal(t, "Bearer", tokenResult["token_type"])
+	// A token of its own, which expires, with a refresh token; never the App key.
+	require.True(t, strings.HasPrefix(accessToken, services.AccessTokenPrefix), "access_token is not a minted token")
+	require.Positive(t, tokenResult["expires_in"])
+	require.NotEmpty(t, tokenResult["refresh_token"])
 
 	// --- Verify Database State ---
 	authCodeSvc := services.NewAuthCodeService(testDB)

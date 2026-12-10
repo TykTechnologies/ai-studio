@@ -45,6 +45,10 @@ type GatewayServiceAdapter struct {
 	// tokens. The proxy tries every Bearer credential as an OAuth token
 	// first, and most edges hold none.
 	accessTokensPresent *database.GenCache[struct{}, bool]
+	// accessTokens looks up, on the control plane, access tokens minted
+	// after the edge's last snapshot (SetAccessTokenResolver); nil off an
+	// edge.
+	accessTokens *accessTokenLookup
 
 	// nativeStore is the edge's native API resource ledger (message
 	// batches), set by server.New; nil leaves native operations off (501).
@@ -359,6 +363,16 @@ func (a *GatewayServiceAdapter) AddUserToGroup(userID, groupID uint) error {
 	return fmt.Errorf("user group management not supported in microgateway")
 }
 
+// SetAccessTokenResolver has GetValidAccessTokenByToken ask the control
+// plane about minted access tokens this edge does not hold (C-H1). It needs
+// the adapter's database, where the answers are stored.
+func (a *GatewayServiceAdapter) SetAccessTokenResolver(r AccessTokenResolver) {
+	if a.db == nil || r == nil {
+		return
+	}
+	a.accessTokens = newAccessTokenLookup(r, a.db)
+}
+
 // GetValidAccessTokenByToken validates an OAuth access token from local SQLite
 // Uses SHA-256 hash for O(1) indexed lookup instead of iterating all tokens
 func (a *GatewayServiceAdapter) GetValidAccessTokenByToken(token string) (*models.AccessToken, error) {
@@ -367,15 +381,13 @@ func (a *GatewayServiceAdapter) GetValidAccessTokenByToken(token string) (*model
 	}
 
 	// Most edges hold no OAuth tokens: skip the per-token lookup then. Only
-	// the config sync writes access_tokens, and it invalidates this answer.
+	// the config sync and the control plane lookup below write
+	// access_tokens, and they invalidate this answer.
 	present, err := a.accessTokensPresent.Load(struct{}{}, func() (bool, error) {
 		var ids []uint
 		err := a.db.Model(&database.AccessTokenEdge{}).Limit(1).Pluck("id", &ids).Error
 		return len(ids) > 0, err
 	})
-	if err == nil && !present {
-		return nil, fmt.Errorf("invalid or expired access token")
-	}
 
 	// Compute SHA-256 hash of the presented token for indexed lookup
 	h := sha256.Sum256([]byte(token))
@@ -383,9 +395,23 @@ func (a *GatewayServiceAdapter) GetValidAccessTokenByToken(token string) (*model
 
 	// Direct indexed lookup by hash + expiry check (O(1) instead of scanning all tokens)
 	var dbToken database.AccessTokenEdge
-	if err := a.db.Where("token_hash = ? AND expires_at > ?", tokenHash, time.Now()).
-		First(&dbToken).Error; err != nil {
-		return nil, fmt.Errorf("invalid or expired access token")
+	found := false
+	if err != nil || present {
+		found = a.db.Where("token_hash = ? AND expires_at > ?", tokenHash, time.Now()).
+			First(&dbToken).Error == nil
+	}
+	if !found {
+		// A token minted after this edge's last snapshot is not here yet:
+		// ask the control plane. Only minted tokens are asked about, so app
+		// keys presented as Bearer credentials cost no round trip.
+		if a.accessTokens == nil || !strings.HasPrefix(token, services.AccessTokenPrefix) {
+			return nil, fmt.Errorf("invalid or expired access token")
+		}
+		row, err := a.accessTokens.lookup(tokenHash)
+		if err != nil {
+			return nil, err
+		}
+		dbToken = *row
 	}
 
 	at := &models.AccessToken{
