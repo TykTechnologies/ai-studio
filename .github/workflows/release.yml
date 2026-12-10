@@ -352,6 +352,22 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{version}}
           labels: "org.opencontainers.image.title=${{ matrix.component }} (${{ matrix.edition }})\norg.opencontainers.image.description=Tyk AI ${{ matrix.component == 'studio' && 'Studio' || 'Microgateway' }} (${{ matrix.edition }})\norg.opencontainers.image.vendor=tyk.io\norg.opencontainers.image.version=${{ github.ref_name }}\n"
+      # Each image is scanned before it is pushed: the amd64 image is built
+      # and loaded, and a fixable CRITICAL finding that
+      # security/accepted-risks.json does not list fails the release.
+      -
+        name: Build the image (amd64) for the scan
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: "midsommar/dist"
+          platforms: linux/amd64
+          file: midsommar/${{ matrix.dockerfile }}
+          load: true
+          push: false
+          tags: image-scan:${{ github.run_id }}
+      -
+        name: Scan the image
+        run: scripts/trivy-image-scan.sh image-scan:${{ github.run_id }}
       -
         name: push image to prod
         id: push
@@ -411,16 +427,7 @@ jobs:
       -
         name: Scan the FIPS image
         if: matrix.fips_docker_image != ''
-        # The scanner gets only the saved image, not the Docker socket (this
-        # job is logged in to Docker Hub), and is pinned by digest.
-        run: |
-          mkdir -p fips-scan
-          docker save fips-check:${{ github.run_id }} -o fips-scan/image.tar
-          docker run --rm -v "$PWD/fips-scan:/work:ro" \
-            aquasec/trivy:0.58.1@sha256:ab70a02200597efa04748f210f793936eb647cbcdb0ea69cc30b226d6f5a22c7 \
-            image --no-progress --severity HIGH,CRITICAL --ignore-unfixed --exit-code 0 \
-            --input /work/image.tar
-          rm -rf fips-scan
+        run: scripts/trivy-image-scan.sh fips-check:${{ github.run_id }}
       -
         name: Push the FIPS image
         id: fips_push

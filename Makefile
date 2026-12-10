@@ -648,6 +648,10 @@ fips-guard: ## Check first-party Go code adds no non-FIPS-approved crypto (allow
 	@scripts/fips-guard.sh --self-test
 	@scripts/fips-guard.sh
 
+.PHONY: govulncheck
+govulncheck: ## govulncheck the CE, EE and Microgateway builds; fails on a called vulnerability not in security/accepted-risks.json (CE_ONLY=1 skips EE)
+	@scripts/govulncheck.sh
+
 .PHONY: logging-guard
 logging-guard: ## Check the control-plane packages log only through the logger package (an embedding host's logger)
 	@scripts/logging-guard.sh
