@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -32,7 +31,7 @@ func TestSendAnalyticsPulse_DecisionFieldsPersisted(t *testing.T) {
 		},
 	}
 
-	resp, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	resp, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 	time.Sleep(200 * time.Millisecond) // async analytics

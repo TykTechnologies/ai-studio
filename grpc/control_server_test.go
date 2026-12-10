@@ -369,7 +369,7 @@ func TestControlServer_authenticate(t *testing.T) {
 				ctx = metadata.NewIncomingContext(ctx, md)
 			}
 
-			err := server.authenticate(ctx)
+			authCtx, err := server.authenticate(ctx)
 
 			if tt.expectErr {
 				assert.Error(t, err)
@@ -380,6 +380,8 @@ func TestControlServer_authenticate(t *testing.T) {
 				}
 			} else {
 				assert.NoError(t, err)
+				// The shared token authenticates the default namespace.
+				assert.Equal(t, "default", edgeNamespace(authCtx))
 			}
 		})
 	}
@@ -453,6 +455,9 @@ func TestControlServer_encryptForMicrogateway_NoKey(t *testing.T) {
 // TestControlServer_RegisterEdge tests edge registration functionality
 func TestControlServer_RegisterEdge(t *testing.T) {
 	server, db := setupTestServer(t, nil)
+	// The namespace a token for "test-namespace" is for: CE forces
+	// "default", Enterprise keeps it.
+	tokenNS := server.edgeManagementService.GetNamespaceForEdge("test-namespace")
 
 	tests := []struct {
 		name       string
@@ -501,7 +506,7 @@ func TestControlServer_RegisterEdge(t *testing.T) {
 				// Create existing edge
 				edge := models.EdgeInstance{
 					EdgeID:    "edge-002",
-					Namespace: "test-namespace",
+					Namespace: tokenNS,
 					Version:   "1.0.0",
 					Status:    models.EdgeStatusDisconnected,
 				}
@@ -523,7 +528,7 @@ func TestControlServer_RegisterEdge(t *testing.T) {
 				tt.setupDB()
 			}
 
-			ctx := context.Background()
+			ctx := edgeCtx(tokenNS)
 			response, err := server.RegisterEdge(ctx, tt.request)
 
 			if tt.expectErr {
@@ -569,7 +574,7 @@ func TestControlServer_UnregisterEdge(t *testing.T) {
 	}
 	db.Create(&edge)
 
-	ctx := context.Background()
+	ctx := edgeCtx("test")
 	req := &pb.EdgeUnregistrationRequest{
 		EdgeId: "edge-test",
 		Reason: "shutdown",
@@ -639,7 +644,7 @@ func TestControlServer_SendHeartbeat(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := edgeCtx("test")
 			response, err := server.SendHeartbeat(ctx, tt.request)
 
 			if tt.expectErr {
@@ -810,7 +815,7 @@ func TestControlServer_ValidateToken(t *testing.T) {
 				tt.setupDB()
 			}
 
-			ctx := context.Background()
+			ctx := requestCtx("test")
 			response, err := server.ValidateToken(ctx, tt.request)
 
 			if tt.expectErr {
@@ -839,6 +844,7 @@ func TestControlServer_ValidateToken(t *testing.T) {
 func TestControlServer_ValidateToken_PullOnMissAppSync(t *testing.T) {
 	t.Run("includes app for global namespace app", func(t *testing.T) {
 		server, db := setupTestServer(t, nil)
+		server.edgeManagementService = passthroughNamespaces{} // Enterprise: namespaces kept
 
 		// Create app with global namespace (empty string)
 		credential := &models.Credential{
@@ -865,7 +871,7 @@ func TestControlServer_ValidateToken_PullOnMissAppSync(t *testing.T) {
 		db.Create(app)
 		db.Save(app) // Save to persist LLM associations
 
-		ctx := context.Background()
+		ctx := edgeCtx("any-namespace")
 		response, err := server.ValidateToken(ctx, &pb.TokenValidationRequest{
 			Token:         "global-app-token",
 			EdgeId:        "edge-001",
@@ -881,6 +887,7 @@ func TestControlServer_ValidateToken_PullOnMissAppSync(t *testing.T) {
 
 	t.Run("includes app when namespace matches exactly", func(t *testing.T) {
 		server, db := setupTestServer(t, nil)
+		server.edgeManagementService = passthroughNamespaces{} // Enterprise: namespaces kept
 
 		// Create app with specific namespace
 		credential := &models.Credential{
@@ -904,7 +911,7 @@ func TestControlServer_ValidateToken_PullOnMissAppSync(t *testing.T) {
 		db.Create(app)
 		db.Save(app)
 
-		ctx := context.Background()
+		ctx := edgeCtx("region-eu")
 		response, err := server.ValidateToken(ctx, &pb.TokenValidationRequest{
 			Token:         "namespaced-app-token",
 			EdgeId:        "edge-001",
@@ -919,6 +926,7 @@ func TestControlServer_ValidateToken_PullOnMissAppSync(t *testing.T) {
 
 	t.Run("excludes app when namespace does not match", func(t *testing.T) {
 		server, db := setupTestServer(t, nil)
+		server.edgeManagementService = passthroughNamespaces{} // Enterprise: namespaces kept
 
 		// Create app with specific namespace
 		credential := &models.Credential{
@@ -937,22 +945,26 @@ func TestControlServer_ValidateToken_PullOnMissAppSync(t *testing.T) {
 		}
 		db.Create(app)
 
-		ctx := context.Background()
+		ctx := edgeCtx("region-eu")
 		response, err := server.ValidateToken(ctx, &pb.TokenValidationRequest{
 			Token:         "mismatched-app-token",
 			EdgeId:        "edge-001",
 			EdgeNamespace: "region-eu", // Different namespace
 		})
 
+		// Another namespace's key is answered as an unknown one: nothing
+		// about its App (E-H4, hna2).
 		require.NoError(t, err)
-		assert.True(t, response.Valid)
-		assert.Nil(t, response.App, "Mismatched namespace app should NOT be included in response")
-		// But AppId should still be returned for basic validation
-		assert.Equal(t, uint32(app.ID), response.AppId)
+		assert.False(t, response.Valid)
+		assert.Equal(t, "Invalid token", response.ErrorMessage)
+		assert.Nil(t, response.App)
+		assert.Zero(t, response.AppId)
+		assert.Empty(t, response.AppName)
 	})
 
 	t.Run("app includes llm ids", func(t *testing.T) {
 		server, db := setupTestServer(t, nil)
+		server.edgeManagementService = passthroughNamespaces{} // Enterprise: namespaces kept
 
 		credential := &models.Credential{
 			KeyID:  "llm-test-key-id",
@@ -981,7 +993,7 @@ func TestControlServer_ValidateToken_PullOnMissAppSync(t *testing.T) {
 		db.Create(app)
 		db.Save(app)
 
-		ctx := context.Background()
+		ctx := edgeCtx("test")
 		response, err := server.ValidateToken(ctx, &pb.TokenValidationRequest{
 			Token:         "llm-test-token",
 			EdgeId:        "edge-001",
@@ -1309,7 +1321,7 @@ func TestControlServer_GetFullConfiguration(t *testing.T) {
 	namespace := "test"
 	createTestLLMs(db, namespace)
 
-	ctx := context.Background()
+	ctx := requestCtx(namespace)
 	req := &pb.ConfigurationRequest{
 		EdgeNamespace: namespace,
 	}
@@ -1589,7 +1601,7 @@ func TestControlServer_SendAnalyticsPulse(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := requestCtx("test")
 			response, err := server.SendAnalyticsPulse(ctx, tt.request)
 
 			assert.NoError(t, err)
@@ -1622,7 +1634,7 @@ func TestControlServer_ConcurrentConnections(t *testing.T) {
 		go func(index int) {
 			defer wg.Done()
 
-			ctx := context.Background()
+			ctx := requestCtx("test")
 			req := &pb.EdgeRegistrationRequest{
 				EdgeId:        "edge-" + string(rune(index+'A')),
 				EdgeNamespace: "test",

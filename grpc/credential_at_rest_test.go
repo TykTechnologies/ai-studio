@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -37,7 +36,7 @@ func TestValidateToken_ComparesHashesWithoutReadingTheSecret(t *testing.T) {
 		require.True(t, secrets.IsDataKeyValue(stored.Secret))
 
 		validate := func(token string) *pb.TokenValidationResponse {
-			resp, err := server.ValidateToken(context.Background(), &pb.TokenValidationRequest{Token: token, EdgeId: "edge-1"})
+			resp, err := server.ValidateToken(edgeCtx("default"), &pb.TokenValidationRequest{Token: token, EdgeId: "edge-1"})
 			require.NoError(t, err)
 			return resp
 		}

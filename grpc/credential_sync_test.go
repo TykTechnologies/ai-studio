@@ -42,7 +42,7 @@ func TestSyncCredentials_UnimplementedWithoutAHandler(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(server.Stop)
 
-		stream := &pageStream{ctx: context.Background()}
+		stream := &pageStream{ctx: edgeCtx("default")}
 		err = server.SyncCredentials(&pb.CredentialSyncRequest{EdgeId: "e", HashVersion: "v1"}, stream)
 		assert.Equal(t, codes.Unimplemented, status.Code(err))
 		assert.Empty(t, stream.pages)

@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -28,7 +27,7 @@ func TestSendAnalyticsPulse_CaptureGatewayEventsBounded(t *testing.T) {
 			Type: agenttrace.GatewayEventAttempt, Outcome: agenttrace.OutcomeError, Name: strings.Repeat("m", 1024),
 		})
 	}
-	resp, err := server.SendAnalyticsPulse(context.Background(), capturePulse(1, ev))
+	resp, err := server.SendAnalyticsPulse(edgeCtx("default"), capturePulse(1, ev))
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 

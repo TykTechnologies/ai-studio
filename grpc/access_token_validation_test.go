@@ -60,9 +60,11 @@ func (w *accessTokenWorld) app(t *testing.T, name, namespace string) *models.App
 // fault.
 func TestControlServer_ValidateAccessToken(t *testing.T) {
 	server, db := licensedTestServer(t, 1)
-	ctx := context.Background()
-	for _, e := range [][2]string{{"edge-a", "team-a"}, {"edge-b", "team-b"}, {"edge-d", "default"}} {
-		_, err := server.RegisterEdge(ctx, &pb.EdgeRegistrationRequest{EdgeId: e[0], EdgeNamespace: e[1], Version: "1.0.0"})
+	// Each edge calls with a credential for its own namespace.
+	// Registered in order: team-a takes the one namespace slot, team-b none.
+	edgeNS := map[string]string{"edge-a": "team-a", "edge-b": "team-b", "edge-d": "default"}
+	for _, id := range []string{"edge-a", "edge-b", "edge-d"} {
+		_, err := server.RegisterEdge(edgeCtx(edgeNS[id]), &pb.EdgeRegistrationRequest{EdgeId: id, EdgeNamespace: edgeNS[id], Version: "1.0.0"})
 		require.NoError(t, err)
 	}
 
@@ -78,7 +80,7 @@ func TestControlServer_ValidateAccessToken(t *testing.T) {
 
 	validate := func(t *testing.T, hash, edgeID string) *pb.AccessTokenValidationResponse {
 		t.Helper()
-		resp, err := server.ValidateAccessToken(ctx, &pb.AccessTokenValidationRequest{TokenHash: hash, EdgeId: edgeID, EdgeNamespace: "spoofed"})
+		resp, err := server.ValidateAccessToken(edgeCtx(edgeNS[edgeID]), &pb.AccessTokenValidationRequest{TokenHash: hash, EdgeId: edgeID})
 		require.NoError(t, err)
 		return resp
 	}
@@ -121,6 +123,37 @@ func TestControlServer_ValidateAccessToken(t *testing.T) {
 	t.Run("another namespace's token is not_found", func(t *testing.T) {
 		issued, _ := w.mint(t, teamApp.ID)
 		requireNotFound(t, validate(t, edgeHash(issued.AccessToken), "edge-d"))
+	})
+
+	// The namespace is the credential's, never the request's (vhgj.163):
+	// a request naming another namespace, or another namespace's edge, is
+	// refused, and a request naming none is answered for the credential's.
+	t.Run("cross-namespace requests", func(t *testing.T) {
+		issued, _ := w.mint(t, teamApp.ID)
+		hash := edgeHash(issued.AccessToken)
+		call := func(ctx context.Context, edgeID, ns string) (*pb.AccessTokenValidationResponse, error) {
+			return server.ValidateAccessToken(ctx, &pb.AccessTokenValidationRequest{TokenHash: hash, EdgeId: edgeID, EdgeNamespace: ns})
+		}
+
+		resp, err := call(edgeCtx("default"), "edge-d", "team-a")
+		assert.Equal(t, codes.PermissionDenied, status.Code(err), "a default credential naming team-a")
+		assert.Nil(t, resp)
+
+		resp, err = call(edgeCtx("default"), "edge-a", "")
+		assert.Equal(t, codes.PermissionDenied, status.Code(err), "a default credential acting for team-a's edge")
+		assert.Nil(t, resp)
+
+		resp, err = call(edgeCtx("default"), "", "")
+		require.NoError(t, err)
+		requireNotFound(t, resp)
+
+		resp, err = call(context.Background(), "edge-a", "team-a")
+		assert.Equal(t, codes.Unauthenticated, status.Code(err), "no edge identity")
+		assert.Nil(t, resp)
+
+		resp, err = call(edgeCtx("team-a"), "", "team-a")
+		require.NoError(t, err)
+		assert.True(t, resp.Valid, resp.ErrorMessage)
 	})
 
 	t.Run("malformed and unknown hashes", func(t *testing.T) {
@@ -180,7 +213,7 @@ func TestControlServer_ValidateAccessToken(t *testing.T) {
 
 	t.Run("a database fault is an error, not a refusal", func(t *testing.T) {
 		require.NoError(t, db.Exec("DROP TABLE access_tokens").Error)
-		resp, err := server.ValidateAccessToken(ctx, &pb.AccessTokenValidationRequest{TokenHash: edgeHash("mcpat_x"), EdgeId: "edge-a"})
+		resp, err := server.ValidateAccessToken(edgeCtx("team-a"), &pb.AccessTokenValidationRequest{TokenHash: edgeHash("mcpat_x"), EdgeId: "edge-a"})
 		require.Error(t, err)
 		assert.Equal(t, codes.Internal, status.Code(err))
 		assert.Nil(t, resp)

@@ -42,7 +42,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -391,18 +390,12 @@ func (s *ControlServer) entitlementsService() entitlements.Service {
 }
 
 // admitNamespace claims a licensed slot for ns if it has none and one is
-// free, and records the outcome on every edge in ns. from is the namespace
-// the edge was registered in before, when it re-registers in another one
-// (its slot may move with it). A failure to decide is treated as
+// free, and records the outcome on every edge in ns. An edge never moves
+// between namespaces (it is bound to the one it registered in), so there
+// is no slot to move with it. A failure to decide is treated as
 // unlicensed.
-func (s *ControlServer) admitNamespace(edgeID, from, ns string) bool {
-	var licensed bool
-	var err error
-	if from != "" && models.CanonicalNamespace(from) != models.CanonicalNamespace(ns) {
-		licensed, err = s.entitlementsService().MoveNamespace(s.db, edgeID, from, ns)
-	} else {
-		licensed, err = s.entitlementsService().AdmitNamespace(s.db, ns)
-	}
+func (s *ControlServer) admitNamespace(ns string) bool {
+	licensed, err := s.entitlementsService().AdmitNamespace(s.db, ns)
 	if err != nil {
 		logger.Log.Error().Err(err).Str("namespace", ns).Msg("Failed to check the namespace's licence; treating it as unlicensed")
 		licensed = false
@@ -560,10 +553,12 @@ var stopGracePeriod = 10 * time.Second
 
 // RegisterEdge handles edge instance registration
 func (s *ControlServer) RegisterEdge(ctx context.Context, req *pb.EdgeRegistrationRequest) (*pb.EdgeRegistrationResponse, error) {
-	// Normalize namespace through edge management service
-	// CE: Always returns "default" (silent enforcement)
-	// ENT: Returns requested namespace or "default" if empty
-	namespace := s.edgeManagementService.GetNamespaceForEdge(req.EdgeNamespace)
+	// The namespace is the credential's (CE: always "default"). A request
+	// naming another one is refused.
+	namespace, err := s.requestNamespace(ctx, req.EdgeNamespace)
+	if err != nil {
+		return nil, err
+	}
 
 	logger.Log.Debug().
 		Str("edge_id", req.EdgeId).
@@ -577,12 +572,11 @@ func (s *ControlServer) RegisterEdge(ctx context.Context, req *pb.EdgeRegistrati
 
 	// Create or update edge instance in database
 	var edgeInstance models.EdgeInstance
-	err := edgeInstance.GetByEdgeID(s.db, req.EdgeId)
+	err = edgeInstance.GetByEdgeID(s.db, req.EdgeId)
 	if err != nil && err != gorm.ErrRecordNotFound {
 		return nil, status.Error(codes.Internal, "failed to check edge instance")
 	}
 
-	previousNamespace := "" // set when the edge was registered before
 	if err == gorm.ErrRecordNotFound {
 		// Create new edge instance
 		edgeInstance = models.EdgeInstance{
@@ -608,9 +602,15 @@ func (s *ControlServer) RegisterEdge(ctx context.Context, req *pb.EdgeRegistrati
 			return nil, status.Error(codes.Internal, "failed to create edge instance")
 		}
 	} else {
-		// Update existing edge instance
-		previousNamespace = edgeInstance.Namespace
-		edgeInstance.Namespace = namespace // Update to normalized namespace (CE: forces "default")
+		// An edge ID is bound to the namespace it registered in: the same
+		// namespace re-registers (a restart), another is refused.
+		if models.CanonicalNamespace(edgeInstance.Namespace) != namespace {
+			logger.Log.Warn().Str("edge_id", req.EdgeId).Str("registered_namespace", edgeInstance.Namespace).Str("token_namespace", namespace).
+				Msg("Edge registration refused: the edge ID is registered in another namespace")
+			return nil, status.Error(codes.PermissionDenied, edgeElsewhereMessage(req.EdgeId, edgeInstance.Namespace, namespace)+
+				"; an administrator must delete the edge before it can register in another namespace")
+		}
+		edgeInstance.Namespace = namespace // canonical spelling
 		edgeInstance.Version = req.Version
 		edgeInstance.BuildHash = req.BuildHash
 		edgeInstance.Status = models.EdgeStatusRegistered
@@ -636,7 +636,7 @@ func (s *ControlServer) RegisterEdge(ctx context.Context, req *pb.EdgeRegistrati
 
 	// An edge in a namespace over the licence registers but gets no
 	// configuration.
-	if !s.admitNamespace(req.EdgeId, previousNamespace, namespace) {
+	if !s.admitNamespace(namespace) {
 		logger.Log.Warn().Str("edge_id", req.EdgeId).Str("namespace", namespace).Msg("Edge registered in an unlicensed namespace; it gets no configuration")
 		return &pb.EdgeRegistrationResponse{
 			Success:   true,
@@ -681,20 +681,18 @@ func (s *ControlServer) RegisterEdge(ctx context.Context, req *pb.EdgeRegistrati
 
 // GetFullConfiguration retrieves a complete configuration snapshot for an edge.
 // This is the path a reload uses (microgateway RequestFullSync). The namespace
-// is resolved the way registration resolved it -- the registered edge's stored
-// namespace when the edge is known, else the normalised request namespace --
-// so an edge whose EDGE_NAMESPACE is unset ("") pulls the same snapshot its
-// heartbeat is compared against. The pulling edge is marked in sync at once,
-// as the stream ConfigRequest path does, rather than waiting for a heartbeat.
+// is the credential's; an edge ID registered in another namespace is
+// refused, and an unknown one cannot pick a namespace. The pulling edge is
+// marked in sync at once, as the stream ConfigRequest path does, rather than
+// waiting for a heartbeat.
 func (s *ControlServer) GetFullConfiguration(ctx context.Context, req *pb.ConfigurationRequest) (*pb.ConfigurationSnapshot, error) {
-	namespace := s.edgeManagementService.GetNamespaceForEdge(req.EdgeNamespace)
-	edgeKnown := false
-	if req.EdgeId != "" {
-		var edgeInstance models.EdgeInstance
-		if err := edgeInstance.GetByEdgeID(s.db, req.EdgeId); err == nil {
-			namespace = edgeInstance.Namespace
-			edgeKnown = true
-		}
+	namespace, err := s.requestNamespace(ctx, req.EdgeNamespace)
+	if err != nil {
+		return nil, err
+	}
+	edgeKnown, err := s.edgeInNamespace(ctx, namespace, req.EdgeId)
+	if err != nil {
+		return nil, err
 	}
 
 	logger.Log.Debug().
@@ -770,6 +768,9 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 	// the process.
 	recvPanicked := make(chan struct{})
 	recvDone := make(chan struct{})
+	// endStream ends the stream with an error the edge sees: a refused
+	// registration or a token revoked since the stream opened.
+	endStream := make(chan error, 1)
 	go func() {
 		defer close(recvDone)
 		defer safe.RecoverWith("edge stream receive", func() { close(recvPanicked) })
@@ -784,9 +785,17 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 			case *pb.EdgeMessage_Registration:
 				// Handle registration in stream
 				if edgeConnection == nil {
+					// The namespace is the credential's; the edge ID must
+					// not be registered in another one.
+					// Not cancelled with the stream: a stream closing during
+					// its registration is released below as before.
+					normalizedNamespace, err := s.callerNamespace(context.WithoutCancel(stream.Context()), m.Registration.EdgeNamespace, m.Registration.EdgeId)
+					if err != nil {
+						logger.Log.Warn().Err(err).Str("edge_id", m.Registration.EdgeId).Msg("Edge stream registration refused")
+						endStream <- err
+						return
+					}
 					edgeID = m.Registration.EdgeId
-					// Normalize namespace (CE: forces "default", ENT: accepts as-is)
-					normalizedNamespace := s.edgeManagementService.GetNamespaceForEdge(m.Registration.EdgeNamespace)
 
 					// Create bridge context for this connection
 					bridgeCtx, bridgeCancel := context.WithCancel(context.Background())
@@ -873,7 +882,7 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 
 					// Send registration response
 					streamMessage := "Stream connected to AI Studio"
-					if !s.admitNamespace(edgeID, "", normalizedNamespace) {
+					if !s.admitNamespace(normalizedNamespace) {
 						streamMessage += ", but " + unlicensedNamespaceMessage(normalizedNamespace)
 					}
 					response := &pb.ControlMessage{
@@ -900,6 +909,13 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 				}
 
 			case *pb.EdgeMessage_Heartbeat:
+				// A revoked edge token ends the stream at the next
+				// heartbeat, on the replica that holds it.
+				if s.edgeTokenRevoked(stream.Context()) {
+					logger.Log.Warn().Str("edge_id", edgeID).Msg("Edge token revoked; closing the edge's stream")
+					endStream <- status.Error(codes.Unauthenticated, "edge token revoked")
+					return
+				}
 				// Handle heartbeat
 				if edgeConnection != nil {
 					edgeConnection.mu.Lock()
@@ -1066,6 +1082,7 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 	case <-recvPanicked:
 		logger.Log.Error().Str("edge_id", edgeID).Msg("Ending the edge's stream after a panic handling its messages; the edge reconnects")
 		streamErr = errRecovered
+	case streamErr = <-endStream:
 	}
 
 	// When the stream has ended, let the receive loop finish the message it
@@ -1136,6 +1153,9 @@ func (s *ControlServer) SendHeartbeat(ctx context.Context, req *pb.HeartbeatRequ
 		}
 		return nil, status.Error(codes.Unavailable, "failed to look up edge instance")
 	}
+	if ns := edgeNamespace(ctx); models.CanonicalNamespace(edgeInstance.Namespace) != ns {
+		return nil, status.Error(codes.PermissionDenied, edgeElsewhereMessage(req.EdgeId, edgeInstance.Namespace, ns))
+	}
 	if err := edgeInstance.UpdateHeartbeat(s.db.WithContext(ctx)); err != nil {
 		return nil, status.Error(codes.Unavailable, "failed to record heartbeat")
 	}
@@ -1168,6 +1188,11 @@ func (s *ControlServer) GetEventBus() eventbridge.Bus {
 func (s *ControlServer) UnregisterEdge(ctx context.Context, req *pb.EdgeUnregistrationRequest) (*emptypb.Empty, error) {
 	logger.Log.Info().Str("edge_id", req.EdgeId).Str("reason", req.Reason).Msg("Edge unregistration request")
 
+	// Only an edge of the credential's namespace can be unregistered.
+	if _, err := s.edgeInNamespace(ctx, edgeNamespace(ctx), req.EdgeId); err != nil {
+		return nil, err
+	}
+
 	s.edgeMutex.Lock()
 	delete(s.edgeConnections, req.EdgeId)
 	s.edgeMutex.Unlock()
@@ -1195,13 +1220,10 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 		Msg("AI Studio control server: on-demand token validation request")
 
 	// Edges in an unlicensed namespace validate no tokens. The namespace is
-	// the registered edge's, as for its configuration.
-	edgeNamespace := s.edgeManagementService.GetNamespaceForEdge(req.EdgeNamespace)
-	if req.EdgeId != "" {
-		var edge models.EdgeInstance
-		if err := edge.GetByEdgeID(s.db, req.EdgeId); err == nil {
-			edgeNamespace = edge.Namespace
-		}
+	// the credential's, as for the edge's configuration.
+	edgeNamespace, err := s.callerNamespace(ctx, req.EdgeNamespace, req.EdgeId)
+	if err != nil {
+		return nil, err
 	}
 	if !s.namespaceLicensed(edgeNamespace) {
 		return &pb.TokenValidationResponse{Valid: false, ErrorMessage: unlicensedNamespaceMessage(edgeNamespace)}, nil
@@ -1211,7 +1233,7 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 	// Found by the secret's lookup hash: the secret is encrypted at rest,
 	// and it is not read here (nothing is decrypted to validate a key).
 	var credential models.Credential
-	err := s.db.Omit("secret").Where("secret_hash = ? AND active = ?", secrets.LookupHash(req.Token), true).
+	err = s.db.Omit("secret").Where("secret_hash = ? AND active = ?", secrets.LookupHash(req.Token), true).
 		First(&credential).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
@@ -1256,6 +1278,17 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 			ErrorMessage: "Associated app not found or inactive",
 		}, nil
 	}
+	// An App of another namespace is not served here: answered exactly as an
+	// unknown key, so an edge cannot use the hub to test other namespaces'
+	// keys or learn their Apps (E-H4).
+	if !s.shouldIncludeAppInResponse(app.Namespace, edgeNamespace) {
+		logger.Log.Info().Str("token_prefix", tokenPrefix).Str("edge_namespace", edgeNamespace).
+			Msg("AI Studio control server: credential belongs to an App of another namespace")
+		return &pb.TokenValidationResponse{
+			Valid:        false,
+			ErrorMessage: "Invalid token",
+		}, nil
+	}
 	if !app.IsActive {
 		// Said in so many words: the edge answers 403 "app is inactive" for
 		// this, as the embedded gateway does, rather than 401 for a bad key.
@@ -1281,14 +1314,14 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 		ExpiresAt: nil,                // AI Studio credentials don't expire
 	}
 
-	// Check if App should be included for pull-on-miss sync (namespace match)
-	if s.shouldIncludeAppInResponse(app.Namespace, req.EdgeNamespace) {
+	// The App for pull-on-miss sync (its namespace was checked above).
+	{
 		response.App = s.convertAppToProto(&app)
 
 		logger.Log.Debug().
 			Uint("app_id", app.ID).
 			Str("app_namespace", app.Namespace).
-			Str("edge_namespace", req.EdgeNamespace).
+			Str("edge_namespace", edgeNamespace).
 			Int("llm_count", len(app.LLMs)).
 			Msg("Including App in token validation response for pull-on-miss sync")
 	}
@@ -1312,6 +1345,11 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 		Int("compliance_events", len(req.ComplianceEvents)).
 		Int("tool_calls", len(req.ToolCalls)).
 		Msg("AI Studio control server: received analytics pulse from edge")
+
+	// Only for an edge of the credential's namespace.
+	if _, err := s.callerNamespace(ctx, req.EdgeNamespace, req.EdgeId); err != nil {
+		return nil, err
+	}
 
 	// Agent tracing capture events first: a capture-only pulse that cannot
 	// be staged fails here, before anything else is recorded.
@@ -1611,30 +1649,61 @@ func (s *ControlServer) SendPluginControlBatch(ctx context.Context, req *pb.Plug
 		Int("payloads_count", len(req.Payloads)).
 		Msg("AI Studio control server: received plugin control batch from edge")
 
+	namespace, err := s.callerNamespace(ctx, req.EdgeNamespace, req.EdgeId)
+	if err != nil {
+		return nil, err
+	}
+	// A payload for a plugin of another namespace is refused for good
+	// (Retry false); the rest of the batch is delivered.
+	outside, err := s.pluginsOutside(ctx, namespace, req.Payloads)
+	if err != nil {
+		return nil, err
+	}
+
 	var processedCount, forwardedCount uint64
 	var errors []*pb.PluginPayloadError
+	deliver := make([]*pb.PluginControlPayload, 0, len(req.Payloads))
+	deliverIndex := make([]int, 0, len(req.Payloads))
+	for i, payload := range req.Payloads {
+		if outside[payload.PluginId] {
+			logger.Log.Warn().Str("edge_id", req.EdgeId).Str("namespace", namespace).Uint32("plugin_id", payload.PluginId).
+				Msg("Edge payload refused: the plugin does not run in the edge's namespace")
+			errors = append(errors, &pb.PluginPayloadError{
+				PluginId:      payload.PluginId,
+				CorrelationId: payload.CorrelationId,
+				ErrorMessage:  fmt.Sprintf("plugin %d does not run in namespace %q", payload.PluginId, namespace),
+				PayloadIndex:  uint32(i),
+			})
+			continue
+		}
+		deliver = append(deliver, payload)
+		deliverIndex = append(deliverIndex, i)
+	}
 
 	// A replica without plugins forwards the batch in one write.
 	if s.pluginManager == nil && s.edgePayloads != nil {
-		if err := s.edgePayloads.ForwardEdgePayloads(ctx, req.Payloads); err != nil {
-			logger.Log.Warn().Err(err).Str("edge_id", req.EdgeId).Int("payloads", len(req.Payloads)).
+		if len(deliver) == 0 {
+			// Nothing left to forward.
+			logger.Log.Debug().Str("edge_id", req.EdgeId).Msg("No edge payloads left to forward")
+		} else if err := s.edgePayloads.ForwardEdgePayloads(ctx, deliver); err != nil {
+			logger.Log.Warn().Err(err).Str("edge_id", req.EdgeId).Int("payloads", len(deliver)).
 				Msg("Failed to queue edge payloads for the plugin host")
-			for i, payload := range req.Payloads {
+			for j, payload := range deliver {
 				errors = append(errors, &pb.PluginPayloadError{
 					PluginId:      payload.PluginId,
 					CorrelationId: payload.CorrelationId,
 					ErrorMessage:  fmt.Sprintf("could not queue the payload for the plugin host: %v", err),
 					Retry:         true,
-					PayloadIndex:  uint32(i),
+					PayloadIndex:  uint32(deliverIndex[j]),
 				})
 			}
 		} else {
-			processedCount = uint64(len(req.Payloads))
+			processedCount = uint64(len(deliver))
 			forwardedCount = processedCount
 		}
 	} else {
 		// Process each payload - route to corresponding plugin
-		for i, payload := range req.Payloads {
+		for j, payload := range deliver {
 			err := s.routeEdgePayloadToPlugin(ctx, payload)
 			if err != nil {
 				logger.Log.Warn().
@@ -1650,7 +1719,7 @@ func (s *ControlServer) SendPluginControlBatch(ctx context.Context, req *pb.Plug
 					CorrelationId: payload.CorrelationId,
 					ErrorMessage:  err.Error(),
 					Retry:         edgePayloadRetryable(err),
-					PayloadIndex:  uint32(i),
+					PayloadIndex:  uint32(deliverIndex[j]),
 				})
 			} else {
 				processedCount++
@@ -1773,56 +1842,24 @@ func (s *ControlServer) extractModelNameFromEvent(event *pb.AnalyticsEvent) stri
 	return "unknown-model"
 }
 
-// Authentication interceptor for unary RPCs
+// Authentication interceptor for unary RPCs: the handler's context
+// carries the edge's identity (edgeNamespace).
 func (s *ControlServer) authInterceptor(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (interface{}, error) {
-	if err := s.authenticate(ctx); err != nil {
+	ctx, err := s.authenticate(ctx)
+	if err != nil {
 		return nil, err
 	}
 	return handler(ctx, req)
 }
 
-// Authentication interceptor for streaming RPCs
+// Authentication interceptor for streaming RPCs: the stream's context
+// carries the edge's identity.
 func (s *ControlServer) streamAuthInterceptor(srv interface{}, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-	if err := s.authenticate(stream.Context()); err != nil {
+	ctx, err := s.authenticate(stream.Context())
+	if err != nil {
 		return err
 	}
-	return handler(srv, stream)
-}
-
-// authenticate checks the authentication token (supports dual-token rotation)
-func (s *ControlServer) authenticate(ctx context.Context) error {
-	// SECURITY: Fail-closed design - reject connections if no auth tokens configured
-	if s.config.AuthToken == "" && s.config.NextAuthToken == "" {
-		logger.Log.Error().Msg("🔒 SECURITY: No authentication tokens configured - rejecting connection")
-		return status.Error(codes.Unauthenticated, "authentication required but no tokens configured")
-	}
-
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return status.Error(codes.Unauthenticated, "missing metadata")
-	}
-
-	tokens := md.Get("authorization")
-	if len(tokens) == 0 {
-		return status.Error(codes.Unauthenticated, "missing authorization token")
-	}
-
-	token := tokens[0]
-
-	// Check current token (constant-time: the token is the only edge
-	// credential, jyx.67)
-	if s.config.AuthToken != "" && bearerMatches(token, s.config.AuthToken) {
-		return nil
-	}
-
-	// Check next token (for rotation)
-	if s.config.NextAuthToken != "" && bearerMatches(token, s.config.NextAuthToken) {
-		logger.Log.Debug().Msg("Edge authenticated with next token (rotation in progress)")
-		return nil
-	}
-
-	logger.Log.Warn().Msg("Authentication failed: invalid authorization token")
-	return status.Error(codes.Unauthenticated, "invalid authorization token")
+	return handler(srv, &identityStream{ServerStream: stream, ctx: ctx})
 }
 
 // snapshotApps narrows q to the Apps a snapshot for namespace carries: the

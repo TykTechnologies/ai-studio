@@ -23,11 +23,13 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tracing"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -382,6 +384,9 @@ func (c *SimpleEdgeClient) registerOn(ctx context.Context, client pb.Configurati
 	authCtx := c.createAuthContext(ctx)
 	resp, err := client.RegisterEdge(authCtx, req)
 	if err != nil {
+		if hint := credentialsRefused(err); hint != "" {
+			return nil, fmt.Errorf("registration failed: %s: %w", hint, err)
+		}
 		return nil, fmt.Errorf("registration failed: %w", err)
 	}
 
@@ -981,6 +986,8 @@ func (c *SimpleEdgeClient) categorizeStreamError(err error) string {
 	errStr := err.Error()
 
 	switch {
+	case credentialsRefused(err) != "":
+		return "CREDENTIALS_REFUSED"
 	case strings.Contains(errStr, "connection refused"):
 		return "CONNECTION_REFUSED"
 	case strings.Contains(errStr, "deadline exceeded"):
@@ -1005,6 +1012,8 @@ func (c *SimpleEdgeClient) categorizeStreamError(err error) string {
 // handleStreamError handles different categories of stream errors
 func (c *SimpleEdgeClient) handleStreamError(err error, category string) {
 	switch category {
+	case "CREDENTIALS_REFUSED":
+		log.Error().Err(err).Str("category", category).Msg(credentialsRefused(err))
 	case "CONNECTION_REFUSED", "SERVICE_UNAVAILABLE":
 		log.Error().Err(err).Str("category", category).Msg("Control server unavailable - will retry with backoff")
 	case "TIMEOUT", "KEEPALIVE_TIMEOUT":
@@ -2010,4 +2019,17 @@ func (c *SimpleEdgeClient) send(msg *pb.EdgeMessage) error {
 		return fmt.Errorf("no stream to control")
 	}
 	return stream.Send(msg)
+}
+
+// credentialsRefused explains a hub refusal of this edge's credentials
+// (E-H4): an edge token is bound to one namespace, and the legacy shared
+// token serves the default namespace only. Empty for any other error.
+func credentialsRefused(err error) string {
+	switch status.Code(err) {
+	case codes.Unauthenticated:
+		return "the hub refused this edge's token (EDGE_AUTH_TOKEN): it is unknown or has been revoked"
+	case codes.PermissionDenied:
+		return "the hub refused this edge's token (EDGE_AUTH_TOKEN) for this edge: the token is bound to another namespace than EDGE_NAMESPACE, or the edge ID is registered in another namespace"
+	}
+	return ""
 }

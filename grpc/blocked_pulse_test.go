@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -40,7 +39,7 @@ func TestEdgePulse_BlockedFlag(t *testing.T) {
 		odd.Blocked, odd.BlockType = protobuf.Bool(true), "not-a-type"
 		old := event("old-edge", 400) // no flag: an older edge
 
-		resp, err := server.SendAnalyticsPulse(context.Background(), &pb.AnalyticsPulse{
+		resp, err := server.SendAnalyticsPulse(edgeCtx("default"), &pb.AnalyticsPulse{
 			EdgeId: "edge-1", EdgeNamespace: "default", SequenceNumber: 1, TotalRecords: 5,
 			AnalyticsEvents: []*pb.AnalyticsEvent{blocked, budget, plain, odd, old},
 		})

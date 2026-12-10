@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -40,7 +39,7 @@ func TestEdgePulse_CacheWrite1h(t *testing.T) {
 				RequestTokens: 100, ResponseTokens: 50, CacheWritePromptTokens: writes, CacheWrite_1HPromptTokens: w1h,
 				TotalTokens: 100 + 50 + writes, Cost: cost, Currency: "USD", PriceMultiplier: protobuf.Float64(1), Timestamp: timestamppb.New(time.Now())}
 		}
-		resp, err := server.SendAnalyticsPulse(context.Background(), &pb.AnalyticsPulse{
+		resp, err := server.SendAnalyticsPulse(edgeCtx("default"), &pb.AnalyticsPulse{
 			EdgeId: "edge-1", EdgeNamespace: "default", SequenceNumber: 1, TotalRecords: 2,
 			// The second edge claims more 1 hour writes than writes.
 			AnalyticsEvents: []*pb.AnalyticsEvent{event("a", writes1h), event("b", writes+5)},

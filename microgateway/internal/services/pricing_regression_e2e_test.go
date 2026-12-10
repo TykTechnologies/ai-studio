@@ -38,7 +38,9 @@ type hubPulseClient struct {
 }
 
 func (c hubPulseClient) SendAnalyticsPulse(ctx context.Context, in *pb.AnalyticsPulse, _ ...grpc.CallOption) (*pb.AnalyticsPulseResponse, error) {
-	return c.hub.SendAnalyticsPulse(ctx, in)
+	// As an edge of the default namespace that authenticated with the
+	// shared token.
+	return c.hub.SendAnalyticsPulse(studiogrpc.EdgeContext(ctx, "default"), in)
 }
 
 type hubEdgeClient struct{ client hubPulseClient }

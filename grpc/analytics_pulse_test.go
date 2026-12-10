@@ -137,7 +137,7 @@ func TestSendAnalyticsPulse_BatchProcessing(t *testing.T) {
 
 	// Process the analytics pulse
 	startTime := time.Now()
-	response, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	response, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	processingTime := time.Since(startTime)
 
 	require.NoError(t, err)
@@ -208,7 +208,7 @@ func TestSendAnalyticsPulse_EmptyPulse(t *testing.T) {
 	}
 
 	// Process the empty pulse
-	response, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	response, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 
 	require.NoError(t, err)
 	assert.True(t, response.Success)
@@ -280,7 +280,7 @@ func TestSendAnalyticsPulse_ComplianceEvents(t *testing.T) {
 		},
 	}
 
-	response, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	response, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 
 	require.NoError(t, err)
 	assert.True(t, response.Success)
@@ -341,7 +341,7 @@ func TestSendAnalyticsPulse_ComplianceEventsOnly(t *testing.T) {
 		},
 	}
 
-	response, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	response, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	assert.True(t, response.Success)
 	assert.Equal(t, uint64(1), response.ProcessedRecords)
@@ -380,7 +380,7 @@ func TestSendAnalyticsPulse_ComplianceEventsWithZeroFields(t *testing.T) {
 		},
 	}
 
-	response, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	response, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	assert.True(t, response.Success)
 
@@ -409,7 +409,7 @@ func TestSendAnalyticsPulse_EmptyComplianceEvents(t *testing.T) {
 		ComplianceEvents: []*pb.ComplianceEventProto{},
 	}
 
-	response, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	response, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	assert.True(t, response.Success)
 	assert.Equal(t, uint64(0), response.ProcessedRecords)
@@ -469,7 +469,7 @@ func TestSendAnalyticsPulse_MixedAnalyticsAndCompliance(t *testing.T) {
 		},
 	}
 
-	response, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	response, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 
 	require.NoError(t, err)
 	assert.True(t, response.Success)
@@ -548,7 +548,7 @@ func BenchmarkSendAnalyticsPulse_BatchProcessing(b *testing.B) {
 		pulse := createPulse(10)
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			_, err := server.SendAnalyticsPulse(context.Background(), pulse)
+			_, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 			require.NoError(b, err)
 		}
 	})
@@ -557,7 +557,7 @@ func BenchmarkSendAnalyticsPulse_BatchProcessing(b *testing.B) {
 		pulse := createPulse(100)
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			_, err := server.SendAnalyticsPulse(context.Background(), pulse)
+			_, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 			require.NoError(b, err)
 		}
 	})
@@ -566,7 +566,7 @@ func BenchmarkSendAnalyticsPulse_BatchProcessing(b *testing.B) {
 		pulse := createPulse(1000)
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			_, err := server.SendAnalyticsPulse(context.Background(), pulse)
+			_, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 			require.NoError(b, err)
 		}
 	})

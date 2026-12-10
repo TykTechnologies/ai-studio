@@ -26,7 +26,9 @@ import (
 // presented the token is served. The same rule as the snapshot's applies:
 // a token of an App outside the edge's namespace is not_found, as is an
 // unknown, expired or revoked one, so the answer tells an edge nothing
-// about other namespaces. A token whose user is disabled, or whose App is
+// about other namespaces. The namespace is the edge credential's: a request
+// naming another namespace, or an edge registered in another, is refused.
+// A token whose user is disabled, or whose App is
 // inactive or no longer the user's, is refused. Database faults are errors,
 // never refusals: the edge then fails the request without caching.
 func (s *ControlServer) ValidateAccessToken(ctx context.Context, req *pb.AccessTokenValidationRequest) (*pb.AccessTokenValidationResponse, error) {
@@ -40,21 +42,18 @@ func (s *ControlServer) ValidateAccessToken(ctx context.Context, req *pb.AccessT
 		return notFound, nil
 	}
 
-	// The namespace is the registered edge's, as for ValidateToken and the
+	// The namespace is the edge credential's, as for ValidateToken and the
 	// edge's configuration; edges of an unlicensed namespace get nothing.
-	namespace := s.edgeManagementService.GetNamespaceForEdge(req.EdgeNamespace)
-	if req.EdgeId != "" {
-		var edge models.EdgeInstance
-		if err := edge.GetByEdgeID(s.db, req.EdgeId); err == nil {
-			namespace = edge.Namespace
-		}
+	namespace, err := s.callerNamespace(ctx, req.EdgeNamespace, req.EdgeId)
+	if err != nil {
+		return nil, err
 	}
 	if !s.namespaceLicensed(namespace) {
 		return refused(unlicensedNamespaceMessage(namespace))
 	}
 
 	var token models.AccessToken
-	err := s.db.WithContext(ctx).Where("token = ?", models.OAuthSecretHashPrefix+req.TokenHash).First(&token).Error
+	err = s.db.WithContext(ctx).Where("token = ?", models.OAuthSecretHashPrefix+req.TokenHash).First(&token).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return notFound, nil
 	}

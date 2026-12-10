@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -31,7 +30,7 @@ func TestSendAnalyticsPulse_CaptureForgedAttributesDropped(t *testing.T) {
 		"mcp.method.name":            "tools/call",
 		"tyk.server_tool_calls":      "1",
 	}
-	resp, err := server.SendAnalyticsPulse(context.Background(), capturePulse(1, ev))
+	resp, err := server.SendAnalyticsPulse(edgeCtx("default"), capturePulse(1, ev))
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 
