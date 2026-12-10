@@ -26,6 +26,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/TykTechnologies/midsommar/v2/services/edition"
 	"github.com/TykTechnologies/midsommar/v2/services/governed_metadata"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/services/entitlements"
 	"github.com/TykTechnologies/midsommar/v2/services/licensing"
 	"github.com/TykTechnologies/midsommar/v2/services/pushes"
@@ -164,7 +165,11 @@ func NewControlPlane(opts ControlPlaneOptions) (_ *ControlPlane, err error) {
 	secrets.SetEncryptionKey(conf.SecretKey)
 	analytics.SetBufferSize(conf.AnalyticsBufferSize)
 	metrics.SetLegacyNames(!conf.MetricsNoLegacyNames)
-	secrets.WarnIfEncryptionUnconfigured()
+	// Refused before anything touches the database: values stored without a
+	// key, or under a placeholder anyone can read, are not secret.
+	if err := secrets.CheckEncryptionKey(conf.SecretKey); err != nil {
+		return nil, err
+	}
 
 	backgroundCtx, cancel := context.WithCancel(context.Background())
 	c.cancelBackground = cancel
@@ -227,6 +232,9 @@ func NewControlPlane(opts ControlPlaneOptions) (_ *ControlPlane, err error) {
 	// Read-only: snapshots carry gateway-visible governed metadata
 	// (Enterprise), with no hooks or events of its own.
 	c.control.SetGovernedMetadataReader(governed_metadata.NewService(c.db, governed_metadata.Deps{}))
+	// Read-only too: the projects settings and each App's project for
+	// edges (TAS-78/79).
+	c.control.SetProjects(projects.NewService(projects.Deps{DB: c.db}))
 
 	// Licensed namespaces (Enterprise licence slots) gate edge config.
 	ent := entitlements.NewService(entitlements.Deps{DB: c.db, Licensing: func() licensing.Service { return c.licensing }})
@@ -234,7 +242,7 @@ func NewControlPlane(opts ControlPlaneOptions) (_ *ControlPlane, err error) {
 
 	c.pushes = pushes.New(c.db, nodeID, c.control, pushes.Options{Entitlements: ent})
 	c.control.SetPushDelivery(c.pushes)
-	ent.OnNamespacesAdmitted(pushAdmittedNamespaces(c.pushes))
+	ent.OnNamespacesAdmitted(pushAdmittedNamespaces(c.db, c.pushes))
 	if err := c.pushes.Start(context.Background()); err != nil {
 		return nil, fmt.Errorf("studio: start edge push delivery: %w", err)
 	}

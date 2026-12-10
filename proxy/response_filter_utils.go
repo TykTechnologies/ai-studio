@@ -1,10 +1,12 @@
 package proxy
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
+	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/TykTechnologies/midsommar/v2/scripting"
@@ -41,6 +43,9 @@ func ExecuteResponseFilters(
 		// For full responses, extract complete text
 		responseText, err = switches.ExtractResponseText(llm.Vendor, responseBody)
 		if err != nil {
+			if blocked, msg := unreadableResponse(llm, r, statusCode, err); blocked {
+				return true, msg, nil
+			}
 			log.Warn().Ctx(reqLogCtx(r)).
 				Fields([]any{"error", err}).
 				Msg("failed to extract response text for filtering, allowing response")
@@ -86,6 +91,9 @@ func ExecuteBufferedResponseFilters(
 	}
 	responseText, err := switches.ExtractResponseText(llm.Vendor, resp.Body)
 	if err != nil {
+		if blocked, msg := unreadableResponse(llm, r, statusCode, err); blocked {
+			return true, msg, nil
+		}
 		if !responseFiltersScanToolCalls(llm) {
 			log.Warn().Ctx(reqLogCtx(r)).
 				Fields([]any{"error", err}).
@@ -98,6 +106,72 @@ func ExecuteBufferedResponseFilters(
 		responseText = ""
 	}
 	return runResponseFilters(llm, service, responseText, statusCode, false, false, 0, "", r, &resp)
+}
+
+// unreadableResponse applies the response guardrails' fail modes to a
+// response whose text cannot be extracted, so their text checks cannot
+// run (E-M3). Each guardrail records a guardrail.error event and the
+// guardrail error metric. The response is blocked when a guardrail that
+// is not in shadow mode has fail_mode closed; otherwise the caller goes on
+// as before. Script filters have no fail mode and are not consulted.
+func unreadableResponse(llm *models.LLM, r *http.Request, statusCode int, extractErr error) (bool, string) {
+	// A body that parsed but has no text (tool calls only) is not
+	// unreadable, and an upstream error answer is not screened as a reply.
+	if errors.Is(extractErr, switches.ErrNoResponseText) || statusCode < 200 || statusCode > 299 {
+		return false, ""
+	}
+	for _, f := range llm.Filters {
+		if !f.ResponseFilter || !f.IsGuardrail() {
+			continue
+		}
+		if blocked, msg := guardrailResponseFailure(llm, r, f, "unreadable_response", "response text unreadable", extractErr); blocked {
+			return true, msg
+		}
+	}
+	return false, ""
+}
+
+// guardrailResponseFailure applies response guardrail f's fail mode when it
+// could not evaluate a response (E-M3): it records the guardrail error
+// metric and a guardrail.error event, and reports a block, with the message
+// to send, when f has fail_mode closed (the default) and is not in shadow
+// mode. A config that cannot be parsed fails closed unless it says open.
+func guardrailResponseFailure(llm *models.LLM, r *http.Request, f *models.Filter, errClass, what string, cause error) (bool, string) {
+	provider, _ := f.Config["provider"].(string)
+	failMode := guardrails.FailClosed
+	shadow, _ := f.Config["shadow"].(bool)
+	blockMsg := guardrails.DefaultResponseBlockMsg
+	if cfg, err := guardrails.ParseConfig(f.Config); err == nil {
+		if cfg, err = guardrails.Normalize(cfg, true); err == nil {
+			provider, failMode, shadow = cfg.Provider, cfg.FailMode, cfg.Shadow
+			if cfg.BlockMessage != "" {
+				blockMsg = cfg.BlockMessage
+			}
+		}
+	}
+	if m, _ := f.Config["fail_mode"].(string); m == guardrails.FailOpen {
+		failMode = guardrails.FailOpen
+	}
+	block := failMode == guardrails.FailClosed && !shadow
+	metrics.RecordGuardrailError(r.Context(), provider, failMode)
+	out := &scripting.ScriptOutput{Block: block, ComplianceEvents: []scripting.ComplianceEventOutput{{
+		EventType:   "guardrail.error",
+		Severity:    map[bool]string{true: "critical", false: "warning"}[block],
+		Description: fmt.Sprintf("guardrail %q (%s) could not evaluate: %s: %v; fail mode %s", f.Name, provider, what, cause, failMode),
+		Metadata: map[string]interface{}{
+			"provider": provider, "fail_mode": failMode, "error_class": errClass, "blocked": block,
+			scripting.FilterIDKey: f.ID,
+		},
+	}}}
+	scripting.RecordComplianceEvents(r.Context(), out, f.Name, "proxy_response", 0, 0, llm.ID, string(llm.Vendor), "")
+	recordFilterOutcome(r.Context(), f, out)
+	if !block {
+		return false, ""
+	}
+	log.Warn().Ctx(reqLogCtx(r)).
+		Fields([]any{"filter_name", f.Name, "error_class", errClass, "error", cause}).
+		Msg("response guardrail could not evaluate; blocked by its fail mode (closed)")
+	return true, responseBlockMessage(r, blockMsg, out)
 }
 
 // responseFiltersScanToolCalls reports whether any of llm's response
@@ -239,6 +313,15 @@ func runResponseFilters(
 
 		runner := scripting.NewFilterRunner(filter)
 		output, err := runner.RunScript(scriptInput, service)
+		if err != nil && filter.IsGuardrail() {
+			// A guardrail applies its own fail mode and does not return an
+			// error on a response; should one do so, its fail mode still
+			// decides (E-M3) rather than the script-filter fail-open below.
+			if blocked, msg := guardrailResponseFailure(llm, r, filter, "evaluation", "filter error", err); blocked {
+				return true, msg, nil
+			}
+			continue
+		}
 		if err != nil {
 			log.Error().Ctx(reqLogCtx(r)).
 				Fields([]any{"filter_name", filter.Name, "error", err}).

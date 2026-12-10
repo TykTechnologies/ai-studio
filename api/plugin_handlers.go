@@ -301,7 +301,7 @@ func (a *API) createPlugin(c *gin.Context) {
 		return
 	}
 
-	if _, ok := allowInternalHostUpdate(c, false, &req.AllowInternalHost); !ok {
+	if _, ok := allowInternalHostUpdate(c, false, &req.AllowInternalHost, false); !ok {
 		return
 	}
 	// Perform API-level security validation on the command field
@@ -559,12 +559,17 @@ func (a *API) updatePlugin(c *gin.Context) {
 	if !requireSecretReadForReferences(c, originalPlugin.Config, req.Config) {
 		return
 	}
-	if _, ok := allowInternalHostUpdate(c, originalPlugin.AllowInternalHost, req.AllowInternalHost); !ok {
-		return
+	next := *originalPlugin
+	if req.Command != nil {
+		next.Command = *req.Command
 	}
-	allowInternalHost := originalPlugin.AllowInternalHost
-	if req.AllowInternalHost != nil {
-		allowInternalHost = *req.AllowInternalHost
+	if req.OCIReference != nil {
+		next.OCIReference = *req.OCIReference
+	}
+	allowInternalHost, ok := allowInternalHostUpdate(c, originalPlugin.AllowInternalHost, req.AllowInternalHost,
+		services.InternalHostRetargeted(originalPlugin, &next))
+	if !ok {
+		return
 	}
 
 	// Perform API-level security validation on the command field if it's
@@ -1401,7 +1406,7 @@ func (a *API) createOCIPlugin(c *gin.Context) {
 	if !requireSecretReadForReferences(c, nil, req.Config) {
 		return
 	}
-	if _, ok := allowInternalHostUpdate(c, false, &req.AllowInternalHost); !ok {
+	if _, ok := allowInternalHostUpdate(c, false, &req.AllowInternalHost, false); !ok {
 		return
 	}
 

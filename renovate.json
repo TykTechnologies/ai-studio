@@ -1,0 +1,58 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "docker:pinDigests", ":semanticCommits"],
+  "timezone": "Europe/London",
+  "schedule": ["before 6am on monday"],
+  "prConcurrentLimit": 6,
+  "prHourlyLimit": 2,
+  "labels": ["dependencies"],
+  "postUpdateOptions": ["gomodTidy"],
+  "ignorePaths": [
+    "**/node_modules/**",
+    "enterprise/**",
+    "tyk-internal/**",
+    "community/**",
+    "examples/**",
+    "third_party/**"
+  ],
+  "git-submodules": { "enabled": false },
+  "vulnerabilityAlerts": { "enabled": true, "schedule": ["at any time"], "labels": ["dependencies", "security"] },
+  "packageRules": [
+    {
+      "description": "Base images: one weekly PR refreshing every digest and patch.",
+      "matchManagers": ["dockerfile", "docker-compose"],
+      "matchUpdateTypes": ["digest", "patch", "pinDigest"],
+      "groupName": "base images"
+    },
+    {
+      "description": "The Go toolchain moves with the builder images; minor and major Go releases are planned by hand.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["golang"],
+      "matchUpdateTypes": ["major", "minor"],
+      "enabled": false
+    },
+    {
+      "description": "Go modules (root and Microgateway): one grouped PR for minor and patch updates.",
+      "matchManagers": ["gomod"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "go modules"
+    },
+    {
+      "description": "The in-tree gorm and langchaingo copies are upgraded by hand (make gorm-vendor; third_party/README.md).",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["gorm.io/**", "github.com/tmc/langchaingo"],
+      "enabled": false
+    },
+    {
+      "description": "Admin frontend and docs site: one grouped PR for minor and patch updates.",
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "npm packages"
+    },
+    {
+      "description": "Major updates come one PR at a time and need a person to approve them first.",
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    }
+  ]
+}

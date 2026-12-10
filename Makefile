@@ -343,7 +343,9 @@ build-enterprise: build-prod-ent
 #   make package-ent                Build ENT packages for both components
 # ============================================================================
 
-GOLANG_CROSS_IMAGE ?= tykio/golang-cross:1.26-bullseye
+# Pinned by digest to an image with the go.mod toolchain (go1.26.12; it
+# runs GOTOOLCHAIN=local). Move it with the toolchain line, and in release.yml.
+GOLANG_CROSS_IMAGE ?= tykio/golang-cross:1.26-bullseye@sha256:057bd7e4243ed2723393971f357b026072aa991d44510fde5f1ada9d85f1d9c2
 GORELEASER_FLAGS ?= --snapshot --skip=sign --skip=publish --clean
 
 # Internal helper: run goreleaser inside the cross-compilation Docker container.
@@ -645,6 +647,10 @@ enterprise-import-guard: ## Check no public package imports the private enterpri
 fips-guard: ## Check first-party Go code adds no non-FIPS-approved crypto (allowlist: scripts/fips-guard.allowlist)
 	@scripts/fips-guard.sh --self-test
 	@scripts/fips-guard.sh
+
+.PHONY: govulncheck
+govulncheck: ## govulncheck the CE, EE and Microgateway builds; fails on a called vulnerability not in security/accepted-risks.json (CE_ONLY=1 skips EE)
+	@scripts/govulncheck.sh
 
 .PHONY: logging-guard
 logging-guard: ## Check the control-plane packages log only through the logger package (an embedding host's logger)

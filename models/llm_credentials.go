@@ -2,6 +2,7 @@ package models
 
 import (
 	"crypto/sha256"
+	"fmt"
 	"strings"
 	"sync"
 
@@ -166,11 +167,11 @@ const apiKeyField = "api_key"
 func metadataField(key string) string { return "metadata." + key }
 
 // encryptLLMCredential is plain as stored: the ciphertext it was read from
-// when unchanged, else a new one (plain when no key is set).
-func encryptLLMCredential(id uint, field, plain string) string {
+// when unchanged, else a new one (an error without a key).
+func encryptLLMCredential(id uint, field, plain string) (string, error) {
 	if id != 0 {
 		if c, ok := llmCiphers.Load(llmCipherKey{id, field}); ok && c.(llmCipher).sum == sha256.Sum256([]byte(plain)) {
-			return c.(llmCipher).cipher
+			return c.(llmCipher).cipher, nil
 		}
 	}
 	return secrets.EncryptValue(plain)
@@ -182,7 +183,7 @@ func encryptLLMCredential(id uint, field, plain string) string {
 // without the value, and remembered so a save keeps the stored ciphertext.
 func decryptLLMCredential(id uint, field, stored string) string {
 	plain := secrets.DecryptValue(stored)
-	if strings.HasPrefix(plain, encryptedPrefix) {
+	if plain == secrets.RefusedCredential {
 		logger.Errorf("LLM %d: the stored %s does not decrypt with TYK_AI_SECRET_KEY (unset or changed); it is refused until it is set again", id, field)
 		plain = secrets.RefusedCredential
 	}
@@ -209,14 +210,18 @@ func forgetLLMCredentials(id uint) {
 // encryptLLMCredentials puts l's literal credentials in their stored form,
 // and reports whether it changed any. Metadata is replaced by a copy, so a
 // map the caller shares is not changed.
-func encryptLLMCredentials(l *LLM) bool {
+func encryptLLMCredentials(l *LLM) (bool, error) {
 	changed := false
 	if v, ok := LLMCredentialValue(l.APIKey); ok && !strings.HasPrefix(v, encryptedPrefix) {
-		l.APIKey = encryptLLMCredential(l.ID, apiKeyField, v)
+		enc, err := encryptLLMCredential(l.ID, apiKeyField, v)
+		if err != nil {
+			return false, fmt.Errorf("LLM api key: %w", err)
+		}
+		l.APIKey = enc
 		changed = l.APIKey != v
 	}
 	if l.Metadata == nil {
-		return changed
+		return changed, nil
 	}
 	var out JSONMap
 	for k, raw := range l.Metadata {
@@ -230,14 +235,17 @@ func encryptLLMCredentials(l *LLM) bool {
 				out[k2] = v2
 			}
 		}
-		enc := encryptLLMCredential(l.ID, metadataField(k), v)
+		enc, err := encryptLLMCredential(l.ID, metadataField(k), v)
+		if err != nil {
+			return false, fmt.Errorf("LLM metadata %s: %w", k, err)
+		}
 		out[k] = enc
 		changed = changed || enc != v
 	}
 	if out != nil {
 		l.Metadata = out
 	}
-	return changed
+	return changed, nil
 }
 
 // decryptLLMCredentials puts l's stored credentials back in plaintext.
@@ -271,11 +279,13 @@ func decryptLLMCredentials(l *LLM) {
 // EncryptLLMMetadata is metadata with its literal credential values in
 // their stored form, for a write that runs no LLM hook (a map update of the
 // metadata column). The map passed in is not changed.
-func EncryptLLMMetadata(id uint, metadata JSONMap) JSONMap {
+func EncryptLLMMetadata(id uint, metadata JSONMap) (JSONMap, error) {
 	l := LLM{Metadata: metadata}
 	l.ID = id
-	encryptLLMCredentials(&l)
-	return l.Metadata
+	if _, err := encryptLLMCredentials(&l); err != nil {
+		return nil, err
+	}
+	return l.Metadata, nil
 }
 
 // AfterFind decrypts the LLM's credentials (see encryptLLMCredentials).
@@ -307,7 +317,9 @@ func BackfillLLMCredentialEncryption(db *gorm.DB) (int, error) {
 	for _, r := range rows {
 		l := LLM{APIKey: r.APIKey, Metadata: r.Metadata}
 		l.ID = r.ID
-		if !encryptLLMCredentials(&l) {
+		if changed, err := encryptLLMCredentials(&l); err != nil {
+			return n, fmt.Errorf("LLM %d: %w", r.ID, err)
+		} else if !changed {
 			continue
 		}
 		// Compared on api_key and on the metadata as read, as text (a json

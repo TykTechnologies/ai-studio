@@ -1014,7 +1014,19 @@ func (a *API) getUserAppsUsageSummary(c *gin.Context) {
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		return
 	}
-	now := time.Now()
+	data, spendTracked, err := a.appUsageSummaries(apps, time.Now())
+	if err != nil {
+		simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, AppUsageSummaryResponse{Data: data, SpendTracked: spendTracked})
+}
+
+// appUsageSummaries is the budget position and recent activity of each of
+// apps, keyed by App id (the body of GET /common/apps/usage-summary, and
+// the member App's figures on a portal project page). spendTracked is false
+// in Community Edition, where spending is not recorded.
+func (a *API) appUsageSummaries(apps []models.App, now time.Time) (map[string]AppUsageSummary, bool, error) {
 	appIDs := make([]uint, 0, len(apps))
 	windows := make([]analytics.AppSpendWindow, 0, len(apps))
 	starts := make(map[uint]time.Time, len(apps))
@@ -1033,16 +1045,14 @@ func (a *API) getUserAppsUsageSummary(c *gin.Context) {
 	// zero and says so).
 	activity, err := analytics.GetAppActivity(a.service.DB, appIDs, now.AddDate(0, 0, -30))
 	if err != nil {
-		simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
-		return
+		return nil, false, err
 	}
 	spendTracked := budget.IsEnterpriseAvailable()
 	spending := map[uint]map[string]float64{}
 	if spendTracked {
 		spending, err = analytics.GetAppSpending(a.service.DB, windows, now)
 		if err != nil {
-			simpleError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
-			return
+			return nil, false, err
 		}
 	}
 
@@ -1068,5 +1078,5 @@ func (a *API) getUserAppsUsageSummary(c *gin.Context) {
 		}
 		data[summary.AppID] = summary
 	}
-	c.JSON(http.StatusOK, AppUsageSummaryResponse{Data: data, SpendTracked: spendTracked})
+	return data, spendTracked, nil
 }

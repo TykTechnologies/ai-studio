@@ -1,11 +1,32 @@
-import { safeImageSrc, safeBackground } from './generativeSafety';
+import { safeImageSrc, safeBackground, isExternalImage } from './generativeSafety';
 
 describe('generativeSafety', () => {
-  it('allows http(s), same-origin paths and inline images', () => {
-    expect(safeImageSrc('https://example.com/a.png')).toBe('https://example.com/a.png');
-    expect(safeImageSrc('http://example.com/a.png')).toBe('http://example.com/a.png');
+  it('allows http(s), same-origin paths and inline images when the chat renders images', () => {
+    const on = { renderImages: true };
+    expect(safeImageSrc('https://example.com/a.png', on)).toBe('https://example.com/a.png');
+    expect(safeImageSrc('http://example.com/a.png', on)).toBe('http://example.com/a.png');
+    expect(safeImageSrc('/api/v1/branding/logo', on)).toBe('/api/v1/branding/logo');
+    expect(safeImageSrc('data:image/png;base64,iVBORw0KGgo=', on)).toBe('data:image/png;base64,iVBORw0KGgo=');
+  });
+
+  // C-M7: with "Render images in responses" off (the default), nothing is
+  // fetched from another origin.
+  it('allows only same-origin paths and inline images when the chat does not render images', () => {
+    expect(safeImageSrc('https://evil.example/a.png?d=secret')).toBeUndefined();
+    expect(safeImageSrc('http://example.com/a.png', { renderImages: false })).toBeUndefined();
     expect(safeImageSrc('/api/v1/branding/logo')).toBe('/api/v1/branding/logo');
+    expect(safeImageSrc(`${window.location.origin}/api/v1/branding/logo`)).toBe(`${window.location.origin}/api/v1/branding/logo`);
     expect(safeImageSrc('data:image/png;base64,iVBORw0KGgo=')).toBe('data:image/png;base64,iVBORw0KGgo=');
+    expect(isExternalImage('https://evil.example/a.png')).toBe(true);
+    expect(isExternalImage('javascript:alert(1)')).toBe(false);
+  });
+
+  it('rejects paths that the browser resolves to another origin', () => {
+    for (const on of [false, true]) {
+      expect(safeImageSrc('//evil.example/a.png', { renderImages: on })).toBeUndefined();
+      expect(safeImageSrc('/\\evil.example/a.png', { renderImages: on })).toBeUndefined();
+      expect(safeImageSrc('/\t/evil.example/a.png', { renderImages: on })).toBeUndefined();
+    }
   });
 
   it('rejects script, protocol-relative and other schemes', () => {

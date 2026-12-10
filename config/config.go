@@ -17,6 +17,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails/templates"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
+	"github.com/TykTechnologies/midsommar/v2/pkg/oauthredirect"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ociplugins"
 	"github.com/TykTechnologies/midsommar/v2/services/plugin_security"
 )
@@ -43,6 +44,17 @@ type AppConf struct {
 	// PluginSourcePolicy limits the plugin deployment types (oci, file,
 	// grpc) Studio accepts (AI_STUDIO_PLUGIN_ALLOWED_SOURCES; all when unset).
 	PluginSourcePolicy plugin_security.SourcePolicy `json:"-"`
+	// OAuthRegistration is the redirect URI policy for MCP OAuth client
+	// registration (OAUTH_REGISTRATION_POLICY and
+	// OAUTH_REGISTRATION_REDIRECT_HOSTS; open when unset).
+	OAuthRegistration oauthredirect.Policy `json:"-"`
+	// OAuthAccessTokenTTL is how long an access token minted by the MCP
+	// OAuth token endpoint is valid (OAUTH_ACCESS_TOKEN_TTL, default 1h).
+	OAuthAccessTokenTTL time.Duration `json:"-"`
+	// OAuthRefreshTokenTTL is how long a refresh token is valid; each
+	// refresh issues a new one with a fresh TTL (OAUTH_REFRESH_TOKEN_TTL,
+	// default 720h).
+	OAuthRefreshTokenTTL time.Duration `json:"-"`
 	// AllowInternalUpstreams is LLM_UPSTREAM_BLOCK_INTERNAL=false: outbound
 	// connections to internal addresses (LLM upstreams, guardrail providers,
 	// filter HTTP calls) are allowed. The zero value blocks them; studio.New
@@ -82,6 +94,13 @@ type AppConf struct {
 	// GatewayServerTiming adds Server-Timing headers/trailers to embedded
 	// gateway LLM responses (GATEWAY_SERVER_TIMING), for benchmarking.
 	GatewayServerTiming bool
+	// ProxyMaxRequestBodyBytes caps every request body the embedded gateway
+	// reads (PROXY_MAX_REQUEST_BODY_BYTES; 0: 64 MiB); see proxy.Config.
+	ProxyMaxRequestBodyBytes int64
+	// ProxyStripClientHeaders adds client headers the embedded gateway never
+	// forwards to a vendor (PROXY_STRIP_CLIENT_HEADERS, comma-separated; a
+	// trailing * names a prefix); see proxy.Config.
+	ProxyStripClientHeaders []string
 	// Native API extension limits of the embedded gateway (Anthropic
 	// Message Batches on the native /llm routes); see proxy.Config. Zero
 	// keeps the gateway's default.
@@ -694,6 +713,8 @@ func loadFrom(fromEnv bool, getenv func(string) string) *AppConf {
 	conf.NativeMaxBodyBytes = ClampNativeMaxBodyBytes(nativeLimit("NATIVE_API_MAX_BODY_BYTES"), func(n int64) {
 		cfgLog.Warn().Msgf("Warning: NATIVE_API_MAX_BODY_BYTES=%d is above the maximum of %d (256 MiB); using %d", n, NativeMaxBodyBytesLimit, NativeMaxBodyBytesLimit)
 	})
+	conf.ProxyMaxRequestBodyBytes = nativeLimit("PROXY_MAX_REQUEST_BODY_BYTES")
+	conf.ProxyStripClientHeaders = splitHeaderList(getenv("PROXY_STRIP_CLIENT_HEADERS"))
 	conf.NativeMaxConcurrentCreates = int(nativeLimit("NATIVE_API_MAX_CONCURRENT_CREATES"))
 	conf.NativeMaxFilteredItems = int(nativeLimit("NATIVE_API_MAX_FILTERED_ITEMS"))
 	conf.NativeMaxGuardrailCalls = int(nativeLimit("NATIVE_API_MAX_GUARDRAIL_CALLS"))
@@ -925,6 +946,19 @@ func loadFrom(fromEnv bool, getenv func(string) string) *AppConf {
 			cfgLog.Info().Msgf("Plugin sources limited by AI_STUDIO_PLUGIN_ALLOWED_SOURCES: %s", sourcePolicy)
 		}
 	}
+
+	// MCP OAuth client registration: which redirect URIs it accepts. A
+	// security setting, so an invalid value refuses to start.
+	if regPolicy, err := oauthredirect.ParsePolicy(getenv(oauthredirect.EnvPolicy), getenv(oauthredirect.EnvHosts), getenv(oauthredirect.EnvExtraSchemes)); err != nil {
+		conf.ConfigErrors = append(conf.ConfigErrors, err)
+	} else {
+		conf.OAuthRegistration = regPolicy
+	}
+
+	// MCP OAuth token lifetimes. Security settings, so an invalid value
+	// refuses to start rather than falling back to the default.
+	conf.OAuthAccessTokenTTL = parseSecurityTTL(getenv, &conf.ConfigErrors, "OAUTH_ACCESS_TOKEN_TTL", time.Hour)
+	conf.OAuthRefreshTokenTTL = parseSecurityTTL(getenv, &conf.ConfigErrors, "OAUTH_REFRESH_TOKEN_TTL", 720*time.Hour)
 
 	// Internal-address blocking for outbound calls (pkg/netguard), on unless
 	// LLM_UPSTREAM_BLOCK_INTERNAL=false. A security setting, so an invalid
@@ -1482,7 +1516,9 @@ type WebhooksConfig struct {
 	DeadLetterRetentionDays int
 	// MaxResponseSnippetBytes caps the stored response body per attempt.
 	MaxResponseSnippetBytes int
-	// RequireDifferentApprover rejects approval by the admin who created the target.
+	// RequireDifferentApprover rejects approval by the admin who created the
+	// target (default true; WEBHOOKS_REQUIRE_DIFFERENT_APPROVER=false lets a
+	// single administrator approve their own targets).
 	RequireDifferentApprover bool
 	// SecretRotationGrace is how long the previous signing secret keeps
 	// producing a second signature after a rotation.
@@ -1518,6 +1554,8 @@ func getWebhooksConfig(getenv func(string) string) WebhooksConfig {
 		MaxResponseSnippetBytes: 4096,
 		SecretRotationGrace:     24 * time.Hour,
 		ShutdownDrainTimeout:    15 * time.Second,
+		// Two-person approval by default (TAS-95).
+		RequireDifferentApprover: true,
 	}
 
 	boolEnv := func(key string, dst *bool) {
@@ -1761,4 +1799,31 @@ func parseDurationWithDefault(getenv func(string) string, envVar string, default
 	}
 
 	return duration
+}
+
+// parseSecurityTTL reads a positive Go duration from envVar, or def when it
+// is unset. An invalid or non-positive value is recorded in errs.
+func parseSecurityTTL(getenv func(string) string, errs *[]error, envVar string, def time.Duration) time.Duration {
+	value := getenv(envVar)
+	if value == "" {
+		return def
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil || d <= 0 {
+		*errs = append(*errs, fmt.Errorf("invalid %s %q: want a positive duration such as \"1h\"", envVar, value))
+		return def
+	}
+	return d
+}
+
+// splitHeaderList parses a comma-separated list of header names into
+// trimmed, non-empty entries.
+func splitHeaderList(v string) []string {
+	var out []string
+	for _, part := range strings.Split(v, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }

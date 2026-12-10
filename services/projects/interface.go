@@ -64,6 +64,10 @@ type ListOptions struct {
 	// WorkspaceIDs limits the list to those Workspaces; nil lists every
 	// Workspace the caller may see.
 	WorkspaceIDs []uint
+	// IncludeIDs are listed even outside WorkspaceIDs: the projects the
+	// caller holds a Lead or Coordinator role on (DESIGN section 10). They
+	// still pass the status and search filters.
+	IncludeIDs []uint
 	// Status filters by status ("" for any).
 	Status   string
 	Search   string
@@ -219,25 +223,57 @@ type Resolution struct {
 type AppProject struct {
 	ProjectID  uint
 	BudgetCode string
+	// Archived: the project is archived (edges refuse personal keys
+	// naming it, as the hub does).
+	Archived bool
 }
 
-// Range is a reporting window [Start, End).
+// Range is a reporting window [Start, End) and the projects the caller may
+// read in it. The API sets the scope from the caller's grants and project
+// roles; it is fail closed: an empty scope covers no project.
 type Range struct {
 	Start time.Time
 	End   time.Time
+	// AllProjects: the caller reads every project, and the organisation
+	// overview also shows the unattributed and total spend. Otherwise only
+	// ProjectIDs are covered.
+	AllProjects bool
+	ProjectIDs  []uint
 }
 
-// Governance views (governance bead). Only the identifying fields are
-// fixed here; the governance bead adds the figures (adding fields does not
-// change the interface).
+// Covers reports whether the range's scope includes the project.
+func (r Range) Covers(projectID uint) bool {
+	if r.AllProjects {
+		return true
+	}
+	for _, id := range r.ProjectIDs {
+		if id == projectID {
+			return true
+		}
+	}
+	return false
+}
+
+// Governance views (DESIGN section 13; figures in governance.go). Amounts
+// are by currency and never added across currencies. Range figures cover
+// [Start, End); Period figures are the project's current budget period.
 
 // OrgOverview is the organisation overview: spend in projects against
 // unattributed spend, and one row per project.
 type OrgOverview struct {
-	Start        time.Time            `json:"start"`
-	End          time.Time            `json:"end"`
-	Unattributed map[string]float64   `json:"unattributed"` // by currency
-	Projects     []ProjectOverviewRow `json:"projects"`
+	Start time.Time `json:"start"`
+	End   time.Time `json:"end"`
+	// InProjects is the range spend of the projects listed.
+	InProjects map[string]float64 `json:"in_projects"`
+	// Unattributed (spend charged to no project) and Total (all spend) are
+	// shown only to callers who read every project (null otherwise); then
+	// InProjects + Unattributed = Total.
+	Unattributed map[string]float64 `json:"unattributed"`
+	Total        map[string]float64 `json:"total"`
+	// OverBudget and Blocking count the listed projects with that flag.
+	OverBudget int                  `json:"over_budget"`
+	Blocking   int                  `json:"blocking"`
+	Projects   []ProjectOverviewRow `json:"projects"`
 }
 
 // ProjectOverviewRow is one project's line in the organisation overview.
@@ -246,7 +282,15 @@ type ProjectOverviewRow struct {
 	Name        string             `json:"name"`
 	BudgetCode  string             `json:"budget_code"`
 	WorkspaceID uint               `json:"workspace_id"`
-	Spent       map[string]float64 `json:"spent"` // by currency
+	Status      string             `json:"status"`
+	Archived    bool               `json:"archived"`
+	Spent       map[string]float64 `json:"spent"` // range, by currency
+	// Range is the range's figures (Spent repeated, tokens, requests).
+	Range         Usage         `json:"range"`
+	Period        PeriodFigures `json:"period"`
+	ActiveMembers int64         `json:"active_members"`
+	TotalMembers  int64         `json:"total_members"` // not removed
+	Daily         []DailyPoint  `json:"daily"`
 }
 
 // ProjectOverview is one project's Overview tab.
@@ -255,24 +299,69 @@ type ProjectOverview struct {
 	Start     time.Time     `json:"start"`
 	End       time.Time     `json:"end"`
 	Budget    *BudgetReport `json:"budget,omitempty"`
+	// Period adds the forecast to the budget report's tiles.
+	Period        PeriodFigures `json:"period"`
+	ActiveMembers int64         `json:"active_members"`
+	TotalMembers  int64         `json:"total_members"`
+	// CostPerActiveMember is the range spend per active member, by currency
+	// (empty without active members).
+	CostPerActiveMember map[string]float64 `json:"cost_per_active_member"`
+	Range               Usage              `json:"range"`
+	Daily               []DailyPoint       `json:"daily"`
+	ByModelDaily        []SeriesStack      `json:"by_model_daily"`
+	ByMemberDaily       []SeriesStack      `json:"by_member_daily"`
+	Members             []MemberRow        `json:"members"`
+	Models              []ModelRow         `json:"models"`
+	Access              []AccessRow        `json:"access"`
 }
 
-// MemberUsage is one member's drill-down in a project.
+// MemberUsage is one member's drill-down in a project: their member App's
+// figures.
 type MemberUsage struct {
 	ProjectID uint      `json:"project_id"`
 	UserID    uint      `json:"user_id"`
 	Start     time.Time `json:"start"`
 	End       time.Time `json:"end"`
+	Name      string    `json:"name"`
+	Email     string    `json:"email"`
+	Status    string    `json:"status"`
+	AppID     *uint     `json:"app_id"`
+	// Allocation is the effective allocation (nil: no limit); PeriodSpent
+	// and PeriodUsage are this period's spend and its percent of it.
+	Allocation  *float64     `json:"allocation"`
+	OnDefault   bool         `json:"on_default"`
+	PeriodStart time.Time    `json:"period_start"`
+	PeriodEnd   time.Time    `json:"period_end"`
+	PeriodSpent float64      `json:"period_spent"`
+	PeriodUsage float64      `json:"period_usage"`
+	Range       Usage        `json:"range"`
+	Daily       []DailyPoint `json:"daily"`
+	Models      []ModelRow   `json:"models"`
 }
 
 // UserProjects is one user's spend in each of their projects and outside
 // projects.
 type UserProjects struct {
-	UserID       uint                 `json:"user_id"`
-	Start        time.Time            `json:"start"`
-	End          time.Time            `json:"end"`
-	Projects     []ProjectOverviewRow `json:"projects"`
-	OutsideSpent map[string]float64   `json:"outside_spent"` // by currency
+	UserID   uint             `json:"user_id"`
+	Start    time.Time        `json:"start"`
+	End      time.Time        `json:"end"`
+	Projects []UserProjectRow `json:"projects"`
+	// OutsideSpent is the user's range spend charged to no project (their
+	// own Apps and chat), shown only to callers who read every project
+	// (null otherwise).
+	OutsideSpent map[string]float64 `json:"outside_spent"` // by currency
+	Outside      *Usage             `json:"outside"`
+}
+
+// UserProjectRow is the user's figures in one project: their member App's
+// range figures (pinned Apps they own are the project's, not theirs).
+type UserProjectRow struct {
+	ProjectID  uint   `json:"project_id"`
+	Name       string `json:"name"`
+	BudgetCode string `json:"budget_code"`
+	Status     string `json:"status"` // the membership's
+	AppID      *uint  `json:"app_id"`
+	Range      Usage  `json:"range"`
 }
 
 // Service is the Projects contract shared by both editions. Management
@@ -319,6 +408,8 @@ type Service interface {
 	GetAssets(ctx context.Context, actor *models.User, projectID uint) ([]Asset, error)
 	SetAssets(ctx context.Context, actor *models.User, projectID uint, assets []Asset) ([]Asset, error)
 	PreviewAssets(ctx context.Context, actor *models.User, projectID uint, assets []Asset) (*AssetImpact, error)
+	// PendingPush lists the project's Apps with changes no edge has yet.
+	PendingPush(ctx context.Context, actor *models.User, projectID uint) (*PendingPush, error)
 
 	// Invites.
 	ListInvites(ctx context.Context, actor *models.User, projectID uint, status string) ([]models.ProjectInvite, error)
@@ -365,11 +456,13 @@ type Service interface {
 	UserProjects(ctx context.Context, actor *models.User, userID uint, r Range) (*UserProjects, error)
 
 	// Request path (gateway beads). ResolveRequest resolves the project of a
-	// request authenticated with cred (App key or personal key) and its
-	// X-Tyk-Project value (code, "" when absent), returning the App the
-	// request continues as, or one of the *Error refusals. A nil Resolution
-	// with a nil error is a request charged to no project. CE: an App key
-	// with no header resolves to nothing; anything else is refused.
+	// request authenticated with cred (App key or personal key; nil when
+	// app was named another way: a token client, an auth plugin, the
+	// loopback hand-off) and its X-Tyk-Project value (code, "" when
+	// absent), returning the App the request continues as, or one of the
+	// *Error refusals. A nil Resolution with a nil error is a request
+	// charged to no project. CE: an App with no header resolves to nothing;
+	// anything else is refused.
 	ResolveRequest(ctx context.Context, cred *models.Credential, app *models.App, code string) (*Resolution, error)
 	// ProjectForApp is the project spend of an App is charged to (cached;
 	// deleted Apps and archived projects included). ok is false when none.

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"runtime/debug"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
 
@@ -33,7 +34,49 @@ func (sr *ScriptRunner) RunScript(input *ScriptInput, serviceRef services.Servic
 		stripReservedEventKeys(output)
 	}()
 
+	if input != nil && input.Scope == nil {
+		// A copy: call sites reuse one input for every filter in a chain,
+		// and each filter has its own scope.
+		scoped := *input
+		scoped.Scope = sr.scope(input, serviceRef)
+		input = &scoped
+	}
 	return sr.runScript(input, serviceRef)
+}
+
+// defaultWorkspacer is the part of *services.Service that names the Default
+// Workspace; the gateway's service has none.
+type defaultWorkspacer interface {
+	DefaultWorkspaceID() (uint, error)
+}
+
+// ToolPrivacyScoreKey is the script Context key of a tool filter's tool
+// privacy score, which floors the privacy score of the LLMs tyk.llm may call
+// from the script: a tool's data goes only to an LLM cleared for it, also
+// where no LLM is involved (a REST or MCP tool call).
+const ToolPrivacyScoreKey = "tool_privacy_score"
+
+// scope is the ScriptScope of a run whose caller set none: the runner's
+// filter and its Workspace, the request's LLM from the call site's llm_id,
+// and a floor from a tool filter's tool_privacy_score (call sites build
+// Context in Go; a script cannot change it).
+func (sr *ScriptRunner) scope(input *ScriptInput, serviceRef services.ServiceInterface) *ScriptScope {
+	s := &ScriptScope{
+		RequestLLMID:    contextUint(input.Context, "llm_id"),
+		MinPrivacyScore: int(contextUint(input.Context, ToolPrivacyScoreKey)),
+	}
+	if dw, ok := serviceRef.(defaultWorkspacer); ok {
+		if id, err := dw.DefaultWorkspaceID(); err == nil {
+			s.DefaultWorkspaceID = id
+		}
+	}
+	var ws uint
+	if sr.filter != nil {
+		s.FilterID = sr.filter.ID
+		ws = sr.filter.WorkspaceID
+	}
+	s.WorkspaceID = models.EffectiveWorkspaceID(ws, s.DefaultWorkspaceID)
+	return s
 }
 
 // ReservedEventKeys are the compliance event metadata keys only the

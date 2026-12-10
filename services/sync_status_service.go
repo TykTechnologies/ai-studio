@@ -143,10 +143,3 @@ func (s *SyncStatusService) GetSyncAuditLog(namespace, edgeID, eventType string,
 	auditLog := &models.SyncAuditLog{}
 	return auditLog.GetFiltered(s.db, namespace, edgeID, eventType, limit)
 }
-
-// MarkStaleEdges marks edges that have been out of sync for too long as stale
-// staleThreshold is the duration after which pending edges are marked as stale (default 15 minutes)
-func (s *SyncStatusService) MarkStaleEdges(staleThreshold time.Duration) error {
-	edgeInstance := &models.EdgeInstance{}
-	return edgeInstance.MarkStaleEdges(s.db, staleThreshold)
-}

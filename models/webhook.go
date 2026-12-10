@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -115,6 +116,11 @@ type WebhookTarget struct {
 	RevokedAt        *time.Time `json:"revoked_at"`
 	RevokedReason    string     `gorm:"size:1024" json:"revoked_reason"`
 
+	// SubmittedByUserID is the user whose change last put the target up
+	// for approval (create, or an edit that re-pends it); the approver
+	// must be someone else.
+	SubmittedByUserID uint `json:"submitted_by_user_id"`
+
 	LastDeliveryAt      *time.Time `json:"last_delivery_at"`
 	LastSuccessAt       *time.Time `json:"last_success_at"`
 	LastFailureAt       *time.Time `json:"last_failure_at"`
@@ -133,19 +139,23 @@ func (WebhookTarget) TableName() string { return "webhook_targets" }
 // so a value that is already ciphertext is never encrypted twice.
 const encryptedPrefix = "$ENC/"
 
-func encryptIfPlain(v string) string {
+func encryptIfPlain(v string) (string, error) {
 	if v == "" || strings.HasPrefix(v, encryptedPrefix) {
-		return v
+		return v, nil
 	}
 	return secrets.EncryptValue(v)
 }
 
 // BeforeSave encrypts the header map and signing secrets before they hit the
-// DB and serialises the topic filters.
+// DB and serialises the topic filters. It refuses to save when one cannot be
+// encrypted (no key, or a value that did not decrypt when read).
 func (t *WebhookTarget) BeforeSave(tx *gorm.DB) error {
-	t.Headers = encryptIfPlain(t.Headers)
-	t.SigningSecret = encryptIfPlain(t.SigningSecret)
-	t.PrevSigningSecret = encryptIfPlain(t.PrevSigningSecret)
+	var err error
+	for _, f := range []*string{&t.Headers, &t.SigningSecret, &t.PrevSigningSecret} {
+		if *f, err = encryptIfPlain(*f); err != nil {
+			return fmt.Errorf("webhook target: %w", err)
+		}
+	}
 	if t.TopicFilters == nil {
 		t.TopicFilters = []string{}
 	}
@@ -164,7 +174,8 @@ func (t *WebhookTarget) AfterSave(tx *gorm.DB) error {
 }
 
 // AfterFind decrypts the header map and signing secrets after a read and
-// decodes the topic filters.
+// decodes the topic filters. A value that does not decrypt reads as
+// secrets.RefusedCredential, never its ciphertext.
 func (t *WebhookTarget) AfterFind(tx *gorm.DB) error {
 	t.URL = secrets.DecryptValue(t.URL)
 	t.Headers = secrets.DecryptValue(t.Headers)

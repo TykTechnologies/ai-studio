@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -25,7 +24,7 @@ func TestSendAnalyticsPulse_IdentityPersisted(t *testing.T) {
 				Timestamp: timestamppb.New(time.Now()), OnBehalfOf: "alice@example.com", ActingAgent: "agent-7"},
 		},
 	}
-	resp, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	resp, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 

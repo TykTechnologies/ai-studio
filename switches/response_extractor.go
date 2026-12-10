@@ -2,6 +2,7 @@ package switches
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -9,6 +10,17 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/decisions"
 	"github.com/TykTechnologies/midsommar/v2/responses"
 )
+
+// ErrNoResponseText marks an ExtractResponseText error for a response that
+// parsed but carries no text (one made only of tool calls, say), as against
+// one that could not be read.
+var ErrNoResponseText = errors.New("no text in response")
+
+// noTextError is an error that is ErrNoResponseText with its own message.
+type noTextError string
+
+func (e noTextError) Error() string        { return string(e) }
+func (e noTextError) Is(target error) bool { return target == ErrNoResponseText }
 
 // ExtractResponseText extracts the assistant/model message content from a vendor-specific response body
 // This leverages the existing vendor parsers for consistency
@@ -61,7 +73,7 @@ func ExtractResponseText(vendor models.Vendor, responseBody []byte) (string, err
 			}
 		}
 		if fullText == "" {
-			return "", fmt.Errorf("no text content in Anthropic response")
+			return "", noTextError("no text content in Anthropic response")
 		}
 		return fullText, nil
 
@@ -79,7 +91,7 @@ func ExtractResponseText(vendor models.Vendor, responseBody []byte) (string, err
 			fullText += part.Text
 		}
 		if fullText == "" {
-			return "", fmt.Errorf("no text content in Google AI response")
+			return "", noTextError("no text content in Google AI response")
 		}
 		return fullText, nil
 
@@ -93,7 +105,7 @@ func ExtractResponseText(vendor models.Vendor, responseBody []byte) (string, err
 			fullText += c.Text
 		}
 		if fullText == "" {
-			return "", fmt.Errorf("no text content in Bedrock response")
+			return "", noTextError("no text content in Bedrock response")
 		}
 		return fullText, nil
 

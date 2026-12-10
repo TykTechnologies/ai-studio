@@ -29,7 +29,6 @@ config:
   gatewayMode: "control"
   grpcPort: "50051"
   grpcHost: "0.0.0.0"
-  grpcTlsInsecure: "true"
   grpcAuthToken: "your-grpc-auth-token"
   microgatewayEncryptionKey: "your-encryption-key"
   # proxyUrl, toolDisplayUrl, datasourceDisplayUrl auto-resolve from microgateway config

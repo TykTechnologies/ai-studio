@@ -57,7 +57,7 @@ func (a *API) registerMCPServer(c *gin.Context) {
 	if actor.WorkspaceID, ok = a.resolveCreateWorkspace(c, "mcp-servers", probe.WorkspaceID); !ok {
 		return
 	}
-	if _, ok := allowInternalHostUpdate(c, false, in.AllowInternalHost); !ok {
+	if _, ok := allowInternalHostUpdate(c, false, in.AllowInternalHost, false); !ok {
 		return
 	}
 	// The wizard's discovery list is capped where it is listed (1,000
@@ -105,7 +105,7 @@ func (a *API) discoverMCPServerTools(c *gin.Context) {
 		webhookBadRequest(c, "upstream_url is required")
 		return
 	}
-	if _, ok := allowInternalHostUpdate(c, false, &in.AllowInternalHost); !ok {
+	if _, ok := allowInternalHostUpdate(c, false, &in.AllowInternalHost, false); !ok {
 		return
 	}
 	res, err := a.tykMCPService().DiscoverUpstreamTools(c.Request.Context(), in)

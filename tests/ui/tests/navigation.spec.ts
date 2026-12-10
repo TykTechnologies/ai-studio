@@ -18,7 +18,8 @@ test.describe('admin navigation', () => {
 
     test('Catalogs sits directly under Access', async ({ adminMainPage }) => {
         const labels = await adminMainPage.topLevelNavLabels();
-        expect(labels.slice(0, 4)).toEqual(['Overview', 'Analytics', 'Access', 'Catalogs']);
+        // Spend anomalies is on by default (TAS-64) and sits under Analytics.
+        expect(labels.slice(0, 5)).toEqual(['Overview', 'Analytics', 'Spend anomalies', 'Access', 'Catalogs']);
         await adminMainPage.expectNavGroupAfter('Catalogs', 'Access');
         // Plugins is the last built-in group; plugin-contributed sections
         // (if any) come after Governance, never after Plugins.

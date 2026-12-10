@@ -115,3 +115,49 @@ func TestValidateProjectAssets_Refusals(t *testing.T) {
 		})
 	}
 }
+
+// ProjectAssetNotEntitled applies the portal App-builder rules: an LLM in
+// one of the user's teams' catalogues passes; any other asset is returned,
+// named when it exists; an unknown type and a missing user are refused.
+func TestProjectAssetNotEntitled(t *testing.T) {
+	f := newRouterFixture(t)
+	ctx := context.Background()
+	cat := models.NewCatalogue()
+	cat.Name = "Lead catalogue"
+	require.NoError(t, cat.Create(f.db))
+	require.NoError(t, cat.AddLLM(f.db, f.public))
+	g := models.NewGroup()
+	g.Name = "Leads"
+	require.NoError(t, f.db.Create(g).Error)
+	require.NoError(t, g.AddUser(f.db, f.user))
+	require.NoError(t, g.AddCatalogue(f.db, cat))
+
+	denied, err := f.svc.ProjectAssetNotEntitled(ctx, f.user, nil)
+	require.NoError(t, err)
+	assert.Nil(t, denied, "nothing added, nothing to refuse")
+
+	denied, err = f.svc.ProjectAssetNotEntitled(ctx, f.user, []projects.Asset{assetOf(models.ProjectAssetLLM, f.public.ID)})
+	require.NoError(t, err)
+	assert.Nil(t, denied, "an LLM in the user's team catalogue")
+
+	denied, err = f.svc.ProjectAssetNotEntitled(ctx, f.user, []projects.Asset{
+		assetOf(models.ProjectAssetLLM, f.public.ID), assetOf(models.ProjectAssetLLM, f.private.ID)})
+	require.NoError(t, err)
+	require.NotNil(t, denied)
+	assert.Equal(t, assetOf(models.ProjectAssetLLM, f.private.ID).ID, denied.ID)
+	assert.Equal(t, "Private", denied.Name, "the refusal names the asset")
+
+	denied, err = f.svc.ProjectAssetNotEntitled(ctx, f.user, []projects.Asset{assetOf(models.ProjectAssetTool, 999)})
+	require.NoError(t, err)
+	require.NotNil(t, denied)
+	assert.Empty(t, denied.Name, "a missing asset has no name")
+
+	denied, err = f.svc.ProjectAssetNotEntitled(ctx, f.user, []projects.Asset{{Type: "nope", ID: "1"}})
+	require.NoError(t, err)
+	require.NotNil(t, denied)
+	assert.Equal(t, "nope", denied.Type)
+
+	denied, err = f.svc.ProjectAssetNotEntitled(ctx, nil, []projects.Asset{assetOf(models.ProjectAssetLLM, f.public.ID)})
+	require.NoError(t, err)
+	assert.NotNil(t, denied, "no user, no entitlements")
+}

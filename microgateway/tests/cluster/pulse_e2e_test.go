@@ -101,6 +101,7 @@ func TestE2E_PulseAcknowledgementLost_BatchStoredOnce(t *testing.T) {
 
 		// The replicas' analytics go to the shared database.
 		require.NoError(t, analytics.Migrate(b.db))
+		appID, llmID := globalAppAndLLM(t, b.db)
 		analytics.ResetHandler()
 		analytics.InitDefault(context.Background(), b.db)
 		t.Cleanup(analytics.ResetHandler)
@@ -124,7 +125,7 @@ func TestE2E_PulseAcknowledgementLost_BatchStoredOnce(t *testing.T) {
 		record := func(id string, cost float64, tokens int) {
 			t.Helper()
 			_, err := pulse.HandleAnalytics(context.Background(), &interfaces.AnalyticsData{
-				AppID: 1, LLMID: 1, RequestID: id, ModelName: "gpt-4o", Vendor: "openai",
+				AppID: appID, LLMID: llmID, RequestID: id, ModelName: "gpt-4o", Vendor: "openai",
 				PromptTokens: tokens, TotalTokens: tokens, Cost: cost, StatusCode: 200, Timestamp: time.Now(),
 			}, nil)
 			require.NoError(t, err)
@@ -177,6 +178,7 @@ func TestE2E_PulseLargerThanTheControlPlanesMessageLimit_IsSentInParts(t *testin
 		waitOwner(t, a.db, "edge-1", "node-a")
 
 		require.NoError(t, analytics.Migrate(a.db))
+		appID, llmID := globalAppAndLLM(t, a.db)
 		analytics.ResetHandler()
 		analytics.InitDefault(context.Background(), a.db)
 		t.Cleanup(analytics.ResetHandler)
@@ -196,7 +198,7 @@ func TestE2E_PulseLargerThanTheControlPlanesMessageLimit_IsSentInParts(t *testin
 		const requests = 1500
 		for i := 0; i < requests; i++ {
 			_, err := pulse.HandleAnalytics(context.Background(), &interfaces.AnalyticsData{
-				AppID: 1, LLMID: 1, RequestID: fmt.Sprintf("backlog-%04d", i), GatewayRequestID: fmt.Sprintf("backlog-%04d", i), ModelName: "gpt-4o", Vendor: "openai",
+				AppID: appID, LLMID: llmID, RequestID: fmt.Sprintf("backlog-%04d", i), GatewayRequestID: fmt.Sprintf("backlog-%04d", i), ModelName: "gpt-4o", Vendor: "openai",
 				PromptTokens: 10, TotalTokens: 10, Cost: 100, StatusCode: 200, Timestamp: time.Now(),
 			}, nil)
 			require.NoError(t, err)
@@ -218,4 +220,18 @@ func TestE2E_PulseLargerThanTheControlPlanesMessageLimit_IsSentInParts(t *testin
 		stats := pulse.GetStats()
 		assert.EqualValues(t, 0, stats["oversized_dropped"])
 	})
+}
+
+// globalAppAndLLM creates a global App and LLM on the hub for the edge's
+// analytics: the hub keeps pulse records only for objects global or in the
+// edge's namespace. The App is inserted without a credential.
+func globalAppAndLLM(t *testing.T, db *gorm.DB) (uint, uint) {
+	t.Helper()
+	now := time.Now()
+	require.NoError(t, db.Exec("INSERT INTO apps (name, namespace, created_at, updated_at) VALUES ('pulse app', '', ?, ?)", now, now).Error)
+	var appID uint
+	require.NoError(t, db.Raw("SELECT id FROM apps WHERE name = 'pulse app'").Scan(&appID).Error)
+	llm := models.LLM{Name: "pulse llm", Vendor: models.OPENAI}
+	require.NoError(t, db.Create(&llm).Error)
+	return appID, llm.ID
 }

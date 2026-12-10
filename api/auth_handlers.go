@@ -1,34 +1,38 @@
 package api
 
 import (
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"html"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/helpers"
-	"github.com/TykTechnologies/midsommar/v2/services/entitlements"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/corsutil"
+	"github.com/TykTechnologies/midsommar/v2/pkg/oauthredirect"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/edge_management"
+	"github.com/TykTechnologies/midsommar/v2/services/entitlements"
 	"github.com/TykTechnologies/midsommar/v2/services/group_access"
 	"github.com/TykTechnologies/midsommar/v2/services/model_router"
-	"github.com/TykTechnologies/midsommar/v2/services/semantic_router"
-	"github.com/TykTechnologies/midsommar/v2/services/webhooks"
 	"github.com/TykTechnologies/midsommar/v2/services/rbac"
+	"github.com/TykTechnologies/midsommar/v2/services/semantic_router"
 	"github.com/TykTechnologies/midsommar/v2/services/sso"
-	"github.com/gin-gonic/gin"
+	"github.com/TykTechnologies/midsommar/v2/services/webhooks"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/gin-gonic/gin"
 )
 
 // appVersion is injected from package main at startup via SetBuildInfo.
@@ -159,10 +163,20 @@ func (a *API) handleLogin(c *gin.Context) {
 		return
 	}
 
+	// Failed logins are counted per email and per client IP (C-L6); past
+	// either limit every login for that key is refused, right or wrong.
+	// Every attempt is counted before the password is checked, so attempts
+	// in flight together cannot all slip under the limit; a successful
+	// login gives its count back.
+	checks := loginChecks(c, input.Data.Attributes.Email)
+	if !a.authThrottle.allow(c, checks...) {
+		return
+	}
 	err := a.auth.Login(c, input.Data.Attributes.Email, input.Data.Attributes.Password)
 	if err != nil {
 		return
 	}
+	a.authThrottle.giveBack(c, checks...)
 
 	u, err := a.service.GetUserByEmail(input.Data.Attributes.Email)
 	if err != nil {
@@ -266,18 +280,17 @@ func (a *API) handleForgotPassword(c *gin.Context) {
 		return
 	}
 
-	err := a.auth.ResetPassword(input.Data.Attributes.Email)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, ErrorResponse{
-			Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Internal Server Error", Detail: err.Error()}},
-		})
+	if !a.authThrottle.allow(c, emailFlowChecks(c, input.Data.Attributes.Email)...) {
 		return
 	}
+	// One answer whatever happened (C-L6): an unknown address, a disabled
+	// or service account and a mail failure all look like a sent email, so
+	// the endpoint does not tell which addresses have accounts.
+	if err := a.auth.ResetPassword(input.Data.Attributes.Email); err != nil {
+		slog.Info("Password reset email not sent", "error", err)
+	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "Password reset email sent"})
+	c.JSON(http.StatusOK, gin.H{"message": forgotPasswordMessage})
 }
 
 // @Summary Validate reset token
@@ -422,19 +435,23 @@ func (a *API) handleResendVerification(c *gin.Context) {
 		return
 	}
 
-	err := a.auth.ResendVerificationEmail(input.Data.Attributes.Email)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, ErrorResponse{
-			Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Internal Server Error", Detail: err.Error()}},
-		})
+	if !a.authThrottle.allow(c, emailFlowChecks(c, input.Data.Attributes.Email)...) {
 		return
 	}
+	// One answer whatever happened (C-L6), as for forgot-password.
+	if err := a.auth.ResendVerificationEmail(input.Data.Attributes.Email); err != nil {
+		slog.Info("Verification email not resent", "error", err)
+	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "Verification email resent"})
+	c.JSON(http.StatusOK, gin.H{"message": resendVerificationMessage})
 }
+
+// The answers to forgot-password and resend-verification, the same for
+// every address.
+const (
+	forgotPasswordMessage     = "If an account exists for this email, a password reset link has been sent"
+	resendVerificationMessage = "If this email has an unverified account, a verification link has been sent"
+)
 
 // @Summary Get current user with entitlements
 // @Description Get the details of the currently logged-in user including their entitlements
@@ -486,6 +503,10 @@ func (a *API) handleMe(c *gin.Context) {
 	response.Attributes.IsSuperAdmin = isSuperAdmin
 	response.Attributes.HasAdminAccess = !perms.IsEmpty()
 	response.Attributes.AdminNavHint = grants.CanAnywhere(authz.AnyAdmin)
+	// A Project Lead or Coordinator manages their projects in the admin UI.
+	if x, ok := authz.FromContext(c); ok && !response.Attributes.AdminNavHint {
+		response.Attributes.AdminNavHint = x.HoldsProjectRole(authz.ProjectCoordinator)
+	}
 	response.Attributes.Permissions = perms.List()
 	response.Attributes.Roles = []rbac.RoleSummary{}
 	response.Attributes.RBACEnabled = rbacSvc.Enabled()
@@ -606,7 +627,7 @@ func emailVerifiedHandler(w http.ResponseWriter, home string) {
 // OAuth Client Registration
 type RegisterOAuthClientInput struct {
 	ClientName              string   `json:"client_name" binding:"required"`
-	RedirectURIs            []string `json:"redirect_uris" binding:"required,dive,url"`
+	RedirectURIs            []string `json:"redirect_uris" binding:"required,min=1"`
 	Scope                   string   `json:"scope"` // Optional
 	GrantTypes              []string `json:"grant_types"`
 	ResponseTypes           []string `json:"response_types"`
@@ -657,19 +678,34 @@ func (a *API) handleRegisterOAuthClient(c *gin.Context) {
 	if tokenAuthMethod == "" {
 		tokenAuthMethod = "client_secret_post" // Default as per RFC7591
 	}
-	// Support client_secret_post, client_secret_basic, and none (for public clients)
-	if tokenAuthMethod != "client_secret_post" && tokenAuthMethod != "client_secret_basic" && tokenAuthMethod != "none" {
-		c.JSON(http.StatusBadRequest, ErrorResponse{
-			Errors: []struct {
-				Title  string `json:"title"`
-				Detail string `json:"detail"`
-			}{{Title: "Bad Request", Detail: "Unsupported token_endpoint_auth_method. Supported methods: client_secret_post, client_secret_basic, none"}},
-		})
+	// The token endpoint enforces both, so an unknown value is refused here
+	// rather than stored (RFC 7591 section 3.2.2).
+	if !slices.Contains([]string{"client_secret_post", "client_secret_basic", "none"}, tokenAuthMethod) {
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "Unsupported token_endpoint_auth_method. Supported methods: client_secret_post, client_secret_basic, none"})
+		return
+	}
+	grantTypes := input.GrantTypes
+	if len(grantTypes) == 0 {
+		grantTypes = models.OAuthGrantTypesDefault
+	}
+	for _, g := range grantTypes {
+		if !slices.Contains(models.OAuthGrantTypesDefault, g) {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "Unsupported grant type " + strconv.Quote(g) + ". Supported grant types: authorization_code, refresh_token"})
+			return
+		}
+	}
+	if !slices.Contains(grantTypes, "authorization_code") {
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "grant_types must include authorization_code: it is how a client gets its first tokens"})
 		return
 	}
 
 	oauthClientService := services.NewOAuthClientService(a.config.DB)
-	client, plainSecret, err := oauthClientService.CreateClientWithAuthMethod(input.ClientName, input.RedirectURIs, userID, input.Scope, tokenAuthMethod)
+	client, plainSecret, err := oauthClientService.CreateClientWithAuthMethod(input.ClientName, input.RedirectURIs, userID, input.Scope, tokenAuthMethod, grantTypes)
+	if errors.Is(err, oauthredirect.ErrInvalidRedirectURI) {
+		// RFC 7591 section 3.2.2.
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_redirect_uri", ErrorDescription: err.Error()})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {
@@ -680,10 +716,6 @@ func (a *API) handleRegisterOAuthClient(c *gin.Context) {
 		return
 	}
 
-	grantTypes := input.GrantTypes
-	if len(grantTypes) == 0 {
-		grantTypes = []string{"authorization_code"}
-	}
 	responseTypes := input.ResponseTypes
 	if len(responseTypes) == 0 {
 		responseTypes = []string{"code"}
@@ -694,9 +726,9 @@ func (a *API) handleRegisterOAuthClient(c *gin.Context) {
 		ClientName:              client.ClientName,
 		RedirectURIs:            input.RedirectURIs,
 		Scope:                   client.Scope,
-		GrantTypes:              grantTypes,
+		GrantTypes:              strings.Fields(client.GrantTypes),
 		ResponseTypes:           responseTypes,
-		TokenEndpointAuthMethod: tokenAuthMethod,
+		TokenEndpointAuthMethod: client.TokenEndpointAuthMethod,
 		ClientSecretExpiresAt:   0,
 	}
 
@@ -748,9 +780,20 @@ func (a *API) handleOAuthAuthorize(c *gin.Context) {
 		return
 	}
 
-	// Only validate PKCE method if PKCE is being used
-	if codeChallengeMethod != "" && codeChallengeMethod != "S256" {
+	// PKCE with S256 is required (OAuth 2.1, MCP authorization). Without
+	// it, a code intercepted on its way to the redirect URI can be redeemed
+	// by whoever holds it. An omitted method means plain (RFC 7636 4.3),
+	// which is refused too.
+	if codeChallenge == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "code_challenge is required (PKCE with S256)"})
+		return
+	}
+	if codeChallengeMethod != "S256" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "code_challenge_method must be 'S256'"})
+		return
+	}
+	if !helpers.ValidPKCEValue(codeChallenge) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "code_challenge must be 43 to 128 characters of [A-Za-z0-9-._~]"})
 		return
 	}
 
@@ -786,6 +829,16 @@ func (a *API) handleOAuthAuthorize(c *gin.Context) {
 	}
 	if !validRedirect {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "redirect_uri is not valid for this client"})
+		return
+	}
+	// The redirect policy also binds clients registered before it existed:
+	// a registered javascript:, data: or non-loopback http redirect is
+	// refused here, and never redirected to.
+	if err := config.Get("").OAuthRegistration.Check([]string{redirectURI}); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":             "invalid_request",
+			"error_description": err.Error() + "; this client was registered with a redirect URI the redirect policy no longer accepts: re-register the client",
+		})
 		return
 	}
 
@@ -971,12 +1024,28 @@ func (a *API) handleGetConsentDetails(c *gin.Context) {
 		noAppsMessage = "No approved apps with MCP-enabled tools found. Please create an app in the developer portal and add a tool with MCP access to it before using OAuth access."
 	}
 
+	// Where the code will be sent, so the user can tell a client that
+	// claims a familiar name but redirects somewhere unexpected. Authorize
+	// refuses URIs the policy does not accept, so Classify fails only for a
+	// request stored before the upgrade; show it with the warning.
+	redirectKind, redirectHost, err := config.Get("").OAuthRegistration.Classify(pendingRequest.RedirectURI)
+	if err != nil {
+		redirectKind = ""
+		if u, perr := url.Parse(pendingRequest.RedirectURI); perr == nil {
+			redirectHost = u.Host
+		}
+	}
+
 	resp := ConsentDetailsResponse{
-		AuthRequestID: authRequestID,
-		ClientName:    clientDetails.ClientName,
-		Scopes:        scopesList,
-		AvailableApps: availableApps,
-		NoAppsMessage: noAppsMessage,
+		AuthRequestID:   authRequestID,
+		ClientName:      clientDetails.ClientName,
+		Scopes:          scopesList,
+		AvailableApps:   availableApps,
+		NoAppsMessage:   noAppsMessage,
+		RedirectURI:     pendingRequest.RedirectURI,
+		RedirectHost:    redirectHost,
+		RedirectKind:    string(redirectKind),
+		RedirectWarning: redirectKind != oauthredirect.KindHTTPS,
 	}
 	c.JSON(http.StatusOK, resp)
 }
@@ -987,6 +1056,17 @@ type ConsentDetailsResponse struct {
 	Scopes        []string       `json:"scopes"`
 	AvailableApps []AppWithTools `json:"available_apps"`
 	NoAppsMessage string         `json:"no_apps_message,omitempty"`
+	// RedirectURI is where the authorization code goes on approval, and
+	// RedirectHost its host (for a private-use scheme, the scheme and host).
+	RedirectURI  string `json:"redirect_uri"`
+	RedirectHost string `json:"redirect_host"`
+	// RedirectKind is https, loopback or custom_scheme (empty for a URI
+	// registered before the redirect policy that it would now refuse).
+	RedirectKind string `json:"redirect_kind"`
+	// RedirectWarning is set for anything but https on a named host: a
+	// loopback or custom-scheme redirect is received by whichever local
+	// program listens on it.
+	RedirectWarning bool `json:"redirect_warning"`
 }
 
 type AppWithTools struct {
@@ -1081,6 +1161,13 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 
 	defer pendingAuthService.DeletePendingAuthRequest(pendingRequest.ID)
 
+	// A request stored before the redirect policy was enforced at authorize
+	// may name a URI it refuses: never redirect there.
+	if err := config.Get("").OAuthRegistration.Check([]string{pendingRequest.RedirectURI}); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": err.Error() + "; re-register the client"})
+		return
+	}
+
 	finalRedirectURL, _ := url.Parse(pendingRequest.RedirectURI)
 	qParams := finalRedirectURL.Query()
 
@@ -1164,16 +1251,17 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 }
 
 // @Summary OAuth Token Endpoint
-// @Description Exchanges an authorization code for an access token.
+// @Description Exchanges an authorization code, or a refresh token, for a short-lived access token and a new refresh token.
 // @Tags oauth
 // @Accept x-www-form-urlencoded
 // @Produce json
-// @Param grant_type formData string true "Must be 'authorization_code'"
-// @Param code formData string true "Authorization code"
-// @Param redirect_uri formData string true "Redirect URI used in authorization request"
+// @Param grant_type formData string true "'authorization_code' or 'refresh_token'"
+// @Param code formData string false "Authorization code (authorization_code)"
+// @Param redirect_uri formData string false "Redirect URI used in authorization request (authorization_code)"
+// @Param refresh_token formData string false "Refresh token (refresh_token)"
 // @Param client_id formData string true "Client ID"
 // @Param client_secret formData string false "Client Secret (for confidential clients using client_secret_post)"
-// @Param code_verifier formData string true "PKCE Code Verifier"
+// @Param code_verifier formData string false "PKCE Code Verifier (authorization_code)"
 // @Success 200 {object} AccessTokenResponse
 // @Failure 400 {object} OAuthErrorResponse "e.g., invalid_request, invalid_grant"
 // @Failure 401 {object} OAuthErrorResponse "e.g., invalid_client"
@@ -1193,21 +1281,78 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 	clientID := c.PostForm("client_id")
 	clientSecret := c.PostForm("client_secret")
 	codeVerifier := c.PostForm("code_verifier")
+	refreshToken := c.PostForm("refresh_token")
 
-	if grantType != "authorization_code" {
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "unsupported_grant_type", ErrorDescription: "grant_type must be 'authorization_code'"})
+	if grantType != "authorization_code" && grantType != "refresh_token" {
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "unsupported_grant_type", ErrorDescription: "grant_type must be 'authorization_code' or 'refresh_token'"})
 		return
 	}
-	if code == "" || redirectURI == "" || clientID == "" || codeVerifier == "" {
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Missing required parameters: code, redirect_uri, client_id, code_verifier"})
+
+	// client_secret_basic (RFC 6749 section 2.3.1): the client ID and secret,
+	// each form-urlencoded, in an Authorization: Basic header. A client uses
+	// one authentication method per request.
+	authMethod := "none"
+	if basicID, basicSecret, ok, err := clientSecretBasic(c.Request); err != nil {
+		invalidClient(c, "Malformed Basic client credentials.")
+		return
+	} else if ok {
+		if clientSecret != "" {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Use either client_secret_basic or client_secret_post, not both."})
+			return
+		}
+		if clientID != "" && clientID != basicID {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "client_id does not match the Basic client credentials."})
+			return
+		}
+		clientID, clientSecret = basicID, basicSecret
+		authMethod = "client_secret_basic"
+	} else if clientSecret != "" {
+		authMethod = "client_secret_post"
+	}
+
+	if grantType == "refresh_token" {
+		if refreshToken == "" || clientID == "" {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Missing required parameters: refresh_token, client_id"})
+			return
+		}
+	} else {
+		if code == "" || redirectURI == "" || clientID == "" {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Missing required parameters: code, redirect_uri, client_id"})
+			return
+		}
+		// PKCE is required: every code was issued against an S256 challenge.
+		if codeVerifier == "" {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "code_verifier is required (PKCE)."})
+			return
+		}
+	}
+
+	// Access tokens live OAUTH_ACCESS_TOKEN_TTL and refresh tokens
+	// OAUTH_REFRESH_TOKEN_TTL. Unset (a configuration not built by
+	// config.Load) issues nothing rather than tokens that never expire or
+	// are born expired.
+	appConf := config.Get("")
+	if appConf.OAuthAccessTokenTTL <= 0 || appConf.OAuthRefreshTokenTTL <= 0 {
+		log.Printf("Token endpoint: OAuth token lifetimes are not configured")
+		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Token issuance is not configured."})
 		return
 	}
+	tokens := services.NewOAuthTokenService(a.config.DB, appConf.OAuthAccessTokenTTL, appConf.OAuthRefreshTokenTTL).
+		WithEvents(a.service.EventBus)
 
 	oauthClientService := services.NewOAuthClientService(a.config.DB)
 	client, err := oauthClientService.GetClient(clientID)
 	if err != nil {
 		log.Printf("Token endpoint: Client not found %s: %v", clientID, err)
-		c.JSON(http.StatusUnauthorized, OAuthErrorResponse{Error: "invalid_client", ErrorDescription: "Client authentication failed."})
+		invalidClient(c, "Client authentication failed.")
+		return
+	}
+
+	// A client registered with a method uses only that one (RFC 7591
+	// section 2); one registered before 2.4 has none stored.
+	if client.TokenEndpointAuthMethod != "" && authMethod != client.TokenEndpointAuthMethod {
+		log.Printf("Token endpoint: client %s authenticated with %s, registered %s", clientID, authMethod, client.TokenEndpointAuthMethod)
+		invalidClient(c, "Client authentication failed (the client must use its registered token_endpoint_auth_method).")
 		return
 	}
 
@@ -1223,26 +1368,40 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		// Confidential client - client secret is required
 		if clientSecret == "" {
 			log.Printf("Token endpoint: Client secret not provided by client %s", clientID)
-			c.JSON(http.StatusUnauthorized, OAuthErrorResponse{Error: "invalid_client", ErrorDescription: "Client authentication failed (missing secret)."})
+			invalidClient(c, "Client authentication failed (missing secret).")
 			return
 		}
 		validSecret, err_validate := oauthClientService.ValidateClientSecret(client, clientSecret)
 		if err_validate != nil {
 			log.Printf("Token endpoint: Error validating client secret for %s: %v", clientID, err_validate)
-			c.JSON(http.StatusUnauthorized, OAuthErrorResponse{Error: "invalid_client", ErrorDescription: "Client authentication failed."})
+			invalidClient(c, "Client authentication failed.")
 			return
 		}
 		if !validSecret {
 			log.Printf("Token endpoint: Invalid client secret for %s", clientID)
-			c.JSON(http.StatusUnauthorized, OAuthErrorResponse{Error: "invalid_client", ErrorDescription: "Client authentication failed (invalid secret)."})
+			invalidClient(c, "Client authentication failed (invalid secret).")
 			return
 		}
+	}
+
+	// RFC 6749 section 5.2: a grant the client did not register.
+	if !client.AllowsGrantType(grantType) {
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "unauthorized_client", ErrorDescription: "The client is not registered for the " + grantType + " grant."})
+		return
+	}
+
+	if grantType == "refresh_token" {
+		a.refreshOAuthToken(c, tokens, clientID, refreshToken)
+		return
 	}
 
 	authCodeService := services.NewAuthCodeService(a.config.DB)
 	storedAuthCode, err_auth_code := authCodeService.GetValidAuthCodeByCode(code)
 	if err_auth_code != nil {
-		log.Printf("Token endpoint: GetValidAuthCodeByCode for code %s failed: %v", code, err_auth_code)
+		// Never log the code itself: it is a bearer credential until used.
+		log.Printf("Token endpoint: authorization code lookup for client %s failed: %v", clientID, err_auth_code)
+		// A code presented again after it was redeemed revokes what it issued.
+		a.revokeReusedAuthCode(tokens, code, clientID)
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Invalid or expired authorization code."})
 		return
 	}
@@ -1253,25 +1412,30 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		return
 	}
 	if storedAuthCode.RedirectURI != redirectURI {
-		log.Printf("Token endpoint: Auth code redirect_uri mismatch. Expected %s, got %s", storedAuthCode.RedirectURI, redirectURI)
+		log.Printf("Token endpoint: Auth code redirect_uri mismatch for client %s", clientID)
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Authorization code redirect_uri mismatch."})
 		return
 	}
-
-	// Validate PKCE if it was used during authorization
-	if storedAuthCode.CodeChallengeMethod == "S256" {
-		calculatedChallenge := helpers.CalculatePKCEChallengeS256(codeVerifier)
-		if calculatedChallenge != storedAuthCode.CodeChallenge {
-			log.Printf("Token endpoint: PKCE challenge failed for client %s. Expected %s, got %s (from verifier %s)", clientID, storedAuthCode.CodeChallenge, calculatedChallenge, codeVerifier)
-			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "PKCE code_verifier challenge failed."})
-			return
-		}
-	} else if storedAuthCode.CodeChallengeMethod != "" {
-		log.Printf("Token endpoint: Unsupported code_challenge_method %s for client %s", storedAuthCode.CodeChallengeMethod, clientID)
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Unsupported code_challenge_method."})
+	if err := config.Get("").OAuthRegistration.Check([]string{redirectURI}); err != nil {
+		log.Printf("Token endpoint: redirect_uri of client %s is refused by the redirect policy", clientID)
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "The client's redirect URI is no longer accepted by the redirect policy; re-register the client."})
 		return
 	}
-	// If no PKCE was used (CodeChallengeMethod is empty), skip PKCE validation
+
+	// PKCE: the verifier must hash to the challenge sent at authorize. A
+	// code without an S256 challenge (issued before PKCE was required) is
+	// refused. Neither value is logged.
+	if storedAuthCode.CodeChallengeMethod != "S256" || storedAuthCode.CodeChallenge == "" {
+		log.Printf("Token endpoint: auth code for client %s has no S256 PKCE challenge", clientID)
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Authorization code was not issued with PKCE S256."})
+		return
+	}
+	if !helpers.ValidPKCEValue(codeVerifier) ||
+		subtle.ConstantTimeCompare([]byte(helpers.CalculatePKCEChallengeS256(codeVerifier)), []byte(storedAuthCode.CodeChallenge)) != 1 {
+		log.Printf("Token endpoint: PKCE verification failed for client %s", clientID)
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "PKCE code_verifier challenge failed."})
+		return
+	}
 
 	// The code was minted by a user; if that account has since been
 	// disabled it must not be exchangeable for the app's secret.
@@ -1281,46 +1445,174 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		return
 	}
 
-	err_mark_used := authCodeService.MarkAuthCodeAsUsed(code)
-	if err_mark_used != nil {
-		log.Printf("Token endpoint: Failed to mark auth code %s as used: %v", code, err_mark_used)
+	if status, oe := a.checkOAuthGrantApp(storedAuthCode.AppID, storedAuthCode.UserID, clientID); oe != nil {
+		c.JSON(status, *oe)
+		return
+	}
+
+	// Redeem atomically: of concurrent requests with the same code, exactly
+	// one marks it used and gets tokens; the others get invalid_grant and
+	// revoke what it issued (the code has been presented twice).
+	issued, err := tokens.RedeemAuthCode(code, storedAuthCode)
+	if errors.Is(err, services.ErrAuthCodeNotRedeemable) {
+		log.Printf("Token endpoint: auth code for client %s was already redeemed or expired", clientID)
+		a.revokeReusedAuthCode(tokens, code, clientID)
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Invalid or expired authorization code."})
+		return
+	}
+	if err != nil {
+		log.Printf("Token endpoint: failed to redeem auth code for client %s: %v", clientID, err)
 		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Failed to process authorization code."})
 		return
 	}
+	writeIssuedTokens(c, issued)
+}
 
-	// Always return app secret instead of generating temporary tokens
-	if storedAuthCode.AppID == nil {
+// refreshOAuthToken answers the refresh_token grant for an authenticated
+// client: the token must be the client's, its user active and its App
+// still the user's and active. The token is rotated; one that was already
+// used revokes its family.
+func (a *API) refreshOAuthToken(c *gin.Context, tokens *services.OAuthTokenService, clientID, refreshToken string) {
+	invalid := OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Invalid or expired refresh token."}
+	rt, err := tokens.FindRefreshToken(refreshToken)
+	if errors.Is(err, services.ErrRefreshTokenInvalid) {
+		log.Printf("Token endpoint: unknown refresh token presented by client %s", clientID)
+		c.JSON(http.StatusBadRequest, invalid)
+		return
+	}
+	if err != nil {
+		log.Printf("Token endpoint: refresh token lookup for client %s failed: %v", clientID, err)
+		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Failed to process refresh token."})
+		return
+	}
+	// A refresh token is bound to the client it was issued to (RFC 6749
+	// section 6). Another client presenting it gets invalid_grant; the
+	// token is left as it was.
+	if rt.ClientID != clientID {
+		log.Printf("Token endpoint: refresh token of another client presented by client %s", clientID)
+		c.JSON(http.StatusBadRequest, invalid)
+		return
+	}
+	if user, err := a.service.GetUserByID(rt.UserID); err != nil || user.Disabled {
+		log.Printf("Token endpoint: user %d of a refresh token is unavailable or disabled", rt.UserID)
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Authorizing user is not active."})
+		return
+	}
+	if status, oe := a.checkOAuthGrantApp(rt.AppID, rt.UserID, clientID); oe != nil {
+		c.JSON(status, *oe)
+		return
+	}
+
+	issued, err := tokens.Refresh(refreshToken, rt)
+	switch {
+	case errors.Is(err, services.ErrRefreshTokenReused):
+		log.Printf("Token endpoint: reused refresh token presented by client %s; token family %s revoked", clientID, rt.FamilyID)
+		c.JSON(http.StatusBadRequest, invalid)
+		return
+	case errors.Is(err, services.ErrRefreshTokenInvalid):
+		log.Printf("Token endpoint: expired refresh token presented by client %s", clientID)
+		c.JSON(http.StatusBadRequest, invalid)
+		return
+	case err != nil:
+		log.Printf("Token endpoint: refresh for client %s failed: %v", clientID, err)
+		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Failed to process refresh token."})
+		return
+	}
+	writeIssuedTokens(c, issued)
+}
+
+// checkOAuthGrantApp checks the App a grant is bound to: it must be set,
+// owned by userID, active, and have an active credential. A failure is
+// returned as the response to send.
+func (a *API) checkOAuthGrantApp(appID *uint, userID uint, clientID string) (int, *OAuthErrorResponse) {
+	if appID == nil {
 		log.Printf("Token endpoint: No app selected for client %s", clientID)
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "No app selected for OAuth access."})
-		return
+		return http.StatusBadRequest, &OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "No app selected for OAuth access."}
 	}
-
-	// Get the selected app and return its secret
 	appModel := &models.App{}
-	if err := appModel.Get(a.config.DB, *storedAuthCode.AppID); err != nil {
-		log.Printf("Token endpoint: Failed to fetch app %d: %v", *storedAuthCode.AppID, err)
-		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Failed to retrieve app credentials."})
-		return
+	if err := appModel.Get(a.config.DB, *appID); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			log.Printf("Token endpoint: app %d of client %s no longer exists", *appID, clientID)
+			return http.StatusBadRequest, &OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "The selected app no longer exists."}
+		}
+		log.Printf("Token endpoint: Failed to fetch app %d: %v", *appID, err)
+		return http.StatusInternalServerError, &OAuthErrorResponse{Error: "server_error", ErrorDescription: "Failed to retrieve the selected app."}
 	}
-
-	if appModel.UserID != storedAuthCode.UserID {
-		log.Printf("Token endpoint: App %d ownership mismatch for user %d", *storedAuthCode.AppID, storedAuthCode.UserID)
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "App ownership mismatch."})
-		return
+	if appModel.UserID != userID {
+		log.Printf("Token endpoint: App %d ownership mismatch for user %d", *appID, userID)
+		return http.StatusBadRequest, &OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "App ownership mismatch."}
 	}
-
+	if !appModel.IsActive {
+		log.Printf("Token endpoint: App %d is inactive", *appID)
+		return http.StatusBadRequest, &OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "The selected app is inactive."}
+	}
 	if !appModel.Credential.Active {
-		log.Printf("Token endpoint: App %d has inactive credentials", *storedAuthCode.AppID)
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "App credentials are inactive."})
+		log.Printf("Token endpoint: App %d has inactive credentials", *appID)
+		return http.StatusBadRequest, &OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "App credentials are inactive."}
+	}
+	return 0, nil
+}
+
+// revokeReusedAuthCode revokes the token family of a code presented again
+// after it was redeemed. A failure is logged: the request is refused
+// either way.
+func (a *API) revokeReusedAuthCode(tokens *services.OAuthTokenService, code, clientID string) {
+	revoked, err := tokens.RevokeReusedAuthCode(code)
+	if err != nil {
+		log.Printf("Token endpoint: revoking the tokens of a reused auth code (client %s) failed: %v", clientID, err)
 		return
 	}
+	if len(revoked) > 0 {
+		log.Printf("Token endpoint: reused auth code presented by client %s; %d access token(s) of its family revoked", clientID, len(revoked))
+	}
+}
 
+// writeIssuedTokens sends the token response. It never carries the App's
+// key: the access token is a token of its own, valid for MCP tool routes.
+func writeIssuedTokens(c *gin.Context, issued *services.IssuedTokens) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
 	c.JSON(http.StatusOK, AccessTokenResponse{
-		AccessToken: appModel.Credential.Secret,
-		TokenType:   "Bearer",
-		ExpiresIn:   0, // App secrets don't expire
-		Scope:       storedAuthCode.Scope,
+		AccessToken:  issued.AccessToken,
+		TokenType:    "Bearer",
+		ExpiresIn:    int(issued.ExpiresIn / time.Second),
+		RefreshToken: issued.RefreshToken,
+		Scope:        issued.Scope,
 	})
+}
+
+// invalidClient answers a failed client authentication at the token
+// endpoint: 401 invalid_client, with a WWW-Authenticate challenge for the
+// Basic scheme when the client authenticated with an Authorization: Basic
+// header, as RFC 6749 section 5.2 requires.
+func invalidClient(c *gin.Context, description string) {
+	if strings.HasPrefix(strings.ToLower(c.GetHeader("Authorization")), "basic ") {
+		c.Header("WWW-Authenticate", `Basic realm="oauth", charset="UTF-8"`)
+	}
+	c.JSON(http.StatusUnauthorized, OAuthErrorResponse{Error: "invalid_client", ErrorDescription: description})
+}
+
+// clientSecretBasic reads client_secret_basic credentials from an
+// Authorization: Basic header. ok is false when there is no Basic header;
+// err is set when there is one that cannot be decoded.
+func clientSecretBasic(r *http.Request) (clientID, secret string, ok bool, err error) {
+	rawID, rawSecret, present := r.BasicAuth()
+	if !present {
+		if strings.HasPrefix(strings.ToLower(r.Header.Get("Authorization")), "basic ") {
+			return "", "", false, errors.New("malformed Basic credentials")
+		}
+		return "", "", false, nil
+	}
+	if clientID, err = url.QueryUnescape(rawID); err != nil {
+		return "", "", false, err
+	}
+	if secret, err = url.QueryUnescape(rawSecret); err != nil {
+		return "", "", false, err
+	}
+	if clientID == "" {
+		return "", "", false, errors.New("empty client ID in Basic credentials")
+	}
+	return clientID, secret, true, nil
 }
 
 // OAuthErrorResponse defines the structure for OAuth 2.0 error responses.
@@ -1403,7 +1695,7 @@ func (a *API) handleOAuthMetadata(c *gin.Context) {
 		RegistrationEndpoint:              resolve("/oauth/register_client"),
 		ScopesSupported:                   oauthscope.Supported,
 		ResponseTypesSupported:            []string{"code"},
-		GrantTypesSupported:               []string{"authorization_code"},
+		GrantTypesSupported:               []string{"authorization_code", "refresh_token"},
 		TokenEndpointAuthMethodsSupported: []string{"client_secret_post", "client_secret_basic", "none"},
 		CodeChallengeMethodsSupported:     []string{"S256"},
 	}

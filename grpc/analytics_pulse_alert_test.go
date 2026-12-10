@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"sync"
@@ -64,7 +63,7 @@ func TestSendAnalyticsPulse_GuardrailAlertRaisedOnce(t *testing.T) {
 			{AppId: 1, FilterName: "Wolf", EventType: "guardrail.prompt_injection", Severity: "warning", Metadata: fmt.Sprintf(`{"filter_id":%d}`, filter.ID), Timestamp: now},
 		},
 	}
-	resp, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	resp, err := server.SendAnalyticsPulse(edgeCtx("default"), pulse)
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 

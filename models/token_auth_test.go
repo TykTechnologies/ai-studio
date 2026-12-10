@@ -15,7 +15,7 @@ import (
 const tokenAuthTestKey = "token-auth-unit-test-key"
 
 func newTestIssuer(slug string) *models.TokenIssuer {
-	return &models.TokenIssuer{Name: "Issuer " + slug, Slug: slug, IssuerURL: "https://idp.example.com/" + slug, Enabled: true}
+	return &models.TokenIssuer{Name: "Issuer " + slug, Slug: slug, IssuerURL: "https://idp.example.com/" + slug, Audience: "api://ai-gateway", Enabled: true}
 }
 
 func TestTokenAuthSettingsDefaults(t *testing.T) {
@@ -88,6 +88,9 @@ func TestTokenIssuerValidate(t *testing.T) {
 		"no name":           {func(i *models.TokenIssuer) { i.Name = " " }, "name"},
 		"bad slug":          {func(i *models.TokenIssuer) { i.Slug = "Bad Slug" }, "slug"},
 		"no issuer":         {func(i *models.TokenIssuer) { i.IssuerURL = "" }, "issuer URL is required"},
+		"no audience":       {func(i *models.TokenIssuer) { i.Audience = "" }, "audience is required"},
+		"blank audience":    {func(i *models.TokenIssuer) { i.Audience = "  " }, "allow_any_audience"},
+		"waived audience":   {func(i *models.TokenIssuer) { i.Audience, i.AllowAnyAudience = "", true }, ""},
 		"http issuer":       {func(i *models.TokenIssuer) { i.IssuerURL = "http://idp.example.com" }, "https"},
 		"relative issuer":   {func(i *models.TokenIssuer) { i.IssuerURL = "idp.example.com" }, "absolute"},
 		"http jwks":         {func(i *models.TokenIssuer) { i.JWKSURI = "http://idp.example.com/keys" }, "JWKS URI"},
@@ -343,4 +346,33 @@ func TestTokenIssuerSlugUnique(t *testing.T) {
 	err := db.Create(newTestIssuer("dup")).Error
 	require.Error(t, err)
 	assert.True(t, strings.Contains(strings.ToLower(err.Error()), "unique"))
+}
+
+// Issuers stored without an audience before 2.4.0 accepted any audience:
+// the start-up backfill gives them the waiver, so they keep doing so and
+// still validate; issuers with an audience are left alone.
+func TestBackfillTokenIssuerAudienceWaiver(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	old := newTestIssuer("old")
+	old.Audience = ""
+	blank := newTestIssuer("blank")
+	blank.Audience = " "
+	withAud := newTestIssuer("with-aud")
+	for _, i := range []*models.TokenIssuer{old, blank, withAud} {
+		require.NoError(t, db.Create(i).Error)
+	}
+	require.NoError(t, db.Exec("UPDATE token_issuers SET audience = NULL WHERE id = ?", old.ID).Error)
+
+	require.NoError(t, models.BackfillTokenIssuerAudienceWaiver(db))
+	require.NoError(t, models.BackfillTokenIssuerAudienceWaiver(db), "runs on every start")
+
+	for _, tc := range []struct {
+		i    *models.TokenIssuer
+		want bool
+	}{{old, true}, {blank, true}, {withAud, false}} {
+		var got models.TokenIssuer
+		require.NoError(t, db.First(&got, tc.i.ID).Error)
+		assert.Equal(t, tc.want, got.AllowAnyAudience, tc.i.Slug)
+		assert.NoError(t, got.Validate(), tc.i.Slug)
+	}
 }

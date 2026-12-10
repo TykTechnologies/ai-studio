@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -41,13 +40,13 @@ func TestEdgeFIPSStatusFromHeartbeats(t *testing.T) {
 
 	// The same edge re-registering as an older release (no status) is
 	// unknown again.
-	_, err := server.RegisterEdge(context.Background(), &pb.EdgeRegistrationRequest{EdgeId: "edge-fips", Version: "old"})
+	_, err := server.RegisterEdge(edgeCtx("default"), &pb.EdgeRegistrationRequest{EdgeId: "edge-fips", Version: "old"})
 	require.NoError(t, err)
 	assert.Nil(t, streamEdgeRow(t, db, "edge-fips").FIPS)
 
 	// Registration carries it too.
 	off := fipsinfo.Status{Version: "latest"}
-	_, err = server.RegisterEdge(context.Background(), &pb.EdgeRegistrationRequest{
+	_, err = server.RegisterEdge(edgeCtx("default"), &pb.EdgeRegistrationRequest{
 		EdgeId: "edge-fips", Version: "new", Health: &pb.HealthStatus{Metrics: off.Metrics()},
 	})
 	require.NoError(t, err)

@@ -38,7 +38,7 @@ func TestFailover_ControlServerRPCFailsFastWithNoPrimary(t *testing.T) {
 	require.NoError(t, pair.StopPrimary(context.Background()))
 
 	started := time.Now()
-	resp, err := server.ValidateToken(context.Background(), &pb.TokenValidationRequest{Token: "some-app-key", EdgeId: "edge-a"})
+	resp, err := server.ValidateToken(edgeCtx("default"), &pb.TokenValidationRequest{Token: "some-app-key", EdgeId: "edge-a"})
 	assert.Less(t, time.Since(started), 10*time.Second, "not held for the window")
 	if err == nil {
 		assert.False(t, resp.Valid)

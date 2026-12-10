@@ -6,7 +6,9 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/entitlements"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -143,8 +145,30 @@ func TestAppRequireProject(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, s.ActivateAppCredential(portal.ID))
 
+	// Token auto-provisioning creates an unpinned App that waits for a pin
+	// like a self-service one, but is not held to the self-service quota.
+	ent := &guardRecorder{Service: entitlements.NewCommunityService()}
+	s.Entitlements = ent
+	provisioned, err := s.CreateApp("provisioned", "", user.ID, nil, nil, nil, nil, nil, nil, WithAwaitingProjectPin())
+	require.NoError(t, err)
+	assert.Nil(t, provisioned.ProjectID)
+	assert.Equal(t, []bool{false}, ent.selfService, "not a self-service create")
+	requireProjectCode(t, s.ActivateAppCredential(provisioned.ID), projects.CodeProjectRequired)
+
 	// Member Apps always carry their project.
 	member := &models.App{Name: "member", UserID: user.ID, ProjectID: &p.ID, ManagedByProject: true}
 	require.NoError(t, db.Create(member).Error)
 	assert.NoError(t, s.requireAppProject(member))
+}
+
+// guardRecorder records whether each App create was guarded as
+// self-service.
+type guardRecorder struct {
+	entitlements.Service
+	selfService []bool
+}
+
+func (r *guardRecorder) GuardAppCreate(tx *gorm.DB, owner uint, selfService bool, fn func(*gorm.DB) error) error {
+	r.selfService = append(r.selfService, selfService)
+	return fn(tx)
 }

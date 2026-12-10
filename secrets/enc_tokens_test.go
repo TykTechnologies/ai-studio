@@ -12,7 +12,7 @@ import (
 func TestReencryptEncValue_WholeValuesToV3InFIPSMode(t *testing.T) {
 	t.Setenv(midsommarSecret, "fixture-key")
 	forceStandard(t)
-	v2 := EncryptValue("api-key-value")
+	v2 := MustEncryptValue(t, "api-key-value")
 	require.True(t, strings.HasPrefix(v2, "$ENC/v2:"))
 	legacy := "$ENC/" + legacyFixture // "fips-fixture-plaintext"
 
@@ -26,7 +26,7 @@ func TestReencryptEncValue_WholeValuesToV3InFIPSMode(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, "fips-fixture-plaintext", DecryptValue(got))
 
-	v3 := EncryptValue("already-v3")
+	v3 := MustEncryptValue(t, "already-v3")
 	for _, v := range []string{
 		v3,
 		"plain",
@@ -46,11 +46,11 @@ func TestReencryptEncValue_WholeValuesToV3InFIPSMode(t *testing.T) {
 func TestReencryptEncJSON(t *testing.T) {
 	t.Setenv(midsommarSecret, "fixture-key")
 	forceStandard(t)
-	v2 := EncryptValue("api-key-value")
+	v2 := MustEncryptValue(t, "api-key-value")
 	legacy := "$ENC/" + legacyFixture
 
 	forceFIPS(t)
-	v3 := EncryptValue("already-v3")
+	v3 := MustEncryptValue(t, "already-v3")
 	note := "note: $ENC/AAAAAAAAAAAAAAAAAAAAAAAAAAAA end"
 	doc := `{"a":"` + v2 + `","b":"` + legacy + `","c":"` + v3 + `","d":"plain","e":"$SECRET/REF","note":"` + note +
 		`","big":12345678901234567890,"nested":{"x":"` + v2 + `"},"html":"<b>&</b>"}`
@@ -87,7 +87,7 @@ func TestReencryptEncValue_LeavesForeignValues(t *testing.T) {
 	t.Setenv(midsommarSecret, "fixture-key")
 	forceStandard(t)
 	t.Setenv(midsommarSecret, "another-key")
-	foreign := EncryptValue("other key's value") // v2: authenticated, fails under fixture-key
+	foreign := MustEncryptValue(t, "other key's value") // v2: authenticated, fails under fixture-key
 	t.Setenv(midsommarSecret, "fixture-key")
 	forceFIPS(t)
 	got, ok := ReencryptEncValue(foreign)

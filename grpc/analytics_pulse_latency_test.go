@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -26,7 +25,7 @@ func TestSendAnalyticsPulse_LatencyPersisted(t *testing.T) {
 		},
 	}
 
-	resp, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	resp, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 

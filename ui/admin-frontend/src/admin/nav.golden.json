@@ -15,6 +15,13 @@
       "permission": "analytics:read"
     },
     {
+      "id": "spend-anomalies",
+      "text": "Spend anomalies",
+      "path": "/admin/spend-anomalies",
+      "icon": "triangle-exclamation",
+      "permission": "spend-anomalies:read"
+    },
+    {
       "id": "access",
       "text": "Access",
       "icon": "users",
@@ -42,6 +49,12 @@
           "text": "Workspaces",
           "path": "/admin/workspaces",
           "permission": "workspaces:read"
+        },
+        {
+          "id": "projects",
+          "text": "Projects",
+          "path": "/admin/projects",
+          "permission": "projects:read"
         },
         {
           "id": "sso-profiles",
@@ -275,6 +288,11 @@
           "permission": "*"
         },
         {
+          "id": "project-settings",
+          "text": "Projects",
+          "path": "/admin/project-settings"
+        },
+        {
           "id": "license",
           "text": "License",
           "path": "/admin/license"
@@ -395,6 +413,18 @@
       "text": "Apps",
       "path": "/portal/apps",
       "icon": "grid-2-plus"
+    },
+    {
+      "id": "projects",
+      "text": "Projects",
+      "path": "/portal/projects",
+      "icon": "layer-group"
+    },
+    {
+      "id": "my-spend-anomalies",
+      "text": "Spend anomalies",
+      "path": "/portal/spend-anomalies",
+      "icon": "triangle-exclamation"
     },
     {
       "id": "browse",

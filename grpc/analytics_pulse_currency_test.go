@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -29,7 +28,7 @@ func TestSendAnalyticsPulse_CurrencyPersisted(t *testing.T) {
 		AnalyticsEvents: []*pb.AnalyticsEvent{event("r1", "EUR", 0), event("r2", "", 1), event("r3", "EURO", 2)},
 	}
 
-	resp, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	resp, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 	time.Sleep(200 * time.Millisecond) // async analytics

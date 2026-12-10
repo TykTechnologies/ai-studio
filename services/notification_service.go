@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/notifications"
 	"github.com/TykTechnologies/midsommar/v2/templates"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 // NotificationService handles notification creation, storage, and delivery
@@ -437,6 +438,33 @@ func (s *NotificationService) Send(notification *models.Notification) error {
 	return s.deliver(notification, notification.Content, false)
 }
 
+// SendOne records n for n.UserID under exactly n.NotificationID (nothing
+// happens when that ID exists, deleted records included), and emails its
+// content unless skipEmail is set. Unlike NotifyWithOptions it adds no
+// suffix to the ID and does not choose recipients: the caller decides who
+// receives what and leaves out service accounts (spend anomaly
+// notifications, cost_anomaly:<event_id>:<user_id>). It is one insert that
+// skips an existing ID; created reports whether it recorded n. Markup is
+// stripped from the title and content as in NotifyWithOptions.
+func (s *NotificationService) SendOne(n *models.Notification, skipEmail bool) (created bool, err error) {
+	n.Title = stripMarkup(n.Title)
+	n.Content = stripMarkup(n.Content)
+	if n.SentAt.IsZero() {
+		n.SentAt = time.Now()
+	}
+	res := s.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "notification_id"}}, DoNothing: true}).Create(n)
+	if res.Error != nil {
+		return false, fmt.Errorf("error creating notification: %v", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return false, nil
+	}
+	if !skipEmail {
+		return true, s.email(n, n.Content)
+	}
+	return true, nil
+}
+
 // deliver stores the notification and, unless skipEmail is set, emails
 // emailBody to the recipient. emailBody may differ from the stored content:
 // the in-app record carries a plain summary while the email keeps the full
@@ -474,9 +502,31 @@ func (s *NotificationService) deliver(notification *models.Notification, emailBo
 		return fmt.Errorf("error creating notification: %v", err)
 	}
 
+	if skipEmail {
+		return nil
+	}
+	return s.email(notification, emailBody)
+}
+
+// EmailOne emails n, recorded earlier with SendOne and skipEmail set, to
+// n.UserID unless the recipient has email delivery off or is a service
+// account. Like the email of SendOne, a failed send is logged and dropped.
+// It blocks for as long as the SMTP exchange takes: callers that must not
+// wait run it off their path (spend anomaly notifications).
+func (s *NotificationService) EmailOne(n *models.Notification) error {
+	if s.recipientIsServiceAccount(n.UserID) {
+		return nil
+	}
+	return s.email(n, n.Content)
+}
+
+// email sends emailBody to the notification's recipient when a mail
+// service is configured and the recipient has not switched email delivery
+// off.
+func (s *NotificationService) email(notification *models.Notification, emailBody string) error {
 	// Send email if mail service is configured and the recipient has not
-	// switched email delivery off (the in-app record above is kept either way)
-	if s.mailService != nil && !skipEmail {
+	// switched email delivery off (the in-app record is kept either way)
+	if s.mailService != nil {
 		var recipient struct {
 			Email                     string
 			EmailNotificationsEnabled bool

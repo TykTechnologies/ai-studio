@@ -26,6 +26,8 @@ export const useGroupForm = (id, initialCatalogs = [], initialDataCatalogs = [],
   // The membership as stored, so the picker's late-arriving initial report
   // (GroupMembersSection fetches it on its own) is not read as an edit.
   const [initialMemberIds, setInitialMemberIds] = useState([]);
+  // The team's owners (user ids as strings), a subset of the members.
+  const [selectedOwnerIds, setSelectedOwnerIds] = useState([]);
   
   const [selectedCatalogs, setSelectedCatalogs] = useState(initialCatalogs);
   const [selectedDataCatalogs, setSelectedDataCatalogs] = useState(initialDataCatalogs);
@@ -70,6 +72,7 @@ export const useGroupForm = (id, initialCatalogs = [], initialDataCatalogs = [],
     {
       name,
       memberIds: membersSynced ? currentMemberIds : initialMemberIds,
+      ownerIds: [...selectedOwnerIds].sort(),
       catalogIds: sortedIds(selectedCatalogs, "value"),
       dataCatalogIds: sortedIds(selectedDataCatalogs, "value"),
       toolCatalogIds: sortedIds(selectedToolCatalogs, "value"),
@@ -119,6 +122,8 @@ export const useGroupForm = (id, initialCatalogs = [], initialDataCatalogs = [],
       }
 
       setSelectedRoleIds((response.data.attributes.roles || []).map(r => Number(r.id)));
+      const owners = (response.data.attributes.owner_ids || []).map(String).sort();
+      setSelectedOwnerIds(owners);
 
       // Stored membership, for the unsaved-changes baseline (the members
       // section loads the same list for display).
@@ -160,6 +165,12 @@ export const useGroupForm = (id, initialCatalogs = [], initialDataCatalogs = [],
     e.preventDefault();
     setLoading(true);
 
+    // Owners must be members: a removed member stops being an owner. Until
+    // the members picker has caught up, owner_ids is left out and the server
+    // keeps the stored owners that are still members.
+    const memberIds = selectedUsers.map(user => String(user.id));
+    const ownerIds = selectedOwnerIds.filter(o => memberIds.includes(o)).map(o => parseInt(o, 10));
+
     const groupData = {
       data: {
         type: "Group",
@@ -168,7 +179,8 @@ export const useGroupForm = (id, initialCatalogs = [], initialDataCatalogs = [],
           members: selectedUsers.map(user => parseInt(user.id, 10)),
           catalogues: selectedCatalogs.map(cat => parseInt(cat.value, 10)),
           data_catalogues: selectedDataCatalogs.map(cat => parseInt(cat.value, 10)),
-          tool_catalogues: selectedToolCatalogs.map(cat => parseInt(cat.value, 10))
+          tool_catalogues: selectedToolCatalogs.map(cat => parseInt(cat.value, 10)),
+          ...(membersSynced && { owner_ids: ownerIds }),
         },
       },
     };
@@ -226,7 +238,7 @@ export const useGroupForm = (id, initialCatalogs = [], initialDataCatalogs = [],
     } finally {
       setLoading(false);
     }
-  }, [id, name, selectedUsers, selectedCatalogs, selectedDataCatalogs, selectedToolCatalogs, selectedRoleIds, pluginResourceSelections, navigate, markSaved]);
+  }, [id, name, selectedUsers, selectedOwnerIds, membersSynced, selectedCatalogs, selectedDataCatalogs, selectedToolCatalogs, selectedRoleIds, pluginResourceSelections, navigate, markSaved]);
 
   const handleDeleteClick = useCallback(() => {
     setWarningDialogOpen(true);
@@ -270,6 +282,8 @@ export const useGroupForm = (id, initialCatalogs = [], initialDataCatalogs = [],
     handleCancel,
     selectedUsers,
     setSelectedUsers,
+    selectedOwnerIds,
+    setSelectedOwnerIds,
     selectedCatalogs,
     setSelectedCatalogs,
     selectedDataCatalogs,
@@ -294,6 +308,7 @@ export const useGroupForm = (id, initialCatalogs = [], initialDataCatalogs = [],
     handleCancel,
     setPluginResourceSelections,
     selectedUsers,
+    selectedOwnerIds,
     selectedCatalogs,
     selectedDataCatalogs,
     selectedToolCatalogs,

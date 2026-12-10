@@ -146,15 +146,16 @@ func (l *LLM) BeforeSave(tx *gorm.DB) error {
 		// encrypted too; a column or map update (Update("active", ...))
 		// writes neither, and leaves the struct alone.
 		if reflect.Indirect(reflect.ValueOf(tx.Statement.Dest)).Kind() != reflect.Map {
-			encryptLLMCredentials(l)
+			_, err := encryptLLMCredentials(l)
+			return err
 		}
 		return nil
 	}
 	if err := checkLLMSlug(hookDB(tx), l); err != nil {
 		return err
 	}
-	encryptLLMCredentials(l)
-	return nil
+	_, err := encryptLLMCredentials(l)
+	return err
 }
 
 // Create inserts the LLM and its filters. It runs in a transaction of its

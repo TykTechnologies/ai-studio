@@ -80,34 +80,11 @@ func (a *API) projectExportFilter(c *gin.Context) (analytics.ProjectExportFilter
 		writeProjectError(c, projects.ErrEnterpriseFeature)
 		return f, false
 	}
-	now := time.Now().UTC()
-	f.End = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, 1)
-	f.Start = f.End.AddDate(0, 0, -30)
-	if s := c.Query("end_date"); s != "" {
-		t, err := time.Parse("2006-01-02", s)
-		if err != nil {
-			helpers.SendErrorResponse(c, helpers.NewBadRequestError("end_date must be YYYY-MM-DD"))
-			return f, false
-		}
-		f.End = t.AddDate(0, 0, 1)
-		f.Start = f.End.AddDate(0, 0, -30)
-	}
-	if s := c.Query("start_date"); s != "" {
-		t, err := time.Parse("2006-01-02", s)
-		if err != nil {
-			helpers.SendErrorResponse(c, helpers.NewBadRequestError("start_date must be YYYY-MM-DD"))
-			return f, false
-		}
-		f.Start = t
-	}
-	if !f.End.After(f.Start) {
-		helpers.SendErrorResponse(c, helpers.NewBadRequestError("end_date must not be before start_date"))
+	start, end, ok := projectRangeDates(c)
+	if !ok {
 		return f, false
 	}
-	if f.End.Sub(f.Start) > maxProjectExportWindow {
-		helpers.SendErrorResponse(c, helpers.NewBadRequestError("the date range may cover at most 366 days"))
-		return f, false
-	}
+	f.Start, f.End = start, end
 
 	ids, all, err := a.readableProjects(c)
 	if err != nil {
@@ -134,6 +111,42 @@ func (a *API) projectExportFilter(c *gin.Context) (analytics.ProjectExportFilter
 		f.ProjectIDs = []uint{pid}
 	}
 	return f, true
+}
+
+// projectRangeDates reads a project report's range: start_date and
+// end_date (dates, the end inclusive), by default the 30 days up to
+// end_date, else up to today; at most 366 days. It writes the response and
+// returns false when refused.
+func projectRangeDates(c *gin.Context) (start, end time.Time, ok bool) {
+	now := time.Now().UTC()
+	end = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, 1)
+	start = end.AddDate(0, 0, -30)
+	if s := c.Query("end_date"); s != "" {
+		t, err := time.Parse("2006-01-02", s)
+		if err != nil {
+			helpers.SendErrorResponse(c, helpers.NewBadRequestError("end_date must be YYYY-MM-DD"))
+			return start, end, false
+		}
+		end = t.AddDate(0, 0, 1)
+		start = end.AddDate(0, 0, -30)
+	}
+	if s := c.Query("start_date"); s != "" {
+		t, err := time.Parse("2006-01-02", s)
+		if err != nil {
+			helpers.SendErrorResponse(c, helpers.NewBadRequestError("start_date must be YYYY-MM-DD"))
+			return start, end, false
+		}
+		start = t
+	}
+	if !end.After(start) {
+		helpers.SendErrorResponse(c, helpers.NewBadRequestError("end_date must not be before start_date"))
+		return start, end, false
+	}
+	if end.Sub(start) > maxProjectExportWindow {
+		helpers.SendErrorResponse(c, helpers.NewBadRequestError("the date range may cover at most 366 days"))
+		return start, end, false
+	}
+	return start, end, true
 }
 
 // parseUintQuery reads a positive integer query parameter, answering 400.

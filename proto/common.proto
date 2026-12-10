@@ -165,6 +165,17 @@ message AppConfig {
   // (unset, monthly), anchored on budget_start_date (TAS-46). Edges
   // released before 2.4 ignore it and use monthly.
   string budget_period = 27;
+
+  // The project the App is charged to (TAS-78/79): 0 and "" when none.
+  // project_code is its budget code, which X-Tyk-Project names. Apps are
+  // outside the checksum.
+  uint32 project_id = 28;
+  string project_code = 29;
+  bool project_archived = 30;
+  // managed_by_project: a project's member App. An edge refuses it while
+  // its project is archived (project_archived), as the hub does; other
+  // Apps pinned to an archived project keep working.
+  bool managed_by_project = 31;
 }
 
 // TokenConfig represents an API token configuration
@@ -493,6 +504,16 @@ message ConfigurationSnapshot {
   // (TokenBindingTable), outside the checksum, as Apps do.
   repeated TokenIssuerConfig token_issuers = 23;
   TokenAuthSettingsConfig token_auth_settings = 24;
+
+  // Projects settings (TAS-78/79), set only when one is on, so the
+  // default leaves the checksum as it was.
+  ProjectSettingsConfig project_settings = 25;
+}
+
+// ProjectSettingsConfig is the projects settings edges enforce.
+message ProjectSettingsConfig {
+  bool require_project = 1;        // unpinned ordinary App keys are refused (400 project_required)
+  bool personal_keys_enabled = 2;
 }
 
 // TokenIssuerConfig is an external identity provider whose tokens edges

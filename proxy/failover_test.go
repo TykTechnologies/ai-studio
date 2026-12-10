@@ -168,6 +168,7 @@ func TestFailoverMarker_RejectedWithoutTheProcessToken(t *testing.T) {
 
 type vendorCall struct {
 	Path    string
+	Query   string
 	Headers http.Header
 	Body    []byte
 }
@@ -184,7 +185,7 @@ func newFakeVendor(t *testing.T, serve http.HandlerFunc) *fakeVendor {
 		body, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		v.mu.Lock()
-		v.requests = append(v.requests, vendorCall{Path: r.URL.Path, Headers: r.Header.Clone(), Body: body})
+		v.requests = append(v.requests, vendorCall{Path: r.URL.Path, Query: r.URL.RawQuery, Headers: r.Header.Clone(), Body: body})
 		v.mu.Unlock()
 		serve(w, r)
 	}))

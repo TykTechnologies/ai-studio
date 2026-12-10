@@ -4,7 +4,7 @@ import UsedBySection from "../common/UsedBySection";
 import PrivacyLevelChip from "../common/privacy/PrivacyLevelChip";
 import BodyNotStored from "../common/BodyNotStored";
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useDebounce } from "use-debounce";
 import apiClient from "../../utils/apiClient";
 import SearchInput from "../common/SearchInput";
@@ -12,6 +12,7 @@ import FailoverCell from "../common/FailoverCell";
 import OnBehalfOfCaption from "../common/OnBehalfOfCaption";
 import RequestIdCaption from "../common/RequestIdCaption";
 import {
+  Alert,
   Typography,
   CircularProgress,
   Box,
@@ -56,6 +57,7 @@ import {
 import { Line } from "react-chartjs-2";
 import "chartjs-adapter-date-fns";
 import DateRangePicker from "../../components/common/DateRangePicker";
+import { formatLogWindow, logWindowFromSearchParams } from "../../utils/logWindowParams";
 import PaginationControls from "../common/PaginationControls";
 import usePagination from "../../hooks/usePagination";
 import {
@@ -172,13 +174,18 @@ const LLMDetails = () => {
   const [llmNames, setLLMNames] = useState({});
   const [isTableExpanded, setIsTableExpanded] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  // ?logs_from=&logs_to= opens the logs on a spend anomaly's window.
+  const [searchParams] = useSearchParams();
+  const [logWindow] = useState(() => logWindowFromSearchParams(searchParams));
   const [startDate, setStartDate] = useState(
-    new Date(new Date().getTime() - 30 * 24 * 60 * 60 * 1000)
-      .toISOString()
-      .split("T")[0],
+    () =>
+      logWindow?.startDate ||
+      new Date(new Date().getTime() - 30 * 24 * 60 * 60 * 1000)
+        .toISOString()
+        .split("T")[0],
   );
   const [endDate, setEndDate] = useState(
-    new Date().toISOString().split("T")[0],
+    () => logWindow?.endDate || new Date().toISOString().split("T")[0],
   );
   const [proxyLogSearchTerm, setProxyLogSearchTerm] = useState("");
   const [debouncedProxyLogSearch] = useDebounce(proxyLogSearchTerm, 500);
@@ -979,6 +986,11 @@ const LLMDetails = () => {
             )
           }
         >
+          {logWindow && (
+            <Alert severity="info" sx={{ mb: 2 }}>
+              {formatLogWindow(logWindow)}
+            </Alert>
+          )}
           <Box sx={{ mb: 2, maxWidth: 400 }}>
             <SearchInput
               value={proxyLogSearchTerm}

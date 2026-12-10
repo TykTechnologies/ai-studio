@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -371,4 +372,63 @@ func TestCSRFTokenAcrossReplicas(t *testing.T) {
 	token, cookies = csrfTokenDance(t, csrfReplica(t, ""))
 	w = tokenisedWrite(csrfReplica(t, ""), token, cookies, "POST", "/thing", nil)
 	assert.Equal(t, http.StatusForbidden, w.Code, "generated keys differ per replica")
+}
+
+// The IdP posts the SAMLResponse to the ACS from an auto-submitted form on
+// its own page, with the session cookie and no CSRF token (80s9). That POST
+// must reach the callback handler; the same cookie-only POST to any other
+// provider's callback or to an ordinary route is still refused.
+func TestCSRFGuard_SAMLACSIsExempt(t *testing.T) {
+	r, mutated := newCSRFTestRouter(t)
+	reached := ""
+	r.POST("/auth/:id/:provider/callback", func(c *gin.Context) {
+		reached = c.Param("provider")
+		c.Status(http.StatusOK)
+	})
+	_, cookies := csrfTokenDance(t, r)
+
+	cookieOnlyPost := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", path, strings.NewReader("SAMLResponse=x&RelayState=y"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", "https://idp.example")
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	w := cookieOnlyPost("/auth/7/saml/callback")
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, "saml", reached)
+
+	for _, path := range []string{"/auth/7/openid-connect/callback", "/auth/7/gplus/callback"} {
+		reached = ""
+		w := cookieOnlyPost(path)
+		assert.Equal(t, http.StatusForbidden, w.Code, path)
+		assert.Empty(t, reached, "%s must not reach the handler", path)
+	}
+
+	w = cookieOnlyPost("/thing")
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.False(t, *mutated)
+}
+
+func TestIsSAMLACSPath(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/auth/7/saml/callback":           true,
+		"/auth/abc-def/saml/callback":     true,
+		"/auth/7/openid-connect/callback": false,
+		"/auth/7/saml":                    false,
+		"/auth/7/saml/metadata":           false,
+		"/auth//saml/callback":            false,
+		"/auth/7/saml/callback/x":         false,
+		"/auth/7/saml/callbackx":          false,
+		"/x/auth/7/saml/callback":         false,
+		"/api/v1/auth/7/saml/callback":    false,
+		"/auth/7/SAML/callback":           false,
+	} {
+		assert.Equal(t, want, isSAMLACSPath(path), path)
+	}
 }

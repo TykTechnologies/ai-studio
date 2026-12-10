@@ -11,7 +11,7 @@ import StudioThread from './StudioThread';
 import { useStudioRuntime } from './runtime/useStudioRuntime';
 import { loadPluginToolRenderers } from './pluginToolRenderers';
 
-const Layout = ({ title, subtitle, icon, onBack, onNewChat, sidebar, hideFileUpload, viewportRef }) => {
+const Layout = ({ title, subtitle, icon, onBack, onNewChat, sidebar, hideFileUpload, viewportRef, headerExtra }) => {
   const isEmpty = useAuiState((s) => s.thread.isEmpty);
   // usePrintChat only inspects the array for a user turn.
   const printMessages = useMemo(() => (isEmpty ? [] : [{ role: 'user' }]), [isEmpty]);
@@ -38,7 +38,8 @@ const Layout = ({ title, subtitle, icon, onBack, onNewChat, sidebar, hideFileUpl
             )}
           </Box>
         </Box>
-        <Box sx={{ display: 'flex', gap: 1, flexShrink: 0 }}>
+        <Box sx={{ display: 'flex', gap: 1, flexShrink: 0, alignItems: 'center' }}>
+          {headerExtra}
           <Button
             variant="outlined"
             startIcon={<PrintIcon />}

@@ -129,7 +129,7 @@ func TestDecryptValueHandlesBothFormats(t *testing.T) {
 	}
 
 	// New value written by the current code
-	fresh := EncryptValue("fresh-payload")
+	fresh := MustEncryptValue(t, "fresh-payload")
 	writtenPrefix(t, strings.TrimPrefix(fresh, "$ENC/"))
 	assert.Equal(t, "fresh-payload", DecryptValue(fresh))
 }

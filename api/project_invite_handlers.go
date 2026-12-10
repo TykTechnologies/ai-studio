@@ -131,7 +131,8 @@ func inviteIDList(m map[uint]bool) []uint {
 
 // loadInviteProject reads invite :id and its project, answering 404 when
 // either is missing or the project is hidden from the caller, then requires
-// perm in the project's Workspace (403).
+// perm in the project's Workspace (403), or a Coordinator or Lead role on
+// the project.
 func (a *API) loadInviteProject(c *gin.Context, perm authz.Permission) (*models.ProjectInvite, bool) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
@@ -157,6 +158,19 @@ func (a *API) loadInviteProject(c *gin.Context, perm authz.Permission) (*models.
 			return nil, false
 		}
 		writeProjectError(c, err)
+		return nil, false
+	}
+	// A Coordinator or Lead of the project may resend and revoke its
+	// invites (DESIGN section 10), as loadProjectFor admits them.
+	if held := authz.ProjectRoleOf(c, p.ID); held != "" {
+		full := a.visibleIn(c, "projects", p.WorkspaceID) && a.holdsIn(c, p.WorkspaceID, perm)
+		switch {
+		case c.IsAborted():
+			return nil, false
+		case full || authz.ProjectRoleSatisfies(held, authz.ProjectCoordinator):
+			return &inv, true
+		}
+		c.AbortWithStatusJSON(http.StatusForbidden, authz.Denied(perm))
 		return nil, false
 	}
 	if !a.requireVisible(c, "projects", p.WorkspaceID, func(c *gin.Context) { writeProjectError(c, projects.ErrInviteNotFound) }) {
@@ -189,7 +203,7 @@ func (a *API) writeInvite(c *gin.Context, status int, inv *models.ProjectInvite)
 // @Router /projects/{id}/invites [get]
 // @Security BearerAuth
 func (a *API) listProjectInvites(c *gin.Context) {
-	p, ok := a.loadVisibleProject(c, authz.Read("projects"))
+	p, _, ok := a.loadProjectFor(c, authz.Read("projects"), authz.ProjectCoordinator)
 	if !ok {
 		return
 	}
@@ -221,13 +235,19 @@ func (a *API) listProjectInvites(c *gin.Context) {
 // @Router /projects/{id}/invites [post]
 // @Security BearerAuth
 func (a *API) createProjectInvite(c *gin.Context) {
-	p, ok := a.loadVisibleProject(c, authz.Write("projects"))
+	p, full, ok := a.loadProjectFor(c, authz.Write("projects"), authz.ProjectCoordinator)
 	if !ok {
 		return
 	}
 	var body ProjectInviteInputBody
 	if err := c.ShouldBindJSON(&body); err != nil {
 		simpleError(c, http.StatusBadRequest, "Bad Request", "malformed request body: "+err.Error())
+		return
+	}
+	// A member's own allocation is a Lead's (DESIGN section 10): a
+	// Coordinator invites at the project's default allocation.
+	if !full && body.Data.Allocation != nil && !authz.ProjectRoleSatisfies(authz.ProjectRoleOf(c, p.ID), authz.ProjectLead) {
+		projectRoleLimit(c, "a Project Coordinator invites at the project's default allocation; an allocation of the invitee's own needs a Project Lead or projects write")
 		return
 	}
 	in := projects.InviteInput{UserID: body.Data.UserID, Email: body.Data.Email, Allocation: body.Data.Allocation}

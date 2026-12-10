@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -29,7 +28,7 @@ func TestSendAnalyticsPulse_RequestIDsAndNoUsage(t *testing.T) {
 				Timestamp: timestamppb.New(now.Add(time.Second)), GatewayRequestId: "tyai_0192d8a4f6b37c1e9a5b2d4c6e8f0a1c"},
 		},
 	}
-	resp, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	resp, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 

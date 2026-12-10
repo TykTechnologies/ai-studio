@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"reflect"
 	"strconv"
 	"time"
 
@@ -136,7 +137,7 @@ func writeProjectError(c *gin.Context, err error) {
 	case errors.Is(err, projects.ErrDuplicateBudgetCode), errors.Is(err, projects.ErrConflict),
 		errors.Is(err, models.ErrExternalIDImmutable):
 		simpleError(c, http.StatusConflict, "Conflict", err.Error())
-	case errors.Is(err, projects.ErrForbidden):
+	case errors.Is(err, projects.ErrForbidden), errors.Is(err, projects.ErrNotEligible):
 		simpleError(c, http.StatusForbidden, "Forbidden", err.Error())
 	case models.IsUniqueViolation(err):
 		simpleError(c, http.StatusConflict, "Conflict", "another project has that external_id")
@@ -179,32 +180,98 @@ func bindProject(c *gin.Context) (*ProjectAttributes, bool) {
 // loadVisibleProject reads project :id and answers 404 when it is missing
 // or hidden from the caller, then requires perm in its Workspace (403).
 func (a *API) loadVisibleProject(c *gin.Context, perm authz.Permission) (*models.Project, bool) {
+	p, _, ok := a.loadProjectFor(c, perm, "")
+	return p, ok
+}
+
+// loadProjectFor is loadVisibleProject for an action also open to a project
+// role (DESIGN section 10): role is the least role that may do it ("" for
+// none). full reports that the caller's grants cover the action on their
+// own; when it is false the caller acts through their role on this
+// project, and the handler limits the action to what the role may do.
+//
+// A role on the project makes it visible whatever the caller's Workspace
+// bindings, on every project route: an action the role does not cover is
+// refused 403 there. A caller with neither grants nor a role on the
+// project gets the usual 404.
+func (a *API) loadProjectFor(c *gin.Context, perm authz.Permission, role string) (p *models.Project, full bool, ok bool) {
 	id, ok := parseUintParam(c, "id")
 	if !ok {
-		return nil, false
+		return nil, false, false
 	}
 	p, err := a.service.ProjectsService().Get(c.Request.Context(), actingUser(c), id)
 	if err != nil {
 		writeProjectError(c, err)
-		return nil, false
+		return nil, false, false
+	}
+	if held := authz.ProjectRoleOf(c, p.ID); held != "" {
+		full = a.visibleIn(c, "projects", p.WorkspaceID) &&
+			(perm.Action() == authz.ActionRead || a.holdsIn(c, p.WorkspaceID, perm))
+		switch {
+		case c.IsAborted():
+			return nil, false, false
+		case full:
+			return p, true, true
+		case role != "" && authz.ProjectRoleSatisfies(held, role):
+			return p, false, true
+		}
+		c.AbortWithStatusJSON(http.StatusForbidden, authz.Denied(perm))
+		return nil, false, false
 	}
 	if !a.requireVisible(c, "projects", p.WorkspaceID, projectNotFound) {
-		return nil, false
+		return nil, false, false
 	}
 	if perm.Action() != authz.ActionRead && !a.requireInWorkspace(c, perm, p.WorkspaceID) {
+		return nil, false, false
+	}
+	return p, true, true
+}
+
+// projectRoleLimit refuses what a project role does not cover (403
+// project_role_limit).
+func projectRoleLimit(c *gin.Context, detail string) {
+	c.AbortWithStatusJSON(http.StatusForbidden, authz.Body("Forbidden", detail, authz.CodeProjectRoleLimit))
+}
+
+// leadMayPatch reports whether a PATCH changes only what a Project Lead may
+// set on their project: the default member allocation.
+func leadMayPatch(attrs *ProjectAttributes) bool {
+	rest := *attrs
+	rest.DefaultMemberAllocation = nil
+	rest.ClearDefaultMemberAllocation = false
+	return reflect.DeepEqual(rest, ProjectAttributes{})
+}
+
+// projectRoleListIDs are the projects a list shows through the caller's
+// project roles, beside its Workspace scope: those in the ?workspace_id
+// filter when one is given (filter holds its stored forms), all otherwise.
+func (a *API) projectRoleListIDs(c *gin.Context, filter []uint) ([]uint, bool) {
+	ids, err := authz.ProjectRoleIDs(c)
+	if err != nil {
+		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request could not be completed")
 		return nil, false
 	}
-	return p, true
+	if len(ids) == 0 || filter == nil {
+		return ids, true
+	}
+	var kept []uint
+	if err := a.service.DB.WithContext(c.Request.Context()).Model(&models.Project{}).
+		Where("id IN ? AND workspace_id IN ?", ids, filter).Pluck("id", &kept).Error; err != nil {
+		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request could not be completed")
+		return nil, false
+	}
+	return kept, true
 }
 
 // projectListWorkspaces is the Workspace filter of a project list: nil for
 // every Workspace, else the Workspaces the caller's read covers (0 with the
-// Default, whose objects may store 0), narrowed by ?workspace_id=.
-func (a *API) projectListWorkspaces(c *gin.Context) ([]uint, bool) {
+// Default, whose objects may store 0), narrowed by ?workspace_id=. filter
+// is that parameter's stored forms (nil without one).
+func (a *API) projectListWorkspaces(c *gin.Context) (scope []uint, filter []uint, ok bool) {
 	def, err := a.service.DefaultWorkspaceID()
 	if err != nil {
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request could not be completed")
-		return nil, false
+		return nil, nil, false
 	}
 	expand := func(ids []uint) []uint {
 		out := append([]uint{}, ids...)
@@ -216,7 +283,7 @@ func (a *API) projectListWorkspaces(c *gin.Context) ([]uint, bool) {
 		}
 		return out
 	}
-	var scope []uint // nil: all
+	// scope nil: all
 	switch a.workspaceCheckMode(c) {
 	case workspaceDeny:
 		scope = []uint{}
@@ -227,16 +294,16 @@ func (a *API) projectListWorkspaces(c *gin.Context) ([]uint, bool) {
 	}
 	raw, present := c.GetQuery("workspace_id")
 	if !present || raw == "" {
-		return scope, true
+		return scope, nil, true
 	}
 	id, err := strconv.ParseUint(raw, 10, 32)
 	if err != nil || id == 0 {
 		simpleError(c, http.StatusBadRequest, "Bad Request", "workspace_id must be a positive integer")
-		return nil, false
+		return nil, nil, false
 	}
-	filter := expand([]uint{uint(id)})
+	filter = expand([]uint{uint(id)})
 	if scope == nil {
-		return filter, true
+		return filter, filter, true
 	}
 	allowed := map[uint]bool{}
 	for _, w := range scope {
@@ -248,11 +315,11 @@ func (a *API) projectListWorkspaces(c *gin.Context) ([]uint, bool) {
 			out = append(out, w)
 		}
 	}
-	return out, true
+	return out, filter, true
 }
 
 // @Summary List projects
-// @Description Projects in the Workspaces the caller can read, by name (Enterprise)
+// @Description Projects in the Workspaces the caller can read, and those they are a Lead or Coordinator of, by name (Enterprise)
 // @Tags projects
 // @Produce json
 // @Param status query string false "active or archived"
@@ -265,14 +332,22 @@ func (a *API) projectListWorkspaces(c *gin.Context) ([]uint, bool) {
 // @Router /projects [get]
 // @Security BearerAuth
 func (a *API) listProjects(c *gin.Context) {
-	ws, ok := a.projectListWorkspaces(c)
+	ws, filter, ok := a.projectListWorkspaces(c)
 	if !ok {
 		return
+	}
+	// The projects the caller is a Lead or Coordinator of are listed
+	// whatever their Workspace (a scope of nil lists everything already).
+	var include []uint
+	if ws != nil {
+		if include, ok = a.projectRoleListIDs(c, filter); !ok {
+			return
+		}
 	}
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	size, _ := strconv.Atoi(c.DefaultQuery("page_size", "50"))
 	list, total, err := a.service.ProjectsService().List(c.Request.Context(), actingUser(c), projects.ListOptions{
-		WorkspaceIDs: ws, Status: c.Query("status"), Search: c.Query("search"), Page: page, PageSize: size,
+		WorkspaceIDs: ws, IncludeIDs: include, Status: c.Query("status"), Search: c.Query("search"), Page: page, PageSize: size,
 	})
 	if err != nil {
 		writeProjectError(c, err)
@@ -332,7 +407,7 @@ func (a *API) createProject(c *gin.Context) {
 // @Router /projects/{id} [get]
 // @Security BearerAuth
 func (a *API) getProject(c *gin.Context) {
-	p, ok := a.loadVisibleProject(c, authz.Read("projects"))
+	p, _, ok := a.loadProjectFor(c, authz.Read("projects"), authz.ProjectCoordinator)
 	if !ok {
 		return
 	}
@@ -341,7 +416,7 @@ func (a *API) getProject(c *gin.Context) {
 }
 
 // @Summary Update a project
-// @Description Changes the attributes sent; omitted ones stay. clear_monthly_budget and clear_default_member_allocation set those to none. A different workspace_id is refused (409). Enterprise.
+// @Description Changes the attributes sent; omitted ones stay. clear_monthly_budget and clear_default_member_allocation set those to none. A different workspace_id is refused (409). A Project Lead of the project may change only the default member allocation (403 project_role_limit otherwise). Enterprise.
 // @Tags projects
 // @Accept json
 // @Produce json
@@ -355,12 +430,16 @@ func (a *API) getProject(c *gin.Context) {
 // @Router /projects/{id} [patch]
 // @Security BearerAuth
 func (a *API) updateProject(c *gin.Context) {
-	stored, ok := a.loadVisibleProject(c, authz.Write("projects"))
+	stored, full, ok := a.loadProjectFor(c, authz.Write("projects"), authz.ProjectLead)
 	if !ok {
 		return
 	}
 	attrs, ok := bindProject(c)
 	if !ok {
+		return
+	}
+	if !full && !leadMayPatch(attrs) {
+		projectRoleLimit(c, "a Project Lead may change only the default member allocation (default_member_allocation, clear_default_member_allocation); the rest needs projects write")
 		return
 	}
 	p, err := a.service.ProjectsService().Update(c.Request.Context(), actingUser(c), stored.ID, attrs.ProjectInput)
@@ -446,7 +525,7 @@ func (a *API) unarchiveProject(c *gin.Context) { a.setProjectArchived(false)(c) 
 // @Router /projects/{id}/assets [get]
 // @Security BearerAuth
 func (a *API) getProjectAssets(c *gin.Context) {
-	p, ok := a.loadVisibleProject(c, authz.Read("projects"))
+	p, _, ok := a.loadProjectFor(c, authz.Read("projects"), authz.ProjectCoordinator)
 	if !ok {
 		return
 	}
@@ -459,7 +538,7 @@ func (a *API) getProjectAssets(c *gin.Context) {
 }
 
 // @Summary Replace a project's assets
-// @Description Replaces the asset set, validated as a whole with the App rules (existence, routers in the project's Workspace or the Default, privacy; a refusal names the asset). Enterprise.
+// @Description Replaces the asset set, validated as a whole with the App rules (existence, routers in the project's Workspace or the Default, privacy; a refusal names the asset). A Project Lead of the project may remove any asset but add only assets they could use in an App of their own (403 project_role_limit naming the asset). Enterprise.
 // @Tags projects
 // @Accept json
 // @Produce json
@@ -470,13 +549,16 @@ func (a *API) getProjectAssets(c *gin.Context) {
 // @Router /projects/{id}/assets [put]
 // @Security BearerAuth
 func (a *API) setProjectAssets(c *gin.Context) {
-	p, ok := a.loadVisibleProject(c, authz.Write("projects"))
+	p, full, ok := a.loadProjectFor(c, authz.Write("projects"), authz.ProjectLead)
 	if !ok {
 		return
 	}
 	var body ProjectAssetsBody
 	if err := c.ShouldBindJSON(&body); err != nil {
 		simpleError(c, http.StatusBadRequest, "Bad Request", "malformed request body: "+err.Error())
+		return
+	}
+	if !full && !a.leadMayAddAssets(c, p.ID, body.Data) {
 		return
 	}
 	assets, err := a.service.ProjectsService().SetAssets(c.Request.Context(), actingUser(c), p.ID, body.Data)
@@ -487,6 +569,50 @@ func (a *API) setProjectAssets(c *gin.Context) {
 	c.JSON(http.StatusOK, ProjectAssetsBody{Data: assets})
 }
 
+// leadMayAddAssets applies the Project Lead's limit to an asset set change:
+// every asset it adds must be one the Lead could use in an App of their
+// own (removals are free). It answers 400 for a malformed set and 403
+// naming the first asset outside the Lead's entitlements, and reports
+// whether the change may go on (the privacy and existence checks still
+// follow, for everyone).
+func (a *API) leadMayAddAssets(c *gin.Context, projectID uint, assets []projects.Asset) bool {
+	next, err := projects.NormalizeAssets(assets)
+	if err != nil {
+		writeProjectError(c, err)
+		return false
+	}
+	current, err := a.service.ProjectsService().GetAssets(c.Request.Context(), actingUser(c), projectID)
+	if err != nil {
+		writeProjectError(c, err)
+		return false
+	}
+	held := make(map[projects.Asset]bool, len(current))
+	for _, cur := range current {
+		held[projects.Asset{Type: cur.Type, ID: cur.ID}] = true
+	}
+	var added []projects.Asset
+	for _, n := range next {
+		if !held[projects.Asset{Type: n.Type, ID: n.ID}] {
+			added = append(added, n)
+		}
+	}
+	denied, err := a.service.ProjectAssetNotEntitled(c.Request.Context(), actingUser(c), added)
+	if err != nil {
+		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request could not be completed")
+		c.Abort()
+		return false
+	}
+	if denied != nil {
+		name := denied.Type + " " + denied.ID
+		if denied.Name != "" {
+			name += " (" + denied.Name + ")"
+		}
+		projectRoleLimit(c, "a Project Lead may add only assets they could use in an App of their own: "+name+" is not in your portal entitlements")
+		return false
+	}
+	return true
+}
+
 // @Summary Get a project's Leads and Coordinators
 // @Tags projects
 // @Produce json
@@ -495,7 +621,7 @@ func (a *API) setProjectAssets(c *gin.Context) {
 // @Router /projects/{id}/roles [get]
 // @Security BearerAuth
 func (a *API) getProjectRoles(c *gin.Context) {
-	p, ok := a.loadVisibleProject(c, authz.Read("projects"))
+	p, _, ok := a.loadProjectFor(c, authz.Read("projects"), authz.ProjectCoordinator)
 	if !ok {
 		return
 	}
@@ -576,6 +702,10 @@ func (a *API) updateProjectSettings(c *gin.Context) {
 		return
 	}
 	projectChanged(c)
+	// The settings are in the edge snapshot: edges become pending.
+	if a.service.SystemEvents != nil {
+		a.service.SystemEvents.EmitProjectSettingsChanged(currentUserID(c))
+	}
 	c.JSON(http.StatusOK, s)
 }
 
@@ -652,22 +782,30 @@ func (a *API) requireProjectsEnabled(c *gin.Context) {
 // registerProjectRoutes registers the project routes on v1.
 func (a *API) registerProjectRoutes(v1 *permRouter) {
 	ws := v1.InWorkspace()
-	ws.GET("/projects", authz.Read("projects"), a.listProjects)
+	// Also open to Project Coordinators (reads and invites) and Leads
+	// (assets and the default allocation) on their own projects; DESIGN
+	// section 10.
+	coordinator := ws.ProjectRole(authz.ProjectCoordinator)
+	lead := ws.ProjectRole(authz.ProjectLead)
+	coordinator.GET("/projects", authz.Read("projects"), a.listProjects)
 	ws.POST("/projects", authz.Write("projects"), a.createProject)
-	ws.GET("/projects/:id", authz.Read("projects"), a.getProject)
-	ws.PATCH("/projects/:id", authz.Write("projects"), a.updateProject)
+	coordinator.GET("/projects/:id", authz.Read("projects"), a.getProject)
+	lead.PATCH("/projects/:id", authz.Write("projects"), a.updateProject)
 	ws.DELETE("/projects/:id", authz.Delete("projects"), a.deleteProject)
 	ws.POST("/projects/:id/archive", authz.Write("projects"), a.archiveProject)
 	ws.POST("/projects/:id/unarchive", authz.Write("projects"), a.unarchiveProject)
-	ws.GET("/projects/:id/assets", authz.Read("projects"), a.getProjectAssets)
-	ws.PUT("/projects/:id/assets", authz.Write("projects"), a.setProjectAssets)
-	ws.GET("/projects/:id/roles", authz.Read("projects"), a.getProjectRoles)
+	coordinator.GET("/projects/:id/assets", authz.Read("projects"), a.getProjectAssets)
+	lead.PUT("/projects/:id/assets", authz.Write("projects"), a.setProjectAssets)
+	coordinator.GET("/projects/:id/roles", authz.Read("projects"), a.getProjectRoles)
+	coordinator.GET("/projects/:id/older-edges", authz.Read("projects"), a.listProjectOlderEdges)
 	ws.PUT("/projects/:id/roles", authz.Write("projects"), a.setProjectRoles)
-	ws.GET("/projects/:id/invites", authz.Read("projects"), a.listProjectInvites)
-	ws.POST("/projects/:id/invites", authz.Write("projects"), a.createProjectInvite)
-	ws.POST("/project-invites/:id/resend", authz.Write("projects"), a.resendProjectInvite)
-	ws.DELETE("/project-invites/:id", authz.Write("projects"), a.revokeProjectInvite)
+	coordinator.GET("/projects/:id/invites", authz.Read("projects"), a.listProjectInvites)
+	coordinator.POST("/projects/:id/invites", authz.Write("projects"), a.createProjectInvite)
+	coordinator.POST("/project-invites/:id/resend", authz.Write("projects"), a.resendProjectInvite)
+	coordinator.DELETE("/project-invites/:id", authz.Write("projects"), a.revokeProjectInvite)
 	a.registerProjectMemberRoutes(ws)
+	a.registerProjectBudgetRoutes(ws)
+	a.registerProjectAssetRoutes(ws)
 
 	// By external_id: PUT (apply) and GET. DELETE is not registered: the
 	// generic route emits its own deleted event beside the service's.
@@ -682,4 +820,5 @@ func (a *API) registerProjectRoutes(v1 *permRouter) {
 	// enough, so they need the global grant.
 	v1.GET("/project-settings", authz.Read("projects"), a.getProjectSettings)
 	v1.PUT("/project-settings", authz.Write("projects"), a.updateProjectSettings)
+	v1.GET("/project-settings/older-edges", authz.Read("projects"), a.listOlderProjectEdges)
 }

@@ -299,6 +299,8 @@ func (h *MicrogatewaAnalyticsHandler) RecordExchange(ctx context.Context, proxyL
 				ServiceTier:         record.ServiceTier,
 				GatewayRequestID:    proxyLog.RequestID,
 				ClientRequestID:     proxyLog.ClientRequestID,
+				Blocked:             proxyLog.Blocked,
+				BlockType:           proxyLog.BlockType,
 				RequestedModel:      record.RequestedModel,
 				PriceMultiplier:     record.PriceMultiplier,
 			}
@@ -340,6 +342,8 @@ func (h *MicrogatewaAnalyticsHandler) RecordExchange(ctx context.Context, proxyL
 			GatewayRequestID:    proxyLog.RequestID,
 			ClientRequestID:     proxyLog.ClientRequestID,
 			NoUsage:             true,
+			Blocked:             proxyLog.Blocked,
+			BlockType:           proxyLog.BlockType,
 		}
 		if err := h.pluginManager.ExecuteDataCollectionPlugins("analytics", analyticsData); err != nil {
 			log.Error().Err(err).Msg("Failed to execute analytics plugins for a request with no usage")

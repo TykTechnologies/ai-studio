@@ -266,27 +266,11 @@ func (s *SyncStatusService) GetPendingChangesFor(namespace string, workspaceID *
 
 	result := &PendingChanges{Namespace: namespace, Baseline: PendingBaselineNone, Changes: []PendingChange{}}
 
-	var status models.NamespaceSyncStatus
-	if err := status.GetByNamespace(s.db, namespace); err == nil {
-		result.LastPushAt = status.LastPushAt
-		result.Since = status.LastPushAt
-		if status.LastPushAt != nil {
-			result.Baseline = PendingBaselinePush
-		}
-	} else if err != gorm.ErrRecordNotFound {
+	since, lastPush, baseline, err := s.pendingReference(namespace)
+	if err != nil {
 		return nil, err
 	}
-	if result.Since == nil {
-		acked, err := (&models.EdgeInstance{}).LatestSyncAck(s.db, namespace)
-		if err != nil {
-			return nil, err
-		}
-		if acked != nil && acked.LastSyncAck != nil {
-			since := *acked.LastSyncAck
-			result.Since = &since
-			result.Baseline = PendingBaselineEdgeAck
-		}
-	}
+	result.Since, result.LastPushAt, result.Baseline = since, lastPush, baseline
 
 	defaultWorkspaceID, err := s.defaultWorkspaceID()
 	if err != nil {
@@ -366,6 +350,41 @@ func (s *SyncStatusService) GetPendingChangesFor(namespace string, workspaceID *
 		result.Changes = changes
 	}
 	return result, nil
+}
+
+// pendingReference is the point a namespace's changes are measured from:
+// its last push, or, when no push was recorded (a database from before
+// last_push_at existed, or edges that only ever got their configuration
+// when they registered), the latest time an edge confirmed it was in sync.
+// Nil when there is neither. namespace is canonical.
+func (s *SyncStatusService) pendingReference(namespace string) (since, lastPush *time.Time, baseline string, err error) {
+	baseline = PendingBaselineNone
+	var status models.NamespaceSyncStatus
+	if err := status.GetByNamespace(s.db, namespace); err == nil {
+		lastPush, since = status.LastPushAt, status.LastPushAt
+		if status.LastPushAt != nil {
+			baseline = PendingBaselinePush
+		}
+	} else if err != gorm.ErrRecordNotFound {
+		return nil, nil, "", err
+	}
+	if since == nil {
+		acked, err := (&models.EdgeInstance{}).LatestSyncAck(s.db, namespace)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		if acked != nil && acked.LastSyncAck != nil {
+			at := *acked.LastSyncAck
+			since, baseline = &at, PendingBaselineEdgeAck
+		}
+	}
+	return since, lastPush, baseline, nil
+}
+
+// pendingSince is pendingReference without the last push.
+func (s *SyncStatusService) pendingSince(namespace string) (*time.Time, string, error) {
+	since, _, baseline, err := s.pendingReference(models.CanonicalNamespace(namespace))
+	return since, baseline, err
 }
 
 // pendingRows runs one query over every source table: a UNION ALL of the

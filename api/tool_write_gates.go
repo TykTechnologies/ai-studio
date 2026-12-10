@@ -5,6 +5,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/gin-gonic/gin"
 )
 
@@ -19,6 +20,8 @@ type toolWrite struct {
 	// AuthKey is the requested auth_key (on update "[redacted]" keeps the
 	// stored one).
 	AuthKey string
+	// OASSpec is the requested spec: its server is the host the tool calls.
+	OASSpec string
 	// Nil leaves the setting as stored (create: its default).
 	TracingContentModeMax *string
 	AllowInternalHost     *bool
@@ -59,7 +62,7 @@ func (a *API) checkToolCreate(c *gin.Context, w toolWrite) (uint, bool, bool) {
 		!a.requireTracingWrite(c, tracingCapChanged(w.TracingContentModeMax, "")) {
 		return 0, false, false
 	}
-	if _, ok := allowInternalHostUpdate(c, false, w.AllowInternalHost); !ok {
+	if _, ok := allowInternalHostUpdate(c, false, w.AllowInternalHost, false); !ok {
 		return 0, false, false
 	}
 	// Tools default to active. Asking for an active tool explicitly needs
@@ -125,6 +128,9 @@ func (a *API) checkToolUpdate(c *gin.Context, w toolWrite) bool {
 		!a.requireTracingWrite(c, tracingCapChanged(w.TracingContentModeMax, s.TracingContentModeMax)) {
 		return false
 	}
-	_, ok := allowInternalHostUpdate(c, s.AllowInternalHost, w.AllowInternalHost)
+	next := *s
+	next.OASSpec = w.OASSpec
+	_, ok := allowInternalHostUpdate(c, s.AllowInternalHost, w.AllowInternalHost,
+		services.InternalHostRetargeted(s, &next))
 	return ok
 }

@@ -106,7 +106,7 @@ func (a *API) createEmbedder(c *gin.Context) {
 	if !a.requireSecretRefsIn(c, workspaceID, nil, embedderCredentialFields(e)) {
 		return
 	}
-	if _, ok := allowInternalHostUpdate(c, false, input.Data.Attributes.AllowInternalHost); !ok {
+	if _, ok := allowInternalHostUpdate(c, false, input.Data.Attributes.AllowInternalHost, false); !ok {
 		return
 	}
 	if allow, ok := internalHostRequested(input.Data.Attributes.AllowInternalHost); ok {
@@ -212,13 +212,12 @@ func (a *API) updateEmbedder(c *gin.Context) {
 	if moveTo != nil && !a.requireSecretRefsStayIn(c, *moveTo, embedderCredentialFields(changes)) {
 		return
 	}
-	if _, ok := allowInternalHostUpdate(c, current.AllowInternalHost, input.Data.Attributes.AllowInternalHost); !ok {
+	allow, ok := allowInternalHostUpdate(c, current.AllowInternalHost, input.Data.Attributes.AllowInternalHost,
+		services.InternalHostRetargeted(current, changes))
+	if !ok {
 		return
 	}
-	changes.AllowInternalHost = current.AllowInternalHost
-	if allow, ok := internalHostRequested(input.Data.Attributes.AllowInternalHost); ok {
-		changes.AllowInternalHost = allow
-	}
+	changes.AllowInternalHost = allow
 	// The move goes first, so the stored Workspace matches the checks
 	// made against the destination; a failed update puts it back.
 	finishMove, ok := a.beginMove(c, &models.Embedder{}, id, current.WorkspaceID, moveTo)

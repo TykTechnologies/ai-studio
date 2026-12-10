@@ -13,10 +13,17 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/auth"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// offProjects is a projects service without the Enterprise feature, as the
+// Community Edition stub answers.
+type offProjects struct{ projects.Service }
+
+func (offProjects) Enabled() bool { return false }
 
 // The export routes answer CSV, refuse bad parameters and ranges over 366
 // days, and answer 402 without the Enterprise projects feature.
@@ -31,6 +38,9 @@ func TestProjectExportRoutes(t *testing.T) {
 		BudgetCode: "EXP-1", Cost: 25000, PromptTokens: 3, TotalTokens: 3,
 	}).Error)
 
+	// The Community Edition answer, in either build: an Enterprise build
+	// registers the real service.
+	api.service.Projects = offProjects{}
 	w := performRequest(api.router, "GET", "/api/v1/analytics/projects/export/chargeback?start_date=2026-01-01&end_date=2026-01-31", nil)
 	assert.Equal(t, http.StatusPaymentRequired, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), "enterprise")

@@ -40,7 +40,7 @@ func TestProjectListWorkspaces(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			c, w := f.ctx(tc.g, tc.query)
-			got, ok := f.api.projectListWorkspaces(c)
+			got, _, ok := f.api.projectListWorkspaces(c)
 			require.True(t, ok, w.Body.String())
 			if tc.want == nil {
 				assert.Nil(t, got)
@@ -54,7 +54,7 @@ func TestProjectListWorkspaces(t *testing.T) {
 	for _, raw := range []string{"workspace_id=abc", "workspace_id=0", "workspace_id=-1"} {
 		g := callers["global"]
 		c, w := f.ctx(&g, raw)
-		_, ok := f.api.projectListWorkspaces(c)
+		_, _, ok := f.api.projectListWorkspaces(c)
 		assert.False(t, ok, raw)
 		assert.Equal(t, http.StatusBadRequest, w.Code, raw)
 	}

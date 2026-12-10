@@ -17,7 +17,11 @@ jobs:
       contents: read
     with:
       iac_enabled: false
-      vuln_enabled: false
+      # Dependency vulnerabilities are reported to the S1 console but do not
+      # fail the check (vuln_fail defaults to false). CI enforces them with
+      # govulncheck (ci-test.yml) and the release Trivy scan; accepted
+      # findings are listed in security/accepted-risks.json.
+      vuln_enabled: true
       policy_id: ${{ vars.S1_POLICY_ID }}
       scope_type: ACCOUNT
     secrets:

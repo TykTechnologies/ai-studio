@@ -97,6 +97,12 @@ func (s *Service) UpdateGroupWithRef(id uint, ref models.ExternalRef, name strin
 		return nil, err
 	}
 
+	// Everyone leaving or joining may gain or lose team-derived roles.
+	var affected []uint
+	if current, _, _, _ := group.ExtractAssociationsIDs(); !models.SameIDs(current, userIDs) {
+		affected = append(current, userIDs...)
+	}
+
 	// New members of a team with roles bound to it take admin seats.
 	err = s.inUserChange(func(tx *gorm.DB) error {
 		refChanged := ref.ExternalID != "" && ref.ExternalID != group.ExternalID ||
@@ -123,6 +129,9 @@ func (s *Service) UpdateGroupWithRef(id uint, ref models.ExternalRef, name strin
 		return nil
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := s.syncAdminFlags(affected...); err != nil {
 		return nil, err
 	}
 
@@ -456,4 +465,19 @@ func (s *Service) UpdateGroupCatalogues(id uint, catalogueIDs, dataCatalogueIDs,
 	}
 
 	return tx.Commit().Error
+}
+
+// GroupOwnerIDs returns the team's owners (models.GroupOwnerIDs).
+func (s *Service) GroupOwnerIDs(groupID uint) ([]uint, error) {
+	return models.GroupOwnerIDs(s.DB, groupID)
+}
+
+// SetGroupOwners replaces the team's owners, who receive its spend anomaly
+// notifications and see its anomalies. Each must be a member
+// (models.ErrGroupOwnerNotMember); removing a member later removes their
+// ownership.
+func (s *Service) SetGroupOwners(groupID uint, ownerIDs []uint) error {
+	return s.DB.Transaction(func(tx *gorm.DB) error {
+		return models.SetGroupOwners(tx, groupID, ownerIDs)
+	})
 }

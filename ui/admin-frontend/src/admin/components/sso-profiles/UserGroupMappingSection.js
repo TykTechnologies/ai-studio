@@ -92,6 +92,14 @@ const UserGroupMappingSection = ({ profileData, groups, groupsError, getGroupNam
             </FieldValue>
           </FieldGroup>
         </TwoColumnLayout>
+        <TwoColumnLayout>
+          <FieldGroup>
+            <FieldLabel variant="bodyLargeBold" sx={{ width: '40%' }}>Link existing users</FieldLabel>
+            <FieldValue variant="bodyLargeDefault" ml={1} data-testid="link-existing-users">
+              {profileData.LinkExistingUsers === true ? "Yes" : "No"}
+            </FieldValue>
+          </FieldGroup>
+        </TwoColumnLayout>
       </Box>
 
       {/* User Group Mapping Table */}

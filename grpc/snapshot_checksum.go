@@ -46,7 +46,7 @@ func computeSnapshotChecksum(snapshot *pb.ConfigurationSnapshot, normalize func(
 	checksumSnapshot.Apps = nil
 
 	// Exclude OAuth access tokens from the checksum as well. They are session
-	// credentials with minute-scale lifetimes (10-15 min), the snapshot query
+	// credentials with short lifetimes (OAUTH_ACCESS_TOKEN_TTL), the snapshot query
 	// filters them by wall clock, and the edge enforces expiry itself on
 	// lookup. Hashing them made the expected checksum drift every time a token
 	// expired or was issued, flipping every edge to "pending" without any

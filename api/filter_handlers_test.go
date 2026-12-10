@@ -128,12 +128,14 @@ func TestGuardrailFilterEndpoints(t *testing.T) {
 	assert.Equal(t, guardrails.DefaultRequestBlockMessage, created.Attributes.Config["block_message"])
 	assert.EqualValues(t, guardrails.DefaultTimeoutMs, created.Attributes.Config["timeout_ms"])
 
-	// Response-side default fail mode is open.
+	// Response-side default fail mode is closed too (E-M3), and it is stored
+	// explicitly, so the start-up backfill (which only fills a missing fail
+	// mode with open) can never flip a guardrail created after the upgrade.
 	w = performRequest(api.router, "POST", "/api/v1/filters", guardrailFilterInput("Leaks", true, builtinConfig("block", "secrets", "leak")))
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	var resp FilterResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, guardrails.FailOpen, resp.Attributes.Config["fail_mode"])
+	assert.Equal(t, guardrails.FailClosed, resp.Attributes.Config["fail_mode"])
 	assert.Equal(t, guardrails.DefaultResponseBlockMsg, resp.Attributes.Config["block_message"])
 
 	// Update can switch the action; the stored config is re-normalised.

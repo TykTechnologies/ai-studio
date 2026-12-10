@@ -88,6 +88,19 @@ func csrfGuard(csrfMiddleware func(http.Handler) http.Handler) gin.HandlerFunc {
 			return
 		}
 
+		// The SAML ACS takes the IdP's SAMLResponse from an auto-submitted
+		// cross-site form (HTTP-POST binding), which cannot carry the CSRF
+		// token. The SAML library's checks protect it instead: the IdP's
+		// signature, the audience restriction, the bearer subject
+		// confirmation and the Destination. IdP-initiated responses are
+		// accepted (TIB sets AllowIDPInitiated), so there is no InResponseTo
+		// check, and SAML login CSRF (an attacker's signed response posted
+		// into a victim's browser) remains; deferred bead ih6c tracks it.
+		if isSAMLACSPath(c.Request.URL.Path) {
+			c.Next()
+			return
+		}
+
 		// gorilla assumes HTTPS unless told otherwise: with no Origin header it
 		// then demands a Referer, and it compares an Origin against an https
 		// URL, so a same-host "http://" Origin fails. Both are wrong on plain
@@ -113,6 +126,15 @@ func csrfGuard(csrfMiddleware func(http.Handler) http.Handler) gin.HandlerFunc {
 			c.Abort()
 		}
 	}
+}
+
+// isSAMLACSPath reports whether path is a SAML assertion consumer service:
+// /auth/{id}/saml/callback (the route /auth/:id/:provider/callback with the
+// saml provider). Other providers' callbacks are not matched.
+func isSAMLACSPath(path string) bool {
+	parts := strings.Split(path, "/")
+	return len(parts) == 5 && parts[0] == "" && parts[1] == "auth" && parts[2] != "" &&
+		parts[3] == "saml" && parts[4] == "callback"
 }
 
 // forwardedHTTPS reports whether a proxy in front of us terminated TLS: the

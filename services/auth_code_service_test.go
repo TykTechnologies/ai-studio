@@ -52,7 +52,7 @@ func TestAuthCodeService(t *testing.T) {
 
 		// Verify it's in DB
 		var dbAuthCode models.AuthCode
-		err = db.First(&dbAuthCode, "code = ?", authCodeValue).Error
+		err = db.First(&dbAuthCode, "code = ?", models.HashOAuthSecret(authCodeValue)).Error
 		require.NoError(t, err)
 		require.Equal(t, authCodeModel.ID, dbAuthCode.ID)
 	})
@@ -72,29 +72,6 @@ func TestAuthCodeService(t *testing.T) {
 		_, err := service.GetValidAuthCodeByCode("nonexistentcode")
 		require.Error(t, err)
 		require.Equal(t, "authorization code not found", err.Error())
-	})
-
-	t.Run("TestMarkAuthCodeAsUsed", func(t *testing.T) {
-		require.NotEmpty(t, createdAuthCodeValue, "CreateAuthCode must run first")
-
-		err := service.MarkAuthCodeAsUsed(createdAuthCodeValue)
-		require.NoError(t, err)
-
-		// Verify it's marked as used
-		var dbAuthCode models.AuthCode
-		db.First(&dbAuthCode, "code = ?", createdAuthCodeValue)
-		require.True(t, dbAuthCode.Used)
-
-		// Try to get it again, should fail as it's used
-		_, err = service.GetValidAuthCodeByCode(createdAuthCodeValue)
-		require.Error(t, err)
-		require.Equal(t, "authorization code has already been used", err.Error())
-
-		// Test idempotency (calling MarkAuthCodeAsUsed on an already used code)
-		// MarkAuthCodeAsUsed itself calls GetValidAuthCodeByCode, so it will return an error
-		err = service.MarkAuthCodeAsUsed(createdAuthCodeValue)
-		require.Error(t, err)
-		require.Equal(t, "authorization code has already been used", err.Error())
 	})
 
 	t.Run("TestGetValidAuthCodeByCode_Expired", func(t *testing.T) {

@@ -78,6 +78,34 @@ type ScriptInput struct {
 	// gone away does not leave a script running on its behalf. Never
 	// serialised; it is not part of the script-visible input.
 	Ctx context.Context `json:"-"`
+
+	// Scope bounds what the script may reach on the platform's behalf:
+	// tyk.llm only calls LLMs in the filter's Workspace (or the Default
+	// one) with a privacy score at least the request's (E-M1). Set by Go
+	// code only, never from the script-visible input: scripting.ScriptRunner
+	// fills it from its filter and the call site's llm_id, and the filter
+	// Test endpoint sets it from the saved filter. Nil (an input built
+	// before scopes existed) leaves tyk.llm unable to call any LLM. Not
+	// script-visible.
+	Scope *ScriptScope `json:"-"`
+}
+
+// ScriptScope is what a filter script may reach (ScriptInput.Scope).
+type ScriptScope struct {
+	// FilterID is the filter running the script; 0 for an unsaved one.
+	FilterID uint
+	// WorkspaceID is the filter's effective Workspace (Default when it has
+	// none), and DefaultWorkspaceID the Default Workspace; 0 where the
+	// runtime knows no Workspaces (an edge), which then reads a stored 0 as
+	// the only Workspace.
+	WorkspaceID        uint
+	DefaultWorkspaceID uint
+	// RequestLLMID is the LLM the screened traffic is for, when there is
+	// one; MinPrivacyScore a floor set by the caller (the Test endpoint:
+	// the highest score among the filter's LLMs). A called LLM's privacy
+	// score must be at least both the request LLM's and MinPrivacyScore.
+	RequestLLMID    uint
+	MinPrivacyScore int
 }
 
 // MessageTool is the tool behind one tool-result message: its name and the

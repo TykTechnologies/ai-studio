@@ -1,0 +1,300 @@
+package proxy
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/metrics"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/responses"
+)
+
+// The whole events of a cut stream are read as a complete stream; the
+// event cut off mid-way is left out.
+func TestWholeEvents(t *testing.T) {
+	sse := "data: {\"choices\":[{\"delta\":{\"content\":\"one \"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"two\"}}]}\n\ndata: {\"choices\":[{\"del"
+	whole, text := wholeEvents([]byte(sse), "text/event-stream", "openai")
+	assert.Equal(t, "one two", text)
+	assert.True(t, strings.HasSuffix(string(whole), "\"two\"}}]}\n\n"), string(whole))
+
+	arr := "[{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"one\"}]}}]}\n,\r\n{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\" two\"}]}}],\"usageMetadata\":{\"promptTokenCount\":4}}\n,{\"cand"
+	whole, text = wholeEvents([]byte(arr), "application/json", "google_ai")
+	assert.Equal(t, "one two", text)
+	assert.True(t, strings.HasPrefix(string(whole), "[{") && strings.HasSuffix(string(whole), "}]"), string(whole))
+
+	whole, text = wholeEvents(nil, "text/event-stream", "openai")
+	assert.Empty(t, whole)
+	assert.Empty(t, text)
+}
+
+func TestWithEstimatedUsage(t *testing.T) {
+	req := []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"Tell me a story about a dragon"}]}`)
+
+	// No usage at all: both estimated.
+	got, est := withEstimatedUsage(nil, req, "Once upon a time")
+	require.True(t, est)
+	assert.Positive(t, got.GetPromptTokens())
+	assert.Positive(t, got.GetResponseTokens())
+
+	// The vendor's prompt count (Anthropic's message_start) is kept.
+	got, est = withEstimatedUsage(&responses.GenericResponse{Model: "m", PromptTokens: 42, Choices: 1}, req, "Once")
+	require.True(t, est)
+	assert.Equal(t, 42, got.GetPromptTokens())
+	assert.Positive(t, got.GetResponseTokens())
+	assert.Equal(t, "m", got.GetModel())
+
+	// Full usage: unchanged.
+	full := &responses.GenericResponse{PromptTokens: 5, CompletionTokens: 7}
+	got, est = withEstimatedUsage(full, req, "text")
+	assert.False(t, est)
+	assert.Same(t, full, got)
+
+	// Nothing generated yet: only the prompt.
+	got, est = withEstimatedUsage(nil, req, "")
+	require.True(t, est)
+	assert.Zero(t, got.GetResponseTokens())
+}
+
+// Inline binary content is not counted as prompt text.
+func TestRequestText_SkipsInlineBinary(t *testing.T) {
+	b64 := strings.Repeat("QUJD", 10000)
+	body := `{"messages":[{"role":"user","content":[{"type":"text","text":"what is this"},` +
+		`{"type":"image_url","image_url":{"url":"data:image/png;base64,` + b64 + `"}},` +
+		`{"type":"image","source":{"type":"base64","data":"` + b64 + `"}}]}]}`
+	text := requestText([]byte(body))
+	assert.Contains(t, text, "what is this")
+	assert.NotContains(t, text, "QUJD")
+	assert.Less(t, estimateTokens(text), 50)
+
+	// Long text without ASCII spaces is text, not binary: CJK has no
+	// spaces, and other whitespace (NBSP) is not a space either.
+	cjk := strings.Repeat("这是一个很长的中文提示，用来测试估算。", 50)
+	nbsp := strings.Repeat("word\u00a0", 2400)
+	for name, v := range map[string]string{"cjk": cjk, "nbsp": nbsp, "base64 url-safe short": "QUJD-_"} {
+		body := `{"messages":[{"role":"user","content":"` + v + `"}]}`
+		assert.Contains(t, requestText([]byte(body)), v, name)
+	}
+	assert.Greater(t, estimateTokens(requestText([]byte(`{"messages":[{"role":"user","content":"`+cjk+`"}]}`))), 400, "cjk")
+	assert.Greater(t, estimateTokens(requestText([]byte(`{"messages":[{"role":"user","content":"`+nbsp+`"}]}`))), 1000, "nbsp")
+}
+
+func TestBackgroundRequest(t *testing.T) {
+	assert.True(t, backgroundRequest([]byte(`{"background":true}`)))
+	assert.False(t, backgroundRequest([]byte(`{"background":false}`)))
+	assert.False(t, backgroundRequest([]byte(`not json`)))
+}
+
+// holdOpenAfter serves body and then keeps the stream open until the
+// caller goes away (or 10s pass): a stream with more to come.
+func holdOpenAfter(contentType, body string, closed chan<- time.Time) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", contentType)
+		_, _ = w.Write([]byte(body))
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+		}
+		closed <- time.Now()
+	}
+}
+
+// C-M10: a stream a response filter blocks mid-way is charged for what the
+// upstream generated, although its usage event never arrived, and the
+// upstream is not read on to wait for it.
+func TestCutStream_BlockedMidStreamIsCharged(t *testing.T) {
+	metrics.Init()
+	cases := []struct {
+		name, contentType, path, reqBody, body string
+		vendor                                 models.Vendor
+		// vendorPrompt is the prompt count the stream carried, 0 if none.
+		vendorPrompt int
+	}{
+		{"openai", "text/event-stream", "/v1/chat/completions", `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"Tell me a long story about a dragon"}]}`,
+			"data: {\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"Once upon a time there was \"}}]}\n\ndata: {\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"a FORBIDDEN dragon\"}}]}\n\n",
+			models.OPENAI, 0},
+		{"anthropic", "text/event-stream", "/v1/messages", `{"model":"gpt-4o","stream":true,"max_tokens":500,"messages":[{"role":"user","content":"Tell me a long story about a dragon"}]}`,
+			"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"gpt-4o\",\"usage\":{\"input_tokens\":42,\"output_tokens\":1}}}\n\n" +
+				"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Once upon a time there was \"}}\n\n" +
+				"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"a FORBIDDEN dragon\"}}\n\n",
+			models.ANTHROPIC, 42},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			closed := make(chan time.Time, 1)
+			h := newFailoverHarness(t, holdOpenAfter(tc.contentType, tc.body, closed), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Vendor = tc.vendor
+				primary.Failover = models.LLMFailover{}
+				primary.Filters = []*models.Filter{forbiddenResponseGuardrail()}
+			})
+			h.addPrice("gpt-4o", tc.vendor, 0.001)
+
+			start := time.Now()
+			resp, body := h.post("/llm/stream/primary"+tc.path, tc.reqBody)
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+			assert.NotContains(t, string(body), "FORBIDDEN")
+			select {
+			case <-closed:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the upstream was kept open after the block")
+			}
+			assert.Less(t, time.Since(start), 5*time.Second, "the upstream was read on after the block")
+
+			waitForAnalytics(t, h.db, 1)
+			h.proxy.waitForAnalyzers()
+			recs := h.chatRecords()
+			require.Len(t, recs, 1)
+			rec := recs[0]
+			if tc.vendorPrompt > 0 {
+				assert.Equal(t, tc.vendorPrompt, rec.PromptTokens, "the vendor's prompt count is kept")
+			} else {
+				assert.Positive(t, rec.PromptTokens, "prompt estimated from the request")
+			}
+			assert.Positive(t, rec.ResponseTokens, "completion estimated from the text streamed")
+			assert.Positive(t, rec.Cost)
+
+			logs := h.proxyLogs()
+			require.Len(t, logs, 1)
+			assert.Equal(t, http.StatusBadRequest, logs[0].ResponseCode)
+			assert.Contains(t, logs[0].ResponseBody, "filter_blocked", "the audit body is kept")
+		})
+	}
+	assert.Contains(t, scrapePrometheusMetrics(t), `aistudio_llm_estimated_usage_total{`)
+	assert.Contains(t, scrapePrometheusMetrics(t), `reason="blocked"`)
+}
+
+// C-M10: an upstream that breaks off mid-stream is charged for what it
+// streamed, from an estimate when its usage never came.
+func TestCutStream_UpstreamResetIsCharged(t *testing.T) {
+	t.Parallel()
+	reset := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"Once upon a time there was a dragon\"}}]}\n\ndata: {\"model\":\"gpt-4o\",\"choi"))
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler) // drops the connection
+	}
+	h := newFailoverHarness(t, reset, serveOpenAIText("never"), noFailover)
+	h.addPrice("gpt-4o", models.OPENAI, 0.001)
+
+	resp, body := h.post("/llm/stream/primary/v1/chat/completions", `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"Tell me a story"}]}`)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+
+	waitForAnalytics(t, h.db, 1)
+	h.proxy.waitForAnalyzers()
+	recs := h.chatRecords()
+	require.Len(t, recs, 1)
+	assert.Positive(t, recs[0].PromptTokens)
+	assert.Positive(t, recs[0].ResponseTokens)
+	assert.Positive(t, recs[0].Cost)
+	logs := h.proxyLogs()
+	require.Len(t, logs, 1)
+	assert.Equal(t, http.StatusBadGateway, logs[0].ResponseCode)
+}
+
+// A cut stream whose usage did arrive is charged from it, not estimated.
+func TestCutStream_VendorUsageWins(t *testing.T) {
+	t.Parallel()
+	reset := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n" +
+			"data: {\"model\":\"gpt-4o\",\"choices\":[],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":3,\"total_tokens\":14}}\n\n"))
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler)
+	}
+	h := newFailoverHarness(t, reset, serveOpenAIText("never"), noFailover)
+	resp, _ := h.post("/llm/stream/primary/v1/chat/completions", `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"Hi"}]}`)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	waitForAnalytics(t, h.db, 1)
+	h.proxy.waitForAnalyzers()
+	recs := h.chatRecords()
+	require.Len(t, recs, 1)
+	assert.Equal(t, 11, recs[0].PromptTokens)
+	assert.Equal(t, 3, recs[0].ResponseTokens)
+}
+
+// E-L7: usage of a model with no price is counted, and the first time on an
+// LLM with a budget the administrators are told, once.
+func TestUnpricedModel_NotifiesOnceOnABudgetedLLM(t *testing.T) {
+	metrics.Init()
+	unpricedNoticed.Clear()
+	budget := 100.0
+	for _, budgeted := range []bool{true, false} {
+		h := newFailoverHarness(t, serveOpenAIText("hello"), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+			primary.Failover = models.LLMFailover{}
+			if budgeted {
+				primary.MonthlyBudget = &budget
+			}
+		})
+		admin := &models.User{Email: "admin-unpriced@example.com", Name: "admin", IsAdmin: true, NotificationsEnabled: true}
+		require.NoError(t, h.db.Create(admin).Error)
+
+		for i := 1; i <= 2; i++ {
+			resp, body := h.post("/llm/rest/primary/v1/chat/completions", failoverChatBody)
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+			waitForAnalytics(t, h.db, int64(i))
+			h.proxy.waitForAnalyzers()
+		}
+		var notes []models.Notification
+		require.NoError(t, h.db.Where("notification_id LIKE ?", "unpriced_model_%").Find(&notes).Error)
+		if !budgeted {
+			assert.Empty(t, notes, "no budget, no notification")
+			continue
+		}
+		require.Len(t, notes, 1, "one notification for two unpriced calls")
+		assert.Equal(t, admin.ID, notes[0].UserID)
+		assert.Contains(t, notes[0].Content, `"gpt-4o"`)
+		assert.Equal(t, "/admin/model-prices", notes[0].Link)
+	}
+	body := scrapePrometheusMetrics(t)
+	assert.Contains(t, body, `aistudio_llm_unpriced_usage_total{`)
+	assert.Contains(t, body, `llm="Primary"`)
+}
+
+// C-M10: a caller who hangs up mid-stream, before the vendor's usage event,
+// is still charged for what was generated (estimated, reason client_gone),
+// and the upstream is not read on.
+func TestCutStream_ClientHangsUpIsCharged(t *testing.T) {
+	metrics.Init()
+	closed := make(chan time.Time, 1)
+	first := "data: {\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"Once upon a time there was a dragon\"}}]}\n\n"
+	h := newFailoverHarness(t, holdOpenAfter("text/event-stream", first, closed), serveOpenAIText("never"), noFailover)
+	h.addPrice("gpt-4o", models.OPENAI, 0.001)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(h.port)+"/llm/stream/primary/v1/chat/completions",
+		strings.NewReader(`{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"Tell me a long story about a dragon"}]}`))
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+h.apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	buf := make([]byte, 16)
+	_, err = io.ReadAtLeast(resp.Body, buf, 1) // the first event is on its way
+	require.NoError(t, err)
+	cancel() // hang up
+	resp.Body.Close()
+
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the upstream was kept open after the caller left")
+	}
+	waitForAnalytics(t, h.db, 1)
+	h.proxy.waitForAnalyzers()
+	recs := h.chatRecords()
+	require.Len(t, recs, 1)
+	assert.Positive(t, recs[0].PromptTokens, "prompt estimated from the request")
+	assert.Positive(t, recs[0].ResponseTokens, "completion estimated from the text streamed")
+	assert.Positive(t, recs[0].Cost)
+	assert.Contains(t, scrapePrometheusMetrics(t), `reason="client_gone"`)
+}

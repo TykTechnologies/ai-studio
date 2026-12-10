@@ -161,6 +161,7 @@ func (a *API) createLLM(c *gin.Context) {
 		}
 	}
 
+	meta = withWarnings(meta, unanchoredModelPatternWarnings(llm.AllowedModels))
 	c.JSON(http.StatusCreated, dataWithMeta(a.withLLMGovernedMetadataOne(a.serializeLLM(llm)), meta))
 }
 
@@ -301,6 +302,7 @@ func (a *API) updateLLM(c *gin.Context) {
 	if _, ok := a.checkLLMWrite(c, llmWrite{
 		Stored: thisLLM, Workspace: refsIn,
 		APIKey: input.Data.Attributes.APIKey, APIEndpoint: input.Data.Attributes.APIEndpoint,
+		Vendor:                   models.Vendor(input.Data.Attributes.Vendor),
 		Metadata:                 input.Data.Attributes.Metadata,
 		TracingContentModeMax:    input.Data.Attributes.TracingContentModeMax,
 		TracingPropagationOptOut: input.Data.Attributes.TracingPropagationOptOut,
@@ -401,6 +403,7 @@ func (a *API) updateLLM(c *gin.Context) {
 	}
 
 	meta := a.persistGovernedMetadata(c, models.GovernedObjectTypeLLM, models.BuiltinObjectID(llm.ID), input.Data.Attributes.GovernedMetadata)
+	meta = withWarnings(meta, unanchoredModelPatternWarnings(llm.AllowedModels))
 	c.JSON(http.StatusOK, dataWithMeta(a.withLLMGovernedMetadataOne(a.serializeLLM(llm)), meta))
 }
 

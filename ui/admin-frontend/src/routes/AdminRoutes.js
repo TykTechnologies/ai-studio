@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Routes, Route, useLocation } from "react-router-dom";
-import { mainAdminRoutes, ssoRoutes, groupRoutes, catalogRoutes, modelRouterRoutes, semanticRouterRoutes, roleRoutes, workspaceRoutes, tokenAuthRoutes } from "../admin/routes";
+import { mainAdminRoutes, ssoRoutes, groupRoutes, catalogRoutes, modelRouterRoutes, semanticRouterRoutes, roleRoutes, workspaceRoutes, projectRoutes, tokenAuthRoutes } from "../admin/routes";
 import { usePluginRoutes } from "../admin/components/plugins/DynamicPluginRoute";
 import { useIsEnterprise } from "../admin/context/EditionContext";
 import useSystemFeatures from "../admin/hooks/useSystemFeatures";
@@ -124,6 +124,7 @@ const AdminRoutes = ({ uiOptions }) => {
       {isEnterprise && renderRoutes(tokenAuthRoutes)}
       {renderRoutes(roleRoutes)}
       {renderRoutes(workspaceRoutes)}
+      {renderRoutes(projectRoutes)}
 
       {/* Dynamically registered plugin routes */}
       {pluginRoutes.map((route) => {

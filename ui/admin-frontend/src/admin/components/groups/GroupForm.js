@@ -24,6 +24,7 @@ import GroupMembersSection from "./components/GroupMembersSection";
 import GroupCatalogsSection from "./components/GroupCatalogsSection";
 import GroupPluginResourcesSection from "./components/GroupPluginResourcesSection";
 import GroupRolesSection from "./components/GroupRolesSection";
+import GroupOwnersSection from "./components/GroupOwnersSection";
 import { usePermissions } from "../../context/PermissionsContext";
 import { ManagedEditBanner, ManagedReadOnlyNotice, useManagedForm } from "../common/ExternallyManaged";
 
@@ -38,7 +39,10 @@ const GroupForm = () => {
     name,
     setName,
     loading: formLoading,
+    selectedUsers,
     setSelectedUsers,
+    selectedOwnerIds,
+    setSelectedOwnerIds,
     selectedCatalogs,
     setSelectedCatalogs,
     selectedDataCatalogs,
@@ -122,6 +126,8 @@ const GroupForm = () => {
             groupId={id}
             onSelectedUsersChange={setSelectedUsers}
           />
+
+          <GroupOwnersSection members={selectedUsers} value={selectedOwnerIds} onChange={setSelectedOwnerIds} />
 
           {rbacEnabled && (
             <GroupRolesSection

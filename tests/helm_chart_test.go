@@ -20,6 +20,19 @@ import (
 
 const microgatewayChartPath = "../helm"
 
+// helmRequiredKeys passes test values for the keys the chart requires
+// (config.tykAiSecretKey, and the edge keys in control mode) as the first
+// values file, so each test's own -f files and --set arguments override them.
+var helmRequiredKeys = []string{"-f", helmRequiredKeysFile}
+
+var helmRequiredKeysFile = func() string {
+	p, err := filepath.Abs("testdata/helm-required-keys.yaml")
+	if err != nil {
+		panic(err)
+	}
+	return p
+}()
+
 func helmTemplate(t *testing.T, setArgs ...string) string {
 	t.Helper()
 	helm, err := exec.LookPath("helm")
@@ -31,7 +44,7 @@ func helmTemplate(t *testing.T, setArgs ...string) string {
 		t.Fatal(err)
 	}
 
-	args := append([]string{"template", "test", chart}, setArgs...)
+	args := append(append([]string{"template", "test", chart}, helmRequiredKeys...), setArgs...)
 	out, err := exec.Command(helm, args...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("helm template failed: %v\n%s", err, out)
@@ -52,7 +65,7 @@ func helmTemplateExpectingError(t *testing.T, setArgs ...string) string {
 		t.Fatal(err)
 	}
 
-	args := append([]string{"template", "test", chart}, setArgs...)
+	args := append(append([]string{"template", "test", chart}, helmRequiredKeys...), setArgs...)
 	out, err := exec.Command(helm, args...).CombinedOutput()
 	if err == nil {
 		t.Fatalf("expected helm template to fail, but it succeeded:\n%s", out)

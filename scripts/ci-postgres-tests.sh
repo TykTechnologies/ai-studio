@@ -57,8 +57,10 @@ export RATELIMIT_E2E_REQUIRED=1
 # database (the budget tracker test drops and recreates its tables, and the
 # edge schema has its own apps/llms tables).
 SUITES=$(cat <<'EOF'
-# Studio's Postgres-specific tests, and pkg/testinfra/pgtest's own.
-studio|.||PostgreSQL|_Postgres|InTransaction|EnsureInDefaultCatalogue|TestUpdateModelPriceAndRecalculate|TestBackfillUnpricedHistory||./models/ ./services/ ./pkg/studio/ ./analytics/ ./pkg/testinfra/pgtest/
+# Studio's Postgres-specific tests, and pkg/testinfra/pgtest's own. The
+# concurrent index builds (proxy_logs window index) run on Postgres here;
+# elsewhere they skip.
+studio|.||PostgreSQL|_Postgres|InTransaction|EnsureInDefaultCatalogue|TestUpdateModelPriceAndRecalculate|TestBackfillUnpricedHistory|TestProxyLogWindowIndex_|TestConcurrentIndexBuilds_||./models/ ./services/ ./services/projects/ ./pkg/studio/ ./analytics/ ./pkg/testinfra/pgtest/
 # The pricing regression suite: price changes against recorded history.
 pricing|.||TestPricingRegression||./proxy/ ./api/
 # The by-external-id API routes (declarative management, TAS-49) through
@@ -139,6 +141,10 @@ spend-anomalies|.||_Postgres||./services/spendanomaly/...
 # The pricing regression suite's budget side (spend read through the budget
 # service after price and period edge cases).
 ent-budget|enterprise|enterprise|TestPricingRegression||./features/budget/
+# The Compliance overview's counts and budget alerts: their tests run a
+# Postgres half (each in a schema of its own) when
+# COMPLIANCE_TEST_POSTGRES_DSN is set, and a SQLite half always.
+ent-compliance|enterprise|enterprise||COMPLIANCE_TEST_POSTGRES_DSN|./features/compliance/
 EOF
 )
 

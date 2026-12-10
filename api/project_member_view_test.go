@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -22,6 +23,9 @@ type myProjectSpy struct {
 }
 
 func (s *myProjectSpy) Enabled() bool { return true }
+
+// RolesOf: no project roles; the authz middleware asks on every request.
+func (s *myProjectSpy) RolesOf(context.Context, uint) (map[uint]string, error) { return nil, nil }
 
 func (s *myProjectSpy) MyProjects(context.Context, *models.User) ([]projects.MyProject, error) {
 	return []projects.MyProject{s.mp}, nil
@@ -99,4 +103,80 @@ func TestMyProjectRoutes_ProjectShape(t *testing.T) {
 		require.Len(t, body.Data, 1)
 		check(t, body.Data[0])
 	})
+}
+
+// A member without a project role gets no budget figures for the project
+// (no keys at all: a null monthly_budget would read as "no limit"); a Lead
+// or Coordinator gets them, on every portal route that sends the project.
+func TestMyProjectRoutes_BudgetOnlyWithRole(t *testing.T) {
+	api, db := setupTestAPI(t)
+	user := models.NewUser()
+	user.Email, user.Name, user.Password, user.EmailVerified = "budget-view@example.test", "Member", "hash", true
+	require.NoError(t, user.Create(db))
+
+	ceiling, alloc := 100.0, 10.0
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	p := models.Project{
+		Name: "Apollo", BudgetCode: "APL-1", Status: models.ProjectStatusActive, MonthlyBudget: &ceiling,
+		BudgetPeriod: "monthly", BudgetStartDate: &start, Enforcement: models.ProjectEnforcementHardBlock,
+		DefaultMemberAllocation: &alloc,
+	}
+	p.ID = 42
+	spy := &myProjectSpy{mp: projects.MyProject{Project: p, Status: models.ProjectMemberActive, Assets: []projects.Asset{}}}
+	api.service.Projects = spy
+	budgetKeys := []string{"monthly_budget", "budget_period", "budget_start_date", "enforcement", "default_member_allocation"}
+
+	projectAttrs := func(t *testing.T, method, path string) []map[string]any {
+		t.Helper()
+		w := apitest.PerformAuthRequest(api.router, method, path, nil, user.APIKey)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var one struct {
+			Data map[string]any `json:"data"`
+		}
+		var many struct {
+			Data []map[string]any `json:"data"`
+		}
+		var views []map[string]any
+		if json.Unmarshal(w.Body.Bytes(), &one) == nil && one.Data != nil {
+			views = []map[string]any{one.Data}
+		} else {
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &many))
+			views = many.Data
+		}
+		require.NotEmpty(t, views)
+		out := make([]map[string]any, 0, len(views))
+		for _, v := range views {
+			proj := v["project"].(map[string]any)
+			out = append(out, proj["attributes"].(map[string]any))
+		}
+		return out
+	}
+	routes := []struct{ method, path string }{
+		{"GET", "/common/projects/42"},
+		{"GET", "/common/projects"},
+		{"POST", "/common/project-invites/5/accept"},
+	}
+
+	for _, role := range []string{"", models.ProjectRoleLead, models.ProjectRoleCoordinator} {
+		spy.mp.Role = role
+		for _, r := range routes {
+			t.Run(fmt.Sprintf("role %q %s %s", role, r.method, r.path), func(t *testing.T) {
+				for _, attrs := range projectAttrs(t, r.method, r.path) {
+					assert.Equal(t, "Apollo", attrs["name"])
+					assert.Equal(t, "APL-1", attrs["budget_code"])
+					for _, k := range budgetKeys {
+						if role == "" {
+							assert.NotContains(t, attrs, k, "a plain member gets no %s", k)
+						} else {
+							assert.Contains(t, attrs, k, "a %s gets %s", role, k)
+						}
+					}
+					if role != "" {
+						assert.EqualValues(t, 100, attrs["monthly_budget"])
+						assert.EqualValues(t, 10, attrs["default_member_allocation"])
+					}
+				}
+			})
+		}
+	}
 }

@@ -48,8 +48,10 @@ func (s *AuthCodeService) CreateAuthCode(args CreateAuthCodeArgs) (*models.AuthC
 		return nil, "", err
 	}
 
+	// Only the hash is stored (models.HashOAuthSecret); the value goes to
+	// the client once, in the redirect.
 	authCode := &models.AuthCode{
-		Code:                codeValue,
+		Code:                models.HashOAuthSecret(codeValue),
 		ClientID:            args.ClientID,
 		UserID:              args.UserID,
 		RedirectURI:         args.RedirectURI,
@@ -71,7 +73,7 @@ func (s *AuthCodeService) CreateAuthCode(args CreateAuthCodeArgs) (*models.AuthC
 // checking for expiry and if it has already been used.
 func (s *AuthCodeService) GetValidAuthCodeByCode(codeValue string) (*models.AuthCode, error) {
 	var authCode models.AuthCode
-	err := s.db.Where("code = ?", codeValue).First(&authCode).Error
+	err := s.db.Where("code = ?", models.HashOAuthSecret(codeValue)).First(&authCode).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, errors.New("authorization code not found")
@@ -90,25 +92,25 @@ func (s *AuthCodeService) GetValidAuthCodeByCode(codeValue string) (*models.Auth
 	return &authCode, nil
 }
 
-// MarkAuthCodeAsUsed marks an authorization code as used.
-func (s *AuthCodeService) MarkAuthCodeAsUsed(codeValue string) error {
-	authCode, err := s.GetValidAuthCodeByCode(codeValue)
-	if err != nil {
-		// This check is important; ensure we only mark valid, unused, unexpired codes as used.
-		// However, GetValidAuthCodeByCode already checks for used/expired.
-		// If the intent is to mark any code as used regardless of its current state (e.g. for cleanup or specific revocation),
-		// then a different retrieval method might be needed.
-		// For the typical flow, this is correct: only a currently valid code can be marked used.
-		return err
-	}
+// ErrAuthCodeNotRedeemable is returned by OAuthTokenService.RedeemAuthCode
+// when the code does not exist, has expired, or was already used (possibly
+// by a concurrent request).
+var ErrAuthCodeNotRedeemable = errors.New("authorization code already used, expired or unknown")
 
-	// Idempotency: if already marked used, GetValidAuthCodeByCode would have returned an error.
-	// So, no need to check authCode.Used again here if GetValidAuthCodeByCode is strict.
-	// However, if GetValidAuthCodeByCode changes, this explicit check might be useful.
-	if authCode.Used {
-		return errors.New("authorization code has already been used")
+// markAuthCodeUsed redeems an authorization code on db for the token family
+// familyID. It is a single conditional UPDATE, so of any number of
+// concurrent redemptions of the same code exactly one succeeds; the rest
+// get ErrAuthCodeNotRedeemable. (It used to read the code and then Save it,
+// and two requests could both pass the read.)
+func markAuthCodeUsed(db *gorm.DB, codeValue, familyID string) error {
+	res := db.Model(&models.AuthCode{}).
+		Where("code = ? AND used = ? AND expires_at > ?", models.HashOAuthSecret(codeValue), false, time.Now()).
+		Updates(map[string]interface{}{"used": true, "family_id": familyID})
+	if res.Error != nil {
+		return res.Error
 	}
-
-	authCode.Used = true
-	return s.db.Save(authCode).Error
+	if res.RowsAffected != 1 {
+		return ErrAuthCodeNotRedeemable
+	}
+	return nil
 }

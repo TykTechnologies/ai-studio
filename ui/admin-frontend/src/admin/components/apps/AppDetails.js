@@ -66,6 +66,7 @@ import {
   SecondaryLinkButton
 } from "../../styles/sharedStyles";
 import DateRangePicker from "../common/DateRangePicker";
+import { formatLogWindow, logWindowFromSearchParams } from "../../utils/logWindowParams";
 import PaginationControls from "../common/PaginationControls";
 import usePagination from "../../hooks/usePagination";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
@@ -80,6 +81,7 @@ import { usePermissions } from "../../context/PermissionsContext";
 import NotFound from "../../pages/NotFound";
 import { useWorkspaceAccess } from "../workspaces/workspaceFields";
 import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
+import { ManagedByProjectBanner, isMemberApp } from "./AppProject";
 
 ChartJS.register(
   CategoryScale,
@@ -163,17 +165,21 @@ const AppDetails = () => {
   const [appInteractionsData, setAppInteractionsData] = useState(null);
   const [proxyLogs, setProxyLogs] = useState([]);
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  // ?log_search= opens the logs on one request (the Compliance page links a
+  // guardrail event's request id here); ?logs_from=&logs_to= on a spend
+  // anomaly's window.
+  const [searchParams] = useSearchParams();
+  const [logWindow] = useState(() => logWindowFromSearchParams(searchParams));
   const [startDate, setStartDate] = useState(
-    new Date(new Date().getTime() - 30 * 24 * 60 * 60 * 1000)
-      .toISOString()
-      .split("T")[0],
+    () =>
+      logWindow?.startDate ||
+      new Date(new Date().getTime() - 30 * 24 * 60 * 60 * 1000)
+        .toISOString()
+        .split("T")[0],
   );
   const [endDate, setEndDate] = useState(
-    new Date().toISOString().split("T")[0],
+    () => logWindow?.endDate || new Date().toISOString().split("T")[0],
   );
-  // ?log_search= opens the logs on one request (the Compliance page links a
-  // guardrail event's request id here).
-  const [searchParams] = useSearchParams();
   const [proxyLogSearchTerm, setProxyLogSearchTerm] = useState(() => searchParams.get("log_search") || "");
   const [debouncedProxyLogSearch] = useDebounce(proxyLogSearchTerm, 500);
   const isFirstSearchRender = useRef(true);
@@ -703,6 +709,7 @@ const AppDetails = () => {
         </Box>
       </TitleBox>
       <ContentBox>
+        <ManagedByProjectBanner attributes={app.attributes} />
         {canReadAnalytics && (
           <>
         <Section title="Token Usage">
@@ -759,6 +766,16 @@ const AppDetails = () => {
             <Grid item xs={9}>
               <FieldValue>{app.attributes.description}</FieldValue>
             </Grid>
+            {app.attributes.project_id && !isMemberApp(app.attributes) && (
+              <>
+                <Grid item xs={3}>
+                  <FieldLabel>Charged to project:</FieldLabel>
+                </Grid>
+                <Grid item xs={9} data-testid="app-charged-to-project">
+                  <FieldValue>{app.attributes.budget_code || `#${app.attributes.project_id}`}</FieldValue>
+                </Grid>
+              </>
+            )}
             <Grid item xs={3}>
               <FieldLabel>User:</FieldLabel>
             </Grid>
@@ -1064,6 +1081,11 @@ const AppDetails = () => {
             )
           }
         >
+          {logWindow && (
+            <Alert severity="info" sx={{ mb: 2 }}>
+              {formatLogWindow(logWindow)}
+            </Alert>
+          )}
           <Box sx={{ mb: 2, maxWidth: 400 }}>
             <SearchInput
               value={proxyLogSearchTerm}

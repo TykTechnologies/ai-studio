@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"sync"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/services/rbac"
@@ -29,6 +31,10 @@ type UserDTO struct {
 	// AccountType is models.AccountTypeUser or models.AccountTypeService.
 	// Set on create; an update that names a different type is refused.
 	AccountType string
+	// Actor is the user making the change, for the Owner rules on an
+	// is_admin change (only an Owner demotes an Owner). Nil only for the
+	// system itself (seeding, host identity), which those rules trust.
+	Actor *models.User
 }
 
 // applyDefaultGroup gives every new user the Default team, in addition to any
@@ -343,6 +349,24 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 				revoked = append(revoked, change)
 			}
 		}
+		// The personal key has no App: switch it off here too, so it never
+		// outlives the account if ending the memberships fails below. The
+		// reason lets the projects rules resume it if the user comes back.
+		var personal []models.Credential
+		if err := tx.Where("kind = ? AND user_id = ? AND active = ?", models.CredentialKindPersonal, id, true).
+			Find(&personal).Error; err != nil {
+			return fmt.Errorf("failed to find the user's personal key: %w", err)
+		}
+		for i := range personal {
+			if err := tx.Model(&personal[i]).Updates(map[string]interface{}{
+				"active": false, "suspended_reason": models.CredentialSuspendedMembershipRemoved,
+			}).Error; err != nil {
+				return fmt.Errorf("failed to deactivate the user's personal key: %w", err)
+			}
+			if change, ok := credentialChange(&personal[i]); ok {
+				revoked = append(revoked, change)
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -350,6 +374,9 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 	}
 	s.publishCredentialChanged(revoked...)
 	if disabled {
+		if err := s.revokeUserOAuthGrants(id); err != nil {
+			return nil, err
+		}
 		s.endProjectMemberships(id)
 	}
 
@@ -442,7 +469,7 @@ func (s *Service) UpdateUser(user *models.User, dto UserDTO) (*models.User, erro
 		// change, subject to the Owner rules (the last Owner cannot be
 		// demoted).
 		if adminChange {
-			if err := s.Authz().SetFullAdmin(rbac.WithTx(context.Background(), tx), nil, user.ID, dto.IsAdmin); err != nil {
+			if err := s.Authz().SetFullAdmin(rbac.WithTx(context.Background(), tx), dto.Actor, user.ID, dto.IsAdmin); err != nil {
 				return rbacRuleError(err)
 			}
 		}
@@ -595,6 +622,9 @@ func (s *Service) DeleteUser(user *models.User) error {
 		return err
 	}
 	s.publishCredentialChanged(revoked...)
+	if err := s.revokeUserOAuthGrants(user.ID); err != nil {
+		return err
+	}
 
 	// Orphaned Apps live on without an owner; their team allocations go
 	// back to the pool.
@@ -633,11 +663,17 @@ var (
 func (s *Service) AuthenticateUser(email, password string) (*models.User, error) {
 	user := models.NewUser()
 	if err := user.GetByEmail(s.DB, email); err != nil {
+		// An unknown address costs a password comparison too, so the
+		// response time does not tell which addresses have accounts (C-L6).
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			models.IsPasswordValid(password, dummyPasswordHash())
+		}
 		return nil, err
 	}
 	// A service account never signs in interactively; it is told apart
-	// from a wrong password by nothing.
+	// from a wrong password by nothing, the time taken included.
 	if user.IsServiceAccount() {
+		models.IsPasswordValid(password, dummyPasswordHash())
 		return nil, LoginFailedError
 	}
 
@@ -663,6 +699,17 @@ func (s *Service) AuthenticateUser(email, password string) (*models.User, error)
 
 	return user, nil
 }
+
+// dummyPasswordHash is a hash of a password nobody has, made with the
+// current algorithm and cost, for logins that have no stored hash to
+// compare against.
+var dummyPasswordHash = sync.OnceValue(func() string {
+	h, err := models.HashPassword("no-account-has-this-password")
+	if err != nil {
+		slog.Error("Failed to make the dummy password hash", "error", err)
+	}
+	return h
+})
 
 // upgradePasswordHash stores a new hash of password for the user, but only
 // while the stored hash is still oldHash: a password change or reset that
@@ -766,6 +813,32 @@ func (ue *UserEntitlements) HasToolAccess(toolID uint) bool {
 
 	// If we haven't found the tool in any catalogue, the user doesn't have access
 	return false
+}
+
+// CanAccessChat reports whether the user may open the chat: admins may open
+// any; other users the chats their groups are given (every chat in CE). It
+// gives the same answer as the chats in GetUserEntitlements with one count
+// query, without loading the user's catalogues and chats.
+func (s *Service) CanAccessChat(userID, chatID uint) (bool, error) {
+	user, err := s.GetUserByID(userID)
+	if err != nil {
+		return false, fmt.Errorf("failed to get user: %w", err)
+	}
+	if user.IsAdmin {
+		return true, nil
+	}
+	q := s.DB.Model(&models.Chat{}).Where("chats.id = ?", chatID)
+	if s.GroupAccessService.IsFilteringEnabled() {
+		q = q.Joins("JOIN chat_groups ON chat_groups.chat_id = chats.id").
+			Joins("JOIN user_groups ON user_groups.group_id = chat_groups.group_id").
+			Joins("JOIN groups ON groups.id = user_groups.group_id AND groups.deleted_at IS NULL").
+			Where("user_groups.user_id = ?", userID)
+	}
+	var n int64
+	if err := q.Count(&n).Error; err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 // GetUserEntitlements retrieves all entitlements for a given user

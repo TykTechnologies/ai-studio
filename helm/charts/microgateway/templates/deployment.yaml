@@ -62,6 +62,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            {{- if include "microgateway.tlsCaSecret" . }}
+            - name: EDGE_TLS_CA_PATH
+              value: /opt/tyk-microgateway/grpc-ca/ca.crt
+            {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -104,6 +108,11 @@ spec:
               mountPath: /opt/tyk-microgateway/data
             - name: plugins
               mountPath: /var/lib/microgateway
+            {{- if include "microgateway.tlsCaSecret" . }}
+            - name: grpc-ca
+              mountPath: /opt/tyk-microgateway/grpc-ca
+              readOnly: true
+            {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       {{- with .Values.nodeSelector }}
@@ -130,6 +139,14 @@ spec:
             name: {{ include "microgateway.fullname" . }}-analytics
         - name: plugins
           emptyDir: {}
+        {{- with include "microgateway.tlsCaSecret" . }}
+        - name: grpc-ca
+          secret:
+            secretName: {{ . }}
+            items:
+              - key: {{ $.Values.config.tlsCaKey | default "ca.crt" }}
+                path: ca.crt
+        {{- end }}
         {{- if not (and .Values.persistence.enabled (eq (.Values.kind | default "Deployment") "StatefulSet")) }}
         # A volumeClaimTemplate is only available on a StatefulSet, so a
         # Deployment always gets ephemeral storage regardless of persistence.

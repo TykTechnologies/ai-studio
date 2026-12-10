@@ -350,3 +350,23 @@ func TestEdgeInstance_CleanupStaleEdges(t *testing.T) {
 		assert.Equal(t, EdgeStatusDisconnected, retrieved.Status)
 	})
 }
+
+func TestEdgeInstance_HasCapability(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		metadata map[string]interface{}
+		want     bool
+	}{
+		{"no metadata (older edge)", nil, false},
+		{"no capabilities key", map[string]interface{}{"build_time": "x"}, false},
+		{"only capability", map[string]interface{}{EdgeMetadataCapabilities: EdgeCapabilityProjects}, true},
+		{"in a list with spaces", map[string]interface{}{EdgeMetadataCapabilities: "a, " + EdgeCapabilityProjects + " ,b"}, true},
+		{"prefix is not enough", map[string]interface{}{EdgeMetadataCapabilities: EdgeCapabilityProjects + "x"}, false},
+		{"not a string", map[string]interface{}{EdgeMetadataCapabilities: 1}, false},
+	} {
+		e := &EdgeInstance{Metadata: tc.metadata}
+		if got := e.HasCapability(EdgeCapabilityProjects); got != tc.want {
+			t.Errorf("%s: HasCapability = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

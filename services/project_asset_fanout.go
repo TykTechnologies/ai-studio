@@ -1,0 +1,322 @@
+package services
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// Asset fan-out (DESIGN D6, section 6): a project's asset change reaches
+// every member App in the projects service's transaction, and waits for an
+// administrator's push to reach edges.
+
+// memberAppJoins are the App join tables an asset set replaces, with the
+// asset column and the ids of the set for each.
+func memberAppJoins(set memberAppAssets) []struct {
+	table, column string
+	ids           []uint
+} {
+	return []struct {
+		table, column string
+		ids           []uint
+	}{
+		{"app_llms", "llm_id", set.llms},
+		{"app_tools", "tool_id", set.tools},
+		{"app_datasources", "datasource_id", set.datasources},
+		{"app_mcp_servers", "mcp_server_id", set.mcpServers},
+		{"app_model_routers", "model_router_id", set.modelRouters},
+		{"app_semantic_routers", "semantic_router_id", set.semanticRouters},
+	}
+}
+
+// memberAppPluginSet is one plugin resource type of the set, resolved.
+type memberAppPluginSet struct {
+	typeID    uint
+	instances []string
+	details   map[string]instanceDetail
+}
+
+// ApplyMemberAppAssets gives every listed member App exactly the asset set,
+// through tx (projects.MemberApps). The set was validated as the project's
+// (Deps.ValidateAssets); here every asset must still exist. The join rows
+// are replaced directly rather than through UpdateApp, whose writes do not
+// take a transaction, so one failure leaves every App as it was. An
+// attested guardrail capability is cleared, as any change to an App's
+// resources by someone other than a full administrator clears it.
+func (s *Service) ApplyMemberAppAssets(_ context.Context, tx *gorm.DB, appIDs []uint, assets []projects.Asset, actorID uint) (func(), error) {
+	ids := uniqueUintIDs(appIDs)
+	if len(ids) == 0 {
+		return func() {}, nil
+	}
+	set, err := splitMemberAppAssets(assets)
+	if err != nil {
+		return nil, err
+	}
+	joins := memberAppJoins(set)
+	tables := map[string]string{
+		"app_llms": "llms", "app_tools": "tools", "app_datasources": "datasources",
+		"app_mcp_servers": "mcp_servers", "app_model_routers": "model_routers", "app_semantic_routers": "semantic_routers",
+	}
+	for _, j := range joins {
+		want := uniqueUintIDs(j.ids)
+		if len(want) == 0 {
+			continue
+		}
+		var n int64
+		if err := tx.Table(tables[j.table]).Where("id IN ? AND deleted_at IS NULL", want).Count(&n).Error; err != nil {
+			return nil, err
+		}
+		if int(n) != len(want) {
+			return nil, fmt.Errorf("%w: an asset of the set (%s) no longer exists", projects.ErrValidation, tables[j.table])
+		}
+	}
+	plugins := make([]memberAppPluginSet, 0, len(set.plugins))
+	for _, pr := range set.plugins {
+		prt, err := s.GetPluginResourceTypeByPluginAndSlug(pr.PluginID, pr.ResourceTypeSlug)
+		if err != nil {
+			return nil, fmt.Errorf("%w: unknown resource type %s of plugin %d", projects.ErrValidation, pr.ResourceTypeSlug, pr.PluginID)
+		}
+		plugins = append(plugins, memberAppPluginSet{typeID: prt.ID, instances: pr.InstanceIDs,
+			details: s.fetchInstanceDetails(prt.PluginID, prt.Slug, pr.InstanceIDs)})
+	}
+
+	var apps []models.App
+	if err := tx.Select("id", "user_id", "guardrail_capability").
+		Where("id IN ? AND managed_by_project = ?", ids, true).Find(&apps).Error; err != nil {
+		return nil, err
+	}
+	if len(apps) != len(ids) {
+		return nil, fmt.Errorf("%w: %d of %d Apps are not live member Apps", projects.ErrConflict, len(ids)-len(apps), len(ids))
+	}
+
+	for _, j := range joins {
+		if err := tx.Exec("DELETE FROM "+j.table+" WHERE app_id IN ?", ids).Error; err != nil {
+			return nil, fmt.Errorf("asset fan-out: clear %s: %w", j.table, err)
+		}
+		want := uniqueUintIDs(j.ids)
+		if len(want) == 0 {
+			continue
+		}
+		rows := make([]map[string]interface{}, 0, len(ids)*len(want))
+		for _, appID := range ids {
+			for _, assetID := range want {
+				rows = append(rows, map[string]interface{}{"app_id": appID, j.column: assetID})
+			}
+		}
+		if err := tx.Table(j.table).CreateInBatches(rows, 200).Error; err != nil {
+			return nil, fmt.Errorf("asset fan-out: write %s: %w", j.table, err)
+		}
+	}
+	if err := tx.Unscoped().Where("app_id IN ?", ids).Delete(&models.AppPluginResource{}).Error; err != nil {
+		return nil, fmt.Errorf("asset fan-out: clear plugin resources: %w", err)
+	}
+	var resources []models.AppPluginResource
+	for _, appID := range ids {
+		for _, p := range plugins {
+			for _, inst := range p.instances {
+				r := models.AppPluginResource{AppID: appID, PluginResourceTypeID: p.typeID, InstanceID: inst}
+				if d, ok := p.details[inst]; ok {
+					r.InstanceName, r.InstancePrivacyScore, r.InstanceMetadata = d.Name, d.PrivacyScore, d.Metadata
+				}
+				resources = append(resources, r)
+			}
+		}
+	}
+	if len(resources) > 0 {
+		if err := tx.CreateInBatches(&resources, 200).Error; err != nil {
+			return nil, fmt.Errorf("asset fan-out: write plugin resources: %w", err)
+		}
+	}
+
+	now := time.Now()
+	// updated_at puts the Apps in pending changes (and on edges as Pending
+	// once the snapshot is recomputed). UpdateColumn: no hooks, no
+	// guarded-column writes.
+	if err := tx.Model(&models.App{}).Where("id IN ?", ids).UpdateColumn("updated_at", now).Error; err != nil {
+		return nil, err
+	}
+	var attested []uint
+	for _, a := range apps {
+		if a.GuardrailCapability != "" {
+			attested = append(attested, a.ID)
+		}
+	}
+	var by *uint
+	if actorID != 0 {
+		by = &actorID
+	}
+	if len(attested) > 0 {
+		// Made visible (reset_by/at set) whatever the guardrails: unknown
+		// here, and better shown than lost (resetGuardrailCapability).
+		if err := tx.Model(&models.App{}).Where("id IN ? AND guardrail_capability <> ''", attested).
+			UpdateColumns(map[string]interface{}{
+				"guardrail_capability":          "",
+				"guardrail_capability_reset_by": by,
+				"guardrail_capability_reset_at": now,
+			}).Error; err != nil {
+			return nil, err
+		}
+	}
+
+	return func() {
+		for _, id := range attested {
+			s.GuardrailExceptionSource().forget(id)
+			s.notifyGuardrailCapabilityReset(id, by)
+		}
+		for _, a := range apps {
+			s.syncAppMCPGrants(a.ID)
+			if s.SystemEvents != nil {
+				if app, err := s.GetAppByID(a.ID); err == nil {
+					s.SystemEvents.EmitAppUpdated(app, a.ID, actorID)
+				}
+				if len(plugins) > 0 {
+					s.SystemEvents.EmitAppPluginResourcesChanged(a.ID, a.UserID)
+				}
+			}
+		}
+	}, nil
+}
+
+// edgeNamespaces lists the canonical namespaces of the registered edges.
+func (s *Service) edgeNamespaces() ([]string, error) {
+	var stored []string
+	if err := s.DB.Model(&models.EdgeInstance{}).Distinct("namespace").Pluck("namespace", &stored).Error; err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(stored))
+	for _, ns := range stored {
+		if ns = models.CanonicalNamespace(ns); !seen[ns] {
+			seen[ns] = true
+			out = append(out, ns)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// appReach is the edge namespaces an App with namespace ns reaches: every
+// one for a global App, as the configuration snapshot ships it.
+func appReach(ns string, edges []string) []string {
+	if ns == "" {
+		return edges
+	}
+	canonical := models.CanonicalNamespace(ns)
+	for _, e := range edges {
+		if e == canonical {
+			return []string{e}
+		}
+	}
+	return nil
+}
+
+// EdgeReach reports how many of the Apps reach a registered edge, and the
+// namespaces they reach (projects.MemberApps).
+func (s *Service) EdgeReach(_ context.Context, appIDs []uint) (int, []string, error) {
+	namespaces := []string{}
+	ids := uniqueUintIDs(appIDs)
+	if len(ids) == 0 {
+		return 0, namespaces, nil
+	}
+	edges, err := s.edgeNamespaces()
+	if err != nil || len(edges) == 0 {
+		return 0, namespaces, err
+	}
+	var apps []models.App
+	if err := s.DB.Select("id", "namespace").Where("id IN ?", ids).Find(&apps).Error; err != nil {
+		return 0, nil, err
+	}
+	reached := map[string]bool{}
+	n := 0
+	for _, a := range apps {
+		r := appReach(a.Namespace, edges)
+		if len(r) > 0 {
+			n++
+		}
+		for _, ns := range r {
+			reached[ns] = true
+		}
+	}
+	for ns := range reached {
+		namespaces = append(namespaces, ns)
+	}
+	sort.Strings(namespaces)
+	return n, namespaces, nil
+}
+
+// PendingProjectApps lists the project's Apps (member and pinned, deleted
+// ones included) that changed since the reference point of an edge
+// namespace they reach: the namespace's last push, or an in-sync edge's
+// ack, as pending changes measures it (projects.MemberApps).
+func (s *Service) PendingProjectApps(_ context.Context, projectID uint) ([]projects.PendingApp, error) {
+	out := []projects.PendingApp{}
+	edges, err := s.edgeNamespaces()
+	if err != nil || len(edges) == 0 {
+		return out, err
+	}
+	sync := s.SyncStatusService
+	if sync == nil {
+		sync = NewSyncStatusService(s.DB)
+	}
+	byApp := map[uint]*projects.PendingApp{}
+	for _, ns := range edges {
+		since, _, err := sync.pendingSince(ns)
+		if err != nil {
+			return nil, err
+		}
+		q := s.DB.Unscoped().Model(&models.App{}).
+			Select("id", "name", "managed_by_project", "created_at", "updated_at", "deleted_at").
+			Where("project_id = ?", projectID).
+			Where("(namespace = '' OR namespace IN ?)", models.NamespaceAliases(ns))
+		if since == nil {
+			q = q.Where("deleted_at IS NULL")
+		} else {
+			q = q.Where("(updated_at > ? OR deleted_at > ?)", *since, *since)
+		}
+		var rows []struct {
+			ID               uint
+			Name             string
+			ManagedByProject bool
+			CreatedAt        time.Time
+			UpdatedAt        time.Time
+			DeletedAt        gorm.DeletedAt
+		}
+		if err := q.Scan(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			row := pendingChangeRow{CreatedAt: changeTime{Time: r.CreatedAt, Valid: true}, UpdatedAt: changeTime{Time: r.UpdatedAt, Valid: true}}
+			if r.DeletedAt.Valid {
+				row.DeletedAt = changeTime{Time: r.DeletedAt.Time, Valid: true}
+			}
+			change, ok := classifyPendingChange(row, since)
+			if !ok {
+				continue
+			}
+			p := byApp[r.ID]
+			if p == nil {
+				p = &projects.PendingApp{AppID: r.ID, Name: r.Name, Member: r.ManagedByProject}
+				byApp[r.ID] = p
+			}
+			if p.At.IsZero() || change.at.After(p.At) {
+				p.Change, p.At = change.kind, change.at
+			}
+			p.Namespaces = append(p.Namespaces, ns)
+		}
+	}
+	for _, p := range byApp {
+		out = append(out, *p)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].At.Equal(out[j].At) {
+			return out[i].At.After(out[j].At)
+		}
+		return out[i].AppID < out[j].AppID
+	})
+	return out, nil
+}

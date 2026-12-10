@@ -16,6 +16,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/pkg/lrucache"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/universalclient"
@@ -44,6 +45,10 @@ type GatewayServiceAdapter struct {
 	// tokens. The proxy tries every Bearer credential as an OAuth token
 	// first, and most edges hold none.
 	accessTokensPresent *database.GenCache[struct{}, bool]
+	// accessTokens looks up, on the control plane, access tokens minted
+	// after the edge's last snapshot (SetAccessTokenResolver); nil off an
+	// edge.
+	accessTokens *accessTokenLookup
 
 	// nativeStore is the edge's native API resource ledger (message
 	// batches), set by server.New; nil leaves native operations off (501).
@@ -51,6 +56,22 @@ type GatewayServiceAdapter struct {
 
 	// llmBudget checks an LLM's own budget for a guardrail judge call.
 	llmBudget LLMBudgetChecker
+
+	// projects is the projects request path (EdgeProjects); nil: none.
+	projects projects.Service
+}
+
+// SetProjects sets the projects request path (EdgeProjects). Call it before
+// the gateway serves requests.
+func (a *GatewayServiceAdapter) SetProjects(p projects.Service) {
+	a.projects = p
+}
+
+// ProjectsService returns the projects request path, or nil. The proxy
+// finds it through this method (see proxy.projectsOf): X-Tyk-Project,
+// personal keys and require_project on this edge.
+func (a *GatewayServiceAdapter) ProjectsService() projects.Service {
+	return a.projects
 }
 
 // SetNativeResourceStore sets the edge's native API resource ledger. Call it
@@ -258,6 +279,19 @@ func (a *GatewayServiceAdapter) tryRegularTokenValidation(ctx context.Context, s
 		log.Debug().Msg("Using HybridGatewayService for on-demand token validation")
 		
 		tokenResult, err := hybridService.ValidateAPITokenContext(ctx, secret)
+		if err == nil && tokenResult.PersonalUserID != 0 {
+			// A personal project key: the gateway resolves it to one of the
+			// user's project Apps (EdgeProjects), never by credential id.
+			uid := tokenResult.PersonalUserID
+			return &models.Credential{
+				ID:     tokenResult.TokenID,
+				KeyID:  tokenResult.TokenName,
+				Secret: secret,
+				Active: true,
+				Kind:   models.CredentialKindPersonal,
+				UserID: &uid,
+			}, nil
+		}
 		if err == nil {
 			// On-demand token validation succeeded
 			log.Debug().Uint("token_id", tokenResult.TokenID).Str("token_name", tokenResult.TokenName).Uint("app_id", tokenResult.AppID).Msg("On-demand token validated successfully")
@@ -329,6 +363,16 @@ func (a *GatewayServiceAdapter) AddUserToGroup(userID, groupID uint) error {
 	return fmt.Errorf("user group management not supported in microgateway")
 }
 
+// SetAccessTokenResolver has GetValidAccessTokenByToken ask the control
+// plane about minted access tokens this edge does not hold (C-H1). It needs
+// the adapter's database, where the answers are stored.
+func (a *GatewayServiceAdapter) SetAccessTokenResolver(r AccessTokenResolver) {
+	if a.db == nil || r == nil {
+		return
+	}
+	a.accessTokens = newAccessTokenLookup(r, a.db)
+}
+
 // GetValidAccessTokenByToken validates an OAuth access token from local SQLite
 // Uses SHA-256 hash for O(1) indexed lookup instead of iterating all tokens
 func (a *GatewayServiceAdapter) GetValidAccessTokenByToken(token string) (*models.AccessToken, error) {
@@ -337,15 +381,13 @@ func (a *GatewayServiceAdapter) GetValidAccessTokenByToken(token string) (*model
 	}
 
 	// Most edges hold no OAuth tokens: skip the per-token lookup then. Only
-	// the config sync writes access_tokens, and it invalidates this answer.
+	// the config sync and the control plane lookup below write
+	// access_tokens, and they invalidate this answer.
 	present, err := a.accessTokensPresent.Load(struct{}{}, func() (bool, error) {
 		var ids []uint
 		err := a.db.Model(&database.AccessTokenEdge{}).Limit(1).Pluck("id", &ids).Error
 		return len(ids) > 0, err
 	})
-	if err == nil && !present {
-		return nil, fmt.Errorf("invalid or expired access token")
-	}
 
 	// Compute SHA-256 hash of the presented token for indexed lookup
 	h := sha256.Sum256([]byte(token))
@@ -353,9 +395,23 @@ func (a *GatewayServiceAdapter) GetValidAccessTokenByToken(token string) (*model
 
 	// Direct indexed lookup by hash + expiry check (O(1) instead of scanning all tokens)
 	var dbToken database.AccessTokenEdge
-	if err := a.db.Where("token_hash = ? AND expires_at > ?", tokenHash, time.Now()).
-		First(&dbToken).Error; err != nil {
-		return nil, fmt.Errorf("invalid or expired access token")
+	found := false
+	if err != nil || present {
+		found = a.db.Where("token_hash = ? AND expires_at > ?", tokenHash, time.Now()).
+			First(&dbToken).Error == nil
+	}
+	if !found {
+		// A token minted after this edge's last snapshot is not here yet:
+		// ask the control plane. Only minted tokens are asked about, so app
+		// keys presented as Bearer credentials cost no round trip.
+		if a.accessTokens == nil || !strings.HasPrefix(token, services.AccessTokenPrefix) {
+			return nil, fmt.Errorf("invalid or expired access token")
+		}
+		row, err := a.accessTokens.lookup(tokenHash)
+		if err != nil {
+			return nil, err
+		}
+		dbToken = *row
 	}
 
 	at := &models.AccessToken{
@@ -987,6 +1043,12 @@ func (a *GatewayServiceAdapter) convertDatabaseAppToModel(dbApp *database.App) m
 		ModelRouters:    modelRouters, // Router grants (Enterprise)
 		SemanticRouters: semanticRouters,
 		Tracing:         tracing.EdgeSettings(),
+	}
+	if dbApp.ProjectID != 0 {
+		// The project it is charged to (TAS-78/79): require_project and
+		// X-Tyk-Project read it.
+		pid := dbApp.ProjectID
+		modelApp.ProjectID = &pid
 	}
 
 	log.Debug().

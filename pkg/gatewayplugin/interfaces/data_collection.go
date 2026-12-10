@@ -109,6 +109,11 @@ type AnalyticsData struct {
 	// NoUsage marks a request that produced no usage: a policy block, a
 	// vendor or gateway error. Its token and cost fields are zero.
 	NoUsage bool `json:"no_usage,omitempty"`
+	// Blocked is whether the request was refused by policy, and BlockType
+	// the kind of violation, as the gateway classified them from the body
+	// the client was sent (models.ClassifyBlock); nil when unknown.
+	Blocked   *bool  `json:"blocked,omitempty"`
+	BlockType string `json:"block_type,omitempty"`
 
 	// RequestedModel is the model the caller asked for (ModelName is the one
 	// the vendor reported). PriceMultiplier is the multiple of the list
