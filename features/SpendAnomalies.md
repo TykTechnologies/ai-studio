@@ -73,7 +73,7 @@ Hourly and daily windows and their baselines read only rollup hours that ended b
 
 ### Lifecycle and outbox
 
-Kept brief here; the lifecycle state machine is described in full in its own section (to follow).
+The states and transitions are in [Lifecycle](#lifecycle).
 
 The lifecycle store (`Store`, `services/spendanomaly/lifecycle.go`) applies runs, administrator actions, mutes, scope removals and edition changes to `spend_anomalies`, and writes each resulting event to `spend_anomaly_outbox` in the same transaction. A scope has at most one open (or acknowledged) anomaly per currency. Constants: a breach within 24 hours of a resolve reopens the resolved anomaly (`reopenWithin`); an open anomaly escalates when a breach's excess reaches 2× the excess last alerted on (`escalateFactor`); 3 consecutive in-band windows resolve it (`resolveAfterInBand`).
 
@@ -262,6 +262,40 @@ Scopes are evaluated Apps first, then Teams, LLMs and the org (`sortedSeries`), 
 - **Basis of the share.** The top App's excess is its actual minus its median over the baseline windows. It is measured against the parent's verdict excess for hourly, daily and new-spender candidates. For an early signal the verdict excess is on the projected day while the breakdown compares the day so far, so the parent's total App excess in the breakdown is used instead.
 - An LLM whose spend is spread across Apps with no anomalous App stays on the LLM (EC-16).
 - Parents are only suppressed into Apps, never into each other: a Team and the org explained by the same App both become its related scopes.
+
+## Lifecycle
+
+An anomaly is `open`, `acknowledged`, `resolved` or `expected` (`models.SpendAnomalyStatus*`). Open and acknowledged count as open: a scope has at most one of them per currency (`openStatuses`). All changes go through the lifecycle store (`services/spendanomaly/lifecycle.go`, `actions.go`, `sweeps.go`, `mutes.go`), and each event is written to the outbox in the same transaction as the change.
+
+| From | On | To, event |
+|---|---|---|
+| none | a breach (candidate) | `open`, `cost.anomaly.opened` |
+| `resolved`, the same window | a breach of that window | `open` again, `cost.anomaly.escalated` |
+| `resolved` within 24 hours (`reopenWithin`) | a breach of another window | the latest such anomaly reopens on the new window, `cost.anomaly.escalated` (EC-21) |
+| `expected`, the same window | a breach of that window | nothing |
+| open or acknowledged | a breach whose excess is at least 2× `last_alerted_excess` (`escalateFactor`) | status unchanged, figures updated, `last_alerted_excess` raised, `cost.anomaly.escalated` |
+| open or acknowledged | a smaller breach | figures updated, in-band count reset, no event |
+| open or acknowledged | an in-band window | in-band count + 1; at 3 (`resolveAfterInBand`) `resolved` with `back_in_band`, `cost.anomaly.resolved` |
+| open early signal | its day completes above the band | the same row becomes the daily anomaly, figures updated, no event (EC-22) |
+| open early signal | its day completes in band | `resolved` with `projection_not_met`, `cost.anomaly.resolved` |
+| `open` | Acknowledge (owner or administrator) | `acknowledged`, `cost.anomaly.status_changed` (action `acknowledged`) |
+| open or acknowledged | Mark expected (administrator) | `expected`, an `expected` exclusion, `cost.anomaly.status_changed` (action `expected`) |
+| open or acknowledged | Resolve (administrator) | `resolved` with `manual`, `cost.anomaly.resolved` |
+| open or acknowledged | a mute created over its scope | status unchanged, `cost.anomaly.status_changed` (action `muted`) (EC-40) |
+| open or acknowledged | its App, LLM or Team deleted | `resolved` with `scope_removed`, `cost.anomaly.resolved` (EC-18) |
+| open or acknowledged Team | Team scopes not active | `resolved` with `edition_changed`, `cost.anomaly.resolved` (EC-34) |
+
+Rules:
+
+- **One unit per incident.** An open anomaly is changed only by candidates and in-band windows of its own granularity and metric; an early signal is a day window. A breach of another granularity or metric while it is open is the same incident: it raises nothing and only sets `last_evaluated_at`. Escalation and the in-band count therefore stay in one unit.
+- **Window.** An anomaly keeps the window it opened on; a reopen moves it to the new breach's window and clears the actor, action reason, contributors and related scopes of the resolved window.
+- **Figures on a breach** (`setNumbers`): the verdict replaces the stored figures. Contributors, budget and scope name snapshots are kept when the candidate carries none (an empty contributors list past the cap means "not computed"); related scopes are merged, deduplicated by type and ID.
+- **In band.** In-band windows of an early-signal run never count (a day on track is not back in band). Any breach of the anomaly's unit resets the count.
+- **Acknowledged** is a note for administrators, not a silence: detection keeps updating, escalating and resolving the anomaly. Acknowledging is allowed only from `open`. Every administrator action on a `resolved` or `expected` anomaly, or a second acknowledge, is refused (`ErrInvalidTransition`, 409 from the API). An action stores its actor and reason on the anomaly and carries them in the event's change.
+- **Removed scopes.** The `system.app.deleted`, `system.llm.deleted` and `system.group.deleted` subscriber resolves at once on the replica that deleted the object (relayed copies are skipped); every run also sweeps open anomalies of Apps, LLMs and Teams that no longer exist (`SweepRemovedScopes`), in case an event was lost. The name snapshots are kept. Every run also resolves open Team anomalies while Team scopes are not active (`SweepEdition`).
+- **Duplicates.** A run with two candidates for one scope, currency and window is refused before anything is written (`ErrDuplicateCandidate`); the evaluator keeps one (`MetricPrecedes`).
+- **Concurrency.** The scheduler, administrator actions, the deletion subscriber, mutes and the sweeps write the same rows from different replicas. Each transaction row-locks the anomalies it may change (`SELECT ... FOR UPDATE` on Postgres; SQLite serialises writers), in ascending ID order so two writers cannot deadlock. A row resolved by a concurrent writer is skipped, so an anomaly gets one `cost.anomaly.resolved`.
+- **Watermarks.** A run's watermark (hour, day or last early signal) advances in the same transaction as its anomalies, and never moves back.
 
 ## Exclusions from baselines
 
