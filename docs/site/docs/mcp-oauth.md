@@ -90,6 +90,15 @@ A confidential client authenticates with its secret in one of two ways:
 
 A request that uses both methods gets `invalid_request`. A public client sends only `client_id` and relies on PKCE.
 
+From 2.4 the token endpoint holds a client to what it registered:
+
+- **The registered method only.** A client uses the `token_endpoint_auth_method` it registered (`client_secret_post` by default). Any other method gets `401 invalid_client`, as does a wrong or missing secret.
+- **The registered grant types only.** Registration stores `grant_types`. When the request names none, AI Studio stores `authorization_code` and `refresh_token`. A client that registered only `authorization_code` gets `400 unauthorized_client` when it tries to refresh.
+- **Registration checks both.** An unknown method or grant type, or `grant_types` without `authorization_code`, gets `400 invalid_client_metadata`. The registration response returns the stored values.
+- **Basic failures are challenged.** When a client authenticated with an `Authorization: Basic` header and failed, the `401 invalid_client` answer carries `WWW-Authenticate: Basic realm="oauth"` (RFC 6749 section 5.2).
+
+Clients registered before 2.4 have no stored method or grant types, and keep working as before: either secret method, and both grants.
+
 ## Tokens
 
 From 2.4.0 the token endpoint issues tokens of its own. Before 2.4.0 it returned the selected App's API key as the access token, with no expiry, and that key worked on every route the App could reach, not only the tool's MCP endpoint.
@@ -135,6 +144,13 @@ A refresh token or an authorization code that is presented a second time may hav
 - **A used authorization code presented again** gets `invalid_grant` and revokes the tokens it was exchanged for, and everything refreshed from them.
 
 Revoked access tokens stop working at once, on AI Studio and on [edges](#edges). The client's user has to sign in again.
+
+AI Studio also revokes tokens when the access they rest on ends:
+
+- **The App's key is deactivated, regenerated or deleted.** This includes a member App's key rotated or suspended by its project, and an App that is deleted. All tokens issued for that App are revoked. Activating the key again does not bring them back: the user signs in again.
+- **The user is disabled or deleted.** All tokens issued to that user are revoked.
+
+On edges these tokens stop working when the `oauth.tokens.revoked` event arrives, normally within a second or two. An edge that misses the event drops them at its next configuration snapshot, or when they expire (`OAUTH_ACCESS_TOKEN_TTL`, 1 hour by default), whichever comes first.
 
 **Two concurrent refreshes with the same refresh token count as reuse.** Exactly one of them succeeds. The other is refused and revokes the family, including the tokens the first one just received, so the client has to sign in again. This is the standard reuse detection, not a fault. A client that refreshes from several threads or processes must serialize its refreshes and share the result.
 
