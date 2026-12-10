@@ -74,8 +74,6 @@ A project has a budget code (the charge number), an optional budget ceiling, and
 | Personal key | the user's default project, or 400 `project_required` if there is none | — | the user's member App in that project; 403 `project_not_allowed` if they are not a member, `project_archived` or `membership_suspended` |
 | Token-authentication client | as its bound App's key | as its bound App's key | as its bound App's key |
 
-> **Microgateways:** the personal key row is the rule on AI Studio's gateway. On Microgateways it is not yet fully enforced. If the user owns an ordinary App pinned to the project, the Microgateway can serve the personal key as that App, even when the user is not a member or their membership is suspended. The request is then charged to that App's budget, not to a member allocation. This is being fixed; until then, avoid pinning a user's own ordinary Apps to projects whose members use personal keys through Microgateways.
-
 **Switching projects.** A member of several projects switches by using a different member key, or one personal key with a different `X-Tyk-Project` header per request. Each request is charged on its own, so jobs for different projects can run in parallel.
 
 **What the request becomes.** A personal key request runs as the user's member App in the chosen project:
