@@ -379,9 +379,10 @@ func (d streamDialect) marksItsEnd() bool {
 }
 
 // ends reports an event only a stream's end, or a vendor's in-stream error,
-// carries: OpenAI's [DONE] or a choice's finish_reason, Anthropic's
-// message_stop, a Responses terminal event, a Gemini candidate's
-// finishReason, Ollama's done, or an error event.
+// carries: OpenAI's [DONE] or a choice's finish_reason, OpenAI's
+// transcription and image stream terminal events, Anthropic's message_stop,
+// a Responses terminal event, a Gemini candidate's finishReason, Ollama's
+// done, or an error event.
 func (d streamDialect) ends(ev streamEvent) bool {
 	data := bytes.TrimSpace(ev.data)
 	if string(data) == "[DONE]" {
@@ -405,7 +406,8 @@ func (d streamDialect) ends(ev streamEvent) bool {
 		return false
 	}
 	switch e.Type {
-	case "message_stop", "error", "response.completed", "response.incomplete", "response.failed":
+	case "message_stop", "error", "response.completed", "response.incomplete", "response.failed",
+		"transcript.text.done", "image_generation.completed", "image_edit.completed":
 		return true
 	}
 	if e.Done || (len(e.Error) > 0 && string(e.Error) != "null") {

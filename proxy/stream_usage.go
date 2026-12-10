@@ -83,7 +83,7 @@ func analyzeCutStream(service services.ServiceInterface, llm *models.LLM, app *m
 	}
 	// A background Responses call is accounted by the native reconciler
 	// whatever its stream showed; estimating it here would charge it twice.
-	if !backgroundRequest(reqBody) {
+	if !backgroundResponses(cut.dialect, reqBody) {
 		var estimated bool
 		response, estimated = withEstimatedUsage(response, reqBody, text)
 		if estimated {
@@ -110,7 +110,7 @@ func analyzeEndedStream(service services.ServiceInterface, llm *models.LLM, app 
 		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("Failed to analyze streaming response: %v", err)
 		return
 	}
-	if cut.upstreamStatus >= 200 && cut.upstreamStatus < 300 && !reportsUsage(response) && !backgroundRequest(reqBody) {
+	if cut.upstreamStatus >= 200 && cut.upstreamStatus < 300 && !reportsUsage(response) && !backgroundResponses(cut.dialect, reqBody) {
 		_, text := wholeEvents(stream, cut.contentType, cut.dialect)
 		var estimated bool
 		response, estimated = withEstimatedUsage(response, reqBody, text)
@@ -142,7 +142,13 @@ func streamEnded(raw []byte, cut cutStream) bool {
 	if err != nil {
 		return false
 	}
-	events := newEventFramer(cut.contentType).feed(stream)
+	f := newEventFramer(cut.contentType)
+	events := f.feed(stream)
+	// A last event without its terminator is relayed to the client as an
+	// event too (a tail cut off mid-way does not parse, so never ends it).
+	if ev := f.flush(); ev != nil {
+		events = append(events, *ev)
+	}
 	// The end event is among the last: search from there.
 	for i := len(events) - 1; i >= 0; i-- {
 		if cut.dialect.ends(events[i]) {
@@ -216,8 +222,14 @@ func withEstimatedUsage(response models.ITokenResponse, reqBody []byte, text str
 	return g, true
 }
 
-// backgroundRequest reports a request that asks for a background response.
-func backgroundRequest(reqBody []byte) bool {
+// backgroundResponses reports a Responses request that asks for a
+// background response. background is a Responses field only: any other
+// dialect's upstream may ignore it, so it never spares a stream the
+// estimate there.
+func backgroundResponses(dialect streamDialect, reqBody []byte) bool {
+	if dialect != "openai_responses" {
+		return false
+	}
 	var req struct {
 		Background bool `json:"background"`
 	}

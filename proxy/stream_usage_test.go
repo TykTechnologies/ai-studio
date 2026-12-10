@@ -86,10 +86,14 @@ func TestRequestText_SkipsInlineBinary(t *testing.T) {
 	assert.Greater(t, estimateTokens(requestText([]byte(`{"messages":[{"role":"user","content":"`+nbsp+`"}]}`))), 1000, "nbsp")
 }
 
-func TestBackgroundRequest(t *testing.T) {
-	assert.True(t, backgroundRequest([]byte(`{"background":true}`)))
-	assert.False(t, backgroundRequest([]byte(`{"background":false}`)))
-	assert.False(t, backgroundRequest([]byte(`not json`)))
+func TestBackgroundResponses(t *testing.T) {
+	assert.True(t, backgroundResponses("openai_responses", []byte(`{"background":true}`)))
+	assert.False(t, backgroundResponses("openai_responses", []byte(`{"background":false}`)))
+	assert.False(t, backgroundResponses("openai_responses", []byte(`not json`)))
+	// background is a Responses field: elsewhere a client setting it must
+	// not spare its stream the estimate.
+	assert.False(t, backgroundResponses("openai", []byte(`{"background":true}`)))
+	assert.False(t, backgroundResponses("ollama", []byte(`{"background":true}`)))
 }
 
 // holdOpenAfter serves body and then keeps the stream open until the
@@ -377,6 +381,30 @@ func TestEndedStream_NoUsageIsEstimated(t *testing.T) {
 	assert.Contains(t, scrapePrometheusMetrics(t), `reason="no_usage"`)
 }
 
+// background is a Responses field. On another dialect an upstream may ignore
+// it, so a client adding it to a stream without usage is still estimated.
+func TestEndedStream_BackgroundOutsideResponsesIsEstimated(t *testing.T) {
+	metrics.Init()
+	noUsageStream := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"Once upon a time there was a dragon\"},\"finish_reason\":\"stop\"}]}\n\n" +
+			"data: [DONE]\n\n"))
+	}
+	h := newFailoverHarness(t, noUsageStream, serveOpenAIText("never"), noFailover)
+	h.addPrice("gpt-4o", models.OPENAI, 0.001)
+
+	resp, body := h.post("/llm/stream/primary/v1/chat/completions", `{"model":"gpt-4o","stream":true,"background":true,"messages":[{"role":"user","content":"Tell me a story"}]}`)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+
+	waitForAnalytics(t, h.db, 1)
+	h.proxy.waitForAnalyzers()
+	recs := h.chatRecords()
+	require.Len(t, recs, 1)
+	assert.Positive(t, recs[0].PromptTokens, "prompt estimated from the request")
+	assert.Positive(t, recs[0].ResponseTokens, "completion estimated from the text streamed")
+	assert.Positive(t, recs[0].Cost)
+}
+
 // A whole stream that reports its usage is charged from it, not estimated.
 func TestEndedStream_VendorUsageIsKept(t *testing.T) {
 	t.Parallel()
@@ -419,6 +447,14 @@ func TestStreamEnded(t *testing.T) {
 		{"openai finish_reason", "openai", "text/event-stream", sse(`{"choices":[{"delta":{},"finish_reason":"length"}]}`), true},
 		{"openai cut", "openai", "text/event-stream", sse(`{"choices":[{"delta":{"content":"x"},"finish_reason":null}]}`), false},
 		{"openai error", "openai", "text/event-stream", sse(`{"error":{"message":"overloaded"}}`), true},
+		{"openai done unterminated", "openai", "text/event-stream", []byte("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\ndata: [DONE]"), true},
+		{"openai tail cut mid-event", "openai", "text/event-stream", []byte("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_re"), false},
+		{"openai transcription done", "openai", "text/event-stream", sse(`{"type":"transcript.text.delta","delta":"x"}`, `{"type":"transcript.text.done","text":"x"}`), true},
+		{"openai transcription cut", "openai", "text/event-stream", sse(`{"type":"transcript.text.delta","delta":"x"}`), false},
+		{"openai image generation completed", "openai", "text/event-stream", sse(`{"type":"image_generation.partial_image","b64_json":"QUJD"}`, `{"type":"image_generation.completed","b64_json":"QUJD"}`), true},
+		{"openai image edit completed", "openai", "text/event-stream", sse(`{"type":"image_edit.completed","b64_json":"QUJD"}`), true},
+		{"openai image cut", "openai", "text/event-stream", sse(`{"type":"image_edit.partial_image","b64_json":"QUJD"}`), false},
+		{"ollama done unterminated", "ollama", "application/x-ndjson", []byte("{\"message\":{\"content\":\"x\"},\"done\":false}\n{\"done\":true}"), true},
 		{"anthropic stop", "anthropic", "text/event-stream", []byte("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"), true},
 		{"anthropic cut", "anthropic", "text/event-stream", []byte("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5}}}\n\n"), false},
 		{"responses completed", "openai_responses", "text/event-stream", sse(`{"type":"response.completed","response":{}}`), true},

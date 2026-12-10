@@ -339,8 +339,9 @@ func TestBedrockNativeStream_ResponseGuardrails(t *testing.T) {
 }
 
 // TAS-93 QA 1 on the native Bedrock stream: a stream closed before its
-// messageStop and metadata was cut short and is charged from an estimate,
-// never left unrecorded; a whole one is charged from its usage.
+// messageStop and metadata was cut short: it completes as a failed stream
+// (502, so no cache stores it) and is charged from an estimate, never left
+// unrecorded; a whole one completes as sent and is charged from its usage.
 func TestBedrockNativeStream_CleanCloseBeforeTheEndIsCharged(t *testing.T) {
 	var cut []byte
 	cut = append(cut, bedrockFrame(t, "messageStart", map[string]any{"role": "assistant"})...)
@@ -350,16 +351,26 @@ func TestBedrockNativeStream_CleanCloseBeforeTheEndIsCharged(t *testing.T) {
 		reply []byte
 		// usage is the exact count expected, 0 for an estimate.
 		prompt, completion int
+		// completed is the status OnStreamComplete gets.
+		completed int
 	}{
-		{"cut", cut, 0, 0},
-		{"whole", bedrockStream(t, "Sure. ", `{"to":"x"}`), 10, 5},
+		{"cut", cut, 0, 0, http.StatusBadGateway},
+		{"whole", bedrockStream(t, "Sure. ", `{"to":"x"}`), 10, 5, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := &bedrockRecorder{reply: tc.reply}
 			h := bedrockHarness(t, rec)
 			h.addPrice("anthropic.claude-3", models.BEDROCK, 0.001)
+			hook := &streamCompleteHook{done: make(chan *StreamCompleteRequest, 1)}
+			h.proxy.AddResponseHook(hook)
 			resp, body := h.postBedrock("/llm/stream/primary/model/anthropic.claude-3/converse-stream", `{"messages":[{"role":"user","content":[{"text":"Tell me a story"}]}]}`)
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+			select {
+			case got := <-hook.done:
+				assert.Equal(t, tc.completed, got.StatusCode)
+			case <-time.After(5 * time.Second):
+				t.Fatal("OnStreamComplete was not called")
+			}
 
 			waitForAnalytics(t, h.db, 1)
 			h.proxy.waitForAnalyzers()
