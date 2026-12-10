@@ -55,7 +55,7 @@ func TestFirstStartKeepsNoSigningKeyDerivedFromAReferenceText(t *testing.T) {
 	l := &models.LLM{Name: "upgraded by an earlier 2.3 build", Vendor: models.OPENAI, APIKey: "$SECRET/OPENAI_KEY", APIEndpoint: "https://api.openai.com/v1"}
 	require.NoError(t, l.Create(db))
 	require.NoError(t, db.Model(&models.LLM{}).Where("id = ?", l.ID).UpdateColumns(map[string]interface{}{
-		"resource_signing_secret_prev":     secrets.EncryptValue(poisonedKey),
+		"resource_signing_secret_prev":     secrets.MustEncryptValue(t, poisonedKey),
 		"resource_signing_prev_expires_at": l.CreatedAt.Add(models.DefaultResourceSigningGrace),
 	}).Error)
 	poisoned := l.ID

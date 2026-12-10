@@ -27,7 +27,7 @@ func helmTemplateRelease(t *testing.T, name string, setArgs ...string) (string, 
 	}
 	chart, err := filepath.Abs(microgatewayChartPath)
 	require.NoError(t, err)
-	out, err := exec.Command(helm, append([]string{"template", name, chart}, setArgs...)...).CombinedOutput()
+	out, err := exec.Command(helm, append(append([]string{"template", name, chart}, helmRequiredKeys...), setArgs...)...).CombinedOutput()
 	return string(out), err
 }
 

@@ -315,7 +315,11 @@ func New(opts Options) (_ *Studio, err error) {
 	analytics.SetBufferSize(conf.AnalyticsBufferSize)
 	metrics.SetLegacyNames(!conf.MetricsNoLegacyNames)
 	corsutil.SetAllowedOrigins(conf.CORSAllowedOrigins)
-	secrets.WarnIfEncryptionUnconfigured()
+	// Refused before anything touches the database: values stored without a
+	// key, or under a placeholder anyone can read, are not secret.
+	if err := secrets.CheckEncryptionKey(conf.SecretKey); err != nil {
+		return nil, err
+	}
 	if filterscript.OSModuleAllowed() {
 		logger.Log.Error().Msg(filterscript.OSModuleWarning)
 	}
@@ -335,6 +339,12 @@ func New(opts Options) (_ *Studio, err error) {
 	// database this build must not touch stays untouched whatever the
 	// license says.
 	if err := models.CheckSchemaReadable(backgroundCtx, s.db); err != nil {
+		return nil, fmt.Errorf("studio: %w", err)
+	}
+	// The schema version before this start's migrations: below this build's,
+	// this start upgrades the database and runs the one-time sweeps.
+	schemaBefore, err := models.RecordedSchemaVersion(backgroundCtx, s.db)
+	if err != nil {
 		return nil, fmt.Errorf("studio: %w", err)
 	}
 
@@ -553,6 +563,14 @@ func New(opts Options) (_ *Studio, err error) {
 	// InitModels' backfill.
 	if err := models.BackfillWorkspaceIDs(s.db); err != nil {
 		return nil, fmt.Errorf("studio: stamp seeded defaults with the default workspace: %w", err)
+	}
+	// Secrets an older build stored under the empty key, once, on the
+	// upgrade start: before the version is recorded, so a start that fails
+	// here sweeps again next time.
+	if schemaBefore < models.SchemaVersion {
+		if err := sweepEmptyKeySecrets(s.db.WithContext(backgroundCtx)); err != nil {
+			return nil, fmt.Errorf("studio: re-encrypt secrets stored without TYK_AI_SECRET_KEY: %w", err)
+		}
 	}
 	// Last under the lock: the schema is now this build's (CheckSchema
 	// reads it back for instances that do not migrate).

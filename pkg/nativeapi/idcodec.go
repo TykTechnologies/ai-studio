@@ -165,6 +165,11 @@ func NewKeyringCodec(sign Key, accept ...Key) *Codec {
 func CodecForLLM(llm *models.LLM, now time.Time) (*Codec, error) {
 	keys := llm.ResourceSigningKeys()
 	if keys.Secret == "" {
+		if llm.ResourceSigningSecretUnreadable() {
+			// Not a downgrade to the vendor-credential key: IDs this LLM
+			// signed would stop verifying, and the hub and edges disagree.
+			return nil, ErrEmptyKey
+		}
 		return NewCodec(llm.APIKey)
 	}
 	sign, err := SecretKey(keys.Secret)

@@ -151,7 +151,7 @@ func ValidateTokenIssuerURL(v string) error {
 }
 
 // BeforeSave fills claim defaults and stores literal header values
-// encrypted (plaintext without TYK_AI_SECRET_KEY); references are stored
+// encrypted (an error without TYK_AI_SECRET_KEY); references are stored
 // as written. The caller's map is not changed.
 func (i *TokenIssuer) BeforeSave(*gorm.DB) error {
 	i.ApplyDefaults()
@@ -161,7 +161,10 @@ func (i *TokenIssuer) BeforeSave(*gorm.DB) error {
 	enc := make(map[string]string, len(i.RequestHeaders))
 	for k, v := range i.RequestHeaders {
 		if !secrets.IsReference(v) {
-			v = encryptAtRest(v)
+			var err error
+			if v, err = encryptAtRest(v); err != nil {
+				return fmt.Errorf("token issuer header %q: %w", k, err)
+			}
 		}
 		enc[k] = v
 	}
@@ -209,7 +212,7 @@ func (i *TokenIssuer) decryptHeaders() {
 	dec := make(map[string]string, len(i.RequestHeaders))
 	for k, v := range i.RequestHeaders {
 		if strings.HasPrefix(v, encryptedPrefix) {
-			if v = secrets.DecryptValue(v); strings.HasPrefix(v, encryptedPrefix) {
+			if v = secrets.DecryptValue(v); v == secrets.RefusedCredential {
 				logger.Errorf("token issuer %q: the stored value of request header %q does not decrypt with TYK_AI_SECRET_KEY (unset or changed); it is refused until it is set again", i.Slug, k)
 				v = secrets.RefusedCredential
 			}

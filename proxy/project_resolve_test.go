@@ -201,7 +201,13 @@ func TestPersonalKey_ResolvesToTheMemberApp(t *testing.T) {
 	assert.Len(t, h.primaryVendor.calls(), 3)
 
 	// A suspended (inactive) personal key is refused like a revoked one.
-	require.NoError(t, h.db.Model(&models.Credential{}).Where("secret = ?", s.key).Update("active", false).Error)
+	// Found through the service: the secret is stored encrypted, so the
+	// column never equals the key.
+	cred, err := svc.GetCredentialBySecret(s.key)
+	require.NoError(t, err)
+	res := h.db.Model(&models.Credential{}).Where("id = ?", cred.ID).Update("active", false)
+	require.NoError(t, res.Error)
+	require.EqualValues(t, 1, res.RowsAffected)
 	resp, _ = h.post(path, failoverChatBody, projects.HeaderProject, "APL-A")
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 }

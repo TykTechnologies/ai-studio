@@ -4,13 +4,13 @@ import (
 	"strings"
 	"testing"
 
-	log "github.com/sirupsen/logrus"
 	logtest "github.com/sirupsen/logrus/hooks/test"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-// Issue #394: EncryptValue must not silently fall back to plaintext when the
-// encryption key is not configured — operators need a clear signal.
+// C-M4: nothing is stored unencrypted, and a value that does not decrypt is
+// never handed out as its ciphertext.
 
 func TestEncryptionKeyConfigured(t *testing.T) {
 	t.Setenv(midsommarSecret, "")
@@ -20,55 +20,80 @@ func TestEncryptionKeyConfigured(t *testing.T) {
 	assert.True(t, EncryptionKeyConfigured())
 }
 
-func TestEncryptValueMissingKeyWarnsAndReturnsPlaintext(t *testing.T) {
+func TestEncryptValueWithoutKeyIsAnError(t *testing.T) {
 	t.Setenv(midsommarSecret, "")
+	got, err := EncryptValue("my-plaintext-secret")
+	assert.ErrorIs(t, err, ErrEncryptionKeyRequired)
+	assert.Empty(t, got, "no plaintext fallback")
 
-	hook := logtest.NewGlobal()
-	defer hook.Reset()
-
-	// Behavior is preserved: without a key the value passes through unchanged.
-	got := EncryptValue("my-plaintext-secret")
-	assert.Equal(t, "my-plaintext-secret", got)
-
-	// But it must be logged loudly at least once.
-	found := false
-	for _, entry := range hook.AllEntries() {
-		if entry.Level <= log.WarnLevel && containsIgnoreCase(entry.Message, "plaintext") {
-			found = true
-			// The secret value itself must never be logged.
-			assert.NotContains(t, entry.Message, "my-plaintext-secret")
-		}
+	// Empty and redacted values have nothing to encrypt.
+	for _, v := range []string{"", "[redacted]"} {
+		got, err := EncryptValue(v)
+		assert.NoError(t, err)
+		assert.Equal(t, v, got)
 	}
-	assert.True(t, found, "expected a warning-or-worse log entry about plaintext fallback, got: %v", messages(hook))
 }
 
-func TestEncryptValueWithKeyDoesNotWarn(t *testing.T) {
+func TestEncryptValueRefusesTheRefusedMarker(t *testing.T) {
 	t.Setenv(midsommarSecret, "a-real-key")
+	_, err := EncryptValue(RefusedCredential)
+	assert.ErrorIs(t, err, ErrRefusedCredentialSave)
+}
 
-	hook := logtest.NewGlobal()
-	defer hook.Reset()
-
-	got := EncryptValue("my-secret")
-	assert.NotEqual(t, "my-secret", got)
+func TestEncryptValueRoundTrip(t *testing.T) {
+	t.Setenv(midsommarSecret, "a-real-key")
+	got, err := EncryptValue("my-secret")
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(got, "$ENC/"))
 	assert.Equal(t, "my-secret", DecryptValue(got))
 }
 
-func TestWarnIfEncryptionUnconfigured(t *testing.T) {
+func TestDecryptValueFailureIsRefused(t *testing.T) {
+	t.Setenv(midsommarSecret, "key-one")
+	enc := MustEncryptValue(t, "upstream-api-key")
+
+	hook := logtest.NewGlobal()
+	defer hook.Reset()
+
+	t.Setenv(midsommarSecret, "key-two")
+	assert.Equal(t, RefusedCredential, DecryptValue(enc), "another key")
 	t.Setenv(midsommarSecret, "")
-	assert.False(t, WarnIfEncryptionUnconfigured())
+	assert.Equal(t, RefusedCredential, DecryptValue(enc), "no key")
+	t.Setenv(midsommarSecret, "key-one")
+	assert.Equal(t, RefusedCredential, DecryptValue("$ENC/v2:not-base64!"), "tampered")
 
-	t.Setenv(midsommarSecret, "key")
-	assert.True(t, WarnIfEncryptionUnconfigured())
-}
-
-func containsIgnoreCase(haystack, needle string) bool {
-	return strings.Contains(strings.ToLower(haystack), strings.ToLower(needle))
-}
-
-func messages(hook *logtest.Hook) []string {
-	var out []string
 	for _, e := range hook.AllEntries() {
-		out = append(out, e.Message)
+		assert.NotContains(t, e.Message, enc, "the stored value is never logged")
+		assert.NotContains(t, e.Message, "upstream-api-key")
 	}
-	return out
+	assert.Equal(t, "plain", DecryptValue("plain"), "an unencrypted value reads as is")
+}
+
+func TestCheckEncryptionKey(t *testing.T) {
+	assert.ErrorIs(t, CheckEncryptionKey(""), ErrEncryptionKeyRequired)
+	assert.ErrorIs(t, CheckEncryptionKey("   "), ErrEncryptionKeyRequired)
+	for _, p := range append([]string{"__REPLACE_WITH_RANDOM_SECRET_KEY__"}, placeholderKeys...) {
+		err := CheckEncryptionKey(p)
+		if assert.Error(t, err, p) {
+			assert.Contains(t, err.Error(), "openssl rand -hex 32")
+			assert.NotContains(t, err.Error(), "\n", "one line")
+		}
+	}
+	assert.Contains(t, ErrEncryptionKeyRequired.Error(), "openssl rand -hex 32")
+	assert.NoError(t, CheckEncryptionKey("ad115047f87092ae29e1270b6323ea71"), "the dev template key is not refused (lead decision 2026-12-09)")
+	assert.NoError(t, CheckEncryptionKey("3f1c0e9a7b2d4c6e8f0a1b2c3d4e5f60"))
+}
+
+// The implicit test-binary key is public: accepted in tests, where it is
+// the default, and refused by a real Studio.
+func TestCheckEncryptionKey_TestBinaryKey(t *testing.T) {
+	assert.NoError(t, CheckEncryptionKey(testEncryptionKey))
+	orig := inTestBinary
+	inTestBinary = func() bool { return false }
+	t.Cleanup(func() { inTestBinary = orig })
+	err := CheckEncryptionKey(testEncryptionKey)
+	if assert.Error(t, err) {
+		assert.Contains(t, err.Error(), "openssl rand -hex 32")
+		assert.NotContains(t, err.Error(), "\n", "one line")
+	}
 }

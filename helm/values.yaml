@@ -162,7 +162,7 @@ config:
   csrfKey: ""
 
   # Tyk AI Configuration (sensitive — stored in Secret)
-  tykAiSecretKey: ""
+  tykAiSecretKey: ""          # Required. Generate with: openssl rand -hex 32. Keep it stable: a different key cannot read stored secrets
   tykAiLicense: ""
 
   # OCI Plugin / Marketplace Configuration
@@ -209,8 +209,8 @@ config:
     existingSecret: ""
     # Validity of the generated CA and certificate, in days.
     validityDays: 3650
-  grpcAuthToken: ""           # Sensitive — stored in Secret. Generate with: openssl rand -hex 16
-  microgatewayEncryptionKey: ""  # Sensitive — stored in Secret. Generate with: openssl rand -hex 16
+  grpcAuthToken: ""           # Sensitive — stored in Secret. Required when gatewayMode is control. Generate with: openssl rand -hex 16
+  microgatewayEncryptionKey: ""  # Sensitive — stored in Secret. Required when gatewayMode is control. Generate with: openssl rand -hex 16
 
   # Proxy / Display URLs
   # proxyUrl auto-resolves to the microgateway k8s service if left empty.

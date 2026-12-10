@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/secrets"
@@ -16,9 +15,7 @@ import (
 
 func TestUpdateSecret_DoesNotOverwriteWithPlaceholder(t *testing.T) {
 	// Set the secret key for encryption
-	originalKey := os.Getenv("TYK_AI_SECRET_KEY")
-	os.Setenv("TYK_AI_SECRET_KEY", "test-secret-key-for-unit-test")
-	defer os.Setenv("TYK_AI_SECRET_KEY", originalKey)
+	t.Setenv("TYK_AI_SECRET_KEY", "test-secret-key-for-unit-test")
 
 	api, db := setupTestAPI(t)
 
@@ -62,9 +59,7 @@ func TestUpdateSecret_DoesNotOverwriteWithPlaceholder(t *testing.T) {
 }
 
 func TestUpdateSecret_UpdatesValueWhenChanged(t *testing.T) {
-	originalKey := os.Getenv("TYK_AI_SECRET_KEY")
-	os.Setenv("TYK_AI_SECRET_KEY", "test-secret-key-for-unit-test")
-	defer os.Setenv("TYK_AI_SECRET_KEY", originalKey)
+	t.Setenv("TYK_AI_SECRET_KEY", "test-secret-key-for-unit-test")
 
 	api, db := setupTestAPI(t)
 	db.AutoMigrate(&secrets.Secret{})
@@ -99,9 +94,7 @@ func TestUpdateSecret_UpdatesValueWhenChanged(t *testing.T) {
 }
 
 func TestUpdateSecret_EmptyValueDoesNotOverwrite(t *testing.T) {
-	originalKey := os.Getenv("TYK_AI_SECRET_KEY")
-	os.Setenv("TYK_AI_SECRET_KEY", "test-secret-key-for-unit-test")
-	defer os.Setenv("TYK_AI_SECRET_KEY", originalKey)
+	t.Setenv("TYK_AI_SECRET_KEY", "test-secret-key-for-unit-test")
 
 	api, db := setupTestAPI(t)
 	db.AutoMigrate(&secrets.Secret{})
