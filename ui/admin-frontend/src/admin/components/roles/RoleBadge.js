@@ -50,4 +50,7 @@ export const SystemBadge = ({ isSystem }) => (
   />
 );
 
+/** The type chip of a Project Lead or Project Coordinator role (DESIGN D13). */
+export const ProjectRoleBadge = () => <Chip label="Project role" size="small" color="primary" variant="outlined" />;
+
 export default RoleBadge;

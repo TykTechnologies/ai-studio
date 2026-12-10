@@ -73,6 +73,37 @@ describe('Roles page', () => {
     expect(screen.getByText('Delete role')).toHaveAttribute('aria-disabled', 'true');
   });
 
+  it('shows the project roles read-only with their project actions', async () => {
+    const lead = {
+      id: '8',
+      type: 'role',
+      attributes: {
+        name: 'Project Lead',
+        slug: 'project-lead',
+        is_system: true,
+        project_role: true,
+        description: 'On each project',
+        permissions: [],
+        project_actions: [
+          { key: 'project:read', label: 'View the project' },
+          { key: 'project:allocations', label: 'Set allocations' },
+        ],
+        users_count: 0,
+        groups_count: 0,
+      },
+    };
+    listRoles.mockResolvedValue([role(2, 'Editor', 'editor', true), lead]);
+    renderPage();
+    const row = await screen.findByTestId('role-row-project-lead');
+    expect(row).toHaveTextContent('Project role');
+    expect(row).toHaveTextContent("On each project's page");
+    expect(screen.getByTestId('role-project-actions-8')).toHaveTextContent('On assigned projects only');
+    fireEvent.click(screen.getByLabelText('Actions for Project Lead'));
+    expect(screen.getByText('Clone role')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText('Edit role')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText('Delete role')).toHaveAttribute('aria-disabled', 'true');
+  });
+
   it('deletes a custom role after confirmation', async () => {
     renderPage();
     await screen.findByTestId('role-row-llm-ops');

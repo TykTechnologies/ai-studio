@@ -15,7 +15,7 @@ import BulkDeleteConfirmationDialog from '../../components/common/BulkDeleteConf
 import BulkResultAlert from '../../components/common/BulkResultAlert';
 import FeedbackSnackbar, { useFeedbackSnackbar } from '../../components/common/FeedbackSnackbar';
 import CloneRoleDialog from '../../components/roles/CloneRoleDialog';
-import { SystemBadge } from '../../components/roles/RoleBadge';
+import { ProjectRoleBadge, SystemBadge } from '../../components/roles/RoleBadge';
 import Can from '../../components/rbac/Can';
 import { usePermissions } from '../../context/PermissionsContext';
 import { P } from '../../rbac/permissions';
@@ -24,6 +24,10 @@ import { listRoles, deleteRole, cloneRole, sortRoles } from '../../services/rbac
 import { isEnterpriseFeature, isPermissionDenied } from '../../utils/apiErrors';
 
 const SYSTEM_ROLE_REASON = 'System roles cannot be edited. Clone it to customise.';
+// Project Lead and Project Coordinator (DESIGN D13) are fixed: read-only,
+// not clonable, and assigned on a project's page rather than bound here.
+const PROJECT_ROLE_REASON = "Project roles are fixed and assigned on a project's Settings tab.";
+const isProjectRole = (role) => Boolean(role?.attributes?.project_role);
 
 // /rbac/roles takes no search or sort parameters, so both happen here.
 const matchesSearch = (role, term) => {
@@ -130,7 +134,11 @@ const Roles = () => {
 
   const columns = useMemo(() => [
     { field: 'name', headerName: 'Name', sortable: true, renderCell: (role) => role.attributes.name },
-    { field: 'is_system', headerName: 'Type', renderCell: (role) => <SystemBadge isSystem={role.attributes.is_system} /> },
+    {
+      field: 'is_system',
+      headerName: 'Type',
+      renderCell: (role) => (isProjectRole(role) ? <ProjectRoleBadge /> : <SystemBadge isSystem={role.attributes.is_system} />),
+    },
     { field: 'description', headerName: 'Description', sortable: true, renderCell: (role) => role.attributes.description },
     {
       field: 'permissions',
@@ -138,6 +146,13 @@ const Roles = () => {
       align: 'right',
       renderCell: (role) => {
         const a = role.attributes;
+        if (a.project_role) {
+          return (
+            <Tooltip title={(a.project_actions || []).map((x) => x.label).join('; ')}>
+              <span data-testid={`role-project-actions-${role.id}`}>On assigned projects only</span>
+            </Tooltip>
+          );
+        }
         const permCount = a.permissions?.includes('*') ? 'All' : (a.permissions?.length ?? 0);
         return (
           <Tooltip title={a.permissions?.includes('*') ? 'Full administrator access' : (a.permissions || []).slice(0, 12).join(', ')}>
@@ -153,6 +168,7 @@ const Roles = () => {
       sortable: true,
       renderCell: (role) => {
         const a = role.attributes;
+        if (a.project_role) return "On each project's page";
         return `${a.users_count} ${a.users_count === 1 ? 'user' : 'users'}, ${a.groups_count} ${a.groups_count === 1 ? 'team' : 'teams'}`;
       },
     },
@@ -160,19 +176,25 @@ const Roles = () => {
 
   const rowActions = useMemo(() => [
     { key: 'view', label: 'View role', onClick: (role) => navigate(`/admin/roles/${role.id}`) },
-    { key: 'clone', label: 'Clone role', onClick: (role) => { setSelected(role); setCloneOpen(true); } },
+    {
+      key: 'clone',
+      label: 'Clone role',
+      disabled: isProjectRole,
+      disabledReason: PROJECT_ROLE_REASON,
+      onClick: (role) => { setSelected(role); setCloneOpen(true); },
+    },
     {
       key: 'edit',
       label: 'Edit role',
       disabled: (role) => Boolean(role?.attributes?.is_system),
-      disabledReason: SYSTEM_ROLE_REASON,
+      disabledReason: (role) => (isProjectRole(role) ? PROJECT_ROLE_REASON : SYSTEM_ROLE_REASON),
       onClick: (role) => navigate(`/admin/roles/edit/${role.id}`),
     },
     {
       key: 'delete',
       label: 'Delete role',
       disabled: (role) => Boolean(role?.attributes?.is_system),
-      disabledReason: SYSTEM_ROLE_REASON,
+      disabledReason: (role) => (isProjectRole(role) ? PROJECT_ROLE_REASON : SYSTEM_ROLE_REASON),
       onClick: (role) => { setSelected(role); setDeleteOpen(true); },
     },
   ], [navigate]);

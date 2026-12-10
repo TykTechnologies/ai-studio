@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link as RouterLink } from 'react-router-dom';
 import { Box, Chip, Typography } from '@mui/material';
 import EffectivePermissionsList from '../roles/EffectivePermissionsList';
 
@@ -6,7 +7,8 @@ import EffectivePermissionsList from '../roles/EffectivePermissionsList';
  * A user's effective access, split by scope: the global permissions (which
  * cover every Workspace) and, per Workspace, what Workspace-scoped roles
  * grant there, with each role and where it comes from (direct or via a
- * team). `access` is GET /rbac/users/:id/effective.
+ * team). Project roles ("Project Lead of <project>") follow, each linking
+ * to its project. `access` is GET /rbac/users/:id/effective.
  */
 const roleSources = (ws) => {
   // Each role once, with the bindings that hold it (direct / via team).
@@ -29,6 +31,7 @@ const roleSources = (ws) => {
 
 const WorkspaceEffectivePermissions = ({ access }) => {
   const workspaces = access?.workspaces || [];
+  const projectRoles = access?.project_roles || [];
   return (
     <Box>
       <Typography variant="headingSmall" component="h3" sx={{ mb: 1 }}>
@@ -48,6 +51,29 @@ const WorkspaceEffectivePermissions = ({ access }) => {
           <EffectivePermissionsList permissions={ws.permissions || []} sources={ws.sources || {}} />
         </Box>
       ))}
+      {projectRoles.length > 0 && (
+        <Box mt={3} data-testid="effective-project-roles">
+          <Typography variant="headingSmall" component="h3" sx={{ mb: 1 }}>
+            Project roles
+          </Typography>
+          <Typography variant="bodySmallDefault" color="text.defaultSubdued" component="p" sx={{ mb: 1 }}>
+            Each adds its fixed set of project actions on that project only.
+          </Typography>
+          <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
+            {projectRoles.map((r) => (
+              <Chip
+                key={`${r.project_id}:${r.role}`}
+                size="small"
+                component={RouterLink}
+                to={`/admin/projects/${r.project_id}`}
+                clickable
+                label={r.label || `${r.role_name} of ${r.project_name}`}
+                data-testid={`effective-project-role-${r.project_id}`}
+              />
+            ))}
+          </Box>
+        </Box>
+      )}
     </Box>
   );
 };
