@@ -266,9 +266,9 @@ Microgateway edges also read `AGENT_TRACING_ENABLED`, the queue caps, and the fl
 The complete variable list, including correlation, propagation and export settings, is in `config/agent_tracing.go` until the Agent Call Tracing guide is published.
 
 ### Spend Anomaly Detection
-Flags spend that runs well above a scope's usual level (TAS-64), in Community and Enterprise Edition. Off by default while the feature is in development. Invalid values log a warning at start-up and fall back to the default.
+Flags spend that runs well above a scope's usual level (TAS-64), in Community and Enterprise Edition. On by default. Invalid values log a warning at start-up and fall back to the default.
 
-*   Enable (`SPEND_ANOMALIES_ENABLED`): default `false`. Off, nothing is rolled up or evaluated, the spend anomaly API routes answer `404`, and `/common/system` reports `feature_spend_anomalies: false`, which hides the admin page.
+*   Enable (`SPEND_ANOMALIES_ENABLED`): default `true`. With `false`, nothing is rolled up or evaluated, the spend anomaly API routes answer `404`, and `/common/system` reports `feature_spend_anomalies: false`, which hides the admin page.
 *   Notifications (`SPEND_ANOMALIES_NOTIFICATIONS`): default `true`. `false` stops in-app and email notifications for anomalies; the events are still published to plugins and webhooks.
 *   Test harness (`SPEND_ANOMALIES_TEST_HARNESS`): default `false`. For QA and development only, never in production: it adds an endpoint that evaluates at a given instant and stops the background evaluation, so runs are deterministic.
 

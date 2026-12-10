@@ -2,7 +2,7 @@
 
 Budgets alert at 80% and 100% of a fixed limit. A looping agent, a switch to a pricier model or a leaked key can run at several times normal spend for days and still stay under budget, and Apps with no budget are never checked at all. Spend anomaly detection compares each scope's spend with its own recent history and raises an anomaly when spend runs well above it.
 
-Detection runs in AI Studio from the usage every gateway already reports. Nothing changes on the request path or on edge gateways. It is off by default while the feature is in development; see [Switching it on](#switching-it-on).
+Detection runs in AI Studio from the usage every gateway already reports. Nothing changes on the request path or on edge gateways. It is on by default; see [Switching it off and on](#switching-it-off-and-on).
 
 ## What it checks
 
@@ -239,7 +239,7 @@ Detection has one set of settings for the installation:
 
 | Setting | Default | |
 |---|---|---|
-| Enabled | On | Switches checking off and on without a restart (see [Switching it on](#switching-it-on)). |
+| Enabled | On | Switches checking off and on without a restart (see [Switching it off and on](#switching-it-off-and-on)). |
 | Sensitivity | Medium | See [Sensitivity](#sensitivity). |
 | Floor overrides | None | Per currency, an hourly floor, a daily floor or both, in currency units. Each must be greater than 0. Clearing one restores the computed floor. |
 
@@ -338,9 +338,9 @@ The settings and mutes can be applied by `external_id`, like the other [declarat
 *   **Settings** are one set per installation: the first apply takes them over, and an apply under another `external_id` is refused (409). DELETE removes them, and the defaults apply again.
 *   **Mutes**: an apply declares the whole mute. An update may keep a start in the past, cannot change the scope, and brings back a cancelled mute. DELETE cancels it.
 
-## Switching it on
+## Switching it off and on
 
-Set `SPEND_ANOMALIES_ENABLED=true` (see [Configuration](./configuration.md#spend-anomaly-detection)). An administrator can then switch detection off and on again in its settings without a restart. While detection is off in the settings, the hourly totals keep being built, so baselines stay complete. No anomalies are raised for the time it was off: when it is switched on again, checking resumes from the most recent hour and day, and the windows in between are skipped.
+Detection is on by default. `SPEND_ANOMALIES_ENABLED=false` switches the whole feature off: nothing is rolled up or evaluated, the API answers 404 and the admin page is hidden (see [Configuration](./configuration.md#spend-anomaly-detection)). With the feature on, an administrator can switch detection off and on again in its settings without a restart. While detection is off in the settings, the hourly totals keep being built, so baselines stay complete. No anomalies are raised for the time it was off: when it is switched on again, checking resumes from the most recent hour and day, and the windows in between are skipped.
 
 ## Related
 
