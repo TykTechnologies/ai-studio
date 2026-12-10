@@ -145,6 +145,8 @@ Admin-only (requires the v1 route group's auth middleware + `AdminOnly`).
 | `limit` | int | Older form of `page_size`, used only when neither `page_size` nor `page` is given. |
 | `offset` | int | Older form of `page`: events to skip, used only with `limit`. |
 
+A `start_date` after `end_date`, or a range of more than 366 days, returns 400; this applies to every Compliance endpoint that takes dates. The violations and high-risk apps lists return at most 500 rows (a larger `limit` is capped).
+
 **Example:**
 
 ```bash
