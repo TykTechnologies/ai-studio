@@ -20,6 +20,9 @@ describe('ProjectEdgeWarnings', () => {
       />
     );
     expect(screen.getByTestId('older-edges-warning')).toHaveTextContent('1 edge gateway needs an upgrade');
+    expect(screen.getByTestId('older-edges-warning')).toHaveTextContent(
+      'ignore the X-Tyk-Project header (passing it on to the vendor)'
+    );
     expect(screen.getByTestId('older-edge')).toHaveTextContent('edge-old (namespace global, version 2.1.0)');
     const noKeys = screen.getByTestId('no-personal-keys-warning');
     expect(noKeys).toHaveTextContent('2 edge gateways refuse personal keys');
