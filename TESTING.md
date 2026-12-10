@@ -348,12 +348,11 @@ the expected results of `unpriced` and `unpriced_tokens` change with them.
 The dev stack is shared: agree on it before starting it. Use a probe
 account, never your own login (one session per user).
 
-1. **Turn the harness on.** Add the flags to `dev/.env` and start (or
-   restart) Studio:
+1. **Turn the harness on.** Add the harness flag to `dev/.env` (detection
+   itself is on by default) and start (or restart) Studio:
 
    ```bash
    cat >> dev/.env <<'ENV'
-   SPEND_ANOMALIES_ENABLED=true
    SPEND_ANOMALIES_TEST_HARNESS=true
    ENV
    make dev-full-ent        # Enterprise; make dev-full for Community
@@ -489,8 +488,8 @@ account, never your own login (one session per user).
 6. **Community edition.** Repeat a few scenarios on `make dev-full` with no
    license. Team scopes are not evaluated there.
 
-7. **Flag off.** Remove `SPEND_ANOMALIES_ENABLED` (or set it to `false`)
-   and restart Studio. The evaluate endpoint and the spend anomaly routes
+7. **Flag off.** Set `SPEND_ANOMALIES_ENABLED=false` (removing it leaves
+   detection on, the default) and restart Studio. The evaluate endpoint and the spend anomaly routes
    answer 404, and the navigation entry is gone. Without
    `SPEND_ANOMALIES_TEST_HARNESS`, the evaluate endpoint does not exist.
 

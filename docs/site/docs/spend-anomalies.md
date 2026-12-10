@@ -207,7 +207,7 @@ A Team's owners are set in the **Team owners** section of the Team's page. Only 
 
 ## In the Portal
 
-Owners (see [Owners](#owners)) find **Spend anomalies** in the Portal menu, after Apps. It lists the anomalies of the Apps and Teams they own, by status, with the same columns as the admin list. Opening one shows its figures, hourly values and top contributors. **Acknowledge**, with an optional note, tells the administrators that the owner is looking into it.
+Owners (see [Owners](#owners)) find **Spend anomalies** in the Portal menu, after Apps and, where it is shown, Projects. It lists the anomalies of the Apps and Teams they own, by status, with the same columns as the admin list. Opening one shows its figures, hourly values and top contributors. **Acknowledge**, with an optional note, tells the administrators that the owner is looking into it.
 
 ## Statuses and actions
 
@@ -260,6 +260,8 @@ The `spend-anomalies` permission covers anomalies, mutes and settings: **read** 
 | Team, organization | Read Apps globally (these span Workspaces) |
 
 A hidden anomaly answers as if it did not exist.
+
+An LLM anomaly sums traffic from every Workspace. For someone without a global read of Apps, its top contributors leave out the ones that name an App, a user or an agent (on behalf of, acting agent); the details then say that some contributors are hidden, and the API sets `contributors_redacted`. An App anomaly's contributors are its own traffic and are always shown, and so are those owners see in the Portal.
 
 ### Owners
 
