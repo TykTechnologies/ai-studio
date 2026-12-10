@@ -1681,7 +1681,9 @@ func TestControlServer_ThreadSafety(t *testing.T) {
 func TestControlServer_SnapshotCarriesAccessTokenAppBinding(t *testing.T) {
 	server, db := setupTestServer(t, nil)
 
-	boundAppID := uint(42)
+	app := &models.App{Name: "Bound App", IsActive: true}
+	require.NoError(t, db.Create(app).Error)
+	boundAppID := app.ID
 	tokens := []models.AccessToken{
 		{
 			Token:     models.HashOAuthSecret("bound-access-token"),
@@ -1706,44 +1708,67 @@ func TestControlServer_SnapshotCarriesAccessTokenAppBinding(t *testing.T) {
 	snapshot, err := server.getConfigurationSnapshot("")
 	require.NoError(t, err)
 
-	require.Len(t, snapshot.AccessTokens, 2)
-
-	var bound, unbound *pb.AccessTokenConfig
-	for _, tok := range snapshot.AccessTokens {
-		if tok.AppId == uint32(boundAppID) {
-			bound = tok
-		} else {
-			unbound = tok
-		}
-	}
-
-	require.NotNil(t, bound, "the app-bound token should be in the snapshot")
+	// A token with no binding grants nothing (the validators refuse it on
+	// the hub and on edges), so it is not sent at all (E-H4).
+	require.Len(t, snapshot.AccessTokens, 1)
+	bound := snapshot.AccessTokens[0]
 	assert.Equal(t, uint32(boundAppID), bound.AppId)
-
-	// A token with no binding travels as 0, which the edge maps back to a nil
-	// AppID so the validator fails it closed rather than resolving app 0.
-	require.NotNil(t, unbound, "the unbound token should still be in the snapshot")
-	assert.Equal(t, uint32(0), unbound.AppId)
 
 	// The snapshot carries the hex SHA-256 the edge looks tokens up by, and
 	// never the token: the hub no longer has it.
 	sum := sha256.Sum256([]byte("bound-access-token"))
 	assert.Equal(t, hex.EncodeToString(sum[:]), bound.TokenHash)
-	for _, tok := range snapshot.AccessTokens {
-		assert.Empty(t, tok.TokenEncrypted, "no token value in the snapshot")
-	}
+	assert.Empty(t, bound.TokenEncrypted, "no token value in the snapshot")
 }
 
 // A row still holding a raw token (written before hashing, not yet
 // migrated) is left out of the snapshot rather than sent.
 func TestControlServer_SnapshotSkipsUnhashedAccessToken(t *testing.T) {
 	server, db := setupTestServer(t, nil)
-	appID := uint(1)
+	app := &models.App{Name: "App", IsActive: true}
+	require.NoError(t, db.Create(app).Error)
 	require.NoError(t, db.Create(&models.AccessToken{
-		Token: "raw-legacy-token", ClientID: "c1", UserID: 1, AppID: &appID, ExpiresAt: time.Now().Add(time.Hour),
+		Token: "raw-legacy-token", ClientID: "c1", UserID: 1, AppID: &app.ID, ExpiresAt: time.Now().Add(time.Hour),
 	}).Error)
 
 	snapshot, err := server.getConfigurationSnapshot("")
 	require.NoError(t, err)
 	assert.Empty(t, snapshot.AccessTokens)
+}
+
+// E-H4: an edge's snapshot carries only the OAuth access tokens of Apps it
+// carries: global ones and its own namespace's, never another namespace's,
+// nor those of an inactive App.
+func TestControlServer_SnapshotAccessTokensStayInTheirNamespace(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+
+	token := func(app *models.App, name string) {
+		require.NoError(t, db.Create(&models.AccessToken{
+			Token: models.HashOAuthSecret(name), ClientID: "mcp-client", UserID: 7, Scope: "mcp",
+			ExpiresAt: time.Now().Add(time.Hour), AppID: &app.ID,
+		}).Error)
+	}
+	apps := map[string]*models.App{}
+	for _, a := range []struct{ name, ns string }{{"global", ""}, {"team-a", "team-a"}, {"team-b", "team-b"}, {"inactive-a", "team-a"}} {
+		app := &models.App{Name: a.name, Namespace: a.ns, IsActive: true}
+		require.NoError(t, db.Create(app).Error)
+		apps[a.name] = app
+		token(app, "token-of-"+a.name)
+	}
+	require.NoError(t, db.Model(apps["inactive-a"]).Update("is_active", false).Error)
+
+	appIDs := func(ns string) []uint32 {
+		snapshot, err := server.getConfigurationSnapshot(ns)
+		require.NoError(t, err)
+		var ids []uint32
+		for _, tok := range snapshot.AccessTokens {
+			ids = append(ids, tok.AppId)
+		}
+		return ids
+	}
+	id := func(name string) uint32 { return uint32(apps[name].ID) }
+	assert.ElementsMatch(t, []uint32{id("global"), id("team-a")}, appIDs("team-a"))
+	assert.ElementsMatch(t, []uint32{id("global"), id("team-b")}, appIDs("team-b"))
+	assert.ElementsMatch(t, []uint32{id("global")}, appIDs(""))
+	assert.ElementsMatch(t, []uint32{id("global")}, appIDs("team-c"))
 }

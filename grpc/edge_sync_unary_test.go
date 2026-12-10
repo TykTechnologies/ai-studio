@@ -193,7 +193,9 @@ func TestControlServer_getConfigurationSnapshot_TokenChurnKeepsChecksum(t *testi
 	server, db := setupTestServer(t, nil)
 	createTestLLMs(db, "default")
 
-	appID := uint(1)
+	app := &models.App{Name: "Token App", IsActive: true}
+	require.NoError(t, db.Create(app).Error)
+	appID := app.ID
 	require.NoError(t, db.Create(&models.AccessToken{
 		Token: models.HashOAuthSecret("expires-soon"), ClientID: "c1", UserID: 1, AppID: &appID,
 		ExpiresAt: time.Now().Add(700 * time.Millisecond),
