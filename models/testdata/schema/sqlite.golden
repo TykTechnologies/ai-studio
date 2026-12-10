@@ -2412,6 +2412,7 @@ TABLE token_issuers
   column `issuer_url` text NOT NULL
   column `jwks_uri` text
   column `audience` text
+  column `allow_any_audience` numeric NOT NULL DEFAULT false
   column `tenant_claim` text NOT NULL
   column `client_id_claim` text NOT NULL
   column `subject_claim` text NOT NULL

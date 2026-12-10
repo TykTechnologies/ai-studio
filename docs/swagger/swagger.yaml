@@ -5446,7 +5446,12 @@ definitions:
         additionalProperties:
           type: string
         type: object
+      allow_any_audience:
+        type: boolean
       audience:
+        description: |-
+          Audience is required unless AllowAnyAudience is set, which accepts
+          tokens the identity provider minted for any service.
         type: string
       ca_bundle:
         description: |-
@@ -5506,8 +5511,17 @@ definitions:
           type: string
         description: AdditionalClaims must match exactly; names may be dot paths.
         type: object
+      allow_any_audience:
+        description: |-
+          AllowAnyAudience lets the issuer have no Audience, so a token minted
+          by the identity provider for any other service is accepted. Issuers
+          stored without an audience before 2.4.0 have it set
+          (BackfillTokenIssuerAudienceWaiver).
+        type: boolean
       audience:
-        description: Audience is checked against aud when set.
+        description: |-
+          Audience is checked against aud when set. It is required unless
+          AllowAnyAudience is set (E-L1).
         type: string
       ca_bundle:
         description: CABundle is an optional PEM bundle trusted for the issuer's endpoints.

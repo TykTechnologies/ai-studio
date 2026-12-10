@@ -43694,7 +43694,11 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "allow_any_audience": {
+                    "type": "boolean"
+                },
                 "audience": {
+                    "description": "Audience is required unless AllowAnyAudience is set, which accepts\ntokens the identity provider minted for any service.",
                     "type": "string"
                 },
                 "ca_bundle": {
@@ -43768,8 +43772,12 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "allow_any_audience": {
+                    "description": "AllowAnyAudience lets the issuer have no Audience, so a token minted\nby the identity provider for any other service is accepted. Issuers\nstored without an audience before 2.4.0 have it set\n(BackfillTokenIssuerAudienceWaiver).",
+                    "type": "boolean"
+                },
                 "audience": {
-                    "description": "Audience is checked against aud when set.",
+                    "description": "Audience is checked against aud when set. It is required unless\nAllowAnyAudience is set (E-L1).",
                     "type": "string"
                 },
                 "ca_bundle": {
