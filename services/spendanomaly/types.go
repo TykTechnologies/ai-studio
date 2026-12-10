@@ -139,7 +139,8 @@ type (
 
 // Candidate is one breach found by a run, after grouping: a parent whose
 // excess is explained by an anomalous App is not a candidate, and is listed
-// in that App's RelatedScopes instead.
+// in that App's RelatedScopes instead. So is one explained by an App muted
+// for the window.
 //
 // A run has at most one candidate per scope, currency and window
 // (CandidateKey): the anomaly tables are keyed without the metric, since a
@@ -238,8 +239,9 @@ type RunResult struct {
 	// contributors because the window was past the contributor cap.
 	ContributorsSkipped int
 	InBand              []InBand
-	// Related are parents explained by an App that already has an open
-	// anomaly (EC-15): each is added to that anomaly's related scopes.
+	// Related are parents explained by an App that has an open anomaly
+	// (EC-15) or is muted for the window (.124): each is added to the
+	// App's open anomaly's related scopes, if it has one.
 	Related []Relation
 }
 

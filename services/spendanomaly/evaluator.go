@@ -28,7 +28,7 @@ const (
 	DefaultMaxContributors = 200
 	// groupShare: a parent candidate whose top App carries at least this
 	// share of its excess is suppressed into the App's related scopes
-	// (EC-15).
+	// when the App is anomalous (EC-15) or muted for the window (.124).
 	groupShare = 0.8
 
 	hour = time.Hour
@@ -420,6 +420,17 @@ func (rc *runContext) muted(k Key, from, to time.Time) bool {
 		}
 	}
 	return false
+}
+
+// mutedFor reports whether a mute on the scope overlaps the part of c's
+// window its own evaluation checks: the day so far for an early signal,
+// else the whole window (evaluateEarly, evaluateWindow).
+func (rc *runContext) mutedFor(k Key, c Candidate) bool {
+	end := c.Window.End
+	if c.Type == TypeEarlySignal {
+		end = rc.at
+	}
+	return rc.muted(k, c.Window.Start, end)
 }
 
 // exclusions are a window's exclusion rows by scope.

@@ -117,8 +117,9 @@ func loadPrices(ctx context.Context, db *gorm.DB) (map[priceKey]models.ModelPric
 }
 
 // enrich computes the candidates' contributors, groups them (a parent
-// explained by an anomalous App is suppressed into the App's related
-// scopes, EC-15/EC-16) and adds the budget block.
+// explained by an anomalous App, or by an App muted for the window, is
+// suppressed into the App's related scopes, EC-15/EC-16/EC-20) and adds
+// the budget block.
 //
 // Every parent (Team, LLM, org) gets its breakdown, since grouping needs
 // its top App; there are at most as many as Teams and LLMs plus one. Apps
@@ -126,7 +127,9 @@ func loadPrices(ctx context.Context, db *gorm.DB) (map[priceKey]models.ModelPric
 // cap (a mass event) are recorded without contributors.
 // It sets res.Candidates, res.ContributorsSkipped and res.Related: every
 // suppressed parent is related to the App's anomaly, open or opened by
-// this run, through the lifecycle.
+// this run, through the lifecycle. A muted App without one keeps no
+// record of it (the relation is a no-op), and the suppressed parent's
+// window gets no anomalous exclusion, as for any suppressed parent.
 func (e *Evaluator) enrich(ctx context.Context, rc *runContext, cands []judged, res *RunResult) error {
 	if len(cands) == 0 {
 		return nil
@@ -183,7 +186,10 @@ func (e *Evaluator) enrich(ctx context.Context, rc *runContext, cands []judged, 
 		if k, ok := apps[app]; ok {
 			// On the candidate too, so the opened event carries it.
 			cands[k].cand.RelatedScopes = append(cands[k].cand.RelatedScopes, parent)
-		} else {
+		} else if !rc.mutedFor(Key{Type: ScopeApp, ID: app.ID}, j.cand) {
+			// Not a candidate: the App groups the parent if it has an open
+			// anomaly, or (the branch above) if it is muted for the
+			// window, since a mute's spend is planned (.124).
 			if open == nil {
 				var err error
 				if open, err = e.openApps(ctx); err != nil {
