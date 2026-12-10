@@ -1,5 +1,6 @@
 import React from 'react';
 import { render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import '@testing-library/jest-dom';
 import { ThemeProvider } from '@mui/material/styles';
 import adminTheme from '../../theme';
@@ -69,5 +70,36 @@ describe('WorkspaceEffectivePermissions', () => {
     );
     expect(screen.getByText('Global (every Workspace)')).toBeInTheDocument();
     expect(screen.queryByText(/^Workspace:/)).toBeNull();
+  });
+
+  it('lists the project roles, each linking to its project', () => {
+    render(
+      <ThemeProvider theme={adminTheme}>
+        <MemoryRouter>
+          <WorkspaceEffectivePermissions
+            access={{
+              permissions: [],
+              workspaces: [],
+              project_roles: [
+                { project_id: 5, project_name: 'Apollo', role: 'lead', role_name: 'Project Lead', label: 'Project Lead of Apollo' },
+                { project_id: 6, project_name: 'Hermes', role: 'coordinator', role_name: 'Project Coordinator', label: 'Project Coordinator of Hermes' },
+              ],
+            }}
+          />
+        </MemoryRouter>
+      </ThemeProvider>
+    );
+    const section = screen.getByTestId('effective-project-roles');
+    expect(within(section).getByText('Project Lead of Apollo')).toBeInTheDocument();
+    expect(screen.getByTestId('effective-project-role-6')).toHaveAttribute('href', '/admin/projects/6');
+  });
+
+  it('has no project roles section without any', () => {
+    render(
+      <ThemeProvider theme={adminTheme}>
+        <WorkspaceEffectivePermissions access={{ permissions: [], workspaces: [], project_roles: [] }} />
+      </ThemeProvider>
+    );
+    expect(screen.queryByTestId('effective-project-roles')).toBeNull();
   });
 });

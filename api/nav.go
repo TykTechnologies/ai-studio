@@ -57,6 +57,10 @@ type navInputs struct {
 	plugins []services.SidebarMenuItem
 	// isOwner shows the License page, which only Owners may open.
 	isOwner bool
+	// projectSettings shows Settings > Projects: projects read granted
+	// globally, as its API needs (a Workspace grant or a project role does
+	// not open it).
+	projectSettings bool
 }
 
 func when(cond bool, items ...NavItem) []NavItem {
@@ -191,6 +195,10 @@ func adminNav(in navInputs) []NavItem {
 			// Token issuers, validation and auto-provisioning (TAS-51,
 			// Enterprise); its API is for full administrators.
 			when(in.enterprise, page("token-authentication", "Token authentication", "/admin/token-authentication", authz.FullAdmin)),
+			// Personal keys and require project (projects, Enterprise); the
+			// entry carries no permission since the anywhere rule would let
+			// Workspace grants through.
+			when(in.enterprise && in.projectSettings, NavItem{ID: "project-settings", Text: "Projects", Path: "/admin/project-settings"}),
 			// Owner only, which no permission expresses.
 			when(in.isOwner, NavItem{ID: "license", Text: "License", Path: "/admin/license"}),
 		),
@@ -507,6 +515,7 @@ func (a *API) getNavManifest(c *gin.Context) {
 			enterprise:        config.IsEnterprise(),
 			identityProviders: a.showSSOConfig(u, perms), // off when the host signs users in
 			plugins:           plugins,
+			projectSettings:   authz.Can(c, authz.Read("projects")),
 		}
 		in.isOwner, err = a.service.Authz().IsOwner(c.Request.Context(), u.ID)
 		logNavError("owner check", err)
