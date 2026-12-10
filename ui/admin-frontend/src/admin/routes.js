@@ -122,6 +122,7 @@ import WorkspaceForm from "./pages/workspaces/WorkspaceForm";
 import Projects from "./pages/projects/Projects";
 import ProjectDetail from "./pages/projects/ProjectDetail";
 import ProjectWizard from "./pages/projects/ProjectWizard";
+import ProjectSettings from "./pages/projects/ProjectSettings";
 import ProjectsAccessGate from "./components/projects/ProjectsAccessGate";
 import RoleDetail from "./components/roles/RoleDetail";
 import RoleForm from "./components/roles/RoleForm";
@@ -347,6 +348,13 @@ const projectRoutes = [
   { path: "projects", element: <ProjectsAccessGate><Projects /></ProjectsAccessGate> },
   { path: "projects/new", element: <ProjectWizard />, permission: P.PROJECTS_WRITE },
   { path: "projects/:id", element: <ProjectsAccessGate><ProjectDetail /></ProjectsAccessGate> },
+  // Settings > Projects is global configuration: projects read granted
+  // globally, as its API (a Workspace grant or a project role is not enough).
+  {
+    path: "project-settings",
+    element: <ProjectSettings />,
+    permission: { test: (access) => access.can(P.PROJECTS_READ), label: P.PROJECTS_READ },
+  },
 ];
 
 // Semantic Router routes (Enterprise only - requires feature_semantic_router)

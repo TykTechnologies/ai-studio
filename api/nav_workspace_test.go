@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services/group_access"
@@ -114,4 +115,12 @@ func TestNavManifest_ProjectRoleHolder(t *testing.T) {
 
 	reader := manifest(authz.Grants{Global: authz.NewSet(), Workspaces: map[uint]authz.Set{2: authz.NewSet(authz.Read("projects"))}}, nil)
 	assert.NotNil(t, find(reader.Admin, "projects"), "projects read in a Workspace shows the entry")
+
+	// Settings > Projects is global configuration (midsommar-clean-uise.14):
+	// neither a project role nor a Workspace grant shows it.
+	assert.Nil(t, find(coordinator.Admin, "project-settings"), "a project role does not open Settings > Projects")
+	assert.Nil(t, find(reader.Admin, "project-settings"), "projects read in a Workspace does not open Settings > Projects")
+	global := manifest(authz.Grants{Global: authz.NewSet(authz.Read("projects"))}, nil)
+	assert.Equal(t, config.IsEnterprise(), find(global.Admin, "project-settings") != nil,
+		"global projects read shows Settings > Projects in the Enterprise Edition")
 }

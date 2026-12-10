@@ -288,6 +288,11 @@
           "permission": "*"
         },
         {
+          "id": "project-settings",
+          "text": "Projects",
+          "path": "/admin/project-settings"
+        },
+        {
           "id": "license",
           "text": "License",
           "path": "/admin/license"
