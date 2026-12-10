@@ -1602,6 +1602,8 @@ TABLE o_auth_clients
   column `redirect_uris` text NOT NULL
   column `user_id` integer
   column `scope` varchar(255)
+  column `token_endpoint_auth_method` varchar(32) NOT NULL DEFAULT ""
+  column `grant_types` varchar(255) NOT NULL DEFAULT ""
   constraint CONSTRAINT `fk_o_auth_clients_user` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`)
   index CREATE INDEX `idx_o_auth_clients_deleted_at` ON `o_auth_clients`(`deleted_at`)
   index CREATE INDEX `idx_o_auth_clients_user_id` ON `o_auth_clients`(`user_id`)
