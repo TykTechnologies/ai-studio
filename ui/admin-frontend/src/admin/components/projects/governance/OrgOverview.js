@@ -128,7 +128,7 @@ const OrgOverview = ({ wsLabel, showWorkspace }) => {
               <StatTile
                 label="Pending pushes"
                 value={formatCount(data.pending_pushes)}
-                sub="Project Apps waiting for an edge push"
+                sub="Projects with changes waiting for an edge push"
                 tone={data.pending_pushes > 0 ? 'warning' : undefined}
                 testId="tile-pending-pushes"
               />

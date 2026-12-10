@@ -73,6 +73,8 @@ describe('OrgOverview', () => {
     getOrgOverview.mockResolvedValue({ ...orgOverview, pending_pushes: 2 });
     renderIt();
     expect(await screen.findByTestId('tile-pending-pushes-value')).toHaveTextContent('2');
+    // pending_pushes counts projects, not Apps.
+    expect(screen.getByTestId('tile-pending-pushes')).toHaveTextContent('Projects with changes waiting for an edge push');
   });
 
   it('splits a mixed-currency range and warns', async () => {
