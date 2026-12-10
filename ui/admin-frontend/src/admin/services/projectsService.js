@@ -83,6 +83,13 @@ export const setProjectAssets = (id, assets) =>
 export const previewProjectAssets = (id, assets) =>
   call(async () => (await apiClient.post(`/projects/${id}/assets/impact`, { data: toAssetInput(assets) })).data.data);
 
+/**
+ * Edges serving the project's Apps that have not reported projects_v1
+ * (released before it): [{ edge_id, namespace, version, status }].
+ */
+export const getProjectOlderEdges = (id) =>
+  call(async () => (await apiClient.get(`/projects/${id}/older-edges`)).data.data || []);
+
 /** The project's Apps waiting for a push: { workspace_id, apps, namespaces }. */
 export const getProjectPendingPush = (id) =>
   call(async () => (await apiClient.get(`/projects/${id}/pending-push`)).data.data);
