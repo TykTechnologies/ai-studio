@@ -69,6 +69,9 @@ export default defineConfig({
           { text: 'SSO Integration', link: '/docs/sso' }, // New
           { text: 'Secrets Management', link: '/docs/secrets' }, // Keep secrets
           { text: 'Budget Control', link: '/docs/budgeting' }, // New
+          { text: 'Projects (Enterprise)', link: '/docs/projects-admin' }, // Billable budget codes: administrator guide (TAS-78/79/80)
+          { text: 'Projects for Members (Enterprise)', link: '/docs/projects-members' }, // Invites, project keys, personal key, X-Tyk-Project (TAS-79)
+          { text: 'How Spend Is Attributed', link: '/docs/spend-attribution' }, // Teams and projects (TAS-80)
           { text: 'Rate Limiting', link: '/docs/rate-limiting' }, // Built-in, Microgateways (TAS-50)
           { text: 'Token Authentication (Enterprise)', link: '/docs/token-authentication' }, // OAuth2 client-credentials JWTs on Microgateways (TAS-51)
           { text: 'Migrating from the OAuth2 Plugin', link: '/docs/token-authentication-migration' }, // Deprecated OAuth2 Client Credentials plugin 1.3.x
