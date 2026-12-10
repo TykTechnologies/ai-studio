@@ -138,6 +138,10 @@ func (e *Evaluator) run(ctx context.Context, at time.Time) ([]RunResult, error) 
 		return nil, err
 	}
 	rc.enabledSince = st.EnabledSince
+	breaching, err := e.dayBreaches(ctx, rc, windows)
+	if err != nil {
+		return nil, err
+	}
 	var out []RunResult
 	for _, d := range windows {
 		start := time.Now()
@@ -146,6 +150,7 @@ func (e *Evaluator) run(ctx context.Context, at time.Time) ([]RunResult, error) 
 			res, err = e.evaluateEarly(ctx, rc, d.win)
 		} else {
 			res, err = e.evaluateWindow(ctx, rc, d.kind, d.win)
+			holdInBand(&res, breaching)
 		}
 		if err == nil {
 			err = e.cfg.Lifecycle.Apply(ctx, res)
@@ -159,6 +164,69 @@ func (e *Evaluator) run(ctx context.Context, at time.Time) ([]RunResult, error) 
 		out = append(out, res)
 	}
 	return out, nil
+}
+
+// dayKey is a series' UTC day.
+type dayKey struct {
+	s   series
+	day time.Time
+}
+
+// dayBreaches are the series whose day is over its daily band at this run,
+// for the days of the hourly windows due in it: a completed day by its
+// daily window (due in the same run, since both wait EvalGrace), the day in
+// progress by its early-signal projection. Only the verdicts are computed
+// (no contributors), before any window of the run is applied; the windows
+// themselves are evaluated as before. An in-band hour of such a day does
+// not resolve an anomaly (holdInBand): resolving it while the day breaches
+// would let the daily or early-signal run of the same instant reopen it at
+// once (.126).
+func (e *Evaluator) dayBreaches(ctx context.Context, rc *runContext, windows []due) (map[dayKey]bool, error) {
+	hourDays := map[time.Time]bool{}
+	for _, d := range windows {
+		if d.kind == RunHourly {
+			hourDays[d.win.Start.Truncate(day)] = true
+		}
+	}
+	out := map[dayKey]bool{}
+	mark := func(cands []judged) {
+		for _, j := range cands {
+			k := series{Scope: j.cand.Scope.Key(), Currency: j.cand.Currency}
+			out[dayKey{s: k, day: j.cand.Window.Start.Truncate(day)}] = true
+		}
+	}
+	for _, d := range windows {
+		if d.kind != RunDaily || !hourDays[d.win.Start] {
+			continue
+		}
+		_, cands, err := e.judgeWindow(ctx, rc, RunDaily, d.win)
+		if err != nil {
+			return nil, fmt.Errorf("spend anomaly daily verdicts for %s: %w", d.win.Start.Format(time.RFC3339), err)
+		}
+		mark(cands)
+	}
+	today := rc.at.Truncate(day)
+	// No early signal for the day detection was switched on in (dueWindows).
+	if hourDays[today] && (rc.enabledSince == nil || !today.Before(rc.enabledSince.UTC())) {
+		_, cands, err := e.judgeEarly(ctx, rc, Window{Granularity: detect.GranularityDay, Start: today, End: today.Add(day)})
+		if err != nil {
+			return nil, fmt.Errorf("spend anomaly early-signal verdicts for %s: %w", today.Format(time.RFC3339), err)
+		}
+		mark(cands)
+	}
+	return out, nil
+}
+
+// holdInBand marks the in-band hours of a breaching day (dayBreaches) as
+// held.
+func holdInBand(res *RunResult, breaching map[dayKey]bool) {
+	for i, ib := range res.InBand {
+		if ib.Window.Granularity != detect.GranularityHour {
+			continue
+		}
+		k := series{Scope: ib.Scope.Key(), Currency: ib.Currency}
+		res.InBand[i].Held = breaching[dayKey{s: k, day: ib.Window.Start.Truncate(day)}]
+	}
 }
 
 // scopeSweeper is the lifecycle's housekeeping, run before every run:
@@ -435,15 +503,25 @@ type judged struct {
 }
 
 func (e *Evaluator) evaluateWindow(ctx context.Context, rc *runContext, kind RunKind, win Window) (RunResult, error) {
+	res, cands, err := e.judgeWindow(ctx, rc, kind, win)
+	if err != nil {
+		return res, err
+	}
+	return res, e.enrich(ctx, rc, cands, &res)
+}
+
+// judgeWindow is evaluateWindow without the contributors and grouping: the
+// result with its in-band windows, and the candidates.
+func (e *Evaluator) judgeWindow(ctx context.Context, rc *runContext, kind RunKind, win Window) (RunResult, []judged, error) {
 	res := RunResult{Kind: kind, At: rc.at, Window: win}
 	g, length := win.Granularity, win.End.Sub(win.Start)
 	b, err := loadBuckets(ctx, e.cfg.DB, append(sampleStarts(win.Start), win.Start), length)
 	if err != nil {
-		return res, err
+		return res, nil, err
 	}
 	ex, err := e.loadExclusions(ctx, win.Start.Add(-5*7*day), win.End)
 	if err != nil {
-		return res, err
+		return res, nil, err
 	}
 	var spentSince map[series]float64
 	var newSpenders map[series]bool
@@ -462,7 +540,7 @@ func (e *Evaluator) evaluateWindow(ctx context.Context, rc *runContext, kind Run
 			Excluded: func(t time.Time) bool { return rc.excluded(ex, s.Scope, g, t, length) },
 		})
 		if err != nil {
-			return res, err
+			return res, nil, err
 		}
 		switch bl.Status {
 		case detect.BaselineNoSamples:
@@ -479,16 +557,16 @@ func (e *Evaluator) evaluateWindow(ctx context.Context, rc *runContext, kind Run
 				// Hours that ended before at.
 				to := rc.at.Add(-hour).Truncate(hour).Add(hour)
 				if spentSince, err = sumSince(ctx, e.cfg.DB, to.Add(-2*day), to); err != nil {
-					return res, err
+					return res, nil, err
 				}
 				if newSpenders, err = e.newSpenders(ctx); err != nil {
-					return res, err
+					return res, nil, err
 				}
 			}
 			res.Evaluated++
 			c, ok, err := e.newSpender(rc, s, win, first, spentSince[s], newSpenders[s])
 			if err != nil {
-				return res, err
+				return res, nil, err
 			}
 			if ok {
 				cands = append(cands, judged{cand: c, length: length, from: first.Truncate(hour), to: rc.at.Truncate(hour)})
@@ -507,7 +585,7 @@ func (e *Evaluator) evaluateWindow(ctx context.Context, rc *runContext, kind Run
 		res.Evaluated++
 		c, inBand, err := e.judge(rc, s, kind, win, window, base, bl.Confidence)
 		if err != nil {
-			return res, err
+			return res, nil, err
 		}
 		if c != nil {
 			cands = append(cands, judged{cand: *c, starts: bl.Starts, length: length, from: win.Start, to: win.End})
@@ -515,7 +593,7 @@ func (e *Evaluator) evaluateWindow(ctx context.Context, rc *runContext, kind Run
 			res.InBand = append(res.InBand, inBand...)
 		}
 	}
-	return res, e.enrich(ctx, rc, cands, &res)
+	return res, cands, nil
 }
 
 // negative reports whether any amount of us is negative. Stored amounts
@@ -626,16 +704,25 @@ func (e *Evaluator) newSpenders(ctx context.Context) (map[series]bool, error) {
 // evaluateEarly projects every series' day in progress (the day containing
 // at) and judges it against the daily band (AC4).
 func (e *Evaluator) evaluateEarly(ctx context.Context, rc *runContext, win Window) (RunResult, error) {
+	res, cands, err := e.judgeEarly(ctx, rc, win)
+	if err != nil {
+		return res, err
+	}
+	return res, e.enrich(ctx, rc, cands, &res)
+}
+
+// judgeEarly is evaluateEarly without the contributors and grouping.
+func (e *Evaluator) judgeEarly(ctx context.Context, rc *runContext, win Window) (RunResult, []judged, error) {
 	res := RunResult{Kind: RunEarlySignal, At: rc.at, Window: win}
 	// so_far: the day's hours up to and including the one containing at.
 	soFarEnd := rc.at.Truncate(hour).Add(hour)
 	cur, err := loadBuckets(ctx, e.cfg.DB, []time.Time{win.Start}, soFarEnd.Sub(win.Start))
 	if err != nil {
-		return res, err
+		return res, nil, err
 	}
 	days, err := loadBuckets(ctx, e.cfg.DB, sampleStarts(win.Start), day)
 	if err != nil {
-		return res, err
+		return res, nil, err
 	}
 	var profileStarts []time.Time
 	for k := 1; k <= 4; k++ {
@@ -645,11 +732,11 @@ func (e *Evaluator) evaluateEarly(ctx context.Context, rc *runContext, win Windo
 	}
 	hours, err := loadBuckets(ctx, e.cfg.DB, profileStarts, hour)
 	if err != nil {
-		return res, err
+		return res, nil, err
 	}
 	ex, err := e.loadExclusions(ctx, win.Start.Add(-5*7*day), win.End)
 	if err != nil {
-		return res, err
+		return res, nil, err
 	}
 	elapsed := rc.at.Sub(win.Start).Hours()
 	var cands []judged
@@ -667,7 +754,7 @@ func (e *Evaluator) evaluateEarly(ctx context.Context, rc *runContext, win Windo
 			Excluded: func(t time.Time) bool { return rc.excluded(ex, s.Scope, detect.GranularityDay, t, day) },
 		})
 		if err != nil {
-			return res, err
+			return res, nil, err
 		}
 		if bl.Status != detect.BaselineReady {
 			continue
@@ -693,7 +780,7 @@ func (e *Evaluator) evaluateEarly(ctx context.Context, rc *runContext, win Windo
 		}
 		floors, err := rc.floorsFor(s.Currency, detect.MetricCost)
 		if err != nil {
-			return res, err
+			return res, nil, err
 		}
 		hp := detect.HourProfile(profile)
 		v, ok, err := detect.EvaluateEarly(e.cfg.Detector, detect.EarlyInput{
@@ -701,7 +788,7 @@ func (e *Evaluator) evaluateEarly(ctx context.Context, rc *runContext, win Windo
 			Floors: floors, Sensitivity: rc.sensitivity, Confidence: bl.Confidence,
 		})
 		if err != nil {
-			return res, err
+			return res, nil, err
 		}
 		if !ok {
 			continue
@@ -719,7 +806,7 @@ func (e *Evaluator) evaluateEarly(ctx context.Context, rc *runContext, win Windo
 		c := Candidate{Scope: rc.scope(s.Scope), Currency: s.Currency, Metric: detect.MetricCost, Type: TypeEarlySignal, Window: win, Verdict: v}
 		cands = append(cands, judged{cand: c, starts: bl.Starts, length: soFarEnd.Sub(win.Start), from: win.Start, to: soFarEnd})
 	}
-	return res, e.enrich(ctx, rc, cands, &res)
+	return res, cands, nil
 }
 
 func (rc *runContext) floorsFor(currency string, m Metric) (Floors, error) {

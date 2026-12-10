@@ -431,7 +431,7 @@ func (w *writer) applyInBand(kind RunKind, a *models.SpendAnomaly, ib InBand, at
 		return w.resolve(a, ResolveProjectionNotMet, nil, at)
 	}
 	a.InBandCount++
-	if a.InBandCount >= resolveAfterInBand {
+	if a.InBandCount >= resolveAfterInBand && !ib.Held {
 		return w.resolve(a, ResolveBackInBand, nil, at)
 	}
 	return w.save(a)

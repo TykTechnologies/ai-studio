@@ -91,25 +91,123 @@ func TestS2OpenedEventMatchesTheSchema_Postgres(t *testing.T) {
 }
 
 // AC2: a 6-hour spike gives one anomaly with one opened, at most one
-// escalated and, three quiet hours later, one resolved (back_in_band).
+// escalated and then one resolved (back_in_band), in that order. It is not
+// resolved while its day is still projected over the daily band (.126):
+// three quiet hours leave it open while the early signal of the same
+// instants breaches, and it resolves on the first quiet hour after the
+// projection is back in band. Nothing reopens it, through the next day's
+// daily run of the spike's day.
 func TestS2SixHourSpikeOpensOnceAndResolvesBackInBand_Postgres(t *testing.T) {
 	t.Parallel()
 	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s, _ := storeScenario(t, db, "loop", nil)
 		s.run(t)
-		s.runHoursAfter(t, 4)
-		var app []models.SpendAnomaly
-		require.NoError(t, db.Where("scope_type = ?", "app").Find(&app).Error)
-		require.Len(t, app, 1)
-		topics := eventsOf(t, db, app[0].ID)
-		assert.Equal(t, 1, count(topics, TopicOpened), "%v", topics)
-		assert.LessOrEqual(t, count(topics, TopicEscalated), 1, "%v", topics)
-		require.Equal(t, 1, count(topics, TopicResolved), "%v", topics)
+		var appID uint
+		{
+			var app []models.SpendAnomaly
+			require.NoError(t, db.Where("scope_type = ?", "app").Find(&app).Error)
+			require.Len(t, app, 1)
+			appID = app[0].ID
+		}
+		// The quiet hours through the daily run of the spike's day (00:05).
+		var lastBreach, firstInBand time.Time
+		for h := 1; h <= 18; h++ {
+			at := s.ds.EventEnd.Add(time.Duration(h)*time.Hour + EvalGrace)
+			res, err := s.ev.RunAt(context.Background(), at)
+			require.NoError(t, err)
+			for _, r := range res {
+				for _, c := range r.Candidates {
+					if c.Scope.Type == ScopeApp && c.Type == TypeEarlySignal {
+						lastBreach = at
+					}
+				}
+			}
+			var a models.SpendAnomaly
+			require.NoError(t, db.First(&a, appID).Error)
+			if h == 3 {
+				require.False(t, lastBreach.IsZero(), "the day is still projected over its band after three quiet hours")
+				assert.Equal(t, models.SpendAnomalyStatusOpen, a.Status, "not resolved while the day breaches")
+				assert.GreaterOrEqual(t, a.InBandCount, resolveAfterInBand)
+			}
+			if a.Status != models.SpendAnomalyStatusOpen && firstInBand.IsZero() {
+				firstInBand = at
+			}
+		}
+		require.False(t, firstInBand.IsZero(), "resolved once the day is back in band")
+		assert.Equal(t, lastBreach.Add(time.Hour), firstInBand, "resolved on the first quiet hour after the projection is back in band")
+
+		var a models.SpendAnomaly
+		require.NoError(t, db.First(&a, appID).Error)
+		assert.Equal(t, models.SpendAnomalyStatusResolved, a.Status)
+		assert.Equal(t, models.SpendResolveBackInBand, a.ResolveReason)
+		assert.Equal(t, models.SpendAnomalyTypeHourly, a.Type)
+		topics := eventsOf(t, db, a.ID)
+		want := []string{TopicOpened, TopicResolved}
+		if count(topics, TopicEscalated) == 1 {
+			want = []string{TopicOpened, TopicEscalated, TopicResolved}
+		}
+		require.Equal(t, want, topics)
 		for _, r := range outbox(t, db) {
-			if r.AnomalyID == app[0].ID && r.Topic == TopicResolved {
+			if r.AnomalyID == a.ID && r.Topic == TopicResolved {
 				assert.Equal(t, ResolveBackInBand, decode(t, r).ResolveReason)
 			}
 		}
+	})
+}
+
+// .126: when the spike makes the whole day breach, its last hour (23) is not
+// a resolve either: the daily run of the same instant (00:05) judges the
+// completed day over its band. The anomaly resolves on the first quiet hour
+// of the next day, with no escalated reopen by the daily run.
+func TestS2SpikeDayOverItsBandHoldsTheResolveUntilTheNextDay_Postgres(t *testing.T) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := storeScenario(t, db, "loop", nil)
+		// Three times the spike hours' records: the day as a whole goes over
+		// its daily band, the quiet hours after the spike stay in band.
+		var spike []models.LLMChatRecord
+		require.NoError(t, db.Where("time_stamp >= ? AND time_stamp < ?", s.ds.EventStart, s.ds.EventEnd).Find(&spike).Error)
+		require.NotEmpty(t, spike)
+		for range 2 {
+			copies := make([]models.LLMChatRecord, len(spike))
+			for i, r := range spike {
+				r.Model = gorm.Model{}
+				r.ID = 0
+				copies[i] = r
+			}
+			require.NoError(t, db.CreateInBatches(copies, 500).Error)
+		}
+		s.run(t)
+		var app []models.SpendAnomaly
+		require.NoError(t, db.Where("scope_type = ?", "app").Find(&app).Error)
+		require.Len(t, app, 1)
+		id := app[0].ID
+
+		nextDay := s.ds.EventStart.Truncate(24 * time.Hour).Add(24 * time.Hour)
+		var daily bool
+		for at := s.ds.EventEnd.Add(time.Hour + EvalGrace); !at.After(nextDay.Add(EvalGrace)); at = at.Add(time.Hour) {
+			res, err := s.ev.RunAt(context.Background(), at)
+			require.NoError(t, err)
+			for _, r := range res {
+				daily = daily || r.Kind == RunDaily && len(r.Candidates) > 0
+			}
+		}
+		require.True(t, daily, "the completed day is over its band")
+		var a models.SpendAnomaly
+		require.NoError(t, db.First(&a, id).Error)
+		assert.Equal(t, models.SpendAnomalyStatusOpen, a.Status, "hour 23 does not resolve while its day breaches")
+
+		_, err := s.ev.RunAt(context.Background(), nextDay.Add(time.Hour+EvalGrace))
+		require.NoError(t, err)
+		require.NoError(t, db.First(&a, id).Error)
+		assert.Equal(t, models.SpendAnomalyStatusResolved, a.Status)
+		assert.Equal(t, models.SpendResolveBackInBand, a.ResolveReason)
+		topics := eventsOf(t, db, id)
+		require.NotEmpty(t, topics)
+		assert.Equal(t, TopicOpened, topics[0])
+		assert.Equal(t, TopicResolved, topics[len(topics)-1])
+		assert.Equal(t, 1, count(topics, TopicResolved), "%v", topics)
+		assert.LessOrEqual(t, count(topics, TopicEscalated), 1, "%v", topics)
 	})
 }
 
