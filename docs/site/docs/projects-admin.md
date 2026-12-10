@@ -193,4 +193,4 @@ Without Enterprise, Access > Projects opens an upgrade prompt, Settings > Projec
 
 ## API
 
-The admin endpoints are under `/api/v1/projects`, `/api/v1/project-invites`, `/api/v1/project-settings` `/api/v1/analytics/projects` and `/api/v1/analytics/users/{id}/projects`. The generated API reference (Swagger, in `docs/swagger/`) lists every endpoint with its request and response shapes.
+The admin endpoints are under `/api/v1/projects`, `/api/v1/project-invites`, `/api/v1/project-settings`, `/api/v1/analytics/projects` and `/api/v1/analytics/users/{id}/projects`. The generated API reference (Swagger, in `docs/swagger/`) lists every endpoint with its request and response shapes.
