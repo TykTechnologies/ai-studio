@@ -108,7 +108,7 @@ A request that uses both methods gets `invalid_request`. A public client sends o
 
 From 2.4 the token endpoint holds a client to what it registered:
 
-- **The registered method only.** A client uses the `token_endpoint_auth_method` it registered (`client_secret_post` by default). Any other method gets `401 invalid_client`, as does a wrong or missing secret.
+- **Public or confidential, as registered.** A client registered with `token_endpoint_auth_method: none` is public: it must not send a secret. A client registered with `client_secret_basic` or `client_secret_post` is confidential: it must authenticate with its secret, and may use either of the two methods, whichever it registered. Some clients, such as the MCP TypeScript SDK, register one method and send the other. When registration names no method, AI Studio stores `client_secret_basic` (RFC 7591 section 2). A secret that is wrong or missing, or sent by a public client, gets `401 invalid_client`.
 - **The registered grant types only.** Registration stores `grant_types`. When the request names none, AI Studio stores `authorization_code` and `refresh_token`. A client that registered only `authorization_code` gets `400 unauthorized_client` when it tries to refresh.
 - **Registration checks both.** An unknown method or grant type, or `grant_types` without `authorization_code`, gets `400 invalid_client_metadata`. The registration response returns the stored values.
 - **Basic failures are challenged.** When a client authenticated with an `Authorization: Basic` header and failed, the `401 invalid_client` answer carries `WWW-Authenticate: Basic realm="oauth"` (RFC 6749 section 5.2).
@@ -131,7 +131,7 @@ A token response looks like this:
 }
 ```
 
-- **Access token** (`mcpat_` followed by 64 hex characters). It is valid for `OAUTH_ACCESS_TOKEN_TTL` (default `1h`), and `expires_in` gives that lifetime in seconds. It is bound to the client, the user who consented and the App they picked. It works only on the `/tools/{slug}/…` routes of the App's tools that have MCP access. LLM, datasource and `/ai` routes refuse it, and an expired token gets `401`.
+- **Access token** (`mcpat_` followed by 64 hex characters). It is valid for `OAUTH_ACCESS_TOKEN_TTL` (default `1h`), and `expires_in` gives that lifetime in seconds. It is bound to the client, the user who consented and the App they picked. It works only on the MCP endpoints (`/tools/{slug}/mcp`, `/tools/{slug}/mcp/sse` and `/tools/{slug}/mcp/message`) of the App's tools that have MCP access. The REST tool route `/tools/{slug}`, and the LLM, datasource and `/ai` routes, refuse it with `401`, as they do an expired token.
 - **Refresh token** (`mcprt_` followed by 64 hex characters). It is valid for `OAUTH_REFRESH_TOKEN_TTL` (default `720h`, 30 days) and can be used once.
 
 AI Studio stores only the SHA-256 hash of each token. Both lifetimes are set in [Configuration](./configuration.md#mcp-oauth-tokens). The response carries `Cache-Control: no-store`.
@@ -163,7 +163,8 @@ Revoked access tokens stop working at once, on AI Studio and on [edges](#edges).
 
 AI Studio also revokes tokens when the access they rest on ends:
 
-- **The App's key is deactivated, regenerated or deleted.** This includes a member App's key rotated or suspended by its project, and an App that is deleted. All tokens issued for that App are revoked. Activating the key again does not bring them back: the user signs in again.
+- **The App's key is deactivated, regenerated or deleted.** This includes a member App's key rotated or suspended by its project. All tokens issued for that App are revoked. Activating the key again does not bring them back: the user signs in again.
+- **The App is deactivated or deleted.** All tokens issued for that App are revoked. Activating the App again does not bring them back.
 - **The user is disabled or deleted.** All tokens issued to that user are revoked.
 
 On edges these tokens stop working when the `oauth.tokens.revoked` event arrives, normally within a second or two. An edge that misses the event drops them at its next configuration snapshot, or when they expire (`OAUTH_ACCESS_TOKEN_TTL`, 1 hour by default), whichever comes first.
