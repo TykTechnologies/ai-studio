@@ -24,6 +24,8 @@ This page is for people who build or configure such clients, and for administrat
 5. **Token.** The client posts the code with its `code_verifier` to `/oauth/token`. A code can be exchanged once, within 10 minutes. The answer is a short-lived access token and a refresh token (see [Tokens](#tokens)).
 6. **Refresh.** Before the access token expires, the client exchanges the refresh token for new tokens (see [Refreshing](#refreshing)).
 
+With debug logging on, AI Studio logs each request's path and query. The values of `code`, `code_challenge`, `code_verifier` and `state` are logged as `REDACTED`. So is the value of any query parameter whose name contains `token`, `secret`, `password`, `passwd`, `key`, `signature`, `credential` or `auth`, on every route, which covers `client_secret`, `refresh_token`, `access_token` and the password-reset and email-verification `token`. A query that cannot be parsed is logged as `?REDACTED`.
+
 ## Resource metadata and the SSE endpoint
 
 - **Protected resource metadata.** `/.well-known/oauth-protected-resource`, and the `resource_metadata` in a `401`'s `WWW-Authenticate` header (RFC 9728), name the resource from configuration: `PROXY_OAUTH_METADATA_URL`, or `PROXY_URL`. From 2.4 they never use the request's `Host` or `X-Forwarded-Proto`, which the caller chooses; with neither setting usable the metadata endpoint answers `500` and names `PROXY_URL`. Set `PROXY_URL` to the address your MCP clients reach.
@@ -47,12 +49,25 @@ The redirect URI is where the authorization code is sent, so registration accept
 |---|---|---|
 | `https` with a host | yes | `https://client.example.com/oauth/callback` |
 | `http` on a loopback host: `localhost`, `127.0.0.0/8` or `[::1]`, any port | yes | `http://127.0.0.1:33418/callback` |
-| A private-use scheme (RFC 8252) | yes | `cursor://anysphere.cursor-retrieval/oauth/callback`, `com.example.app:/oauth2redirect` |
+| A private-use scheme in reverse-domain form (RFC 8252 section 7.1) | yes | `com.example.app:/oauth2redirect` |
+| The private-use schemes of known MCP clients: `cursor:`, `vscode:`, `vscode-insiders:` | yes | `cursor://anysphere.cursor-retrieval/oauth/callback` |
+| A private-use scheme listed in `OAUTH_EXTRA_REDIRECT_SCHEMES` | yes | |
+| Any other private-use scheme | no | `chrome-extension://…`, `myapp:/callback` |
 | `http` on any other host | no | `http://client.example.com/callback` |
 | `javascript:`, `data:`, `file:`, `vbscript:`, `blob:`, `about:`, `filesystem:`, `view-source:`, `jar:` | no | |
 | Schemes a browser or website handles: `web+…`, `ws:`, `wss:`, `ftp:`, `intent:`, `mailto:` | no | |
 | A URI with user information (`https://good.example.com@evil.example.com/`) | no | |
 | A relative URI, or one with a fragment (`#…`) or a comma | no | |
+
+Scheme names are case-insensitive (RFC 3986), so `Cursor:` is the same scheme as `cursor:`.
+
+A private-use scheme is handled by whichever installed application claims it, so a short scheme such as `myapp:` could be claimed by another application on the user's machine. To accept a client that uses such a scheme, list it in `OAUTH_EXTRA_REDIRECT_SCHEMES`, separated by commas, with or without the trailing colon:
+
+```bash
+OAUTH_EXTRA_REDIRECT_SCHEMES=myapp,otherapp:
+```
+
+The rows marked "no" in the table still apply to listed schemes. AI Studio refuses to start when the list holds something that is not a URI scheme, `http`, `https`, a `web+` scheme or one of the schemes the table always refuses.
 
 A refused registration gets `400` with the RFC 7591 error `invalid_redirect_uri` and a description naming the URI and the rule it broke. At authorize, the `redirect_uri` must match a registered one exactly.
 
@@ -70,7 +85,7 @@ OAUTH_REGISTRATION_POLICY=allowlist
 OAUTH_REGISTRATION_REDIRECT_HOSTS=localhost,127.0.0.1,cursor:,vscode:
 ```
 
-A redirect URI must still pass the rules in the table. AI Studio refuses to start when `OAUTH_REGISTRATION_POLICY` is set to anything other than `open` or `allowlist`, or when it is `allowlist` with an empty host list. The allowlist is checked at registration, at authorize and at the token endpoint, so turning it on also stops registered clients whose redirect URIs it does not list.
+A redirect URI must still pass the rules in the table, so a listed scheme that is not reverse-domain or built in must also be in `OAUTH_EXTRA_REDIRECT_SCHEMES`; AI Studio refuses to start otherwise and names that variable. AI Studio also refuses to start when `OAUTH_REGISTRATION_POLICY` is set to anything other than `open` or `allowlist`, or when it is `allowlist` with an empty host list. The allowlist is checked at registration, at authorize and at the token endpoint, so turning it on also stops registered clients whose redirect URIs it does not list.
 
 ## The consent page
 
