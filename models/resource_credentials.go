@@ -64,6 +64,27 @@ func writesStruct(tx *gorm.DB) bool {
 	return reflect.Indirect(reflect.ValueOf(tx.Statement.Dest)).Kind() != reflect.Map
 }
 
+// EncryptCredentialUpdates puts the credential columns of table in a
+// column update (Model(...).Updates(updates)) in their stored form: such an
+// update runs no BeforeSave. id is the row updated. updates is changed in
+// place.
+func EncryptCredentialUpdates(table string, id uint, updates map[string]interface{}) error {
+	for _, c := range resourceCredentials {
+		if c.table != table {
+			continue
+		}
+		v, ok := updates[c.column].(string)
+		if !ok {
+			continue
+		}
+		if err := c.encrypt(id, &v); err != nil {
+			return err
+		}
+		updates[c.column] = v
+	}
+	return nil
+}
+
 // BeforeSave encrypts the datasource's API key (see resourceCredential).
 func (d *Datasource) BeforeSave(tx *gorm.DB) error {
 	if !writesStruct(tx) {
