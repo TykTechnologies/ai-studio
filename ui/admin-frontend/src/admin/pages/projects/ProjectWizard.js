@@ -30,7 +30,7 @@ import { workspaceFieldError } from '../../components/workspaces/workspaceFields
 import ProjectAssetPicker from '../../components/projects/ProjectAssetPicker';
 import ProjectRolesField, { roleCandidates } from '../../components/projects/ProjectRolesField';
 import useProjectAssetOptions from '../../components/projects/useProjectAssetOptions';
-import { validateDetails } from '../../components/projects/projectFormat';
+import { parseEmails, validateDetails } from '../../components/projects/projectFormat';
 import EnterpriseFeatureBadge from '../../components/common/EnterpriseFeatureBadge';
 import apiClient from '../../utils/apiClient';
 import { listAll } from '../../utils/listAll';
@@ -49,9 +49,8 @@ export const STEPS = ['Details', 'Assets', 'Budget', 'Invite'];
 
 const PREVIEW_DEBOUNCE_MS = 400;
 
-/** The emails typed into the Invite step: split on commas, spaces and new lines. */
-export const parseEmails = (text) =>
-  Array.from(new Set((text || '').split(/[\s,;]+/).map((e) => e.trim().toLowerCase()).filter(Boolean)));
+// The emails typed into the Invite step (shared with the Invites tab).
+export { parseEmails };
 
 /** The PATCH attributes of the Budget step. */
 export const budgetAttributes = ({ monthly_budget: ceiling, budget_period: period, enforcement, default_member_allocation: alloc }) => ({

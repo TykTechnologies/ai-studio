@@ -18,3 +18,7 @@ export const validateDetails = ({ name, budget_code: code }) => {
   return errors;
 };
 
+
+/** Email addresses typed into an invite form: split on commas, spaces and new lines, lower-cased, once each. */
+export const parseEmails = (text) =>
+  Array.from(new Set((text || '').split(/[\s,;]+/).map((e) => e.trim().toLowerCase()).filter(Boolean)));
