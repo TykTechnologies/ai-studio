@@ -165,12 +165,15 @@ const SettingsTab = ({ settings, onSaved }) => {
             <TableBody>
               {rows.map((r) => {
                 const f = floors[r.currency];
-                const inEffect = (v) =>
-                  f ? `${formatAmount("cost", r.currency, v)}${f.source === "override" ? " (override)" : ""}` : "Not computed yet";
+                // source is per currency; whether a cell is overridden is per
+                // granularity, from the saved overrides.
+                const saved = (a.floor_overrides || {})[r.currency] || {};
+                const inEffect = (g) =>
+                  f ? `${formatAmount("cost", r.currency, f[g])}${saved[g] != null ? " (override)" : ""}` : "Not computed yet";
                 return (
                   <TableRow key={r.currency}>
                     <TableCell>{r.currency}</TableCell>
-                    <TableCell>{inEffect(f?.hourly)}</TableCell>
+                    <TableCell>{inEffect("hourly")}</TableCell>
                     <TableCell>
                       <TextField
                         size="small"
@@ -182,7 +185,7 @@ const SettingsTab = ({ settings, onSaved }) => {
                         helperText={errors[`${r.currency}.hourly`]}
                       />
                     </TableCell>
-                    <TableCell>{inEffect(f?.daily)}</TableCell>
+                    <TableCell>{inEffect("daily")}</TableCell>
                     <TableCell>
                       <TextField
                         size="small"
