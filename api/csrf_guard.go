@@ -94,7 +94,8 @@ func csrfGuard(csrfMiddleware func(http.Handler) http.Handler) gin.HandlerFunc {
 		// signature, the audience restriction, the bearer subject
 		// confirmation and the Destination. IdP-initiated responses are
 		// accepted (TIB sets AllowIDPInitiated), so there is no InResponseTo
-		// check.
+		// check, and SAML login CSRF (an attacker's signed response posted
+		// into a victim's browser) remains; deferred bead ih6c tracks it.
 		if isSAMLACSPath(c.Request.URL.Path) {
 			c.Next()
 			return
