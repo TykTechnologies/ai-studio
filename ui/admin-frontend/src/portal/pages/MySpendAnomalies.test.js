@@ -90,6 +90,25 @@ describe("MySpendAnomalies", () => {
     );
   });
 
+  it("keeps the current tab's list when an earlier tab's response arrives last", async () => {
+    let resolveAll;
+    mySpendAnomalyService.list
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveAll = resolve)))
+      .mockResolvedValueOnce({
+        data: [anomaly(9, { scope_name: "Resolved bot", status: "resolved" })],
+        meta: { total_count: 1 },
+      });
+    renderList();
+    await userEvent.click(screen.getByRole("tab", { name: "Resolved" }));
+    expect(await screen.findByText("App: Resolved bot")).toBeInTheDocument();
+
+    resolveAll({ data: [anomaly(7, { scope_name: "Stale bot" })], meta: { total_count: 1 } });
+    await waitFor(() => expect(mySpendAnomalyService.list).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.getByText("App: Resolved bot")).toBeInTheDocument();
+    expect(screen.queryByText("App: Stale bot")).not.toBeInTheDocument();
+  });
+
   it("opens the detail from a row, by click or keyboard", async () => {
     mySpendAnomalyService.list.mockResolvedValue({ data: [anomaly(7)], meta: { total_count: 1 } });
     renderList();
