@@ -14,6 +14,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/governed_metadata"
+	"github.com/TykTechnologies/midsommar/v2/services/group_access"
 	"github.com/TykTechnologies/midsommar/v2/services/pushes"
 	"github.com/TykTechnologies/midsommar/v2/services/rbac"
 	"github.com/stretchr/testify/assert"
@@ -68,6 +69,7 @@ func SetupTestService(db *gorm.DB) *services.Service {
 		// Enterprise builds get the real service (factory registered via init), CE the stub.
 		GovernedMetadataService: governed_metadata.NewService(db, governed_metadata.Deps{}),
 		RBAC:                    rbac.NewService(db),
+		GroupAccessService:      group_access.NewService(db),
 	}
 	// Budget and team budget services, wired together as in production.
 	svc.InitBudgets(notificationService)

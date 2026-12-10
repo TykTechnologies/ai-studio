@@ -612,7 +612,7 @@ func (a *API) testFilter(c *gin.Context) {
 		// Only an administrator may test with the "Allow internal host"
 		// switch on, as only one may save it.
 		allow := guardrailAllowInternalHost(input.Config)
-		if _, ok := allowInternalHostUpdate(c, false, &allow); !ok {
+		if _, ok := allowInternalHostUpdate(c, false, &allow, false); !ok {
 			return
 		}
 		// A socket endpoint is tested only when the operator allows it,
@@ -641,6 +641,16 @@ func (a *API) testFilter(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 	defer cancel()
 	scriptInput.Ctx = ctx
+	// The test's input (and its context) is the caller's, so its scope is
+	// set here rather than read from it (E-M1): the saved filter's
+	// Workspace and the floor of the LLMs it guards, or the Default
+	// Workspace for an unsaved script.
+	scope, err := a.filterTestScope(input.FilterID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, FilterTestOutput{Success: false, Error: "could not resolve the filter's scope"})
+		return
+	}
+	scriptInput.Scope = scope
 
 	// Channel to receive result
 	resultChan := make(chan struct {
@@ -728,4 +738,36 @@ func mapToScriptInput(inputMap map[string]interface{}) (*scripting.ScriptInput, 
 func guardrailAllowInternalHost(cfg map[string]interface{}) bool {
 	v, _ := cfg["allow_internal_host"].(bool)
 	return v
+}
+
+// filterTestScope is the ScriptScope of a filter Test run: the saved
+// filter's Workspace, with a privacy floor of the highest score among the
+// LLMs it guards (any of whose traffic it may see), or the Default Workspace
+// and no floor for an unsaved script.
+func (a *API) filterTestScope(filterID uint) (*scripting.ScriptScope, error) {
+	def, err := a.service.DefaultWorkspaceID()
+	if err != nil {
+		return nil, err
+	}
+	scope := &scripting.ScriptScope{WorkspaceID: def, DefaultWorkspaceID: def}
+	if filterID == 0 {
+		return scope, nil
+	}
+	f, err := a.service.GetFilterByID(filterID)
+	if err != nil {
+		return nil, err
+	}
+	scope.FilterID = f.ID
+	scope.WorkspaceID = models.EffectiveWorkspaceID(f.WorkspaceID, def)
+	var floor *int
+	if err := a.service.DB.Model(&models.LLM{}).
+		Joins("JOIN llm_filters ON llm_filters.llm_id = llms.id").
+		Where("llm_filters.filter_id = ?", filterID).
+		Select("MAX(llms.privacy_score)").Scan(&floor).Error; err != nil {
+		return nil, err
+	}
+	if floor != nil {
+		scope.MinPrivacyScore = *floor
+	}
+	return scope, nil
 }

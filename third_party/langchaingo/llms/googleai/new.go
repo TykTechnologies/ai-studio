@@ -5,6 +5,7 @@ package googleai
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/callbacks"
@@ -47,6 +48,16 @@ func New(ctx context.Context, opts ...Option) (*GoogleAI, error) {
 	if clientOptions.ThoughtSignatures {
 		// Tyk: carry Gemini 3 thought signatures (WithThoughtSignatures).
 		o, err := SignatureHTTPClientOption(ctx, clientOptions.ClientOptions)
+		if err != nil {
+			return gi, err
+		}
+		clientOptions.ClientOptions = append(clientOptions.ClientOptions, o)
+		gi.opts = clientOptions
+	} else if clientOptions.APIKey && !clientOptions.OwnHTTPClient {
+		// Tyk: an API key client (embeddings) builds its HTTP client too, so
+		// the key goes in a header and never in the URL its errors quote
+		// (restHTTPClientOption).
+		o, err := restHTTPClientOption(ctx, http.DefaultTransport, clientOptions.ClientOptions)
 		if err != nil {
 			return gi, err
 		}

@@ -88,6 +88,16 @@ func TestStudioEmbeddedUnderABasePath(t *testing.T) {
 	assert.Equal(t, srv.URL+"/ai-studio", metadata.Issuer)
 	assert.Equal(t, srv.URL+"/ai-studio/oauth/authorize", metadata.AuthorizationEndpoint)
 
+	// Standalone (no host mux), Studio serves the RFC 8414 path itself when a
+	// proxy forwards it without the prefix, rather than the SPA fallback.
+	rr := httptest.NewRecorder()
+	s.HTTPHandler().ServeHTTP(rr, httptest.NewRequest("GET", "/.well-known/oauth-authorization-server/ai-studio", nil))
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Header().Get("Content-Type"), "application/json")
+	metadata.Issuer = ""
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &metadata))
+	assert.Equal(t, srv.URL+"/ai-studio", metadata.Issuer)
+
 	// Log in: the session and CSRF cookies are scoped to the base path.
 	user := &models.User{Email: "admin@example.com", Name: "Admin", IsAdmin: true, EmailVerified: true}
 	require.NoError(t, user.SetPassword("Passw0rd!Passw0rd"))

@@ -225,6 +225,18 @@ func validateSpec(doc libopenapi.Document) error {
 	return nil
 }
 
+// SpecBaseURL is the base URL a client of specBytes calls (its first
+// server), the host a tool's "Allow internal host" switch exempts; "" when
+// the spec does not parse or names no server.
+func SpecBaseURL(specBytes []byte) string {
+	doc, err := libopenapi.NewDocumentWithConfiguration(specBytes, &datamodel.DocumentConfiguration{})
+	if err != nil {
+		return ""
+	}
+	u, _ := getBaseURLFromSpec(doc)
+	return u
+}
+
 func getBaseURLFromSpec(doc libopenapi.Document) (string, error) {
 	model, err := doc.BuildV3Model()
 	if err != nil {
@@ -441,9 +453,10 @@ func (c *Client) CallOperationWithContext(ctx context.Context, operationId strin
 // operationLocation records where an operation lives in the spec, so a lookup
 // by operation ID does not have to walk the document.
 type operationLocation struct {
-	operation *v3.Operation
-	path      string
-	method    string // upper-case HTTP method, e.g. "GET"
+	operation  *v3.Operation
+	path       string
+	method     string          // upper-case HTTP method, e.g. "GET"
+	pathParams []*v3.Parameter // parameters the path item declares for all its operations
 }
 
 // pathItemOperations returns a path item's operations paired with their HTTP
@@ -494,9 +507,10 @@ func (c *Client) operationLocations() (map[string]*operationLocation, error) {
 				}
 
 				index[entry.operation.OperationId] = &operationLocation{
-					operation: entry.operation,
-					path:      path,
-					method:    entry.method,
+					operation:  entry.operation,
+					path:       path,
+					method:     entry.method,
+					pathParams: pair.Value().Parameters,
 				}
 			}
 		}
@@ -505,6 +519,44 @@ func (c *Client) operationLocations() (map[string]*operationLocation, error) {
 	})
 
 	return c.operationIndex, c.operationIndexErr
+}
+
+// DeclaredHeaders returns the headers an operation declares as header
+// parameters (its own, or its path's), keyed by canonical name; any other
+// header in headers is dropped. Callers apply it to headers a client or a
+// model supplied, before the tool's input filters run, so a header the spec
+// never asked for (X-Forwarded-For, an identity or tenant header) cannot
+// reach the tool. Headers the gateway or a filter sets afterwards are not
+// affected. The W3C trace context headers traceparent and baggage are kept
+// too: the call reduces them as it does any caller's (tracestate dropped,
+// baggage limited to the allowlist), so a caller can continue its trace.
+func (c *Client) DeclaredHeaders(operationId string, headers map[string][]string) (map[string][]string, error) {
+	if len(headers) == 0 {
+		return headers, nil
+	}
+	index, err := c.operationLocations()
+	if err != nil {
+		return nil, err
+	}
+	location, ok := index[operationId]
+	if !ok {
+		return nil, fmt.Errorf("operation not found: %s", operationId)
+	}
+	declared := map[string]bool{"Traceparent": true, "Baggage": true}
+	for _, params := range [][]*v3.Parameter{location.pathParams, location.operation.Parameters} {
+		for _, param := range params {
+			if param != nil && strings.EqualFold(param.In, "header") && param.Name != "" {
+				declared[http.CanonicalHeaderKey(param.Name)] = true
+			}
+		}
+	}
+	kept := make(map[string][]string, len(headers))
+	for k, v := range headers {
+		if name := http.CanonicalHeaderKey(k); declared[name] {
+			kept[name] = append(kept[name], v...)
+		}
+	}
+	return kept, nil
 }
 
 func (c *Client) findOperation(operationId string) (*v3.Operation, string, string, error) {

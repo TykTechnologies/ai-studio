@@ -20,4 +20,8 @@ type AccessToken struct {
 	// Nullable so pre-existing rows migrate, but a token without it authorises
 	// nothing - see the OAuth branch of proxy.CredentialValidator.
 	AppID *uint `gorm:"column:app_id;index"`
+	// FamilyID links the token to the refresh tokens issued with it from
+	// one authorization code (RefreshToken.FamilyID), so a reused code or
+	// refresh token revokes it. Empty for tokens issued before families.
+	FamilyID string `gorm:"type:varchar(36);index"`
 }

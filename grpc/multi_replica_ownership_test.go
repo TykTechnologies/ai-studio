@@ -31,7 +31,13 @@ type fakeEdgeStream struct {
 }
 
 func newFakeEdgeStream() *fakeEdgeStream {
-	ctx, cancel := context.WithCancel(context.Background())
+	return newFakeEdgeStreamCtx(edgeCtx("default"))
+}
+
+// newFakeEdgeStreamCtx is a stream whose context is parent's (an edge
+// identity: see edgeCtx).
+func newFakeEdgeStreamCtx(parent context.Context) *fakeEdgeStream {
+	ctx, cancel := context.WithCancel(parent)
 	return &fakeEdgeStream{ctx: ctx, cancel: cancel, in: make(chan *pb.EdgeMessage, 16)}
 }
 
@@ -81,7 +87,7 @@ func replicaServer(t *testing.T, db *gorm.DB, nodeID string) *ControlServer {
 // connection would) and waits for the server's handler to finish.
 func connect(t *testing.T, server *ControlServer, edgeID, namespace string) (*fakeEdgeStream, func()) {
 	t.Helper()
-	stream := newFakeEdgeStream()
+	stream := newFakeEdgeStreamCtx(tokenCtx(server, namespace))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -119,7 +125,7 @@ func streamEdgeRow(t *testing.T, db *gorm.DB, edgeID string) models.EdgeInstance
 
 func registerEdge(t *testing.T, server *ControlServer, edgeID, namespace string) {
 	t.Helper()
-	_, err := server.RegisterEdge(context.Background(), &pb.EdgeRegistrationRequest{EdgeId: edgeID, EdgeNamespace: namespace, Version: "test"})
+	_, err := server.RegisterEdge(tokenCtx(server, namespace), &pb.EdgeRegistrationRequest{EdgeId: edgeID, EdgeNamespace: namespace, Version: "test"})
 	require.NoError(t, err)
 }
 
@@ -182,6 +188,7 @@ func TestConfigChangeOnAnyReplicaMarksAllNamespacesPending(t *testing.T) {
 	db := setupTestDB(t)
 	a := replicaServer(t, db, "node-a")
 	b := replicaServer(t, db, "node-b")
+	b.edgeManagementService = passthroughNamespaces{} // Enterprise: namespaces kept
 
 	// Edges in two namespaces, streaming to B; one more, offline.
 	for _, e := range []struct{ id, ns string }{{"edge-ns1", "ns1"}, {"edge-default", "default"}, {"edge-offline", "ns2"}} {

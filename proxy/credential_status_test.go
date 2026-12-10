@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 )
 
 // credentialErrService lets a test decide what GetCredentialBySecret answers,
@@ -223,6 +224,23 @@ func TestInactiveAppFromCredentialCheckIsForbidden(t *testing.T) {
 		assert.Contains(t, body, "app is inactive")
 		assert.Empty(t, hdr.Get("Retry-After"))
 	}
+}
+
+// A personal key on a Microgateway without full credential sync: the
+// control plane says so, and the gateway refuses it as such (403
+// personal_keys_unavailable), not as a bad key (midsommar-clean-uise.143).
+func TestPersonalKeyUnavailableFromCredentialCheckIsForbidden(t *testing.T) {
+	f := newStatusFixture(t)
+	f.svc.credErr = fmt.Errorf("get credential: %w", fmt.Errorf("invalid token: %w", projects.ErrPersonalKeysUnavailable))
+
+	for _, auth := range []func(*http.Request){bearer("status-secret"), rawAuthorization("status-secret")} {
+		code, hdr, body := f.do(t, "/ai/"+f.grantedSlug+"/v1/chat/completions", auth)
+		assert.Equal(t, http.StatusForbidden, code, "body: %s", body)
+		assert.Contains(t, body, string(projects.CodePersonalKeysUnavailable))
+		assert.Contains(t, body, "full credential sync")
+		assert.Empty(t, hdr.Get("WWW-Authenticate"))
+	}
+	assert.Equal(t, int64(0), f.upstreamHits.Load())
 }
 
 // A plain rejection keeps its 401.

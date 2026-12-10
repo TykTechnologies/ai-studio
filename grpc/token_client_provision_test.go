@@ -52,7 +52,7 @@ func TestProvisionTokenClient_BoundClients(t *testing.T) {
 	live := tokenClientApp(t, db, "live", "", models.TokenBindingApproved)
 	tokenClientApp(t, db, "pending", "", models.TokenBindingPending)
 	tokenClientApp(t, db, "elsewhere", "eu", models.TokenBindingApproved)
-	ctx := context.Background()
+	ctx := edgeCtx("default")
 
 	resp, err := server.ProvisionTokenClient(ctx, provisionRequest("live"))
 	require.NoError(t, err)
@@ -87,7 +87,7 @@ func TestProvisionTokenClient_Provisioner(t *testing.T) {
 	bindingIssuer(t, db)
 	prov := &fakeProvisioner{}
 	server.SetTokenClientProvisioner(prov)
-	ctx := context.Background()
+	ctx := edgeCtx("default")
 
 	// A new client provisioned live.
 	prov.answer = func(req tokenauth.ProvisionRequest) (*tokenauth.ProvisionResult, error) {
@@ -155,17 +155,17 @@ func TestProvisionTokenClient_Provisioner(t *testing.T) {
 // REFUSED and learns nothing about the App. (Visor on #1286)
 func TestProvisionTokenClient_PendingIsNamespaced(t *testing.T) {
 	server, db := setupTestServer(t, nil)
+	server.edgeManagementService = passthroughNamespaces{} // Enterprise: namespaces kept
 	t.Cleanup(server.Stop)
 	bindingIssuer(t, db)
 	tokenClientApp(t, db, "a-client", "team-a", models.TokenBindingPending)
-	ctx := context.Background()
 	for _, ns := range []string{"team-a", "team-b"} {
 		require.NoError(t, db.Create(&models.EdgeInstance{EdgeID: "edge-" + ns, Namespace: ns}).Error)
 	}
 	ask := func(edgeNamespace string) *pb.ProvisionTokenClientResponse {
 		req := provisionRequest("a-client")
 		req.EdgeId, req.EdgeNamespace = "edge-"+edgeNamespace, edgeNamespace
-		resp, err := server.ProvisionTokenClient(ctx, req)
+		resp, err := server.ProvisionTokenClient(edgeCtx(edgeNamespace), req)
 		require.NoError(t, err)
 		return resp
 	}

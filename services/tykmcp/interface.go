@@ -35,7 +35,7 @@ var (
 	ErrURLPolicy             = errors.New("url is not allowed by the Tyk Dashboard URL policy")
 	ErrValidation            = errors.New("invalid input")
 	ErrCapabilityUnavailable = errors.New("the Tyk Dashboard connection does not permit this operation")
-	ErrSameActivator         = errors.New("a connection must be activated by a different administrator than the one who created it")
+	ErrSameActivator         = errors.New("a connection must be activated by a different administrator than the one who created it (set TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR=false to let one administrator activate their own connections)")
 	ErrDashboard             = errors.New("tyk dashboard request failed")
 	ErrDashboardConflict     = errors.New("the definition changed on the Tyk Dashboard since it was loaded; reload and retry")
 	ErrInvalidBundle         = errors.New("the policy bundle is invalid")

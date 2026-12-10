@@ -27,3 +27,15 @@ it('keeps locked roles selected and disabled', () => {
   fireEvent.click(screen.getByTestId('role-option-3'));
   expect(onChange).toHaveBeenLastCalledWith([4]);
 });
+
+// Project Lead and Coordinator are assigned on a project's page, never bound.
+it('does not offer project roles', () => {
+  const withProject = [
+    ...roles,
+    { id: '8', attributes: { name: 'Project Lead', slug: 'project-lead', is_system: true, project_role: true } },
+  ];
+  render(<RoleSelect value={[]} onChange={jest.fn()} roles={withProject} />);
+  fireEvent.mouseDown(screen.getByRole('combobox'));
+  expect(screen.getByTestId('role-option-3')).toBeInTheDocument();
+  expect(screen.queryByTestId('role-option-8')).toBeNull();
+});

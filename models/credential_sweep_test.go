@@ -117,7 +117,7 @@ func TestReencryptStoredCredentials_DoesNotRevertAConcurrentChange(t *testing.T)
 	require.NoError(t, l.Create(db))
 	stale := rawColumn(t, db, "llms", "api_key", l.ID)
 
-	changed := secrets.EncryptValue("sk-rotated-meanwhile")
+	changed := secrets.MustEncryptValue(t, "sk-rotated-meanwhile")
 	require.NoError(t, db.Session(&gorm.Session{NewDB: true}).Table("llms").Where("id = ?", l.ID).Update("api_key", changed).Error)
 
 	secrets.ForceFIPSModeForTest(t)

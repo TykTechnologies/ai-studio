@@ -34,7 +34,24 @@ const (
 	SystemRoleEditor        = "editor"
 	SystemRoleViewer        = "viewer"
 	SystemRoleAuditor       = "auditor"
+
+	// The project roles (DESIGN D13): listed read-only with the system
+	// roles, held through project_roles on assigned projects only, never
+	// through a role binding (not editable, clonable or bindable).
+	SystemRoleProjectLead        = "project-lead"
+	SystemRoleProjectCoordinator = "project-coordinator"
 )
+
+// IsProjectRoleSlug reports whether slug names one of the project roles,
+// which are never bound through role bindings.
+func IsProjectRoleSlug(slug string) bool {
+	return slug == SystemRoleProjectLead || slug == SystemRoleProjectCoordinator
+}
+
+// ProjectRoleSlugs are the slugs of the project roles.
+func ProjectRoleSlugs() []string {
+	return []string{SystemRoleProjectLead, SystemRoleProjectCoordinator}
+}
 
 // Role binding subject types.
 const (

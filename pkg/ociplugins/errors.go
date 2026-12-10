@@ -87,3 +87,14 @@ type ErrNetworkTimeout struct {
 func (e *ErrNetworkTimeout) Error() string {
 	return fmt.Sprintf("network timeout during %s with registry %q", e.Operation, e.Registry)
 }
+
+// ErrDigestRequired is returned for an OCI reference without a digest when
+// signatures cannot be verified (Community Edition): a tag can be moved to a
+// different artifact, so the plugin must be pinned to one.
+type ErrDigestRequired struct {
+	Reference string
+}
+
+func (e *ErrDigestRequired) Error() string {
+	return fmt.Sprintf("OCI plugin %s has no digest: this edition does not verify plugin signatures, so pin a digest (oci://registry/repo@sha256:...)", e.Reference)
+}

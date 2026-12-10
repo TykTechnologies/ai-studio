@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from "react";
-import { Link as RouterLink } from "react-router-dom";
+import { Link as RouterLink, useSearchParams } from "react-router-dom";
 import apiClient from "../utils/apiClient";
 import { formatBudgetDisplay } from "../utils/budgetFormatter";
 
@@ -18,6 +18,7 @@ import {
   TableRow,
   ToggleButton,
   ToggleButtonGroup,
+  Chip,
 } from "@mui/material";
 import {
   PrimaryButton,
@@ -124,7 +125,29 @@ const GetStartedWidget = ({ openChatRoomWizard, onClose }) => (
   </Box>
 );
 
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const ID = /^[1-9]\d*$/;
+
+/**
+ * The deep-link params of the page (a spend anomaly's analytics link):
+ * start_date and end_date (YYYY-MM-DD) set the range, and app_id or llm_id
+ * scope the token usage chart. Malformed values are ignored.
+ */
+export const analyticsLinkParams = (sp) => {
+  const get = (k) => (sp.get(k) || "").trim();
+  const out = { startDate: "", endDate: "", appId: "", llmId: "" };
+  if (DATE.test(get("start_date")) && DATE.test(get("end_date")) && get("start_date") <= get("end_date")) {
+    out.startDate = get("start_date");
+    out.endDate = get("end_date");
+  }
+  if (ID.test(get("app_id"))) out.appId = get("app_id");
+  else if (ID.test(get("llm_id"))) out.llmId = get("llm_id");
+  return out;
+};
+
 const Dashboard = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const link = useMemo(() => analyticsLinkParams(searchParams), [searchParams]);
   const [isWizardOpen, setIsWizardOpen] = useState(false);
   const [isChatRoomWizardOpen, setIsChatRoomWizardOpen] = useState(false);
 
@@ -158,12 +181,14 @@ const Dashboard = () => {
   };
 
   const [startDate, setStartDate] = useState(
-    new Date(new Date().getTime() - 7 * 24 * 60 * 60 * 1000)
-      .toISOString()
-      .split("T")[0],
+    () =>
+      link.startDate ||
+      new Date(new Date().getTime() - 7 * 24 * 60 * 60 * 1000)
+        .toISOString()
+        .split("T")[0],
   );
   const [endDate, setEndDate] = useState(
-    new Date().toISOString().split("T")[0],
+    () => link.endDate || new Date().toISOString().split("T")[0],
   );
   const [interactionType, setInteractionType] = useState(null);
 
@@ -175,9 +200,18 @@ const Dashboard = () => {
     setInteractionType(newValue);
   };
 
+  // Refetches when the App or LLM scope of a deep link is cleared.
   useEffect(() => {
     fetchData();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [link.appId, link.llmId]);
+
+  const clearLinkScope = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("app_id");
+    next.delete("llm_id");
+    setSearchParams(next, { replace: true });
+  };
 
   useEffect(() => {
     const hideGetStarted =
@@ -249,6 +283,8 @@ const Dashboard = () => {
           params: {
             start_date: startDate,
             end_date: endDate,
+            ...(link.appId && { app_id: link.appId }),
+            ...(link.llmId && { llm_id: link.llmId }),
           },
         }),
       ]);
@@ -680,6 +716,14 @@ const Dashboard = () => {
                   <Typography variant="h6" gutterBottom>
                     Token Usage Over Time
                   </Typography>
+                  {(link.appId || link.llmId) && (
+                    <Chip
+                      size="small"
+                      sx={{ mb: 1 }}
+                      label={link.appId ? `App #${link.appId} only` : `LLM #${link.llmId} only`}
+                      onDelete={clearLinkScope}
+                    />
+                  )}
                   {tokenUsageData ? (
                     <MemoizedLineChart
                       options={{

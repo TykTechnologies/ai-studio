@@ -1,6 +1,7 @@
 package models
 
 import (
+	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/fipsinfo"
@@ -62,6 +63,34 @@ const (
 // EdgeLicenseStateUnlicensed marks an edge whose namespace holds no licensed
 // slot (EdgeInstance.LicenseState).
 const EdgeLicenseStateUnlicensed = "unlicensed"
+
+// EdgeMetadataCapabilities is the registration metadata key under which an
+// edge lists its capabilities, comma-separated.
+const EdgeMetadataCapabilities = "capabilities"
+
+// EdgeCapabilityProjects: the edge resolves personal project keys and
+// X-Tyk-Project from synced project data (TAS-78/79). An edge without it
+// refuses personal keys.
+const EdgeCapabilityProjects = "projects_v1"
+
+// EdgeCapabilityPersonalKeys: the edge resolves personal project keys, which
+// it does only with full credential sync (EDGE_CREDENTIAL_SYNC=full). An
+// edge with projects_v1 but without it refuses personal keys with 403
+// personal_keys_unavailable (DESIGN section 9).
+const EdgeCapabilityPersonalKeys = "personal_keys_v1"
+
+// HasCapability reports whether the edge listed capability in its last
+// registration's metadata. Registration replaces the metadata, so an edge
+// downgraded to a release without it no longer reports it.
+func (e *EdgeInstance) HasCapability(capability string) bool {
+	v, _ := e.Metadata[EdgeMetadataCapabilities].(string)
+	for _, c := range strings.Split(v, ",") {
+		if strings.TrimSpace(c) == capability {
+			return true
+		}
+	}
+	return false
+}
 
 // Edge sync status constants
 const (
@@ -166,14 +195,23 @@ func (e *EdgeInstance) CleanupStaleEdges(db *gorm.DB, maxAge time.Duration) erro
 		Update("status", EdgeStatusDisconnected).Error
 }
 
-// UpdateSyncStatus updates the sync status for an edge
+// UpdateSyncStatus updates the sync status for an edge. e holds the edge's
+// stored state, which the update is compared with.
+//
+// The ack time (last_sync_ack, a pending-changes baseline when the
+// namespace has no recorded push) advances only when the edge becomes
+// in_sync or reports a new loaded checksum. A heartbeat from an edge that
+// stays in sync on the same checksum leaves it alone: the namespace's
+// expected checksum is recomputed after a change commits, so such a
+// heartbeat can land after the change and would otherwise move the
+// baseline past it, hiding the change from the pending views.
 func (e *EdgeInstance) UpdateSyncStatus(db *gorm.DB, checksum, version, status string) error {
 	updates := map[string]interface{}{
 		"loaded_checksum": checksum,
 		"loaded_version":  version,
 		"sync_status":     status,
 	}
-	if status == EdgeSyncStatusInSync {
+	if status == EdgeSyncStatusInSync && (e.SyncStatus != EdgeSyncStatusInSync || e.LoadedChecksum != checksum || e.LastSyncAck == nil) {
 		now := time.Now()
 		e.LastSyncAck = &now
 		updates["last_sync_ack"] = now
@@ -211,15 +249,6 @@ func (e *EdgeInstance) LatestSyncAck(db *gorm.DB, namespace string) (*EdgeInstan
 		return nil, err
 	}
 	return &edge, nil
-}
-
-// MarkStaleEdges marks edges that have been pending sync for too long as stale
-func (e *EdgeInstance) MarkStaleEdges(db *gorm.DB, staleThreshold time.Duration) error {
-	cutoff := time.Now().Add(-staleThreshold)
-	return db.Model(&EdgeInstance{}).
-		Where("sync_status = ? AND (last_sync_ack IS NULL OR last_sync_ack < ?)", EdgeSyncStatusPending, cutoff).
-		Where("status IN ?", []string{EdgeStatusConnected, EdgeStatusRegistered}).
-		Update("sync_status", EdgeSyncStatusStale).Error
 }
 
 // CountEdgesBySyncStatus returns the count of edges by sync status in a namespace

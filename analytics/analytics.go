@@ -97,6 +97,7 @@ func RecordProxyLog(ctx context.Context, log *models.ProxyLog) {
 	stampIdentity(ctx, log, nil)
 	stampTraceSpan(ctx, log)
 	stampRequestIDs(ctx, log)
+	log.MarkBlock()
 
 	h, release := handlerFor(ctx)
 	defer release()
@@ -116,6 +117,9 @@ func RecordExchange(ctx context.Context, log *models.ProxyLog, rec *models.LLMCh
 	stampIdentity(ctx, log, rec)
 	stampTraceSpan(ctx, log)
 	stampRequestIDs(ctx, log)
+	// Proxy paths that drop the body (dont_log_bodies) mark it first; any
+	// other writer is marked from the body it hands over.
+	log.MarkBlock()
 	if rec != nil {
 		// The spend record links to its proxy log by the gateway request id.
 		if rec.RequestID == "" && log != nil {
@@ -213,6 +217,23 @@ func RecordContentMessage(
 	t time.Time,
 	svc services.ServiceInterface,
 	dontLogBodies bool,
+) {
+	RecordProjectContentMessage(mc, cr, vendor, name, chatID, timeMs, userID, appID, llmID, t, svc, dontLogBodies, nil)
+}
+
+// RecordProjectContentMessage is RecordContentMessage for a chat session
+// charged to a project (DESIGN D14): the record carries projectID, and the
+// writer's stamper adds its budget code. nil is no project.
+func RecordProjectContentMessage(
+	mc *llms.MessageContent,
+	cr *llms.ContentResponse,
+	vendor models.Vendor,
+	name, chatID string,
+	timeMs int, userID, appID, llmID uint,
+	t time.Time,
+	svc services.ServiceInterface,
+	dontLogBodies bool,
+	projectID *uint,
 ) {
 	handlerMu.RLock()
 	defer handlerMu.RUnlock()
@@ -317,6 +338,10 @@ func RecordContentMessage(
 	rec.Currency = price.Currency
 	rec.InteractionType = models.ChatInteraction
 	rec.LLMID = llmID
+	if projectID != nil {
+		pid := *projectID
+		rec.ProjectID = &pid
+	}
 
 	chatLog := &models.LLMChatLogEntry{}
 	chatLog.Name = name

@@ -122,6 +122,10 @@ type User struct {
 	Disabled   bool       `json:"disabled" gorm:"not null;default:false;index"`
 	DisabledAt *time.Time `json:"disabled_at"`
 
+	// SessionExpiresAt is when SessionToken stops authenticating
+	// (SESSION_DURATION after sign-in). Nil: no live session.
+	SessionExpiresAt *time.Time `json:"-"`
+
 	// Plugin-stored metadata
 	Metadata JSONMap `json:"metadata" gorm:"type:json"`
 
@@ -233,6 +237,7 @@ func SetDisabled(db *gorm.DB, userID uint, disabled bool) error {
 	if disabled {
 		updates["disabled_at"] = time.Now()
 		updates["session_token"] = ""
+		updates["session_expires_at"] = nil
 		updates["reset_token"] = ""
 	}
 	return db.Model(&User{}).Where("id = ?", userID).Updates(updates).Error
@@ -245,6 +250,7 @@ func SetPasswordHash(db *gorm.DB, userID uint, hash string) error {
 	return db.Model(&User{}).Where("id = ?", userID).Updates(map[string]interface{}{
 		"password":           hash,
 		"session_token":      "",
+		"session_expires_at": nil,
 		"reset_token":        "",
 		"reset_token_expiry": time.Time{},
 	}).Error
@@ -454,7 +460,7 @@ func (u *User) UpdateGroupMemberships(db *gorm.DB, groupIDs ...string) error {
 		return fmt.Errorf("failed to update user group memberships: %w", err)
 	}
 
-	return nil
+	return PruneGroupOwners(db)
 }
 
 func (u *User) ParseGroupAssociations(groupIDs []uint) {
@@ -491,11 +497,17 @@ func (u *User) ReplaceGroupAssociation(db *gorm.DB, groups []Group) error {
 	if u.IsServiceAccount() && len(groups) > 0 {
 		return ErrServiceAccountTeams
 	}
-	return db.Model(u).Association("Groups").Replace(groups)
+	if err := db.Model(u).Association("Groups").Replace(groups); err != nil {
+		return err
+	}
+	return PruneGroupOwners(db)
 }
 
 func (u *User) DeleteGroupAssociation(db *gorm.DB) error {
-	return db.Model(u).Association("Groups").Clear()
+	if err := db.Model(u).Association("Groups").Clear(); err != nil {
+		return err
+	}
+	return PruneGroupOwners(db)
 }
 
 // RefuseServiceAccountMembers returns ErrServiceAccountTeams when any of

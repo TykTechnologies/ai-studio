@@ -67,8 +67,11 @@ type TokenIssuerInput struct {
 	// $SECRET/ or $ENV/ references (needs secrets read).
 	IssuerURL string `json:"issuer_url"`
 	// JWKSURI is discovered from the issuer when empty.
-	JWKSURI  string `json:"jwks_uri"`
-	Audience string `json:"audience"`
+	JWKSURI string `json:"jwks_uri"`
+	// Audience is required unless AllowAnyAudience is set, which accepts
+	// tokens the identity provider minted for any service.
+	Audience         string `json:"audience"`
+	AllowAnyAudience bool   `json:"allow_any_audience"`
 	// Claim names (dot paths allowed); empty means tid, azp, sub and
 	// permissions.
 	TenantClaim      string            `json:"tenant_claim"`
@@ -171,7 +174,7 @@ func (a *API) bindTokenIssuer(c *gin.Context, stored *models.TokenIssuer) (*mode
 		headers[k] = v
 	}
 	issuer := &models.TokenIssuer{
-		Name: in.Name, Slug: in.Slug, IssuerURL: in.IssuerURL, JWKSURI: in.JWKSURI, Audience: in.Audience,
+		Name: in.Name, Slug: in.Slug, IssuerURL: in.IssuerURL, JWKSURI: in.JWKSURI, Audience: in.Audience, AllowAnyAudience: in.AllowAnyAudience,
 		TenantClaim: in.TenantClaim, ClientIDClaim: in.ClientIDClaim, SubjectClaim: in.SubjectClaim,
 		PermissionsClaim: in.PermissionsClaim, AdditionalClaims: in.AdditionalClaims,
 		RequestHeaders: headers, CABundle: in.CABundle, Enabled: in.Enabled,

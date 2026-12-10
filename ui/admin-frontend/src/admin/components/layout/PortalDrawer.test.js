@@ -89,4 +89,26 @@ describe('PortalDrawer', () => {
     await waitFor(() => expect(pubClient.get).toHaveBeenCalled());
     expect(screen.queryByText('Browse')).not.toBeInTheDocument();
   });
+
+  it('shows a Projects badge with the pending invites, and reloads it when they change', async () => {
+    const withProjects = [...portal.slice(0, 2), { id: 'projects', text: 'Projects', icon: 'layer-group', path: '/portal/projects' }, ...portal.slice(2)];
+    let invites = [{ id: 1 }, { id: 2 }];
+    pubClient.get.mockImplementation((url) =>
+      url === '/common/project-invites'
+        ? Promise.resolve({ data: { data: invites } })
+        : Promise.resolve({ data: { surfaces: [], admin: [], portal: withProjects, chat: [] } })
+    );
+    renderDrawer();
+    expect(await screen.findByRole('link', { name: /Projects/ })).toHaveAttribute('href', '/portal/projects');
+    expect(await screen.findByTestId('nav-badge-projects')).toHaveTextContent('2');
+    invites = [];
+    window.dispatchEvent(new Event('project-invites-changed'));
+    await waitFor(() => expect(screen.queryByTestId('nav-badge-projects')).not.toBeInTheDocument());
+  });
+
+  it('does not ask for invites without Projects in the menu', async () => {
+    renderDrawer();
+    await screen.findByRole('link', { name: 'All assets' });
+    expect(pubClient.get).not.toHaveBeenCalledWith('/common/project-invites');
+  });
 });

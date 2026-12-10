@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // MemberAppSpec is what a member App holds (DESIGN D5, section 6): it is
@@ -46,4 +47,50 @@ type MemberApps interface {
 	// RotateMemberAppKey gives the member App's credential a new secret;
 	// the old one stops working at once.
 	RotateMemberAppKey(ctx context.Context, appID uint) (*models.Credential, error)
+
+	// ApplyMemberAppAssets gives every listed member App exactly the asset
+	// set (an asset change, DESIGN D6), writing through tx so that the
+	// caller's transaction holds the project's set and every App: a
+	// failure leaves none changed. The Apps' updated_at moves, so they show
+	// in pending changes until an administrator pushes. actorID is who made
+	// the change (guardrail capability reset). After the transaction
+	// commits the caller runs the returned func, which does what must wait
+	// for the commit (App events, MCP grant reconciliation); it is never
+	// nil when err is nil.
+	ApplyMemberAppAssets(ctx context.Context, tx *gorm.DB, appIDs []uint, assets []Asset, actorID uint) (after func(), err error)
+	// EdgeReach reports which of the Apps reach edges: how many, and the
+	// namespaces (canonical) of the registered edges they reach. A global
+	// App (no namespace) reaches every edge.
+	EdgeReach(ctx context.Context, appIDs []uint) (edgeApps int, namespaces []string, err error)
+	// PendingProjectApps lists the project's Apps (member and pinned,
+	// deleted ones included) changed since the last push of a namespace
+	// with edges they reach, as pending changes classifies them.
+	PendingProjectApps(ctx context.Context, projectID uint) ([]PendingApp, error)
+}
+
+// PendingApp is one App of a project with a change no edge has yet.
+type PendingApp struct {
+	AppID uint   `json:"app_id"`
+	Name  string `json:"name"`
+	// Member: a member App; otherwise an ordinary App pinned to the project.
+	Member bool `json:"member"`
+	// Change is created, updated or deleted (services.PendingChange*), as
+	// of the latest change among Namespaces; At is when.
+	Change string    `json:"change"`
+	At     time.Time `json:"at"`
+	// Namespaces are the edge namespaces (canonical) that have not had it.
+	Namespaces []string `json:"namespaces"`
+}
+
+// PendingPush is the project's pending-push view: the Apps of the project
+// whose changes wait for a push, and where. The push itself is the
+// existing pending-changes push (administrators; limited to one
+// Workspace: the project's).
+type PendingPush struct {
+	ProjectID   uint         `json:"project_id"`
+	WorkspaceID uint         `json:"workspace_id"`
+	Apps        []PendingApp `json:"apps"`
+	// Namespaces lists every namespace with a pending App (canonical,
+	// sorted).
+	Namespaces []string `json:"namespaces"`
 }

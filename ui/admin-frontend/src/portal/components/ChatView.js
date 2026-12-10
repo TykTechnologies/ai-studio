@@ -17,6 +17,7 @@ import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import AddIcon from '@mui/icons-material/Add';
 import PrintIcon from '@mui/icons-material/Print';
 import pubClient from '../../admin/utils/pubClient';
+import ChatProjectSelect from './chat/ChatProjectSelect';
 import usePrintChat from './chat/hooks/usePrintChat';
 import './chat/printChat.css';
 
@@ -729,7 +730,8 @@ const ChatView = () => {
     <>
       <TitleBox top="var(--studio-header-height)" data-print-role="toolbar">
         <Typography variant="headingXLarge">{chatName}</Typography>
-        <Box sx={{ display: 'flex', gap: 1 }}>
+        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+          <ChatProjectSelect sessionId={sessionId} />
           <Button
             variant="outlined"
             startIcon={<PrintIcon />}

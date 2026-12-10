@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +27,7 @@ func TestSendAnalyticsPulse_RequestIDAndTraceSpanPersisted(t *testing.T) {
 				ModelName: "gpt-4o", Vendor: "openai", StatusCode: 200, Timestamp: timestamppb.New(time.Now())},
 		},
 	}
-	resp, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	resp, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 
@@ -64,7 +63,7 @@ func TestSendAnalyticsPulse_MalformedTraceIdentityCleared(t *testing.T) {
 			event("req_ok", "00F067AA0BA902B7", "m3"),
 		},
 	}
-	resp, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	resp, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 

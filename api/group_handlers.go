@@ -5,7 +5,9 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
@@ -65,6 +67,11 @@ func (a *API) createGroup(c *gin.Context) {
 		return
 	}
 
+	owners, _, ok := bindGroupOwners(c)
+	if !ok || !ownersAreMembers(c, owners, input.Data.Attributes.Members) {
+		return
+	}
+
 	group, err := a.service.CreateGroupWithRef(
 		ref,
 		input.Data.Attributes.Name,
@@ -76,6 +83,12 @@ func (a *API) createGroup(c *gin.Context) {
 	if err != nil {
 		a.writeGroupError(c, ref, err)
 		return
+	}
+	if len(owners) > 0 {
+		if err := a.service.SetGroupOwners(group.ID, owners); err != nil {
+			a.writeGroupOwnersError(c, err)
+			return
+		}
 	}
 
 	c.JSON(http.StatusCreated, gin.H{"data": a.finishGroup(c, a.serializeTeam(c, group))})
@@ -173,6 +186,15 @@ func (a *API) updateGroup(c *gin.Context) {
 		helpers.SendErrorResponse(c, helpers.NewBadRequestError(err.Error()))
 		return
 	}
+	// New members get the team's roles: no more than the caller holds
+	// (E-H2), as on PUT /groups/:id/users.
+	if len(newIDs(base.Members, input.Data.Attributes.Members)) > 0 && !a.mayJoinGroups(c, []uint{uint(id)}) {
+		return
+	}
+	// Members who leave may lose full administrator (E-H1).
+	if !a.mayLeaveGroup(c, uint(id), newIDs(input.Data.Attributes.Members, base.Members)) {
+		return
+	}
 	// The lists the body sends (checked live below).
 	var submitted groupLinks
 	if _, ok := present["catalogues"]; ok {
@@ -211,6 +233,13 @@ func (a *API) updateGroup(c *gin.Context) {
 		return
 	}
 
+	// Owners must be members once the update is done; owners removed from
+	// the members lose their ownership.
+	owners, ownersSent, ok := bindGroupOwners(c)
+	if !ok || ownersSent && !ownersAreMembers(c, owners, input.Data.Attributes.Members) {
+		return
+	}
+
 	group, err := a.service.UpdateGroupWithRef(
 		uint(id),
 		ref,
@@ -223,6 +252,12 @@ func (a *API) updateGroup(c *gin.Context) {
 	if err != nil {
 		a.writeGroupError(c, ref, err)
 		return
+	}
+	if ownersSent {
+		if err := a.service.SetGroupOwners(group.ID, owners); err != nil {
+			a.writeGroupOwnersError(c, err)
+			return
+		}
 	}
 
 	c.JSON(http.StatusOK, gin.H{"data": a.finishGroup(c, a.serializeTeam(c, group))})
@@ -264,6 +299,15 @@ func (a *API) deleteGroup(c *gin.Context) {
 
 	if group.IsDefault() {
 		helpers.SendErrorResponse(c, helpers.NewBadRequestError("Cannot delete the Default group"))
+		return
+	}
+	// Deleting the team takes every member out of it (E-H1).
+	members, err := a.groupMemberIDs(c, uint(id))
+	if err != nil {
+		helpers.SendErrorResponse(c, helpers.NewInternalServerError("Failed to read group members: "+err.Error()))
+		return
+	}
+	if !a.mayLeaveGroup(c, uint(id), members) {
 		return
 	}
 
@@ -374,6 +418,11 @@ func (a *API) addUserToGroup(c *gin.Context) {
 		return
 	}
 
+	// Joining a team gives its roles: no more than the caller holds (E-H2).
+	if !a.mayJoinGroups(c, []uint{uint(groupID)}) {
+		return
+	}
+
 	err = a.service.AddUserToGroup(uint(userID), uint(groupID))
 	if ee, exceeded := entitlements.AsExceeded(err); exceeded {
 		helpers.SendErrorResponse(c, ee.HTTPError())
@@ -429,6 +478,11 @@ func (a *API) removeUserFromGroup(c *gin.Context) {
 				Detail string `json:"detail"`
 			}{{Title: "Bad Request", Detail: "Invalid user ID"}},
 		})
+		return
+	}
+
+	// Leaving a team that makes them a full administrator demotes them (E-H1).
+	if !a.mayLeaveGroup(c, uint(groupID), []uint{uint(userID)}) {
 		return
 	}
 
@@ -509,6 +563,21 @@ func (a *API) updateGroupUsers(c *gin.Context) {
 	var input GroupUsersInput
 	if err := c.ShouldBindJSON(&input); err != nil {
 		helpers.SendErrorResponse(c, helpers.NewBadRequestError("Malformed request body"))
+		return
+	}
+
+	// New members get the team's roles: no more than the caller holds
+	// (E-H2). Removing members grants nothing.
+	current, err := a.groupMemberIDs(c, uint(id))
+	if err != nil {
+		helpers.SendErrorResponse(c, helpers.NewInternalServerError("Failed to read group members: "+err.Error()))
+		return
+	}
+	if len(newIDs(current, input.Data.Attributes.Members)) > 0 && !a.mayJoinGroups(c, []uint{uint(id)}) {
+		return
+	}
+	// Members who leave may lose full administrator (E-H1).
+	if !a.mayLeaveGroup(c, uint(id), newIDs(input.Data.Attributes.Members, current)) {
 		return
 	}
 
@@ -1258,4 +1327,46 @@ func serializeToolCatalogue(tc *models.ToolCatalogue, db *gorm.DB) ToolCatalogue
 func (a *API) serializeTeam(c *gin.Context, group *models.Group) GroupResponse {
 	a.hideTeamCatalogues(c, group)
 	return serializeGroup(group)
+}
+
+// bindGroupOwners reads data.attributes.owner_ids, the members who own the
+// team: they receive its spend anomaly notifications and see its anomalies.
+// sent is false when the body has no owner_ids (an update keeps the stored
+// owners).
+func bindGroupOwners(c *gin.Context) (owners []uint, sent bool, ok bool) {
+	var body struct {
+		Data struct {
+			Attributes struct {
+				OwnerIDs *[]uint `json:"owner_ids"`
+			} `json:"attributes"`
+		} `json:"data"`
+	}
+	if err := c.ShouldBindBodyWith(&body, binding.JSON); err != nil {
+		helpers.SendErrorResponse(c, helpers.NewBadRequestError("malformed request body: "+err.Error()))
+		return nil, false, false
+	}
+	if body.Data.Attributes.OwnerIDs == nil {
+		return nil, false, true
+	}
+	return *body.Data.Attributes.OwnerIDs, true, true
+}
+
+// ownersAreMembers answers 400 unless every owner is in members.
+func ownersAreMembers(c *gin.Context, owners, members []uint) bool {
+	for _, id := range owners {
+		if !slices.Contains(members, id) {
+			helpers.SendErrorResponse(c, helpers.NewBadRequestError(fmt.Sprintf("%v: user %d", models.ErrGroupOwnerNotMember, id)))
+			return false
+		}
+	}
+	return true
+}
+
+// writeGroupOwnersError answers a failure to set a team's owners.
+func (a *API) writeGroupOwnersError(c *gin.Context, err error) {
+	if errors.Is(err, models.ErrGroupOwnerNotMember) {
+		helpers.SendErrorResponse(c, helpers.NewBadRequestError(err.Error()))
+		return
+	}
+	helpers.SendErrorResponse(c, err)
 }

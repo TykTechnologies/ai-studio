@@ -2,6 +2,7 @@ package api
 
 import (
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/gin-gonic/gin"
 )
 
@@ -12,8 +13,11 @@ type llmWrite struct {
 	// Workspace is where the secret references of an update are checked
 	// (the LLM's Workspace, or a move's destination). A create resolves
 	// the Workspace it lands in from the body (resolveCreateFromBody).
-	Workspace                uint
-	APIKey, APIEndpoint      string
+	Workspace           uint
+	APIKey, APIEndpoint string
+	// Vendor is the requested vendor ("" keeps the stored one): with the
+	// endpoint it names the hosts the LLM calls.
+	Vendor                   models.Vendor
 	Metadata                 map[string]interface{}
 	TracingContentModeMax    string
 	TracingPropagationOptOut bool
@@ -58,7 +62,7 @@ func (a *API) checkLLMWriteIn(c *gin.Context, w llmWrite, create bool) bool {
 		if !a.requireTracingWrite(c, w.TracingContentModeMax != "" || w.TracingPropagationOptOut) {
 			return false
 		}
-		if _, ok := allowInternalHostUpdate(c, false, w.AllowInternalHost); !ok {
+		if _, ok := allowInternalHostUpdate(c, false, w.AllowInternalHost, false); !ok {
 			return false
 		}
 		// Creating a provider already active is the publish action on
@@ -74,7 +78,13 @@ func (a *API) checkLLMWriteIn(c *gin.Context, w llmWrite, create bool) bool {
 		w.TracingPropagationOptOut != s.TracingPropagationOptOut) {
 		return false
 	}
-	if _, ok := allowInternalHostUpdate(c, s.AllowInternalHost, w.AllowInternalHost); !ok {
+	next := *s
+	next.APIEndpoint = w.APIEndpoint
+	if w.Vendor != "" {
+		next.Vendor = w.Vendor
+	}
+	if _, ok := allowInternalHostUpdate(c, s.AllowInternalHost, w.AllowInternalHost,
+		services.InternalHostRetargeted(s, &next)); !ok {
 		return false
 	}
 	// Flipping the active switch is the publish action on llms; editing an

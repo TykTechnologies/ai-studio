@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"sync"
 	"testing"
 	"time"
@@ -110,11 +109,10 @@ func licensedTestServerWith(t *testing.T, max int) (*ControlServer, *gorm.DB, *s
 // validation, and their namespaces are not recomputed.
 func TestNamespaceSlots_UnlicensedNamespaceGetsNoConfig(t *testing.T) {
 	server, db := licensedTestServer(t, 1)
-	ctx := context.Background()
 
 	register := func(edgeID, ns string) *pb.EdgeRegistrationResponse {
 		t.Helper()
-		resp, err := server.RegisterEdge(ctx, &pb.EdgeRegistrationRequest{EdgeId: edgeID, EdgeNamespace: ns, Version: "1.0.0"})
+		resp, err := server.RegisterEdge(tokenCtx(server, ns), &pb.EdgeRegistrationRequest{EdgeId: edgeID, EdgeNamespace: ns, Version: "1.0.0"})
 		require.NoError(t, err)
 		require.True(t, resp.Success, "registration itself succeeds")
 		return resp
@@ -137,17 +135,17 @@ func TestNamespaceSlots_UnlicensedNamespaceGetsNoConfig(t *testing.T) {
 	assert.Equal(t, models.EdgeLicenseStateUnlicensed, edgeRow(t, db, "edge-b").LicenseState)
 	assert.Equal(t, models.EdgeLicenseStateUnlicensed, edgeRow(t, db, "edge-c").LicenseState)
 
-	_, err := server.GetFullConfiguration(ctx, &pb.ConfigurationRequest{EdgeId: "edge-b", EdgeNamespace: "team-b"})
+	_, err := server.GetFullConfiguration(edgeCtx("team-b"), &pb.ConfigurationRequest{EdgeId: "edge-b", EdgeNamespace: "team-b"})
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
-	_, err = server.GetFullConfiguration(ctx, &pb.ConfigurationRequest{EdgeId: "edge-a", EdgeNamespace: "team-a"})
+	_, err = server.GetFullConfiguration(edgeCtx("team-a"), &pb.ConfigurationRequest{EdgeId: "edge-a", EdgeNamespace: "team-a"})
 	assert.NoError(t, err)
 
 	// Tokens: refused for the unlicensed edge before any lookup.
-	v, err := server.ValidateToken(ctx, &pb.TokenValidationRequest{Token: "whatever", EdgeId: "edge-b", EdgeNamespace: "team-b"})
+	v, err := server.ValidateToken(edgeCtx("team-b"), &pb.TokenValidationRequest{Token: "whatever", EdgeId: "edge-b", EdgeNamespace: "team-b"})
 	require.NoError(t, err)
 	assert.False(t, v.Valid)
 	assert.Contains(t, v.ErrorMessage, "not licensed")
-	v, err = server.ValidateToken(ctx, &pb.TokenValidationRequest{Token: "whatever", EdgeId: "edge-a", EdgeNamespace: "team-a"})
+	v, err = server.ValidateToken(edgeCtx("team-a"), &pb.TokenValidationRequest{Token: "whatever", EdgeId: "edge-a", EdgeNamespace: "team-a"})
 	require.NoError(t, err)
 	assert.Equal(t, "Invalid token", v.ErrorMessage, "a licensed edge gets the normal lookup")
 
@@ -160,7 +158,7 @@ func TestNamespaceSlots_CommunityLicensesEverything(t *testing.T) {
 	server.edgeManagementService = passthroughNamespaces{}
 	server.SetEntitlements(entitlements.NewCommunityService())
 	createTestLLMs(server.db, "")
-	resp, err := server.RegisterEdge(context.Background(), &pb.EdgeRegistrationRequest{EdgeId: "e", EdgeNamespace: "team-x", Version: "1.0.0"})
+	resp, err := server.RegisterEdge(edgeCtx("team-x"), &pb.EdgeRegistrationRequest{EdgeId: "e", EdgeNamespace: "team-x", Version: "1.0.0"})
 	require.NoError(t, err)
 	assert.NotNil(t, resp.InitialConfig)
 }
@@ -209,20 +207,18 @@ func TestNamespaceSlots_StreamUnlicensedNamespace(t *testing.T) {
 	}
 }
 
-// An edge that re-registers in another namespace asks for its old
-// namespace's slot to move with it; a first registration does not.
-func TestNamespaceSlots_ReRegistrationMovesTheSlot(t *testing.T) {
+// An edge re-registering in its namespace is a plain admission; it cannot
+// move to another namespace (E-H4), so no slot moves.
+func TestNamespaceSlots_ReRegistrationStaysInItsNamespace(t *testing.T) {
 	server, _, ent := licensedTestServerWith(t, 1)
-	ctx := context.Background()
-	_, err := server.RegisterEdge(ctx, &pb.EdgeRegistrationRequest{EdgeId: "edge-1", EdgeNamespace: "team-a", Version: "1"})
+	_, err := server.RegisterEdge(edgeCtx("team-a"), &pb.EdgeRegistrationRequest{EdgeId: "edge-1", EdgeNamespace: "team-a", Version: "1"})
 	require.NoError(t, err)
-	_, err = server.RegisterEdge(ctx, &pb.EdgeRegistrationRequest{EdgeId: "edge-1", EdgeNamespace: "team-a", Version: "1"})
+	_, err = server.RegisterEdge(edgeCtx("team-a"), &pb.EdgeRegistrationRequest{EdgeId: "edge-1", EdgeNamespace: "team-a", Version: "1"})
 	require.NoError(t, err)
-	assert.Empty(t, ent.moves, "same namespace: a plain admission")
 
-	_, err = server.RegisterEdge(ctx, &pb.EdgeRegistrationRequest{EdgeId: "edge-1", EdgeNamespace: "team-b", Version: "1"})
-	require.NoError(t, err)
-	assert.Equal(t, [][3]string{{"edge-1", "team-a", "team-b"}}, ent.moves)
+	_, err = server.RegisterEdge(edgeCtx("team-b"), &pb.EdgeRegistrationRequest{EdgeId: "edge-1", EdgeNamespace: "team-b", Version: "1"})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.Empty(t, ent.moves, "no slot moves")
 }
 
 // A heartbeat from an edge waiting for a slot sweeps, so the edge is

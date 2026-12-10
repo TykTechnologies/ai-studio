@@ -7,6 +7,7 @@ import { withBase } from '../../runtimeConfig';
 import ChatSidebar from '../components/chat/ChatSidebar';
 import { ChatUiProvider } from '../components/chat-v2/ChatUiContext';
 import StudioChatShell from '../components/chat-v2/StudioChatShell';
+import ChatProjectSelect from '../components/chat/ChatProjectSelect';
 import {
   chatEndpoints,
   createSession,
@@ -195,6 +196,7 @@ const ChatViewV2 = () => {
         onRunError={handleRunError}
         title={session.chat?.name}
         onNewChat={handleNewChat}
+        headerExtra={<ChatProjectSelect sessionId={session.session_id} />}
         sidebar={({ printMessages }) => (
           <ChatSidebar
             currentlyUsing={[]}

@@ -1,0 +1,18 @@
+{{.Headline}}
+
+Scope: {{.Scope}}
+Window: {{.Window}}
+{{- if .Resolved}}
+Resolved: {{.Reason}}
+{{- if .Note}}
+Note: {{.Note}}
+{{- end}}
+{{- else}}
+Actual: {{.Actual}}{{if .Projected}} (projected for the day: {{.Projected}}){{end}}
+Expected: {{.Expected}}, upper bound {{.BandUpper}}
+Severity: {{.Severity}} (confidence {{.Confidence}}, driver {{.Driver}})
+{{- end}}
+{{- if .URL}}
+
+View the anomaly: {{.URL}}
+{{- end}}

@@ -373,6 +373,25 @@ func CalculatePKCEChallengeS256(codeVerifier string) string {
 	return challenge
 }
 
+// ValidPKCEValue reports whether v has the syntax RFC 7636 (section 4.1
+// and 4.2) requires of a code_verifier or code_challenge: 43 to 128
+// characters of [A-Za-z0-9-._~]. An S256 challenge is always 43.
+func ValidPKCEValue(v string) bool {
+	if len(v) < 43 || len(v) > 128 {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch {
+		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c >= '0' && c <= '9',
+			c == '-', c == '.', c == '_', c == '~':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func DaysLeft(targetDate time.Time) int {
 	now := time.Now().UTC().Truncate(24 * time.Hour)
 	normalizedTarget := targetDate.UTC().Truncate(24 * time.Hour)

@@ -1,0 +1,214 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/rs/zerolog/log"
+	"golang.org/x/sync/singleflight"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
+)
+
+// AccessTokenResolver asks the control plane about an MCP OAuth access
+// token the edge does not hold (*grpc.SimpleEdgeClient).
+type AccessTokenResolver interface {
+	ValidateAccessToken(ctx context.Context, req *pb.AccessTokenValidationRequest) (*pb.AccessTokenValidationResponse, error)
+}
+
+const (
+	// accessTokenNotFoundTTL is how long the control plane's "no such
+	// token" is kept, so a bad token presented again is refused without
+	// asking. A minted token cannot be presented before it exists, so this
+	// never delays a new token.
+	accessTokenNotFoundTTL = 30 * time.Second
+	// accessTokenNotFoundMax bounds the kept answers. Distinct bad tokens
+	// beyond it clear the cache; it costs a round trip per token, not
+	// memory.
+	accessTokenNotFoundMax = 10000
+)
+
+// errAccessTokenInvalid is the answer for a token that is not valid.
+var errAccessTokenInvalid = errors.New("invalid or expired access token")
+
+// accessTokenLookup is the edge's side of ValidateAccessToken (C-H1): an
+// access token minted after the edge's last snapshot is looked up on the
+// control plane by its hash, and a valid one is stored with its App and
+// OAuth client, so the request that presented it is served and later ones
+// find it locally. Only definite "no such token" answers are kept, briefly;
+// a refusal, a control plane error or a control plane that does not know
+// the call refuses the request and is not kept.
+type accessTokenLookup struct {
+	resolver AccessTokenResolver
+	db       *gorm.DB
+	now      func() time.Time
+	ttl      time.Duration
+	max      int
+
+	flight   singleflight.Group
+	mu       sync.Mutex
+	notFound map[string]time.Time // token hash -> kept until
+}
+
+func newAccessTokenLookup(resolver AccessTokenResolver, db *gorm.DB) *accessTokenLookup {
+	return &accessTokenLookup{
+		resolver: resolver,
+		db:       db,
+		now:      time.Now,
+		ttl:      accessTokenNotFoundTTL,
+		max:      accessTokenNotFoundMax,
+		notFound: map[string]time.Time{},
+	}
+}
+
+// lookup asks the control plane about the token with hash tokenHash (hex
+// SHA-256) and stores a valid one. Concurrent lookups of one hash share
+// one call.
+func (l *accessTokenLookup) lookup(tokenHash string) (*database.AccessTokenEdge, error) {
+	if l.knownMissing(tokenHash) {
+		return nil, errAccessTokenInvalid
+	}
+	v, err, _ := l.flight.Do(tokenHash, func() (interface{}, error) {
+		resp, err := l.resolver.ValidateAccessToken(context.Background(), &pb.AccessTokenValidationRequest{TokenHash: tokenHash})
+		if err != nil {
+			if status.Code(err) == codes.Unimplemented {
+				log.Debug().Msg("OAuth access token lookup: the control plane does not offer it")
+			} else {
+				log.Warn().Err(err).Msg("OAuth access token lookup on the control plane failed")
+			}
+			return nil, fmt.Errorf("%w: the control plane could not be asked", errAccessTokenInvalid)
+		}
+		if !resp.Valid {
+			if resp.NotFound {
+				l.rememberMissing(tokenHash)
+			} else {
+				log.Debug().Str("reason", resp.ErrorMessage).Msg("OAuth access token refused by the control plane")
+			}
+			return nil, errAccessTokenInvalid
+		}
+		if resp.Token == nil || resp.App == nil || resp.Client == nil ||
+			resp.Token.TokenHash != tokenHash || resp.Token.AppId == 0 || resp.Token.AppId != resp.App.Id ||
+			resp.Token.ClientId != resp.Client.ClientId {
+			log.Warn().Msg("OAuth access token lookup: the control plane's answer is incomplete; refusing the token")
+			return nil, errAccessTokenInvalid
+		}
+		if !l.now().Before(resp.Token.ExpiresAt.AsTime()) {
+			return nil, errAccessTokenInvalid
+		}
+		row, err := l.store(resp)
+		if err != nil {
+			log.Error().Err(err).Msg("OAuth access token lookup: storing the token failed")
+			return nil, fmt.Errorf("%w: it could not be stored", errAccessTokenInvalid)
+		}
+		return row, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return v.(*database.AccessTokenEdge), nil
+}
+
+// store saves the token, its App (with its grants) and its OAuth client.
+func (l *accessTokenLookup) store(resp *pb.AccessTokenValidationResponse) (*database.AccessTokenEdge, error) {
+	if err := storePulledApp(l.db, resp.App); err != nil {
+		return nil, err
+	}
+	c, t := resp.Client, resp.Token
+	client := database.OAuthClientEdge{
+		Model:        gorm.Model{ID: uint(c.Id), CreatedAt: c.CreatedAt.AsTime(), UpdatedAt: c.UpdatedAt.AsTime()},
+		ClientID:     c.ClientId,
+		ClientSecret: c.ClientSecretHash,
+		ClientName:   c.ClientName,
+		RedirectURIs: c.RedirectUris,
+		UserID:       uint(c.UserId),
+		Scope:        c.Scope,
+	}
+	token := database.AccessTokenEdge{
+		Model:     gorm.Model{ID: uint(t.Id), CreatedAt: t.CreatedAt.AsTime(), UpdatedAt: t.UpdatedAt.AsTime()},
+		TokenHash: t.TokenHash,
+		ClientID:  t.ClientId,
+		UserID:    uint(t.UserId),
+		AppID:     uint(t.AppId),
+		Scope:     t.Scope,
+		ExpiresAt: t.ExpiresAt.AsTime(),
+	}
+	err := l.db.Transaction(func(tx *gorm.DB) error {
+		// A row under the same unique key but another ID is stale.
+		if err := tx.Unscoped().Where("client_id = ? AND id <> ?", client.ClientID, client.ID).Delete(&database.OAuthClientEdge{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&client).Error; err != nil {
+			return err
+		}
+		if err := tx.Unscoped().Where("token_hash = ? AND id <> ?", token.TokenHash, token.ID).Delete(&database.AccessTokenEdge{}).Error; err != nil {
+			return err
+		}
+		return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&token).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &token, nil
+}
+
+func (l *accessTokenLookup) knownMissing(tokenHash string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	until, ok := l.notFound[tokenHash]
+	if !ok {
+		return false
+	}
+	if !l.now().Before(until) {
+		delete(l.notFound, tokenHash)
+		return false
+	}
+	return true
+}
+
+func (l *accessTokenLookup) rememberMissing(tokenHash string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	if len(l.notFound) >= l.max {
+		for h, until := range l.notFound {
+			if !now.Before(until) {
+				delete(l.notFound, h)
+			}
+		}
+		if len(l.notFound) >= l.max {
+			clear(l.notFound)
+		}
+	}
+	l.notFound[tokenHash] = now.Add(l.ttl)
+}
+
+// OAuthTokensRevokedHandler acts on an oauth.tokens.revoked event from the
+// control plane (eventbridge.OAuthTokensRevokedTopic): the edge deletes the
+// access tokens it holds with those hashes, so a revoked token family
+// stops working here at once. It only ever deletes. A payload that cannot
+// be read is logged and ignored: the next snapshot, which no longer
+// carries the tokens, removes them, and they expire meanwhile.
+func OAuthTokensRevokedHandler(db *gorm.DB) func(eventbridge.Event) {
+	return func(event eventbridge.Event) {
+		revoked, err := eventbridge.ParseOAuthTokensRevoked(event.Payload)
+		if err != nil {
+			log.Warn().Err(err).Str("event_id", event.ID).Msg("Ignoring an oauth.tokens.revoked event that cannot be read")
+			return
+		}
+		res := db.Unscoped().Where("token_hash IN ?", revoked.Hashes).Delete(&database.AccessTokenEdge{})
+		if res.Error != nil {
+			log.Error().Err(res.Error).Msg("oauth.tokens.revoked: deleting the revoked access tokens failed; they stay until the next snapshot or their expiry")
+			return
+		}
+		log.Debug().Int64("deleted", res.RowsAffected).Msg("oauth.tokens.revoked: deleted revoked access tokens")
+	}
+}

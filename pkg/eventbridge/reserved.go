@@ -38,23 +38,26 @@ func IsGuardrailTopic(topic string) bool {
 	return IsGuardrailAlertTopic(topic) || strings.HasPrefix(topic, GuardrailOutcomeTopicPrefix)
 }
 
-// IsCredentialTopic reports the credential.changed topic
-// (CredentialChangedTopic). Only Studio raises it, from its own credential
-// writes: plugins cannot publish it, on Studio or on an edge, and the
-// bridge drops it when an edge sends it. Edges only ever drop cached state
-// on it, but a payload from anywhere else must not reach them as Studio's.
+// IsCredentialTopic reports a credential topic: credential.changed
+// (CredentialChangedTopic) or oauth.tokens.revoked
+// (OAuthTokensRevokedTopic). Only Studio raises them, from its own
+// credential and token writes: plugins cannot publish them, on Studio or on
+// an edge, and the bridge drops them when an edge sends them. Edges only
+// ever drop state on them, but a payload from anywhere else must not reach
+// them as Studio's.
 func IsCredentialTopic(topic string) bool {
-	return topic == CredentialChangedTopic
+	return topic == CredentialChangedTopic || topic == OAuthTokensRevokedTopic
 }
 
 // PluginPublishRefusal returns why a plugin may not publish an event on
 // topic, or "" when it may: guardrail alerts and outcomes, spend anomaly
-// events and credential.changed are raised by AI Studio only. Both plugin event
-// servers (Studio's and the gateway's) refuse with it.
+// events, credential.changed and oauth.tokens.revoked are raised by AI
+// Studio only. Both plugin event servers (Studio's and the gateway's)
+// refuse with it.
 func PluginPublishRefusal(topic string) string {
 	switch {
 	case IsCredentialTopic(topic):
-		return CredentialChangedTopic + " is raised by AI Studio only; plugins cannot publish it"
+		return topic + " is raised by AI Studio only; plugins cannot publish it"
 	case IsGuardrailTopic(topic):
 		return "topics under " + GuardrailAlertTopicPrefix + " and " + GuardrailOutcomeTopicPrefix + " are raised by AI Studio only; plugins cannot publish them"
 	case IsCostAnomalyTopic(topic):

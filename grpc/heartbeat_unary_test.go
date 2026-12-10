@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -29,7 +28,7 @@ func TestSendHeartbeat_EdgeStreamingToAnotherReplica(t *testing.T) {
 	}
 	require.NoError(t, db.Create(&edge).Error)
 
-	resp, err := server.SendHeartbeat(context.Background(), &pb.HeartbeatRequest{EdgeId: "edge-elsewhere"})
+	resp, err := server.SendHeartbeat(edgeCtx("test"), &pb.HeartbeatRequest{EdgeId: "edge-elsewhere"})
 	require.NoError(t, err)
 	assert.True(t, resp.Acknowledged)
 
@@ -51,12 +50,12 @@ func TestSendHeartbeat_LocalStreamAndUnknownEdge(t *testing.T) {
 	server.edgeMutex.Unlock()
 	require.NoError(t, db.Create(&models.EdgeInstance{EdgeID: "edge-here", Namespace: "test", Status: models.EdgeStatusConnected}).Error)
 
-	_, err := server.SendHeartbeat(context.Background(), &pb.HeartbeatRequest{EdgeId: "edge-here"})
+	_, err := server.SendHeartbeat(edgeCtx("test"), &pb.HeartbeatRequest{EdgeId: "edge-here"})
 	require.NoError(t, err)
 	conn.mu.Lock()
 	assert.WithinDuration(t, time.Now(), conn.LastHeartbeat, 5*time.Second)
 	conn.mu.Unlock()
 
-	_, err = server.SendHeartbeat(context.Background(), &pb.HeartbeatRequest{EdgeId: "never-registered"})
+	_, err = server.SendHeartbeat(edgeCtx("test"), &pb.HeartbeatRequest{EdgeId: "never-registered"})
 	assert.Equal(t, codes.NotFound, status.Code(err))
 }

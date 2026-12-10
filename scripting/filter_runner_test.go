@@ -252,9 +252,28 @@ func TestGuardrailRunner_FailModes(t *testing.T) {
 		}
 	})
 
-	t.Run("response side defaults to open", func(t *testing.T) {
+	t.Run("response side defaults to closed", func(t *testing.T) {
+		// E-M3: a response guardrail without a fail mode blocks when its
+		// provider fails, as a request guardrail does.
 		p := &fakeProvider{err: errors.New("boom")}
-		f := guardrailFilter("open", true, installFake(t, "fake_fail_open", p, guardrails.ActionBlock))
+		f := guardrailFilter("closed", true, installFake(t, "fake_fail_default", p, guardrails.ActionBlock))
+		out, err := NewFilterRunner(f).RunScript(&ScriptInput{RawInput: "x", IsResponse: true}, nil)
+		if err != nil {
+			t.Fatalf("RunScript() error = %v", err)
+		}
+		if !out.Block {
+			t.Errorf("RunScript() = %+v, want a block", out)
+		}
+		if len(out.ComplianceEvents) != 1 || out.ComplianceEvents[0].Severity != "critical" {
+			t.Errorf("RunScript() compliance events = %+v", out.ComplianceEvents)
+		}
+	})
+
+	t.Run("response side with fail_mode open passes", func(t *testing.T) {
+		p := &fakeProvider{err: errors.New("boom")}
+		cfg := installFake(t, "fake_fail_open", p, guardrails.ActionBlock)
+		cfg["fail_mode"] = guardrails.FailOpen
+		f := guardrailFilter("open", true, cfg)
 		out, err := NewFilterRunner(f).RunScript(&ScriptInput{RawInput: "x", IsResponse: true}, nil)
 		if err != nil {
 			t.Fatalf("RunScript() error = %v", err)
@@ -478,5 +497,54 @@ func TestGuardrailRunner_MisconfiguredFilterErrors(t *testing.T) {
 	f := guardrailFilter("bad", false, models.JSONMap{"provider": "no_such_provider", "detectors": []any{map[string]any{"name": "x"}}, "on_detect": "block"})
 	if _, err := NewFilterRunner(f).RunScript(&ScriptInput{RawInput: "x"}, nil); err == nil {
 		t.Fatal("RunScript() returned no error for an unknown provider")
+	}
+}
+
+// A response guardrail whose config this gateway cannot read (an edge older
+// than the hub) applies the fail mode stored with it instead of erroring,
+// which the proxy treated as a pass (E-M3).
+func TestGuardrailRunner_UnreadableResponseConfigAppliesFailMode(t *testing.T) {
+	cfg := func(extra map[string]any) models.JSONMap {
+		c := models.JSONMap{"provider": "no_such_provider", "detectors": []any{map[string]any{"name": "x"}}, "on_detect": "block"}
+		for k, v := range extra {
+			c[k] = v
+		}
+		return c
+	}
+	cases := []struct {
+		name      string
+		extra     map[string]any
+		wantBlock bool
+		severity  string
+	}{
+		{"no fail mode blocks", nil, true, "critical"},
+		{"closed blocks", map[string]any{"fail_mode": "closed"}, true, "critical"},
+		{"open passes", map[string]any{"fail_mode": "open"}, false, "warning"},
+		{"shadow closed passes", map[string]any{"fail_mode": "closed", "shadow": true}, false, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := guardrailFilter("unreadable", true, cfg(tc.extra))
+			out, err := NewFilterRunner(f).RunScript(&ScriptInput{RawInput: "x", IsResponse: true}, nil)
+			if err != nil {
+				t.Fatalf("RunScript() error = %v, want the fail mode applied", err)
+			}
+			if out.Block != tc.wantBlock {
+				t.Fatalf("RunScript() block = %v, want %v (%+v)", out.Block, tc.wantBlock, out)
+			}
+			if tc.wantBlock && (out.ReasonCode != ReasonUnavailable || out.Payload != "") {
+				t.Errorf("RunScript() = %+v, want an unavailable block with no payload", out)
+			}
+			if !tc.wantBlock && out.Payload != "x" {
+				t.Errorf("RunScript() payload = %q, want pass-through", out.Payload)
+			}
+			if tc.severity == "" {
+				return
+			}
+			if len(out.ComplianceEvents) != 1 || out.ComplianceEvents[0].EventType != "guardrail.error" ||
+				out.ComplianceEvents[0].Severity != tc.severity || out.ComplianceEvents[0].Metadata["error_class"] != "config" {
+				t.Errorf("RunScript() compliance events = %+v", out.ComplianceEvents)
+			}
+		})
 	}
 }

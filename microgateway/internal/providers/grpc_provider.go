@@ -553,6 +553,12 @@ func (p *GRPCProvider) convertPBAppToDatabase(pbApp *pb.AppConfig) *database.App
 		RateLimitRPM: int(pbApp.RateLimitRpm),
 		Namespace:    pbApp.Namespace,
 		Tracing:      jsonOrNil(pbApp.Tracing),
+
+		ProjectID:       uint(pbApp.ProjectId),
+		ProjectCode:     pbApp.ProjectCode,
+		ProjectArchived: pbApp.ProjectArchived,
+
+		ManagedByProject: pbApp.ManagedByProject,
 	}
 }
 

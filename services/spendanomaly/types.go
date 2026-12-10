@@ -139,7 +139,8 @@ type (
 
 // Candidate is one breach found by a run, after grouping: a parent whose
 // excess is explained by an anomalous App is not a candidate, and is listed
-// in that App's RelatedScopes instead.
+// in that App's RelatedScopes instead. So is one explained by an App muted
+// for the window.
 //
 // A run has at most one candidate per scope, currency and window
 // (CandidateKey): the anomaly tables are keyed without the metric, since a
@@ -156,8 +157,9 @@ type Candidate struct {
 	// Unpriced: a token or request candidate of a scope with no cost.
 	Unpriced bool
 	Verdict  Verdict
-	// Contributors are the top 3 by excess; nil until computed (at most N
-	// candidates per run get them, the rest on a later run).
+	// Contributors are the top 3 by excess. A window's App candidates past
+	// the contributor cap (a mass event) carry an empty, non-nil list: not
+	// computed. They are not filled later.
 	Contributors  []Contributor
 	RelatedScopes []RelatedScope
 	Budget        *Budget
@@ -203,6 +205,12 @@ type InBand struct {
 	Currency string
 	Metric   Metric
 	Window   Window
+	// Held: an hour of a day that is over its daily band (the completed
+	// day's daily verdict or the day in progress's early-signal
+	// projection). It counts towards resolving but does not resolve: the
+	// anomaly resolves on the first in-band window after the day is back in
+	// band (.126).
+	Held bool
 }
 
 // RunKind is the schedule a run belongs to.
@@ -227,9 +235,13 @@ type RunResult struct {
 	// Evaluated is how many scope and currency pairs were evaluated.
 	Evaluated  int
 	Candidates []Candidate
-	InBand     []InBand
-	// Related are parents explained by an App that already has an open
-	// anomaly (EC-15): each is added to that anomaly's related scopes.
+	// ContributorsSkipped is how many candidates were recorded without
+	// contributors because the window was past the contributor cap.
+	ContributorsSkipped int
+	InBand              []InBand
+	// Related are parents explained by an App that has an open anomaly
+	// (EC-15) or is muted for the window (.124): each is added to the
+	// App's open anomaly's related scopes, if it has one.
 	Related []Relation
 }
 

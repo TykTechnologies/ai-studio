@@ -65,9 +65,11 @@ func (s *Service) UpdateCredential(credential *models.Credential) error {
 
 func (s *Service) updateCredential(credential *models.Credential) error {
 	var replaced *eventbridge.CredentialChanged
+	rotated := false
 	err := s.DB.Transaction(func(tx *gorm.DB) error {
 		old := &models.Credential{}
 		if err := lockCredential(tx).First(old, credential.ID).Error; err == nil && old.Secret != credential.Secret {
+			rotated = true
 			if change, ok := credentialChange(old); ok {
 				replaced = &change
 			}
@@ -81,6 +83,9 @@ func (s *Service) updateCredential(credential *models.Credential) error {
 		s.publishCredentialChanged(*replaced)
 	}
 	s.credentialChanged(credential)
+	if rotated || !credential.Active {
+		return s.revokeCredentialOAuthGrants(credential.ID)
+	}
 	return nil
 }
 
@@ -113,7 +118,7 @@ func (s *Service) deleteCredential(id uint) error {
 	if ok {
 		s.publishCredentialChanged(change)
 	}
-	return nil
+	return s.revokeCredentialOAuthGrants(id)
 }
 
 // ActivateCredential activates a credential (not a member App's: its key
@@ -147,7 +152,7 @@ func (s *Service) DeactivateCredential(id uint) error {
 		return err
 	}
 	s.credentialChanged(credential)
-	return nil
+	return s.revokeCredentialOAuthGrants(credential.ID)
 }
 
 // GetAllCredentials retrieves all credentials

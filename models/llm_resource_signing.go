@@ -118,6 +118,11 @@ func DeriveCredentialSigningKey(credential string) ([]byte, error) {
 	if credential == "" {
 		return nil, errors.New("empty credential")
 	}
+	// A credential that did not decrypt reads as the public
+	// RefusedCredential marker: IDs signed with it could be forged.
+	if credential == secrets.RefusedCredential {
+		return nil, errors.New("credential does not decrypt with TYK_AI_SECRET_KEY")
+	}
 	if secrets.IsReference(credential) {
 		return nil, ErrUnresolvedCredential
 	}
@@ -148,7 +153,7 @@ func storedCredentialKey(apiKey string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return secrets.EncryptValue(ResourceSigningDerivedKeyPrefix + base64.RawURLEncoding.EncodeToString(key)), nil
+	return secrets.EncryptValue(ResourceSigningDerivedKeyPrefix + base64.RawURLEncoding.EncodeToString(key))
 }
 
 // PreviousActive reports whether the previous key is still accepted at now.
@@ -160,11 +165,28 @@ func (k ResourceSigningKeys) PreviousActive(now time.Time) bool {
 // stores them encrypted; the edge holds them in plaintext already.
 func (l *LLM) ResourceSigningKeys() ResourceSigningKeys {
 	return ResourceSigningKeys{
-		Secret:            secrets.DecryptValue(l.ResourceSigningSecret),
-		Previous:          secrets.DecryptValue(l.ResourceSigningSecretPrev),
+		Secret:            signingKey(l.ResourceSigningSecret),
+		Previous:          signingKey(l.ResourceSigningSecretPrev),
 		PreviousExpiresAt: l.ResourceSigningPrevExpiresAt,
 		RotatedAt:         l.ResourceSigningRotatedAt,
 	}
+}
+
+// ResourceSigningSecretUnreadable reports whether the LLM has a stored
+// signing secret that does not decrypt with TYK_AI_SECRET_KEY (unset or
+// changed), so ResourceSigningKeys reads it as no key.
+func (l *LLM) ResourceSigningSecretUnreadable() bool {
+	return l.ResourceSigningSecret != "" && signingKey(l.ResourceSigningSecret) == ""
+}
+
+// signingKey decrypts a stored signing key. One that does not decrypt is
+// no key (""), never secrets.RefusedCredential: that constant is public, so
+// IDs signed with it could be forged.
+func signingKey(stored string) string {
+	if k := secrets.DecryptValue(stored); k != secrets.RefusedCredential {
+		return k
+	}
+	return ""
 }
 
 // NewResourceSigningSecret returns a fresh random signing secret.
@@ -192,7 +214,9 @@ func (l *LLM) BeforeCreate(tx *gorm.DB) error {
 		return fmt.Errorf("generate resource signing secret: %w", err)
 	}
 	now := time.Now().UTC()
-	l.ResourceSigningSecret = secrets.EncryptValue(secret)
+	if l.ResourceSigningSecret, err = secrets.EncryptValue(secret); err != nil {
+		return fmt.Errorf("encrypt resource signing secret: %w", err)
+	}
 	l.ResourceSigningRotatedAt = &now
 	return nil
 }
@@ -217,8 +241,12 @@ func RotateLLMResourceSigningSecret(db *gorm.DB, id uint, grace time.Duration, n
 		return fmt.Errorf("generate resource signing secret: %w", err)
 	}
 	now = now.UTC()
+	stored, err := secrets.EncryptValue(secret)
+	if err != nil {
+		return fmt.Errorf("encrypt resource signing secret: %w", err)
+	}
 	updates := map[string]interface{}{
-		"resource_signing_secret":          secrets.EncryptValue(secret),
+		"resource_signing_secret":          stored,
 		"resource_signing_secret_prev":     "",
 		"resource_signing_prev_expires_at": nil,
 		"resource_signing_rotated_at":      now,
@@ -280,10 +308,14 @@ func BackfillLLMResourceSigningSecrets(db *gorm.DB, grace time.Duration, now tim
 		if prev != "" {
 			expires = now.Add(grace)
 		}
+		stored, err := secrets.EncryptValue(secret)
+		if err != nil {
+			return n, fmt.Errorf("encrypt resource signing secret: %w", err)
+		}
 		res := db.Model(&LLM{}).
 			Where("id = ? AND (resource_signing_secret IS NULL OR resource_signing_secret = '')", row.ID).
 			UpdateColumns(map[string]interface{}{
-				"resource_signing_secret":          secrets.EncryptValue(secret),
+				"resource_signing_secret":          stored,
 				"resource_signing_secret_prev":     prev,
 				"resource_signing_prev_expires_at": expires,
 				"resource_signing_rotated_at":      now,

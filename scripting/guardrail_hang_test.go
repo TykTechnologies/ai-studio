@@ -111,11 +111,11 @@ func TestGuardrailHang_LocalProviderIsAbandoned(t *testing.T) {
 }
 
 // The response side has no run-wide budget either; its calls are given up
-// on after timeout_ms, and the fail mode (open by default) decides.
+// on after timeout_ms, and the fail mode decides (here open).
 func TestGuardrailHang_ResponseSideIsAbandoned(t *testing.T) {
 	p := newStuckProvider(t, guardrails.Capabilities{})
 	p.always.Store(true)
-	f := stuckFilter(t, p, true, nil)
+	f := stuckFilter(t, p, true, map[string]any{"fail_mode": guardrails.FailOpen})
 
 	start := time.Now()
 	out := runResponse(t, f, "the model's answer")

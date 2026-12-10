@@ -31,7 +31,7 @@ var (
 	ErrInvalidState = errors.New("operation not allowed in the target's current state")
 	ErrURLPolicy    = errors.New("target URL is not allowed by the webhook URL policy")
 	ErrTemplate     = errors.New("payload template is invalid")
-	ErrSameApprover = errors.New("a target must be approved by a different administrator than the one who created it")
+	ErrSameApprover = errors.New("a target must be approved by a different administrator than the one who submitted it (set WEBHOOKS_REQUIRE_DIFFERENT_APPROVER=false to let one administrator approve their own targets)")
 	ErrNotApproved  = errors.New("target is not approved")
 	ErrValidation   = errors.New("invalid webhook input")
 	ErrDisabled     = errors.New("webhooks are disabled by configuration")

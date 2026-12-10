@@ -5,6 +5,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/rbac"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -48,6 +49,13 @@ type Deps struct {
 	// MemberApps creates and changes member Apps (membership). Nil refuses
 	// joining (tests that need no member Apps).
 	MemberApps MemberApps
+	// Spend is the budget service's project spend, the figure ceiling
+	// checks use (budget reports). Nil without one (Community Edition,
+	// tests): reports then sum the records directly.
+	Spend budget.ProjectSpender
+	// PersonalKeys writes personal key credentials. Nil refuses personal
+	// keys (tests that need none).
+	PersonalKeys PersonalKeyStore
 }
 
 // FactoryFunc builds a projects service. The enterprise submodule
@@ -69,6 +77,12 @@ func NewService(deps Deps) Service {
 	}
 	return newCommunityService()
 }
+
+// NewCommunityService is the Community Edition stub whatever is linked in:
+// "no projects" on the request path, ErrEnterpriseFeature elsewhere. A
+// gateway that implements the request path itself (a Microgateway) embeds
+// it for the rest.
+func NewCommunityService() Service { return newCommunityService() }
 
 // IsEnterpriseAvailable reports whether the enterprise implementation is linked in.
 func IsEnterpriseAvailable() bool {

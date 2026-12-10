@@ -65,6 +65,7 @@ func serializeProfile(profile *models.Profile) ProfileResponse {
 	resp.Attributes.UserGroupMapping = profile.UserGroupMapping
 	resp.Attributes.UserGroupSeparator = profile.UserGroupSeparator
 	resp.Attributes.SSOOnlyForRegisteredUsers = profile.SSOOnlyForRegisteredUsers
+	resp.Attributes.LinkExistingUsers = profile.LinkExistingUsers
 	resp.Attributes.NewUserShowPortal = profile.NewUserShowPortal
 	resp.Attributes.NewUserShowChat = profile.NewUserShowChat
 	resp.Attributes.ProfileID = profile.ProfileID
@@ -182,6 +183,19 @@ func (a *API) createProfile(c *gin.Context) {
 	}
 
 	uid := currentUser.ID
+	// Linking existing accounts is opt-in (E-H3), and turning it on needs a
+	// full administrator: it lets this identity provider sign in to any
+	// unclaimed local account, an administrator's included.
+	linkExisting := boolOrDefault(input.Data.Attributes.LinkExistingUsers, false)
+	if linkExisting && !requireFullAdmin(c) {
+		return
+	}
+	// The teams a profile maps sign-ins to are teams it adds users to, so
+	// they stay within the caller's own grants, as on the membership routes
+	// (E-H2).
+	if !a.mayJoinGroups(c, profileGroupIDs(input.Data.Attributes.DefaultUserGroupID, input.Data.Attributes.UserGroupMapping)) {
+		return
+	}
 	profile := &models.Profile{
 		Name:                      input.Data.Attributes.Name,
 		OrgID:                     input.Data.Attributes.OrgID,
@@ -201,6 +215,7 @@ func (a *API) createProfile(c *gin.Context) {
 		UserGroupMapping:          input.Data.Attributes.UserGroupMapping,
 		UserGroupSeparator:        input.Data.Attributes.UserGroupSeparator,
 		SSOOnlyForRegisteredUsers: input.Data.Attributes.SSOOnlyForRegisteredUsers,
+		LinkExistingUsers:         linkExisting,
 		NewUserShowPortal:         boolOrDefault(input.Data.Attributes.NewUserShowPortal, true),
 		NewUserShowChat:           boolOrDefault(input.Data.Attributes.NewUserShowChat, true),
 		ProfileID:                 input.Data.Attributes.ProfileID,
@@ -276,6 +291,29 @@ func (a *API) updateProfile(c *gin.Context) {
 	currentUser := userObj.(*models.User)
 	uid := currentUser.ID
 
+	// An update that omits link_existing_users keeps the stored setting.
+	// While linking is on, the profile decides who may sign in to unclaimed
+	// local accounts (its provider, its domain), so any update that leaves
+	// it on needs a full administrator, as turning it on does on create;
+	// an update that turns it off does not.
+	linkExisting := false
+	if stored, err := a.service.GetProfileByID(id); err == nil {
+		linkExisting = stored.LinkExistingUsers
+	}
+	if v := input.Data.Attributes.LinkExistingUsers; v != nil {
+		linkExisting = *v
+	}
+	if linkExisting && !requireFullAdmin(c) {
+		return
+	}
+	// Every team the saved profile maps sign-ins to stays within the
+	// caller's own grants (E-H2), not only newly mapped ones: re-pointing
+	// the provider, or re-keying a mapping, sends new users into the teams
+	// it already maps.
+	if !a.mayJoinGroups(c, profileGroupIDs(input.Data.Attributes.DefaultUserGroupID, input.Data.Attributes.UserGroupMapping)) {
+		return
+	}
+
 	updatedProfile := &models.Profile{
 		Name:                      input.Data.Attributes.Name,
 		OrgID:                     input.Data.Attributes.OrgID,
@@ -295,6 +333,7 @@ func (a *API) updateProfile(c *gin.Context) {
 		UserGroupMapping:          input.Data.Attributes.UserGroupMapping,
 		UserGroupSeparator:        input.Data.Attributes.UserGroupSeparator,
 		SSOOnlyForRegisteredUsers: input.Data.Attributes.SSOOnlyForRegisteredUsers,
+		LinkExistingUsers:         linkExisting,
 		NewUserShowPortal:         boolOrDefault(input.Data.Attributes.NewUserShowPortal, true),
 		NewUserShowChat:           boolOrDefault(input.Data.Attributes.NewUserShowChat, true),
 		ProfileID:                 input.Data.Attributes.ProfileID,
@@ -434,4 +473,23 @@ func boolOrDefault(v *bool, def bool) bool {
 		return def
 	}
 	return *v
+}
+
+// profileGroupIDs returns the teams a profile adds signed-in users to: its
+// default team and the targets of its group mapping. IDs that do not parse
+// are left out; the profile service refuses them.
+func profileGroupIDs(defaultGroupID string, mapping map[string]string) []uint {
+	var ids []uint
+	add := func(raw string) {
+		if id, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 64); err == nil {
+			ids = append(ids, uint(id))
+		}
+	}
+	if defaultGroupID != "" {
+		add(defaultGroupID)
+	}
+	for _, raw := range mapping {
+		add(raw)
+	}
+	return ids
 }

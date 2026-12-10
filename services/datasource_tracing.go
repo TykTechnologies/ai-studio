@@ -23,3 +23,18 @@ func (s *Service) SetDatasourceTracingContentModeMax(id uint, mode string) error
 func (s *Service) SetDatasourceAllowInternalHost(id uint, allow bool) error {
 	return s.DB.Model(&models.Datasource{}).Where("id = ?", id).Update("allow_internal_host", allow).Error
 }
+
+// ClearDatasourceAllowInternalHostIfRetargeted switches stored's "Allow
+// internal host" off when dbConnString (the connection string a write is
+// about to store) names other hosts (C-M6), for a writer that cannot set
+// the switch. Called before the update, so its change event carries it.
+func (s *Service) ClearDatasourceAllowInternalHostIfRetargeted(stored *models.Datasource, dbConnString string) error {
+	next := *stored
+	if dbConnString != "" { // empty keeps the stored one
+		next.DBConnString = dbConnString
+	}
+	if !stored.AllowInternalHost || !InternalHostRetargeted(stored, &next) {
+		return nil
+	}
+	return s.SetDatasourceAllowInternalHost(stored.ID, false)
+}

@@ -68,6 +68,9 @@ func (cs *ChatSession) runRequestFilters(ctx context.Context, text string, pass 
 				"session_id": cs.ID(),
 				"user_id":    int64(cs.userID),
 				"chat_id":    int64(cs.chatRef.ID),
+				// tyk.llm calls from the script need a privacy score at
+				// least the chat LLM's (E-M1).
+				"llm_id": int64(cs.chatRef.LLM.ID),
 			},
 			IsChat: true,
 			Format: pass.format,

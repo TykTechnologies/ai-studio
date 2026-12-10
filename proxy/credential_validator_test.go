@@ -147,7 +147,7 @@ func (f *oauthACLFixture) mintOAuthToken(t *testing.T, token string, userID uint
 	t.Helper()
 
 	row := &models.AccessToken{
-		Token:     token,
+		Token:     models.HashOAuthSecret(token), // stored hashed, as the token endpoint does
 		ClientID:  "acl-test-client",
 		UserID:    userID,
 		Scope:     scope,
@@ -536,7 +536,7 @@ func TestOAuthTokenRejectedWhenExpired(t *testing.T) {
 	f := newOAuthACLFixture(t, db)
 
 	expired := &models.AccessToken{
-		Token:     "token-expired",
+		Token:     models.HashOAuthSecret("token-expired"),
 		ClientID:  "acl-test-client",
 		UserID:    f.userA.ID,
 		Scope:     oauthscope.MCP,

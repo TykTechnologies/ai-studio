@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/modelmatch"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/switches"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
 	"github.com/gosimple/slug"
@@ -418,15 +420,25 @@ func stripLoopbackMarkers(h http.Header) {
 
 // stripFailoverHeaders removes the loopback markers, the request ids the
 // loopback hop carries (or a client sent) and the client's instructions to
-// gateway plugins (X-Tyk-Compression) and guardrails (X-Tyk-Prompt-Template)
-// before a request leaves for the vendor. The caller's own X-Request-ID is
-// passed through.
+// gateway plugins (X-Tyk-Compression), guardrails (X-Tyk-Prompt-Template)
+// and the gateway's project resolution (X-Tyk-Project) before a request
+// leaves for the vendor. The caller's own X-Request-ID is passed through.
 func stripFailoverHeaders(h http.Header) {
 	stripLoopbackMarkers(h)
 	h.Del(requestid.Header)
 	h.Del(hdrInternalClientRequestID)
 	stripCompressionHeaders(h)
 	stripPromptTemplateHint(h)
+	stripProjectHeader(h)
+}
+
+// stripProjectHeader removes X-Tyk-Project, however it is spelled.
+func stripProjectHeader(h http.Header) {
+	for k := range h {
+		if strings.EqualFold(k, projects.HeaderProject) {
+			delete(h, k)
+		}
+	}
 }
 
 // applyFailoverMarker stamps a ProxyLog with the markers from ctx, if any:

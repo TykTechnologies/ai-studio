@@ -221,6 +221,33 @@ func TestEdgeInstance_SyncStatus(t *testing.T) {
 		assert.NotNil(t, found.LastSyncAck) // Should be set when in_sync
 	})
 
+	// The ack time advances only when the edge becomes in_sync or loads a
+	// new checksum, not on every in-sync heartbeat (midsommar-clean-bkcz).
+	t.Run("ack time advances only on a transition or a new checksum", func(t *testing.T) {
+		ack := func() time.Time {
+			var found EdgeInstance
+			require.NoError(t, found.GetByEdgeID(db, "test-edge"))
+			require.NotNil(t, found.LastSyncAck)
+			return *found.LastSyncAck
+		}
+		first := ack()
+
+		time.Sleep(5 * time.Millisecond)
+		require.NoError(t, edge.UpdateSyncStatus(db, "checksum-123", "v1", EdgeSyncStatusInSync))
+		assert.True(t, ack().Equal(first), "same checksum, still in sync: unchanged")
+
+		time.Sleep(5 * time.Millisecond)
+		require.NoError(t, edge.UpdateSyncStatus(db, "checksum-456", "v2", EdgeSyncStatusInSync))
+		second := ack()
+		assert.True(t, second.After(first), "a new checksum advances it")
+
+		require.NoError(t, edge.UpdateSyncStatus(db, "checksum-456", "v2", EdgeSyncStatusPending))
+		assert.True(t, ack().Equal(second), "pending leaves it alone")
+		time.Sleep(5 * time.Millisecond)
+		require.NoError(t, edge.UpdateSyncStatus(db, "checksum-456", "v2", EdgeSyncStatusInSync))
+		assert.True(t, ack().After(second), "becoming in sync again advances it")
+	})
+
 	t.Run("marks edges as pending in namespace", func(t *testing.T) {
 		// Create additional edges
 		edges := []*EdgeInstance{

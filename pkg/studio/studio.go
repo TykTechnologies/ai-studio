@@ -232,6 +232,8 @@ type Studio struct {
 	nodeID string
 	// spendAnomalies runs spend anomaly detection (nil when it is off).
 	spendAnomalies *spendAnomalies
+	// notifications is the SMTP-configured notification service.
+	notifications *services.NotificationService
 	// relayed applies other replicas' changes to this replica's caches.
 	relayed *relayedChanges
 	// edgePayloads hands this replica's plugins the edge payloads headless
@@ -313,7 +315,11 @@ func New(opts Options) (_ *Studio, err error) {
 	analytics.SetBufferSize(conf.AnalyticsBufferSize)
 	metrics.SetLegacyNames(!conf.MetricsNoLegacyNames)
 	corsutil.SetAllowedOrigins(conf.CORSAllowedOrigins)
-	secrets.WarnIfEncryptionUnconfigured()
+	// Refused before anything touches the database: values stored without a
+	// key, or under a placeholder anyone can read, are not secret.
+	if err := secrets.CheckEncryptionKey(conf.SecretKey); err != nil {
+		return nil, err
+	}
 	if filterscript.OSModuleAllowed() {
 		logger.Log.Error().Msg(filterscript.OSModuleWarning)
 	}
@@ -333,6 +339,12 @@ func New(opts Options) (_ *Studio, err error) {
 	// database this build must not touch stays untouched whatever the
 	// license says.
 	if err := models.CheckSchemaReadable(backgroundCtx, s.db); err != nil {
+		return nil, fmt.Errorf("studio: %w", err)
+	}
+	// The schema version before this start's migrations: below this build's,
+	// this start upgrades the database and runs the one-time sweeps.
+	schemaBefore, err := models.RecordedSchemaVersion(backgroundCtx, s.db)
+	if err != nil {
 		return nil, fmt.Errorf("studio: %w", err)
 	}
 
@@ -397,6 +409,15 @@ func New(opts Options) (_ *Studio, err error) {
 	}
 	if err := analytics.Migrate(s.db); err != nil {
 		return nil, fmt.Errorf("studio: migrate analytics tables: %w", err)
+	}
+	// Indexes on large tables (models.ConcurrentIndexes) can take long to
+	// build. SQLite builds them here; Postgres builds them concurrently in
+	// the background on the leader replica, once leadership is known below
+	// (the tables keep taking writes, and startup does not wait).
+	if !models.BuildIndexesInBackground(s.db) {
+		if err := models.EnsureConcurrentIndexes(backgroundCtx, s.db); err != nil {
+			return nil, fmt.Errorf("studio: create indexes: %w", err)
+		}
 	}
 	if err := models.MigrateTIBStores(s.db); err != nil {
 		return nil, fmt.Errorf("studio: migrate identity broker tables: %w", err)
@@ -543,6 +564,14 @@ func New(opts Options) (_ *Studio, err error) {
 	if err := models.BackfillWorkspaceIDs(s.db); err != nil {
 		return nil, fmt.Errorf("studio: stamp seeded defaults with the default workspace: %w", err)
 	}
+	// Secrets an older build stored under the empty key, once, on the
+	// upgrade start: before the version is recorded, so a start that fails
+	// here sweeps again next time.
+	if schemaBefore < models.SchemaVersion {
+		if err := sweepEmptyKeySecrets(s.db.WithContext(backgroundCtx)); err != nil {
+			return nil, fmt.Errorf("studio: re-encrypt secrets stored without TYK_AI_SECRET_KEY: %w", err)
+		}
+	}
 	// Last under the lock: the schema is now this build's (CheckSchema
 	// reads it back for instances that do not migrate).
 	if err := models.RecordSchemaVersion(s.db, schemaWriter(opts.Version)); err != nil {
@@ -583,6 +612,13 @@ func New(opts Options) (_ *Studio, err error) {
 	})
 	s.leadership.Start()
 	s.connectReplicas()
+	if models.BuildIndexesInBackground(s.db) {
+		s.background.Add(1)
+		safe.Go("concurrent index builds", func() {
+			defer s.background.Done()
+			runConcurrentIndexBuilds(backgroundCtx, s.db, studioLeader{lease: s.leadership})
+		})
+	}
 
 	// The logo and favicon are in the database; one uploaded before that
 	// (a file under BRANDING_STORAGE_PATH on this replica) is imported, and
@@ -669,6 +705,7 @@ func New(opts Options) (_ *Studio, err error) {
 		conf.SMTPPass,
 		mailer,
 	)
+	s.notifications = notificationService
 	// Rows recorded before email framing was stripped at write time still
 	// read "Subject: ... Dear Administrator ..." in the bell. Rewrite them
 	// once, off the startup path; a second run finds nothing to change.
@@ -796,6 +833,8 @@ func New(opts Options) (_ *Studio, err error) {
 		ServerTiming:          conf.GatewayServerTiming,
 		DebugHTTPProxy:        conf.DebugHTTPProxy,
 		NativePublicURL:       conf.ProxyURL,
+		MaxRequestBodyBytes:   conf.ProxyMaxRequestBodyBytes,
+		StripClientHeaders:    conf.ProxyStripClientHeaders,
 
 		NativeMaxBodyBytes:         conf.NativeMaxBodyBytes,
 		NativeMaxConcurrentCreates: conf.NativeMaxConcurrentCreates,
@@ -848,6 +887,10 @@ func New(opts Options) (_ *Studio, err error) {
 		return cluster.Snapshot(ctx, s.db, nodeID, s.clusterLog, s.relay)
 	})
 	s.api.SetDatabaseReadyGrace(conf.DatabaseReadyGrace)
+	if s.spendAnomalies != nil {
+		floors := s.spendAnomalies.startDetection(conf.SpendAnomalies, s.db, s.licensing.IsValid, s.api)
+		s.api.SetSpendAnomalies(s.spendAnomalies.store, floors)
+	}
 	if tracker := dbstate.For(s.db); tracker != nil {
 		metrics.SetDatabaseState(func() (bool, int64) {
 			st := tracker.Status()
@@ -871,6 +914,8 @@ func (s *Studio) wireControlPlane(version string, tlsConfig *tls.Config) error {
 	// Licensed namespaces (Enterprise licence slots) gate edge config.
 	control.SetEntitlements(service.EntitlementsService())
 	control.SetGovernedMetadataReader(service.GovernedMetadataService)
+	// Edges get the projects settings and each App's project (TAS-78/79).
+	control.SetProjects(service.ProjectsService())
 	// Enterprise: edges learn which Apps to refuse (budget 0, team over a
 	// hard-blocking budget) and edge spend raises budget alerts.
 	if src, ok := service.Budget.(grpc.EdgeBudgetSource); ok {
@@ -882,7 +927,7 @@ func (s *Studio) wireControlPlane(version string, tlsConfig *tls.Config) error {
 	s.pushes = pushes.New(s.db, s.clusterNode.ID(), control, pushes.Options{Entitlements: service.EntitlementsService()})
 	control.SetPushDelivery(s.pushes)
 	service.NamespaceService.SetPushes(s.pushes)
-	service.EntitlementsService().OnNamespacesAdmitted(pushAdmittedNamespaces(s.pushes))
+	service.EntitlementsService().OnNamespacesAdmitted(pushAdmittedNamespaces(s.db, s.pushes))
 	if err := s.pushes.Start(context.Background()); err != nil {
 		return fmt.Errorf("studio: start edge push delivery: %w", err)
 	}
@@ -927,7 +972,11 @@ func (s *Studio) wireEventBus(bus eventbridge.Bus) {
 	s.watchRelayedChanges(bus)
 	s.startRelay(bus, cluster.RelayOptions{})
 
-	s.spendAnomalies = startSpendAnomalies(s.conf.SpendAnomalies, s.db, bus, s.nodeID)
+	s.spendAnomalies = startSpendAnomalies(s.conf.SpendAnomalies, s.db, bus, s.nodeID, spendAnomalySubscribers{
+		notifier: s.notifications,
+		email:    s.conf.SMTPServer != "",
+		audit:    service.Audit,
+	})
 }
 
 // controlServerConfig is the gRPC control server's configuration, for a full

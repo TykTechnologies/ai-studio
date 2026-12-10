@@ -1,5 +1,6 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider } from "@mui/material/styles";
@@ -24,6 +25,7 @@ jest.mock("../../context/SyncStatusContext", () => ({
 // The modals fetch on their own; they are closed and not under test here.
 jest.mock("./PushConfigurationModal", () => () => null);
 jest.mock("./RemoveEdgeModal", () => () => null);
+jest.mock("./EdgeTokenList", () => () => <div data-testid="edge-token-list" />);
 
 jest.mock("../../services/edgeGatewayService", () => ({
   __esModule: true,
@@ -135,5 +137,21 @@ describe("EdgeGatewayList unlicensed namespaces", () => {
     expect(chips).toHaveLength(1);
     expect(chips[0]).toHaveTextContent("Unlicensed namespace");
     expect(chips[0].closest("tr")).toHaveTextContent("edge-b");
+  });
+});
+
+describe("EdgeGatewayList Tokens tab", () => {
+  beforeEach(() => {
+    edgeGatewayService.listEdgeGateways.mockImplementation(() => Promise.resolve({ data: [edge("edge-a")], meta: {} }));
+  });
+
+  it("switches from the gateways to the edge tokens", async () => {
+    renderList();
+    expect(await screen.findByText("edge-a")).toBeInTheDocument();
+    expect(screen.queryByTestId("edge-token-list")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("edge-tokens-tab"));
+    expect(screen.getByTestId("edge-token-list")).toBeInTheDocument();
+    expect(screen.queryByText("edge-a")).not.toBeInTheDocument();
   });
 });

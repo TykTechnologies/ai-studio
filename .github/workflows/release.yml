@@ -91,11 +91,14 @@ jobs:
       matrix:
         component: [studio, microgateway]
         edition: [ce, ent]
+        # golang_cross is pinned by digest to an image with the go.mod
+        # toolchain (go1.26.12, GOTOOLCHAIN=local); move it with the
+        # toolchain line and GOLANG_CROSS_IMAGE in the Makefile.
         include:
           # Studio CE
           - component: studio
             edition: ce
-            golang_cross: 1.26-bullseye
+            golang_cross: 1.26-bullseye@sha256:057bd7e4243ed2723393971f357b026072aa991d44510fde5f1ada9d85f1d9c2
             goreleaser: "ci/goreleaser/goreleaser.yml"
             goflags: ""
             cgo: 1
@@ -107,7 +110,7 @@ jobs:
           # Studio ENT
           - component: studio
             edition: ent
-            golang_cross: 1.26-bullseye
+            golang_cross: 1.26-bullseye@sha256:057bd7e4243ed2723393971f357b026072aa991d44510fde5f1ada9d85f1d9c2
             goreleaser: "ci/goreleaser/goreleaser.yml"
             goflags: "-tags=enterprise"
             cgo: 1
@@ -123,7 +126,7 @@ jobs:
           # Microgateway CE
           - component: microgateway
             edition: ce
-            golang_cross: 1.26-bullseye
+            golang_cross: 1.26-bullseye@sha256:057bd7e4243ed2723393971f357b026072aa991d44510fde5f1ada9d85f1d9c2
             goreleaser: "ci/goreleaser/goreleaser-microgateway.yml"
             goflags: ""
             cgo: 1
@@ -135,7 +138,7 @@ jobs:
           # Microgateway ENT
           - component: microgateway
             edition: ent
-            golang_cross: 1.26-bullseye
+            golang_cross: 1.26-bullseye@sha256:057bd7e4243ed2723393971f357b026072aa991d44510fde5f1ada9d85f1d9c2
             goreleaser: "ci/goreleaser/goreleaser-microgateway.yml"
             goflags: "-tags=enterprise"
             cgo: 1
@@ -349,6 +352,22 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{version}}
           labels: "org.opencontainers.image.title=${{ matrix.component }} (${{ matrix.edition }})\norg.opencontainers.image.description=Tyk AI ${{ matrix.component == 'studio' && 'Studio' || 'Microgateway' }} (${{ matrix.edition }})\norg.opencontainers.image.vendor=tyk.io\norg.opencontainers.image.version=${{ github.ref_name }}\n"
+      # Each image is scanned before it is pushed: the amd64 image is built
+      # and loaded, and a fixable CRITICAL finding that
+      # security/accepted-risks.json does not list fails the release.
+      -
+        name: Build the image (amd64) for the scan
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: "midsommar/dist"
+          platforms: linux/amd64
+          file: midsommar/${{ matrix.dockerfile }}
+          load: true
+          push: false
+          tags: image-scan:${{ github.run_id }}
+      -
+        name: Scan the image
+        run: scripts/trivy-image-scan.sh image-scan:${{ github.run_id }}
       -
         name: push image to prod
         id: push
@@ -408,16 +427,7 @@ jobs:
       -
         name: Scan the FIPS image
         if: matrix.fips_docker_image != ''
-        # The scanner gets only the saved image, not the Docker socket (this
-        # job is logged in to Docker Hub), and is pinned by digest.
-        run: |
-          mkdir -p fips-scan
-          docker save fips-check:${{ github.run_id }} -o fips-scan/image.tar
-          docker run --rm -v "$PWD/fips-scan:/work:ro" \
-            aquasec/trivy:0.58.1@sha256:ab70a02200597efa04748f210f793936eb647cbcdb0ea69cc30b226d6f5a22c7 \
-            image --no-progress --severity HIGH,CRITICAL --ignore-unfixed --exit-code 0 \
-            --input /work/image.tar
-          rm -rf fips-scan
+        run: scripts/trivy-image-scan.sh fips-check:${{ github.run_id }}
       -
         name: Push the FIPS image
         id: fips_push

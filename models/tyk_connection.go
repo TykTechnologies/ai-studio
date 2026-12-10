@@ -292,7 +292,7 @@ func tykEncrypt(v string) (string, error) {
 	if !secrets.EncryptionKeyConfigured() {
 		return "", ErrSecretsKeyRequired
 	}
-	return secrets.EncryptValue(v), nil
+	return secrets.EncryptValue(v)
 }
 
 // BeforeSave encrypts the access tokens. It refuses to save a plaintext token

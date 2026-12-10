@@ -343,6 +343,35 @@ func ProjectRoleUserIDs(db *gorm.DB, projectID uint, roles ...string) ([]uint, e
 	return ids, nil
 }
 
+// UserProjectRole is one project role a user holds, with the project's
+// identifying fields.
+type UserProjectRole struct {
+	ProjectID   uint   `json:"project_id"`
+	ProjectName string `json:"project_name"`
+	BudgetCode  string `json:"budget_code"`
+	WorkspaceID uint   `json:"workspace_id"`
+	Role        string `json:"role"`
+}
+
+// ProjectRolesOfUser lists the project roles a user holds on live (not
+// deleted) projects, by project name. A disabled user holds none: the role
+// ends the moment the account is disabled, on every replica, whatever a
+// session cache still says.
+func ProjectRolesOfUser(db *gorm.DB, userID uint) ([]UserProjectRole, error) {
+	var rows []UserProjectRole
+	err := db.Table("project_roles").
+		Select("project_roles.project_id, projects.name AS project_name, projects.budget_code, projects.workspace_id, project_roles.role").
+		Joins("JOIN projects ON projects.id = project_roles.project_id AND projects.deleted_at IS NULL").
+		Joins("JOIN users ON users.id = project_roles.user_id AND users.deleted_at IS NULL AND users.disabled = ?", false).
+		Where("project_roles.user_id = ?", userID).
+		Order("projects.name ASC, project_roles.project_id ASC").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("list project roles of user %d: %w", userID, err)
+	}
+	return rows, nil
+}
+
 // projectSettingsRowID is the one row of project_settings.
 const projectSettingsRowID = 1
 

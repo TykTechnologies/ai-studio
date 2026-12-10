@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -43,6 +44,61 @@ func requireTykMCPActor(c *gin.Context, resource string) (tykmcp.Actor, bool) {
 		webhookError(c, http.StatusUnauthorized, "Unauthorized", "User not found in context")
 	}
 	return actor, ok
+}
+
+// requireTykConnectionWriteActor is requireTykMCPActor for a connection
+// write or a probe of unsaved settings. There CanExecute gates only the
+// internal-host switches (allow_internal_host, mdcb_allow_internal_host),
+// which let Studio's own calls (probe, sync, the gateway backend) reach an
+// internal address: like every asset's switch (allowInternalHostUpdate),
+// they need an administrator, so CanExecute is IsAdmin here (E-L3).
+func requireTykConnectionWriteActor(c *gin.Context) (tykmcp.Actor, bool) {
+	actor, ok := requireTykMCPActor(c, "tyk-connections")
+	if !ok {
+		return actor, false
+	}
+	user, _ := currentUser(c)
+	actor.CanExecute = user != nil && user.IsAdmin
+	return actor, true
+}
+
+// forbidTykConnectionInternalHost answers 403 and returns true when a
+// non-administrator's patch would change an internal-host switch, or move a
+// host the stored switch exempts (dashboard URL and gateway node URLs under
+// allow_internal_host, the MDCB URL under mdcb_allow_internal_host): the
+// exemption must not follow the connection to a new host (4m3m, as C-M6 for
+// other assets). The patch's lock_version rejects it if the stored
+// connection changes after this read.
+func (a *API) forbidTykConnectionInternalHost(c *gin.Context, actor tykmcp.Actor, id uint, p tykmcp.ConnectionPatch) bool {
+	if actor.CanExecute || (p.AllowInternalHost == nil && p.MDCBAllowInternalHost == nil &&
+		p.DashboardURL == nil && p.GatewayNodeURLs == nil && p.MDCBURL == nil) {
+		return false
+	}
+	stored, err := a.tykMCPService().GetConnection(c.Request.Context(), id)
+	if err != nil {
+		tykMCPErrorResponse(c, err, "Failed to update connection")
+		return true
+	}
+	changed := func(next *string, cur string) bool {
+		return next != nil && strings.TrimSpace(*next) != cur
+	}
+	var why string
+	switch {
+	case p.AllowInternalHost != nil && *p.AllowInternalHost != stored.AllowInternalHost:
+		why = "Only an administrator may change allow_internal_host"
+	case p.MDCBAllowInternalHost != nil && *p.MDCBAllowInternalHost != stored.MDCBAllowInternal:
+		why = "Only an administrator may change mdcb_allow_internal_host"
+	case stored.AllowInternalHost && changed(p.DashboardURL, stored.DashboardURL):
+		why = "Only an administrator may change the URL of a connection whose host may be internal (allow_internal_host)"
+	case stored.AllowInternalHost && p.GatewayNodeURLs != nil && !slices.Equal(*p.GatewayNodeURLs, stored.GatewayNodeURLs):
+		why = "Only an administrator may change the node URLs of a connection whose hosts may be internal (allow_internal_host)"
+	case stored.MDCBAllowInternal && changed(p.MDCBURL, stored.MDCBURL):
+		why = "Only an administrator may change the MDCB URL of a connection whose MDCB host may be internal (mdcb_allow_internal_host)"
+	default:
+		return false
+	}
+	webhookError(c, http.StatusForbidden, "Forbidden", why)
+	return true
 }
 
 // requireTykMCPServerActor is requireTykMCPActor for an action on the MCP
@@ -164,13 +220,17 @@ func (a *API) listTykConnections(c *gin.Context) {
 // @Failure 403 {object} models.ErrorResponse
 // @Router /tyk-connections [post]
 func (a *API) createTykConnection(c *gin.Context) {
-	actor, ok := requireTykMCPActor(c, "tyk-connections")
+	actor, ok := requireTykConnectionWriteActor(c)
 	if !ok {
 		return
 	}
 	var in tykmcp.ConnectionInput
 	if err := c.ShouldBindJSON(&in); err != nil {
 		webhookBadRequest(c, "invalid request body")
+		return
+	}
+	if (in.AllowInternalHost || in.MDCBAllowInternalHost) && !actor.CanExecute {
+		webhookError(c, http.StatusForbidden, "Forbidden", "Only an administrator may allow internal hosts on a connection")
 		return
 	}
 	view, err := a.tykMCPService().CreateConnection(c.Request.Context(), actor, in)
@@ -214,7 +274,7 @@ func (a *API) getTykConnection(c *gin.Context) {
 // @Failure 409 {object} models.ErrorResponse
 // @Router /tyk-connections/{id} [patch]
 func (a *API) updateTykConnection(c *gin.Context) {
-	actor, ok := requireTykMCPActor(c, "tyk-connections")
+	actor, ok := requireTykConnectionWriteActor(c)
 	if !ok {
 		return
 	}
@@ -225,6 +285,9 @@ func (a *API) updateTykConnection(c *gin.Context) {
 	var p tykmcp.ConnectionPatch
 	if err := c.ShouldBindJSON(&p); err != nil {
 		webhookBadRequest(c, "invalid request body")
+		return
+	}
+	if a.forbidTykConnectionInternalHost(c, actor, id, p) {
 		return
 	}
 	view, err := a.tykMCPService().UpdateConnection(c.Request.Context(), actor, id, p)
@@ -377,7 +440,7 @@ func (a *API) probeTykConnection(c *gin.Context) {
 // @Success 200 {object} tykmcp.ProbeResult
 // @Router /tyk-connections/probe [post]
 func (a *API) probeTykConnectionInput(c *gin.Context) {
-	actor, ok := requireTykMCPActor(c, "tyk-connections")
+	actor, ok := requireTykConnectionWriteActor(c)
 	if !ok {
 		return
 	}
@@ -387,7 +450,7 @@ func (a *API) probeTykConnectionInput(c *gin.Context) {
 		return
 	}
 	if (in.AllowInternalHost || in.MDCBAllowInternalHost) && !actor.CanExecute {
-		webhookError(c, http.StatusForbidden, "Forbidden", "allowing internal hosts needs the execute permission on connections")
+		webhookError(c, http.StatusForbidden, "Forbidden", "Only an administrator may allow internal hosts on a connection")
 		return
 	}
 	res, err := a.tykMCPService().ProbeInput(c.Request.Context(), in)

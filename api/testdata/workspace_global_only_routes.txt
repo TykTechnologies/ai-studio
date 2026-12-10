@@ -2,6 +2,7 @@
 # gate requires the permission globally (fail closed for scoped callers).
 # See TestAuthzRoutes_WorkspaceClassification. Union over both editions.
 GET /api/v1/project-settings  # stays global: the project settings are global configuration
+GET /api/v1/project-settings/older-edges  # stays global: edges and namespaces are global, as the project settings
 GET /api/v1/tools/import/tyk/connections
 GET /api/v1/tools/import/tyk/connections/:id/apis
 GET /api/v1/tools/import/tyk/connections/:id/apis/:api_id

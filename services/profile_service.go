@@ -175,6 +175,7 @@ func (s *Service) UpdateProfile(profileID string, updatedProfile *models.Profile
 	profile.UserGroupMapping = updatedProfile.UserGroupMapping
 	profile.UserGroupSeparator = updatedProfile.UserGroupSeparator
 	profile.SSOOnlyForRegisteredUsers = updatedProfile.SSOOnlyForRegisteredUsers
+	profile.LinkExistingUsers = updatedProfile.LinkExistingUsers
 	profile.NewUserShowPortal = updatedProfile.NewUserShowPortal
 	profile.NewUserShowChat = updatedProfile.NewUserShowChat
 

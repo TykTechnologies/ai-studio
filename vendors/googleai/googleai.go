@@ -169,16 +169,16 @@ func parseSSEGoogleAIChunks(data []byte) []responses.GoogleAIStreamChunk {
 	return chunks
 }
 
-// ProxySetAuthHeader injects the required Google AI authentication credentials into the
-// outgoing request. It modifies the request in-place, ensuring the API key is present
-// in both the 'x-goog-api-key' header and the 'key' query parameter
-// to satisfy different versions of the Vertex/Gemini APIs.
+// ProxySetAuthHeader sets the LLM's Google AI key on the outgoing request,
+// in the x-goog-api-key header only. The key never goes in the URL, where
+// transport errors, logs and analytics would carry it (C-H3), and a key=
+// the client sent (its Tyk key, which GoogleAIValidator accepts there) is
+// removed so it never reaches Google.
 func (v *GoogleAI) ProxySetAuthHeader(r *http.Request, llm *models.LLM) error {
 	r.Header.Set("x-goog-api-key", llm.APIKey)
 
-	q := r.URL.Query()
-	if q.Get("key") != llm.APIKey {
-		q.Set("key", llm.APIKey)
+	if q := r.URL.Query(); q.Has("key") {
+		q.Del("key")
 		r.URL.RawQuery = q.Encode()
 	}
 

@@ -3,6 +3,7 @@ package services
 import (
 	"crypto/sha256"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -104,4 +105,26 @@ func TestModelPriceCachedIncludingMissing(t *testing.T) {
 	p, err := a.GetModelPriceByModelNameAndVendor("gpt-x", "openai")
 	require.NoError(t, err)
 	assert.Equal(t, 0.005, p.CPT, "a price change invalidates the cache")
+}
+
+// The hub stores a token as models.HashOAuthSecret and sends the snapshot
+// its digest with no encrypted token (TAS-89 C2): the edge, which looks
+// tokens up by the same digest, still validates the token the client holds.
+func TestAccessTokenFromHashOnlySnapshotValidates(t *testing.T) {
+	db, _ := openCountingDB(t)
+	a := newCachingAdapter(db)
+
+	stored := models.HashOAuthSecret("hub-issued-token")
+	require.NoError(t, db.Create(&database.AccessTokenEdge{
+		TokenHash: strings.TrimPrefix(stored, models.OAuthSecretHashPrefix), ClientID: "c", UserID: 1, AppID: 3,
+		ExpiresAt: time.Now().Add(time.Hour),
+	}).Error)
+
+	at, err := a.GetValidAccessTokenByToken("hub-issued-token")
+	require.NoError(t, err)
+	require.NotNil(t, at.AppID)
+	assert.EqualValues(t, 3, *at.AppID)
+
+	_, err = a.GetValidAccessTokenByToken(stored)
+	assert.Error(t, err, "the stored hash is not a token")
 }

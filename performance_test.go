@@ -43,6 +43,7 @@ func setupPerformanceTestDB(t *testing.T) (*gorm.DB, *QueryCountLogger) {
 		&models.LLMChatRecord{},
 		&models.ProxyLog{},
 		&models.EdgeInstance{},
+		&models.App{},
 	)
 	require.NoError(t, err)
 	// The analytics recorder no longer creates its tables itself.
@@ -184,6 +185,20 @@ func TestAnalyticsPulseBatchProcessing_Performance(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The Apps and LLMs the events are for: the hub keeps pulse records
+	// only for global objects and the edge's namespace's.
+	appIDs, llmIDs := make([]uint32, 10), make([]uint32, 5)
+	for i := range appIDs {
+		app := models.App{Name: fmt.Sprintf("perf-app-%d", i)}
+		require.NoError(t, db.Create(&app).Error)
+		appIDs[i] = uint32(app.ID)
+	}
+	for i := range llmIDs {
+		llm := models.LLM{Name: fmt.Sprintf("perf-llm-%d", i), Vendor: models.OPENAI}
+		require.NoError(t, db.Create(&llm).Error)
+		llmIDs[i] = uint32(llm.ID)
+	}
+
 	// Create a large analytics pulse to test batch performance
 	eventCount := 500
 	now := time.Now()
@@ -192,8 +207,8 @@ func TestAnalyticsPulseBatchProcessing_Performance(t *testing.T) {
 	for i := 0; i < eventCount; i++ {
 		events[i] = &pb.AnalyticsEvent{
 			RequestId:      fmt.Sprintf("req-%d", i),
-			AppId:          uint32(i%10 + 1), // Cycle through 10 apps
-			LlmId:          uint32(i%5 + 1),  // Cycle through 5 LLMs
+			AppId:          appIDs[i%10], // Cycle through 10 apps
+			LlmId:          llmIDs[i%5],  // Cycle through 5 LLMs
 			ModelName:      "gpt-4",
 			Vendor:         "openai",
 			Endpoint:       "/v1/chat/completions",
@@ -210,7 +225,6 @@ func TestAnalyticsPulseBatchProcessing_Performance(t *testing.T) {
 
 	pulse := &pb.AnalyticsPulse{
 		EdgeId:          "perf-test-edge",
-		EdgeNamespace:   "test",
 		SequenceNumber:  1,
 		TotalRecords:    uint32(eventCount),
 		AnalyticsEvents: events,
@@ -218,7 +232,7 @@ func TestAnalyticsPulseBatchProcessing_Performance(t *testing.T) {
 
 	// Measure batch processing performance
 	startTime := time.Now()
-	response, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	response, err := server.SendAnalyticsPulse(grpc.EdgeContext(context.Background(), models.DefaultNamespace), pulse)
 	batchProcessingTime := time.Since(startTime)
 
 	require.NoError(t, err)

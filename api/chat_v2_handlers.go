@@ -182,24 +182,36 @@ func clientToolInfos(cs *chat_session.ChatSession) []V2ClientToolInfo {
 	return out
 }
 
-// assertSessionOwner rejects access to a persisted session that belongs to
-// another user. A session with no history record yet is allowed through (it
-// is brand new and only reachable through the hub).
+// assertSessionOwner rejects access to a session that belongs to another
+// user. A live chat session is checked against its own user, whether or not
+// its history record exists yet; a dormant one against its history record.
+// A session that is neither is not found.
 func (a *API) assertSessionOwner(c *gin.Context, sessionID string) bool {
 	uObj, ok := c.Get("user")
 	if !ok {
 		jsonError(c, http.StatusUnauthorized, "Unauthorized", "User not found")
 		return false
 	}
+	owner := uObj.(*models.User).ID
+	if hs, live := getChatHub().Get(sessionID); live {
+		if cs, isChat := hs.(*chat_session.ChatSession); isChat {
+			if cs.UserID() != owner {
+				jsonError(c, http.StatusForbidden, "Forbidden", "You don't have permission to access this session")
+				return false
+			}
+			return true
+		}
+	}
 	record, err := a.service.GetChatHistoryRecordBySessionID(sessionID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return true
+			jsonError(c, http.StatusNotFound, "Not Found", "Session not found")
+			return false
 		}
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		return false
 	}
-	if record.UserID != uObj.(*models.User).ID {
+	if record.UserID != owner {
 		jsonError(c, http.StatusForbidden, "Forbidden", "You don't have permission to access this session")
 		return false
 	}
@@ -222,17 +234,29 @@ func (a *API) createChatSessionV2(c *gin.Context) {
 		return
 	}
 	chat, err := a.service.GetChatByID(uint(chatID))
-	if err != nil {
+	if err != nil || !a.hasChatAccess(userID, chat.ID) {
 		jsonError(c, http.StatusNotFound, "Chat not found", "No chat found with the provided ID")
 		return
 	}
 
 	var body struct {
 		SessionID string `json:"session_id"`
+		// ProjectID charges the session's chat to one of the caller's
+		// projects (DESIGN D14); omitted leaves the session as it is.
+		ProjectID *uint `json:"project_id"`
 	}
 	if c.Request.ContentLength != 0 {
 		if err := c.ShouldBindJSON(&body); err != nil {
 			jsonError(c, http.StatusBadRequest, "Invalid input", err.Error())
+			return
+		}
+	}
+	// Refused before a session is created or resumed.
+	if body.ProjectID != nil {
+		if err := a.service.ChatSessionProjectRefusal(c.Request.Context(), uObj.(*models.User), *body.ProjectID); err != nil {
+			if !writeProjectRefusal(c, err) {
+				jsonError(c, http.StatusInternalServerError, "Session error", "Failed to check the project")
+			}
 			return
 		}
 	}
@@ -246,6 +270,9 @@ func (a *API) createChatSessionV2(c *gin.Context) {
 			return
 		}
 		defer release()
+		if !a.chargeNewSession(c, uObj.(*models.User), cs.ID(), body.ProjectID) {
+			return
+		}
 		c.JSON(http.StatusOK, sessionResponse(cs, chat))
 		return
 	}
@@ -266,7 +293,29 @@ func (a *API) createChatSessionV2(c *gin.Context) {
 	}
 	hs, release := getChatHub().Add(created)
 	defer release()
+	if !a.chargeNewSession(c, uObj.(*models.User), created.ID(), body.ProjectID) {
+		return
+	}
 	c.JSON(http.StatusCreated, sessionResponse(hs.(*chat_session.ChatSession), chat))
+}
+
+// chargeNewSession stores the project a created or resumed session is
+// charged to, when the request named one (already checked).
+func (a *API) chargeNewSession(c *gin.Context, user *models.User, sessionID string, projectID *uint) bool {
+	if projectID == nil {
+		return true
+	}
+	record, err := a.service.GetChatHistoryRecordBySessionID(sessionID)
+	if err == nil {
+		err = a.service.SetChatSessionProject(c.Request.Context(), user, record, projectID)
+	}
+	if err != nil {
+		if !writeProjectRefusal(c, err) {
+			jsonError(c, http.StatusInternalServerError, "Session error", "Failed to set the session's project")
+		}
+		return false
+	}
+	return true
 }
 
 // getChatMessagesV2 handles GET /chat-sessions/:session_id/messages/v2.

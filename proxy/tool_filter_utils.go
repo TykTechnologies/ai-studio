@@ -51,8 +51,9 @@ func resolvedToolFromContext(ctx context.Context, fallback *models.Tool) *models
 // while an app credential has an app and no user.
 func toolFilterIdentity(ctx context.Context, tool *models.Tool) scripting.ToolFilterIdentity {
 	id := scripting.ToolFilterIdentity{
-		ToolID:   tool.ID,
-		ToolName: tool.Name,
+		ToolID:       tool.ID,
+		ToolName:     tool.Name,
+		PrivacyScore: tool.PrivacyScore,
 	}
 
 	if app, ok := ctx.Value("app").(*models.App); ok && app != nil {

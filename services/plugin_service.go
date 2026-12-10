@@ -254,6 +254,17 @@ func (s *PluginService) UpdatePlugin(id uint, req *UpdatePluginRequest) (*models
 	if req.Description != nil {
 		plugin.Description = *req.Description
 	}
+	// New hosts clear "Allow internal host" unless the request sets it
+	// again (C-M6; the API lets only an administrator do either).
+	next := *plugin
+	if req.Command != nil {
+		next.Command = *req.Command
+	}
+	if req.OCIReference != nil {
+		next.OCIReference = *req.OCIReference
+	}
+	ClearAllowInternalHostIfRetargeted(plugin, &next)
+	plugin.AllowInternalHost = next.AllowInternalHost
 	if req.AllowInternalHost != nil {
 		plugin.AllowInternalHost = *req.AllowInternalHost
 	}

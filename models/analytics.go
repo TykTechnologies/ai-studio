@@ -443,4 +443,10 @@ type ProxyLog struct {
 	// sanitised.
 	RequestID       string `gorm:"size:64;index:idx_proxy_logs_request_id"`
 	ClientRequestID string `gorm:"size:128"`
+	// Blocked is whether the request was refused by policy (see
+	// ClassifyBlock), set when the row is written; NULL on a row written
+	// before the column existed or sent by an older edge. BlockType is the
+	// kind of violation the refusal named, when it named one.
+	Blocked   *bool
+	BlockType string `gorm:"size:32;default:''"`
 }

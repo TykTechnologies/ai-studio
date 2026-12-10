@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/json"
 	"net/http"
-	"os"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -17,9 +16,7 @@ import (
 // bootstrap OPENAI_KEY is visible on the Secrets page and not only as a
 // warning on the LLM list.
 func TestListSecrets_HasValueAndReferencedBy(t *testing.T) {
-	originalKey := os.Getenv("TYK_AI_SECRET_KEY")
-	defer os.Setenv("TYK_AI_SECRET_KEY", originalKey)
-	require.NoError(t, os.Setenv("TYK_AI_SECRET_KEY", "test-encryption-key-for-secrets-list"))
+	t.Setenv("TYK_AI_SECRET_KEY", "test-encryption-key-for-secrets-list")
 
 	api, db := setupTestAPI(t)
 

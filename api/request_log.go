@@ -1,0 +1,68 @@
+package api
+
+import (
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+)
+
+// redactedQueryParams are the OAuth values gin's request log must not show
+// (TAS-89 QA D4, C-L5): authorization codes, PKCE values and state.
+// /oauth/authorize and the OAuth callbacks carry them in the query.
+var redactedQueryParams = []string{"code", "code_challenge", "code_verifier", "state"}
+
+// secretQueryKeyParts mark any other secret-like query key: a key that
+// contains one of them is redacted too. This covers client_secret,
+// refresh_token, access_token, the password-reset and email-verify token
+// (?token=), api_key and the like, on every route.
+var secretQueryKeyParts = []string{"token", "secret", "password", "passwd", "key", "signature", "credential", "auth"}
+
+// secretQueryKey reports whether the value of query key k must be redacted.
+func secretQueryKey(k string) bool {
+	k = strings.ToLower(k)
+	if slices.Contains(redactedQueryParams, k) {
+		return true
+	}
+	for _, part := range secretQueryKeyParts {
+		if strings.Contains(k, part) {
+			return true
+		}
+	}
+	return false
+}
+
+// requestLogger is gin's request logger with those query values replaced
+// by REDACTED. The line is gin's default format, without colours.
+func requestLogger() gin.HandlerFunc {
+	return gin.LoggerWithConfig(gin.LoggerConfig{Formatter: func(p gin.LogFormatterParams) string {
+		return fmt.Sprintf("[GIN] %v | %3d | %13v | %15s | %-7s %#v\n%s",
+			p.TimeStamp.Format("2006/01/02 - 15:04:05"), p.StatusCode, p.Latency, p.ClientIP, p.Method, redactQuery(p.Path), p.ErrorMessage)
+	}})
+}
+
+// redactQuery replaces the values of secret-like keys in path's query.
+// A query that cannot be parsed is dropped whole.
+func redactQuery(path string) string {
+	base, rawQuery, ok := strings.Cut(path, "?")
+	if !ok {
+		return path
+	}
+	q, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return base + "?REDACTED"
+	}
+	changed := false
+	for k := range q {
+		if secretQueryKey(k) {
+			q[k] = []string{"REDACTED"}
+			changed = true
+		}
+	}
+	if !changed {
+		return path
+	}
+	return base + "?" + q.Encode()
+}

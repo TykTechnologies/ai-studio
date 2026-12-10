@@ -330,3 +330,46 @@ func TestProjectBudgetHelpers(t *testing.T) {
 	p.Status = models.ProjectStatusArchived
 	assert.True(t, p.IsArchived())
 }
+
+// ProjectRolesOfUser lists a user's roles on live projects by name; a
+// deleted project drops out and a disabled user holds none.
+func TestProjectRolesOfUser(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	u := models.NewUser()
+	u.Email, u.Name, u.Password, u.EmailVerified = "lead@example.test", "Lead", "hash", true
+	require.NoError(t, u.Create(db))
+	other := models.NewUser()
+	other.Email, other.Name, other.Password, other.EmailVerified = "other@example.test", "Other", "hash", true
+	require.NoError(t, other.Create(db))
+
+	ws := &models.Workspace{Name: "W"}
+	require.NoError(t, db.Create(ws).Error)
+	zeta := &models.Project{Name: "Zeta", BudgetCode: "Z-1", WorkspaceID: ws.ID}
+	alpha := &models.Project{Name: "Alpha", BudgetCode: "A-1"}
+	gone := &models.Project{Name: "Gone", BudgetCode: "G-1"}
+	for _, p := range []*models.Project{zeta, alpha, gone} {
+		require.NoError(t, db.Create(p).Error)
+	}
+	for _, r := range []models.ProjectRole{
+		{ProjectID: zeta.ID, UserID: u.ID, Role: models.ProjectRoleLead},
+		{ProjectID: alpha.ID, UserID: u.ID, Role: models.ProjectRoleCoordinator},
+		{ProjectID: gone.ID, UserID: u.ID, Role: models.ProjectRoleLead},
+		{ProjectID: alpha.ID, UserID: other.ID, Role: models.ProjectRoleLead},
+	} {
+		r := r
+		require.NoError(t, db.Create(&r).Error)
+	}
+	require.NoError(t, db.Delete(gone).Error)
+
+	rows, err := models.ProjectRolesOfUser(db, u.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []models.UserProjectRole{
+		{ProjectID: alpha.ID, ProjectName: "Alpha", BudgetCode: "A-1", WorkspaceID: 0, Role: models.ProjectRoleCoordinator},
+		{ProjectID: zeta.ID, ProjectName: "Zeta", BudgetCode: "Z-1", WorkspaceID: ws.ID, Role: models.ProjectRoleLead},
+	}, rows)
+
+	require.NoError(t, db.Model(&models.User{}).Where("id = ?", u.ID).Update("disabled", true).Error)
+	rows, err = models.ProjectRolesOfUser(db, u.ID)
+	require.NoError(t, err)
+	assert.Empty(t, rows, "a disabled user holds no project role")
+}

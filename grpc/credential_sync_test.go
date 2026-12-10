@@ -42,7 +42,7 @@ func TestSyncCredentials_UnimplementedWithoutAHandler(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(server.Stop)
 
-		stream := &pageStream{ctx: context.Background()}
+		stream := &pageStream{ctx: edgeCtx("default")}
 		err = server.SyncCredentials(&pb.CredentialSyncRequest{EdgeId: "e", HashVersion: "v1"}, stream)
 		assert.Equal(t, codes.Unimplemented, status.Code(err))
 		assert.Empty(t, stream.pages)
@@ -172,5 +172,105 @@ func TestCredentialSyncRows_PostgresAndSQLite(t *testing.T) {
 		want, err := credhash.New("0123456789abcdef0123456789abcdef")
 		require.NoError(t, err)
 		assert.Equal(t, want.Hash("secret-of-one"), hasher.Hash("secret-of-one"))
+	})
+}
+
+// Personal project keys (midsommar-clean-uise.12) have no App: a row carries
+// the user's default project and the namespaces of the user's project Apps,
+// which decide the edges it goes to. A delta brings the key up again when
+// one of those Apps or the user's default project changes.
+func TestCredentialSyncRows_PersonalKeys_PostgresAndSQLite(t *testing.T) {
+	forEachClusterDB(t, func(t *testing.T, db *gorm.DB) {
+		t.Setenv("TYK_AI_SECRET_KEY", "credential-sync-rows-key")
+		server, err := NewControlServer(&Config{GRPCHost: "localhost", AuthToken: "t", EncryptionKey: "0123456789abcdef0123456789abcdef"}, db)
+		require.NoError(t, err)
+		t.Cleanup(server.Stop)
+		ctx := context.Background()
+		old := time.Now().Add(-time.Hour)
+
+		user := models.User{Email: "probe-personal-rows@tyk.io", Name: "Personal"}
+		require.NoError(t, db.Create(&user).Error)
+		other := models.User{Email: "probe-personal-other@tyk.io", Name: "Other"}
+		require.NoError(t, db.Create(&other).Error)
+		var pids []uint
+		for _, code := range []string{"ENG-1", "OPS-1"} {
+			p := models.Project{Name: code, BudgetCode: code, CodeKey: models.BudgetCodeKey(code)}
+			require.NoError(t, db.Create(&p).Error)
+			pids = append(pids, p.ID)
+		}
+		require.NoError(t, db.Model(&models.User{}).Where("id = ?", user.ID).
+			UpdateColumns(map[string]interface{}{"default_project_id": pids[0], "updated_at": old}).Error)
+		require.NoError(t, db.Model(&models.User{}).Where("id = ?", other.ID).UpdateColumn("updated_at", old).Error)
+
+		member := func(name, ns string, project uint) *models.App {
+			cred := &models.Credential{KeyID: "key-" + name, Secret: "secret-of-" + name, Active: true}
+			require.NoError(t, cred.Create(db))
+			pid := project
+			app := &models.App{Name: name, UserID: user.ID, CredentialID: cred.ID, IsActive: true, Namespace: ns, ProjectID: &pid}
+			require.NoError(t, db.Create(app).Error)
+			require.NoError(t, db.Model(&models.App{}).Where("id = ?", app.ID).UpdateColumn("updated_at", old).Error)
+			require.NoError(t, db.Model(&models.Credential{}).Where("id = ?", cred.ID).UpdateColumn("updated_at", old).Error)
+			return app
+		}
+		eu := member("eu-member", "eu", pids[0])
+		member("us-member", "us", pids[1])
+		// The user's App outside any project does not make a namespace.
+		plainKey := &models.Credential{KeyID: "key-plain", Secret: "secret-of-plain", Active: true}
+		require.NoError(t, plainKey.Create(db))
+		require.NoError(t, db.Model(&models.Credential{}).Where("id = ?", plainKey.ID).UpdateColumn("updated_at", old).Error)
+		plain := &models.App{Name: "plain", UserID: user.ID, CredentialID: plainKey.ID, IsActive: true, Namespace: "plain"}
+		require.NoError(t, db.Create(plain).Error)
+		require.NoError(t, db.Model(&models.App{}).Where("id = ?", plain.ID).UpdateColumn("updated_at", old).Error)
+
+		uid, ouid := user.ID, other.ID
+		key := &models.Credential{KeyID: "personal", Secret: "secret-of-personal", Active: true, Kind: models.CredentialKindPersonal, UserID: &uid}
+		require.NoError(t, key.Create(db))
+		lone := &models.Credential{KeyID: "lone", Secret: "secret-of-lone", Active: true, Kind: models.CredentialKindPersonal, UserID: &ouid}
+		require.NoError(t, lone.Create(db))
+		for _, id := range []uint{key.ID, lone.ID} {
+			require.NoError(t, db.Model(&models.Credential{}).Where("id = ?", id).UpdateColumn("updated_at", old).Error)
+		}
+
+		rows, err := server.CredentialSyncRows(ctx, 0, 100, nil)
+		require.NoError(t, err)
+		byID := map[uint]credsync.Row{}
+		for _, r := range rows {
+			byID[r.Credential.ID] = r
+		}
+		got := byID[key.ID]
+		assert.Nil(t, got.App, "a personal key has no App")
+		require.NotNil(t, got.DefaultProjectID)
+		assert.Equal(t, pids[0], *got.DefaultProjectID)
+		assert.ElementsMatch(t, []string{"eu", "us"}, got.MemberNamespaces)
+		assert.Nil(t, byID[lone.ID].DefaultProjectID)
+		assert.Empty(t, byID[lone.ID].MemberNamespaces, "a user with no project Apps: no edge gets the key")
+
+		// Nothing changed since the cutoff: no rows.
+		cutoff := time.Now().Add(-time.Minute)
+		changed, err := server.CredentialSyncRows(ctx, 0, 100, &cutoff)
+		require.NoError(t, err)
+		assert.Empty(t, changed)
+
+		// A member App changing brings the key up again (and that App's own key).
+		require.NoError(t, db.Model(&models.App{}).Where("id = ?", eu.ID).Update("is_active", false).Error)
+		changed, err = server.CredentialSyncRows(ctx, 0, 100, &cutoff)
+		require.NoError(t, err)
+		ids := []uint{}
+		for _, r := range changed {
+			ids = append(ids, r.Credential.ID)
+		}
+		assert.Contains(t, ids, key.ID)
+		assert.NotContains(t, ids, lone.ID)
+
+		// So does the user's default project changing.
+		require.NoError(t, db.Model(&models.App{}).Where("id = ?", eu.ID).UpdateColumn("updated_at", old).Error)
+		require.NoError(t, db.Model(&models.Credential{}).Where("id = ?", eu.CredentialID).UpdateColumn("updated_at", old).Error)
+		require.NoError(t, db.Model(&models.User{}).Where("id = ?", user.ID).Update("default_project_id", pids[1]).Error)
+		changed, err = server.CredentialSyncRows(ctx, 0, 100, &cutoff)
+		require.NoError(t, err)
+		require.Len(t, changed, 1)
+		assert.Equal(t, key.ID, changed[0].Credential.ID)
+		require.NotNil(t, changed[0].DefaultProjectID)
+		assert.Equal(t, pids[1], *changed[0].DefaultProjectID)
 	})
 }

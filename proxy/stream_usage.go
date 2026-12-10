@@ -1,0 +1,270 @@
+package proxy
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/metrics"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	_ "github.com/TykTechnologies/midsommar/v2/pkg/tiktokenbpe" // SHA-1-free rank-file cache in FIPS mode
+	"github.com/TykTechnologies/midsommar/v2/responses"
+	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/switches"
+	"github.com/pkoukk/tiktoken-go"
+)
+
+// C-M10: a stream the gateway stops reading before its end (a response
+// filter blocked it, the upstream broke off, the caller hung up) has been
+// billed by the vendor for what it generated, but its usage event, which
+// vendors send last, never arrived. Such a stream is charged from the raw
+// chunks that did arrive: the whole events are read by the vendor's own
+// parser, and when they carry no usage the tokens are estimated, the prompt
+// from the request and the completion from the text streamed so far. The
+// upstream is never drained to wait for the usage event.
+
+// streamCut is why the gateway stopped reading a stream before its end
+// (the reason label of aistudio_llm_estimated_usage_total).
+type streamCut string
+
+const (
+	cutBlocked       streamCut = "blocked"
+	cutUpstreamError streamCut = "upstream_error"
+	cutClientGone    streamCut = "client_gone"
+)
+
+// cutStream describes a stream cut short: the upstream's status,
+// Content-Type and Content-Encoding (for the vendor's parser and the
+// framer), and its dialect (for the text streamed so far).
+type cutStream struct {
+	reason          streamCut
+	upstreamStatus  int
+	contentType     string
+	contentEncoding string
+	dialect         streamDialect
+}
+
+// because is cut with its reason.
+func (c cutStream) because(reason streamCut) cutStream {
+	c.reason = reason
+	return c
+}
+
+// analyzeCutStream records a stream cut short. raw is what arrived from the
+// upstream (compressed as cut.contentEncoding says); logCode and logBody are
+// what the proxy log shows (logBody nil: the stream as it arrived).
+func analyzeCutStream(service services.ServiceInterface, llm *models.LLM, app *models.App, cut cutStream, logCode int, logBody, raw, reqBody []byte, r *http.Request, chunks [][]byte, timestamp time.Time) {
+	stream, err := decompressResponseBody(raw, cut.contentEncoding)
+	if err != nil {
+		// A compressed stream cut off mid-block may not decompress: it is
+		// charged from the estimate alone.
+		logger.Log.Debug().Ctx(reqLogCtx(r)).Msgf("cut stream not decompressed: %v", err)
+		stream = nil
+	}
+	whole, text := wholeEvents(stream, cut.contentType, cut.dialect)
+
+	var response models.ITokenResponse
+	parsedLLM, parsedApp, parsed, perr := switches.AnalyzeStreamingResponse(llm, app, cut.upstreamStatus, whole, r, chunks)
+	if perr == nil {
+		llm, app, response = parsedLLM, parsedApp, parsed
+	} else {
+		logger.Log.Debug().Ctx(reqLogCtx(r)).Msgf("cut stream not parsed, its usage is estimated: %v", perr)
+	}
+	// A background Responses call is accounted by the native reconciler
+	// whatever its stream showed; estimating it here would charge it twice.
+	if !backgroundRequest(reqBody) {
+		var estimated bool
+		response, estimated = withEstimatedUsage(response, reqBody, text)
+		if estimated {
+			metrics.RecordEstimatedUsage(context.WithoutCancel(r.Context()), string(llm.Vendor), string(cut.reason))
+		}
+	}
+	if logBody == nil {
+		logBody = stream
+	}
+	recordStreamExchange(service, llm, app, response, logCode, logBody, reqBody, r, timestamp)
+}
+
+// wholeEvents returns the whole events of a stream, as the vendor's parser
+// reads a complete stream, and the text they carry. A last event cut off
+// mid-way is left out: vendors' parsers reject it, and with it everything
+// before.
+func wholeEvents(stream []byte, contentType string, dialect streamDialect) ([]byte, string) {
+	f := newEventFramer(contentType)
+	events := f.feed(stream)
+	var whole bytes.Buffer
+	var text strings.Builder
+	if f.wire == wireJSONArray {
+		// The array's elements, closed again.
+		whole.WriteByte('[')
+		for i, ev := range events {
+			if i > 0 {
+				whole.WriteByte(',')
+			}
+			whole.Write(ev.data)
+		}
+		whole.WriteByte(']')
+	} else {
+		for _, ev := range events {
+			whole.Write(ev.raw)
+		}
+	}
+	for _, ev := range events {
+		text.WriteString(dialect.text(ev))
+	}
+	return whole.Bytes(), text.String()
+}
+
+// withEstimatedUsage fills in the tokens response lacks: the prompt's from
+// the request when it reports none, the completion's from text when it
+// reports none and text is not empty. It reports whether it estimated any.
+// An estimated response is charged at list price (any service tier the
+// vendor reported is dropped).
+func withEstimatedUsage(response models.ITokenResponse, reqBody []byte, text string) (models.ITokenResponse, bool) {
+	g := &responses.GenericResponse{Choices: 1}
+	if response != nil {
+		g.Model = response.GetModel()
+		g.Choices = max(response.GetChoiceCount(), 1)
+		g.ToolCalls = response.GetToolCount()
+		g.PromptTokens = response.GetPromptTokens()
+		g.CompletionTokens = response.GetResponseTokens()
+		g.CacheWritePromptTokens = response.GetCacheWritePromptTokens()
+		g.CacheReadPromptTokens = response.GetCacheReadPromptTokens()
+		g.CacheWrite1hPromptTokens = models.CacheWrite1hPromptTokens(response)
+	}
+	estimated := false
+	if g.PromptTokens == 0 && g.CacheWritePromptTokens == 0 && g.CacheReadPromptTokens == 0 {
+		if n := estimateTokens(requestText(reqBody)); n > 0 {
+			g.PromptTokens, estimated = n, true
+		}
+	}
+	if g.CompletionTokens == 0 && text != "" {
+		if n := estimateTokens(text); n > 0 {
+			g.CompletionTokens, estimated = n, true
+		}
+	}
+	if !estimated {
+		return response, false
+	}
+	return g, true
+}
+
+// backgroundRequest reports a request that asks for a background response.
+func backgroundRequest(reqBody []byte) bool {
+	var req struct {
+		Background bool `json:"background"`
+	}
+	return json.Unmarshal(reqBody, &req) == nil && req.Background
+}
+
+// requestText is the text of a request body for a prompt estimate: its JSON
+// string values, without inline binary content (data: URLs and long base64
+// strings such as images, audio and files), which would count as far more
+// tokens than the vendor bills for them. Any other text counts, however long
+// and whatever its script or spacing (CJK text has no spaces). A body that
+// is not JSON is counted whole.
+func requestText(reqBody []byte) string {
+	var v any
+	if json.Unmarshal(reqBody, &v) != nil {
+		return string(reqBody)
+	}
+	var b strings.Builder
+	var walk func(v any)
+	walk = func(v any) {
+		switch t := v.(type) {
+		case string:
+			if strings.HasPrefix(t, "data:") || (len(t) > 512 && base64Text(t)) {
+				return
+			}
+			b.WriteString(t)
+			b.WriteByte('\n')
+		case []any:
+			for _, e := range t {
+				walk(e)
+			}
+		case map[string]any:
+			for _, e := range t {
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	return b.String()
+}
+
+// base64Text reports a string made only of the base64 alphabets' bytes
+// (standard and URL-safe, with padding).
+func base64Text(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' ||
+			c == '+' || c == '/' || c == '=' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// estimateEncoding is the tiktoken encoding of the estimates. It is loaded
+// once, in the background: its rank file may have to be downloaded, and an
+// install without internet access must not hold up analysis on it.
+var estimateEncoding struct {
+	once sync.Once
+	done chan struct{}
+	enc  *tiktoken.Tiktoken
+	// waited is set once an estimate has waited out estimateEncodingWait:
+	// later ones do not wait again while the load hangs.
+	waited atomic.Bool
+}
+
+// estimateEncodingWait bounds how long an estimate waits for the encoding
+// to load; after that it falls back to four bytes a token, and once one
+// estimate has waited that long the next ones do not wait.
+var estimateEncodingWait = 2 * time.Second
+
+func loadEstimateEncoding() *tiktoken.Tiktoken {
+	estimateEncoding.once.Do(func() {
+		estimateEncoding.done = make(chan struct{})
+		go func() {
+			defer close(estimateEncoding.done)
+			enc, err := tiktoken.GetEncoding("cl100k_base")
+			if err != nil {
+				logger.Log.Warn().Err(err).Msg("token estimates use four bytes a token: tiktoken encoding not loaded")
+				return
+			}
+			estimateEncoding.enc = enc
+		}()
+	})
+	if estimateEncoding.waited.Load() {
+		select {
+		case <-estimateEncoding.done:
+			return estimateEncoding.enc
+		default:
+			return nil
+		}
+	}
+	select {
+	case <-estimateEncoding.done:
+		return estimateEncoding.enc
+	case <-time.After(estimateEncodingWait):
+		estimateEncoding.waited.Store(true)
+		return nil
+	}
+}
+
+// estimateTokens estimates the tokens of s.
+func estimateTokens(s string) int {
+	if s == "" {
+		return 0
+	}
+	if enc := loadEstimateEncoding(); enc != nil {
+		return len(enc.Encode(s, nil, nil))
+	}
+	return max(1, (len(s)+3)/4)
+}

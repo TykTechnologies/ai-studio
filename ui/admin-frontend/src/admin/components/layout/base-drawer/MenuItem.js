@@ -1,6 +1,7 @@
 import React, { memo } from 'react';
 import PropTypes from 'prop-types';
 import {
+  Chip,
   List,
   ListItemText,
   Collapse,
@@ -124,6 +125,10 @@ const MenuItem = ({
           variant: depth > 0 ? 'body2' : 'body1',
         }}
       />
+      {/* A count beside the entry, e.g. pending project invites. */}
+      {item.badge > 0 && (
+        <Chip size="small" color="primary" label={item.badge} data-testid={`nav-badge-${itemId}`} sx={{ ml: 1 }} />
+      )}
     </ListItemComponent>
   );
 };
@@ -136,6 +141,7 @@ MenuItem.propTypes = {
     icon: PropTypes.node,
     subItems: PropTypes.array,
     exact: PropTypes.bool,
+    badge: PropTypes.number,
     permission: PropTypes.oneOfType([PropTypes.string, PropTypes.arrayOf(PropTypes.string)]),
   }).isRequired,
   depth: PropTypes.number,

@@ -19,9 +19,19 @@ func (a *API) rbacContext() gin.HandlerFunc {
 		if user, ok := auth.UserFromContext(c); ok {
 			svc := a.service.Authz()
 			ctx := c.Request.Context()
-			authz.WithContext(c, authz.NewGrantsContext(user.ID, user.IsAdmin, func() (authz.Grants, error) {
+			x := authz.NewGrantsContext(user.ID, user.IsAdmin, func() (authz.Grants, error) {
 				return svc.ResolveGrants(ctx, user)
-			}))
+			})
+			// Project Lead and Coordinator roles (DESIGN D13), read on first
+			// use from the database on every request, so removing a role or
+			// disabling the user ends it on every replica at once.
+			if projects := a.service.ProjectsService(); projects.Enabled() {
+				userID := user.ID
+				x.WithProjectRoles(func() (map[uint]string, error) {
+					return projects.RolesOf(ctx, userID)
+				})
+			}
+			authz.WithContext(c, x)
 		}
 		c.Next()
 	}
@@ -87,7 +97,7 @@ func (a *API) requireRoutePermission() gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusForbidden, authz.Denied(perm))
 			return
 		}
-		if !routeGatePasses(grants, perms, inWorkspace) {
+		if !routeGatePasses(grants, perms, inWorkspace) && !a.projectRoleGatePasses(c) {
 			slog.Warn("authz: permission denied", "user", user.Email, "route", key, "permission", string(perm))
 			c.AbortWithStatusJSON(http.StatusForbidden, authz.Denied(perm))
 			return
@@ -120,4 +130,17 @@ func routeGatePasses(g authz.Grants, perms []authz.Permission, inWorkspace bool)
 		}
 	}
 	return false
+}
+
+// projectRoleGatePasses lets a route marked with permRouter.ProjectRole
+// through for a caller holding a project role covering it on any project:
+// the capability gate only, as for Workspace-checked routes; the handler
+// then checks the role on the project in the path (404 on any other).
+func (a *API) projectRoleGatePasses(c *gin.Context) bool {
+	e, ok := a.routePerms[routeKey(c.Request.Method, c.FullPath())]
+	if !ok || e.projectRole == "" {
+		return false
+	}
+	x, ok := authz.FromContext(c)
+	return ok && x.HoldsProjectRole(e.projectRole)
 }

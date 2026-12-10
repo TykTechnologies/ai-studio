@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -36,6 +37,23 @@ func ResolvePublicKey(cfg *OCIConfig, keyID string) ([]byte, error) {
 func PublicKeyPath(cfg *OCIConfig, keyID string) (string, error) {
 	_, path, err := resolvePublicKey(cfg, keyID)
 	return path, err
+}
+
+// CommandKeyID checks a public key ID named in a plugin command
+// (?pubkey=). Only configured keys may be named: "embedded:" (the built-in
+// Tyk key), a number N (OCI_PLUGINS_PUBKEY_N), a name (OCI_PLUGINS_PUBKEY_<NAME>,
+// OCI_PLUGINS_PUBKEY_FILE_<NAME>, or part of a configured default key), or a
+// reference listed exactly in the configured default keys. The env:, file:
+// and path forms are refused otherwise, since they let whoever writes the
+// command choose the key that verifies the plugin.
+func CommandKeyID(cfg *OCIConfig, keyID string) error {
+	if cfg != nil && slices.Contains(cfg.DefaultPublicKeys, keyID) {
+		return nil
+	}
+	if !strings.HasPrefix(keyID, "env:") && !strings.HasPrefix(keyID, "file:") && !isKeyPath(keyID) {
+		return nil
+	}
+	return fmt.Errorf("public key %q in the plugin command is not a configured key ID: name a key configured as OCI_PLUGINS_PUBKEY_<N|NAME>, OCI_PLUGINS_PUBKEY_FILE_<NAME> or in the default public keys (env:, file: and path forms are not accepted in a plugin command)", keyID)
 }
 
 // ParsePublicKey parses the first PEM block of a PKIX public key (ECDSA, RSA
@@ -116,7 +134,7 @@ func resolveKeyReference(cfg *OCIConfig, keyRef string) ([]byte, string, error) 
 	}
 
 	// Case 5: Direct file path
-	if strings.Contains(keyRef, "/") || strings.HasSuffix(keyRef, ".pub") || strings.HasSuffix(keyRef, ".pem") {
+	if isKeyPath(keyRef) {
 		if _, err := os.Stat(keyRef); err == nil {
 			return pemKeyFile(keyRef)
 		}
@@ -163,6 +181,11 @@ func pemKeyFile(path string) ([]byte, string, error) {
 }
 
 // isAlphaNumeric checks if string contains only letters and numbers
+// isKeyPath reports whether a key reference is read as a file path.
+func isKeyPath(keyRef string) bool {
+	return strings.Contains(keyRef, "/") || strings.HasSuffix(keyRef, ".pub") || strings.HasSuffix(keyRef, ".pem")
+}
+
 func isAlphaNumeric(s string) bool {
 	for _, r := range s {
 		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_') {

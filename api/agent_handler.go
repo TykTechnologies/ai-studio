@@ -14,6 +14,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/chat_session"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/gin-gonic/gin"
 	"github.com/gosimple/slug"
@@ -60,6 +61,18 @@ func (r *AgentConfigRequest) wantsActive() bool { return r.IsActive == nil || *r
 func onAdminAPI(c *gin.Context) bool {
 	_, gated := c.Get(authzGatedKey)
 	return gated
+}
+
+// agentPluginClient returns the gRPC client of an agent's plugin; tests
+// replace it with a stub.
+var agentPluginClient = func(a *API, pluginID uint) (pb.PluginServiceClient, error) {
+	return a.service.GetPluginClient(pluginID)
+}
+
+// createAgentQueue creates the message queue of an agent session, named
+// name; tests replace it to see the names.
+var createAgentQueue = func(a *API, name string) (chat_session.MessageQueue, error) {
+	return chat_session.CreateDefaultQueueFactoryWithSharedDB(a.service.DB).CreateQueue(name, nil)
 }
 
 // requireTeamsWrite: an agent's teams decide who may use it in the Portal
@@ -275,15 +288,27 @@ func (a *API) HandleAgentMessage(c *gin.Context) {
 
 	session := sessionInterface.(*agent_session.AgentSession)
 
-	// On the admin API the session must belong to the agent in the path,
-	// which the caller must see and may execute in its Workspace.
+	// The session must be the caller's own...
+	if user := a.currentUser(c); user == nil || session.OwnerID() != user.ID {
+		c.JSON(http.StatusForbidden, ErrorResponse{
+			Errors: []struct {
+				Title  string `json:"title"`
+				Detail string `json:"detail"`
+			}{{Title: "Forbidden", Detail: "You don't have permission to access this session"}},
+		})
+		return
+	}
+	// ...and belong to the agent in the path.
+	agentID, err := strconv.ParseUint(c.Param("id"), 10, 32)
+	if ag := session.AgentConfig(); err != nil || ag == nil || ag.ID != uint(agentID) {
+		agentNotFound(c)
+		return
+	}
+
+	// On the admin API the caller must also see the agent and may execute
+	// it in its Workspace.
 	if onAdminAPI(c) {
-		agentID, err := strconv.ParseUint(c.Param("id"), 10, 32)
 		ag := session.AgentConfig()
-		if err != nil || ag == nil || ag.ID != uint(agentID) {
-			agentNotFound(c)
-			return
-		}
 		var stored models.AgentConfig
 		if err := a.service.DB.Select("id", "workspace_id").First(&stored, ag.ID).Error; err != nil {
 			agentNotFound(c)
@@ -315,7 +340,9 @@ func (a *API) HandleAgentMessage(c *gin.Context) {
 func (a *API) HandleAgentSSE(c *gin.Context) {
 	// For SSE, the auth middleware should handle token from query parameter
 	// The GetAuthenticatedUser in auth.go already checks for token in query params
-	thisUser := a.auth.GetAuthenticatedUser(c)
+	// (currentUser takes the middleware's user first, as the message and v2
+	// handlers do, so the session owner is the same user they check).
+	thisUser := a.currentUser(c)
 	if thisUser == nil {
 		c.JSON(http.StatusUnauthorized, ErrorResponse{
 			Errors: []struct {
@@ -340,9 +367,6 @@ func (a *API) HandleAgentSSE(c *gin.Context) {
 		})
 		return
 	}
-
-	// Get session ID from query params if provided
-	sessionID := c.Query("session_id")
 
 	// Load agent config with preloaded relationships
 	var agentConfig models.AgentConfig
@@ -444,7 +468,7 @@ func (a *API) HandleAgentSSE(c *gin.Context) {
 	defer cancel()
 
 	// Get plugin client
-	pluginClient, err := a.service.GetPluginClient(agentConfig.PluginID)
+	pluginClient, err := agentPluginClient(a, agentConfig.PluginID)
 	if err != nil {
 		slog.Error("Failed to get plugin client", "error", err, "plugin_id", agentConfig.PluginID)
 		errorChunk := agent_session.AgentMessageChunk{
@@ -477,14 +501,13 @@ func (a *API) HandleAgentSSE(c *gin.Context) {
 		slog.Warn("Plugin client does not support service broker setup", "plugin_id", agentConfig.PluginID)
 	}
 
-	// Create queue for this session
-	factory := chat_session.CreateDefaultQueueFactoryWithSharedDB(a.service.DB)
-	if sessionID == "" {
-		sessionID = fmt.Sprintf("agent-%d-%d", agentID, thisUser.ID)
-	}
-	queue, err := factory.CreateQueue(sessionID, nil)
+	// Create queue for this session. It is named after a fresh random
+	// session ID, never a client-supplied or predictable one: Postgres and
+	// NATS queues are shared, and whoever names a queue reads its stream.
+	sessionID := agent_session.NewSessionID()
+	queue, err := createAgentQueue(a, sessionID)
 	if err != nil {
-		slog.Error("Failed to create message queue", "error", err, "session_id", sessionID)
+		slog.Error("Failed to create message queue", "error", err, "agent_id", agentID)
 		errorChunk := agent_session.AgentMessageChunk{
 			Type:    "ERROR",
 			Content: "Failed to create message queue",
@@ -497,7 +520,7 @@ func (a *API) HandleAgentSSE(c *gin.Context) {
 	defer queue.Close()
 
 	// Create agent session with service broker ID
-	session, err := agent_session.NewAgentSession(&agentConfig, pluginClient, serviceBrokerID, queue, a.service.DB)
+	session, err := agent_session.NewAgentSessionWithID(sessionID, &agentConfig, pluginClient, serviceBrokerID, queue, a.service.DB)
 	if err != nil {
 		slog.Error("Failed to create agent session", "error", err, "agent_id", agentID)
 		errorChunk := agent_session.AgentMessageChunk{
@@ -510,6 +533,7 @@ func (a *API) HandleAgentSSE(c *gin.Context) {
 		return
 	}
 	defer session.Close()
+	session.SetOwnerID(thisUser.ID)
 
 	// Send session ID to client
 	sessionMsg := map[string]interface{}{
@@ -521,7 +545,7 @@ func (a *API) HandleAgentSSE(c *gin.Context) {
 		"available_datasources": len(agentConfig.App.Datasources),
 	}
 	sessionJSON, _ := json.Marshal(sessionMsg)
-	slog.Info("Sending session message", "session_id", session.GetID())
+	slog.Debug("Sending session message", "session_id", session.GetID())
 
 	// Send session message using SSE helper
 	sendSSEMessage(c.Writer, "session", string(sessionJSON))
@@ -530,7 +554,7 @@ func (a *API) HandleAgentSSE(c *gin.Context) {
 	if flusher, ok := c.Writer.(http.Flusher); ok {
 		flusher.Flush()
 	}
-	slog.Info("Session message sent and flushed", "session_id", session.GetID())
+	slog.Debug("Session message sent and flushed", "session_id", session.GetID())
 
 	// Store session in memory for message handling
 	agentSessions.Store(session.GetID(), session)
@@ -543,22 +567,22 @@ func (a *API) HandleAgentSSE(c *gin.Context) {
 	streamChan := queue.ConsumeStream(streamCtx)
 	errorChan := queue.ConsumeErrors(streamCtx)
 
-	slog.Info("Starting to consume from queue", "session_id", session.GetID(), "agent_id", agentID)
+	slog.Debug("Starting to consume from queue", "session_id", session.GetID(), "agent_id", agentID)
 
 	clientGone := c.Writer.CloseNotify()
 
 	for {
 		select {
 		case <-clientGone:
-			slog.Info("Client disconnected", "agent_id", agentID, "session_id", session.GetID())
+			slog.Debug("Client disconnected", "agent_id", agentID, "session_id", session.GetID())
 			return
 
 		case <-ctx.Done():
-			slog.Info("Context cancelled", "agent_id", agentID, "session_id", session.GetID())
+			slog.Debug("Context cancelled", "agent_id", agentID, "session_id", session.GetID())
 			return
 
 		case chunk, ok := <-streamChan:
-			slog.Info("Received chunk from queue", "ok", ok, "chunk_size", len(chunk), "session_id", session.GetID())
+			slog.Debug("Received chunk from queue", "ok", ok, "chunk_size", len(chunk), "session_id", session.GetID())
 			if !ok {
 				// Stream closed - agent is done sending messages
 				// But keep connection alive for client to disconnect

@@ -1,7 +1,7 @@
 # deployments/Dockerfile
 
 # Build stage
-FROM golang:1.26-alpine@sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba AS builder
+FROM golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 AS builder
 
 # Install build dependencies
 RUN apk add --no-cache git make ca-certificates tzdata gcc musl-dev sqlite-dev
@@ -9,8 +9,6 @@ RUN apk add --no-cache git make ca-certificates tzdata gcc musl-dev sqlite-dev
 # Set working directory
 WORKDIR /build
 
-# Clone the langchaingo fork first
-RUN git clone --depth 1 https://github.com/lonelycode/langchaingo /build/langchaingo
 
 # Copy parent project go.mod first (for the replace directive)
 COPY go.mod go.sum ./
@@ -19,9 +17,6 @@ COPY microgateway/go.mod microgateway/go.sum ./microgateway/
 # Copy all source code needed for the replace directive
 COPY . .
 
-# Fix the replace directives to use the cloned langchaingo
-RUN sed -i 's|replace github.com/tmc/langchaingo => /Users/martinbuhr/apps/lonelycode/langchaingo|replace github.com/tmc/langchaingo => /build/langchaingo|g' go.mod && \
-    sed -i 's|replace github.com/tmc/langchaingo => /Users/martinbuhr/apps/lonelycode/langchaingo|replace github.com/tmc/langchaingo => /build/langchaingo|g' microgateway/go.mod
 
 # Change to microgateway directory
 WORKDIR /build/microgateway
@@ -64,10 +59,11 @@ RUN if [ "$EDITION" = "ent" ]; then \
         ./cmd/mgw
 
 # Runtime stage
-FROM alpine:3.19@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1
+FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
 
 # Install runtime dependencies including sqlite for database operations
-RUN apk add --no-cache \
+# apk upgrade picks up OS fixes newer than the pinned base digest.
+RUN apk upgrade --no-cache && apk add --no-cache \
     ca-certificates \
     tzdata \
     sqlite \

@@ -19,6 +19,8 @@ func TestBudgetAlertTemplatesNameThePeriod(t *testing.T) {
 		{"budget_alert.tmpl", "", "exceeded its monthly budget."},
 		{"team_budget_alert.tmpl", "weekly", "exceeded its weekly budget."},
 		{"team_budget_alert.tmpl", "", "exceeded its monthly budget."},
+		{"project_budget_alert.tmpl", "weekly", "exceeded its weekly budget."},
+		{"project_budget_alert.tmpl", "", "exceeded its monthly budget."},
 	} {
 		data := map[string]interface{}{
 			"Name": "x", "Threshold": 100, "IsLLM": false, "IsAdmin": true, "OwnerEmail": "o@example.com",

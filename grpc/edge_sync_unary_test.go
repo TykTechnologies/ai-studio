@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -29,7 +28,7 @@ func TestControlServer_GetFullConfiguration_MarksRequestingEdgeInSync(t *testing
 	for _, registered := range []string{"", "default"} {
 		t.Run("registered under "+registered, func(t *testing.T) {
 			server, db := setupTestServer(t, nil)
-			ctx := context.Background()
+			ctx := edgeCtx("default")
 			edgeID := "edge-" + registered
 
 			reg, err := server.RegisterEdge(ctx, &pb.EdgeRegistrationRequest{EdgeId: edgeID, EdgeNamespace: registered, Version: "1.0.0"})
@@ -67,7 +66,7 @@ func TestControlServer_GetFullConfiguration_WithoutEdgeID(t *testing.T) {
 	server, db := setupTestServer(t, nil)
 	createTestLLMs(db, "")
 
-	snapshot, err := server.GetFullConfiguration(context.Background(), &pb.ConfigurationRequest{EdgeNamespace: ""})
+	snapshot, err := server.GetFullConfiguration(edgeCtx("default"), &pb.ConfigurationRequest{EdgeNamespace: ""})
 	require.NoError(t, err)
 	require.NotEmpty(t, snapshot.Checksum)
 
@@ -83,7 +82,7 @@ func TestControlServer_GetFullConfiguration_WithoutEdgeID(t *testing.T) {
 // with the new checksum and the other one is pending.
 func TestControlServer_GetFullConfiguration_OnlyPullingEdgeFlipsInSync(t *testing.T) {
 	server, db := setupTestServer(t, nil)
-	ctx := context.Background()
+	ctx := edgeCtx("default")
 
 	for _, id := range []string{"edge-a", "edge-b"} {
 		_, err := server.RegisterEdge(ctx, &pb.EdgeRegistrationRequest{EdgeId: id, EdgeNamespace: "", Version: "1.0.0"})
@@ -193,9 +192,11 @@ func TestControlServer_getConfigurationSnapshot_TokenChurnKeepsChecksum(t *testi
 	server, db := setupTestServer(t, nil)
 	createTestLLMs(db, "default")
 
-	appID := uint(1)
+	app := &models.App{Name: "Token App", IsActive: true}
+	require.NoError(t, db.Create(app).Error)
+	appID := app.ID
 	require.NoError(t, db.Create(&models.AccessToken{
-		Token: "expires-soon", ClientID: "c1", UserID: 1, AppID: &appID,
+		Token: models.HashOAuthSecret("expires-soon"), ClientID: "c1", UserID: 1, AppID: &appID,
 		ExpiresAt: time.Now().Add(700 * time.Millisecond),
 	}).Error)
 
@@ -205,7 +206,7 @@ func TestControlServer_getConfigurationSnapshot_TokenChurnKeepsChecksum(t *testi
 
 	time.Sleep(900 * time.Millisecond)
 	require.NoError(t, db.Create(&models.AccessToken{
-		Token: "fresh", ClientID: "c1", UserID: 1, AppID: &appID,
+		Token: models.HashOAuthSecret("fresh"), ClientID: "c1", UserID: 1, AppID: &appID,
 		ExpiresAt: time.Now().Add(15 * time.Minute),
 	}).Error)
 

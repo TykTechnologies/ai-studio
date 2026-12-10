@@ -121,8 +121,9 @@ func (d *TykGatewayDefinition) BeforeSave(tx *gorm.DB) error {
 	if !secrets.EncryptionKeyConfigured() {
 		return ErrSecretsKeyRequired
 	}
-	d.Definition = secrets.EncryptValue(d.Definition)
-	return nil
+	var err error
+	d.Definition, err = secrets.EncryptValue(d.Definition)
+	return err
 }
 
 // AfterSave restores plaintext on the in-memory struct.

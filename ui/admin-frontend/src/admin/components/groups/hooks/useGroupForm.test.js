@@ -132,6 +132,28 @@ const TestComponent = ({
       </button>
 
       <button
+        data-testid="set-stored-members"
+        onClick={() => hookResult.setSelectedUsers([{ id: '1', name: 'User 1' }, { id: '2', name: 'User 2' }])}
+      >
+        Set Stored Members
+      </button>
+
+      <button
+        data-testid="drop-member-2"
+        onClick={() => hookResult.setSelectedUsers([{ id: '1', name: 'User 1' }])}
+      >
+        Drop Member 2
+      </button>
+
+      <button
+        data-testid="set-owners"
+        onClick={() => hookResult.setSelectedOwnerIds(['1', '2'])}
+      >
+        Set Owners
+      </button>
+      <div data-testid="owner-ids">{hookResult.selectedOwnerIds.join(',')}</div>
+
+      <button
         data-testid="set-plugin-resources"
         onClick={() => hookResult.setPluginResourceSelections({ '7:vector-store': ['vs-1', 'vs-2'] })}
       >
@@ -379,7 +401,8 @@ describe('useGroupForm Hook', () => {
           members: [123], // Convert to number from string id
           catalogues: [456],
           data_catalogues: [789],
-          tool_catalogues: [101]
+          tool_catalogues: [101],
+          owner_ids: []
         }
       }
     };
@@ -401,6 +424,38 @@ describe('useGroupForm Hook', () => {
     
     // Snackbar should not be open for success messages
     expect(screen.getByTestId('snackbar-open').textContent).toBe('false');
+  });
+
+  test('loads the stored owners and drops an owner removed from the members on save', async () => {
+    teamsService.getTeam.mockResolvedValue({
+      data: { attributes: { ...mockGroupResponse.data.attributes, owner_ids: [2, 1] } },
+    });
+    render(<TestComponent id="123" />);
+    await waitFor(() => expect(screen.getByTestId('loading').textContent).toBe('false'));
+    expect(screen.getByTestId('owner-ids').textContent).toBe('1,2');
+
+    // The members picker reports the stored members, then member 2 is removed.
+    fireEvent.click(screen.getByTestId('set-stored-members'));
+    fireEvent.click(screen.getByTestId('drop-member-2'));
+    fireEvent.click(screen.getByTestId('submit-form'));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/admin/groups'));
+    expect(teamsService.updateTeam).toHaveBeenCalledWith('123', expect.objectContaining({
+      data: expect.objectContaining({
+        attributes: expect.objectContaining({ members: [1], owner_ids: [1] }),
+      }),
+    }));
+  });
+
+  test('leaves owner_ids out until the members picker has reported the stored members', async () => {
+    teamsService.getTeam.mockResolvedValue({
+      data: { attributes: { ...mockGroupResponse.data.attributes, owner_ids: [1] } },
+    });
+    render(<TestComponent id="123" />);
+    await waitFor(() => expect(screen.getByTestId('loading').textContent).toBe('false'));
+    fireEvent.click(screen.getByTestId('submit-form'));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/admin/groups'));
+    const body = teamsService.updateTeam.mock.calls[0][1];
+    expect(body.data.attributes).not.toHaveProperty('owner_ids');
   });
 
   test('submits form to update an existing group', async () => {

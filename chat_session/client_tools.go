@@ -48,7 +48,10 @@ type clientToolState struct {
 // ClientTools lists the client tools attached to the session.
 func (cs *ChatSession) ClientTools() []ClientToolInfo {
 	out := []ClientToolInfo{}
-	for _, t := range cs.snapshotTools() {
+	// Listed under the name the model calls them by, which is what a parked
+	// call carries (see tool_names.go).
+	for name, o := range exposedOperations(cs.snapshotTools()) {
+		t := o.tool
 		if t.ToolType != models.ToolTypeClient {
 			continue
 		}
@@ -57,7 +60,7 @@ func (cs *ChatSession) ClientTools() []ClientToolInfo {
 			slog.Warn("skipping client tool with invalid definition", "tool", t.Name, "error", err)
 			continue
 		}
-		out = append(out, ClientToolInfo{Name: t.ClientOperation(), Description: t.Description, Schema: def.Parameters, UI: def.UI})
+		out = append(out, ClientToolInfo{Name: name, Description: t.Description, Schema: def.Parameters, UI: def.UI})
 	}
 	return out
 }
