@@ -241,7 +241,7 @@ func forEachPulseDB(t *testing.T, fn func(t *testing.T, db *gorm.DB)) {
 		fn(t, db)
 	})
 	t.Run("postgres", func(t *testing.T) {
-		db := budgetSyncPostgresDB(t)
+		db := pulsePostgresDB(t)
 		require.NoError(t, db.AutoMigrate(tables...))
 		fn(t, db)
 	})

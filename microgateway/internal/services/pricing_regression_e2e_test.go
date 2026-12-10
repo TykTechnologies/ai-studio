@@ -139,12 +139,17 @@ func TestPricingRegression_EdgeChatRecordToHubRecalculation(t *testing.T) {
 			handler := NewMicrogatewaAnalyticsHandler(edge, &config.AnalyticsConfig{Enabled: true, BufferSize: 10, FlushInterval: time.Second}, pm, nil)
 			t.Cleanup(handler.Stop)
 
+			// The hub keeps pulse records only for its global or
+			// same-namespace Apps and LLMs.
+			appID := hubApp(t, hub)
+			llm := models.LLM{Name: "Gemini", Vendor: models.GOOGLEAI}
+			require.NoError(t, hub.Create(&llm).Error)
 			list := models.ChatRecordCost(vendor, p.CPT, p.CPIT, 0, 0, 1000, 200, 0, 0)
 			now := time.Now()
 			for i, mult := range []float64{1, 0.5} {
 				m := mult
 				handler.RecordChatRecord(context.Background(), &models.LLMChatRecord{
-					LLMID: 1, AppID: 1, Name: "gemini-2.0-flash-001", RequestedModel: "gemini-2.0-flash", Vendor: vendor,
+					LLMID: llm.ID, AppID: appID, Name: "gemini-2.0-flash-001", RequestedModel: "gemini-2.0-flash", Vendor: vendor,
 					PromptTokens: 1000, ResponseTokens: 200, TotalTokens: 1200, Cost: list * m, PriceMultiplier: &m,
 					Currency: "EUR", TimeStamp: now.Add(time.Duration(i) * time.Second),
 				})
@@ -182,4 +187,15 @@ func TestPricingRegression_EdgeChatRecordToHubRecalculation(t *testing.T) {
 			assert.InEpsilon(t, 0.5*list, b, 1e-9, "batch row keeps 0.5x through a zero price")
 		})
 	}
+}
+
+// hubApp creates a global App on the hub (without a credential) and
+// returns its ID.
+func hubApp(t *testing.T, hub *gorm.DB) uint {
+	t.Helper()
+	now := time.Now()
+	require.NoError(t, hub.Exec("INSERT INTO apps (name, namespace, created_at, updated_at) VALUES ('hub app', '', ?, ?)", now, now).Error)
+	var id uint
+	require.NoError(t, hub.Raw("SELECT id FROM apps WHERE name = 'hub app'").Scan(&id).Error)
+	return id
 }

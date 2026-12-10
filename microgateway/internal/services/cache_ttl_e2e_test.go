@@ -64,7 +64,10 @@ func TestCacheWrite1h_HubPriceToEdgeAndEdgeUsageToHub(t *testing.T) {
 			require.NoError(t, edge.Where("model_name = ? AND vendor = ?", model, vendor).First(&stored).Error)
 			assert.Equal(t, 6e-6, stored.CacheWrite1hPT, "the 1 hour price reaches the edge")
 
+			// The App as the edge synced it from the hub: the hub keeps pulse
+			// records only for its own global or same-namespace Apps.
 			edgeApp := &database.App{Name: "edge app", IsActive: true}
+			edgeApp.ID = hubApp(t, hub)
 			require.NoError(t, edge.Create(edgeApp).Error)
 
 			// The edge's proxy prices its usage from the adapter's price.

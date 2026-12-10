@@ -1500,6 +1500,11 @@ func TestControlServer_SendAnalyticsPulse(t *testing.T) {
 	}
 	db.Create(&llm)
 
+	// The App the analytics events are for (the hub keeps records only for
+	// the edge's namespace's Apps and global ones).
+	app := models.App{Name: "Pulse App"}
+	require.NoError(t, db.Create(&app).Error)
+
 	tests := []struct {
 		name     string
 		request  *pb.AnalyticsPulse
@@ -1515,7 +1520,7 @@ func TestControlServer_SendAnalyticsPulse(t *testing.T) {
 				AnalyticsEvents: []*pb.AnalyticsEvent{
 					{
 						RequestId:      "req-001",
-						AppId:          1,
+						AppId:          uint32(app.ID),
 						LlmId:          uint32(llm.ID),
 						ModelName:      "gpt-4",
 						Vendor:         "openai",
@@ -1580,8 +1585,9 @@ func TestControlServer_SendAnalyticsPulse(t *testing.T) {
 				AnalyticsEvents: []*pb.AnalyticsEvent{
 					{
 						RequestId:      "req-002",
-						AppId:          1,
-						LlmId:          999, // Non-existent LLM
+						AppId:          uint32(app.ID),
+						// No LLM: the vendor comes from the endpoint. (An unknown LLM ID
+						// is not in the edge's namespace, so its record is dropped.)
 						Endpoint:       "https://api.anthropic.com/v1/messages",
 						StatusCode:     200,
 						TotalTokens:    50,

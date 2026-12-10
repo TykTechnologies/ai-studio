@@ -28,11 +28,46 @@ func setupPulseTestDB(t *testing.T) *gorm.DB {
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 
-	err = db.AutoMigrate(&models.LLMChatRecord{}, &models.ProxyLog{}, &models.EdgeInstance{},
-		&models.ComplianceEvent{}, &models.ToolCallRecord{}, &models.EdgeAnalyticsBatch{})
-	require.NoError(t, err)
-
+	migratePulseTables(t, db)
 	return db
+}
+
+// pulsePostgresDB is setupPulseTestDB on a Postgres schema of its own.
+func pulsePostgresDB(t *testing.T) *gorm.DB {
+	db := budgetSyncPostgresDB(t)
+	migratePulseTables(t, db)
+	return db
+}
+
+// migratePulseTables creates the tables a pulse is stored in, and the
+// global objects of seedGlobalPulseObjects.
+func migratePulseTables(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	require.NoError(t, db.AutoMigrate(&models.LLMChatRecord{}, &models.ProxyLog{}, &models.EdgeInstance{},
+		&models.ComplianceEvent{}, &models.ToolCallRecord{}, &models.EdgeAnalyticsBatch{},
+		&models.App{}, &models.LLM{}, &models.Tool{}))
+	seedGlobalPulseObjects(t, db)
+}
+
+// seedGlobalPulseObjects creates global Apps, LLMs and tools with IDs 1 to
+// 100 and 999: the hub keeps a pulse record only for objects in the edge's
+// namespace or global (scopePulseRecords), and the pulse tests use these
+// IDs without creating the objects.
+func seedGlobalPulseObjects(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	ids := []uint{999}
+	for id := uint(1); id <= 100; id++ {
+		ids = append(ids, id)
+	}
+	for _, table := range []string{"apps", "llms", "tools"} {
+		for _, id := range ids {
+			require.NoError(t, db.Exec("INSERT INTO "+table+" (id, name, namespace) VALUES (?, ?, '')", id, fmt.Sprintf("pulse-%d", id)).Error)
+		}
+		if db.Name() == "postgres" {
+			// Objects a test creates get IDs after the seeded ones.
+			require.NoError(t, db.Exec("SELECT setval(pg_get_serial_sequence(?, 'id'), 1000)", table).Error)
+		}
+	}
 }
 
 func setupControlServer(t *testing.T, db *gorm.DB) *ControlServer {
