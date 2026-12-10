@@ -3,6 +3,7 @@ package spendanomaly
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -479,6 +480,74 @@ func TestMutedWindowIsNotEvaluated_Postgres(t *testing.T) {
 			}
 		}
 		assert.Equal(t, 2, overlapping, "the spike hour and the early signal overlap the mute")
+	})
+}
+
+// .124 (EC-20 with EC-15): a planned launch muted on the App raises
+// nothing. The App is not evaluated, and its Team, LLM and the org, whose
+// excess it carries, are suppressed like a grouped child's parents: no
+// candidate, no anomaly, no anomalous exclusion. They are related to the
+// App on the run result, which the lifecycle adds to an open App anomaly
+// (there is none here).
+func TestMutedAppSuppressesItsParents_Postgres(t *testing.T) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		mutes := &mutesFake{}
+		s := newScenario(t, db, "spike", 1, func(c *EvaluatorConfig) {
+			c.Mutes = mutes
+			c.TeamScopeActive = func() bool { return true }
+		})
+		app := s.app("app")
+		spike := s.ds.EventStart
+		mutes.mutes = []models.SpendAnomalyMute{{ScopeType: "app", ScopeID: app, StartsAt: spike, EndsAt: spike.Add(time.Hour), Reason: "planned launch"}}
+		s.run(t)
+
+		assert.Empty(t, s.lc.candidates())
+		var n int64
+		require.NoError(t, db.Model(&models.SpendAnomaly{}).Count(&n).Error)
+		assert.Zero(t, n, "anomalies")
+		require.NoError(t, db.Model(&models.SpendAnomalyExclusion{}).Where("reason = ?", models.SpendExclusionAnomalous).Count(&n).Error)
+		assert.Zero(t, n, "anomalous exclusions")
+
+		run := hourlyRun(t, s.lc, spike)
+		var related []string
+		for _, r := range run.Related {
+			assert.Equal(t, Key{Type: ScopeApp, ID: app}, r.Scope)
+			related = append(related, r.Related.Type)
+		}
+		assert.ElementsMatch(t, []string{string(ScopeTeam), string(ScopeLLM), string(ScopeOrg)}, related)
+	})
+}
+
+// .124: a mute groups only the parents its App explains. Here the muted App
+// carries 40% of the LLM's and the org's excess and another App 60%, under
+// the 80% share: the other App and both parents are raised, and none takes
+// the parents as related scopes.
+func TestParentMostlyFromOtherAppsStillAlertsWithAMutedApp_Postgres(t *testing.T) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		apps, llm := handFixtures(t, db, 2)
+		ev := handEvent()
+		idleSpikes(t, db, apps, llm, ev, []float64{300000, 450000})
+		r := NewRoller(db)
+		r.isLeader = func() bool { return true }
+		lc := &recordingLifecycle{db: db}
+		mutes := &mutesFake{mutes: []models.SpendAnomalyMute{{ScopeType: string(ScopeApp), ScopeID: apps[0], StartsAt: ev, EndsAt: ev.Add(time.Hour)}}}
+		e := NewEvaluator(EvaluatorConfig{DB: db, Lifecycle: lc, Roller: r, Mutes: mutes})
+		_, err := e.RunAt(context.Background(), ev.Add(time.Hour+EvalGrace))
+		require.NoError(t, err)
+
+		run := hourlyRun(t, lc, ev)
+		assert.Empty(t, run.Related)
+		got := map[string]Candidate{}
+		for _, c := range run.Candidates {
+			got[string(c.Scope.Type)+"/"+strconv.FormatUint(uint64(c.Scope.ID), 10)] = c
+		}
+		require.Len(t, got, 3, "%+v", run.Candidates)
+		other := got["app/"+strconv.FormatUint(uint64(apps[1]), 10)]
+		assert.Empty(t, other.RelatedScopes)
+		assert.Contains(t, got, "llm/"+strconv.FormatUint(uint64(llm), 10))
+		assert.Contains(t, got, "org/0")
 	})
 }
 
