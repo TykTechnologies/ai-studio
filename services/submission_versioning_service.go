@@ -256,6 +256,9 @@ func applyToolUpdatesTx(tx *gorm.DB, id uint, updates map[string]interface{}) er
 	if err := models.PrepareToolUpdates(tx, id, updates); err != nil {
 		return err
 	}
+	if err := models.EncryptCredentialUpdates("tools", id, updates); err != nil {
+		return err
+	}
 	return clearInternalHostIfPayloadRetargets(tx, &models.Tool{}, &models.Tool{}, id, func() error {
 		return tx.Model(&models.Tool{}).Where("id = ?", id).Updates(updates).Error
 	})
@@ -495,6 +498,9 @@ func (s *Service) applyDatasourceUpdate(id uint, payload models.JSONMap, privacy
 // columns but are resolved to an embedder the way a datasource API write is.
 func (s *Service) applyDatasourceUpdates(tx *gorm.DB, id uint, updates map[string]interface{}, privacyScore int) error {
 	in, touched := embedderInputFromUpdates(updates)
+	if err := models.EncryptCredentialUpdates("datasources", id, updates); err != nil {
+		return err
+	}
 	if err := clearInternalHostIfPayloadRetargets(tx, &models.Datasource{}, &models.Datasource{}, id, func() error {
 		return tx.Model(&models.Datasource{}).Where("id = ?", id).Updates(updates).Error
 	}); err != nil {
