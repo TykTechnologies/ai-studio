@@ -122,6 +122,10 @@ Administrators can choose another team on the App form.
 
 Edge gateways receive the list of Apps their team blocks with each budget pulse, so a team block reaches the edges within one sync interval (30 seconds by default).
 
+## Project Budgets (Enterprise)
+
+A [project](./projects-admin.md) has its own budget: a **ceiling** on what all the project's Apps spend together in a period, which can alert only or block, and a **member allocation** that becomes each member App's budget. Allocations may add up to more than the ceiling, with a warning. Project ceilings and team budgets apply independently. See [Budgets and allocations](./projects-admin.md#budgets-and-allocations).
+
 ## Integration with Other Systems
 
 *   **[Analytics & Monitoring](./analytics.md):** The Analytics system provides the cost data used to track spending against budgets. The current spent amount for a budget period is derived from aggregated analytics data.
