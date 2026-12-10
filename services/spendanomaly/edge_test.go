@@ -19,6 +19,7 @@ import (
 	hubgrpc "github.com/TykTechnologies/midsommar/v2/grpc"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services/spendanomaly/trafficgen"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -45,7 +46,10 @@ func TestEdgeOnlySpikeIsDetected_Postgres(t *testing.T) {
 		t.Cleanup(analytics.ResetHandler)
 		server, err := hubgrpc.NewControlServer(&hubgrpc.Config{GRPCPort: 0, GRPCHost: "localhost", AuthToken: "test-token"}, db)
 		require.NoError(t, err)
-		send := trafficgen.PulseSender(server.SendAnalyticsPulse)
+		// The edge's credential is for the pulse's namespace.
+		send := trafficgen.PulseSender(func(ctx context.Context, p *pb.AnalyticsPulse) (*pb.AnalyticsPulseResponse, error) {
+			return server.SendAnalyticsPulse(hubgrpc.EdgeContext(ctx, p.EdgeNamespace), p)
+		})
 
 		ds, err := trafficgen.Generate("spike", trafficgen.Options{Seed: 1, Start: scenarioStart()})
 		require.NoError(t, err)
