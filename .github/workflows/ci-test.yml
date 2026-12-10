@@ -778,6 +778,55 @@ jobs:
         run: make plugins-mod-check
 
   # ==========================================================================
+  # govulncheck: every shipped build (Studio CE and EE, the enterprise
+  # module, Microgateway CE and EE). A called vulnerability that is not in
+  # security/accepted-risks.json fails the job. Fork pull requests check
+  # the CE builds only.
+  # ==========================================================================
+  govulncheck:
+    needs: [dep-guard, changes]
+    if: ${{ !cancelled() && !failure() && needs.changes.outputs.go == 'true' }}
+    name: govulncheck
+    runs-on: ${{ vars.REPO_DEFAULT_RUNNER_4X_ARM64 || 'warp-ubuntu-latest-arm64-4x' }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: ${{ env.FORK_PR != 'true' }}
+          token: ${{ secrets.CI_SUBMODULE_PAT || github.token }}
+
+      - name: Create enterprise stub for fork pull requests
+        if: env.FORK_PR == 'true'
+        run: |
+          mkdir -p enterprise
+          cat > enterprise/go.mod << 'EOF'
+          module github.com/TykTechnologies/ai-studio-enterprise/v2
+
+          go 1.26.5
+          EOF
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Create placeholders for embeds
+        run: |
+          mkdir -p docs/site/dist ui/admin-frontend/build
+          echo "placeholder" > docs/site/dist/index.html
+          echo "placeholder" > ui/admin-frontend/build/index.html
+
+      # --report-only keeps the job non-blocking until the K2 (crewjam/saml,
+      # GO-2026-6909) and K3 (mcp-go, GO-2026-6911) upgrades are on main
+      # (TAS-96); drop it then.
+      - name: Run govulncheck
+        env:
+          CE_ONLY: ${{ env.FORK_PR == 'true' && '1' || '' }}
+        run: scripts/govulncheck.sh --report-only
+
+  # ==========================================================================
   # Documentation Build (cheap, and the site may read files outside docs/,
   # so it is not path-filtered)
   # ==========================================================================
@@ -823,7 +872,7 @@ jobs:
     name: CI Gate
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    needs: [dep-guard, changes, frontend-tests, frontend-build, go-unit-tests, go-postgres-tests, gorm-verify, docs-build, agent-tracing-bench]
+    needs: [dep-guard, changes, frontend-tests, frontend-build, go-unit-tests, go-postgres-tests, gorm-verify, govulncheck, docs-build, agent-tracing-bench]
     if: always()
     steps:
       - name: Download Coverage Artifacts
@@ -845,6 +894,7 @@ jobs:
             Go Postgres Tests=${{ needs.go-postgres-tests.result }}
             Agent Tracing Perf Gate=${{ needs.agent-tracing-bench.result }}
             gorm Copy Verification=${{ needs.gorm-verify.result }}
+            govulncheck=${{ needs.govulncheck.result }}
             Documentation Build=${{ needs.docs-build.result }}
         run: |
           {
@@ -889,7 +939,8 @@ jobs:
           !contains(fromJSON('["success","skipped"]'), needs.go-unit-tests.result) ||
           !contains(fromJSON('["success","skipped"]'), needs.go-postgres-tests.result) ||
           !contains(fromJSON('["success","skipped"]'), needs.agent-tracing-bench.result) ||
-          !contains(fromJSON('["success","skipped"]'), needs.gorm-verify.result)
+          !contains(fromJSON('["success","skipped"]'), needs.gorm-verify.result) ||
+          !contains(fromJSON('["success","skipped"]'), needs.govulncheck.result)
         run: |
           echo "Some checks failed!"
           exit 1
