@@ -573,6 +573,19 @@ describe("settings tab", () => {
     expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
   });
 
+  it.each([
+    ["hourly", { hourly: 2.5 }, { hourly: 2.5, daily: 17.89 }, "$2.50 (override)", "$17.89"],
+    ["daily", { daily: 40 }, { hourly: 1.79, daily: 40 }, "$40.00 (override)", "$1.79"],
+  ])("marks only the %s floor in effect as an override (.132)", async (_, overrides, inEffect, overridden, scaled) => {
+    spendAnomalyService.getSettings.mockResolvedValue(
+      settings({ floor_overrides: { USD: overrides }, floors_in_effect: { USD: { ...inEffect, source: "override" } } }),
+    );
+    renderPage("/admin/spend-anomalies?tab=settings");
+    expect(await screen.findByText(overridden)).toBeInTheDocument();
+    expect(screen.getByText(scaled)).toBeInTheDocument();
+    expect(screen.queryByText(`${scaled} (override)`)).not.toBeInTheDocument();
+  });
+
   it("clears an override, switches detection off and changes the sensitivity", async () => {
     spendAnomalyService.getSettings.mockResolvedValue(settings({ floor_overrides: { USD: { hourly: 25, daily: null } } }));
     spendAnomalyService.putSettings.mockResolvedValue(settings());
