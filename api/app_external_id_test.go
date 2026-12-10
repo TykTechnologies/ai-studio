@@ -328,6 +328,9 @@ func TestAppByExternalIDContextFields_Postgres(t *testing.T) {
 		// grpc/snapshot_checksum.go), so the App's own entry is compared.
 		server, err := midsommargrpc.NewControlServer(&midsommargrpc.Config{GRPCHost: "localhost", AuthToken: "ext-ids", EncryptionKey: "external-ids-test-key-32-chars!!"}, db)
 		require.NoError(t, err)
+		// NewControlServer starts the budget sync; Stop ends it, so it does not
+		// log into a later test's capture.
+		t.Cleanup(server.Stop)
 		appID := extTestID(t, decodeApp(t, f.do(http.MethodGet, appByExt+extID, nil)).ID)
 		entry := func() string {
 			snap, err := server.GetFullConfiguration(midsommargrpc.EdgeContext(context.Background(), models.DefaultNamespace), &pb.ConfigurationRequest{})
