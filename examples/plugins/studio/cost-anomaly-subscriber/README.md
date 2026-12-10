@@ -5,7 +5,7 @@ An AI Studio plugin that reacts to spend anomalies. It subscribes to
 KV under `anomaly/<event_id>`. Replace the KV write in `handleOpened` with
 your own reaction: page an on-call rota, open a ticket, post to a channel.
 
-Spend anomaly detection must be on (`SPEND_ANOMALIES_ENABLED=true`).
+Spend anomaly detection must be on: it is by default, unless `SPEND_ANOMALIES_ENABLED=false`.
 
 ## Build and install
 

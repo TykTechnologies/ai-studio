@@ -15,12 +15,14 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/spendanomaly"
 )
 
-// The spend rollups run only with SPEND_ANOMALIES_ENABLED: off, no roller
-// and no state; on, the roller starts with Studio, backfills in the
-// background, and stops with it.
+// The spend rollups run only with SPEND_ANOMALIES_ENABLED (default on):
+// false, no roller and no state; on, the roller starts with Studio,
+// backfills in the background, and stops with it.
 func TestSpendRollerFollowsFlag(t *testing.T) {
 	t.Run("off", func(t *testing.T) {
-		s, err := New(newTestOptions(t))
+		opts := newTestOptions(t)
+		opts.Config.SpendAnomalies.Enabled = false
+		s, err := New(opts)
 		require.NoError(t, err)
 		assert.Nil(t, s.spendAnomalies)
 		stopStudio(t, s)
@@ -28,9 +30,9 @@ func TestSpendRollerFollowsFlag(t *testing.T) {
 		require.NoError(t, s.db.Model(&models.SpendAnomalyState{}).Count(&n).Error)
 		assert.Zero(t, n)
 	})
-	t.Run("on", func(t *testing.T) {
+	t.Run("on by default", func(t *testing.T) {
 		opts := newTestOptions(t)
-		opts.Config.SpendAnomalies.Enabled = true
+		require.True(t, opts.Config.SpendAnomalies.Enabled)
 		s, err := New(opts)
 		require.NoError(t, err)
 		require.NotNil(t, s.spendAnomalies)
