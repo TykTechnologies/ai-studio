@@ -80,6 +80,7 @@ func TestCheckEncryptionKey(t *testing.T) {
 		}
 	}
 	assert.Contains(t, ErrEncryptionKeyRequired.Error(), "openssl rand -hex 32")
+	assert.Error(t, CheckEncryptionKey("dev-secret-key-change-in-production"), "the dev and UI-test compose fallback (TAS-92 QA)")
 	assert.NoError(t, CheckEncryptionKey("ad115047f87092ae29e1270b6323ea71"), "the dev template key is not refused (lead decision 2026-12-09)")
 	assert.NoError(t, CheckEncryptionKey("3f1c0e9a7b2d4c6e8f0a1b2c3d4e5f60"))
 }

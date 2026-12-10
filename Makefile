@@ -1050,6 +1050,9 @@ test-ui-e2e: ## Run UI E2E tests (requires Docker Compose environment)
 	cd tests/ui && npm ci && npx playwright install --with-deps chromium && npm run test:serial
 
 .PHONY: test-ui-e2e-with-env
+# Studio refuses tests/compose.yml's fallback key (a placeholder), so a run
+# without TYK_AI_SECRET_KEY set gets a generated one.
+test-ui-e2e-with-env: export TYK_AI_SECRET_KEY ?= $(shell openssl rand -hex 32)
 test-ui-e2e-with-env: ## Start test env and run UI E2E tests
 	@echo "Starting test environment (postgres + studio + frontend)..."
 	docker compose -f tests/compose.yml up -d --build
