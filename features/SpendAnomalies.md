@@ -360,7 +360,7 @@ Settings and mutes take an `external_id` (`ExternalRefInput`). They have no `del
 
 ## Configuration
 
-The `SPEND_ANOMALIES_*` environment variables (`config.SpendAnomaliesConfig`) are documented in [configuration.md](../docs/site/docs/configuration.md#spend-anomaly-detection): `SPEND_ANOMALIES_ENABLED` (default `false`), `SPEND_ANOMALIES_NOTIFICATIONS` (default `true`) and `SPEND_ANOMALIES_TEST_HARNESS` (default `false`, never in production).
+The `SPEND_ANOMALIES_*` environment variables (`config.SpendAnomaliesConfig`) are documented in [configuration.md](../docs/site/docs/configuration.md#spend-anomaly-detection): `SPEND_ANOMALIES_ENABLED` (default `true`), `SPEND_ANOMALIES_NOTIFICATIONS` (default `true`) and `SPEND_ANOMALIES_TEST_HARNESS` (default `false`, never in production).
 
 ## Metrics
 
