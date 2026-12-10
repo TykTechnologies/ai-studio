@@ -374,6 +374,9 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 	}
 	s.publishCredentialChanged(revoked...)
 	if disabled {
+		if err := s.revokeUserOAuthGrants(id); err != nil {
+			return nil, err
+		}
 		s.endProjectMemberships(id)
 	}
 
@@ -619,6 +622,9 @@ func (s *Service) DeleteUser(user *models.User) error {
 		return err
 	}
 	s.publishCredentialChanged(revoked...)
+	if err := s.revokeUserOAuthGrants(user.ID); err != nil {
+		return err
+	}
 
 	// Orphaned Apps live on without an owner; their team allocations go
 	// back to the pool.
