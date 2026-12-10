@@ -84,11 +84,16 @@ export const previewProjectAssets = (id, assets) =>
   call(async () => (await apiClient.post(`/projects/${id}/assets/impact`, { data: toAssetInput(assets) })).data.data);
 
 /**
- * Edges serving the project's Apps that have not reported projects_v1
- * (released before it): [{ edge_id, namespace, version, status }].
+ * Edges serving the project's Apps that refuse personal project keys:
+ * { older, withoutPersonalKeys }, each [{ edge_id, namespace, version,
+ * status }]. older have not reported projects_v1 (released before it);
+ * withoutPersonalKeys report projects_v1 but run without full credential sync.
  */
 export const getProjectOlderEdges = (id) =>
-  call(async () => (await apiClient.get(`/projects/${id}/older-edges`)).data.data || []);
+  call(async () => {
+    const body = (await apiClient.get(`/projects/${id}/older-edges`)).data || {};
+    return { older: body.data || [], withoutPersonalKeys: body.without_personal_keys || [] };
+  });
 
 /** The project's Apps waiting for a push: { workspace_id, apps, namespaces }. */
 export const getProjectPendingPush = (id) =>
