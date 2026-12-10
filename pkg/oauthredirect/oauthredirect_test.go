@@ -2,6 +2,7 @@ package oauthredirect
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -103,6 +104,29 @@ func TestParsePolicy(t *testing.T) {
 	}
 	if p, err := ParsePolicy("allowlist", "app.example.com", ""); err != nil || !p.IsAllowlist() {
 		t.Fatalf("ParsePolicy(allowlist) = %+v, %v", p, err)
+	}
+	// A single-label scheme Classify would refuse must not be accepted by
+	// the allowlist and then refuse every client silently: it fails at
+	// start, naming the variable to add it to.
+	_, err := ParsePolicy("allowlist", "localhost,zed:", "")
+	if err == nil || !strings.Contains(err.Error(), EnvExtraSchemes) || !strings.Contains(err.Error(), "zed:") {
+		t.Fatalf("allowlist with unlisted zed: = %v; want an error naming %s", err, EnvExtraSchemes)
+	}
+	for _, c := range []struct{ hosts, extra string }{
+		{"zed:", "zed"},
+		{"Zed:", "ZED:"},
+		{"cursor:,vscode-insiders:", ""},
+		{"com.example.app:", ""},
+	} {
+		p, err := ParsePolicy("allowlist", c.hosts, c.extra)
+		if err != nil {
+			t.Fatalf("ParsePolicy(allowlist, %q, %q) = %v", c.hosts, c.extra, err)
+		}
+		if c.hosts == "zed:" {
+			if err := p.Check([]string{"zed://callback"}); err != nil {
+				t.Fatalf("zed: listed in both variables must be accepted: %v", err)
+			}
+		}
 	}
 }
 

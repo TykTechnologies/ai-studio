@@ -3,15 +3,36 @@ package api
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 )
 
 // redactedQueryParams are the OAuth values gin's request log must not show
-// (TAS-89 QA D4, C-L5): authorization codes, PKCE values, state, client
-// secrets and tokens. /oauth/authorize carries several in its query.
-var redactedQueryParams = []string{"code", "code_challenge", "code_verifier", "state", "client_secret", "refresh_token", "access_token"}
+// (TAS-89 QA D4, C-L5): authorization codes, PKCE values and state.
+// /oauth/authorize and the OAuth callbacks carry them in the query.
+var redactedQueryParams = []string{"code", "code_challenge", "code_verifier", "state"}
+
+// secretQueryKeyParts mark any other secret-like query key: a key that
+// contains one of them is redacted too. This covers client_secret,
+// refresh_token, access_token, the password-reset and email-verify token
+// (?token=), api_key and the like, on every route.
+var secretQueryKeyParts = []string{"token", "secret", "password", "passwd", "key", "signature", "credential", "auth"}
+
+// secretQueryKey reports whether the value of query key k must be redacted.
+func secretQueryKey(k string) bool {
+	k = strings.ToLower(k)
+	if slices.Contains(redactedQueryParams, k) {
+		return true
+	}
+	for _, part := range secretQueryKeyParts {
+		if strings.Contains(k, part) {
+			return true
+		}
+	}
+	return false
+}
 
 // requestLogger is gin's request logger with those query values replaced
 // by REDACTED. The line is gin's default format, without colours.
@@ -22,7 +43,7 @@ func requestLogger() gin.HandlerFunc {
 	}})
 }
 
-// redactQuery replaces the values of redactedQueryParams in path's query.
+// redactQuery replaces the values of secret-like keys in path's query.
 // A query that cannot be parsed is dropped whole.
 func redactQuery(path string) string {
 	base, rawQuery, ok := strings.Cut(path, "?")
@@ -34,8 +55,8 @@ func redactQuery(path string) string {
 		return base + "?REDACTED"
 	}
 	changed := false
-	for _, k := range redactedQueryParams {
-		if _, present := q[k]; present {
+	for k := range q {
+		if secretQueryKey(k) {
 			q[k] = []string{"REDACTED"}
 			changed = true
 		}

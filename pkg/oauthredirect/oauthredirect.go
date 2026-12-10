@@ -177,8 +177,8 @@ type Policy struct {
 	// adds to clientSchemes, lowercased, without ':'.
 	extraSchemes map[string]bool
 	allowlist    bool
-	hosts     map[string]bool // lowercased hostnames
-	schemes   map[string]bool // lowercased private-use schemes, without ':'
+	hosts        map[string]bool // lowercased hostnames
+	schemes      map[string]bool // lowercased private-use schemes, without ':'
 }
 
 // ParsePolicy reads OAUTH_REGISTRATION_POLICY (open, the default, or
@@ -187,7 +187,8 @@ type Policy struct {
 // private-use schemes written with a trailing colon (cursor:, vscode:),
 // and OAUTH_EXTRA_REDIRECT_SCHEMES: comma-separated single-label schemes
 // accepted besides the built-in client schemes (with or without the
-// colon). An unknown policy, allowlist with an empty list, or an extra
+// colon). An unknown policy, allowlist with an empty list, an allowlist
+// scheme Classify would refuse (not reverse-domain, built-in or extra), or an extra
 // scheme that is not a valid scheme or is one that is always refused
 // (javascript:, data:, ...) is an error: this is a security setting and
 // must not fall back to open.
@@ -218,7 +219,13 @@ func ParsePolicy(policy, hosts, extraSchemes string) (Policy, error) {
 		switch {
 		case entry == "":
 		case strings.HasSuffix(entry, ":"):
-			p.schemes[strings.TrimSuffix(entry, ":")] = true
+			scheme := strings.TrimSuffix(entry, ":")
+			if !reverseDomain(scheme) && !slices.Contains(clientSchemes, scheme) && !extra[scheme] {
+				// Classify refuses this scheme, so listing it here alone
+				// would refuse every URI using it without saying why.
+				return Policy{}, fmt.Errorf("invalid %s entry %q: private-use scheme %s: is refused unless it is also listed in %s", EnvHosts, entry, scheme, EnvExtraSchemes)
+			}
+			p.schemes[scheme] = true
 		default:
 			p.hosts[entry] = true
 		}

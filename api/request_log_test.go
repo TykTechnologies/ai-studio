@@ -22,12 +22,18 @@ func TestRequestLoggerRedactsOAuthQuery(t *testing.T) {
 	r.Use(requestLogger())
 	r.GET("/oauth/authorize", func(c *gin.Context) { c.Status(http.StatusFound) })
 	r.GET("/other", func(c *gin.Context) { c.Status(http.StatusOK) })
+	r.GET("/auth/validate-reset-token", func(c *gin.Context) { c.Status(http.StatusOK) })
+	r.GET("/auth/verify-email", func(c *gin.Context) { c.Status(http.StatusOK) })
 
-	secrets := []string{"the-code", "the-challenge", "the-verifier", "the-state", "the-secret", "the-refresh", "the-access"}
+	secrets := []string{"the-code", "the-challenge", "the-verifier", "the-state", "the-secret", "the-refresh", "the-access",
+		"the-reset-token", "the-verify-token", "the-api-key", "the-password"}
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/oauth/authorize?response_type=code&client_id=abc"+
 		"&code=the-code&code_challenge=the-challenge&code_verifier=the-verifier&state=the-state"+
 		"&client_secret=the-secret&refresh_token=the-refresh&access_token=the-access&code_challenge_method=S256", nil))
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/other?page=2", nil))
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/auth/validate-reset-token?token=the-reset-token", nil))
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/auth/verify-email?TOKEN=the-verify-token", nil))
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/other?api_key=the-api-key&Password=the-password&page=3", nil))
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/oauth/authorize?state=%zz-the-state", nil))
 
 	log := out.String()
@@ -38,5 +44,7 @@ func TestRequestLoggerRedactsOAuthQuery(t *testing.T) {
 	assert.Contains(t, log, "code_challenge_method=S256")
 	assert.Contains(t, log, "code_challenge=REDACTED")
 	assert.Contains(t, log, `"/other?page=2"`)
+	assert.Contains(t, log, `"/auth/validate-reset-token?token=REDACTED"`)
+	assert.Contains(t, log, "page=3", "non-secret keys next to secret ones are kept")
 	assert.Contains(t, log, `"/oauth/authorize?REDACTED"`, "an unparsable query is dropped")
 }
