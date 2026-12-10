@@ -12,6 +12,7 @@ import (
 
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 )
 
 // The gateway answers 401 only when the control plane says a token is
@@ -59,6 +60,34 @@ func TestHybridValidateAPIToken_ClassifiesFailures(t *testing.T) {
 		require.Error(t, err)
 		assert.True(t, errors.Is(err, coresvc.ErrAppInactive), "got %v", err)
 		assert.False(t, errors.Is(err, coresvc.ErrCredentialCheckUnavailable))
+	})
+
+	// A personal key on an on-demand edge: refused as such (403
+	// personal_keys_unavailable), not as a bad key (midsommar-clean-uise.143).
+	t.Run("personal key rejection is marked as such", func(t *testing.T) {
+		h := newStaleGraceService(t, 0)
+		h.SetEdgeClient(&fakeEdgeClient{resp: &pb.TokenValidationResponse{Valid: false, ErrorMessage: projects.PersonalKeyOnDemandMessage}})
+		_, err := h.ValidateAPIToken("tok-personal")
+		require.Error(t, err)
+		pe, ok := projects.AsError(err)
+		require.True(t, ok, "got %v", err)
+		assert.Equal(t, projects.CodePersonalKeysUnavailable, pe.Code)
+		assert.Contains(t, pe.Message, "full credential sync")
+		assert.False(t, errors.Is(err, coresvc.ErrCredentialCheckUnavailable))
+
+		// With full credential sync the key is just not on this edge's
+		// list: said so, rather than that the edge needs full sync.
+		h = newStaleGraceService(t, 0)
+		list, err := NewCredentialSync(h.db, time.Hour)
+		require.NoError(t, err)
+		h.SetCredentialSync(list)
+		h.SetEdgeClient(&fakeEdgeClient{resp: &pb.TokenValidationResponse{Valid: false, ErrorMessage: projects.PersonalKeyOnDemandMessage}})
+		_, err = h.ValidateAPIToken("tok-personal-full")
+		require.Error(t, err)
+		pe, ok = projects.AsError(err)
+		require.True(t, ok, "got %v", err)
+		assert.Equal(t, projects.CodePersonalKeysUnavailable, pe.Code)
+		assert.Contains(t, pe.Message, "does not hold this personal key")
 	})
 
 	t.Run("stale grace still serves before anything is classified", func(t *testing.T) {

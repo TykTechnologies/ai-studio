@@ -36,6 +36,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/edge_management"
 	"github.com/TykTechnologies/midsommar/v2/services/entitlements"
 	"github.com/TykTechnologies/midsommar/v2/services/governed_metadata"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -1227,6 +1228,14 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 
 		logger.Log.Error().Err(err).Str("token_prefix", tokenPrefix).Msg("AI Studio control server: credential validation database error")
 		return nil, status.Error(codes.Internal, "token validation failed")
+	}
+
+	// A personal key has no App of its own: edges resolve it only from the
+	// credential sync (DESIGN section 9). Said in so many words, so the edge
+	// refuses it as such rather than as a bad key.
+	if credential.Kind == models.CredentialKindPersonal {
+		logger.Log.Debug().Str("token_prefix", tokenPrefix).Uint("credential_id", credential.ID).Msg("AI Studio control server: personal key validated on demand; refused")
+		return &pb.TokenValidationResponse{Valid: false, ErrorMessage: projects.PersonalKeyOnDemandMessage}, nil
 	}
 
 	// Get the associated app with LLM/Tool/Datasource relationships (preload for pull-on-miss sync)

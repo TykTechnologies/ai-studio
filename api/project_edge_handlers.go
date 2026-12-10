@@ -9,13 +9,16 @@ import (
 )
 
 // OlderProjectEdgesBody lists edges serving project Apps that refuse
-// personal project keys (released before projects_v1).
+// personal project keys: in data, edges released before projects_v1; in
+// without_personal_keys, edges with projects_v1 that run without full
+// credential sync (no personal_keys_v1).
 type OlderProjectEdgesBody struct {
-	Data []services.OlderProjectEdge `json:"data"`
+	Data                []services.OlderProjectEdge `json:"data"`
+	WithoutPersonalKeys []services.OlderProjectEdge `json:"without_personal_keys"`
 }
 
 // @Summary List older edges serving project Apps
-// @Description Edges (other than disconnected ones) in a namespace that serves an App charged to any project, which did not report the projects_v1 capability. They refuse personal project keys and X-Tyk-Project resolution until upgraded. Empty when no App is charged to a project.
+// @Description Edges (other than disconnected ones) in a namespace that serves an App charged to any project, which did not report the projects_v1 capability. They refuse personal project keys and X-Tyk-Project resolution until upgraded. without_personal_keys lists the edges that did report projects_v1 but not personal_keys_v1: they run without full credential sync (EDGE_CREDENTIAL_SYNC=full) and refuse personal keys with 403 personal_keys_unavailable. Both are empty when no App is charged to a project.
 // @Tags projects
 // @Produce json
 // @Success 200 {object} OlderProjectEdgesBody
@@ -43,10 +46,10 @@ func (a *API) listProjectOlderEdges(c *gin.Context) {
 }
 
 func (a *API) writeOlderProjectEdges(c *gin.Context, projectID uint) {
-	edges, err := a.service.EdgeService.OlderProjectEdges(projectID)
+	edges, noPersonal, err := a.service.EdgeService.ProjectEdgesRefusingPersonalKeys(projectID)
 	if err != nil {
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "could not list edges")
 		return
 	}
-	c.JSON(http.StatusOK, OlderProjectEdgesBody{Data: edges})
+	c.JSON(http.StatusOK, OlderProjectEdgesBody{Data: edges, WithoutPersonalKeys: noPersonal})
 }

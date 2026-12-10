@@ -226,6 +226,12 @@ func CredentialSyncEnabled(hs config.HubSpokeConfig) bool {
 	return true
 }
 
+// FullCredentialSyncConfigured is CredentialSyncEnabled without its warning:
+// whether hs asks for full credential sync and this build may run it.
+func FullCredentialSyncConfigured(hs config.HubSpokeConfig) bool {
+	return hs.CredentialSync == config.CredentialSyncFull && fullCredentialSyncAvailable
+}
+
 // NewCredentialSync returns the synced credential list on db. The time of
 // the last successful sync is read from the database, so a restarted edge
 // knows how old its list is.
