@@ -162,7 +162,7 @@ In a mass event with more than 200 scopes flagged in the same window, the Apps w
 
 ### Related scopes
 
-When one App explains most of a larger scope's spike, only the App is flagged. If an App carries at least 80% of the excess of its Team, its LLM or the organization, and that App has an anomaly, the larger scope does not get its own; it is listed under the App anomaly's **related scopes**. An LLM whose spike is spread across many Apps, none of them anomalous, is flagged on the LLM.
+When one App explains most of a larger scope's spike, only the App is flagged. If an App carries at least 80% of the excess of its Team, its LLM or the organization, and that App has an anomaly, the larger scope does not get its own; it is listed under the App anomaly's **related scopes**. The same holds when that App is [muted](#mutes) for the window: the larger scope gets no anomaly, and it is listed under the App's anomaly only if the App has an open one. An LLM whose spike is spread across many Apps, none of them anomalous, is flagged on the LLM.
 
 ## Warming up
 
@@ -226,6 +226,7 @@ Each action records who took it and an optional reason (up to 1,000 characters),
 A mute silences one scope (an App, an LLM, a Team or the organization) for a period, for example during a planned load test:
 
 *   The scope is not checked for any hour or day the mute overlaps, and those windows are left out of later baselines.
+*   Muting an App also keeps its Team, its LLM and the organization from being flagged for the App's spend: a larger scope whose spike the muted App carries (at least 80%) gets no anomaly, as under [Related scopes](#related-scopes). A larger scope whose spike comes mostly from other Apps is still flagged.
 *   An open anomaly of the scope is left as it is during the mute. Creating the mute raises a status change event for it, with the mute's reason and period.
 *   A reason is required. The start may be up to one minute in the past (left out, it is now), and the end must be after the start.
 *   A mute's scope cannot change. Its period and reason can, until it is cancelled; a running mute keeps its start. Cancelling ends it now: the scope is checked again from the next window. A cancelled mute is kept, and still covers the time it was in force.
