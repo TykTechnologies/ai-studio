@@ -66,6 +66,10 @@ type MemberApps interface {
 	// deleted ones included) changed since the last push of a namespace
 	// with edges they reach, as pending changes classifies them.
 	PendingProjectApps(ctx context.Context, projectID uint) ([]PendingApp, error)
+	// PendingProjectCounts counts, for each of the projects (nil: every
+	// project), the Apps PendingProjectApps would list, without listing
+	// them; a project with none is left out.
+	PendingProjectCounts(ctx context.Context, projectIDs []uint) (map[uint]int, error)
 }
 
 // PendingApp is one App of a project with a change no edge has yet.
