@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"strconv"
@@ -22,8 +23,19 @@ func (a *API) InitComplianceService() {
 	complianceService = compliance.NewService(a.service.DB)
 }
 
-// getComplianceDateRange parses start_date and end_date from query params
-// Defaults to last 7 days if not provided
+// complianceMaxRangeDays bounds the window a compliance request may cover
+// (end_date inclusive): every overview query scans proxy_logs over it, and
+// the summary scans it twice (the current and the previous period).
+const complianceMaxRangeDays = 366
+
+// complianceMaxListLimit caps ?limit= on the compliance list endpoints
+// (violation records and high-risk apps). A larger value is clamped, not
+// rejected, so existing callers keep working.
+const complianceMaxListLimit = 500
+
+// getComplianceDateRange parses start_date and end_date from query params.
+// Defaults to the last 7 days if not provided. start_date must not be after
+// end_date, and the range may cover at most complianceMaxRangeDays days.
 func getComplianceDateRange(c *gin.Context) (time.Time, time.Time, error) {
 	now := time.Now()
 	defaultStart := now.AddDate(0, 0, -7)
@@ -48,6 +60,13 @@ func getComplianceDateRange(c *gin.Context) (time.Time, time.Time, error) {
 		// end_date is inclusive: the range ends (exclusively) at the next
 		// midnight, as getDateRange's, so the last sub-second counts.
 		endDate = nextMidnight(parsedDate)
+	}
+
+	if !startDate.Before(endDate) {
+		return time.Time{}, time.Time{}, fmt.Errorf("start_date must not be after end_date (start_date defaults to 7 days ago, end_date to today)")
+	}
+	if endDate.Sub(startDate) > complianceMaxRangeDays*24*time.Hour {
+		return time.Time{}, time.Time{}, fmt.Errorf("the date range must not exceed %d days", complianceMaxRangeDays)
 	}
 
 	return startDate, endDate, nil
@@ -109,7 +128,7 @@ func (a *API) getComplianceSummary(c *gin.Context) {
 // @Produce json
 // @Param start_date query string false "Start date (YYYY-MM-DD), defaults to 7 days ago"
 // @Param end_date query string false "End date (YYYY-MM-DD), defaults to today"
-// @Param limit query int false "Maximum number of apps to return, defaults to 10"
+// @Param limit query int false "Maximum number of apps to return, defaults to 10, at most 500"
 // @Success 200 {array} compliance.HighRiskApp
 // @Failure 400 {object} models.ErrorResponse
 // @Failure 403 {object} models.ErrorResponse
@@ -130,7 +149,7 @@ func (a *API) getHighRiskApps(c *gin.Context) {
 	limit := 10
 	if limitStr := c.Query("limit"); limitStr != "" {
 		if parsed, err := strconv.Atoi(limitStr); err == nil && parsed > 0 {
-			limit = parsed
+			limit = min(parsed, complianceMaxListLimit)
 		}
 	}
 
@@ -493,11 +512,14 @@ func (a *API) exportComplianceData(c *gin.Context) {
 			})
 			return
 		}
+		// The error can carry database text (SQL, table and column names):
+		// log it, and answer with a fixed message.
+		slog.Error("compliance export failed", "view", view, "error", err)
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
 				Title  string `json:"title"`
 				Detail string `json:"detail"`
-			}{{Title: "Internal Server Error", Detail: fmt.Sprintf("Failed to export data: %v", err)}},
+			}{{Title: "Internal Server Error", Detail: "Failed to export data"}},
 		})
 		return
 	}
@@ -535,7 +557,7 @@ func (a *API) isComplianceAvailable(c *gin.Context) {
 // @Param start_date query string false "Start date (YYYY-MM-DD), defaults to 7 days ago"
 // @Param end_date query string false "End date (YYYY-MM-DD), defaults to today"
 // @Param app_id query int false "Filter by app ID"
-// @Param limit query int false "Maximum number of records to return, defaults to 100"
+// @Param limit query int false "Maximum number of records to return, defaults to 100, at most 500"
 // @Success 200 {array} compliance.ViolationRecord
 // @Failure 400 {object} models.ErrorResponse
 // @Failure 403 {object} models.ErrorResponse
@@ -564,7 +586,7 @@ func (a *API) getViolationRecords(c *gin.Context) {
 	limit := 100
 	if limitStr := c.Query("limit"); limitStr != "" {
 		if parsed, err := strconv.Atoi(limitStr); err == nil && parsed > 0 {
-			limit = parsed
+			limit = min(parsed, complianceMaxListLimit)
 		}
 	}
 
