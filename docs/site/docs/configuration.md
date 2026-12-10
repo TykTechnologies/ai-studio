@@ -234,6 +234,9 @@ The setting is off by default because it is a deliberate exception to the rule t
 ### Trusted prompt templates
 *   Shortest constant at an anchored edge of a [trusted prompt template](./guardrails.md#trusted-prompt-templates) (`PROMPT_TEMPLATE_MIN_ANCHORED_CONST_BYTES`): default `16`, from `8` to `32`. This is the first part of a template anchored at the start, or the last of one anchored at the end; every other constant needs 32 bytes. Raise it to `32` for one rule everywhere. Edge gateways accept whatever their AI Studio approved, so the setting is only needed on AI Studio.
 
+### Projects (Enterprise)
+Projects add no environment variables. Their two settings, **Personal keys** and **Require a project** (both off by default), are stored in the database and set on **Settings > Projects** or with `PUT /api/v1/project-settings`; they apply to the embedded gateway and to every edge gateway that supports projects (edges released before project support do not apply **Require a project**). On edge gateways, personal project keys need full credential sync (`EDGE_CREDENTIAL_SYNC=full`, Enterprise): an edge that validates keys on demand, the default, refuses them with `403 personal_keys_unavailable`. See [Projects for Administrators](./projects-admin.md#settings-projects).
+
 ### Audit Trail (Enterprise)
 Every action on the management API is recorded for incident reconstruction. On by default in Enterprise Edition.
 

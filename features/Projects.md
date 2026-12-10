@@ -46,7 +46,7 @@ Projects are separate from Teams (`models.Group`). Teams keep their meaning (acc
 
 ## 3. Data model
 
-All Studio schema changes are in **SchemaVersion 56** (additive; `MinReaderSchemaVersion` stays 42). Older code ignores the new columns: a record it writes carries no project, an App it saves keeps its project (it never names the columns), and a personal key (a credential with no App) authenticates nothing there.
+All Studio schema changes are in **SchemaVersion 56** (additive; `MinReaderSchemaVersion` stayed 42; later releases raised both for other features). Older code ignores the new columns: a record it writes carries no project, an App it saves keeps its project (it never names the columns), and a personal key (a credential with no App) authenticates nothing there.
 
 **New tables** (`models/project.go`):
 
@@ -67,6 +67,7 @@ All Studio schema changes are in **SchemaVersion 56** (additive; `MinReaderSchem
 | `credentials.kind`, `credentials.user_id`, `credentials.suspended_reason` | `""` is an App key (every existing row); `personal` is a personal key (user set, no App; one live per user, `idx_credentials_personal_user`). `suspended_reason` says why a credential was switched off by its project rather than revoked, so it can be resumed: `personal_keys_disabled`, `too_few_memberships`, `membership_suspended`, `membership_removed`, `project_archived`. |
 | `users.default_project_id` | The project a personal key charges when a request names none. |
 | `llm_chat_records.project_id`, `llm_chat_records.budget_code` | The project the spend is charged to and its code when the record was written (snapshot). Index `idx_llm_chat_records_project_time (project_id, time_stamp)`. NULL and `''` when none. |
+| `llm_chat_records.request_id`, `llm_chat_records.source` | `request_id`: the gateway's request ID, the same value as `proxy_logs.request_id` (the `X-Tyk-AI-Request-ID` the gateway answered with), so a spend record links to its proxy log rows; not unique (a guardrail judge run carries the ID of the request it judged); empty for chat; index `idx_llm_chat_records_request_id`. `source`: `studio` (embedded gateway, chat, judge runs) or `edge` (ingested from a Microgateway). Both NULL on rows written before them. |
 | `proxy_logs.project_id` | The project the request was charged to. |
 | `native_resources.project_id` | The creating request's project, so usage accounted later (async batches) is charged to it. |
 | `chat_history_records.project_id` | The project a chat session's spend is charged to. |
@@ -122,7 +123,7 @@ All Studio schema changes are in **SchemaVersion 56** (additive; `MinReaderSchem
 - Off by default (Settings > Projects, `personal_keys_enabled`). A user is eligible when the setting is on and they have at least two active memberships. Creating one requires choosing a default project among them.
 - One per user: create, show (per the existing credential rules), rotate, revoke. Stored as a credential with `kind = 'personal'` and `user_id`, hashed like App keys.
 - Suspended (refused like a revoked key) when the setting is turned off (`personal_keys_disabled`) or the user has fewer than two active memberships (`too_few_memberships`). It resumes automatically when both hold again. When the user leaves their default project, the default falls back to none (400 `project_required` without a header).
-- **Edges**: credential sync carries personal keys (`user_id`, `kind`, `default_project_id`), and the App config carries `project_id` and `project_code`. The edge resolves the header to the user's active member App with that code. Edges that predate this find no App for a personal key and refuse it, and must not forward the header: fail closed. Edges report the capability in their heartbeats, and the admin UI warns when a namespace serving project Apps has edges without it.
+- **Edges**: credential sync carries personal keys (`user_id`, `kind`, `default_project_id`), and the App config carries `project_id` and `project_code`. The edge resolves the header to the user's active member App with that code. Edges that predate this find no App for a personal key and refuse it (fail closed). Only edges with `projects_v1` read, validate and strip `X-Tyk-Project`. Older edges ignore it, forward it to the vendor, accept another project's code and do not apply `require_project` (DESIGN section 7). Edges report `projects_v1` when they register, and `personal_keys_v1` too when they run full credential sync (`EDGE_CREDENTIAL_SYNC=full`, Enterprise). A personal key has no App of its own, so only an edge with the synced list can resolve it: an edge that validates on demand (the default) refuses it with 403 `personal_keys_unavailable`. The admin UI (the project page and Settings > Projects) warns, in separate lists, about edges serving project Apps without `projects_v1` and edges without `personal_keys_v1`.
 
 ## 8. Community Edition
 
@@ -167,9 +168,11 @@ One set of numbers everywhere: the same period rules as budgets, the same mixed-
 
 - **Organization overview** (top of Projects): spend in projects this month against unattributed spend; projects over budget or blocking; pending pushes for project Apps; a row per project (budget code, Workspace, spend against ceiling, forecast, allocated against ceiling, active and total members, tokens, requests, 30-day trend, flags).
 - **Project Overview tab**: spend against ceiling with the period dates, forecast, allocated and unallocated, active members, cost per active member; spend over time by model or by member (top 5 and other); token mix (prompt, response, cache read, cache write); members table; spend by model and LLM; API against chat; the assets with their privacy level and how many members hold each.
-- **Member drill-down**: one member's spend and tokens over time in the project, models used, allocation history.
+- **Member drill-down**: one member's spend and tokens over time in the project, models used, current allocation.
 - **User view** (admin user page, Projects tab): the user's spend in each project and outside projects, for any range.
 - **Exports**: a chargeback CSV (period by budget code, optionally by member, with a currency column) and a record-level CSV (time, request id, budget code, project, member, App, LLM, model, prompt, response and cache tokens, cost, currency, API or chat, Studio or edge). Streamed, with a bounded range (at most 366 days). Leads and Coordinators get their own projects only.
+  - Chargeback columns: `period_start`, `period_end`, `budget_code`, `project_id`, `project_name`, (`member_id`, `member_email` by member), `currency`, `requests`, `prompt_tokens`, `response_tokens`, `cache_read_tokens`, `cache_write_tokens`, `total_tokens`, `cost`. The period is `month` (default), `week` (ISO, Monday) or `day`. Each row's budget code is the records' own snapshot, so a renamed code keeps its old rows.
+  - Record-level columns: `record_id`, `request_id`, `time`, `budget_code`, `project_id`, `project_name`, `member_id`, `member_email`, `app_id`, `app_name`, `llm_id`, `llm_name`, `model`, the token columns, `cost`, `currency`, `interaction` (API or chat) and `source` (`studio` or `edge`). `request_id` and `source` are empty on records written before they were kept.
 - **Forecast**: spend so far divided by the elapsed fraction of the period, shown only after 48 hours of the period and labeled as an estimate.
 - **Data**: records are read through `idx_llm_chat_records_project_time`. Member figures are the member Apps' figures. Period-to-date tiles use the Enterprise spend tracker, so they equal what enforcement refuses on.
 
@@ -191,24 +194,25 @@ Admin (Enterprise; Community Edition answers 402):
 |---|---|
 | `GET/POST /api/v1/projects`, `GET/PATCH/DELETE /api/v1/projects/:id` | CRUD (`projects.ProjectInput`; `clear_monthly_budget` and `clear_default_member_allocation` set those to none) |
 | `POST /api/v1/projects/:id/archive`, `/unarchive` | Archive |
-| `PUT /api/v1/projects/by-external-id/:eid` | Operator/Terraform apply |
+| `PUT/GET /api/v1/projects/by-external-id/:eid` | Operator/Terraform apply and read (no DELETE by external ID) |
 | `GET/PUT /api/v1/projects/:id/assets`, `POST /api/v1/projects/:id/assets/impact`, `GET /api/v1/projects/:id/pending-push` | Asset set, preview, pending push |
 | `GET /api/v1/projects/:id/members`, `PATCH/DELETE /api/v1/projects/:id/members/:user_id` | Members (`status`, `allocation`, `use_default`) |
 | `GET/POST /api/v1/projects/:id/invites`, `POST /api/v1/project-invites/:id/resend`, `DELETE /api/v1/project-invites/:id` | Invites |
-| `GET/PUT /api/v1/projects/:id/budget`, `POST /api/v1/projects/:id/budget/reset` | Budget report and reset |
+| `GET /api/v1/projects/:id/budget`, `POST /api/v1/projects/:id/budget/reset` | Budget report and reset. The ceiling, period, enforcement and default allocation are set with `PATCH /api/v1/projects/:id` (a Lead may send only the default allocation fields) |
+| `GET /api/v1/projects/:id/older-edges`, `GET /api/v1/project-settings/older-edges` | Edges serving the project's (or any project's) Apps that refuse personal keys: `data` (no `projects_v1`) and `without_personal_keys` (`projects_v1` without `personal_keys_v1`) |
 | `GET/PUT /api/v1/projects/:id/roles` | Leads and Coordinators |
 | `GET/PUT /api/v1/project-settings` | `personal_keys_enabled`, `require_project` |
 | `GET /api/v1/analytics/projects/overview`, `/analytics/projects/:id/overview`, `/analytics/projects/:id/members/:user_id`, `/analytics/users/:id/projects`, `/analytics/projects/export/chargeback`, `/analytics/projects/export/records` | Governance and exports |
 
 App create and update accept `project_id` (pin; administrators only). App responses carry `project_id`, `budget_code` and `managed_by_project`.
 
-Portal: `GET /common/project-invites`, `POST /common/project-invites/:id/accept`, `/decline`, `GET /common/projects`, `GET /common/projects/:id`, `POST /common/projects/:id/leave`, `GET /common/projects/:id/key`, `POST /common/projects/:id/key/rotate`, `GET /common/projects/:id/usage`, `GET/POST/DELETE /common/personal-key`, `POST /common/personal-key/rotate`, `PUT /common/personal-key/default-project`. Chat session create and update accept `project_id`.
+Portal: `GET /common/project-invites`, `POST /common/project-invites/:id/accept`, `/decline`, `GET /common/projects`, `GET /common/projects/:id`, `POST /common/projects/:id/leave`, `GET /common/projects/:id/key`, `POST /common/projects/:id/key/rotate`, `GET /common/projects/:id/usage`, `GET/POST/DELETE /common/personal-key`, `POST /common/personal-key/rotate`, `PUT /common/personal-key/default-project`. Chat session create and update accept `project_id`; `GET/PUT /common/chat-sessions/:session_id/project` read and set it.
 
 The generated API reference (`make swagger`) is authoritative for request and response shapes.
 
-**Errors** (`services/projects/errors.go`): request refusals `project_mismatch` (403), `project_not_applicable` (403), `project_not_allowed` (403), `project_archived` (403), `membership_suspended` (403), `project_required` (400), `managed_by_project` (409), `enterprise_required` (402; 400 for the header in Community Edition). Management errors map validation to 400, not found to 404, a duplicate budget code or a state conflict to 409, forbidden to 403 and a closed invite to 410; creating a personal key when not eligible is refused.
+**Errors** (`services/projects/errors.go`): request refusals `project_mismatch` (403), `project_not_applicable` (403), `project_not_allowed` (403), `project_archived` (403), `membership_suspended` (403), `project_required` (400), `personal_keys_unavailable` (403: a personal key on an edge without full credential sync), `managed_by_project` (409), `enterprise_required` (402; 400 for the header in Community Edition). Management errors map validation to 400, not found to 404, a duplicate budget code, a state conflict or a closed invite (declined, revoked or expired: "the invite is no longer open") to 409, and forbidden to 403; creating a personal key when not eligible is refused.
 
-**Events**: `system.project.created`, `system.project.updated`, `system.project.deleted`, `budget.project.threshold`, `budget.project.member_threshold`, `budget.project.over_allocated`.
+**Events**: `system.project.created`, `system.project.updated`, `system.project.deleted`, `budget.project.threshold`, `budget.project.member_threshold`, `budget.project.over_allocated`, `system.project_settings.changed`.
 
 ## 14. Compatibility
 
@@ -217,10 +221,10 @@ The generated API reference (`make swagger`) is authoritative for request and re
 | Existing Apps, Teams, team budgets, SSO, token auth | Unchanged unless projects are used or `require_project` is on | — |
 | Schema | Additive tables and columns, one bump (56) | `MinReaderSchemaVersion` unchanged; older code ignores them |
 | Proto | Additive fields on `SyncedCredential` and the App config | Old edges ignore them; checksums unchanged for Apps without a project |
-| Old edges | Member and pinned App keys work fully (attribution at the hub, ceilings as App blocks, allocations as App budgets) | Personal keys refused (fail closed); capability flag and admin warning |
+| Old edges | Member and pinned App keys work fully (attribution at the hub, ceilings as App blocks, allocations as App budgets) | Personal keys refused (fail closed); `X-Tyk-Project` ignored and forwarded, `require_project` not applied; capability flag and admin warning |
 | `X-Tyk-Project` | Now read, validated and stripped | Release note |
 | Community Edition | The header is refused instead of forwarded | Release note |
-| Access reviews | Project membership is a new path to assets | "Who can reach this asset" views include projects |
+| Access reviews | Project membership is a new path to assets | No access-review view lists project paths yet; the admin guide (`docs/site/docs/projects-admin.md#access-reviews`) says to check the projects' Assets and Members tabs and the user's Projects section |
 | Rate limits | Per-App rules apply per membership | Documented (D12) |
 
 ## 15. Code map
@@ -238,6 +242,11 @@ The generated API reference (`make swagger`) is authoritative for request and re
 | `services/hook_manager.go` | Object hooks cannot change an App's project |
 | `pkg/authz/catalogue.go` | The `projects` resource |
 | `enterprise/features/projects/` | Enterprise implementation |
+| `enterprise/features/budget/` | The project ceiling checker and period spend |
+| `api/project_*handlers.go`, `api/app_project_handlers.go`, `api/chat_session_project_handlers.go` | Admin, portal and chat routes |
+| `analytics/project_export.go` | Chargeback and record-level CSV |
+| `templates/project_invite*.tmpl`, `templates/project_budget_alert.tmpl` | Invite and budget alert emails |
+| `ui/admin-frontend/src/admin/pages/projects/`, `.../components/projects/` | Admin UI |
 
 ## 16. Out of scope (follow-ups)
 
