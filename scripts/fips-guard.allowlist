@@ -26,6 +26,7 @@ secrets/models.go                                golang.org/x/crypto/scrypt  v2 
 secrets/models.go                                cipher.NewCFBDecrypter      legacy (pre-v2) secrets reader; stays so the re-encrypt sweep can read old values
 secrets/gcm_test.go                              cipher.NewCFBEncrypter      test builds a legacy CFB secret fixture for the reader above
 models/credential_sweep_test.go                  cipher.NewCFBEncrypter      test builds legacy CFB column fixtures for the standard-build re-encrypt sweep
+proxy/legacy_cfb_upgrade_test.go                 cipher.NewCFBEncrypter      test builds a legacy CFB LLM api_key for the upgrade and wrong-key restart repro (TAS-92 F2)
 secrets/gcm_compat_test.go                       cipher.NewGCM               test reproduces the pre-.10 v2 reader (caller nonce) to prove new ciphertexts stay readable by older builds; skipped under fips140.Enforced()
 
 # --- Microgateway and hub->edge snapshot (midsommar-clean-8dy7.10, .15)

@@ -207,7 +207,7 @@ func TestReencryptStoredCredentials_StandardBuildMovesLegacyToV2(t *testing.T) {
 
 	// A legacy value read normally after the sweep is refused.
 	stray := legacy("sk-stray")
-	assert.NotEqual(t, "sk-stray", secrets.DecryptValue(stray))
+	assert.Equal(t, secrets.RefusedCredential, secrets.DecryptValue(stray))
 	require.NoError(t, db.Exec("UPDATE secrets SET value = ? WHERE id = ?", strings.TrimPrefix(stray, "$ENC/"), sec.ID).Error)
 	_, err = secrets.GetSecretByID(db, sec.ID, false)
 	require.Error(t, err)

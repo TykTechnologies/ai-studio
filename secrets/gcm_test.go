@@ -144,7 +144,7 @@ func TestDecryptValueHandlesBothFormats(t *testing.T) {
 
 	// Legacy "$ENC/" value written by the old code
 	legacy := "$ENC/" + legacyCFBEncrypt(t, "env-key", "legacy-payload")
-	assert.Equal(t, legacy, DecryptValue(legacy), "a legacy value is not read outside the sweep or the start-up window")
+	assert.Equal(t, RefusedCredential, DecryptValue(legacy), "a legacy value is refused outside the sweep or the start-up window")
 	if !fipsEnforced() {
 		openLegacyReads(t)
 		assert.Equal(t, "legacy-payload", DecryptValue(legacy))
@@ -256,4 +256,29 @@ func TestReencryptLegacySecretsInBatches(t *testing.T) {
 	migrated, err = ReencryptLegacySecrets(db)
 	require.NoError(t, err)
 	assert.Zero(t, migrated)
+}
+
+// AES-CFB has no integrity check: under another key a legacy value
+// "decrypts" to random bytes. Those are refused, by normal reads inside the
+// start-up window and by the sweep alike, so they never reach a vendor and
+// the sweep never re-encrypts them as if they were authentic.
+func TestLegacyCFBUnderAnotherKeyIsRefused(t *testing.T) {
+	if fipsEnforced() {
+		t.Skip("under fips140=only normal legacy reads are refused before decryption")
+	}
+	legacy := legacyCFBEncrypt(t, "the-key-it-was-written-with", "sk-proj-0123456789abcdefghijklmnopqrstuv")
+	openLegacyReads(t)
+
+	_, err := decrypt("another-key", legacy)
+	assert.ErrorIs(t, err, errLegacyWrongKey, "a normal read inside the window")
+	_, err = decryptForMigration("another-key", legacy)
+	assert.ErrorIs(t, err, errLegacyWrongKey, "the sweep's read")
+
+	dec, err := decryptForMigration("the-key-it-was-written-with", legacy)
+	require.NoError(t, err)
+	assert.Equal(t, "sk-proj-0123456789abcdefghijklmnopqrstuv", dec)
+
+	assert.True(t, legacyPlaintext(`{"a":"b",`+"\n\t"+`"c":"ü"}`+"\r\n"), "JSON documents and non-ASCII text are text")
+	assert.False(t, legacyPlaintext("sk-\x00abc"), "a control byte")
+	assert.False(t, legacyPlaintext("sk-\xffabc"), "invalid UTF-8")
 }

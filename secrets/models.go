@@ -14,8 +14,11 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/TykTechnologies/midsommar/v2/models/extref"
 	"github.com/TykTechnologies/midsommar/v2/models/wsstamp"
@@ -522,7 +525,34 @@ func decryptCFBLegacy(keyString string, stringToDecrypt string, migration bool) 
 		read()
 	}
 
-	return string(ciphertext), nil
+	plaintext := string(ciphertext)
+	if !legacyPlaintext(plaintext) {
+		return "", errLegacyWrongKey
+	}
+	return plaintext, nil
+}
+
+// errLegacyWrongKey is returned for a legacy AES-CFB value that does not
+// decrypt to text. AES-CFB has no integrity check, so under another key it
+// "decrypts" to random bytes; those must never be used as a credential or
+// re-encrypted by the sweep (which would make them look authentic).
+var errLegacyWrongKey = errors.New("legacy AES-CFB value does not decrypt to text with TYK_AI_SECRET_KEY (written with another key?)")
+
+// legacyPlaintext reports whether s can be what a legacy value held: valid
+// UTF-8 with no control characters other than tab, newline and carriage
+// return. Every stored credential, token and JSON document is; the output of
+// a wrong key is random bytes, which pass with a probability of about
+// (98/256)^n for n bytes (under 1 in 2,000 at 8 bytes, 1 in 10^13 at 32).
+func legacyPlaintext(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) && r != '\t' && r != '\n' && r != '\r' {
+			return false
+		}
+	}
+	return true
 }
 
 // reencryptBatchSize bounds how many Secret rows are held in memory at once
