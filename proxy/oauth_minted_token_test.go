@@ -55,7 +55,8 @@ func TestMintedOAuthToken_ToolRoutesOnly(t *testing.T) {
 	t.Run("its App's tool", func(t *testing.T) {
 		code, body := mcpListTools(t, f.handler, f.toolA.Slug, issued.AccessToken)
 		require.Equal(t, http.StatusOK, code, body)
-		require.Equal(t, http.StatusOK, serve(restToolRequest(t, f.toolA.Slug, issued.AccessToken)))
+		// The REST tool route takes no MCP OAuth token (vhgj.185).
+		require.Equal(t, http.StatusUnauthorized, serve(restToolRequest(t, f.toolA.Slug, issued.AccessToken)))
 	})
 
 	t.Run("another App's tool", func(t *testing.T) {

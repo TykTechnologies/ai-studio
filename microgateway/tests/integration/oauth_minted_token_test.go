@@ -14,10 +14,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -144,17 +146,21 @@ func TestEdge_FreshlyMintedOAuthTokenWorksOnFirstRequest(t *testing.T) {
 	const token = "mcpat_0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab"
 	hub.mint(token) // on the hub, after the snapshot
 
-	status, body := gatewayPost(t, baseURL+"/tools/minted-tool", token, `{"operation_id":"getForecast"}`)
+	// The token works on the tool's MCP transport.
+	status, body := mcpInitializePost(t, baseURL+"/tools/minted-tool/mcp", token)
 	require.Equal(t, http.StatusOK, status, string(body))
-	assert.EqualValues(t, 1, toolHits.Load())
 	assert.EqualValues(t, 1, hub.calls.Load())
 
 	// Stored: the next request needs no lookup.
-	status, body = gatewayPost(t, baseURL+"/tools/minted-tool", token, `{"operation_id":"getForecast"}`)
+	status, body = mcpInitializePost(t, baseURL+"/tools/minted-tool/mcp", token)
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.EqualValues(t, 1, hub.calls.Load())
 
-	// The token is for tools only.
+	// The token is for MCP only: not the REST tool route
+	// (midsommar-clean-vhgj.185), not the LLM routes.
+	status, body = gatewayPost(t, baseURL+"/tools/minted-tool", token, `{"operation_id":"getForecast"}`)
+	assert.Equal(t, http.StatusUnauthorized, status, string(body))
+	assert.EqualValues(t, 0, toolHits.Load(), "the REST call never reached the tool")
 	status, _ = gatewayPost(t, baseURL+"/llm/call/some-llm/v1/chat/completions", token, `{"model":"gpt-4"}`)
 	assert.Equal(t, http.StatusUnauthorized, status)
 
@@ -162,14 +168,31 @@ func TestEdge_FreshlyMintedOAuthTokenWorksOnFirstRequest(t *testing.T) {
 	const unknown = "mcpat_ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 	before := hub.calls.Load()
 	for i := 0; i < 3; i++ {
-		status, _ = gatewayPost(t, baseURL+"/tools/minted-tool", unknown, `{"operation_id":"getForecast"}`)
+		status, _ = mcpInitializePost(t, baseURL+"/tools/minted-tool/mcp", unknown)
 		assert.Equal(t, http.StatusUnauthorized, status)
 	}
 	assert.EqualValues(t, before+1, hub.calls.Load(), "a not-found answer is kept")
 
 	// A bearer credential that is not a minted token never reaches the hub.
 	before = hub.calls.Load()
-	status, _ = gatewayPost(t, baseURL+"/tools/minted-tool", "some-app-key", `{"operation_id":"getForecast"}`)
+	status, _ = mcpInitializePost(t, baseURL+"/tools/minted-tool/mcp", "some-app-key")
 	assert.Equal(t, http.StatusUnauthorized, status)
 	assert.EqualValues(t, before, hub.calls.Load())
+}
+
+// mcpInitializePost sends an MCP initialize over the streamable transport.
+func mcpInitializePost(t *testing.T, url, token string) (int, []byte) {
+	t.Helper()
+	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"edge-test","version":"1"}}}`
+	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return resp.StatusCode, respBody
 }

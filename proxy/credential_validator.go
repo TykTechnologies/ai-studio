@@ -68,6 +68,22 @@ func toolSlugFromPath(path string) string {
 	return ""
 }
 
+// mcpToolSlugFromPath returns the tool slug of an MCP transport path
+// (/tools/{slug}/mcp, /tools/{slug}/mcp/sse, /tools/{slug}/mcp/message),
+// or "" for any other path, the REST tool route /tools/{slug} included.
+func mcpToolSlugFromPath(path string) string {
+	parts := strings.Split(path, "/")
+	if len(parts) < 4 || parts[1] != "tools" || parts[2] == "" || parts[3] != "mcp" {
+		return ""
+	}
+	switch rest := parts[4:]; {
+	case len(rest) == 0,
+		len(rest) == 1 && (rest[0] == "sse" || rest[0] == "message"):
+		return parts[2]
+	}
+	return ""
+}
+
 // appHasTool reports whether the app is entitled to the tool.
 func appHasTool(app *models.App, toolID uint) bool {
 	if app == nil {
@@ -375,13 +391,14 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				// selected at consent, which the token carries as AppID, and from the
 				// app's tool grants. This branch used to stop at "the token exists and
 				// has not expired", which let any token reach any tool's MCP server.
-				toolSlug := toolSlugFromPath(r.URL.Path)
+				toolSlug := mcpToolSlugFromPath(r.URL.Path)
 				if toolSlug == "" {
-					// OAuth access tokens are issued for MCP. They authorise the tool
-					// endpoints and their MCP transports, nothing else: LLM, datasource
-					// and /ai/ traffic authenticates with an app secret or API key.
+					// OAuth access tokens are issued for MCP. They authorise a tool's
+					// MCP transports, nothing else: the REST tool route /tools/{slug}
+					// (midsommar-clean-vhgj.185), LLM, datasource and /ai/ traffic
+					// authenticate with an app secret or API key.
 					log.Debug().Ctx(r.Context()).Str("path", r.URL.Path).
-						Msg("OAuth token presented on a non-tool path")
+						Msg("OAuth token presented on a path other than a tool's MCP transport")
 					respondWithError(w, http.StatusUnauthorized, "Invalid or expired bearer token", nil, true)
 					return
 				}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -132,17 +133,29 @@ func serveBounded(t *testing.T, handler http.Handler, req *http.Request) *httpte
 // this single request has not established). What matters for the ACL is that
 // authorization let the request through to the transport, and that the foreign
 // tool never gets that far.
-func assertToolACL(t *testing.T, handler http.Handler, bearer, grantedSlug, foreignSlug string) {
+//
+// Routes named in refused take no credential of this kind at all, so the
+// granted tool is refused on them too.
+func assertToolACL(t *testing.T, handler http.Handler, bearer, grantedSlug, foreignSlug string, refused ...string) {
 	t.Helper()
 
 	for _, route := range toolRoutes() {
 		route := route
 
-		t.Run(route.name+"/granted tool is authorized", func(t *testing.T) {
-			rr := serveBounded(t, handler, requestForRoute(t, route, grantedSlug, bearer))
-			require.NotEqual(t, http.StatusUnauthorized, rr.Code,
-				"the granted tool must clear authorization; body: %s", rr.Body.String())
-		})
+		if slices.Contains(refused, route.name) {
+			t.Run(route.name+"/granted tool is refused for this credential", func(t *testing.T) {
+				rr := httptest.NewRecorder()
+				handler.ServeHTTP(rr, requestForRoute(t, route, grantedSlug, bearer))
+				require.Equal(t, http.StatusUnauthorized, rr.Code, "body: %s", rr.Body.String())
+				require.NotContains(t, rr.Body.String(), "getTestData")
+			})
+		} else {
+			t.Run(route.name+"/granted tool is authorized", func(t *testing.T) {
+				rr := serveBounded(t, handler, requestForRoute(t, route, grantedSlug, bearer))
+				require.NotEqual(t, http.StatusUnauthorized, rr.Code,
+					"the granted tool must clear authorization; body: %s", rr.Body.String())
+			})
+		}
 
 		t.Run(route.name+"/foreign tool is refused", func(t *testing.T) {
 			rr := httptest.NewRecorder()
@@ -169,7 +182,8 @@ func TestToolACL_OAuthBranch(t *testing.T) {
 	f := newOAuthACLFixture(t, db)
 	token := f.mintOAuthToken(t, "branch-oauth", f.userA.ID, &f.appA.ID, oauthscope.MCP)
 
-	assertToolACL(t, f.handler, token, f.toolA.Slug, f.toolB.Slug)
+	// An MCP OAuth token authorises MCP transports only (vhgj.185).
+	assertToolACL(t, f.handler, token, f.toolA.Slug, f.toolB.Slug, "REST")
 }
 
 func TestToolACL_AppSecretBranch(t *testing.T) {
