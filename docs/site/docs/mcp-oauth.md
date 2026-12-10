@@ -24,7 +24,7 @@ This page is for people who build or configure such clients, and for administrat
 5. **Token.** The client posts the code with its `code_verifier` to `/oauth/token`. A code can be exchanged once, within 10 minutes. The answer is a short-lived access token and a refresh token (see [Tokens](#tokens)).
 6. **Refresh.** Before the access token expires, the client exchanges the refresh token for new tokens (see [Refreshing](#refreshing)).
 
-With debug logging on, AI Studio logs each request's path and query. The values of `code`, `code_challenge`, `code_verifier`, `state`, `client_secret`, `refresh_token` and `access_token` are logged as `REDACTED`, and a query that cannot be parsed is logged as `?REDACTED`.
+With debug logging on, AI Studio logs each request's path and query. The values of `code`, `code_challenge`, `code_verifier` and `state` are logged as `REDACTED`. So is the value of any query parameter whose name contains `token`, `secret`, `password`, `passwd`, `key`, `signature`, `credential` or `auth`, on every route, which covers `client_secret`, `refresh_token`, `access_token` and the password-reset and email-verification `token`. A query that cannot be parsed is logged as `?REDACTED`.
 
 ## Resource metadata and the SSE endpoint
 
@@ -84,7 +84,7 @@ OAUTH_REGISTRATION_POLICY=allowlist
 OAUTH_REGISTRATION_REDIRECT_HOSTS=localhost,127.0.0.1,cursor:,vscode:
 ```
 
-A redirect URI must still pass the rules in the table. AI Studio refuses to start when `OAUTH_REGISTRATION_POLICY` is set to anything other than `open` or `allowlist`, or when it is `allowlist` with an empty host list. The allowlist is checked at registration, at authorize and at the token endpoint, so turning it on also stops registered clients whose redirect URIs it does not list.
+A redirect URI must still pass the rules in the table, so a listed scheme that is not reverse-domain or built in must also be in `OAUTH_EXTRA_REDIRECT_SCHEMES`; AI Studio refuses to start otherwise and names that variable. AI Studio also refuses to start when `OAUTH_REGISTRATION_POLICY` is set to anything other than `open` or `allowlist`, or when it is `allowlist` with an empty host list. The allowlist is checked at registration, at authorize and at the token endpoint, so turning it on also stops registered clients whose redirect URIs it does not list.
 
 ## The consent page
 

@@ -6,4 +6,4 @@ group: Console and management API
   - at registration, with `invalid_redirect_uri`;
   - at authorize, for a client registered before the upgrade.
 
-  Claude Code, Cursor, VS Code and MCP Inspector are not affected. To keep such a client, add its scheme to `OAUTH_EXTRA_REDIRECT_SCHEMES` (see [MCP OAuth](docs/site/docs/mcp-oauth.md#redirect-uris)).
+  Claude Code, Cursor, VS Code and MCP Inspector are not affected. To keep such a client, add its scheme to `OAUTH_EXTRA_REDIRECT_SCHEMES` (see [MCP OAuth](docs/site/docs/mcp-oauth.md#redirect-uris)). With `OAUTH_REGISTRATION_POLICY=allowlist`, such a scheme listed in `OAUTH_REGISTRATION_REDIRECT_HOSTS` (for example `zed:`) must also be in `OAUTH_EXTRA_REDIRECT_SCHEMES`, or AI Studio refuses to start.
