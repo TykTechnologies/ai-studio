@@ -57,6 +57,12 @@ func TestEveryFormatDecryptsInEveryMode(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, plaintext, got)
 		}
+		_, err := decrypt("fixture-key", legacyFixture)
+		if !fipsEnforced() {
+			assert.ErrorIs(t, err, errLegacyRefused, "outside the start-up window")
+		}
+		closeWindow := OpenLegacyReadWindow()
+		defer closeWindow()
 		got, err := decrypt("fixture-key", legacyFixture)
 		if fipsEnforced() {
 			assert.ErrorIs(t, err, errLegacyUnderEnforcement)
@@ -159,14 +165,16 @@ func TestReencrypt_FIPSModeMovesLegacyAndV2ToV3(t *testing.T) {
 	}
 	require.NoError(t, db.Create(&Secret{VarName: "V3", Value: v3Fixtures["fips-fixture-plaintext"]}).Error)
 	require.NoError(t, db.Create(&Secret{VarName: "EMPTY", Value: ""}).Error)
-	require.NoError(t, db.Create(&Secret{VarName: "OTHER_KEY", Value: legacyCFBEncrypt(t, "another-key", "x")}).Error)
+	require.NoError(t, db.Create(&Secret{VarName: "OTHER_KEY", Value: legacyCFBEncrypt(t, "another-key", "a value written under another key")}).Error)
 
 	forceFIPS(t)
 	migrated, err := ReencryptLegacySecrets(db)
 	require.NoError(t, err)
-	// The row under another key decrypts to garbage under CFB (no
-	// authentication), so it is migrated too, as before; it stays garbage.
-	assert.Equal(t, 9, migrated)
+	// The row under another key decrypts to random bytes under CFB (no
+	// authentication); they are not text, so it is skipped, not re-encrypted
+	// as if it were authentic.
+	assert.Equal(t, 8, migrated)
+	assert.False(t, strings.HasPrefix(storedValue(t, db, "OTHER_KEY"), encV3Prefix), "the row under another key is left for its own key")
 
 	for name, plaintext := range want {
 		v := storedValue(t, db, name)

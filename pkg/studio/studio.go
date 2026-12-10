@@ -309,6 +309,15 @@ func New(opts Options) (_ *Studio, err error) {
 	}
 
 	secrets.SetEncryptionKey(conf.SecretKey)
+	// Legacy AES-CFB values stay readable through start-up and until the
+	// background re-encryption sweep below has moved them; then they are
+	// refused.
+	closeLegacyReads := secrets.OpenLegacyReadWindow()
+	defer func() {
+		if err != nil {
+			closeLegacyReads()
+		}
+	}()
 	services.SetBrandingStoragePath(conf.BrandingStoragePath)
 	// Tuning settings shared with the microgateway: the packages read them
 	// from the environment unless Studio sets them.
@@ -476,6 +485,7 @@ func New(opts Options) (_ *Studio, err error) {
 	s.background.Add(1)
 	safe.Go("legacy secret re-encryption", func() {
 		defer s.background.Done()
+		defer closeLegacyReads()
 		reencryptSecrets(backgroundCtx, s.db)
 	})
 

@@ -228,7 +228,13 @@ func TestPhaseSeedStandard(t *testing.T) {
 	login(t, services.NewService(db), legacyEmail)
 	validateClient(t, db)
 	assert.Equal(t, "v2-plaintext", secretValue(t, db, "V2"))
+	// A legacy value is read only by the sweep, or by normal reads while
+	// Studio's start-up window is open (until its sweep ends).
+	_, err = secrets.GetSecretByVarName(db, "LEGACY", false)
+	assert.Error(t, err, "outside the start-up window a legacy value is refused")
+	closeWindow := secrets.OpenLegacyReadWindow()
 	assert.Equal(t, legacyPlaintext, secretValue(t, db, "LEGACY"))
+	closeWindow()
 }
 
 // Phase 2: the same database opened by a FIPS build.

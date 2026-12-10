@@ -14,8 +14,11 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/TykTechnologies/midsommar/v2/models/extref"
 	"github.com/TykTechnologies/midsommar/v2/models/wsstamp"
@@ -153,6 +156,27 @@ var fipsEnforced = fips140.Enforced
 // errLegacyUnderEnforcement is returned for a legacy AES-CFB value read
 // outside the re-encryption sweep in a fips140=only process.
 var errLegacyUnderEnforcement = errors.New("legacy AES-CFB value is not readable under fips140=only; run the re-encryption sweep (it runs at start-up) before enabling fips140=only")
+
+// errLegacyRefused is returned for a legacy AES-CFB value read outside the
+// re-encryption sweep (since 2.4.0). AES-CFB is unauthenticated, so a stored
+// value could be altered without detection; the start-up sweep moves every
+// such value to AES-GCM.
+var errLegacyRefused = errors.New("legacy AES-CFB value is no longer read: the start-up re-encryption sweep moves such values to AES-GCM, so check the AI Studio log for re-encryption errors (a value written with another TYK_AI_SECRET_KEY is skipped), or enter the value again")
+
+// legacyReadWindow counts open legacy read windows (OpenLegacyReadWindow).
+var legacyReadWindow atomic.Int32
+
+// OpenLegacyReadWindow lets normal reads decrypt legacy AES-CFB values until
+// the returned function is called. Studio opens it before starting the
+// background re-encryption sweep and closes it when the sweep ends, so
+// values the sweep has not reached yet stay readable meanwhile; afterwards
+// a legacy value is refused (errLegacyRefused). It does not lift fips140=only
+// enforcement.
+func OpenLegacyReadWindow() (closeWindow func()) {
+	legacyReadWindow.Add(1)
+	var once sync.Once
+	return func() { once.Do(func() { legacyReadWindow.Add(-1) }) }
+}
 
 // v3Iterations is the PBKDF2 count new v3 values get.
 func v3Iterations() int {
@@ -366,7 +390,8 @@ func encrypt(keyString string, stringToEncrypt string) (encryptedString string, 
 
 // decrypt decrypts a stored value. Values with the "v3:" prefix use
 // PBKDF2+AES-GCM, "v2:" scrypt+AES-GCM; anything else is treated as a
-// legacy AES-CFB value. Every build reads all three. Malformed input is
+// legacy AES-CFB value. Legacy values are read by the re-encryption sweep
+// only (see decryptCFBLegacy). Malformed input is
 // reported as an error rather than a panic, since stored values can be
 // tampered with or truncated outside our control.
 func decrypt(keyString string, stringToDecrypt string) (string, error) {
@@ -455,13 +480,18 @@ func decryptGCM(keyString string, encoded string, derive func(salt []byte) ([]by
 }
 
 // decryptCFBLegacy decrypts values written before the GCM scheme
-// (SHA256-derived key + AES-CFB). Retained for migration of stored values.
-// AES-CFB is not approved and panics under GODEBUG=fips140=only, so in that
-// mode only the sweep (migration) reads it, outside enforcement; any other
-// read returns errLegacyUnderEnforcement.
+// (SHA256-derived key + AES-CFB). Retained for migration of stored values:
+// only the sweep (migration) reads it, and normal reads only while a legacy
+// read window is open (OpenLegacyReadWindow); any other read returns
+// errLegacyRefused. AES-CFB is not approved and panics under
+// GODEBUG=fips140=only, so in that mode the sweep reads it outside
+// enforcement and normal reads return errLegacyUnderEnforcement.
 func decryptCFBLegacy(keyString string, stringToDecrypt string, migration bool) (string, error) {
 	if !migration && fipsEnforced() {
 		return "", errLegacyUnderEnforcement
+	}
+	if !migration && legacyReadWindow.Load() == 0 {
+		return "", errLegacyRefused
 	}
 	key := deriveKey(keyString)
 	ciphertext, err := base64.URLEncoding.DecodeString(stringToDecrypt)
@@ -495,7 +525,34 @@ func decryptCFBLegacy(keyString string, stringToDecrypt string, migration bool) 
 		read()
 	}
 
-	return string(ciphertext), nil
+	plaintext := string(ciphertext)
+	if !legacyPlaintext(plaintext) {
+		return "", errLegacyWrongKey
+	}
+	return plaintext, nil
+}
+
+// errLegacyWrongKey is returned for a legacy AES-CFB value that does not
+// decrypt to text. AES-CFB has no integrity check, so under another key it
+// "decrypts" to random bytes; those must never be used as a credential or
+// re-encrypted by the sweep (which would make them look authentic).
+var errLegacyWrongKey = errors.New("legacy AES-CFB value does not decrypt to text with TYK_AI_SECRET_KEY (written with another key?)")
+
+// legacyPlaintext reports whether s can be what a legacy value held: valid
+// UTF-8 with no control characters other than tab, newline and carriage
+// return. Every stored credential, token and JSON document is; the output of
+// a wrong key is random bytes, which pass with a probability of about
+// (98/256)^n for n bytes (under 1 in 2,000 at 8 bytes, 1 in 10^13 at 32).
+func legacyPlaintext(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) && r != '\t' && r != '\n' && r != '\r' {
+			return false
+		}
+	}
+	return true
 }
 
 // reencryptBatchSize bounds how many Secret rows are held in memory at once
