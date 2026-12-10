@@ -394,10 +394,12 @@ func TestOAuthTokenFullMCPSession(t *testing.T) {
 	require.NotContains(t, replayRR.Body.String(), `"tenant": "b"`)
 }
 
-// TestOAuthTokenReachesRESTEndpoint covers the REST tool endpoint over OAuth.
-// Before the fix this 401'd because the OAuth branch never put a tool on the
-// context, which is why the vulnerability showed up on MCP only.
-func TestOAuthTokenReachesRESTEndpoint(t *testing.T) {
+// TestOAuthTokenRefusedOnRESTEndpoint: an MCP OAuth access token authorises
+// the tool's MCP transports only, never the REST tool route, whether or not
+// the tool's MCP access is on (midsommar-clean-vhgj.185). The same token still
+// reaches the tool over MCP, and an MCP transport still refuses it when the
+// tool's MCP access is off. Studio and edges share this validator.
+func TestOAuthTokenRefusedOnRESTEndpoint(t *testing.T) {
 	db, cancel := setupTest(t)
 	defer tearDownTest(db, cancel)
 
@@ -406,9 +408,39 @@ func TestOAuthTokenReachesRESTEndpoint(t *testing.T) {
 
 	rr := httptest.NewRecorder()
 	f.handler.ServeHTTP(rr, restToolRequest(t, f.toolA.Slug, token))
+	require.Equal(t, http.StatusUnauthorized, rr.Code, "body: %s", rr.Body.String())
+	require.NotContains(t, rr.Body.String(), "tenant")
 
-	require.Equal(t, http.StatusOK, rr.Code, "body: %s", rr.Body.String())
-	require.Contains(t, rr.Body.String(), "tenant")
+	code, body := mcpListTools(t, f.handler, f.toolA.Slug, token)
+	require.Equal(t, http.StatusOK, code, "the token still reaches the tool over MCP: %s", body)
+
+	require.NoError(t, db.Model(f.toolA).Update("mcp_access_disabled", true).Error)
+	rr = httptest.NewRecorder()
+	f.handler.ServeHTTP(rr, restToolRequest(t, f.toolA.Slug, token))
+	require.Equal(t, http.StatusUnauthorized, rr.Code, "REST with MCP access off: %s", rr.Body.String())
+	require.NotContains(t, rr.Body.String(), "tenant")
+	rr = httptest.NewRecorder()
+	f.handler.ServeHTTP(rr, mcpRequest(t, f.toolA.Slug, token, initializePayloadForTest()))
+	require.Equal(t, http.StatusForbidden, rr.Code, "MCP with MCP access off: %s", rr.Body.String())
+	require.NotContains(t, rr.Body.String(), "tenant")
+}
+
+func TestMCPToolSlugFromPath(t *testing.T) {
+	for path, want := range map[string]string{
+		"/tools/t/mcp":         "t",
+		"/tools/t/mcp/sse":     "t",
+		"/tools/t/mcp/message": "t",
+		"/tools/t":             "",
+		"/tools/t/":            "",
+		"/tools/t/other":       "",
+		"/tools/t/mcp/x":       "",
+		"/tools/t/mcp/sse/x":   "",
+		"/tools//mcp":          "",
+		"//tools/t/mcp":        "",
+		"/llm/rest/x/mcp":      "",
+	} {
+		require.Equal(t, want, mcpToolSlugFromPath(path), path)
+	}
 }
 
 // TestOAuthRequestCarriesAppContext pins the contract the rest of the gateway
