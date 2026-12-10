@@ -1,0 +1,127 @@
+import React from 'react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { ThemeProvider } from '@mui/material/styles';
+import adminTheme from '../../theme';
+import ProjectBudgetTab, { budgetChanges } from './ProjectBudgetTab';
+import { getProjectBudget, resetProjectBudget, updateProject } from '../../services/projectsService';
+
+jest.mock('../../services/projectsService', () => ({
+  ...jest.requireActual('../../services/projectsService'),
+  getProjectBudget: jest.fn(),
+  resetProjectBudget: jest.fn(),
+  updateProject: jest.fn(),
+}));
+
+// A hard-blocking project over its ceiling and over-allocated (seeded fixture).
+const blocking = {
+  project_id: 5,
+  monthly_budget: 100,
+  budget_period: '',
+  enforcement: 'hard_block',
+  default_member_allocation: 60,
+  period_start: '2026-12-01T00:00:00Z',
+  period_end: '2027-01-01T00:00:00Z',
+  spent: 104,
+  chat_spent: 4,
+  spent_by_currency: { USD: 104 },
+  mixed_currency: false,
+  usage: 104,
+  allocated: 140,
+  unallocated: -40,
+  over_budget: true,
+  over_allocated: true,
+  blocking: true,
+  members: [
+    { user_id: 11, name: 'Ada', status: 'active', allocation: 60, on_default: true, spent: 59, member_usage: 98.3 },
+    { user_id: 12, name: 'Bob', status: 'suspended', allocation: 80, on_default: false, spent: 45, member_usage: 56.25 },
+  ],
+};
+
+const renderTab = (props) =>
+  render(
+    <ThemeProvider theme={adminTheme}>
+      <ProjectBudgetTab projectId="5" {...props} />
+    </ThemeProvider>
+  );
+
+describe('budgetChanges', () => {
+  const before = { monthly_budget: 100, budget_period: '', enforcement: 'alert_only', default_member_allocation: 60 };
+
+  it('sends only what changed', () => {
+    expect(budgetChanges(before, { ...before, enforcement: 'hard_block' }, true)).toEqual({ enforcement: 'hard_block' });
+    expect(budgetChanges(before, { ...before, monthly_budget: null, default_member_allocation: null }, true)).toEqual({
+      clear_monthly_budget: true,
+      clear_default_member_allocation: true,
+    });
+  });
+
+  it('sends a Lead only the default allocation', () => {
+    expect(budgetChanges(before, { ...before, monthly_budget: 500, default_member_allocation: 70 }, false)).toEqual({
+      default_member_allocation: 70,
+    });
+  });
+});
+
+describe('ProjectBudgetTab', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    getProjectBudget.mockResolvedValue(blocking);
+  });
+
+  it('flags a blocking, over-allocated project and highlights members near their allocation', async () => {
+    renderTab({ canEditBudget: true, canAllocate: true });
+    expect(await screen.findByTestId('project-budget-blocking')).toBeInTheDocument();
+    expect(screen.queryByTestId('project-budget-over')).toBeNull();
+    expect(screen.getByTestId('project-budget-over-allocated')).toHaveTextContent('$40.00 more than the ceiling');
+    expect(screen.getByTestId('budget-tile-spent-value')).toHaveTextContent('$104.00');
+    expect(screen.getByTestId('budget-tile-allocated')).toHaveTextContent('$40.00 over the ceiling');
+    expect(screen.getByTestId('budget-member-11')).toHaveAttribute('data-allocation-state', 'near');
+    expect(screen.getByTestId('budget-member-12')).toHaveAttribute('data-allocation-state', 'ok');
+  });
+
+  it('shows an alert-only project over its ceiling as a warning', async () => {
+    getProjectBudget.mockResolvedValue({ ...blocking, enforcement: 'alert_only', blocking: false, over_allocated: false });
+    renderTab({ canEditBudget: true, canAllocate: true });
+    expect(await screen.findByTestId('project-budget-over')).toBeInTheDocument();
+    expect(screen.queryByTestId('project-budget-blocking')).toBeNull();
+    expect(screen.queryByTestId('project-budget-over-allocated')).toBeNull();
+  });
+
+  it('lets an administrator change the enforcement and reset the period', async () => {
+    updateProject.mockResolvedValue({});
+    resetProjectBudget.mockResolvedValue({ ...blocking, spent: 0, usage: 0, blocking: false, over_budget: false });
+    renderTab({ canEditBudget: true, canAllocate: true });
+    await screen.findByTestId('project-budget-tab');
+    expect(screen.getByTestId('budget-save')).toBeDisabled();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'At the ceiling' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Alert only' }));
+    fireEvent.click(screen.getByTestId('budget-save'));
+    await waitFor(() => expect(updateProject).toHaveBeenCalledWith('5', { enforcement: 'alert_only' }));
+
+    fireEvent.click(screen.getByTestId('budget-reset'));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset period' }));
+    await waitFor(() => expect(resetProjectBudget).toHaveBeenCalledWith('5'));
+    await waitFor(() => expect(screen.queryByTestId('project-budget-blocking')).toBeNull());
+  });
+
+  it('lets a Lead change only the default allocation', async () => {
+    updateProject.mockResolvedValue({});
+    renderTab({ canEditBudget: false, canAllocate: true });
+    await screen.findByTestId('project-budget-lead');
+    expect(screen.getByTestId('budget-ceiling-amount')).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'At the ceiling' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByTestId('budget-reset')).toBeNull();
+    fireEvent.change(screen.getByTestId('budget-allocation-amount'), { target: { value: '75' } });
+    fireEvent.click(screen.getByTestId('budget-save'));
+    await waitFor(() => expect(updateProject).toHaveBeenCalledWith('5', { default_member_allocation: 75 }));
+  });
+
+  it('is read-only for a Coordinator', async () => {
+    renderTab({ canEditBudget: false, canAllocate: false });
+    await screen.findByTestId('project-budget-readonly');
+    expect(screen.getByTestId('budget-allocation-amount')).toBeDisabled();
+    expect(screen.queryByTestId('budget-save')).toBeNull();
+    expect(screen.queryByTestId('budget-reset')).toBeNull();
+  });
+});

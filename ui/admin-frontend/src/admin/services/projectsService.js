@@ -106,6 +106,55 @@ export const createProjectInvite = (id, invite) =>
   call(async () => (await apiClient.post(`/projects/${id}/invites`, { data: invite })).data?.data);
 
 /**
+ * The project's invites, newest first: [{ id, user_id, email, status,
+ * allocation, expires_at, created_at, invited_by_name, user_name,
+ * user_email, ... }]. status filters (pending, accepted, declined, revoked,
+ * expired); '' lists them all.
+ */
+export const listProjectInvites = (id, status = '') =>
+  call(
+    async () =>
+      (await apiClient.get(`/projects/${id}/invites`, { params: status ? { status } : {} })).data.data || []
+  );
+
+/** Sends a pending invite again and restarts its expiry. */
+export const resendProjectInvite = (inviteId) =>
+  call(async () => (await apiClient.post(`/project-invites/${inviteId}/resend`)).data?.data);
+
+/** Revokes a pending invite. */
+export const revokeProjectInvite = (inviteId) => call(async () => apiClient.delete(`/project-invites/${inviteId}`));
+
+/**
+ * Every membership (active, suspended, removed): [{ user_id, name, email,
+ * status, allocation, on_default, effective_allocation, key_last_used_at,
+ * joined_at, ... }].
+ */
+export const listProjectMembers = (id) =>
+  call(async () => (await apiClient.get(`/projects/${id}/members`)).data.data || []);
+
+/**
+ * Changes a member: { status: 'active' | 'suspended' }, { allocation } or
+ * { use_default: true } (back to the project's default allocation).
+ */
+export const updateProjectMember = (id, userId, change) =>
+  call(async () => (await apiClient.patch(`/projects/${id}/members/${userId}`, { data: change })).data.data);
+
+/** Removes a member; their member App is kept for history. */
+export const removeProjectMember = (id, userId) =>
+  call(async () => apiClient.delete(`/projects/${id}/members/${userId}`));
+
+/**
+ * The budget report of the current period (projects.BudgetReport): the
+ * ceiling, period bounds, spend (by currency), allocations, the flags
+ * over_budget, blocking and over_allocated, and one row per member.
+ */
+export const getProjectBudget = (id) => call(async () => (await apiClient.get(`/projects/${id}/budget`)).data.data);
+
+/** Starts a new budget period now; answers the new report. */
+export const resetProjectBudget = (id) =>
+  call(async () => (await apiClient.post(`/projects/${id}/budget/reset`)).data.data);
+
+/**
  * The caller's own project roles (GET /rbac/me, open to role holders):
  * [{ project_id, role, ... }]. Empty when there are none or the call fails
  * (Community Edition, no access).
@@ -145,6 +194,14 @@ const projectsService = {
   getProjectRoles,
   setProjectRoles,
   createProjectInvite,
+  listProjectInvites,
+  resendProjectInvite,
+  revokeProjectInvite,
+  listProjectMembers,
+  updateProjectMember,
+  removeProjectMember,
+  getProjectBudget,
+  resetProjectBudget,
   getMyProjectRoles,
   getProjectActivity,
 };

@@ -25,6 +25,13 @@ export const projectAccess = (project, canIn, role = '') => {
     canEditAssets: write || lead,
     // A Lead's picker offers only the assets they could use themselves.
     entitledOnly: !write && lead,
+    // Invites (send, resend, revoke) and members (suspend, reactivate,
+    // remove): administrators, Leads and Coordinators.
+    canManageMembers: write || lead || role === PROJECT_ROLES.COORDINATOR,
+    // The default and per-member allocations: administrators and Leads.
+    canAllocate: write || lead,
+    // The ceiling, period, enforcement and reset: administrators only.
+    canEditBudget: write,
     role,
   };
 };

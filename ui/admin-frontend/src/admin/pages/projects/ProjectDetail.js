@@ -8,6 +8,9 @@ import NotFound from '../NotFound';
 import ProjectDetailsTab from '../../components/projects/ProjectDetailsTab';
 import ProjectAssetsTab from '../../components/projects/ProjectAssetsTab';
 import ProjectActivityTab from '../../components/projects/ProjectActivityTab';
+import ProjectMembersTab from '../../components/projects/ProjectMembersTab';
+import ProjectInvitesTab from '../../components/projects/ProjectInvitesTab';
+import ProjectBudgetTab from '../../components/projects/ProjectBudgetTab';
 import ProjectSettingsTab from '../../components/projects/ProjectSettingsTab';
 import ProjectOverviewTab from '../../components/projects/governance/ProjectOverviewTab';
 import { projectAccess, useMyProjectRoles } from '../../components/projects/projectAccess';
@@ -17,14 +20,15 @@ import { getProject, getProjectRoles } from '../../services/projectsService';
 import { getWorkspace } from '../../services/workspacesService';
 import { isEnterpriseFeature } from '../../utils/apiErrors';
 
-export const TABS = ['Overview', 'Details', 'Assets', 'Activity', 'Settings'];
+export const TABS = ['Overview', 'Details', 'Members', 'Invites', 'Assets', 'Budget', 'Activity', 'Settings'];
 
 /**
- * One project (DESIGN section 12): Overview (governance, DESIGN 13.2), Details, Assets (edited with the impact
- * preview, linking pending pushes), Activity (its audit trail) and Settings
- * (administrators). Members, Invites and Budget tabs come with
- * their own pages. A Project Lead edits the assets they are entitled to; a
- * Coordinator reads.
+ * One project (DESIGN section 12): Overview (governance, DESIGN 13.2),
+ * Details, Members, Invites, Assets (edited with the impact preview, linking
+ * pending pushes), Budget, Activity (its audit trail) and Settings
+ * (administrators). A Project Lead edits the assets they are entitled to and
+ * the allocations; a Coordinator manages invites and members and reads the
+ * rest.
  */
 const ProjectDetail = () => {
   const { id } = useParams();
@@ -110,12 +114,31 @@ const ProjectDetail = () => {
             <Box hidden={TABS[tab] !== 'Details'}>
               <ProjectDetailsTab project={project} roles={roles} workspaceName={workspaceName} />
             </Box>
+            {TABS[tab] === 'Members' && (
+              <ProjectMembersTab projectId={id} canManage={access.canManageMembers} canAllocate={access.canAllocate} />
+            )}
+            {TABS[tab] === 'Invites' && (
+              <ProjectInvitesTab
+                projectId={id}
+                canManage={access.canManageMembers}
+                canAllocate={access.canAllocate}
+                archived={a.status === 'archived'}
+              />
+            )}
             {TABS[tab] === 'Assets' && (
               <ProjectAssetsTab
                 projectId={id}
                 canEdit={access.canEditAssets}
                 entitledOnly={access.entitledOnly}
                 archived={a.status === 'archived'}
+              />
+            )}
+            {TABS[tab] === 'Budget' && (
+              <ProjectBudgetTab
+                projectId={id}
+                canEditBudget={access.canEditBudget}
+                canAllocate={access.canAllocate}
+                onChanged={load}
               />
             )}
             {TABS[tab] === 'Activity' && <ProjectActivityTab projectId={id} />}
