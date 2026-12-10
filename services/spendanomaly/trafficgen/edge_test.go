@@ -1,11 +1,4 @@
-//go:build !enterprise
-
 package trafficgen_test
-
-// The edge path through the real control server. In the Enterprise build
-// NewControlServer needs the Enterprise factories, which only an entlink
-// TestMain under enterprise/_coretests can register; that run belongs with
-// the Enterprise PR.
 
 import (
 	"context"
