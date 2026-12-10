@@ -342,7 +342,8 @@ make dev-aa-clean      # stop and remove its volumes
   `MICROGATEWAY_ENCRYPTION_KEY`, `GRPC_AUTH_TOKEN`, `CSRF_KEY` and
   `TYK_AI_LICENSE` come from `dev/.env` (with `dev/.env.secrets` merged in, as
   for the other targets) for both replicas. Nothing secret is in the compose
-  file. `QUEUE_TYPE=postgres`, so chat works across replicas.
+  file: without these values in `dev/.env`, compose stops and names the
+  missing variable (`make dev-aa` creates `dev/.env` with generated values). `QUEUE_TYPE=postgres`, so chat works across replicas.
 - **One build.** The `build` service compiles Studio and the microgateway
   once into a volume; replicas and edges run those binaries. There is no hot
   reload here: run `make dev-aa-rebuild` after changing Go code.
