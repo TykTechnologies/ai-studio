@@ -138,7 +138,7 @@ conventions, so they keep their own names:
 | `aistudio_spend_anomaly_run_duration_seconds` | histogram | `kind` (`roll`, `hourly`, `daily`, `early_signal`); duration of one rollup cycle or one evaluated window |
 | `aistudio_spend_anomaly_scopes_evaluated_total` | counter | `kind` (`hourly`, `daily`, `early_signal`); scope and currency pairs evaluated |
 | `aistudio_spend_anomaly_candidates_total` | counter | `kind`; candidates found, before the lifecycle opens, escalates or updates anomalies |
-| `aistudio_spend_anomaly_late_rows_total` | counter | none; chat records rolled up for an hour already evaluated (that hour is not evaluated again) |
+| `aistudio_spend_anomaly_late_rows_total` | counter | none; chat records rolled up for an hour already evaluated (that hour is not evaluated again). A restart or leader change may count those of the last two minutes again |
 | `aistudio_spend_anomaly_outbox_backlog` | gauge | none; spend anomaly events written but not yet published |
 | `aistudio_spend_anomaly_skipped_runs_total` | counter | `kind` (`scheduled`); scheduler ticks skipped because the previous run was still in flight |
 | `aistudio_spend_anomaly_contributors_skipped_total` | counter | `kind`; candidates recorded without contributors because their window had more than 200 (a mass event) |

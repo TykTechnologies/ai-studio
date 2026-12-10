@@ -15,7 +15,7 @@ Detection must be on (`SPEND_ANOMALIES_ENABLED=true`; see
 | `cost.anomaly.opened` | An anomaly is opened for a scope. |
 | `cost.anomaly.escalated` | An open anomaly's excess reaches twice what was last alerted, or a breach within 24 hours of a resolve reopens the anomaly. |
 | `cost.anomaly.status_changed` | An administrator or owner acknowledges the anomaly or marks it expected, or a mute covers its scope. |
-| `cost.anomaly.resolved` | The anomaly resolves: three in-band windows in a row (`back_in_band`), an early signal whose day ends in band (`projection_not_met`), by hand (`manual`), its App or Team deleted (`scope_removed`), or a Team anomaly after the license lapses (`edition_changed`). |
+| `cost.anomaly.resolved` | The anomaly resolves: three in-band windows in a row, and not while its day is over the daily band (`back_in_band`), an early signal whose day ends in band (`projection_not_met`), by hand (`manual`), its App or Team deleted (`scope_removed`), or a Team anomaly after the license lapses (`edition_changed`). |
 
 An early signal that its completed day confirms becomes the daily anomaly
 without a new event. A breach of another granularity or metric while an
