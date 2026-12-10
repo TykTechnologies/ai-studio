@@ -143,15 +143,16 @@ func TestAgentTraceTool_MCPMetaTraceparent(t *testing.T) {
 	assert.Contains(t, tp, ev.SpanID.String())
 }
 
-// MCP 2026-07-28 stateless requests name the method in a header and carry no
-// session (fixture mcp_2026_07_28_stateless); the header lands on the span.
+// MCP 2026-07-28 stateless requests name the method in a header, declare the
+// version and client capabilities in _meta and carry no session (fixture
+// mcp_2026_07_28_stateless); the header lands on the span.
 func TestAgentTraceTool_MCPStatelessHeaders(t *testing.T) {
 	sink := withCapture(t)
 	f := newToolFilterFixture(t, `{"message":"ok"}`)
 	defer f.teardown()
 
 	session := newMCPSession(t, f)
-	rr := session.postWith(t, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"getTestData","arguments":{}}}`,
+	rr := session.postWith(t, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"getTestData","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`,
 		map[string]string{"Mcp-Method": "tools/call", "Mcp-Name": "getTestData", "Mcp-Protocol-Version": "2026-07-28"})
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 
