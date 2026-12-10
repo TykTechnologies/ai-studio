@@ -48,6 +48,16 @@ Administrators configure SSO providers within the Tyk AI Studio administration i
 7.  **Link Existing Users:** Choose whether this profile may sign someone in to a local account that already exists with the same email (`link_existing_users`, off by default). With it off, the profile only signs in users it provisioned itself. Only a full administrator can create or edit a profile with this setting on; turning it off needs only `sso-profiles:write`.
 8.  **Enable Provider:** Activate the configured IdP for user login.
 
+### SAML identity provider requirements
+
+From 2.4.0, AI Studio validates SAML responses with crewjam/saml 0.5. Check that your identity provider meets these requirements before you upgrade, or SAML sign-in fails:
+
+*   **Bearer subject confirmation.** The assertion's `Subject` must carry a `SubjectConfirmation` with method `urn:oasis:names:tc:SAML:2.0:cm:bearer`.
+*   **Audience restriction.** The assertion's `Conditions` must contain an `AudienceRestriction` naming AI Studio's SP entity ID (the profile's `EntityId`; when it is empty, the SP metadata URL `<SAMLBaseURL>/auth/<profile-id>/saml/metadata`).
+*   **No RSA PKCS#1 v1.5 key transport.** If the identity provider encrypts assertions, it must use `http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p` for the key transport. Assertions encrypted with any other key transport, such as `rsa-1_5` or `xmlenc11#rsa-oaep`, are not decrypted.
+
+Mainstream identity providers send a bearer subject confirmation and an audience restriction by default (a Keycloak SAML client does, for example). Check the encryption settings if your identity provider encrypts assertions.
+
 ## Login Flow
 
 When SSO is enabled:
