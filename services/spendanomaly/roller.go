@@ -56,6 +56,9 @@ const (
 //     start-up never waits for it (EC-31). backfill_done_at marks the end.
 //   - Rows for an hour at or before the hour watermark (already evaluated)
 //     are counted as late (metric aistudio_spend_anomaly_late_rows_total).
+//     The count is held in memory above the cursor, so a restart or leader
+//     change counts the late rows of the last rollSettleCycles cycles again;
+//     the rollups themselves are exact.
 //
 // Every replica prunes rollups older than RollupRetention.
 type Roller struct {

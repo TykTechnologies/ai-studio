@@ -32,7 +32,7 @@ func initSpendAnomaly(meter failSoftMeter) {
 		otelmetric.WithDescription("Spend anomaly candidates found, by kind"),
 	)
 	spendAnomalyLateRows, _ = meter.Int64Counter("aistudio_spend_anomaly_late_rows_total",
-		otelmetric.WithDescription("Chat records that arrived for an hour already evaluated for spend anomalies"),
+		otelmetric.WithDescription("Chat records that arrived for an hour already evaluated for spend anomalies. A restart or leader change may count those of the last two minutes again."),
 	)
 	spendAnomalyOutboxBacklog, _ = meter.Int64Gauge("aistudio_spend_anomaly_outbox_backlog",
 		otelmetric.WithDescription("Spend anomaly events written but not yet published"),
