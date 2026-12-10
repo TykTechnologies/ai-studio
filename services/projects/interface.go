@@ -274,6 +274,11 @@ type OrgOverview struct {
 	OverBudget int                  `json:"over_budget"`
 	Blocking   int                  `json:"blocking"`
 	Projects   []ProjectOverviewRow `json:"projects"`
+
+	// PendingPushes counts the listed projects with an App change no edge
+	// has yet (MemberApps.PendingProjectCounts): an administrator's push
+	// is pending, and each project's pending-push view lists the Apps.
+	PendingPushes int `json:"pending_pushes"`
 }
 
 // ProjectOverviewRow is one project's line in the organisation overview.

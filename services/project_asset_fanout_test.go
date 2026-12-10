@@ -193,3 +193,53 @@ func TestEdgeReachAndPendingProjectApps(t *testing.T) {
 	require.Len(t, pending, 1)
 	assert.Equal(t, PendingChangeDeleted, pending[0].Change)
 }
+
+func TestPendingProjectCounts(t *testing.T) {
+	svc, p, appIDs, _, _ := fanOutFixture(t, 2)
+	ctx := context.Background()
+	other := &models.Project{Name: "Gemini", BudgetCode: "GEM-3", Status: models.ProjectStatusActive}
+	require.NoError(t, svc.DB.Create(other).Error)
+	quiet := &models.Project{Name: "Mercury", BudgetCode: "MER-1", Status: models.ProjectStatusActive}
+	require.NoError(t, svc.DB.Create(quiet).Error)
+
+	// No edges: nothing is pending.
+	counts, err := svc.PendingProjectCounts(ctx, nil)
+	require.NoError(t, err)
+	assert.Empty(t, counts)
+
+	// Never pushed: every live App reaching an edge is pending.
+	require.NoError(t, svc.DB.Create(&models.EdgeInstance{EdgeID: "e-default", Namespace: ""}).Error)
+	oid := other.ID
+	pinned := &models.App{Name: "gemini-pinned", UserID: 1, ProjectID: &oid}
+	require.NoError(t, svc.DB.Create(pinned).Error)
+	require.NoError(t, svc.DB.Create(&models.App{Name: "no-project", UserID: 1}).Error)
+	elsewhere := &models.App{Name: "us-only", UserID: 1, ProjectID: &oid, Namespace: "us"}
+	require.NoError(t, svc.DB.Create(elsewhere).Error)
+
+	counts, err = svc.PendingProjectCounts(ctx, nil)
+	require.NoError(t, err)
+	assert.Equal(t, map[uint]int{p.ID: len(appIDs), other.ID: 1}, counts, "every project; Apps reaching no edge and Apps of no project are not counted")
+	counts, err = svc.PendingProjectCounts(ctx, []uint{other.ID, quiet.ID})
+	require.NoError(t, err)
+	assert.Equal(t, map[uint]int{other.ID: 1}, counts, "only the projects named; one with nothing pending is left out")
+	counts, err = svc.PendingProjectCounts(ctx, []uint{})
+	require.NoError(t, err)
+	assert.Empty(t, counts, "no projects named")
+
+	// The counts agree with the per-project listing.
+	for _, id := range []uint{p.ID, other.ID} {
+		listed, err := svc.PendingProjectApps(ctx, id)
+		require.NoError(t, err)
+		all, err := svc.PendingProjectCounts(ctx, nil)
+		require.NoError(t, err)
+		assert.Equal(t, len(listed), all[id])
+	}
+
+	// After a push nothing waits.
+	now := time.Now().Add(time.Second)
+	require.NoError(t, svc.DB.Create(&models.NamespaceSyncStatus{Namespace: "default", ExpectedChecksum: "x", ConfigVersion: "1",
+		LastConfigChange: now, LastPushAt: &now}).Error)
+	counts, err = svc.PendingProjectCounts(ctx, nil)
+	require.NoError(t, err)
+	assert.Empty(t, counts)
+}
