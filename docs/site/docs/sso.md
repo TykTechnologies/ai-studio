@@ -54,7 +54,7 @@ From 2.4.0, AI Studio validates SAML responses with crewjam/saml 0.5. Check that
 
 *   **Bearer subject confirmation.** The assertion's `Subject` must carry a `SubjectConfirmation` with method `urn:oasis:names:tc:SAML:2.0:cm:bearer`.
 *   **Audience restriction.** The assertion's `Conditions` must contain an `AudienceRestriction` naming AI Studio's SP entity ID (the profile's `EntityId`; when it is empty, the SP metadata URL `<SAMLBaseURL>/auth/<profile-id>/saml/metadata`).
-*   **No RSA PKCS#1 v1.5 key transport.** If the identity provider encrypts assertions, it must use RSA-OAEP (`rsa-oaep-mgf1p` or `rsa-oaep`) for the key transport. Assertions encrypted with `rsa-1_5` are no longer decrypted.
+*   **No RSA PKCS#1 v1.5 key transport.** If the identity provider encrypts assertions, it must use `http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p` for the key transport. Assertions encrypted with any other key transport, such as `rsa-1_5` or `xmlenc11#rsa-oaep`, are not decrypted.
 
 Mainstream identity providers send a bearer subject confirmation and an audience restriction by default (a Keycloak SAML client does, for example). Check the encryption settings if your identity provider encrypts assertions.
 
