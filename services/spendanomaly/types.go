@@ -204,6 +204,12 @@ type InBand struct {
 	Currency string
 	Metric   Metric
 	Window   Window
+	// Held: an hour of a day that is over its daily band (the completed
+	// day's daily verdict or the day in progress's early-signal
+	// projection). It counts towards resolving but does not resolve: the
+	// anomaly resolves on the first in-band window after the day is back in
+	// band (.126).
+	Held bool
 }
 
 // RunKind is the schedule a run belongs to.

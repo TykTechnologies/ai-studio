@@ -201,6 +201,32 @@ func TestApplyResolvesBackInBand_Postgres(t *testing.T) {
 	})
 }
 
+// .126: a held in-band hour (its day is over its daily band) counts but does
+// not resolve; the first in-band hour that is not held resolves.
+func TestApplyHeldInBandDoesNotResolve_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := newTestStore(db)
+		ctx := context.Background()
+		require.NoError(t, s.Apply(ctx, hourly(t0, []Candidate{breach(app7, TypeHourly, hourWindow(t0), 10000)})))
+		for i := 1; i <= 4; i++ {
+			h := t0.Add(time.Duration(i) * time.Hour)
+			ib := inBand(app7, hourWindow(h))
+			ib.Held = true
+			require.NoError(t, s.Apply(ctx, hourly(h, nil, ib)))
+		}
+		a := anomalies(t, db)[0]
+		assert.Equal(t, models.SpendAnomalyStatusOpen, a.Status)
+		assert.Equal(t, 4, a.InBandCount)
+
+		h := t0.Add(5 * time.Hour)
+		require.NoError(t, s.Apply(ctx, hourly(h, nil, inBand(app7, hourWindow(h)))))
+		a = anomalies(t, db)[0]
+		assert.Equal(t, models.SpendAnomalyStatusResolved, a.Status)
+		assert.Equal(t, models.SpendResolveBackInBand, a.ResolveReason)
+		assert.Equal(t, []string{TopicOpened, TopicResolved}, topics(outbox(t, db)))
+	})
+}
+
 // One run's in-band windows are matched to open anomalies by scope and
 // currency, and a window after the one that resolved the anomaly does
 // nothing more.

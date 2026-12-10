@@ -93,10 +93,12 @@ func TestSpendAnomalyTwoReplicas_Postgres(t *testing.T) {
 	}
 
 	// The leader dies without handing the lease back; the other replica
-	// takes over and evaluates the quiet hours after the spike.
+	// takes over and evaluates the quiet hours after the spike, through the
+	// daily run of the spike's day: the anomaly resolves once the day's
+	// projection is back in band too.
 	first.kill(t)
 	second.waitLeader(t, 3*time.Minute)
-	for h := 1; h <= 4; h++ {
+	for h := 1; h <= 18; h++ {
 		runBoth(ds.EventEnd.Add(time.Duration(h)*time.Hour+spendanomaly.EvalGrace), second)
 	}
 	// The spike's instants again: nothing new.
