@@ -18365,7 +18365,7 @@ paths:
         in: query
         name: end_date
         type: string
-      - description: Maximum number of apps to return, defaults to 10
+      - description: Maximum number of apps to return, defaults to 10, at most 500
         in: query
         name: limit
         type: integer
@@ -18488,7 +18488,8 @@ paths:
         in: query
         name: app_id
         type: integer
-      - description: Maximum number of records to return, defaults to 100
+      - description: Maximum number of records to return, defaults to 100, at most
+          500
         in: query
         name: limit
         type: integer

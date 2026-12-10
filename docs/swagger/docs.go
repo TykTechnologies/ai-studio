@@ -10847,7 +10847,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "Maximum number of apps to return, defaults to 10",
+                        "description": "Maximum number of apps to return, defaults to 10, at most 500",
                         "name": "limit",
                         "in": "query"
                     }
@@ -11033,7 +11033,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "Maximum number of records to return, defaults to 100",
+                        "description": "Maximum number of records to return, defaults to 100, at most 500",
                         "name": "limit",
                         "in": "query"
                     }
