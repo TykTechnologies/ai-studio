@@ -367,6 +367,63 @@ func (d streamDialect) text(ev streamEvent) string {
 	return str(m["response"])
 }
 
+// marksItsEnd reports a dialect whose streams end with an event saying so
+// (ends). Bedrock is left out: its native Converse stream is read apart
+// (bedrock_native_stream.go), and its other streams wrap other dialects.
+func (d streamDialect) marksItsEnd() bool {
+	switch d {
+	case "openai", "openai_responses", "anthropic", "google_ai", "vertex", "ollama":
+		return true
+	}
+	return false
+}
+
+// ends reports an event only a stream's end, or a vendor's in-stream error,
+// carries: OpenAI's [DONE] or a choice's finish_reason, Anthropic's
+// message_stop, a Responses terminal event, a Gemini candidate's
+// finishReason, Ollama's done, or an error event.
+func (d streamDialect) ends(ev streamEvent) bool {
+	data := bytes.TrimSpace(ev.data)
+	if string(data) == "[DONE]" {
+		return true
+	}
+	if len(data) == 0 || data[0] != '{' {
+		return false
+	}
+	var e struct {
+		Type    string          `json:"type"`
+		Done    bool            `json:"done"`
+		Error   json.RawMessage `json:"error"`
+		Choices []struct {
+			FinishReason *string `json:"finish_reason"`
+		} `json:"choices"`
+		Candidates []struct {
+			FinishReason string `json:"finishReason"`
+		} `json:"candidates"`
+	}
+	if json.Unmarshal(data, &e) != nil {
+		return false
+	}
+	switch e.Type {
+	case "message_stop", "error", "response.completed", "response.incomplete", "response.failed":
+		return true
+	}
+	if e.Done || (len(e.Error) > 0 && string(e.Error) != "null") {
+		return true
+	}
+	for _, c := range e.Choices {
+		if c.FinishReason != nil && *c.FinishReason != "" {
+			return true
+		}
+	}
+	for _, c := range e.Candidates {
+		if c.FinishReason != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // blockEvent is the event that ends a blocked stream, in the vendor's own
 // error shape for the wire, so the vendor's SDK raises it: OpenAI an error
 // object then [DONE], Anthropic an error event, Responses an error event,

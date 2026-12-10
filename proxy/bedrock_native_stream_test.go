@@ -337,3 +337,42 @@ func TestBedrockNativeStream_ResponseGuardrails(t *testing.T) {
 	_, body = bedrockHarness(t, rec, streamCallGuardrail(true)).postBedrock(path, req)
 	assert.Equal(t, rec.reply, body, "a clean call is released byte for byte")
 }
+
+// TAS-93 QA 1 on the native Bedrock stream: a stream closed before its
+// messageStop and metadata was cut short and is charged from an estimate,
+// never left unrecorded; a whole one is charged from its usage.
+func TestBedrockNativeStream_CleanCloseBeforeTheEndIsCharged(t *testing.T) {
+	var cut []byte
+	cut = append(cut, bedrockFrame(t, "messageStart", map[string]any{"role": "assistant"})...)
+	cut = append(cut, bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"text": "Once upon a time there was a dragon"}})...)
+	for _, tc := range []struct {
+		name  string
+		reply []byte
+		// usage is the exact count expected, 0 for an estimate.
+		prompt, completion int
+	}{
+		{"cut", cut, 0, 0},
+		{"whole", bedrockStream(t, "Sure. ", `{"to":"x"}`), 10, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &bedrockRecorder{reply: tc.reply}
+			h := bedrockHarness(t, rec)
+			h.addPrice("anthropic.claude-3", models.BEDROCK, 0.001)
+			resp, body := h.postBedrock("/llm/stream/primary/model/anthropic.claude-3/converse-stream", `{"messages":[{"role":"user","content":[{"text":"Tell me a story"}]}]}`)
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+
+			waitForAnalytics(t, h.db, 1)
+			h.proxy.waitForAnalyzers()
+			recs := h.chatRecords()
+			require.Len(t, recs, 1)
+			if tc.prompt == 0 {
+				assert.Positive(t, recs[0].PromptTokens, "prompt estimated from the request")
+				assert.Positive(t, recs[0].ResponseTokens, "completion estimated from the text streamed")
+			} else {
+				assert.Equal(t, tc.prompt, recs[0].PromptTokens)
+				assert.Equal(t, tc.completion, recs[0].ResponseTokens)
+			}
+			assert.Positive(t, recs[0].Cost)
+		})
+	}
+}

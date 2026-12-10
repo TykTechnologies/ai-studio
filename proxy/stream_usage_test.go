@@ -298,3 +298,144 @@ func TestCutStream_ClientHangsUpIsCharged(t *testing.T) {
 	assert.Positive(t, recs[0].Cost)
 	assert.Contains(t, scrapePrometheusMetrics(t), `reason="client_gone"`)
 }
+
+// TAS-93 QA 1: a stream the upstream closes cleanly before its end event
+// (no [DONE], finish_reason, message_stop or usage) was cut short: it is
+// charged from an estimate and logged as a failed stream, never at nothing.
+func TestEndedStream_CleanCloseBeforeTheEndIsCut(t *testing.T) {
+	cases := []struct {
+		name, path, reqBody, body string
+		vendor                    models.Vendor
+	}{
+		{"openai", "/v1/chat/completions", `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"Tell me a story"}]}`,
+			"data: {\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"Once upon a time there was a dragon\"}}]}\n\n",
+			models.OPENAI},
+		{"anthropic", "/v1/messages", `{"model":"gpt-4o","stream":true,"max_tokens":500,"messages":[{"role":"user","content":"Tell me a story"}]}`,
+			"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Once upon a time there was a dragon\"}}\n\n",
+			models.ANTHROPIC},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			metrics.Init()
+			fin := func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte(tc.body))
+				// The handler returns: a clean close, no end event.
+			}
+			h := newFailoverHarness(t, fin, serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Vendor = tc.vendor
+				primary.Failover = models.LLMFailover{}
+			})
+			h.addPrice("gpt-4o", tc.vendor, 0.001)
+
+			resp, body := h.post("/llm/stream/primary"+tc.path, tc.reqBody)
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+
+			waitForAnalytics(t, h.db, 1)
+			h.proxy.waitForAnalyzers()
+			recs := h.chatRecords()
+			require.Len(t, recs, 1)
+			assert.Positive(t, recs[0].PromptTokens, "prompt estimated from the request")
+			assert.Positive(t, recs[0].ResponseTokens, "completion estimated from the text streamed")
+			assert.Positive(t, recs[0].Cost)
+			logs := h.proxyLogs()
+			require.Len(t, logs, 1)
+			assert.Equal(t, http.StatusBadGateway, logs[0].ResponseCode, "logged as a failed stream")
+			assert.Contains(t, scrapePrometheusMetrics(t), `reason="upstream_error"`)
+		})
+	}
+}
+
+// TAS-93 QA 2: an OpenAI stream without stream_options.include_usage ends
+// without a usage event. Whether usage is sent is the caller's choice, so
+// the stream is charged from an estimate (reason no_usage), not at nothing.
+func TestEndedStream_NoUsageIsEstimated(t *testing.T) {
+	metrics.Init()
+	noUsageStream := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"Once upon a time there was a dragon\"}}]}\n\n" +
+			"data: {\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+			"data: [DONE]\n\n"))
+	}
+	h := newFailoverHarness(t, noUsageStream, serveOpenAIText("never"), noFailover)
+	h.addPrice("gpt-4o", models.OPENAI, 0.001)
+
+	resp, body := h.post("/llm/stream/primary/v1/chat/completions", `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"Tell me a story"}]}`)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	assert.Contains(t, string(body), "[DONE]")
+
+	waitForAnalytics(t, h.db, 1)
+	h.proxy.waitForAnalyzers()
+	recs := h.chatRecords()
+	require.Len(t, recs, 1)
+	assert.Positive(t, recs[0].PromptTokens, "prompt estimated from the request")
+	assert.Positive(t, recs[0].ResponseTokens, "completion estimated from the text streamed")
+	assert.Positive(t, recs[0].Cost)
+	logs := h.proxyLogs()
+	require.Len(t, logs, 1)
+	assert.Equal(t, http.StatusOK, logs[0].ResponseCode, "a whole stream")
+	assert.Contains(t, scrapePrometheusMetrics(t), `reason="no_usage"`)
+}
+
+// A whole stream that reports its usage is charged from it, not estimated.
+func TestEndedStream_VendorUsageIsKept(t *testing.T) {
+	t.Parallel()
+	withUsage := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}\n\n" +
+			"data: {\"model\":\"gpt-4o\",\"choices\":[],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":3,\"total_tokens\":14}}\n\n" +
+			"data: [DONE]\n\n"))
+	}
+	h := newFailoverHarness(t, withUsage, serveOpenAIText("never"), noFailover)
+	resp, _ := h.post("/llm/stream/primary/v1/chat/completions", `{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"Hi"}]}`)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	waitForAnalytics(t, h.db, 1)
+	h.proxy.waitForAnalyzers()
+	recs := h.chatRecords()
+	require.Len(t, recs, 1)
+	assert.Equal(t, 11, recs[0].PromptTokens)
+	assert.Equal(t, 3, recs[0].ResponseTokens)
+	logs := h.proxyLogs()
+	require.Len(t, logs, 1)
+	assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
+}
+
+func TestStreamEnded(t *testing.T) {
+	sse := func(events ...string) []byte {
+		var b strings.Builder
+		for _, e := range events {
+			b.WriteString("data: " + e + "\n\n")
+		}
+		return []byte(b.String())
+	}
+	cases := []struct {
+		name    string
+		dialect streamDialect
+		ct      string
+		stream  []byte
+		want    bool
+	}{
+		{"openai done", "openai", "text/event-stream", sse(`{"choices":[{"delta":{"content":"x"}}]}`, "[DONE]"), true},
+		{"openai finish_reason", "openai", "text/event-stream", sse(`{"choices":[{"delta":{},"finish_reason":"length"}]}`), true},
+		{"openai cut", "openai", "text/event-stream", sse(`{"choices":[{"delta":{"content":"x"},"finish_reason":null}]}`), false},
+		{"openai error", "openai", "text/event-stream", sse(`{"error":{"message":"overloaded"}}`), true},
+		{"anthropic stop", "anthropic", "text/event-stream", []byte("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"), true},
+		{"anthropic cut", "anthropic", "text/event-stream", []byte("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5}}}\n\n"), false},
+		{"responses completed", "openai_responses", "text/event-stream", sse(`{"type":"response.completed","response":{}}`), true},
+		{"responses cut", "openai_responses", "text/event-stream", sse(`{"type":"response.output_text.delta","delta":"x"}`), false},
+		{"gemini finish", "google_ai", "text/event-stream", sse(`{"candidates":[{"content":{"parts":[{"text":"x"}]},"finishReason":"STOP"}]}`), true},
+		{"gemini cut", "vertex", "application/json", []byte(`[{"candidates":[{"content":{"parts":[{"text":"x"}]}}]}`), false},
+		{"ollama done", "ollama", "application/x-ndjson", []byte("{\"message\":{\"content\":\"x\"},\"done\":false}\n{\"done\":true}\n"), true},
+		{"ollama cut", "ollama", "application/x-ndjson", []byte("{\"message\":{\"content\":\"x\"},\"done\":false}\n"), false},
+		{"no end event in dialect", "huggingface", "text/event-stream", sse(`{"token":{"text":"x"}}`), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, streamEnded(tc.stream, cutStream{upstreamStatus: http.StatusOK, contentType: tc.ct, dialect: tc.dialect}))
+		})
+	}
+	assert.False(t, streamEnded([]byte("not gzip"), cutStream{upstreamStatus: http.StatusOK, contentType: "text/event-stream", contentEncoding: "gzip", dialect: "openai"}),
+		"a stream that does not decompress was cut off")
+	assert.True(t, streamEnded([]byte(`{"error":{"message":"slow down"}}`), cutStream{upstreamStatus: http.StatusTooManyRequests, contentType: "application/json", dialect: "openai"}),
+		"an upstream's error answer is whole as sent")
+}

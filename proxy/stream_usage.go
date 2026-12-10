@@ -37,6 +37,11 @@ const (
 	cutBlocked       streamCut = "blocked"
 	cutUpstreamError streamCut = "upstream_error"
 	cutClientGone    streamCut = "client_gone"
+	// noUsage is not a cut: the stream ended, but its vendor reported no
+	// usage (an OpenAI stream without stream_options.include_usage). The
+	// caller decides whether a stream carries usage, so such a stream is
+	// charged from an estimate, never at nothing.
+	noUsage streamCut = "no_usage"
 )
 
 // cutStream describes a stream cut short: the upstream's status,
@@ -89,6 +94,62 @@ func analyzeCutStream(service services.ServiceInterface, llm *models.LLM, app *m
 		logBody = stream
 	}
 	recordStreamExchange(service, llm, app, response, logCode, logBody, reqBody, r, timestamp)
+}
+
+// analyzeEndedStream records a stream the upstream closed cleanly, which
+// streamEnded found whole. When its vendor reported no usage, the tokens are
+// estimated as for a stream cut short (reason no_usage).
+func analyzeEndedStream(service services.ServiceInterface, llm *models.LLM, app *models.App, cut cutStream, raw, reqBody []byte, r *http.Request, chunks [][]byte, timestamp time.Time) {
+	stream, err := decompressResponseBody(raw, cut.contentEncoding)
+	if err != nil {
+		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("Failed to analyze streaming response: %v", err)
+		return
+	}
+	llm, app, response, err := switches.AnalyzeStreamingResponse(llm, app, cut.upstreamStatus, stream, r, chunks)
+	if err != nil {
+		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("Failed to analyze streaming response: %v", err)
+		return
+	}
+	if cut.upstreamStatus >= 200 && cut.upstreamStatus < 300 && !reportsUsage(response) && !backgroundRequest(reqBody) {
+		_, text := wholeEvents(stream, cut.contentType, cut.dialect)
+		var estimated bool
+		response, estimated = withEstimatedUsage(response, reqBody, text)
+		if estimated {
+			metrics.RecordEstimatedUsage(context.WithoutCancel(r.Context()), string(llm.Vendor), string(noUsage))
+		}
+	}
+	recordStreamExchange(service, llm, app, response, cut.upstreamStatus, stream, reqBody, r, timestamp)
+}
+
+// reportsUsage reports a response that carries any token count.
+func reportsUsage(response models.ITokenResponse) bool {
+	return response != nil && (response.GetPromptTokens() > 0 || response.GetResponseTokens() > 0 ||
+		response.GetCacheWritePromptTokens() > 0 || response.GetCacheReadPromptTokens() > 0)
+}
+
+// streamEnded reports whether a stream the upstream closed cleanly reached
+// its end: a dialect whose streams end with an event saying so must have
+// sent it, else the upstream closed the stream before its end and it was
+// cut short like a broken connection. raw is the stream as it arrived
+// (compressed as cut.contentEncoding says); one that does not decompress was
+// cut off mid-block. Dialects without such an event, and an upstream's error
+// answer (not 2xx), always ended.
+func streamEnded(raw []byte, cut cutStream) bool {
+	if cut.upstreamStatus < 200 || cut.upstreamStatus >= 300 || !cut.dialect.marksItsEnd() {
+		return true
+	}
+	stream, err := decompressResponseBody(raw, cut.contentEncoding)
+	if err != nil {
+		return false
+	}
+	events := newEventFramer(cut.contentType).feed(stream)
+	// The end event is among the last: search from there.
+	for i := len(events) - 1; i >= 0; i-- {
+		if cut.dialect.ends(events[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // wholeEvents returns the whole events of a stream, as the vendor's parser
