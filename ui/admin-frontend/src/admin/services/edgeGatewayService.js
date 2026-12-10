@@ -54,7 +54,49 @@ export const normalisePushOperation = (a) => ({
     : null,
 });
 
+/** An edge token as the API lists it (never the token itself). */
+export const normaliseEdgeToken = (t) => ({
+  id: t.id,
+  name: t.attributes.name,
+  namespace: t.attributes.namespace,
+  prefix: t.attributes.prefix,
+  createdBy: t.attributes.created_by,
+  createdAt: t.attributes.created_at,
+  lastUsedAt: t.attributes.last_used_at || null,
+  revokedAt: t.attributes.revoked_at || null,
+});
+
 class EdgeGatewayService {
+  /** Edge tokens of a namespace, or of every namespace when it is empty. */
+  async listEdgeTokens(namespace = '') {
+    try {
+      const params = namespace ? { namespace } : {};
+      const response = await apiClient.get('/edge-tokens', { params });
+      return (response.data?.data || []).map(normaliseEdgeToken);
+    } catch (error) {
+      throw apiError(error, 'Failed to load edge tokens');
+    }
+  }
+
+  /** Creates a token; the result's `token` is shown once and cannot be read again. */
+  async createEdgeToken({ name, namespace }) {
+    try {
+      const response = await apiClient.post('/edge-tokens', { name, namespace });
+      return { token: response.data.token, edgeToken: normaliseEdgeToken(response.data.data) };
+    } catch (error) {
+      throw apiError(error, 'Failed to create edge token');
+    }
+  }
+
+  async revokeEdgeToken(id) {
+    try {
+      const response = await apiClient.delete(`/edge-tokens/${encodeURIComponent(id)}`);
+      return normaliseEdgeToken(response.data.data);
+    } catch (error) {
+      throw apiError(error, 'Failed to revoke edge token');
+    }
+  }
+
   async listEdgeGateways(namespace = null) {
     try {
       const params = namespace ? { namespace } : {};

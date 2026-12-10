@@ -1530,6 +1530,11 @@ func (a *API) setupRoutes() error {
 	v1.GET("/edges/reload-operations", authz.Read("edges"), a.listReloadOperations)
 	v1.GET("/reload-operations/:operation_id/status", authz.Read("edges"), a.getReloadOperationStatus)
 	v1.DELETE("/edges/:edge_id", authz.Delete("edges"), a.deleteEdge)
+	// Edge tokens (E-H4): minting one grants an edge its namespace's
+	// configuration, so creating and revoking need execute.
+	v1.GET("/edge-tokens", authz.Read("edges"), a.listEdgeTokens)
+	v1.POST("/edge-tokens", authz.Execute("edges"), a.createEdgeToken)
+	v1.DELETE("/edge-tokens/:id", authz.Execute("edges"), a.revokeEdgeToken) // revokes; the row stays listed
 
 	// Namespace Management routes (Hub-and-Spoke)
 	// Namespace names for the forms of namespaced objects (workspace_lookups.go).

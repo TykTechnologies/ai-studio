@@ -26,6 +26,8 @@ import {
   Menu,
   Snackbar,
   Link,
+  Tabs,
+  Tab,
 } from '@mui/material';
 import {
   Refresh as RefreshIcon,
@@ -41,6 +43,7 @@ import useSystemFeatures from '../../hooks/useSystemFeatures';
 import { useSyncStatus } from '../../context/SyncStatusContext';
 import PushConfigurationModal from './PushConfigurationModal';
 import RemoveEdgeModal from './RemoveEdgeModal';
+import EdgeTokenList from './EdgeTokenList';
 import { formatPushTime, sameNamespace } from './pendingChanges';
 import { edgeOwnerText, showHeldBy } from './edgeOwner';
 import {
@@ -68,6 +71,7 @@ const EdgeGatewayList = () => {
   const [removeModalOpen, setRemoveModalOpen] = useState(false);
   const [lastRefresh, setLastRefresh] = useState(new Date());
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+  const [tab, setTab] = useState('gateways');
 
   // Menu state for actions
   const [anchorEl, setAnchorEl] = useState(null);
@@ -253,184 +257,193 @@ const EdgeGatewayList = () => {
       </TitleBox>
 
       <Box sx={{ p: 3 }}>
-        {/* Namespace Filter - Enterprise Edition only */}
-        {features.hub_spoke_multi_tenant && (
-          <Box mb={3} display="flex" alignItems="center" gap={2} flexWrap="wrap">
-            <FormControl size="small" style={{ minWidth: 200 }}>
-              <InputLabel id="edgegatewaylist-filter-by-namespace-label">Filter by Namespace</InputLabel>
-              <Select
-                labelId="edgegatewaylist-filter-by-namespace-label"
-                value={selectedNamespace}
-                label="Filter by Namespace"
-                onChange={handleNamespaceChange}
-              >
-                <MenuItem value="">All Namespaces</MenuItem>
-                {availableNamespaces.map((namespace) => (
-                  <MenuItem key={namespace.name} value={namespace.name}>
-                    {namespace.name === 'global' ? 'Global' : namespace.name} ({namespace.edgeCount} edges)
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-            {renderLastPushed()}
-          </Box>
-        )}
-
-        {/* Community Edition - Show info banner */}
-        {!features.hub_spoke_multi_tenant && (
+        <Tabs value={tab} onChange={(e, v) => setTab(v)} sx={{ mb: 3 }}>
+          <Tab label="Gateways" value="gateways" />
+          <Tab label="Tokens" value="tokens" data-testid="edge-tokens-tab" />
+        </Tabs>
+        {tab === 'tokens' && <EdgeTokenList />}
+        {tab === 'gateways' && (
           <>
-            <Alert severity="info" sx={{ mb: 2 }}>
-              Multi-tenant namespace support is available in Enterprise Edition.{' '}
-              <Link href="https://tyk.io/enterprise" target="_blank" rel="noopener">
-                Learn more
-              </Link>
-            </Alert>
-            <Box mb={2}>{renderLastPushed()}</Box>
+            {/* Namespace Filter - Enterprise Edition only */}
+            {features.hub_spoke_multi_tenant && (
+              <Box mb={3} display="flex" alignItems="center" gap={2} flexWrap="wrap">
+                <FormControl size="small" style={{ minWidth: 200 }}>
+                  <InputLabel id="edgegatewaylist-filter-by-namespace-label">Filter by Namespace</InputLabel>
+                  <Select
+                    labelId="edgegatewaylist-filter-by-namespace-label"
+                    value={selectedNamespace}
+                    label="Filter by Namespace"
+                    onChange={handleNamespaceChange}
+                  >
+                    <MenuItem value="">All Namespaces</MenuItem>
+                    {availableNamespaces.map((namespace) => (
+                      <MenuItem key={namespace.name} value={namespace.name}>
+                        {namespace.name === 'global' ? 'Global' : namespace.name} ({namespace.edgeCount} edges)
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+                {renderLastPushed()}
+              </Box>
+            )}
+
+            {/* Community Edition - Show info banner */}
+            {!features.hub_spoke_multi_tenant && (
+              <>
+                <Alert severity="info" sx={{ mb: 2 }}>
+                  Multi-tenant namespace support is available in Enterprise Edition.{' '}
+                  <Link href="https://tyk.io/enterprise" target="_blank" rel="noopener">
+                    Learn more
+                  </Link>
+                </Alert>
+                <Box mb={2}>{renderLastPushed()}</Box>
+              </>
+            )}
+
+            {error && (
+              <Alert severity="error" sx={{ mb: 2 }}>
+                {error}
+              </Alert>
+            )}
+
+            {loading && !edgeGateways.length ? (
+              <Box display="flex" justifyContent="center" p={4}>
+                <CircularProgress />
+              </Box>
+            ) : (
+              <StyledPaper>
+                <Table>
+                  <TableHead>
+                    <TableRow>
+                      <StyledTableHeaderCell>Edge ID</StyledTableHeaderCell>
+                      {features.hub_spoke_multi_tenant && (
+                        <StyledTableHeaderCell>Namespace</StyledTableHeaderCell>
+                      )}
+                      <StyledTableHeaderCell>Connection</StyledTableHeaderCell>
+                      <StyledTableHeaderCell>Config Sync</StyledTableHeaderCell>
+                      {heldBy && (
+                        <StyledTableHeaderCell>Held by</StyledTableHeaderCell>
+                      )}
+                      <StyledTableHeaderCell>Version</StyledTableHeaderCell>
+                      <StyledTableHeaderCell>Last Heartbeat</StyledTableHeaderCell>
+                      <StyledTableHeaderCell align="right">Actions</StyledTableHeaderCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {edgeGateways.length === 0 ? (
+                      <TableRow>
+                        <StyledTableCell colSpan={columnCount} align="center">
+                          <Typography variant="body2" color="textSecondary" py={4}>
+                            {selectedNamespace
+                              ? `No edge gateways found in ${selectedNamespace} namespace`
+                              : 'No edge gateways found'
+                            }
+                          </Typography>
+                        </StyledTableCell>
+                      </TableRow>
+                    ) : (
+                      edgeGateways.map((edge) => (
+                        <StyledTableRow
+                          key={edge.id}
+                          onClick={() => handleViewDetail(edge.edgeId)}
+                          sx={{ cursor: "pointer" }}
+                        >
+                          <StyledTableCell>
+                            <Typography variant="body2" fontWeight="medium">
+                              {edge.edgeId}
+                            </Typography>
+                          </StyledTableCell>
+                          {features.hub_spoke_multi_tenant && (
+                            <StyledTableCell>
+                              <Chip
+                                label={edge.namespace}
+                                size="small"
+                                variant="outlined"
+                                color={edge.namespace === 'global' ? 'default' : 'primary'}
+                              />
+                              {edge.unlicensed && (
+                                <Tooltip title="This namespace has no licensed namespace slot: its edges get no configuration and are left out of pushes.">
+                                  <Chip
+                                    label="Unlicensed namespace"
+                                    size="small"
+                                    color="warning"
+                                    sx={{ ml: 1 }}
+                                    data-testid="edge-unlicensed"
+                                  />
+                                </Tooltip>
+                              )}
+                            </StyledTableCell>
+                          )}
+                          <StyledTableCell>
+                            {getStatusChip(edge)}
+                          </StyledTableCell>
+                          <StyledTableCell>
+                            {getSyncStatusChip(edge)}
+                          </StyledTableCell>
+                          {heldBy && (
+                            <StyledTableCell data-testid="edge-held-by">
+                              <Tooltip title={edge.ownerNodeId || 'No replica holds this edge'} arrow>
+                                <Typography variant="body2">{edgeOwnerText(edge)}</Typography>
+                              </Tooltip>
+                            </StyledTableCell>
+                          )}
+                          <StyledTableCell>
+                            <Typography variant="body2">
+                              {edge.version || 'Unknown'}
+                            </Typography>
+                            {edge.buildHash && (
+                              <Typography variant="caption" color="textSecondary" display="block">
+                                {edge.buildHash.substring(0, 8)}
+                              </Typography>
+                            )}
+                            <Typography variant="caption" color="textSecondary" display="block" data-testid="edge-fips">
+                              FIPS: {edgeGatewayService.formatFipsStatus(edge.fips)}
+                            </Typography>
+                          </StyledTableCell>
+                          <StyledTableCell>
+                            <Typography variant="body2">
+                              {formatHeartbeat(edge.lastHeartbeat)}
+                            </Typography>
+                          </StyledTableCell>
+                          <StyledTableCell align="right">
+                            <IconButton
+                              onClick={(event) => handleMenuOpen(event, edge)}
+                            >
+                              <MoreVertIcon />
+                            </IconButton>
+                          </StyledTableCell>
+                        </StyledTableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </StyledPaper>
+            )}
+        
+            <Menu
+              anchorEl={anchorEl}
+              open={Boolean(anchorEl)}
+              onClose={handleMenuClose}
+            >
+              <MenuItem
+                onClick={() => {
+                  handleViewDetail(selectedEdge?.edgeId);
+                  handleMenuClose();
+                }}
+              >
+                <ViewIcon fontSize="small" sx={{ mr: 1 }} />
+                View Details
+              </MenuItem>
+              <MenuItem
+                onClick={handleRemoveClick}
+                sx={{ color: 'error.main' }}
+              >
+                <DeleteIcon fontSize="small" sx={{ mr: 1 }} />
+                Remove Entry
+              </MenuItem>
+            </Menu>
           </>
         )}
-
-        {error && (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            {error}
-          </Alert>
-        )}
-
-        {loading && !edgeGateways.length ? (
-          <Box display="flex" justifyContent="center" p={4}>
-            <CircularProgress />
-          </Box>
-        ) : (
-          <StyledPaper>
-            <Table>
-              <TableHead>
-                <TableRow>
-                  <StyledTableHeaderCell>Edge ID</StyledTableHeaderCell>
-                  {features.hub_spoke_multi_tenant && (
-                    <StyledTableHeaderCell>Namespace</StyledTableHeaderCell>
-                  )}
-                  <StyledTableHeaderCell>Connection</StyledTableHeaderCell>
-                  <StyledTableHeaderCell>Config Sync</StyledTableHeaderCell>
-                  {heldBy && (
-                    <StyledTableHeaderCell>Held by</StyledTableHeaderCell>
-                  )}
-                  <StyledTableHeaderCell>Version</StyledTableHeaderCell>
-                  <StyledTableHeaderCell>Last Heartbeat</StyledTableHeaderCell>
-                  <StyledTableHeaderCell align="right">Actions</StyledTableHeaderCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {edgeGateways.length === 0 ? (
-                  <TableRow>
-                    <StyledTableCell colSpan={columnCount} align="center">
-                      <Typography variant="body2" color="textSecondary" py={4}>
-                        {selectedNamespace
-                          ? `No edge gateways found in ${selectedNamespace} namespace`
-                          : 'No edge gateways found'
-                        }
-                      </Typography>
-                    </StyledTableCell>
-                  </TableRow>
-                ) : (
-                  edgeGateways.map((edge) => (
-                    <StyledTableRow
-                      key={edge.id}
-                      onClick={() => handleViewDetail(edge.edgeId)}
-                      sx={{ cursor: "pointer" }}
-                    >
-                      <StyledTableCell>
-                        <Typography variant="body2" fontWeight="medium">
-                          {edge.edgeId}
-                        </Typography>
-                      </StyledTableCell>
-                      {features.hub_spoke_multi_tenant && (
-                        <StyledTableCell>
-                          <Chip
-                            label={edge.namespace}
-                            size="small"
-                            variant="outlined"
-                            color={edge.namespace === 'global' ? 'default' : 'primary'}
-                          />
-                          {edge.unlicensed && (
-                            <Tooltip title="This namespace has no licensed namespace slot: its edges get no configuration and are left out of pushes.">
-                              <Chip
-                                label="Unlicensed namespace"
-                                size="small"
-                                color="warning"
-                                sx={{ ml: 1 }}
-                                data-testid="edge-unlicensed"
-                              />
-                            </Tooltip>
-                          )}
-                        </StyledTableCell>
-                      )}
-                      <StyledTableCell>
-                        {getStatusChip(edge)}
-                      </StyledTableCell>
-                      <StyledTableCell>
-                        {getSyncStatusChip(edge)}
-                      </StyledTableCell>
-                      {heldBy && (
-                        <StyledTableCell data-testid="edge-held-by">
-                          <Tooltip title={edge.ownerNodeId || 'No replica holds this edge'} arrow>
-                            <Typography variant="body2">{edgeOwnerText(edge)}</Typography>
-                          </Tooltip>
-                        </StyledTableCell>
-                      )}
-                      <StyledTableCell>
-                        <Typography variant="body2">
-                          {edge.version || 'Unknown'}
-                        </Typography>
-                        {edge.buildHash && (
-                          <Typography variant="caption" color="textSecondary" display="block">
-                            {edge.buildHash.substring(0, 8)}
-                          </Typography>
-                        )}
-                        <Typography variant="caption" color="textSecondary" display="block" data-testid="edge-fips">
-                          FIPS: {edgeGatewayService.formatFipsStatus(edge.fips)}
-                        </Typography>
-                      </StyledTableCell>
-                      <StyledTableCell>
-                        <Typography variant="body2">
-                          {formatHeartbeat(edge.lastHeartbeat)}
-                        </Typography>
-                      </StyledTableCell>
-                      <StyledTableCell align="right">
-                        <IconButton
-                          onClick={(event) => handleMenuOpen(event, edge)}
-                        >
-                          <MoreVertIcon />
-                        </IconButton>
-                      </StyledTableCell>
-                    </StyledTableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </StyledPaper>
-        )}
-        
-        <Menu
-          anchorEl={anchorEl}
-          open={Boolean(anchorEl)}
-          onClose={handleMenuClose}
-        >
-          <MenuItem
-            onClick={() => {
-              handleViewDetail(selectedEdge?.edgeId);
-              handleMenuClose();
-            }}
-          >
-            <ViewIcon fontSize="small" sx={{ mr: 1 }} />
-            View Details
-          </MenuItem>
-          <MenuItem
-            onClick={handleRemoveClick}
-            sx={{ color: 'error.main' }}
-          >
-            <DeleteIcon fontSize="small" sx={{ mr: 1 }} />
-            Remove Entry
-          </MenuItem>
-        </Menu>
       </Box>
 
       <PushConfigurationModal
