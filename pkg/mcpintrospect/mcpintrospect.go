@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	mcpclient "github.com/mark3labs/mcp-go/client"
@@ -83,11 +85,12 @@ func ListTools(ctx context.Context, endpoint string, o Options) (*Result, error)
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	hc.Transport = capTransport{base: base, max: o.MaxResponseBytes}
+	var lastErrStatus atomic.Int32
+	hc.Transport = capTransport{base: base, max: o.MaxResponseBytes, errStatus: &lastErrStatus}
 
 	opts := []transport.StreamableHTTPCOption{
 		transport.WithHTTPBasicClient(&hc),
-		transport.WithHTTPLogger(quietLogger{}),
+		transport.WithHTTPLogger(slog.New(slog.DiscardHandler)),
 	}
 	if len(o.Headers) > 0 {
 		opts = append(opts, transport.WithHTTPHeaders(o.Headers))
@@ -106,6 +109,12 @@ func ListTools(ctx context.Context, endpoint string, o Options) (*Result, error)
 	init.Params.ClientInfo = mcp.Implementation{Name: o.ClientName, Version: o.ClientVersion}
 	info, err := c.Initialize(ctx, init)
 	if err != nil {
+		// The MCP client reports a 4xx answer to initialize without its status
+		// ("authorization required", "likely a legacy SSE server"); callers
+		// tell a refused credential by the status, so put it back.
+		if st := lastErrStatus.Load(); st != 0 && (errors.Is(err, transport.ErrAuthorizationRequired) || errors.Is(err, transport.ErrLegacySSEServer)) {
+			return nil, fmt.Errorf("initialize: status %d: %w", st, err)
+		}
 		return nil, fmt.Errorf("initialize: %w", err)
 	}
 
@@ -156,16 +165,21 @@ func truncate(s string, n int) string {
 	return string(r[:n]) + "…"
 }
 
-// capTransport limits every response body to max bytes.
+// capTransport limits every response body to max bytes and records the
+// status of the last 4xx/5xx response in errStatus.
 type capTransport struct {
-	base http.RoundTripper
-	max  int64
+	base      http.RoundTripper
+	max       int64
+	errStatus *atomic.Int32
 }
 
 func (t capTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.base.RoundTrip(req)
 	if err != nil || resp.Body == nil {
 		return resp, err
+	}
+	if resp.StatusCode >= 400 {
+		t.errStatus.Store(int32(resp.StatusCode))
 	}
 	resp.Body = &cappedBody{rc: resp.Body, left: t.max}
 	return resp, nil
@@ -195,8 +209,3 @@ func (b *cappedBody) Read(p []byte) (int, error) {
 }
 
 func (b *cappedBody) Close() error { return b.rc.Close() }
-
-type quietLogger struct{}
-
-func (quietLogger) Infof(string, ...any)  {}
-func (quietLogger) Errorf(string, ...any) {}

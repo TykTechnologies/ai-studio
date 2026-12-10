@@ -3600,8 +3600,15 @@ func (p *Proxy) getMCPServerForTool(toolModel *models.Tool, r *http.Request) (*M
 	// against the URL it connected to. The server is cached per tool, so a
 	// base URL taken from the first caller's Host would be handed to every
 	// later client (TAS-91, C-M8).
+	//
+	// mcp-go's DNS rebinding protection is off on both servers: it guards
+	// unauthenticated MCP servers on a developer's machine, while these
+	// routes require an App credential, and it would refuse every request a
+	// reverse proxy or sidecar on the same host forwards over loopback with
+	// the public Host header.
 	sseServer := server.NewSSEServer(mcpServer,
 		server.WithUseFullURLForMessageEndpoint(false),
+		server.WithSSEDisableLocalhostProtection(true),
 		server.WithDynamicBasePath(func(req *http.Request, sessionID string) string {
 			// This tells the server that its base path is /tools/{toolSlug}/mcp
 			return fmt.Sprintf("/tools/%s/mcp", toolSlug)
@@ -3609,7 +3616,7 @@ func (p *Proxy) getMCPServerForTool(toolModel *models.Tool, r *http.Request) (*M
 	)
 
 	// Create StreamableHTTP server for modern support
-	streamableServer := server.NewStreamableHTTPServer(mcpServer)
+	streamableServer := server.NewStreamableHTTPServer(mcpServer, server.WithDisableLocalhostProtection(true))
 
 	// Store in cache with version information
 	p.mcpServers[cacheKey] = &MCPServerCache{

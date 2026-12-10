@@ -84,6 +84,28 @@ func TestMCPSSE_EndpointIsRelativeWhateverTheHost(t *testing.T) {
 	assert.NotEmpty(t, tools.Tools)
 }
 
+// A reverse proxy or sidecar on the same host forwards over loopback with
+// the public Host header; mcp-go's DNS rebinding check must not refuse it on
+// either transport (the SSE side is covered above).
+func TestMCPStreamable_LoopbackWithPublicHostIsServed(t *testing.T) {
+	f := newToolFilterFixture(t, `{"message":"ok"}`)
+	defer f.teardown()
+	srv := httptest.NewServer(f.router)
+	defer srv.Close()
+
+	req, err := http.NewRequest(http.MethodPost, srv.URL+"/tools/"+testToolSlug+"/mcp",
+		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`))
+	require.NoError(t, err)
+	req.Host = "studio.example.com"
+	req.Header.Set("Authorization", "Bearer "+f.apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+}
+
 // The protected resource metadata names the configured URL, never the
 // request's Host, and with nothing configured refuses instead.
 func TestHandleOAuthProtectedResourceMetadata_NeverUsesHost(t *testing.T) {
