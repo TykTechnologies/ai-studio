@@ -915,7 +915,7 @@ func TestUnreadableCredentialIsLoggedOnce(t *testing.T) {
 	cred := &Credential{KeyID: "k", Secret: "the-app-key", Active: true}
 	require.NoError(t, cred.Create(db))
 
-	prev := logger.Log
+	prev := logger.Log.Logger()
 	t.Cleanup(func() { logger.Use(prev) })
 	var logged bytes.Buffer
 	logger.Use(zerolog.New(&logged))

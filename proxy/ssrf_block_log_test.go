@@ -32,7 +32,7 @@ func TestUpstreamSSRFBlockIsLoggedThroughInstalledLogger(t *testing.T) {
 	t.Setenv(netguard.EnvAllowedInternalHosts, "")
 
 	logged := &lockedBuffer{}
-	prevLog := logger.Log
+	prevLog := logger.Log.Logger()
 	logger.Use(zerolog.New(logged).Level(zerolog.InfoLevel))
 	t.Cleanup(func() { logger.Use(prevLog) })
 

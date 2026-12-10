@@ -20,9 +20,9 @@ import (
 func TestFailedStatementIsLoggedWithoutItsValues(t *testing.T) {
 	t.Setenv("DB_LOG_SQL_PARAMS", "")
 	var buf bytes.Buffer
-	saved := logger.Log
-	logger.Log = zerolog.New(&buf)
-	t.Cleanup(func() { logger.Log = saved })
+	saved := logger.Log.Logger()
+	logger.Use(zerolog.New(&buf))
+	t.Cleanup(func() { logger.Use(saved) })
 
 	db, err := gorm.Open(sqlite.Open(":memory:"), pgvectorGormConfig())
 	if err != nil {

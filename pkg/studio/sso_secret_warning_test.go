@@ -47,7 +47,7 @@ func (noHostAuth) Authenticate(*http.Request) (*services.HostIdentity, error) {
 // during New.
 func startCapturingLogs(t *testing.T, opts Options) string {
 	t.Helper()
-	prev := logger.Log
+	prev := logger.Log.Logger()
 	t.Cleanup(func() { logger.Use(prev) })
 	sink := &syncBuffer{}
 	l := zerolog.New(sink).Level(zerolog.DebugLevel)

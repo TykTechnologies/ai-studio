@@ -127,7 +127,7 @@ func (l *GormLogger) Trace(ctx context.Context, begin time.Time, fc func() (sql 
 		logEvent.Str("slow_query", fmt.Sprintf(">= %v", l.SlowThreshold))
 	default:
 		// Normal trace - only log at debug level
-		if currentLevel > zerolog.DebugLevel {
+		if GetLevel() > zerolog.DebugLevel {
 			return // Skip trace logs when not in debug mode
 		}
 		logEvent = Log.Debug()

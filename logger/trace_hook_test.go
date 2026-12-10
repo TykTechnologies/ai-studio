@@ -33,16 +33,16 @@ func fields(t *testing.T, line string) map[string]any {
 // line logged with a traced context carries trace_id and span_id, and a line
 // without one (no context, or a context with no valid span) carries neither.
 func TestInitInstallsTraceHook(t *testing.T) {
-	prevLog, prevGlobal, prevLevel := Log, log.Logger, zerolog.GlobalLevel()
+	restoreLogger(t)
+	prevGlobal, prevLevel := log.Logger, zerolog.GlobalLevel()
 	t.Cleanup(func() {
-		Log, log.Logger = prevLog, prevGlobal
+		log.Logger = prevGlobal
 		zerolog.SetGlobalLevel(prevLevel)
-		configured.Store(false)
 	})
 	Init("info")
 
 	ctx, sc := spanContext(t)
-	for name, l := range map[string]zerolog.Logger{"logger.Log": Log, "log.Logger": log.Logger} {
+	for name, l := range map[string]zerolog.Logger{"logger.Log": Log.Logger(), "log.Logger": log.Logger} {
 		var buf bytes.Buffer
 		l = l.Output(&buf) // keeps the hooks Init installed
 		l.Info().Ctx(ctx).Msg("traced")
@@ -71,8 +71,7 @@ func TestInitInstallsTraceHook(t *testing.T) {
 
 // The hook is not forced onto a host's logger.
 func TestUseLeavesTheHostLoggerAlone(t *testing.T) {
-	prev := Log
-	t.Cleanup(func() { Log = prev; configured.Store(false) })
+	restoreLogger(t)
 	var buf bytes.Buffer
 	Use(zerolog.New(&buf))
 	ctx, _ := spanContext(t)

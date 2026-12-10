@@ -53,7 +53,7 @@ func captureLogs(t *testing.T) func() string {
 	var buf bytes.Buffer
 	var mu sync.Mutex
 	w := writerFunc(func(p []byte) (int, error) { mu.Lock(); defer mu.Unlock(); return buf.Write(p) })
-	prevZ, prevLevel := logger.Log, zerolog.GlobalLevel()
+	prevZ, prevLevel := logger.Log.Logger(), zerolog.GlobalLevel()
 	logger.Use(zerolog.New(w).Level(zerolog.TraceLevel))
 	zerolog.SetGlobalLevel(zerolog.TraceLevel)
 	prevLR, prevLRLevel := logrus.StandardLogger().Out, logrus.GetLevel()
