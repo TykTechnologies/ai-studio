@@ -76,13 +76,17 @@ Most deployments serve traffic through [Microgateways](./edge-gateways.md); Stud
 
 ### Streams cut short
 
-A streamed response's usage normally arrives in the vendor's last event. When the gateway stops reading a stream before that event, because a response filter blocked it, the vendor broke off the connection or the client hung up, the vendor has still billed what it generated. From 2.4 such a stream is charged anyway:
+A streamed response's usage normally arrives in the vendor's last event. When the gateway stops reading a stream before that event, because a response filter blocked it, the vendor broke off the connection or closed it before the stream's end event, or the client hung up, the vendor has still billed what it generated. From 2.4 such a stream is charged anyway:
 
 *   The events that arrived whole are read as a complete stream would be, so a usage event that did arrive is used as is.
 *   When no usage arrived, the tokens are estimated: the prompt's from the request's text (inline images, audio and files are left out) and the completion's from the text streamed so far, with the `cl100k_base` tokenizer (about four bytes per token if the tokenizer cannot be loaded). Estimated usage is charged at list price.
 *   The gateway never keeps reading from the vendor to wait for the usage event.
 
-Each estimate is counted in the `aistudio_llm_estimated_usage_total` metric, labelled with the vendor and the reason (`blocked`, `upstream_error` or `client_gone`). See [Observability](./observability.md#governance-metrics). Before 2.4 these streams were recorded without usage, so they cost nothing against a budget.
+A stream counts as ended only once the vendor sent the event that ends it: `[DONE]` or a `finish_reason` (OpenAI), `message_stop` (Anthropic), `response.completed`, `response.incomplete` or `response.failed` (Responses), a candidate's `finishReason` (Gemini), `"done": true` (Ollama), `messageStop` or `metadata` (Bedrock Converse), or an error event. A stream the vendor closes cleanly before that event is charged as one broken off: it is logged with status 502 (a Bedrock Converse stream with status 200) and never cached.
+
+A stream that did end but whose vendor reported no usage is charged from the same estimate. An OpenAI stream sends its usage only when the client asks for it with `stream_options.include_usage`, so a client that leaves it out would otherwise stream at no cost.
+
+Each estimate is counted in the `aistudio_llm_estimated_usage_total` metric, labelled with the vendor and the reason (`blocked`, `upstream_error`, `client_gone` or `no_usage`). See [Observability](./observability.md#governance-metrics). Before 2.4 these streams were recorded without usage, so they cost nothing against a budget.
 
 ### Concurrent requests can overshoot
 
