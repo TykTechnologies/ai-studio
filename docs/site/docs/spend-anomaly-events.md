@@ -5,8 +5,8 @@ changes or resolves an anomaly, AI Studio raises an event and notifies the
 people concerned. Plugins can subscribe to the events, and Enterprise
 webhooks deliver them to your own systems.
 
-Detection must be on (`SPEND_ANOMALIES_ENABLED=true`; see
-[Configuration](./configuration.md)).
+Detection must be on: it is by default, unless `SPEND_ANOMALIES_ENABLED=false`
+(see [Configuration](./configuration.md)).
 
 ## Topics
 

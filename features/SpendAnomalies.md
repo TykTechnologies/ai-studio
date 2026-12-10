@@ -1,6 +1,6 @@
 # Spend anomaly detection
 
-Status: in development for 2.4 (TAS-64, stories TAS-63, TAS-65 and TAS-66; epic midsommar-clean-rnnk). Off by default behind `SPEND_ANOMALIES_ENABLED`. User documentation: [docs/site/docs/spend-anomalies.md](../docs/site/docs/spend-anomalies.md).
+Status: 2.4 (TAS-64, stories TAS-63, TAS-65 and TAS-66; epic midsommar-clean-rnnk). On by default; `SPEND_ANOMALIES_ENABLED=false` switches it off. User documentation: [docs/site/docs/spend-anomalies.md](../docs/site/docs/spend-anomalies.md).
 
 Code: `services/spendanomaly/detect` (the pure statistics: baselines, band, floors, projection, driver, severity), `services/spendanomaly` (roller, scheduler, evaluator, contributors and grouping, floors provider, settings, mutes, lifecycle store, outbox), `models/spend_anomaly.go` (tables), `metrics/spend_anomaly.go`, `config/spend_anomalies.go`, `pkg/studio` (wiring).
 
@@ -323,7 +323,7 @@ A mute silences one scope (App, LLM, Team or the org) for a period (`spend_anoma
 
 There are two switches:
 
-- `SPEND_ANOMALIES_ENABLED` switches the whole feature. Off, the roller is not started, nothing is evaluated, and the routes answer 404.
+- `SPEND_ANOMALIES_ENABLED` (default `true`) switches the whole feature. Off (`false`), the roller is not started, nothing is evaluated, and the routes answer 404.
 - The administrator's setting (`spend_anomaly_settings.enabled`, default on; no row means the defaults: enabled, medium, no overrides) switches evaluation only. The rollups keep running.
 
 No alerts are raised for the time detection was off (EC-23):
@@ -360,7 +360,7 @@ Settings and mutes take an `external_id` (`ExternalRefInput`). They have no `del
 
 ## Configuration
 
-The `SPEND_ANOMALIES_*` environment variables (`config.SpendAnomaliesConfig`) are documented in [configuration.md](../docs/site/docs/configuration.md#spend-anomaly-detection): `SPEND_ANOMALIES_ENABLED` (default `false`), `SPEND_ANOMALIES_NOTIFICATIONS` (default `true`) and `SPEND_ANOMALIES_TEST_HARNESS` (default `false`, never in production).
+The `SPEND_ANOMALIES_*` environment variables (`config.SpendAnomaliesConfig`) are documented in [configuration.md](../docs/site/docs/configuration.md#spend-anomaly-detection): `SPEND_ANOMALIES_ENABLED` (default `true`), `SPEND_ANOMALIES_NOTIFICATIONS` (default `true`) and `SPEND_ANOMALIES_TEST_HARNESS` (default `false`, never in production).
 
 ## Metrics
 
