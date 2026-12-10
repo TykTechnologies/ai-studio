@@ -1,0 +1,42 @@
+package api
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+)
+
+// The request log never shows OAuth codes, PKCE values, state, secrets or
+// tokens from a query (TAS-89 QA D4).
+func TestRequestLoggerRedactsOAuthQuery(t *testing.T) {
+	var out bytes.Buffer
+	saved := gin.DefaultWriter
+	gin.DefaultWriter = &out
+	defer func() { gin.DefaultWriter = saved }()
+
+	r := gin.New()
+	r.Use(requestLogger())
+	r.GET("/oauth/authorize", func(c *gin.Context) { c.Status(http.StatusFound) })
+	r.GET("/other", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	secrets := []string{"the-code", "the-challenge", "the-verifier", "the-state", "the-secret", "the-refresh", "the-access"}
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/oauth/authorize?response_type=code&client_id=abc"+
+		"&code=the-code&code_challenge=the-challenge&code_verifier=the-verifier&state=the-state"+
+		"&client_secret=the-secret&refresh_token=the-refresh&access_token=the-access&code_challenge_method=S256", nil))
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/other?page=2", nil))
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/oauth/authorize?state=%zz-the-state", nil))
+
+	log := out.String()
+	for _, s := range secrets {
+		assert.NotContains(t, log, s)
+	}
+	assert.Contains(t, log, "client_id=abc", "other parameters are kept")
+	assert.Contains(t, log, "code_challenge_method=S256")
+	assert.Contains(t, log, "code_challenge=REDACTED")
+	assert.Contains(t, log, `"/other?page=2"`)
+	assert.Contains(t, log, `"/oauth/authorize?REDACTED"`, "an unparsable query is dropped")
+}

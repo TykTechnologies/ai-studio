@@ -1021,7 +1021,7 @@ func (a *API) handleGetConsentDetails(c *gin.Context) {
 	// claims a familiar name but redirects somewhere unexpected. Authorize
 	// refuses URIs the policy does not accept, so Classify fails only for a
 	// request stored before the upgrade; show it with the warning.
-	redirectKind, redirectHost, err := oauthredirect.Classify(pendingRequest.RedirectURI)
+	redirectKind, redirectHost, err := config.Get("").OAuthRegistration.Classify(pendingRequest.RedirectURI)
 	if err != nil {
 		redirectKind = ""
 		if u, perr := url.Parse(pendingRequest.RedirectURI); perr == nil {
