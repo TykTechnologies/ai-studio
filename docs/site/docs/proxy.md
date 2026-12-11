@@ -234,6 +234,7 @@ The operations are counted in the `aistudio_native_*` metrics (see [Observabilit
 *   **Use it when** a client should only ever reach a single LLM, or when a tool cannot be made to send a namespaced `{llmSlug}/{model}` model string.
 *   **Tradeoff:** vendor-specific features not expressible in the OpenAI schema are unavailable.
 *   **Vendors:** **Hugging Face LLMs are not supported** here or on the unified `/v1` endpoint: a request returns **400** with code `unsupported_vendor`, and no request reaches the vendor. Call them through the vendor-native endpoint (`/llm/rest/{llmSlug}` or `/llm/stream/{llmSlug}`). In a failover waterfall, such a rung is skipped and the next one is tried. Gemini Platform (Vertex) LLMs are served here and on `/v1` from AI Studio 2.3, when their endpoint names the project and location: see [Gemini Platform (Vertex)](#gemini-platform-vertex).
+*   **Legacy completions (`/ai/{llmSlug}/v1/completions`):** the `prompt` is sent as one user message of a chat completion, and the answer comes back as a `text_completion` (each choice's message text as its `text`). From 2.4 it goes through `/llm/call/{llmSlug}/` like a chat completion, so request and response filters, plugins, the budget, the failover waterfall and analytics apply to it, in AI Studio and on edge gateways. Before 2.4 it called the vendor directly: no filter ran, and the call was neither logged nor charged. `echo` and `logprobs` are not supported, and `stream` is refused with `400`.
 
     ```python
     # Example using OpenAI Python SDK, pinned to one LLM
