@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -409,6 +410,50 @@ type CreateCompletionRequest struct {
 	PresencePenalty  *float64    `json:"presence_penalty,omitempty"`
 	FrequencyPenalty *float64    `json:"frequency_penalty,omitempty"`
 	User             string      `json:"user,omitempty"`
+}
+
+// chatRequest is the legacy completion request as a chat completion with the
+// prompt as its one user turn, which is what the drivers made of it before
+// (langchaingo's Call sends a single human message). echo and logprobs were
+// never honored.
+func (r *CreateCompletionRequest) chatRequest() ChatCompletionRequest {
+	chat := ChatCompletionRequest{
+		Model:            r.Model,
+		Messages:         []Message{{Role: "user", Content: r.Prompt}},
+		MaxTokens:        r.MaxTokens,
+		Temperature:      r.Temperature,
+		TopP:             r.TopP,
+		N:                r.N,
+		Stop:             r.Stop,
+		PresencePenalty:  r.PresencePenalty,
+		FrequencyPenalty: r.FrequencyPenalty,
+	}
+	if r.User != "" {
+		user := r.User
+		chat.User = &user
+	}
+	return chat
+}
+
+// chatToTextCompletion renders an OpenAI chat completion as the legacy
+// text_completion object: each choice's message text becomes its text.
+func chatToTextCompletion(chatBody []byte) ([]byte, error) {
+	var chat ChatCompletionResponse
+	if err := json.Unmarshal(chatBody, &chat); err != nil {
+		return nil, err
+	}
+	out := CompletionResponse{
+		ID:      "cmpl-" + chat.ID,
+		Object:  "text_completion",
+		Created: chat.Created,
+		Model:   chat.Model,
+		Choices: make([]CompletionChoice, len(chat.Choices)),
+		Usage:   chat.Usage,
+	}
+	for i, c := range chat.Choices {
+		out.Choices[i] = CompletionChoice{Text: c.Message.Content, Index: c.Index, FinishReason: c.FinishReason}
+	}
+	return json.Marshal(out)
 }
 
 type CompletionResponse struct {
