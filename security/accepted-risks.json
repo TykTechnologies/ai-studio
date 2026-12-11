@@ -11,15 +11,6 @@
       "recheck": "A fixed gorilla/csrf release, or any use of csrf.TrustedOrigins outside DEVMODE."
     },
     {
-      "id": "CVE-2026-116587",
-      "aliases": ["CVE-2026-116585", "CVE-2026-116586"],
-      "component": "github.com/go-jose/go-jose/v3 v3.0.5",
-      "scanners": ["trivy"],
-      "status": "fix_pending",
-      "reason": "Pulled in through tyk-identity-broker before 1.8.4. K2 (TAS-96) moves TIB to go-jose v4, after which no build contains go-jose v3.",
-      "recheck": "Remove when K2 has merged (no image reports go-jose v3)."
-    },
-    {
       "id": "CVE-2026-41567",
       "aliases": ["CVE-2026-42306", "CVE-2026-33997", "CVE-2026-41568", "CVE-2026-92542"],
       "component": "github.com/docker/docker v28.5.2+incompatible",
@@ -63,6 +54,15 @@
       "status": "not_affected",
       "reason": "The Studio and Microgateway binaries do not link OpenSSL (readelf -d lists only libc, libresolv, libpthread and libdl) and use Go's crypto, including the Go Cryptographic Module in the FIPS builds. The libraries are part of the base images only.",
       "recheck": "A base-image digest update (Renovate), or a binary that links or loads libssl. A new OpenSSL id needs the same check before it is added here."
+    },
+    {
+      "id": "CVE-2026-136270",
+      "aliases": ["GLIBC-SA-2026-0033"],
+      "component": "glibc (libc6 2.36-9+deb12u14 in gcr.io/distroless/base-debian12:nonroot, 2.41-12+deb13u5+dhi1 in tykio/dhi-busybox:1.37-fips) in the base images",
+      "scanners": ["trivy"],
+      "status": "not_affected",
+      "reason": "OUTPUT_CHARSET is passed unsanitized to AT_SECURE (setuid) programs; exploiting it needs both control of the environment and a standard setuid program to run. The images run as the non-root uid 65532 and contain no setuid or setgid file (find -perm -4000 on both base images), so there is no AT_SECURE program to escalate through. The binaries link libc.so.6, but only setuid execution is affected. Fixed in 2.36-9+deb12u15 (DLA-4975-1) and 2.41-12+deb13u6 (DSA-6693-1); on 2026-12-11 the pinned digests are still the latest upstream for both tags.",
+      "recheck": "Remove once the upstream base digests carry glibc 2.36-9+deb12u15 / 2.41-12+deb13u6 or later (bump the digests then), or if an image gains a setuid program."
     }
   ]
 }
