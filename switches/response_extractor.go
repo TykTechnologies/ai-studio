@@ -32,7 +32,10 @@ func (e noTextError) Is(target error) bool { return target == ErrNoResponseText 
 // no text (tool calls only, embeddings, a model list). Any other error is a
 // body the gateway cannot read, which a response guardrail treats as an
 // extraction failure under its fail mode (TAS-94 D1): a shape this function
-// does not know is never passed as text-free.
+// does not know is never passed as text-free. Nor is a known envelope that
+// shows no text field, tool call or image (a message with its answer in a
+// field the gateway does not read, a content block of an unknown type), as
+// for a stream that ends without one (TAS-94 vhgj.235).
 func ExtractResponseText(vendor models.Vendor, responseBody []byte) (string, error) {
 	// Decision models answer typed questions instead of generating text, in
 	// either the OpenAI or the System One format. Filters get the answers
@@ -59,6 +62,9 @@ func ExtractResponseText(vendor models.Vendor, responseBody []byte) (string, err
 	if !t.read(body) {
 		return "", fmt.Errorf("unrecognized %s response: no field the gateway reads text from", vendor)
 	}
+	if !t.shown {
+		return "", fmt.Errorf("unrecognized %s response: no text field, tool call or image", vendor)
+	}
 	if len(t.texts) == 0 {
 		return "", noTextError(fmt.Sprintf("no text content in %s response", vendor))
 	}
@@ -69,6 +75,11 @@ func ExtractResponseText(vendor models.Vendor, responseBody []byte) (string, err
 // candidate or message, the parts of each joined as they came.
 type textReading struct {
 	texts []string
+	// shown: the body showed a text field (an empty one included), a tool
+	// call or an image, or is a shape that carries no text (embeddings, a
+	// list, a count). A body that shows none has its text, if any, where the
+	// gateway does not look.
+	shown bool
 }
 
 func (t *textReading) add(s string) {
@@ -93,11 +104,13 @@ func (t *textReading) read(body map[string]json.RawMessage) bool {
 		return t.candidates(body["candidates"])
 	case body["promptFeedback"] != nil:
 		// Gemini refused the prompt: no candidates, nothing generated.
+		t.shown = true
 		return true
 	case body["output"] != nil:
-		if text, ok := responsesOutputText(body["output"]); ok {
+		if text, shown, ok := responsesOutputText(body["output"]); ok {
 			// OpenAI Responses API.
 			t.add(text)
+			t.shown = t.shown || shown
 			return true
 		}
 		// Bedrock Converse, and Nova's InvokeModel body.
@@ -135,6 +148,7 @@ func (t *textReading) read(body map[string]json.RawMessage) bool {
 				t.add(thinking)
 			}
 			t.add(s)
+			t.shown = true
 			return true
 		}
 	}
@@ -161,6 +175,7 @@ func (t *textReading) read(body map[string]json.RawMessage) bool {
 				return false
 			}
 			// A results entry with neither is a moderation result: no text.
+			t.shown = true
 		}
 		return true
 	}
@@ -168,6 +183,7 @@ func (t *textReading) read(body map[string]json.RawMessage) bool {
 	// embeddings), model and file lists (data, models), and token counts.
 	for _, key := range []string{"data", "embedding", "embeddings", "models", "input_tokens", "totalTokens"} {
 		if body[key] != nil {
+			t.shown = true
 			return true
 		}
 	}
@@ -201,6 +217,7 @@ func (t *textReading) choices(raw json.RawMessage) bool {
 				return false
 			}
 			t.add(s)
+			t.shown = true
 			known = true
 		}
 		if !known {
@@ -215,17 +232,20 @@ func (t *textReading) choices(raw json.RawMessage) bool {
 // OpenAI-compatible endpoints, thinking from Ollama /api/chat), its content
 // (a string or a list of parts), a refusal, and an audio answer's
 // transcript. Reasoning reaches the client like the answer, so it is
-// screened like the answer. Tool calls carry no text.
+// screened like the answer. Tool calls (and images) carry no text.
 func (t *textReading) message(raw json.RawMessage) bool {
 	var m struct {
 		ReasoningContent *string         `json:"reasoning_content"`
 		Reasoning        *string         `json:"reasoning"`
 		Thinking         *string         `json:"thinking"`
 		Content          json.RawMessage `json:"content"`
-		Refusal          string          `json:"refusal"`
+		Refusal          *string         `json:"refusal"`
 		Audio            *struct {
 			Transcript string `json:"transcript"`
 		} `json:"audio"`
+		ToolCalls    []json.RawMessage `json:"tool_calls"`
+		FunctionCall json.RawMessage   `json:"function_call"`
+		Images       []json.RawMessage `json:"images"`
 	}
 	if json.Unmarshal(raw, &m) != nil {
 		return false
@@ -233,6 +253,7 @@ func (t *textReading) message(raw json.RawMessage) bool {
 	for _, r := range []*string{m.ReasoningContent, m.Reasoning, m.Thinking} {
 		if r != nil {
 			t.add(*r)
+			t.shown = true
 		}
 	}
 	var b strings.Builder
@@ -242,21 +263,35 @@ func (t *textReading) message(raw json.RawMessage) bool {
 	case len(m.Content) == 0 || string(m.Content) == "null":
 	case json.Unmarshal(m.Content, &s) == nil:
 		b.WriteString(s)
+		t.shown = true
 	case json.Unmarshal(m.Content, &parts) == nil:
-		text, ok := partsText(parts)
+		text, shown, ok := partsText(parts)
 		if !ok {
 			return false
 		}
 		b.WriteString(text)
+		t.shown = t.shown || shown
 	default:
 		return false
 	}
-	b.WriteString(m.Refusal)
+	if m.Refusal != nil {
+		b.WriteString(*m.Refusal)
+		t.shown = true
+	}
 	if m.Audio != nil {
 		b.WriteString(m.Audio.Transcript)
+		t.shown = true
+	}
+	if len(m.ToolCalls) > 0 || present(m.FunctionCall) || len(m.Images) > 0 {
+		t.shown = true
 	}
 	t.add(b.String())
 	return true
+}
+
+// present reports whether a JSON field was sent with a value.
+func present(raw json.RawMessage) bool {
+	return len(raw) > 0 && string(raw) != "null"
 }
 
 // candidates reads every Gemini candidate's text parts.
@@ -280,8 +315,9 @@ func (t *textReading) candidates(raw json.RawMessage) bool {
 // parts adds the text of one message's parts, and reports whether every
 // part could be read.
 func (t *textReading) parts(parts []json.RawMessage) bool {
-	text, ok := partsText(parts)
+	text, shown, ok := partsText(parts)
 	t.add(text)
+	t.shown = t.shown || shown
 	return ok
 }
 
@@ -290,33 +326,60 @@ func (t *textReading) parts(parts []json.RawMessage) bool {
 // of a type added later is still screened, and reasoning: Anthropic thinking
 // blocks (thinking), Bedrock Converse reasoningContent.reasoningText.text,
 // and Gemini thought parts (text). Tool calls, images, and redacted or
-// encrypted reasoning have no text. ok is false when a part does not decode
-// (a text that is not a string, say): an extraction failure, never a part
-// skipped as text-free (TAS-94 vhgj.232).
-func partsText(parts []json.RawMessage) (string, bool) {
+// encrypted reasoning have no text. shown is true when a part has a text
+// field (an empty one included), or is a tool call, an image or redacted
+// reasoning (Anthropic tool_use, image and redacted_thinking blocks, Bedrock
+// toolUse, image and reasoningContent, Gemini functionCall, inlineData and
+// fileData). ok is false when a part does not decode (a text
+// that is not a string, say): an extraction failure, never a part skipped
+// as text-free (TAS-94 vhgj.232).
+func partsText(parts []json.RawMessage) (text string, shown, ok bool) {
 	var b strings.Builder
 	for _, raw := range parts {
 		var p struct {
-			Text             string `json:"text"`
-			Refusal          string `json:"refusal"`
-			Thinking         string `json:"thinking"`
+			Type             string  `json:"type"`
+			Text             *string `json:"text"`
+			Refusal          *string `json:"refusal"`
+			Thinking         *string `json:"thinking"`
 			ReasoningContent *struct {
 				ReasoningText *struct {
 					Text string `json:"text"`
 				} `json:"reasoningText"`
 			} `json:"reasoningContent"`
+			ToolUse      json.RawMessage `json:"toolUse"`
+			FunctionCall json.RawMessage `json:"functionCall"`
+			InlineData   json.RawMessage `json:"inlineData"`
+			FileData     json.RawMessage `json:"fileData"`
+			Image        json.RawMessage `json:"image"`
 		}
 		if json.Unmarshal(raw, &p) != nil {
-			return "", false
+			return "", false, false
 		}
-		b.WriteString(p.Thinking)
-		if p.ReasoningContent != nil && p.ReasoningContent.ReasoningText != nil {
-			b.WriteString(p.ReasoningContent.ReasoningText.Text)
+		for _, s := range []*string{p.Thinking, reasoningText(p.ReasoningContent), p.Text, p.Refusal} {
+			if s != nil {
+				b.WriteString(*s)
+				shown = true
+			}
 		}
-		b.WriteString(p.Text)
-		b.WriteString(p.Refusal)
+		if strings.HasSuffix(p.Type, "tool_use") || p.Type == "image" || p.Type == "redacted_thinking" || p.ReasoningContent != nil ||
+			present(p.ToolUse) || present(p.FunctionCall) || present(p.InlineData) || present(p.FileData) || present(p.Image) {
+			shown = true
+		}
 	}
-	return b.String(), true
+	return b.String(), shown, true
+}
+
+// reasoningText is a Bedrock reasoningContent block's text, nil when it has
+// none (redacted reasoning).
+func reasoningText(rc *struct {
+	ReasoningText *struct {
+		Text string `json:"text"`
+	} `json:"reasoningText"`
+}) *string {
+	if rc == nil || rc.ReasoningText == nil {
+		return nil
+	}
+	return &rc.ReasoningText.Text
 }
 
 // hasChoices reports whether a body has a top-level choices field.
@@ -332,8 +395,10 @@ func hasChoices(body []byte) bool {
 // output_text and refusal parts of its message items, and the reasoning of
 // its reasoning items (summary texts, and reasoning_text content from
 // open-weight models). ok is false when output is not an array; an output
-// holding only tool calls or encrypted reasoning has no text.
-func responsesOutputText(output json.RawMessage) (string, bool) {
+// holding only tool calls or encrypted reasoning has no text. shown is true
+// when an item had a text part, or is reasoning or a tool call (a *_call
+// item, image generation included).
+func responsesOutputText(output json.RawMessage) (text string, shown, ok bool) {
 	var items []struct {
 		Type    string `json:"type"`
 		Summary []struct {
@@ -346,7 +411,7 @@ func responsesOutputText(output json.RawMessage) (string, bool) {
 		} `json:"content"`
 	}
 	if json.Unmarshal(output, &items) != nil {
-		return "", false
+		return "", false, false
 	}
 	var messages []string
 	for _, item := range items {
@@ -357,23 +422,31 @@ func responsesOutputText(output json.RawMessage) (string, bool) {
 				switch part.Type {
 				case "output_text":
 					b.WriteString(part.Text)
+					shown = true
 				case "refusal":
 					b.WriteString(part.Refusal)
+					shown = true
 				}
 			}
 		case "reasoning":
 			for _, s := range item.Summary {
 				b.WriteString(s.Text)
+				shown = true
 			}
 			for _, part := range item.Content {
 				b.WriteString(part.Text)
+				shown = true
 			}
+		}
+		// Encrypted reasoning is a known item with no text.
+		if item.Type == "reasoning" || strings.HasSuffix(item.Type, "_call") {
+			shown = true
 		}
 		if b.Len() > 0 {
 			messages = append(messages, b.String())
 		}
 	}
-	return strings.Join(messages, "\n"), true
+	return strings.Join(messages, "\n"), shown, true
 }
 
 // ExtractStreamingChunkText extracts text from a streaming chunk

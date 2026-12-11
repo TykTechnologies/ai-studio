@@ -206,6 +206,74 @@ func TestStreamingGuardrail_UnreadableAppliesFailMode(t *testing.T) {
 	assert.Contains(t, scrapePrometheusMetrics(t), "aistudio_guardrail_errors_total")
 }
 
+// vhgj.235: a whole answer that shows no text field, tool call or image is
+// an extraction failure, as a stream of the same shape is (D2): closed (the
+// default) blocks it, open lets it through, and both record one
+// guardrail.error event and the metric. Known text-free answers (tool
+// calls, embeddings) pass with no event.
+func TestResponseGuardrail_WholeBodyWithNoTextAppliesFailMode(t *testing.T) {
+	metrics.Init()
+	chatReq := `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`
+	cases := []struct {
+		name       string
+		vendor     models.Vendor
+		path, req  string
+		body       string
+		unreadable bool
+	}{
+		{"openai message with an unknown field only", models.OPENAI, "/v1/chat/completions", chatReq,
+			`{"object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","answer":"FORBIDDEN"},"finish_reason":"stop"}]}`, true},
+		{"anthropic block of an unknown type", models.ANTHROPIC, "/v1/messages", `{"model":"claude","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`,
+			`{"type":"message","role":"assistant","content":[{"type":"text_v9","body":"FORBIDDEN"}]}`, true},
+		{"openai tool calls only", models.OPENAI, "/v1/chat/completions", chatReq,
+			`{"object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c","type":"function","function":{"name":"f","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`, false},
+		{"embeddings", models.OPENAI, "/v1/embeddings", `{"model":"text-embedding-3-small","input":"hi"}`,
+			`{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.1]}],"model":"text-embedding-3-small"}`, false},
+	}
+	for _, tc := range cases {
+		for _, mode := range []string{"", "closed", "open"} {
+			t.Run(tc.name+"/fail_mode="+mode, func(t *testing.T) {
+				h := newFailoverHarness(t, serveBody("application/json", tc.body), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+					primary.Vendor = tc.vendor
+					primary.Failover = models.LLMFailover{}
+					primary.Filters = []*models.Filter{guardrailWithFailMode(mode)}
+				})
+				resp, got := h.post("/llm/rest/primary"+tc.path, tc.req)
+				var errs []models.ComplianceEvent
+				load := func() bool {
+					errs = nil
+					h.db.Where("event_type = ?", "guardrail.error").Find(&errs)
+					return len(errs) > 0
+				}
+				if !tc.unreadable || mode == "open" {
+					assert.Equal(t, http.StatusOK, resp.StatusCode, string(got))
+					assert.JSONEq(t, tc.body, string(got))
+				} else {
+					assert.Equal(t, http.StatusBadRequest, resp.StatusCode, string(got))
+					assert.NotContains(t, string(got), "FORBIDDEN")
+				}
+				if !tc.unreadable {
+					h.proxy.waitForAnalyzers()
+					time.Sleep(200 * time.Millisecond)
+					assert.False(t, load(), "no guardrail.error")
+					return
+				}
+				require.Eventually(t, load, 5*time.Second, 20*time.Millisecond)
+				time.Sleep(200 * time.Millisecond)
+				load()
+				require.Len(t, errs, 1, "one guardrail.error")
+				assert.Contains(t, errs[0].Metadata, `"error_class":"unreadable_response"`)
+				if mode == "open" {
+					assert.Equal(t, "warning", errs[0].Severity)
+				} else {
+					assert.Equal(t, "critical", errs[0].Severity)
+				}
+			})
+		}
+	}
+	assert.Contains(t, scrapePrometheusMetrics(t), "aistudio_guardrail_errors_total")
+}
+
 // TAS-94 D3: an upstream that ignores stream:true and answers with one JSON
 // object is screened as a whole answer, decided by the response's
 // Content-Type: flagged answers 400, a clean one passes unchanged, and one
