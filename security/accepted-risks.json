@@ -29,6 +29,15 @@
       "recheck": "Any shipped package importing github.com/docker/docker."
     },
     {
+      "id": "GO-2026-7067",
+      "aliases": ["CVE-2026-92542", "GHSA-6m9p-4h64-m6vh"],
+      "component": "github.com/docker/docker v28.5.2+incompatible",
+      "scanners": ["govulncheck"],
+      "status": "not_affected",
+      "reason": "Test-only: imported by pkg/testinfra/containers (through testcontainers-go), which govulncheck ./... analyses. No Studio, Microgateway or Enterprise binary links it (go list -deps); the reported path through http.Client's redirect check only exists with that package loaded. No fixed v28 release exists (fixes are in moby/moby/v2).",
+      "recheck": "Any shipped package importing github.com/docker/docker, or a fixed github.com/docker/docker release."
+    },
+    {
       "id": "CVE-2024-44905",
       "aliases": [],
       "component": "github.com/go-pg/pg/v10 v10.11.1",
