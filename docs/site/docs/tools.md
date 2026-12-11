@@ -105,7 +105,7 @@ A tool call can carry request headers: the model passes them in a chat, and Apps
 The rule applies wherever a caller supplies headers:
 
 - tool calls in chats and agents;
-- the gateway's REST access method (`/tools/...`), which answers `400` for an operation the tool does not have;
+- the gateway's REST access method (`/tools/...`). It answers `403` for an operation the tool does not allow, and `400` (`unknown operation`) when a call with headers names an allowed operation that the tool's OpenAPI document does not define;
 - `POST /api/v1/tools/{id}/call-operation`;
 - the plugin service API's `CallToolOperation` and an agent's `ExecuteTool` (`headers_json`).
 

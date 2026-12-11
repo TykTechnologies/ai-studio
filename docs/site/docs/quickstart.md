@@ -102,7 +102,7 @@ volumes:
 
 ## 4. Create `confs/studio.env`
 
-Replace the `CHANGE-ME` placeholders with the secrets you generated in step 1.
+Replace the `CHANGE-ME` and `__REPLACE_WITH_...` placeholders with the secrets you generated in step 1.
 
 ```env
 DEVMODE=true
@@ -114,7 +114,7 @@ FROM_EMAIL=noreply@example.com
 DATABASE_TYPE=postgres
 DATABASE_URL=postgresql://tyk:your-db-password@postgres:5432/tyk_ai_studio?sslmode=disable
 
-TYK_AI_SECRET_KEY=CHANGE-ME-generate-with-openssl-rand-hex-32
+TYK_AI_SECRET_KEY=__REPLACE_WITH_RANDOM_SECRET_KEY__
 MICROGATEWAY_ENCRYPTION_KEY=CHANGE-ME-generate-with-openssl-rand-base64-24
 
 GATEWAY_MODE=control

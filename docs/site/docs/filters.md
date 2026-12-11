@@ -575,7 +575,7 @@ if is_error(result) {
 
 The default stays as it is because existing scripts don't check for an error value. The error value carries the upstream error text, which can include provider details: put it in a compliance event (seen by admins), not in `output.message`, which reaches the end user.
 
-**Which LLMs a script may call.** `tyk.llm` only calls an LLM that meets all of these conditions. From 2.4.0, any other ID is refused with the error `LLM <id> is not available to this filter`, before any call is made:
+**Which LLMs a script may call.** `tyk.llm` only calls an LLM that meets all of these conditions. From 2.4.0, any other ID is refused, before any call is made, with the error `tyk.llm: this LLM is not available to this filter (it must be active, in the filter's Workspace or the Default one, and have a privacy score at least that of the LLM the filter is screening)`:
 
 - The LLM is active.
 - It is in the filter's Workspace or in the Default Workspace. A filter with no Workspace counts as Default.
@@ -584,7 +584,7 @@ The default stays as it is because existing scripts don't check for an error val
   - **Tool filters:** the tool's privacy score. In a chat, it must also be at least the chat LLM's score.
   - **The filter Test button:** the highest score among the LLMs the filter is attached to. An unsaved script uses the Default Workspace, with no score floor.
 
-The error never says which condition failed. An unknown ID gets the same error.
+The error lists the conditions but never says which one failed or names the LLM. An unknown ID gets the same error.
 
 ::: warning Edge gateways
 On a Microgateway, the LLMs the edge received from the hub carry no Workspace or privacy score. There, a script can call any active LLM that was pushed to that edge, with no Workspace or privacy check. Keep filters that call `tyk.llm` off edges that also serve LLMs the script must not reach.
