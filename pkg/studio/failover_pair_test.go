@@ -107,7 +107,7 @@ func TestFailover_PoolFollowsPromotedStandby(t *testing.T) {
 	pair := containers.StartPostgresPair(t, &containers.PostgresPairConfig{Synchronous: true})
 	ctx := context.Background()
 
-	prev := logger.Log
+	prev := logger.Log.Logger()
 	t.Cleanup(func() { logger.Use(prev) })
 	sink := &lockedLog{}
 	logger.Use(zerolog.New(sink).Level(zerolog.DebugLevel))

@@ -109,7 +109,7 @@ func TestFailover_StartupDoesNotSettleOnAStandby(t *testing.T) {
 
 func captureLog(t *testing.T) *lockedLog {
 	t.Helper()
-	prev := logger.Log
+	prev := logger.Log.Logger()
 	t.Cleanup(func() { logger.Use(prev) })
 	sink := &lockedLog{}
 	logger.Use(zerolog.New(sink).Level(zerolog.DebugLevel))

@@ -22,9 +22,8 @@ type credentialRow struct {
 func logSQL(t *testing.T, l *GormLogger) string {
 	t.Helper()
 	var buf bytes.Buffer
-	prevLog, prevLevel := Log, currentLevel
-	Log, currentLevel = zerolog.New(&buf).Level(zerolog.DebugLevel), zerolog.DebugLevel
-	t.Cleanup(func() { Log, currentLevel = prevLog, prevLevel })
+	restoreLogger(t)
+	Use(zerolog.New(&buf).Level(zerolog.DebugLevel))
 
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: l})
 	if err != nil {
@@ -83,9 +82,8 @@ func TestGormLoggerSQLValuesOptIn(t *testing.T) {
 func logScanSQL(t *testing.T, l *GormLogger, minLevel zerolog.Level) string {
 	t.Helper()
 	var buf bytes.Buffer
-	prevLog, prevLevel := Log, currentLevel
-	Log, currentLevel = zerolog.New(&buf).Level(minLevel), minLevel
-	t.Cleanup(func() { Log, currentLevel = prevLog, prevLevel })
+	restoreLogger(t)
+	Use(zerolog.New(&buf).Level(minLevel))
 
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: l})
 	if err != nil {

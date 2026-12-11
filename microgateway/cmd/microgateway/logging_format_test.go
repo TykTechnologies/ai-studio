@@ -22,7 +22,7 @@ import (
 func restoreLogging(t *testing.T) {
 	t.Helper()
 	prevLogger, prevLevel, prevTimeFormat := log.Logger, zerolog.GlobalLevel(), zerolog.TimeFieldFormat
-	prevStudioLog := logger.Log
+	prevStudioLog := logger.Log.Logger()
 	t.Cleanup(func() {
 		log.Logger = prevLogger
 		zerolog.SetGlobalLevel(prevLevel)
