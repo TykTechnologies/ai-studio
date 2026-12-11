@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -83,8 +84,7 @@ func TestLegacyCompletions_LoggedAndCharged(t *testing.T) {
 	assert.Equal(t, "Bearer primary-vendor-key", calls[0].Headers.Get("Authorization"))
 
 	waitForAnalytics(t, h.db, 1)
-	h.proxy.waitForAnalyzers()
-	require.Len(t, h.proxyLogs(), 1)
+	require.Eventually(t, func() bool { return len(h.proxyLogs()) == 1 }, 5*time.Second, 20*time.Millisecond)
 	recs := h.chatRecords()
 	require.Len(t, recs, 1)
 	// The fake vendor's stream carries no usage, so the inner hop counts

@@ -253,7 +253,10 @@ func TestResponseGuardrail_WholeBodyWithNoTextAppliesFailMode(t *testing.T) {
 					assert.NotContains(t, string(got), "FORBIDDEN")
 				}
 				if !tc.unreadable {
-					h.proxy.waitForAnalyzers()
+					// The handler starts its analysis after the answer is
+					// sent; wait for its proxy log rather than for the
+					// analyzers, whose Add could race the Wait.
+					require.Eventually(t, func() bool { return len(h.proxyLogs()) > 0 }, 5*time.Second, 20*time.Millisecond)
 					time.Sleep(200 * time.Millisecond)
 					assert.False(t, load(), "no guardrail.error")
 					return
