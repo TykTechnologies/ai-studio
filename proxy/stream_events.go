@@ -13,6 +13,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream"
 	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream/eventstreamapi"
+
+	"github.com/TykTechnologies/midsommar/v2/switches"
 )
 
 // Streamed responses reach the gateway in reads of any size, which cut
@@ -607,8 +609,8 @@ type streamText struct {
 	strings.Builder
 	dialect    streamDialect
 	unreadable int
-	// nonText: an event carried a tool call or an image, so a stream with
-	// no text is not unreadable.
+	// nonText: an event carried a tool call, an image or the vendor's
+	// refusal, so a stream with no text is not unreadable.
 	nonText bool
 	// reported: the failure has had its fail mode applied, which is done
 	// once per stream.
@@ -616,6 +618,10 @@ type streamText struct {
 	// held: the bytes of events held until the stream shows text, a tool
 	// call or an image.
 	held []byte
+	// unreadFields: an event before any text carried answer data the
+	// gateway does not read, so a refusal signal does not excuse the
+	// stream's lack of text.
+	unreadFields bool
 	// inReasoning: the text read last was the model's reasoning, so a
 	// newline goes before the answer that follows it, and the other way
 	// round (midsommar-clean-tz79).
@@ -670,6 +676,15 @@ func (s *streamText) observe(ev streamEvent) string {
 		}
 		// OpenAI image generation and edit streams carry images, no text.
 		if strings.HasPrefix(e.Type, "image_generation.") || strings.HasPrefix(e.Type, "image_edit.") {
+			s.nonText = true
+		}
+		// A vendor refusal or filter signal is a known answer with no text
+		// (midsommar-clean-8ytn), unless an event before it carried answer
+		// data the gateway does not read.
+		if switches.UnreadAnswerFields(data) {
+			s.unreadFields = true
+		}
+		if !s.unreadFields && switches.VendorRefusal(data) {
 			s.nonText = true
 		}
 	}

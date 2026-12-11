@@ -225,6 +225,20 @@ func TestResponseGuardrail_WholeBodyWithNoTextAppliesFailMode(t *testing.T) {
 			`{"object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","answer":"FORBIDDEN"},"finish_reason":"stop"}]}`, true},
 		{"anthropic block of an unknown type", models.ANTHROPIC, "/v1/messages", `{"model":"claude","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`,
 			`{"type":"message","role":"assistant","content":[{"type":"text_v9","body":"FORBIDDEN"}]}`, true},
+		// vhgj.237: an empty text field is no text.
+		{"openai empty content and an unknown field", models.OPENAI, "/v1/chat/completions", chatReq,
+			`{"object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"","answer":"FORBIDDEN"},"finish_reason":"stop"}]}`, true},
+		{"anthropic empty text and an unknown block", models.ANTHROPIC, "/v1/messages", `{"model":"claude","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`,
+			`{"type":"message","role":"assistant","content":[{"type":"text","text":""},{"type":"text_v9","body":"FORBIDDEN"}]}`, true},
+		{"openai empty answer, no refusal", models.OPENAI, "/v1/chat/completions", chatReq,
+			`{"object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":""},"finish_reason":"stop"}]}`, true},
+		// 8ytn: a vendor refusal passes as the vendor sent it.
+		{"openai content_filter", models.OPENAI, "/v1/chat/completions", chatReq,
+			`{"object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":null},"finish_reason":"content_filter"}]}`, false},
+		{"gemini SAFETY", models.GOOGLEAI, "/v1beta/models/gemini:generateContent", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`,
+			`{"candidates":[{"finishReason":"SAFETY","safetyRatings":[{"category":"HARM_CATEGORY_DANGEROUS_CONTENT","probability":"HIGH"}]}]}`, false},
+		{"anthropic refusal", models.ANTHROPIC, "/v1/messages", `{"model":"claude","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`,
+			`{"type":"message","role":"assistant","content":[],"stop_reason":"refusal"}`, false},
 		{"openai tool calls only", models.OPENAI, "/v1/chat/completions", chatReq,
 			`{"object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c","type":"function","function":{"name":"f","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`, false},
 		{"embeddings", models.OPENAI, "/v1/embeddings", `{"model":"text-embedding-3-small","input":"hi"}`,
@@ -275,6 +289,55 @@ func TestResponseGuardrail_WholeBodyWithNoTextAppliesFailMode(t *testing.T) {
 		}
 	}
 	assert.Contains(t, scrapePrometheusMetrics(t), "aistudio_guardrail_errors_total")
+}
+
+// 8ytn: a stream that ends with no text but with the vendor's refusal or
+// filter signal passes as the vendor sent it, with no guardrail.error, under
+// closed; an empty stream with no such signal is blocked.
+func TestStreamingGuardrail_VendorRefusalPasses(t *testing.T) {
+	sse := "text/event-stream"
+	chatReq := `{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+	cases := []struct {
+		name, path, req string
+		vendor          models.Vendor
+		body            string
+		blocked         bool
+	}{
+		{"openai content_filter", "/v1/chat/completions", chatReq, models.OPENAI,
+			"data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"content_filter\"}]}\n\ndata: [DONE]\n\n", false},
+		{"gemini SAFETY", "/v1beta/models/m:streamGenerateContent?alt=sse", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, models.GOOGLEAI,
+			"data: {\"candidates\":[{\"finishReason\":\"SAFETY\"}]}\n\n", false},
+		{"anthropic refusal", "/v1/messages", `{"model":"m","stream":true,"max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`, models.ANTHROPIC,
+			"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"role\":\"assistant\"}}\n\n" +
+				"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"}}\n\n" +
+				"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n", false},
+		{"openai empty answer, no refusal", "/v1/chat/completions", chatReq, models.OPENAI,
+			"data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", true},
+		{"content_filter after an unknown field", "/v1/chat/completions", chatReq, models.OPENAI,
+			"data: {\"choices\":[{\"delta\":{\"answer\":\"FORBIDDEN\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"content_filter\"}]}\n\ndata: [DONE]\n\n", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newFailoverHarness(t, dribble(sse, tc.body), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Vendor = tc.vendor
+				primary.Failover = models.LLMFailover{}
+				primary.Filters = []*models.Filter{guardrailWithFailMode("closed")}
+			})
+			resp, got := h.post("/llm/stream/primary"+tc.path, tc.req)
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(got))
+			if tc.blocked {
+				assert.Contains(t, string(got), "blocked by filter")
+				assert.NotContains(t, string(got), "FORBIDDEN")
+				return
+			}
+			assert.Equal(t, tc.body, string(got), "the refusal is relayed as the vendor sent it")
+			require.Eventually(t, func() bool { return len(h.proxyLogs()) > 0 }, 5*time.Second, 20*time.Millisecond)
+			time.Sleep(200 * time.Millisecond)
+			var n int64
+			h.db.Model(&models.ComplianceEvent{}).Where("event_type = ?", "guardrail.error").Count(&n)
+			assert.Zero(t, n, "no guardrail.error")
+		})
+	}
 }
 
 // TAS-94 D3: an upstream that ignores stream:true and answers with one JSON

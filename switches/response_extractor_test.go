@@ -185,14 +185,23 @@ func TestExtractResponseText_NoTextAndUnreadable(t *testing.T) {
 		"google count":                  `{"totalTokens":12}`,
 		"anthropic redacted thinking":   `{"type":"message","content":[{"type":"redacted_thinking","data":"xyz"},{"type":"tool_use","id":"t","name":"x","input":{}}]}`,
 		"responses encrypted reasoning": `{"object":"response","output":[{"type":"reasoning","summary":[],"encrypted_content":"xyz"}]}`,
-		// vhgj.235: a text field read empty, an image or a tool call is
-		// shown, so the body is text-free rather than unreadable.
-		"openai empty answer":         `{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"length"}]}`,
+		// vhgj.235: an image or a tool call is shown, so the body is
+		// text-free rather than unreadable.
 		"openai legacy function call": `{"choices":[{"message":{"role":"assistant","content":null,"function_call":{"name":"f","arguments":"{}"}}}]}`,
 		"openai image":                `{"choices":[{"message":{"role":"assistant","content":null,"images":[{"type":"image_url","image_url":{"url":"data:x"}}]}}]}`,
 		"gemini image":                `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"x"}}]}}]}`,
 		"responses image generation":  `{"object":"response","output":[{"type":"image_generation_call","result":"x"}]}`,
 		"bedrock redacted reasoning":  `{"output":{"message":{"content":[{"reasoningContent":{"redactedContent":"eA=="}}]}}}`,
+		// 8ytn: a vendor refusal or filter signal is a known answer with no
+		// text.
+		"openai content_filter":       `{"choices":[{"index":0,"message":{"role":"assistant","content":null},"finish_reason":"content_filter"}]}`,
+		"azure content_filter, empty": `{"choices":[{"index":0,"message":{"role":"assistant","content":""},"finish_reason":"content_filter"}]}`,
+		"gemini SAFETY":               `{"candidates":[{"finishReason":"SAFETY","safetyRatings":[]}]}`,
+		"gemini RECITATION":           `{"candidates":[{"content":{"role":"model"},"finishReason":"RECITATION"}]}`,
+		"gemini PROHIBITED_CONTENT":   `{"candidates":[{"finishReason":"PROHIBITED_CONTENT"}]}`,
+		"gemini BLOCKLIST":            `{"candidates":[{"finishReason":"BLOCKLIST"}]}`,
+		"gemini SPII":                 `{"candidates":[{"finishReason":"SPII"}]}`,
+		"anthropic refusal":           `{"type":"message","role":"assistant","content":[],"stop_reason":"refusal"}`,
 	}
 	for name, body := range noText {
 		if _, err := ExtractResponseText(models.OPENAI, []byte(body)); !errors.Is(err, ErrNoResponseText) {
@@ -225,6 +234,18 @@ func TestExtractResponseText_NoTextAndUnreadable(t *testing.T) {
 		"bedrock block of unknown shape":     `{"output":{"message":{"content":[{"answer":"SECRET"}]}}}`,
 		"responses item of unknown type":     `{"object":"response","output":[{"type":"message_v2","content":[{"type":"output_text_v2","text":"SECRET"}]}]}`,
 		"empty generations":                  `{"generations":[]}`,
+		// vhgj.237: an empty text field is no text, so the answer in an
+		// unknown field beside it is not passed as text-free, and neither is
+		// a plain empty answer with no refusal signal.
+		"openai empty content and an unknown field": `{"choices":[{"message":{"role":"assistant","content":"","answer":"SECRET"}}]}`,
+		"anthropic empty text and an unknown block": `{"type":"message","content":[{"type":"text","text":""},{"type":"text_v9","body":"SECRET"}]}`,
+		"openai empty answer":                       `{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"stop"}]}`,
+		"gemini empty text":                         `{"candidates":[{"content":{"parts":[{"text":""}]},"finishReason":"STOP"}]}`,
+		// 8ytn: a refusal signal does not excuse answer data the gateway
+		// does not read.
+		"content_filter with an unknown field": `{"choices":[{"message":{"role":"assistant","content":null,"answer":"SECRET"},"finish_reason":"content_filter"}]}`,
+		"gemini SAFETY with an unknown part":   `{"candidates":[{"content":{"parts":[{"body":"SECRET"}]},"finishReason":"SAFETY"}]}`,
+		"anthropic refusal with unknown block": `{"type":"message","content":[{"type":"text_v9","body":"SECRET"}],"stop_reason":"refusal"}`,
 	}
 	for name, body := range unreadable {
 		_, err := ExtractResponseText(models.OPENAI, []byte(body))
