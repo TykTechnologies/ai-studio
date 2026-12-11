@@ -335,9 +335,29 @@ func (t *textReading) parts(parts []json.RawMessage) bool {
 // as text-free (TAS-94 vhgj.232).
 func partsText(parts []json.RawMessage) (text string, shown, ok bool) {
 	var b strings.Builder
+	inReasoning := false
+	// write adds a part's text. A newline goes between reasoning and the
+	// answer, either way round, so a detector sees where one ends: a secret
+	// at the end of the reasoning does not run into the answer
+	// (midsommar-clean-tz79). Parts of one kind are joined as they came.
+	write := func(s *string, reasoning bool) {
+		if s == nil {
+			return
+		}
+		shown = true
+		if *s == "" {
+			return
+		}
+		if b.Len() > 0 && reasoning != inReasoning {
+			b.WriteByte('\n')
+		}
+		b.WriteString(*s)
+		inReasoning = reasoning
+	}
 	for _, raw := range parts {
 		var p struct {
 			Type             string  `json:"type"`
+			Thought          bool    `json:"thought"`
 			Text             *string `json:"text"`
 			Refusal          *string `json:"refusal"`
 			Thinking         *string `json:"thinking"`
@@ -355,12 +375,11 @@ func partsText(parts []json.RawMessage) (text string, shown, ok bool) {
 		if json.Unmarshal(raw, &p) != nil {
 			return "", false, false
 		}
-		for _, s := range []*string{p.Thinking, reasoningText(p.ReasoningContent), p.Text, p.Refusal} {
-			if s != nil {
-				b.WriteString(*s)
-				shown = true
-			}
-		}
+		write(p.Thinking, true)
+		write(reasoningText(p.ReasoningContent), true)
+		// A Gemini thought part's text is reasoning.
+		write(p.Text, p.Thought)
+		write(p.Refusal, false)
 		if strings.HasSuffix(p.Type, "tool_use") || p.Type == "image" || p.Type == "redacted_thinking" || p.ReasoningContent != nil ||
 			present(p.ToolUse) || present(p.FunctionCall) || present(p.InlineData) || present(p.FileData) || present(p.Image) {
 			shown = true

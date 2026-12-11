@@ -2,6 +2,7 @@ package switches
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -103,7 +104,7 @@ func TestExtractResponseText_Reasoning(t *testing.T) {
 		name, vendor, body, want string
 	}{
 		{"anthropic thinking and a tool call", "anthropic", `{"type":"message","content":[{"type":"thinking","thinking":"SECRET thought","signature":"s"},{"type":"tool_use","id":"t","name":"x","input":{}}]}`, "SECRET thought"},
-		{"anthropic thinking and text", "anthropic", `{"type":"message","content":[{"type":"thinking","thinking":"SECRET ","signature":"s"},{"type":"text","text":"answer"}]}`, "SECRET answer"},
+		{"anthropic thinking and text", "anthropic", `{"type":"message","content":[{"type":"thinking","thinking":"SECRET ","signature":"s"},{"type":"text","text":"answer"}]}`, "SECRET \nanswer"},
 		{"deepseek/vllm reasoning_content", "openai", `{"choices":[{"message":{"role":"assistant","reasoning_content":"SECRET reasoning","content":"answer"}}]}`, "SECRET reasoning\nanswer"},
 		{"reasoning_content only", "openai", `{"choices":[{"message":{"role":"assistant","reasoning_content":"SECRET reasoning","content":null}}]}`, "SECRET reasoning"},
 		{"ollama /v1 reasoning", "ollama", `{"choices":[{"message":{"role":"assistant","reasoning":"SECRET reasoning","content":""}}]}`, "SECRET reasoning"},
@@ -113,6 +114,43 @@ func TestExtractResponseText_Reasoning(t *testing.T) {
 		{"responses reasoning text", "openai", `{"object":"response","output":[{"type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"SECRET raw"}]}]}`, "SECRET raw"},
 		{"bedrock converse reasoning", "bedrock", `{"output":{"message":{"content":[{"reasoningContent":{"reasoningText":{"text":"SECRET reasoning","signature":"s"}}},{"toolUse":{"toolUseId":"t","name":"f","input":{}}}]}}}`, "SECRET reasoning"},
 		{"gemini thought", "google_ai", `{"candidates":[{"content":{"parts":[{"text":"SECRET thought","thought":true},{"functionCall":{"name":"f","args":{}}}]}}]}`, "SECRET thought"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ExtractResponseText(models.Vendor(tc.vendor), []byte(tc.body))
+			if err != nil {
+				t.Fatalf("error: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Reasoning and the answer are joined with a newline, so a detector
+// anchored on a word boundary sees a secret at the end of the reasoning
+// (midsommar-clean-tz79). Parts of one kind are joined as they came.
+func TestExtractResponseText_ReasoningAnswerBoundary(t *testing.T) {
+	token := "ghp_" + strings.Repeat("aB3", 12)
+	cases := []struct {
+		name, vendor, body, want string
+	}{
+		{"anthropic thinking then text", "anthropic",
+			`{"type":"message","content":[{"type":"thinking","thinking":"key ` + token + `","signature":"s"},{"type":"text","text":"all fine here"}]}`,
+			"key " + token + "\nall fine here"},
+		{"gemini thought then answer", "google_ai",
+			`{"candidates":[{"content":{"parts":[{"text":"key ` + token + `","thought":true},{"text":"all fine here"}]}}]}`,
+			"key " + token + "\nall fine here"},
+		{"bedrock reasoning then text", "bedrock",
+			`{"output":{"message":{"content":[{"reasoningContent":{"reasoningText":{"text":"key ` + token + `"}}},{"text":"all fine here"}]}}}`,
+			"key " + token + "\nall fine here"},
+		{"answer then reasoning", "anthropic",
+			`{"type":"message","content":[{"type":"text","text":"key ` + token + `"},{"type":"thinking","thinking":"more","signature":"s"}]}`,
+			"key " + token + "\nmore"},
+		{"text parts of one kind", "anthropic",
+			`{"type":"message","content":[{"type":"text","text":"ghp_"},{"type":"text","text":"rest"}]}`,
+			"ghp_rest"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
