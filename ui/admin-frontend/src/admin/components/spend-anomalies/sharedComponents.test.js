@@ -92,6 +92,27 @@ describe("chips", () => {
   });
 });
 
+describe("chip contrast (TAS-66 QA)", () => {
+  const { ThemeProvider, createTheme, getContrastRatio } = jest.requireActual("@mui/material/styles");
+  const themes = { light: createTheme({ palette: { mode: "light" } }), dark: createTheme({ palette: { mode: "dark" } }) };
+
+  // The filled chips' text against their fill must meet WCAG AA for small text.
+  it.each(["light", "dark"])("every filled chip reaches 4.5:1 in the %s theme", (mode) => {
+    render(
+      <ThemeProvider theme={themes[mode]}>
+        <SeverityChip severity="high" />
+        <StatusChip status="acknowledged" />
+      </ThemeProvider>,
+    );
+    for (const text of ["High", "Acknowledged"]) {
+      const chip = screen.getByText(text).closest(".MuiChip-root");
+      const style = window.getComputedStyle(chip);
+      expect(style.backgroundColor).not.toBe("");
+      expect(getContrastRatio(style.color, style.backgroundColor)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});
+
 describe("AnomalyChart colors", () => {
   it("takes the line colors from the theme, so dark mode keeps their contrast", () => {
     const { ThemeProvider, createTheme } = jest.requireActual("@mui/material/styles");

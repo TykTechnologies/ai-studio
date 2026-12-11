@@ -186,7 +186,18 @@ const AnomalyDrawer = ({ id, onClose, onChanged }) => {
       anchor="right"
       open={Boolean(id)}
       onClose={onClose}
-      PaperProps={{ role: "dialog", "aria-labelledby": "spend-anomaly-drawer-title", sx: { width: { xs: "100%", md: 720 }, p: 3 } }}
+      // The top nav sits above drawers; start below it so the title and Close show.
+      PaperProps={{
+        role: "dialog",
+        "aria-labelledby": "spend-anomaly-drawer-title",
+        "data-testid": "spend-anomaly-drawer",
+        sx: {
+          width: { xs: "100%", md: 720 },
+          p: 3,
+          top: "var(--studio-header-height)",
+          height: "calc(100% - var(--studio-header-height))",
+        },
+      }}
     >
       <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 2 }}>
         <Typography id="spend-anomaly-drawer-title" variant="h5" component="h2">
