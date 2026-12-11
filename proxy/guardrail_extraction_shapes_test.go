@@ -78,9 +78,21 @@ func TestResponseGuardrail_EveryWholeShape(t *testing.T) {
 		{"ollama native generate", models.OLLAMA, "/api/generate", `{"model":"llama3","stream":false,"prompt":"hi"}`,
 			func(s string) string { return `{"model":"llama3","response":"` + s + `","done":true}` }},
 		{"anthropic messages", models.ANTHROPIC, "/v1/messages", `{"model":"claude","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`,
-			func(s string) string { return `{"type":"message","role":"assistant","content":[{"type":"text","text":"` + s + `"}]}` }},
+			func(s string) string {
+				return `{"type":"message","role":"assistant","content":[{"type":"text","text":"` + s + `"}]}`
+			}},
+		{"anthropic thinking with a tool call", models.ANTHROPIC, "/v1/messages", `{"model":"claude","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`,
+			func(s string) string {
+				return `{"type":"message","role":"assistant","content":[{"type":"thinking","thinking":"` + s + `","signature":"sig"},{"type":"tool_use","id":"t1","name":"f","input":{}}]}`
+			}},
+		{"deepseek reasoning_content", models.OPENAI, "/v1/chat/completions", `{"model":"deepseek-reasoner","messages":[{"role":"user","content":"hi"}]}`,
+			func(s string) string {
+				return `{"choices":[{"message":{"role":"assistant","reasoning_content":"` + s + `","content":"ok"}}]}`
+			}},
 		{"google generateContent", models.GOOGLEAI, "/v1beta/models/gemini:generateContent", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`,
-			func(s string) string { return `{"candidates":[{"content":{"role":"model","parts":[{"text":"` + s + `"}]}}]}` }},
+			func(s string) string {
+				return `{"candidates":[{"content":{"role":"model","parts":[{"text":"` + s + `"}]}}]}`
+			}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -180,6 +192,10 @@ func TestStreamingGuardrail_UnreadableAppliesFailMode(t *testing.T) {
 					assert.Equal(t, "critical", errs[0].Severity)
 					assert.Contains(t, string(got), blockMarker)
 					assert.NotContains(t, string(got), "SECRET", "the unreadable event is never sent")
+					// Text the gateway cannot read never reaches the client
+					// before the decision (vhgj.230): the stream's events are
+					// held until it shows text.
+					assert.NotContains(t, string(got), "FORBIDDEN", "the unread text is never sent")
 				}
 			})
 		}
@@ -345,4 +361,150 @@ func TestStreamingGuardrail_CompressedUpstream(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.NotContains(t, string(got), "FORBIDDEN")
 	assert.Contains(t, string(got), `"message":"Response blocked by filter`)
+}
+
+// TAS-94 vhgj.230/D3: a JSON answer to a streaming request is screened whole
+// whatever its Content-Type, unless that is a stream's: labelled
+// text/plain, octet-stream or nothing it answers 400 when flagged, and none
+// of it reaches the client. Under an NDJSON Content-Type it is read as a
+// stream: its message is read, so a flagged one is blocked in either fail
+// mode, and one the gateway cannot read is held, then blocked under closed.
+func TestStreamingGuardrail_PlainJSONAnyContentType(t *testing.T) {
+	const flagged = `{"id":"chatcmpl-1","object":"chat.completion","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"FORBIDDEN text"},"finish_reason":"stop"}]}` + "\n"
+	req := `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+	serve := func(contentType *string, body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if contentType == nil {
+				w.Header()["Content-Type"] = nil // no Content-Type, and no sniffing
+			} else {
+				w.Header().Set("Content-Type", *contentType)
+			}
+			_, _ = w.Write([]byte(body))
+		}
+	}
+	ct := func(s string) *string { return &s }
+	for _, tc := range []struct {
+		name        string
+		contentType *string
+	}{{"text/plain", ct("text/plain; charset=utf-8")}, {"octet-stream", ct("application/octet-stream")}, {"none", nil}} {
+		for _, mode := range []string{"", "open"} {
+			t.Run(tc.name+"/fail_mode="+mode, func(t *testing.T) {
+				h := newFailoverHarness(t, serve(tc.contentType, flagged), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+					primary.Failover = models.LLMFailover{}
+					primary.Filters = []*models.Filter{guardrailWithFailMode(mode)}
+				})
+				resp, got := h.post("/llm/stream/primary/v1/chat/completions", req)
+				assert.Equal(t, http.StatusBadRequest, resp.StatusCode, string(got))
+				assert.NotContains(t, string(got), "FORBIDDEN")
+			})
+		}
+	}
+
+	ndjson := ct("application/x-ndjson")
+	for _, mode := range []string{"", "closed", "open"} {
+		t.Run("x-ndjson flagged/fail_mode="+mode, func(t *testing.T) {
+			h := newFailoverHarness(t, serve(ndjson, flagged), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Failover = models.LLMFailover{}
+				primary.Filters = []*models.Filter{guardrailWithFailMode(mode)}
+			})
+			_, got := h.post("/llm/stream/primary/v1/chat/completions", req)
+			assert.NotContains(t, string(got), "FORBIDDEN")
+			assert.Contains(t, string(got), "Response blocked by filter")
+		})
+	}
+	t.Run("x-ndjson unreadable/fail_mode=closed", func(t *testing.T) {
+		h := newFailoverHarness(t, serve(ndjson, `{"answer":"FORBIDDEN"}`+"\n"), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+			primary.Failover = models.LLMFailover{}
+			primary.Filters = []*models.Filter{guardrailWithFailMode("closed")}
+		})
+		_, got := h.post("/llm/stream/primary/v1/chat/completions", req)
+		assert.NotContains(t, string(got), "FORBIDDEN")
+		assert.Contains(t, string(got), "Response blocked by filter")
+	})
+}
+
+// TAS-94 vhgj.231: model reasoning reaches the client like the answer, so a
+// stream's reasoning is screened like its text, in every vendor's shape,
+// and a stream of reasoning only is not text-free. The flagged reasoning
+// never reaches the client.
+func TestStreamingGuardrail_Reasoning(t *testing.T) {
+	sse := "text/event-stream"
+	chatReq := `{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+	cases := []struct {
+		name, contentType, path, req string
+		vendor                       models.Vendor
+		body                         string
+	}{
+		{"anthropic thinking_delta", sse, "/v1/messages", `{"model":"m","stream":true,"max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`, models.ANTHROPIC,
+			"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"role\":\"assistant\"}}\n\n" +
+				"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"FORBIDDEN\"}}\n\n" +
+				"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"},
+		{"openai-compatible reasoning_content", sse, "/v1/chat/completions", chatReq, models.OPENAI,
+			"data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"reasoning_content\":\"FORBIDDEN\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"},
+		{"openai-compatible reasoning", sse, "/v1/chat/completions", chatReq, models.OLLAMA,
+			"data: {\"choices\":[{\"delta\":{\"reasoning\":\"FORBIDDEN\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"},
+		{"ollama native thinking", "application/x-ndjson", "/api/chat", chatReq, models.OLLAMA,
+			"{\"message\":{\"role\":\"assistant\",\"thinking\":\"FORBIDDEN\",\"content\":\"\"},\"done\":false}\n{\"done\":true}\n"},
+		{"ollama native generate thinking", "application/x-ndjson", "/api/generate", `{"model":"m","stream":true,"prompt":"hi"}`, models.OLLAMA,
+			"{\"thinking\":\"FORBIDDEN\",\"response\":\"\",\"done\":false}\n{\"done\":true}\n"},
+		{"responses reasoning summary", sse, "/v1/responses", `{"model":"m","stream":true,"input":"hi"}`, models.OPENAI,
+			"event: response.reasoning_summary_text.delta\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"FORBIDDEN\"}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{}}\n\n"},
+		{"gemini thought", sse, "/v1beta/models/m:streamGenerateContent?alt=sse", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, models.GOOGLEAI,
+			"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"FORBIDDEN\",\"thought\":true}]}}]}\n\ndata: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}\n\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newFailoverHarness(t, dribble(tc.contentType, tc.body), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Vendor = tc.vendor
+				primary.Failover = models.LLMFailover{}
+				// Open: only reading the reasoning can block it (a stream
+				// with no text would pass).
+				primary.Filters = []*models.Filter{guardrailWithFailMode("open")}
+			})
+			resp, got := h.post("/llm/stream/primary"+tc.path, tc.req)
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(got))
+			assert.NotContains(t, string(got), "FORBIDDEN")
+			assert.Contains(t, string(got), "blocked by filter")
+		})
+	}
+
+	t.Run("bedrock reasoningContent", func(t *testing.T) {
+		var s []byte
+		s = append(s, bedrockFrame(t, "messageStart", map[string]any{"role": "assistant"})...)
+		s = append(s, bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"reasoningContent": map[string]any{"text": "FORBIDDEN"}}})...)
+		s = append(s, bedrockFrame(t, "contentBlockStop", map[string]any{"contentBlockIndex": 0})...)
+		s = append(s, bedrockFrame(t, "messageStop", map[string]any{"stopReason": "end_turn"})...)
+		s = append(s, bedrockFrame(t, "metadata", map[string]any{"usage": map[string]any{"inputTokens": 1, "outputTokens": 1, "totalTokens": 2}})...)
+		h := bedrockHarness(t, &bedrockRecorder{reply: s}, guardrailWithFailMode("open"))
+		resp, got := h.postBedrock("/llm/stream/primary/model/anthropic.claude-3/converse-stream", `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(got))
+		assert.NotContains(t, string(got), "FORBIDDEN")
+		assert.Contains(t, string(got), "blocked by filter")
+	})
+}
+
+// vhgj.230 on the native Bedrock stream: under fail_mode closed, a Converse
+// stream whose text is in a field the gateway does not read is held, then
+// blocked at its end: none of it reaches the client.
+func TestBedrockStream_UnreadTextHeldUnderClosed(t *testing.T) {
+	var s []byte
+	s = append(s, bedrockFrame(t, "messageStart", map[string]any{"role": "assistant"})...)
+	s = append(s, bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"citation": map[string]any{"text": "FORBIDDEN"}}})...)
+	s = append(s, bedrockFrame(t, "contentBlockStop", map[string]any{"contentBlockIndex": 0})...)
+	s = append(s, bedrockFrame(t, "messageStop", map[string]any{"stopReason": "end_turn"})...)
+	s = append(s, bedrockFrame(t, "metadata", map[string]any{"usage": map[string]any{"inputTokens": 1, "outputTokens": 1, "totalTokens": 2}})...)
+	for _, mode := range []string{"closed", "open"} {
+		h := bedrockHarness(t, &bedrockRecorder{reply: s}, guardrailWithFailMode(mode))
+		resp, got := h.postBedrock("/llm/stream/primary/model/anthropic.claude-3/converse-stream", `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(got))
+		if mode == "closed" {
+			assert.NotContains(t, string(got), "FORBIDDEN")
+			assert.NotContains(t, string(got), "messageStart", "nothing is released before the decision")
+			assert.Contains(t, string(got), "validationException")
+		} else {
+			// Open: the stream passes once it has ended.
+			assert.Contains(t, string(got), "FORBIDDEN")
+			assert.NotContains(t, string(got), "validationException")
+		}
+	}
 }

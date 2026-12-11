@@ -31,14 +31,17 @@ func bedrockInvokeStream(path string) bool {
 }
 
 // plainJSONAnswer reports a response to a streaming request that is one JSON
-// object rather than a stream (TAS-94 D3): a JSON Content-Type (not NDJSON)
-// and a body that opens with "{". Google's streamGenerateContent without
-// alt=sse is also JSON, but an array, and stays a stream. whole is true with
-// the body read in full; otherwise resp.Body is left to be read as a stream
-// (replaced by a reader holding what was peeked).
+// object rather than a stream (TAS-94 D3): a body that opens with "{" under
+// any Content-Type but a stream's (SSE, NDJSON, the AWS event stream), so a
+// JSON answer labelled text/plain, octet-stream or nothing is screened whole
+// too (vhgj.230). An SSE body opens with a field name, never "{". Google's
+// streamGenerateContent without alt=sse is JSON, but an array, and stays a
+// stream. whole is true with the body read in full; otherwise resp.Body is
+// left to be read as a stream (replaced by a reader holding what was
+// peeked).
 func plainJSONAnswer(resp *http.Response) (body []byte, whole bool, err error) {
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
-	if !strings.Contains(ct, "json") || strings.Contains(ct, "ndjson") || strings.Contains(ct, "event-stream") {
+	if strings.Contains(ct, "ndjson") || strings.Contains(ct, "event-stream") || strings.Contains(ct, "eventstream") {
 		return nil, false, nil
 	}
 	br := bufio.NewReader(resp.Body)
@@ -321,7 +324,9 @@ func (f *eventFramer) arrayEvents() []streamEvent {
 // vertex, ollama).
 type streamDialect string
 
-// text is the response text an event carries.
+// text is the response text an event carries, the model's reasoning
+// included: it reaches the client like the answer, so it is screened like
+// the answer (TAS-94 vhgj.231).
 func (d streamDialect) text(ev streamEvent) string {
 	if len(ev.data) == 0 || ev.data[0] != '{' {
 		return ""
@@ -332,11 +337,14 @@ func (d streamDialect) text(ev streamEvent) string {
 		}
 		var e struct {
 			Delta struct {
-				Text string `json:"text"`
+				Text             string `json:"text"`
+				ReasoningContent struct {
+					Text string `json:"text"`
+				} `json:"reasoningContent"`
 			} `json:"delta"`
 		}
 		_ = json.Unmarshal(ev.data, &e)
-		return e.Delta.Text
+		return e.Delta.ReasoningContent.Text + e.Delta.Text
 	}
 	var m map[string]json.RawMessage
 	if json.Unmarshal(ev.data, &m) != nil {
@@ -354,7 +362,8 @@ func (d streamDialect) text(ev streamEvent) string {
 	// Responses events name themselves in type, whatever the vendor path.
 	if t := str(m["type"]); strings.HasPrefix(t, "response.") {
 		switch t {
-		case "response.output_text.delta", "response.refusal.delta":
+		case "response.output_text.delta", "response.refusal.delta",
+			"response.reasoning_summary_text.delta", "response.reasoning_text.delta":
 			return str(m["delta"])
 		}
 		return ""
@@ -365,12 +374,16 @@ func (d streamDialect) text(ev streamEvent) string {
 			return ""
 		}
 		var delta struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			Thinking string `json:"thinking"`
 		}
 		_ = json.Unmarshal(m["delta"], &delta)
-		if delta.Type == "text_delta" {
+		switch delta.Type {
+		case "text_delta":
 			return delta.Text
+		case "thinking_delta":
+			return delta.Thinking
 		}
 		return ""
 	case "google_ai", "vertex":
@@ -378,8 +391,7 @@ func (d streamDialect) text(ev streamEvent) string {
 			Candidates []struct {
 				Content struct {
 					Parts []struct {
-						Text    string `json:"text"`
-						Thought bool   `json:"thought"`
+						Text string `json:"text"`
 					} `json:"parts"`
 				} `json:"content"`
 			} `json:"candidates"`
@@ -387,42 +399,56 @@ func (d streamDialect) text(ev streamEvent) string {
 		_ = json.Unmarshal(ev.data, &c)
 		var b strings.Builder
 		for _, cand := range c.Candidates {
+			// Thought parts (thought: true) included.
 			for _, p := range cand.Content.Parts {
-				if !p.Thought {
-					b.WriteString(p.Text)
-				}
+				b.WriteString(p.Text)
 			}
 		}
 		return b.String()
 	}
 	// OpenAI chat completions, and Ollama (native: message.content or
-	// response; its OpenAI-compatible endpoint streams chat chunks).
+	// response, with its reasoning in thinking; its OpenAI-compatible
+	// endpoint streams chat chunks). Reasoning comes as reasoning_content
+	// (DeepSeek, vLLM) or reasoning (Ollama /v1, OpenRouter).
+	type chatMessage struct {
+		ReasoningContent string `json:"reasoning_content"`
+		Reasoning        string `json:"reasoning"`
+		Thinking         string `json:"thinking"`
+		Content          string `json:"content"`
+		Refusal          string `json:"refusal"`
+	}
+	write := func(b *strings.Builder, msg chatMessage) {
+		b.WriteString(msg.ReasoningContent)
+		b.WriteString(msg.Reasoning)
+		b.WriteString(msg.Thinking)
+		b.WriteString(msg.Content)
+		b.WriteString(msg.Refusal)
+	}
+	var b strings.Builder
 	if raw, ok := m["choices"]; ok {
-		// A text completions stream (/v1/completions) carries choices[].text.
+		// A text completions stream (/v1/completions) carries choices[].text,
+		// and a whole chat completion (an upstream that ignored stream:true
+		// with a stream Content-Type) a message.
 		var choices []struct {
-			Delta struct {
-				Content string `json:"content"`
-				Refusal string `json:"refusal"`
-			} `json:"delta"`
-			Text string `json:"text"`
+			Delta   chatMessage `json:"delta"`
+			Message chatMessage `json:"message"`
+			Text    string      `json:"text"`
 		}
 		_ = json.Unmarshal(raw, &choices)
-		var b strings.Builder
 		for _, ch := range choices {
-			b.WriteString(ch.Delta.Content)
-			b.WriteString(ch.Delta.Refusal)
+			write(&b, ch.Delta)
+			write(&b, ch.Message)
 			b.WriteString(ch.Text)
 		}
 		return b.String()
 	}
 	if raw, ok := m["message"]; ok {
-		var msg struct {
-			Content string `json:"content"`
-		}
+		var msg chatMessage
 		_ = json.Unmarshal(raw, &msg)
-		return msg.Content
+		write(&b, msg)
+		return b.String()
 	}
-	return str(m["response"])
+	return str(m["thinking"]) + str(m["response"])
 }
 
 // marksItsEnd reports a dialect whose streams end with an event saying so
@@ -552,6 +578,12 @@ func (d streamDialect) blockEvent(f *eventFramer, msg string) []byte {
 // ends with no text and no tool call or image has text the gateway did not
 // find. Either is an extraction failure, which a response guardrail decides
 // by its fail mode, as on a whole response.
+//
+// Until a stream shows text, a tool call or an image, its events are held
+// (release): what the gateway has read so far could be text it cannot see,
+// so nothing reaches the client before the end-of-stream decision on a
+// stream that never shows any (TAS-94 vhgj.230). Leading events with no
+// text (a role, a message start) cost no visible latency.
 type streamText struct {
 	strings.Builder
 	dialect    streamDialect
@@ -562,6 +594,32 @@ type streamText struct {
 	// reported: the failure has had its fail mode applied, which is done
 	// once per stream.
 	reported bool
+	// held: the bytes of events held until the stream shows text, a tool
+	// call or an image.
+	held []byte
+}
+
+// release returns the bytes to send for events the filters have passed:
+// none while the stream has shown no text, tool call or image (they are
+// held), and then what was held followed by b.
+func (s *streamText) release(b []byte) []byte {
+	if s.Len() == 0 && !s.nonText {
+		s.held = append(s.held, b...)
+		return nil
+	}
+	if s.held != nil {
+		b = append(s.held, b...)
+		s.held = nil
+	}
+	return b
+}
+
+// takeHeld returns what is still held, once the stream has ended and the
+// final filters have passed it.
+func (s *streamText) takeHeld() []byte {
+	b := s.held
+	s.held = nil
+	return b
 }
 
 func newStreamText(d streamDialect) *streamText { return &streamText{dialect: d} }
@@ -581,8 +639,16 @@ func (s *streamText) observe(ev streamEvent) string {
 		}
 		_ = json.Unmarshal(data, &e)
 		ops, _ := s.dialect.callOps(ev)
+		for _, op := range ops {
+			// A block's stop alone is no call: a text block stops too.
+			if op.start || op.name != "" || op.args != "" {
+				s.nonText = true
+			}
+		}
 		// OpenAI image generation and edit streams carry images, no text.
-		s.nonText = len(ops) > 0 || strings.HasPrefix(e.Type, "image_generation.") || strings.HasPrefix(e.Type, "image_edit.")
+		if strings.HasPrefix(e.Type, "image_generation.") || strings.HasPrefix(e.Type, "image_edit.") {
+			s.nonText = true
+		}
 	}
 	t := s.dialect.text(ev)
 	s.WriteString(t)

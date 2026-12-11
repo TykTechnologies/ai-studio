@@ -8,8 +8,8 @@ import (
 )
 
 // A buffered OpenAI Responses API answer has output items, not choices. Its
-// text (output_text, and a refusal) must reach response filters, in order;
-// tool calls and reasoning are not text.
+// text (output_text, a refusal, and reasoning summaries) must reach response
+// filters, in order; tool calls are not text.
 func TestExtractResponseText_OpenAIResponses(t *testing.T) {
 	body := `{"id":"resp_1","object":"response","status":"completed","output":[
 		{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"thinking"}]},
@@ -23,7 +23,7 @@ func TestExtractResponseText_OpenAIResponses(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", vendor, err)
 		}
-		if want := "First part. Second part.\nI can't help with that."; got != want {
+		if want := "thinking\nFirst part. Second part.\nI can't help with that."; got != want {
 			t.Errorf("%s: got %q, want %q", vendor, got, want)
 		}
 	}
@@ -94,24 +94,59 @@ func TestExtractResponseText_EveryShape(t *testing.T) {
 	}
 }
 
+// Model reasoning reaches the client like the answer, so it is read like
+// the answer, in every vendor's shape, and an answer of reasoning only is
+// not text-free (TAS-94 vhgj.231). Redacted and encrypted reasoning has no
+// text.
+func TestExtractResponseText_Reasoning(t *testing.T) {
+	cases := []struct {
+		name, vendor, body, want string
+	}{
+		{"anthropic thinking and a tool call", "anthropic", `{"type":"message","content":[{"type":"thinking","thinking":"SECRET thought","signature":"s"},{"type":"tool_use","id":"t","name":"x","input":{}}]}`, "SECRET thought"},
+		{"anthropic thinking and text", "anthropic", `{"type":"message","content":[{"type":"thinking","thinking":"SECRET ","signature":"s"},{"type":"text","text":"answer"}]}`, "SECRET answer"},
+		{"deepseek/vllm reasoning_content", "openai", `{"choices":[{"message":{"role":"assistant","reasoning_content":"SECRET reasoning","content":"answer"}}]}`, "SECRET reasoning\nanswer"},
+		{"reasoning_content only", "openai", `{"choices":[{"message":{"role":"assistant","reasoning_content":"SECRET reasoning","content":null}}]}`, "SECRET reasoning"},
+		{"ollama /v1 reasoning", "ollama", `{"choices":[{"message":{"role":"assistant","reasoning":"SECRET reasoning","content":""}}]}`, "SECRET reasoning"},
+		{"ollama native chat thinking", "ollama", `{"model":"m","message":{"role":"assistant","thinking":"SECRET thinking","content":""},"done":true}`, "SECRET thinking"},
+		{"ollama native generate thinking", "ollama", `{"model":"m","thinking":"SECRET thinking","response":"","done":true}`, "SECRET thinking"},
+		{"responses reasoning summary", "openai", `{"object":"response","output":[{"type":"reasoning","summary":[{"type":"summary_text","text":"SECRET summary"}]},{"type":"function_call","call_id":"c","name":"f","arguments":"{}"}]}`, "SECRET summary"},
+		{"responses reasoning text", "openai", `{"object":"response","output":[{"type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"SECRET raw"}]}]}`, "SECRET raw"},
+		{"bedrock converse reasoning", "bedrock", `{"output":{"message":{"content":[{"reasoningContent":{"reasoningText":{"text":"SECRET reasoning","signature":"s"}}},{"toolUse":{"toolUseId":"t","name":"f","input":{}}}]}}}`, "SECRET reasoning"},
+		{"gemini thought", "google_ai", `{"candidates":[{"content":{"parts":[{"text":"SECRET thought","thought":true},{"functionCall":{"name":"f","args":{}}}]}}]}`, "SECRET thought"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ExtractResponseText(models.Vendor(tc.vendor), []byte(tc.body))
+			if err != nil {
+				t.Fatalf("error: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // A body of a known shape with no text is ErrNoResponseText (not
 // unreadable); a body the gateway does not know is an error that is not
 // ErrNoResponseText, so a response guardrail applies its fail mode to it.
 func TestExtractResponseText_NoTextAndUnreadable(t *testing.T) {
 	noText := map[string]string{
-		"openai tool calls":     `{"choices":[{"message":{"content":null,"tool_calls":[{"id":"c","type":"function","function":{"name":"f","arguments":"{}"}}]}}]}`,
-		"anthropic tool use":    `{"type":"message","content":[{"type":"tool_use","id":"t","name":"x","input":{}}]}`,
-		"google function call":  `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"f","args":{}}}]}}]}`,
-		"google prompt blocked": `{"promptFeedback":{"blockReason":"SAFETY"}}`,
-		"bedrock tool use":      `{"output":{"message":{"content":[{"toolUse":{"toolUseId":"t","name":"f","input":{}}}]}}}`,
-		"embeddings":            `{"object":"list","data":[{"object":"embedding","embedding":[0.1,0.2],"index":0}]}`,
-		"ollama embed":          `{"model":"m","embeddings":[[0.1]]}`,
-		"google embed":          `{"embedding":{"values":[0.1]}}`,
-		"model list":            `{"object":"list","data":[{"id":"gpt-4o","object":"model"}]}`,
-		"google model list":     `{"models":[{"name":"models/gemini"}]}`,
-		"moderation":            `{"id":"m","results":[{"flagged":false,"categories":{}}]}`,
-		"anthropic count":       `{"input_tokens":12}`,
-		"google count":          `{"totalTokens":12}`,
+		"openai tool calls":             `{"choices":[{"message":{"content":null,"tool_calls":[{"id":"c","type":"function","function":{"name":"f","arguments":"{}"}}]}}]}`,
+		"anthropic tool use":            `{"type":"message","content":[{"type":"tool_use","id":"t","name":"x","input":{}}]}`,
+		"google function call":          `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"f","args":{}}}]}}]}`,
+		"google prompt blocked":         `{"promptFeedback":{"blockReason":"SAFETY"}}`,
+		"bedrock tool use":              `{"output":{"message":{"content":[{"toolUse":{"toolUseId":"t","name":"f","input":{}}}]}}}`,
+		"embeddings":                    `{"object":"list","data":[{"object":"embedding","embedding":[0.1,0.2],"index":0}]}`,
+		"ollama embed":                  `{"model":"m","embeddings":[[0.1]]}`,
+		"google embed":                  `{"embedding":{"values":[0.1]}}`,
+		"model list":                    `{"object":"list","data":[{"id":"gpt-4o","object":"model"}]}`,
+		"google model list":             `{"models":[{"name":"models/gemini"}]}`,
+		"moderation":                    `{"id":"m","results":[{"flagged":false,"categories":{}}]}`,
+		"anthropic count":               `{"input_tokens":12}`,
+		"google count":                  `{"totalTokens":12}`,
+		"anthropic redacted thinking":   `{"type":"message","content":[{"type":"redacted_thinking","data":"xyz"},{"type":"tool_use","id":"t","name":"x","input":{}}]}`,
+		"responses encrypted reasoning": `{"object":"response","output":[{"type":"reasoning","summary":[],"encrypted_content":"xyz"}]}`,
 	}
 	for name, body := range noText {
 		if _, err := ExtractResponseText(models.OPENAI, []byte(body)); !errors.Is(err, ErrNoResponseText) {
@@ -127,6 +162,12 @@ func TestExtractResponseText_NoTextAndUnreadable(t *testing.T) {
 		"message is a string":          `{"message":"SECRET"}`,
 		"content is a string":          `{"type":"message","content":"SECRET"}`,
 		"generations of unknown shape": `{"generations":[{"answer":"SECRET"}]}`,
+		// A part whose text is not a string is not skipped as text-free
+		// (vhgj.232).
+		"part text is an object":    `{"choices":[{"message":{"content":[{"type":"text","text":{"value":"SECRET"}}]}}]}`,
+		"anthropic text is a list":  `{"type":"message","content":[{"type":"text","text":["SECRET"]}]}`,
+		"gemini text is a number":   `{"candidates":[{"content":{"parts":[{"text":42}]}}]}`,
+		"reasoning is not a string": `{"choices":[{"message":{"reasoning":{"text":"SECRET"},"content":null}}]}`,
 	}
 	for name, body := range unreadable {
 		_, err := ExtractResponseText(models.OPENAI, []byte(body))

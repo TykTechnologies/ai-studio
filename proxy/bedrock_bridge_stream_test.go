@@ -34,19 +34,27 @@ func TestBedrockBridgeStreams_Guardrails(t *testing.T) {
 		{"ai", "/ai/primary/v1/chat/completions", `{"model":"anthropic.claude-3","stream":true,"messages":[{"role":"user","content":"tidy my inbox"}]}`, "Authorization", `"type":"policy_violation"`},
 		{"anthropic", "/anthropic/primary/v1/messages", `{"model":"anthropic.claude-3","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"tidy my inbox"}]}`, "x-api-key", "event: error"},
 	}
-	post := func(h *failoverHarness, b bridge) string {
+	postStatus := func(h *failoverHarness, b bridge) (int, string) {
 		value := h.apiKey
 		if b.auth == "Authorization" {
 			value = "Bearer " + h.apiKey
 		}
 		resp, body := postBridge(t, h, b.path, b.body, b.auth, value)
-		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-		return string(body)
+		return resp.StatusCode, string(body)
+	}
+	post := func(h *failoverHarness, b bridge) string {
+		status, body := postStatus(h, b)
+		require.Equal(t, http.StatusOK, status, body)
+		return body
 	}
 	for _, b := range bridges {
 		t.Run(b.name+" text block", func(t *testing.T) {
+			// The stream is blocked before any of it was released (its
+			// leading events are held until text shows, vhgj.230), so a
+			// bridge may answer the block as a 400 rather than a stream.
 			rec := &bedrockRecorder{reply: bedrockStream(t, "FORBIDDEN text", `{"to":"x"}`)}
-			got := post(bedrockHarness(t, rec, forbiddenResponseGuardrail()), b)
+			status, got := postStatus(bedrockHarness(t, rec, forbiddenResponseGuardrail()), b)
+			assert.Contains(t, []int{http.StatusOK, http.StatusBadRequest}, status, got)
 			assert.NotContains(t, got, "FORBIDDEN")
 			assert.Contains(t, got, b.errMarker, got)
 		})

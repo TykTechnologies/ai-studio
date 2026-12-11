@@ -2478,7 +2478,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 						recordPolicyBlock(r.Context(), "response_filter", "filter")
 						logger.Log.Warn().Ctx(r.Context()).
 							Msgf("Streamed tool call blocked by filter: %s", tcMsg)
-						w.Write(release)
+						w.Write(textBuffer.release(release))
 						markStreamBlocked(w, r, tcMsg)
 						w.Write(dialect.blockEvent(framer, tcMsg))
 						if f, ok := w.(http.Flusher); ok {
@@ -2522,7 +2522,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 					sc.complete(http.StatusBadRequest, resp.Header, fullResponse.Bytes(), chunkIndex)
 					return
 				}
-				chunk = release
+				chunk = textBuffer.release(release)
 			}
 
 			// Filter passed or no filters - write chunk to client
@@ -2622,6 +2622,11 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			sc.complete(http.StatusBadRequest, resp.Header, fullResponse.Bytes(), chunkIndex)
 			return
 		}
+	}
+	if !isErr && hasResponseFilters {
+		// Events held because the stream showed no text go out once the
+		// final pass has passed them.
+		tail = append(textBuffer.takeHeld(), tail...)
 	}
 	if len(tail) > 0 && !clientGone {
 		w.Write(tail)

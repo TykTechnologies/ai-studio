@@ -273,7 +273,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 					log.Error().Ctx(r.Context()).Err(ferr).Msg("Tool call filter error on a Bedrock stream")
 				}
 				if blocked {
-					_, _ = w.Write(release)
+					_, _ = w.Write(textBuffer.release(release))
 					block(msg)
 					return
 				}
@@ -289,7 +289,9 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 					return
 				}
 			}
-			if !hasResponseFilters {
+			if hasResponseFilters {
+				release = textBuffer.release(release)
+			} else {
 				// Nothing to screen: relay the read as it came.
 				release = chunk
 			}
@@ -354,6 +356,11 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 				completeBlocked()
 				return
 			}
+		}
+		if !isErr {
+			// Events held because the stream showed no text go out once the
+			// final pass has passed them.
+			tail = append(textBuffer.takeHeld(), tail...)
 		}
 		if len(tail) > 0 && !clientGone {
 			_, _ = w.Write(tail)

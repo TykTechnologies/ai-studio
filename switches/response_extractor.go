@@ -109,25 +109,31 @@ func (t *textReading) read(body map[string]json.RawMessage) bool {
 		if json.Unmarshal(body["output"], &out) != nil || out.Message == nil {
 			return false
 		}
-		t.add(partsText(out.Message.Content))
-		return true
+		return t.parts(out.Message.Content)
 	case body["content"] != nil:
 		// Anthropic Messages (also from Vertex and Bedrock InvokeModel).
 		var blocks []json.RawMessage
 		if json.Unmarshal(body["content"], &blocks) != nil {
 			return false
 		}
-		t.add(partsText(blocks))
-		return true
+		return t.parts(blocks)
 	case body["message"] != nil:
 		// Ollama /api/chat.
 		return t.message(body["message"])
 	}
 	// Bodies whose text is one string field: Ollama /api/generate
-	// (response), Anthropic text completions (completion), Bedrock
-	// InvokeModel for Llama (generation), transcriptions and Cohere (text).
+	// (response, and its reasoning in thinking), Anthropic text completions
+	// (completion), Bedrock InvokeModel for Llama (generation),
+	// transcriptions and Cohere (text).
 	for _, key := range []string{"response", "completion", "generation", "text"} {
 		if s, ok := str(key); ok {
+			if body["thinking"] != nil {
+				thinking, ok := str("thinking")
+				if !ok && string(body["thinking"]) != "null" {
+					return false
+				}
+				t.add(thinking)
+			}
 			t.add(s)
 			return true
 		}
@@ -204,18 +210,30 @@ func (t *textReading) choices(raw json.RawMessage) bool {
 	return true
 }
 
-// message reads a chat message: its content (a string or a list of parts),
-// a refusal, and an audio answer's transcript. Tool calls carry no text.
+// message reads a chat message: its reasoning (reasoning_content from
+// DeepSeek and vLLM, reasoning from Ollama's and OpenRouter's
+// OpenAI-compatible endpoints, thinking from Ollama /api/chat), its content
+// (a string or a list of parts), a refusal, and an audio answer's
+// transcript. Reasoning reaches the client like the answer, so it is
+// screened like the answer. Tool calls carry no text.
 func (t *textReading) message(raw json.RawMessage) bool {
 	var m struct {
-		Content json.RawMessage `json:"content"`
-		Refusal string          `json:"refusal"`
-		Audio   *struct {
+		ReasoningContent *string         `json:"reasoning_content"`
+		Reasoning        *string         `json:"reasoning"`
+		Thinking         *string         `json:"thinking"`
+		Content          json.RawMessage `json:"content"`
+		Refusal          string          `json:"refusal"`
+		Audio            *struct {
 			Transcript string `json:"transcript"`
 		} `json:"audio"`
 	}
 	if json.Unmarshal(raw, &m) != nil {
 		return false
+	}
+	for _, r := range []*string{m.ReasoningContent, m.Reasoning, m.Thinking} {
+		if r != nil {
+			t.add(*r)
+		}
 	}
 	var b strings.Builder
 	var s string
@@ -225,7 +243,11 @@ func (t *textReading) message(raw json.RawMessage) bool {
 	case json.Unmarshal(m.Content, &s) == nil:
 		b.WriteString(s)
 	case json.Unmarshal(m.Content, &parts) == nil:
-		b.WriteString(partsText(parts))
+		text, ok := partsText(parts)
+		if !ok {
+			return false
+		}
+		b.WriteString(text)
 	default:
 		return false
 	}
@@ -248,27 +270,53 @@ func (t *textReading) candidates(raw json.RawMessage) bool {
 		return false
 	}
 	for _, c := range cands {
-		t.add(partsText(c.Content.Parts))
+		if !t.parts(c.Content.Parts) {
+			return false
+		}
 	}
 	return true
 }
 
+// parts adds the text of one message's parts, and reports whether every
+// part could be read.
+func (t *textReading) parts(parts []json.RawMessage) bool {
+	text, ok := partsText(parts)
+	t.add(text)
+	return ok
+}
+
 // partsText joins the text of a list of content parts or blocks: the text
 // (or refusal) of every part that has one, whatever its type, so a text part
-// of a type added later is still screened. Tool calls, images and thinking
-// blocks have no text field.
-func partsText(parts []json.RawMessage) string {
+// of a type added later is still screened, and reasoning: Anthropic thinking
+// blocks (thinking), Bedrock Converse reasoningContent.reasoningText.text,
+// and Gemini thought parts (text). Tool calls, images, and redacted or
+// encrypted reasoning have no text. ok is false when a part does not decode
+// (a text that is not a string, say): an extraction failure, never a part
+// skipped as text-free (TAS-94 vhgj.232).
+func partsText(parts []json.RawMessage) (string, bool) {
 	var b strings.Builder
 	for _, raw := range parts {
 		var p struct {
-			Text    string `json:"text"`
-			Refusal string `json:"refusal"`
+			Text             string `json:"text"`
+			Refusal          string `json:"refusal"`
+			Thinking         string `json:"thinking"`
+			ReasoningContent *struct {
+				ReasoningText *struct {
+					Text string `json:"text"`
+				} `json:"reasoningText"`
+			} `json:"reasoningContent"`
 		}
-		_ = json.Unmarshal(raw, &p)
+		if json.Unmarshal(raw, &p) != nil {
+			return "", false
+		}
+		b.WriteString(p.Thinking)
+		if p.ReasoningContent != nil && p.ReasoningContent.ReasoningText != nil {
+			b.WriteString(p.ReasoningContent.ReasoningText.Text)
+		}
 		b.WriteString(p.Text)
 		b.WriteString(p.Refusal)
 	}
-	return b.String()
+	return b.String(), true
 }
 
 // hasChoices reports whether a body has a top-level choices field.
@@ -280,13 +328,17 @@ func hasChoices(body []byte) bool {
 }
 
 // responsesOutputText reads the text of an OpenAI Responses API output
-// array: the output_text and refusal parts of its message items, in order
-// (parts of one message joined, messages one per line). ok is false when
-// output is not an array; an output holding only tool calls or reasoning has
-// no text.
+// array, in order (parts of one item joined, items one per line): the
+// output_text and refusal parts of its message items, and the reasoning of
+// its reasoning items (summary texts, and reasoning_text content from
+// open-weight models). ok is false when output is not an array; an output
+// holding only tool calls or encrypted reasoning has no text.
 func responsesOutputText(output json.RawMessage) (string, bool) {
 	var items []struct {
 		Type    string `json:"type"`
+		Summary []struct {
+			Text string `json:"text"`
+		} `json:"summary"`
 		Content []struct {
 			Type    string `json:"type"`
 			Text    string `json:"text"`
@@ -298,16 +350,23 @@ func responsesOutputText(output json.RawMessage) (string, bool) {
 	}
 	var messages []string
 	for _, item := range items {
-		if item.Type != "message" {
-			continue
-		}
 		var b strings.Builder
-		for _, part := range item.Content {
-			switch part.Type {
-			case "output_text":
+		switch item.Type {
+		case "message":
+			for _, part := range item.Content {
+				switch part.Type {
+				case "output_text":
+					b.WriteString(part.Text)
+				case "refusal":
+					b.WriteString(part.Refusal)
+				}
+			}
+		case "reasoning":
+			for _, s := range item.Summary {
+				b.WriteString(s.Text)
+			}
+			for _, part := range item.Content {
 				b.WriteString(part.Text)
-			case "refusal":
-				b.WriteString(part.Refusal)
 			}
 		}
 		if b.Len() > 0 {
