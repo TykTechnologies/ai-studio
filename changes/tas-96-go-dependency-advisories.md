@@ -17,7 +17,7 @@ group: Dependencies
   | Fix | Advisory |
   |---|---|
   | `zod` 4.6.7 (was 4.6.5) | GHSA-mrhx-c7xc-m3w5 |
-  | `fast-uri` 3.1.9 (was 3.1.6) | High; affects 3.0.0 to 3.1.8 |
-  | `follow-redirects` 1.16.3 (was 1.16.0) | High; affects 1.16.0 to 1.16.1 |
+  | `fast-uri` 3.1.9 (was 3.1.6) | GHSA-qw65-cvwx-89v3, GHSA-58mr-gqgx-xq4g (High), plus moderate and low advisories fixed in 3.1.9 |
+  | `follow-redirects` 1.16.3 (was 1.16.0) | GHSA-q3jh-wrc6-jgq8, GHSA-8r9p-f939-6h3c, GHSA-mrwp-f3q8-3g9p (High) |
 
   glibc CVE-2026-136270 (GLIBC-SA-2026-0033), which image scanners report in the distroless and FIPS base images, is registered as `not_affected` in `security/accepted-risks.json`. It is only exploitable through a setuid program; the images run as the non-root uid 65532 and contain no setuid or setgid file. The base image digests are bumped once upstream publishes a fixed glibc (2.36-9+deb12u15 or 2.41-12+deb13u6).
