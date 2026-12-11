@@ -506,12 +506,14 @@ Every handler receives a `Context` that provides access to runtime information a
 type Context struct {
     Runtime    Runtime                    // RuntimeStudio or RuntimeGateway
     AppID      uint32                     // Current application ID
-    UserID     uint32                     // Current user ID (if authenticated)
+    UserID     uint32                     // Owner of the authenticated App (0 if none)
     SessionID  string                     // Chat session ID (if applicable)
     LLM        *pb.LLM                    // LLM configuration (if applicable)
     Services   Services                   // Service broker
 }
 ```
+
+`UserID` is the owner of the App the request authenticated as, not the caller: every caller of an App shares its credential. On a Microgateway, `post_auth` hooks get it from 2.4, as response hooks already did (before, it was 0 in `post_auth`, so a plugin scoped by user, such as advanced-llm-cache's `user_id` namespace, never cached on edges). AI Studio's embedded gateway runs no `post_auth` plugins.
 
 ### Request Kind (Decision Models)
 
