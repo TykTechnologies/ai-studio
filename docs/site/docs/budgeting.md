@@ -39,6 +39,8 @@ In the UI the budget field is an explicit choice between "No limit" and "Fixed a
 
 > **Upgrading from earlier versions:** a budget of 0 used to mean "no limit". When the new version first starts, stored App and LLM budgets of 0 are changed to "no limit" automatically, so nothing starts blocking. Scripts and integrations that send `monthly_budget: 0` to mean "no limit" must send `null` (or leave the field out) instead.
 
+**Self-service Apps.** Only an administrator sets an App's budget. An App a user creates in the AI Portal (`POST /common/apps`) gets the default above (its owner's team allocation, otherwise `DEFAULT_APP_BUDGET`, otherwise no limit) on the default period. From 2.4, `monthly_budget`, `budget_start_date` and `budget_period` in that request are ignored; before 2.4 a portal user could give their own App any budget and period. The admin API is unchanged. On the Apps list, **Approve credentials** opens a confirmation that shows the budget the App will run with, so an administrator sees it before the App can make calls, and the Budget column names each budget's period.
+
 ## Budget Periods
 
 App, LLM and team budgets each have a **budget period**: how often the money renews. Set it with the budget, in the UI or as `budget_period` in the API (`"monthly"`, `"weekly"` or `"daily"`). The amount keeps its API name, `monthly_budget`, whatever the period; it is the limit for one period.
@@ -71,6 +73,28 @@ Most deployments serve traffic through [Microgateways](./edge-gateways.md); Stud
 4.  **Allow or Deny (Enterprise Edition):**
     *   If the current spending plus the estimated/actual cost of the request does *not* exceed the limit(s), the request is allowed to proceed.
     *   If the request *would* cause a budget limit to be exceeded, the request is blocked with HTTP 403, and an error is returned to the caller. On the OpenAI-compatible endpoints (`/ai/...` and `/v1/...`) the error is an OpenAI error object with `"type": "permission_error"`, `"code": "budget_exceeded"` and a message naming the reason, for example `Budget limit exceeded: app monthly budget is 0`. A weekly or daily budget's message names its period instead, for example `app weekly budget exceeded` or `LLM daily budget exceeded`; the messages for monthly budgets are unchanged. If the budget could not be checked at all (the gateway could not read it), the request is refused with HTTP 503 and `"code": "budget_check_unavailable"`; retry shortly. A request for an App that has been deactivated is refused with HTTP 403 and `"code": "app_inactive"`, not as a budget refusal.
+
+### Streams cut short
+
+A streamed response's usage normally arrives in the vendor's last event. When the gateway stops reading a stream before that event, because a response filter blocked it, the vendor broke off the connection or closed it before the stream's end event, or the client hung up, the vendor has still billed what it generated. From 2.4 such a stream is charged anyway:
+
+*   The events that arrived whole are read as a complete stream would be, so a usage event that did arrive is used as is.
+*   When no usage arrived, the tokens are estimated: the prompt's from the request's text (inline images, audio and files are left out) and the completion's from the text streamed so far, with the `cl100k_base` tokenizer (about four bytes per token if the tokenizer cannot be loaded). Estimated usage is charged at list price.
+*   The gateway never keeps reading from the vendor to wait for the usage event.
+
+A stream counts as ended only once the vendor sent the event that ends it: `[DONE]` or a `finish_reason` (OpenAI chat), `transcript.text.done`, `image_generation.completed` or `image_edit.completed` (OpenAI transcription and image streams), `message_stop` (Anthropic), `response.completed`, `response.incomplete` or `response.failed` (Responses), a candidate's `finishReason` (Gemini), `"done": true` (Ollama), `messageStop` or `metadata` (Bedrock Converse), or an error event. A stream the vendor closes cleanly before that event is charged as one broken off: it is logged with status 502 (a Bedrock Converse stream with status 200) and never cached. An Anthropic stream's completion count comes only from `message_delta`: the `output_tokens` in `message_start` is a placeholder, so a stream cut before `message_delta` has its completion estimated.
+
+A stream that did end but whose vendor reported no usage is charged from the same estimate. An OpenAI stream sends its usage only when the client asks for it with `stream_options.include_usage`, so a client that leaves it out would otherwise stream at no cost.
+
+Each estimate is counted in the `aistudio_llm_estimated_usage_total` metric, labelled with the vendor and the reason (`blocked`, `upstream_error`, `client_gone` or `no_usage`). See [Observability](./observability.md#governance-metrics). Before 2.4 these streams were recorded without usage, so they cost nothing against a budget.
+
+### Concurrent requests can overshoot
+
+A request is checked against the budget when it arrives, and its cost is counted when it ends. Requests that run at the same moment are all checked against the spend before any of them, so together they can take an App or LLM over its budget by up to their combined cost; across several gateways, also by what was spent since the last [budget pulse](#distributed-budget-control-multi-gateway). AI Studio does not reserve budget for a request in flight. To bound the overshoot on Microgateways, add a `concurrent` [rate limit](./rate-limiting.md) rule to the LLM: with at most N requests in flight, the overshoot is at most the cost of N requests. (AI Studio's embedded gateway does not apply rate limit rules.)
+
+### Models without a price
+
+A request is charged from the [model prices](./llm-management.md#model-pricing). A model with no price is recorded at zero cost, so its usage never counts toward a budget. From 2.4 every such exchange is counted in `aistudio_llm_unpriced_usage_total` (labelled with the vendor and the LLM's name), and the first time a model with no price is used on an LLM or App that has a budget, AI Studio sends the administrators one notification naming the LLM and the model, with a link to **Model Prices**. It is sent once per LLM and model, across replicas and restarts. The notification is raised by AI Studio's own gateway; a Microgateway counts the metric only, so watch the metric for edge traffic.
 
 ## Distributed Budget Control (Multi-Gateway)
 

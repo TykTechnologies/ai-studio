@@ -575,6 +575,21 @@ if is_error(result) {
 
 The default stays as it is because existing scripts don't check for an error value. The error value carries the upstream error text, which can include provider details: put it in a compliance event (seen by admins), not in `output.message`, which reaches the end user.
 
+**Which LLMs a script may call.** `tyk.llm` only calls an LLM that meets all of these conditions. From 2.4.0, any other ID is refused, before any call is made, with the error `tyk.llm: this LLM is not available to this filter (it must be active, in the filter's Workspace or the Default one, and have a privacy score at least that of the LLM the filter is screening)`:
+
+- The LLM is active.
+- It is in the filter's Workspace or in the Default Workspace. A filter with no Workspace counts as Default.
+- Its privacy score is at least the privacy score of the data the filter is screening:
+  - **Gateway and chat filters** (request, response and file reference): the score of the LLM the request or chat is for.
+  - **Tool filters:** the tool's privacy score. In a chat, it must also be at least the chat LLM's score.
+  - **The filter Test button:** the highest score among the LLMs the filter is attached to. An unsaved script uses the Default Workspace, with no score floor.
+
+The error lists the conditions but never says which one failed or names the LLM. An unknown ID gets the same error.
+
+::: warning Edge gateways
+On a Microgateway, the LLMs the edge received from the hub carry no Workspace or privacy score. There, a script can call any active LLM that was pushed to that edge, with no Workspace or privacy check. Keep filters that call `tyk.llm` off edges that also serve LLMs the script must not reach.
+:::
+
 **Example - Use LLM for PII Detection:**
 ```tengo
 tyk := import("tyk")
@@ -650,6 +665,7 @@ Filter scripts run on the goroutine that is serving the request, so every script
 |---|---|---|
 | `FILTER_SCRIPT_TIMEOUT` | `5s` | Wall time for one script execution. The script is aborted and the filter reports `script timed out`. Request-side filters then fail closed, response-side filters fail open, exactly as for any other script error. `0` disables the bound. A bare integer is read as seconds. |
 | `FILTER_SCRIPT_MAX_ALLOCS` | `10000000` | Objects one execution may allocate in the script VM. `0` disables the bound. |
+| `FILTER_SCRIPT_MAX_STRING_BYTES` | `67108864` (64 MiB) | Longest string or byte value a script may build. A script that goes past it fails with `exceeding string size limit`. The allocation limit counts objects, not bytes, so without this cap a script that keeps doubling a string reaches gigabytes in a few dozen steps. It applies to the whole process. `0` restores the VM's own limit of 2 GiB. Read from the environment only. |
 | `FILTER_SCRIPT_ALLOW_OS` | `false` | **Dangerous.** Exposes Tengo's `os` module (environment variables, file system, process execution) to scripts. See the warning below. |
 | `FILTER_HTTP_TIMEOUT` | `10s` | End-to-end time for one `tyk.makeHTTPRequest` call. |
 | `FILTER_HTTP_MAX_RESPONSE_BYTES` | `1048576` | Largest response body `tyk.makeHTTPRequest` will return. A larger body is an error, never a truncation, so a script never parses half a document. |

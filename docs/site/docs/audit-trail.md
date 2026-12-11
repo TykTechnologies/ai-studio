@@ -16,7 +16,7 @@ One record per request to the management surfaces (`/api/v1/*`, `/common/*`, `/a
 |---|---|
 | Every `POST`, `PUT`, `PATCH`, `DELETE` (create, update, delete, activate, reload, approve, ...) | `GET` reads (enable with `AUDIT_RECORD_READS=true`) |
 | Login, logout, failed login, registration, password reset, email verification | Chat and agent message traffic (already in chat history; it is user content, not administration) |
-| SSO login start and callback, OAuth authorize / token / consent | Notification polling, plugin asset delivery, streaming endpoints |
+| SSO login start and callback, OAuth authorize / token / consent | Notification polling, plugin asset delivery, streaming endpoints (matched on the route, so a write whose URL merely contains a skipped word, such as a rate-limit namespace named `stream-eu`, is still recorded) |
 | Rejected requests (`401`, `403`, `404`, `5xx`) with the error message, including handler panics recorded as `500` | LLM proxy traffic (see [Analytics](./analytics.md) and [Compliance Events](./compliance-events.md)) |
 
 Recording happens after the handler completes, off the request path: records are queued in memory and written by a background worker in batches. A slow database never slows an admin action, and if the queue ever fills, records are dropped and counted rather than blocking (the dashboard shows a warning when that happens).

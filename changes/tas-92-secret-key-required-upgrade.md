@@ -1,0 +1,5 @@
+---
+section: upgrade
+group: Deployment
+---
+- **Set `TYK_AI_SECRET_KEY` before upgrading** (TAS-92). 2.4.0 does not start without it, or with one of the exact example values `your-secret-key-here`, `your-secret-key`, `your-generated-secret-key`, `production-secret-key`, `CHANGE-ME-generate-with-openssl-rand-hex-16`, `CHANGE-ME-first-secret` and `dev-secret-key-change-in-production`, or any value containing `__REPLACE_WITH_`. If you already run with a key, keep the same value: a new key cannot read secrets stored under the old one. If you ran without one, generate a key (`openssl rand -hex 32`); at its first start 2.4.0 re-encrypts the secrets stored without a key under it. That first start checks every stored secret before it serves (about a tenth of a second per secret), so with many secrets it takes longer than usual; later starts do not repeat it. Helm installs fail without `config.tykAiSecretKey`, and in control mode without `config.grpcAuthToken` and `config.microgatewayEncryptionKey`. See [Secrets](docs/site/docs/secrets.md).

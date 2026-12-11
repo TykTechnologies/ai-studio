@@ -56,7 +56,20 @@ Groups are central to managing permissions:
 ## Authentication Methods
 
 *   **UI Login:** Users access the web interface by logging in with their credentials (username/password) or via a configured [SSO Provider](./sso.md). This establishes a browser session.
-    *   A user has **one browser session at a time**. Logging in from a second browser, device or private window (with a password or through SSO) replaces the session token, so the first browser is signed out on its next request. Tabs in the same browser share the session and are unaffected. Session length is `SESSION_DURATION` (default 6h).
+    *   A user has **one browser session at a time**. Logging in from a second browser, device or private window (with a password or through SSO) replaces the session token, so the first browser is signed out on its next request. Tabs in the same browser share the session and are unaffected. Session length is `SESSION_DURATION` (default 6h). Studio stores when each session ends and refuses the session cookie after that time, however long the browser keeps it.
+    *   Logging out, disabling the user and every password change end the session. Password changes include an administrator setting it, an emailed reset link and the user's own change. A user who changes their own password is signed in again with a new session.
+    *   **Sign-in throttling:** Studio refuses further attempts with `429 Too Many Requests` and a `Retry-After` header once one of these limits is reached:
+
+        | Requests counted | Limit |
+        |---|---|
+        | Failed logins | 10 per email address, or 50 per client IP, in 15 minutes |
+        | Forgot-password and resend-verification requests | 5 per email address, or 20 per client IP, in 15 minutes |
+        | Password-reset requests (including reset-link checks) | 20 per client IP in 15 minutes |
+        | Registrations | 10 per client IP per hour |
+        | `/oauth/token` requests | 120 per client IP per minute |
+
+        Once a login limit is reached, even the right password is refused until the window passes. An email address with no account is throttled the same way, with the same answer, so the throttle does not reveal which addresses have accounts. Counters are kept in memory on each Studio replica, so with several replicas each one counts separately. The client IP is read from `X-Forwarded-For` when the request carries it, and Studio does not yet restrict which proxies may set it. A client can therefore change the IP it is counted under; the per-email limits still apply.
+    *   Forgot-password and resend-verification answer the same way whether or not the address has an account.
 *   **API Key Authentication:**
     1.  An administrator issues an API Key on the user's detail page (self-registered users receive one automatically).
     2.  The user securely provides this key to their application or script.
@@ -64,6 +77,7 @@ Groups are central to managing permissions:
         ```
         Authorization: Bearer <your-midsommar-api-key>
         ```
+        The key is also accepted as a `?token=` query parameter, but only on the chat and agent streams a browser opens with `EventSource` (which cannot send headers). Every other route refuses a key in the URL, so it does not end up in access logs or browser history.
     4.  Tyk AI Studio validates the key and associates the request with its user. The key is refused if the account is disabled, and (for SSO-provisioned users) if the user has not signed in through the identity provider within the liveness window.
     5.  In the Enterprise edition every audited action records whether it was performed through a browser session or an API key (`auth_method`), so key-driven activity can be filtered in the audit trail.
 

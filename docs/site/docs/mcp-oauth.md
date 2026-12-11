@@ -1,0 +1,192 @@
+---
+title: "MCP OAuth"
+weight: 31
+# bookFlatSection: false
+# bookToc: true
+# bookHidden: false
+# bookCollapseSection: false
+# bookComments: false
+# bookSearchExclude: false
+---
+
+# MCP OAuth
+
+MCP clients such as Claude Code, Cursor, VS Code and MCP Inspector can connect to a tool's MCP endpoint (`/tools/{slug}/mcp`, see [Tools](./tools.md#access-methods)) by signing the user in with OAuth instead of using a pasted App credential. AI Studio is the authorization server. The client finds it through `/.well-known/oauth-authorization-server`, registers itself, sends the user to a consent page and exchanges the code it gets back for a token.
+
+This page is for people who build or configure such clients, and for administrators who want to limit which clients can register.
+
+## The flow
+
+1. **Discovery.** A request without a token gets `401` with `WWW-Authenticate: Bearer realm="MCPResources", resource_metadata="…"`, which names the [protected resource metadata](#resource-metadata-and-the-sse-endpoint). Its `authorization_servers` lists AI Studio's issuer, and the client reads the issuer's `/.well-known/oauth-authorization-server` (RFC 8414). The metadata advertises the `authorization_code` and `refresh_token` grants, the `mcp` scope, PKCE method `S256`, and the client authentication methods `client_secret_post`, `client_secret_basic` and `none`.
+2. **Registration.** The client registers through dynamic client registration (RFC 7591) at `/oauth/register_client`. Registration is open, as MCP clients expect, but the redirect URIs must pass the [redirect policy](#redirect-uris). A public client (`token_endpoint_auth_method: none`) gets no secret.
+3. **Authorization.** The client sends the user to `/oauth/authorize` with `response_type=code`, its `client_id`, a registered `redirect_uri`, and a [PKCE](#pkce) `code_challenge` with `code_challenge_method=S256`. The user signs in to AI Studio if they are not signed in already.
+4. **Consent.** The consent page shows the client's name, where the access will be sent (see [the consent page](#the-consent-page)), and the user's Apps that have at least one tool with MCP access. The user picks the App the client may use.
+5. **Token.** The client posts the code with its `code_verifier` to `/oauth/token`. A code can be exchanged once, within 10 minutes. The answer is a short-lived access token and a refresh token (see [Tokens](#tokens)).
+6. **Refresh.** Before the access token expires, the client exchanges the refresh token for new tokens (see [Refreshing](#refreshing)).
+
+With debug logging on, AI Studio logs each request's path and query. The values of `code`, `code_challenge`, `code_verifier` and `state` are logged as `REDACTED`. So is the value of any query parameter whose name contains `token`, `secret`, `password`, `passwd`, `key`, `signature`, `credential` or `auth`, on every route, which covers `client_secret`, `refresh_token`, `access_token` and the password-reset and email-verification `token`. A query that cannot be parsed is logged as `?REDACTED`.
+
+## Resource metadata and the SSE endpoint
+
+- **Protected resource metadata.** `/.well-known/oauth-protected-resource`, and the `resource_metadata` in a `401`'s `WWW-Authenticate` header (RFC 9728), name the resource from configuration: `PROXY_OAUTH_METADATA_URL`, or `PROXY_URL`. From 2.4 they never use the request's `Host` or `X-Forwarded-Proto`, which the caller chooses. With neither set, the gateway falls back to `http://localhost:9090` (and logs a warning at start). With a value set but not a usable absolute URL, the metadata endpoint answers `500` and names `PROXY_URL`. Set `PROXY_URL` to the address your MCP clients reach.
+- **Authorization server.** The metadata's `authorization_servers` lists one issuer, `AUTH_SERVER_URL` (by default `SITE_URL`) exactly as the authorization server metadata states it in `issuer`. MCP clients build the metadata URL from it: `/.well-known/oauth-authorization-server` on the issuer's host, followed by the issuer's path. Before 2.4 the list held that metadata URL itself, so clients such as the MCP TypeScript SDK appended the well-known path a second time and failed discovery. Under a base path, see [Serving under a path prefix](./configuration.md#serving-under-a-path-prefix).
+- **SSE endpoint.** A tool's legacy SSE transport (`/tools/{slug}/mcp/sse`) tells the client where to post messages with a relative URL, `/tools/{slug}/mcp/message?sessionId=…`, which the client resolves against the URL it connected to. Before 2.4 it was an absolute URL built from the `Host` of the first request to reach the tool after a gateway start or tool change, and every later client was given the same one. The Streamable HTTP transport (`/tools/{slug}/mcp`) is unchanged.
+
+## PKCE
+
+PKCE with `S256` is required:
+
+- `/oauth/authorize` refuses a request without `code_challenge`, or with any `code_challenge_method` other than `S256`, with `invalid_request`. A missing method counts as `plain` (RFC 7636), so it is refused too. The challenge must be 43 to 128 characters of `A-Z a-z 0-9 - . _ ~`; an S256 challenge is always 43.
+- `/oauth/token` answers `invalid_grant` when `code_verifier` is missing, when it does not hash to the challenge, or when the code was not issued with an S256 challenge.
+
+Every current MCP client sends PKCE, as the MCP authorization specification requires.
+
+## Redirect URIs
+
+The redirect URI is where the authorization code is sent, so registration accepts only these:
+
+| Redirect URI | Accepted | Example |
+|---|---|---|
+| `https` with a host | yes | `https://client.example.com/oauth/callback` |
+| `http` on a loopback host: `localhost`, `127.0.0.0/8` or `[::1]`, any port | yes | `http://127.0.0.1:33418/callback` |
+| A private-use scheme in reverse-domain form (RFC 8252 section 7.1) | yes | `com.example.app:/oauth2redirect` |
+| The private-use schemes of known MCP clients: `cursor:`, `vscode:`, `vscode-insiders:` | yes | `cursor://anysphere.cursor-retrieval/oauth/callback` |
+| A private-use scheme listed in `OAUTH_EXTRA_REDIRECT_SCHEMES` | yes | |
+| Any other private-use scheme | no | `chrome-extension://…`, `myapp:/callback` |
+| `http` on any other host | no | `http://client.example.com/callback` |
+| `javascript:`, `data:`, `file:`, `vbscript:`, `blob:`, `about:`, `filesystem:`, `view-source:`, `jar:` | no | |
+| Schemes a browser or website handles: `web+…`, `ws:`, `wss:`, `ftp:`, `intent:`, `mailto:` | no | |
+| A URI with user information (`https://good.example.com@evil.example.com/`) | no | |
+| A relative URI, or one with a fragment (`#…`) or a comma | no | |
+
+Scheme names are case-insensitive (RFC 3986), so `Cursor:` is the same scheme as `cursor:`.
+
+A private-use scheme is handled by whichever installed application claims it, so a short scheme such as `myapp:` could be claimed by another application on the user's machine. To accept a client that uses such a scheme, list it in `OAUTH_EXTRA_REDIRECT_SCHEMES`, separated by commas, with or without the trailing colon:
+
+```bash
+OAUTH_EXTRA_REDIRECT_SCHEMES=myapp,otherapp:
+```
+
+The rows marked "no" in the table still apply to listed schemes. AI Studio refuses to start when the list holds something that is not a URI scheme, `http`, `https`, a `web+` scheme or one of the schemes the table always refuses.
+
+A refused registration gets `400` with the RFC 7591 error `invalid_redirect_uri` and a description naming the URI and the rule it broke. At authorize, the `redirect_uri` must match a registered one exactly.
+
+The same rules apply to clients registered before 2.4.0. When such a client uses a redirect URI the rules refuse, `/oauth/authorize` answers `400 invalid_request` without redirecting, and the description asks to re-register the client. `/oauth/token` answers `invalid_grant` for it. Re-register the client with an accepted redirect URI.
+
+### Limiting registration to known clients
+
+To accept only the clients you expect, set `OAUTH_REGISTRATION_POLICY=allowlist` and list the allowed redirect targets in `OAUTH_REGISTRATION_REDIRECT_HOSTS`, separated by commas:
+
+- a host name matches `http` and `https` redirect URIs on that host, on any port (`client.example.com`, `localhost`, `127.0.0.1`);
+- a scheme with a trailing colon matches private-use redirect URIs with that scheme (`cursor:`, `vscode:`).
+
+```bash
+OAUTH_REGISTRATION_POLICY=allowlist
+OAUTH_REGISTRATION_REDIRECT_HOSTS=localhost,127.0.0.1,cursor:,vscode:
+```
+
+A redirect URI must still pass the rules in the table, so a listed scheme that is not reverse-domain or built in must also be in `OAUTH_EXTRA_REDIRECT_SCHEMES`; AI Studio refuses to start otherwise and names that variable. AI Studio also refuses to start when `OAUTH_REGISTRATION_POLICY` is set to anything other than `open` or `allowlist`, or when it is `allowlist` with an empty host list. The allowlist is checked at registration, at authorize and at the token endpoint, so turning it on also stops registered clients whose redirect URIs it does not list.
+
+## The consent page
+
+Below the requested permissions, the consent page says where the access goes on approval: the redirect host in bold, followed by the full redirect URI. It adds a warning when the target is:
+
+- **a loopback address**, because any program on the user's computer listening on that port receives the access;
+- **a private-use scheme**, because any installed application can claim the scheme;
+- **a sign-in started before the upgrade** whose redirect URI the policy now refuses (this lasts at most 15 minutes).
+
+Users should allow access only when they started the sign-in themselves, from the application whose name is shown.
+
+## Client authentication at the token endpoint
+
+A confidential client authenticates with its secret in one of two ways:
+
+- `client_secret_post`: `client_id` and `client_secret` in the form body;
+- `client_secret_basic`: an `Authorization: Basic` header holding the form-urlencoded client ID and secret (RFC 6749 section 2.3.1). `client_id` may be repeated in the body, but it must match.
+
+A request that uses both methods gets `invalid_request`. A public client sends only `client_id` and relies on PKCE.
+
+From 2.4 the token endpoint holds a client to what it registered:
+
+- **Public or confidential, as registered.** A client registered with `token_endpoint_auth_method: none` is public: it must not send a secret. A client registered with `client_secret_basic` or `client_secret_post` is confidential: it must authenticate with its secret, and may use either secret method, whichever of the two it registered. Some clients, such as the MCP TypeScript SDK, register one method and send the other. When registration names no method, AI Studio stores `client_secret_basic` (RFC 7591 section 2). A secret that is wrong or missing, or sent by a public client, gets `401 invalid_client`.
+- **The registered grant types only.** Registration stores `grant_types`. When the request names none, AI Studio stores `authorization_code` and `refresh_token`. A client that registered only `authorization_code` gets `400 unauthorized_client` when it tries to refresh.
+- **Registration checks both.** An unknown method or grant type, or `grant_types` without `authorization_code`, gets `400 invalid_client_metadata`. The registration response returns the stored values.
+- **Basic failures are challenged.** When a client authenticated with an `Authorization: Basic` header and failed, the `401 invalid_client` answer carries `WWW-Authenticate: Basic realm="oauth"` (RFC 6749 section 5.2).
+
+Clients registered before 2.4 have no stored method or grant types, and keep working as before: either secret method, and both grants.
+
+## Tokens
+
+From 2.4.0 the token endpoint issues tokens of its own. Before 2.4.0 it returned the selected App's API key as the access token, with no expiry, and that key worked on every route the App could reach, not only the tool's MCP endpoint.
+
+A token response looks like this:
+
+```json
+{
+  "access_token": "mcpat_…",
+  "token_type": "Bearer",
+  "expires_in": 3600,
+  "refresh_token": "mcprt_…",
+  "scope": "mcp"
+}
+```
+
+- **Access token** (`mcpat_` followed by 64 hex characters). It is valid for `OAUTH_ACCESS_TOKEN_TTL` (default `1h`), and `expires_in` gives that lifetime in seconds. It is bound to the client, the user who consented and the App they picked. It works only on the MCP endpoints (`/tools/{slug}/mcp`, `/tools/{slug}/mcp/sse` and `/tools/{slug}/mcp/message`) of the App's tools that have MCP access. The REST tool route `/tools/{slug}`, and the LLM, datasource and `/ai` routes, refuse it with `401`, as they do an expired token.
+- **Refresh token** (`mcprt_` followed by 64 hex characters). It is valid for `OAUTH_REFRESH_TOKEN_TTL` (default `720h`, 30 days) and can be used once.
+
+AI Studio stores only the SHA-256 hash of each token. Both lifetimes are set in [Configuration](./configuration.md#mcp-oauth-tokens). The response carries `Cache-Control: no-store`.
+
+## Refreshing
+
+The client posts `grant_type=refresh_token` with the `refresh_token` to `/oauth/token`. It authenticates the same way as for the code exchange: a confidential client sends its secret, and a public client sends only its `client_id`. No PKCE values are sent.
+
+The answer has the same shape as the first one: a new access token and a new refresh token, each with a full lifetime. The refresh token that was sent is now used and cannot be exchanged again. The previous access token is not revoked; it stays valid until it expires.
+
+A refresh is refused with `invalid_grant` when:
+
+- the refresh token is unknown or expired;
+- it was issued to another client (the token is left as it was);
+- the user who consented has been disabled;
+- the App has been deactivated, its credential deactivated, or it no longer belongs to that user;
+- it was already used (see below).
+
+The user then has to sign in again.
+
+## Reuse and revocation
+
+A refresh token or an authorization code that is presented a second time may have been stolen. AI Studio then revokes the whole token family, which is everything issued from the same sign-in:
+
+- **A used refresh token presented again** gets `invalid_grant` and revokes every refresh token and access token of its family, including those issued by the refresh that used it first (RFC 6819 section 5.2.2.3).
+- **A used authorization code presented again** gets `invalid_grant` and revokes the tokens it was exchanged for, and everything refreshed from them.
+
+Revoked access tokens stop working at once, on AI Studio and on [edges](#edges). The client's user has to sign in again.
+
+AI Studio also revokes tokens when the access they rest on ends:
+
+- **The App's key is deactivated, regenerated or deleted.** This includes a member App's key rotated or suspended by its project. All tokens issued for that App are revoked. Activating the key again does not bring them back: the user signs in again.
+- **The App is deactivated or deleted.** All tokens issued for that App are revoked. Activating the App again does not bring them back.
+- **The user is disabled or deleted.** All tokens issued to that user are revoked.
+
+On edges these tokens stop working when the `oauth.tokens.revoked` event arrives, normally within a second or two. An edge that misses the event drops them at its next configuration snapshot, or when they expire (`OAUTH_ACCESS_TOKEN_TTL`, 1 hour by default), whichever comes first.
+
+**Two concurrent refreshes with the same refresh token count as reuse.** Exactly one of them succeeds. The other is refused and revokes the family, including the tokens the first one just received, so the client has to sign in again. This is the standard reuse detection, not a fault. A client that refreshes from several threads or processes must serialize its refreshes and share the result.
+
+## Edges
+
+A Microgateway learns about access tokens through its configuration snapshot, which only carries the tokens that existed when it was sent. When it is presented an `mcpat_` token it does not hold, it looks the token up on AI Studio by its hash (the `ValidateAccessToken` call; the token itself is never sent). A valid token is stored on the edge with its App and OAuth client, and the request that presented it is served. So a newly issued token works on an edge from its first request.
+
+Set `AUTH_SERVER_URL` on each edge to AI Studio's issuer (its `SITE_URL`, or `AUTH_SERVER_URL` if you set one there), and `PROXY_URL` to the edge's own address. The edge's protected resource metadata names the edge as the resource and AI Studio as the authorization server: clients sign in on AI Studio and present the token to the edge. An edge without `AUTH_SERVER_URL` advertises `SITE_URL`, or `http://localhost:3000` when that is not set either, and MCP clients then fail discovery.
+
+- A token AI Studio does not know, or one that is expired, revoked or belongs to an App outside the edge's namespace, is refused. The edge remembers that answer for 30 seconds, so repeating a bad token does not reach AI Studio again.
+- A token whose user is disabled, or whose App is inactive, is refused and not remembered.
+- When AI Studio cannot be reached, or does not support the lookup, the edge refuses the token (fails closed) and does not remember the answer.
+
+When AI Studio revokes a token family, it sends the `oauth.tokens.revoked` event to the edges, and they delete those tokens at once. The event can only delete tokens on an edge, never add or extend one. An edge that misses it, for example because it was disconnected, drops the tokens at its next snapshot, or when they expire.
+
+## Upgrading to 2.4.0
+
+- **Rotate the App keys that were handed out through OAuth.** Before 2.4.0, a client that signed in through MCP OAuth received the selected App's API key, which never expires and works on the App's LLM, datasource and tool routes. MCP clients keep that key until they sign in again. Rotate the key of every App that users picked on the consent page. The clients then get `401` and sign in again, and from then on they hold `mcpat_` tokens.
+- **Upgrade edges with AI Studio.** An edge older than 2.4.0 cannot look up a token issued after its last snapshot, so it refuses new tokens until the next snapshot reaches it. Its configuration checksum does not cover tokens, so it does not show as Stale. It also ignores `oauth.tokens.revoked`, so it accepts a revoked token until its next snapshot or until the token expires.
+- **The `401` challenge parameter is now `resource_metadata`.** It was `resource_metadata_uri`, which RFC 9728 does not define; MCP clients look for `resource_metadata`.
+- **Set `AUTH_SERVER_URL` on edges** that serve MCP tools, to AI Studio's issuer (see [Edges](#edges)).
+- **Clients must use the refresh token.** Access tokens now expire after `OAUTH_ACCESS_TOKEN_TTL`. MCP clients that follow the MCP authorization specification refresh on their own. With a client that does not, the user signs in again each time the access token expires.

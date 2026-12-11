@@ -22,9 +22,11 @@ webhook target goes through an approval step:
    template and optional custom headers (for example an `Authorization`
    value the receiver expects). The signing secret is shown once.
 2. The target is **pending**. Nothing is sent. Administrators are notified.
-3. Another administrator (or the same one, unless
-   `WEBHOOKS_REQUIRE_DIFFERENT_APPROVER=true`) reviews the URL and approves
-   it. Header values are stored encrypted and never displayed, only their
+3. Another administrator reviews the URL and approves it. The administrator
+   who submitted the target (its creator, or whoever made the edit that sent
+   it back to pending) cannot approve it; on an installation with a
+   single administrator, set `WEBHOOKS_REQUIRE_DIFFERENT_APPROVER=false` to
+   allow it (before 2.4 this was the default). Header values are stored encrypted and never displayed, only their
    names.
 
    The URL is shown with its credentials hidden, because a chat webhook URL
@@ -35,8 +37,11 @@ webhook target goes through an approval step:
    Zapier hooks, any query value, and any token-like path segment. To keep
    the URL when you edit a target, leave the field as it is. To change it,
    enter the whole new URL.
-4. Deliveries start. Changing the URL or the headers of an approved target
-   sends it back to pending; revoking stops it and cancels queued deliveries.
+4. Deliveries start. Changing the URL, the headers or the template (preset
+   or custom body) of an approved target sends it back to pending, and so do
+   topic filters that match more than before (adding a filter, or `*`);
+   narrowing the topics or renaming the target does not. Revoking stops it
+   and cancels queued deliveries.
 
 Every one of these steps is recorded in the [audit trail](audit-trail.md).
 With role-based access control, approving, revoking, testing and replaying
@@ -169,7 +174,9 @@ link. For example, in a Slack message:
 
 Secret-bearing fields (`api_key`, `password`, `token`, `authorization`, ...)
 are replaced with `[REDACTED]` before the event is stored and before any
-template sees it; add your own key fragments with `WEBHOOKS_REDACT_KEYS`.
+template sees it; add your own key fragments with `WEBHOOKS_REDACT_KEYS`. URLs in any string value, whatever its key, also lose their user and
+password and the values of credential-looking query parameters
+(`?api_key=`, `?token=`, `?sig=`, ...), which become `REDACTED`.
 
 ## Verifying deliveries
 

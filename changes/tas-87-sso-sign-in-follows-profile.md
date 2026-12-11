@@ -1,0 +1,7 @@
+---
+section: security
+group: Single sign-on
+---
+- **An SSO sign-in follows its profile** (Enterprise, TAS-87). A sign-in through one identity provider profile could take over an account that another profile signs in, or an existing local account with the same email, such as an administrator's. A sign-in now has to come through a known profile; an account another profile provisioned or signs in is refused; and an existing local account is linked only when the profile has **Link Existing Users** on. Each refusal is a 403 with a code (`sso_profile_required`, `sso_profile_mismatch`, `sso_account_exists`) and happens before the account is touched. See [SSO Integration](docs/site/docs/sso.md#login-flow).
+- **The SSO domain constraint is exact, for every provider** (Enterprise, TAS-87). A profile's **Domain** was checked only for some provider types, and as a suffix, so `example.com` also let in `evil-example.com`. It is now checked for every provider type and must match the email's domain exactly; start it with a dot (`.example.com`) to allow subdomains (`sso_domain_not_allowed` otherwise).
+- **SSO profiles map sign-ins only to teams within your own grants** (Enterprise, TAS-87). With `sso-profiles:write` you could map an identity provider group, or the default team, to a team holding roles you do not hold, and so grant them to whoever signs in. Unless you are a full administrator, every team a profile maps to must now hold only roles you hold (`403 permission_denied` otherwise).

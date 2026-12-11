@@ -55,7 +55,7 @@ A tool is a chat capability first. It can also be opened to [Apps](./apps.md) on
 |---|---|---|
 | **Chat** | LLMs invoke the tool's operations during conversations. This is the primary use case. | Always on |
 | **REST API** | Developers call the tool's operations over HTTP at `/tools/{slug}`, with their App credential. | Off for a new tool |
-| **MCP** | MCP clients such as Claude Desktop connect to the tool at `/tools/{slug}/mcp`, with the App credential or by signing in with OAuth. The tool's operations become MCP tools. | Off for a new tool |
+| **MCP** | MCP clients such as Claude Desktop connect to the tool at `/tools/{slug}/mcp`, with the App credential or by [signing in with OAuth](./mcp-oauth.md). The tool's operations become MCP tools. | Off for a new tool |
 
 The switches are on the tool form and in the last step of the import wizard, under **Access methods**, together with the gateway URL of each method that is on. The Tools list shows them in its **Access** column. Tools that existed before the switches were introduced keep both methods on.
 
@@ -97,6 +97,23 @@ When a user interacts with an LLM via the [Chat Interface](./chat-interface.md):
 8.  Tyk AI Studio applies any configured response Filters.
 9.  It sends the tool's response back to the LLM.
 10. The LLM uses the tool's response to formulate its final answer to the user.
+
+### Headers a caller can send
+
+A tool call can carry request headers: the model passes them in a chat, and Apps, plugins and API clients pass them when they call a tool directly. From 2.4.0 only the headers the operation declares reach the tool. These are the operation's `in: header` parameters and those of its path, matched without regard to case. Trace context (`traceparent`, `baggage`) is always passed on. Any other header (`X-Forwarded-For`, or an identity or tenant header that the tool's API trusts) is dropped before the tool's request filters run. Request filters can still set headers of their own.
+
+The rule applies wherever a caller supplies headers:
+
+- tool calls in chats and agents;
+- the gateway's REST access method (`/tools/...`). It answers `403` for an operation the tool does not allow, and `400` (`unknown operation`) when a call with headers names an allowed operation that the tool's OpenAPI document does not define;
+- `POST /api/v1/tools/{id}/call-operation`;
+- the plugin service API's `CallToolOperation` and an agent's `ExecuteTool` (`headers_json`).
+
+A tool whose API needs a header from callers should declare it as a header parameter of the operation in its OpenAPI document.
+
+### Operation names in a chat
+
+The model calls a tool operation by name alone. When two tools in a chat both have an operation with the same `operationId` (two tools for one API, or two APIs that both have `list` or `get`), each tool offers it as `<tool-slug>_<operationId>` instead, for example `billing-eu_listInvoices` and `billing-us_listInvoices`. The name is cut to the 64 characters vendors allow, and ends with a short hash when it is cut. An operation that no other tool in the chat shares keeps its own name. Before 2.4.0 the two tools were offered under one name, and a call reached either of them.
 
 ## Creating & Managing Tools (Admin)
 

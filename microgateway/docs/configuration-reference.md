@@ -163,7 +163,8 @@ DATABASE_DSN="postgres://username:password@localhost:5432/microgateway?sslmode=r
 | `EDGE_TLS_KEY_PATH` | string | - | Client private key path |
 | `EDGE_TLS_CA_PATH` | string | - | CA certificate path (PEM) the control plane's certificate is checked against; unset uses the system roots |
 | `EDGE_TLS_SERVER_NAME` | string | - | Name the control plane's certificate is checked against, when it differs from the host of the control endpoint. Unset, each endpoint of `CONTROL_ENDPOINTS` is checked against its own host; set, the name applies to all of them |
-| `EDGE_SKIP_TLS_VERIFY` | bool | `false` | Skip TLS certificate verification |
+| `EDGE_SKIP_TLS_VERIFY` | bool | `false` | Skip verification of the control plane's certificate. Development only: from 2.4.0 the edge refuses to start with it unless `EDGE_ALLOW_INSECURE=true` is also set. Give the edge the CA with `EDGE_TLS_CA_PATH` instead |
+| `EDGE_ALLOW_INSECURE` | bool | `false` | Development opt-in for an insecure control link: required with `EDGE_TLS_ENABLED=false` and, from 2.4.0, with `EDGE_SKIP_TLS_VERIFY=true`. Never set it in production |
 
 ### Namespace Configuration Examples
 
@@ -214,7 +215,7 @@ GRPC_AUTH_TOKEN="new-secure-token"
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
 | `JWT_SECRET` | string | `change-me-in-production` | JWT signing secret |
-| `ENCRYPTION_KEY` | string | `change-me-in-production` | Encryption key (32 chars) |
+| `ENCRYPTION_KEY` | string | `change-me-in-production` | Encryption key, exactly 32 characters; must match AI Studio's `MICROGATEWAY_ENCRYPTION_KEY`. Generate with `openssl rand -base64 24` |
 | `BCRYPT_COST` | int | `12` | BCrypt hashing cost (4-31) |
 | `SESSION_TIMEOUT` | duration | `24h` | Session timeout duration |
 | `TOKEN_EXPIRY` | duration | `720h` | API token default expiry |

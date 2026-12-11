@@ -69,8 +69,10 @@ marks the connection **degraded** with the failing capability named. The
 effective mode is the lower of the declared mode and what the probe found.
 
 Activating a connection is an `execute` action on the `tyk-connections`
-resource. Set `TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR=true` to require that the
-activator is not the person who created or last edited the connection.
+resource. The administrator who created the connection cannot activate it:
+another administrator must. On an installation with a single administrator,
+set `TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR=false` to allow it (before 2.4 this
+was the default).
 
 When AI Studio runs inside the Tyk Dashboard, the Dashboard provides one
 connection itself. It is marked **Managed by host**: AI Studio activates it
@@ -238,6 +240,21 @@ can mint on a user's behalf, rotate, suspend, resume and revoke from AI
 Portal → MCP credentials; every one of those is an `execute` action on the
 `mcp-credentials` resource.
 
+Only an **active** key can be rotated. Rotating a suspended key would mint an
+active one and lift the suspension, so AI Studio refuses it with "resume it
+first". If minting the new key fails, the old key keeps its status. If the new
+key is minted but the old one can't be revoked on the Dashboard:
+- The new key is still returned.
+- The old credential stays **rotating out**, with the Dashboard error in its
+  last error. The owner sees it on the App page, and administrators see it
+  in AI Portal → MCP credentials (filter by status `rotating_out`).
+- The failure is audited and logged.
+- Every connection sync retries the revoke once until it succeeds, logging
+  each failure.
+
+A key left rotating out because a rotation stopped before its new key was
+minted is not revoked by sync, so the App never loses its only key.
+
 ### Drift
 
 A key's desired policies change when a bundle is re-pinned, the App gains or
@@ -319,11 +336,19 @@ tool names instead. Community submissions never trigger it.
 
 The upstream header value travels to the Dashboard in the create request
 and is stored nowhere in AI Studio. The definition AI Studio keeps masks it,
-as it masks `upstream.authentication`, and the server page's editor works
+as it masks `upstream.authentication`, credential-looking headers added by
+any request-header transform (global or per operation), and secret settings
+under `server.authentication` (a JWT `source`, OAuth notification shared
+secrets, introspection client secrets). The server page's editor works
 on that masked copy: when a definition is pushed back, every masked value is
 restored from the live document, the push is refused if the proxy changed
 on the Dashboard since it was loaded, and a Dashboard-origin proxy needs an
 explicit confirmation before AI Studio overwrites it.
+
+Registering a server (or running tool discovery) with an upstream URL that
+carries a credential in its query string (`?api_key=`,
+`?token=`, `?key=`, `?sig=`, ...) is refused: send it in the upstream auth
+header, which AI Studio masks.
 
 Deleting a Studio-registered proxy removes it from the Dashboard; keys that
 would be left without access are revoked when the administrator says so.
@@ -569,7 +594,7 @@ checked by ownership and team visibility, not by roles.
 | `TYK_MCP_RATE_LIMIT_PER_SECOND` | `10` | Outbound requests per connection. |
 | `TYK_MCP_ALLOWED_HOSTS` | empty | Dashboard, MDCB and upstream MCP hosts (for tool discovery) allowed (exact or `.suffix`); empty means any public host. A host named exactly may be internal. |
 | `TYK_MCP_DENIED_HOSTS` | empty | Hosts always refused. |
-| `TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR` | `false` | Four-eyes on connection activation. |
+| `TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR` | `true` | Four-eyes on connection activation: the creator cannot activate. `false` lets one administrator do both. |
 | `TYK_MCP_SYNC_RUN_RETENTION` | `720h` | How long sync run records are kept. |
 
 `TYK_AI_SECRET_KEY` must be set: connection tokens, MDCB secrets, unhashed
@@ -579,8 +604,14 @@ integration refuses to run without it.
 Dashboard and MDCB URLs go through the same URL policy as webhook targets:
 `http`/`https` only, no credentials in the URL, internal ranges and
 `localhost`/`.local`/`.internal` refused unless the connection's
-**allow internal host** flag is set (an `execute` action, shown as a
-warning), re-checked against the resolved address on every connection.
+**allow internal host** flag is set, re-checked against the resolved
+address on every connection. The flags (Dashboard or Gateway hosts, and
+MDCB) let AI Studio's own probe, sync and gateway calls reach an internal
+address, so only an administrator may set or clear them, as on every other
+asset. While a flag is on, only an administrator may change the URLs it
+covers (the Dashboard URL and gateway node URLs, or the MDCB URL): anyone
+else is refused with a 403, so the exemption cannot follow the connection to
+a new host.
 Tool discovery uses the same policy without that flag: an upstream on an
 internal address must be named exactly in `TYK_MCP_ALLOWED_HOSTS`, and once
 that variable is set, upstream hosts need to be listed alongside the
@@ -612,4 +643,5 @@ npx mcp-remote http://localhost:8080/<listen-path>/mcp \
   policy fields for MCP are documented, but a Dashboard 5.14 rejects or drops
   them, so primitive-level rules are made on the Dashboard.
 - Key rotation has no grace window: the old key stops when the new one is
-  shown.
+  shown. If the Dashboard refuses the revoke, the old key keeps working
+  until a sync revokes it (see [Minting](#minting)).

@@ -66,7 +66,7 @@ Remember that fundamental system parameters are typically set via environment va
 ### Core System Settings
 *   Database Connection (`DATABASE_TYPE`, `DATABASE_URL`, and for Postgres optionally `DATABASE_SCHEMA`)
 *   License Key (`TYK_AI_LICENSE`)
-*   Secrets Encryption Key (`TYK_AI_SECRET_KEY`)
+*   Secrets Encryption Key (`TYK_AI_SECRET_KEY`). Required: from 2.4.0 AI Studio does not start without it, or with one of the exact example values `your-secret-key-here`, `your-secret-key`, `your-generated-secret-key`, `production-secret-key`, `CHANGE-ME-generate-with-openssl-rand-hex-16`, `CHANGE-ME-first-secret` and `dev-secret-key-change-in-production`, or any value containing `__REPLACE_WITH_`. Generate one with `openssl rand -hex 32` and keep it: a different key cannot read what the old one stored. See [Secrets](./secrets.md).
 *   Environment variables `$ENV/` references may read (`AI_STUDIO_ENV_REF_ALLOWLIST`, comma-separated; empty by default, so no `$ENV/` reference resolves). See [Secrets](./secrets.md).
 *   Base URL (`SITE_URL`)
 *   Email Server Settings (`SMTP_*`, `FROM_EMAIL`)
@@ -155,13 +155,32 @@ Studio works behind PgBouncer in transaction mode with these settings:
 Session pooling needs none of these settings.
 
 ### CSRF protection
-Cookie-authenticated writes (anything the admin UI or portal does while signed in) carry a CSRF token, and when the site is served over HTTPS the request must also carry an `Origin` or `Referer` header naming the site; a request with neither is refused with `403 - referer not supplied`. On plain HTTP neither header is required. Calls authenticated with an API token in the `Authorization` header are exempt from CSRF checks entirely. Behind a TLS-terminating proxy, forward `X-Forwarded-Proto: https` so the HTTPS rules apply. In `DEVMODE` the `SITE_URL` host is trusted as an origin automatically; add further `host[:port]` values with `CSRF_TRUSTED_ORIGINS` (comma-separated).
+Cookie-authenticated writes (anything the admin UI or portal does while signed in) carry a CSRF token, and when the site is served over HTTPS the request must also carry an `Origin` or `Referer` header naming the site; a request with neither is refused with `403 - referer not supplied`. On plain HTTP neither header is required. Calls authenticated with an API token in the `Authorization` header are exempt from CSRF checks entirely. The SAML assertion consumer service (`POST /auth/{profileId}/saml/callback`) is exempt too, because the identity provider posts to it from its own page; see [SSO Authentication Endpoints](sso.md#sso-authentication-endpoints). Behind a TLS-terminating proxy, forward `X-Forwarded-Proto: https` so the HTTPS rules apply. In `DEVMODE` the `SITE_URL` host is trusted as an origin automatically; add further `host[:port]` values with `CSRF_TRUSTED_ORIGINS` (comma-separated).
 
 CSRF tokens are signed with a key generated when Studio starts, so a restart invalidates tokens held by open browser tabs, and replicas behind a load balancer do not accept each other's tokens. Set `CSRF_KEY` to a long random secret, the same on every replica, to keep tokens valid across restarts and replicas. `CSRF_COOKIE_NAME` renames the CSRF cookie (default `_gorilla_csrf`) if another application on the same domain uses that name.
 
+### MCP OAuth client registration
+MCP clients register themselves through dynamic client registration (`/oauth/register_client`). Registration is open, and only redirect URIs on `https`, `http` on a loopback host, or a private-use scheme are accepted (see [MCP OAuth](./mcp-oauth.md#redirect-uris)).
+
+| Variable | Default | Description |
+|---|---|---|
+| `OAUTH_REGISTRATION_POLICY` | `open` | `open` accepts any redirect URI that passes the rules above. `allowlist` also requires its host or scheme to be listed in `OAUTH_REGISTRATION_REDIRECT_HOSTS`. Any other value stops AI Studio from starting. |
+| `OAUTH_REGISTRATION_REDIRECT_HOSTS` | | Comma-separated host names (matched against `http` and `https` redirect URIs on any port) and schemes with a trailing colon (`cursor:`, `vscode:`). Required with `allowlist`. |
+| `OAUTH_EXTRA_REDIRECT_SCHEMES` | | Comma-separated private-use redirect schemes to accept in addition to reverse-domain schemes and the built-in `cursor`, `vscode` and `vscode-insiders` (see [MCP OAuth](./mcp-oauth.md#redirect-uris)). An entry that is not a URI scheme, or is `http`, `https`, a `web+` scheme or an always-refused scheme such as `javascript`, stops AI Studio from starting. |
+
+### MCP OAuth tokens
+The MCP OAuth token endpoint issues short-lived access tokens and single-use refresh tokens (see [MCP OAuth](./mcp-oauth.md#tokens)).
+
+| Variable | Default | Description |
+|---|---|---|
+| `OAUTH_ACCESS_TOKEN_TTL` | `1h` | How long an access token is valid, as a Go duration (`15m`, `1h`). |
+| `OAUTH_REFRESH_TOKEN_TTL` | `720h` | How long a refresh token is valid. Each refresh issues a new refresh token with this lifetime, so a client that keeps refreshing stays signed in. |
+
+A value that is not a positive duration stops AI Studio from starting.
+
 ### Serving under a path prefix
 
-To serve AI Studio under a path such as `https://example.com/ai-studio` instead of at the root of its own host name, set `BASE_PATH=/ai-studio` and include the prefix in `SITE_URL` (`SITE_URL=https://example.com/ai-studio`). The admin interface, portal, chat and API are then served under the prefix, and session and CSRF cookies are scoped to it. A reverse proxy in front of Studio may forward requests with or without the prefix; both work. OAuth clients that discover the authorization server from its issuer URL look for the metadata at `/.well-known/oauth-authorization-server/ai-studio` on the host root, so route that path to Studio's `/ai-studio/.well-known/oauth-authorization-server`. The OAuth consent redirect and the endpoints in that metadata are built from the origin of `SITE_URL` (`AUTH_SERVER_URL`) plus `BASE_PATH`, so a path in `SITE_URL` without `BASE_PATH` does not move them.
+To serve AI Studio under a path such as `https://example.com/ai-studio` instead of at the root of its own host name, set `BASE_PATH=/ai-studio` and include the prefix in `SITE_URL` (`SITE_URL=https://example.com/ai-studio`). The admin interface, portal, chat and API are then served under the prefix, and session and CSRF cookies are scoped to it. A reverse proxy in front of Studio may forward requests with or without the prefix; both work. OAuth clients that discover the authorization server from its issuer URL look for the metadata at `/.well-known/oauth-authorization-server/ai-studio` on the host root. Studio answers that path itself, so a reverse proxy that forwards it unchanged needs nothing more; one that only forwards the prefix must route it to Studio's `/ai-studio/.well-known/oauth-authorization-server`. The OAuth consent redirect and the endpoints in that metadata are built from the origin of `SITE_URL` (`AUTH_SERVER_URL`) plus `BASE_PATH`, so a path in `SITE_URL` without `BASE_PATH` does not move them.
 
 ### Endpoint URLs shown in the portal
 
@@ -202,6 +221,12 @@ The gateway's OpenAI-compatible ingress (`{base}/chat/completions`, `{base}/comp
 *   Disable entirely (`UNIFIED_ROUTER_DISABLED`): default `false`
 
 The Microgateway reads the **same settings under different names** — `GATEWAY_UNIFIED_ROUTER_PATH` and `GATEWAY_UNIFIED_ROUTER_DISABLED`. Set both sides to the same value in a hub-and-spoke deployment: the Developer Portal advertises the Main Ingress on an App's detail page using the **hub's** value, so a hub and edge that disagree send developers to a URL the edge does not serve. See [Proxy & API Gateway](./proxy.md#configuring-the-main-ingress).
+
+### Gateway request limits
+The embedded gateway and the Microgateway read the same variable names. See [Request limits and client headers](./proxy.md#request-limits-and-client-headers).
+
+*   Largest request body in bytes (`PROXY_MAX_REQUEST_BODY_BYTES`): default `67108864` (64 MiB). Unset, `0` or an invalid value keeps the default; a larger body is refused with `413`. Native API operations keep their own limits (below).
+*   Extra client headers never forwarded to a vendor (`PROXY_STRIP_CLIENT_HEADERS`): comma-separated header names, added to the built-in list; a trailing `*` names a prefix (`X-Internal-*`). Default: none.
 
 ### Native API operations (Message Batches)
 SDK features served as native API operations on `/llm/call/{llmSlug}/...`, such as Anthropic Message Batches, have a few limits of their own. Unset or `0` keeps the default, and the Microgateway reads the same variable names.

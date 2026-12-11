@@ -31,11 +31,11 @@ Before installing, generate three secret keys:
 
 ```bash
 # Secret key for encryption (used for secrets management and SSO)
-openssl rand -hex 16
-# Example output (SAMPLE ONLY — generate your own, never copy this): xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+openssl rand -hex 32
+# Example output (SAMPLE ONLY — generate your own, never copy this): xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
-# Encryption key for microgateway communication (must be exactly 32 hex chars)
-openssl rand -hex 16
+# Encryption key for microgateway communication (exactly 32 characters)
+openssl rand -base64 24
 # Example output (SAMPLE ONLY — generate your own, never copy this): yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 
 # gRPC auth token (for hub-spoke communication)
@@ -61,6 +61,8 @@ helm dependency update .
 ### 2. Create `values-testing.yaml`
 
 Replace the placeholder secrets with your generated values. The `grpcAuthToken` / `edgeAuthToken` and `microgatewayEncryptionKey` / `encryptionKey` pairs **must match**.
+
+`config.tykAiSecretKey` is required: `helm install` fails without it, and AI Studio refuses to start with this page's example value `CHANGE-ME-first-secret`. Generate a key with `openssl rand -hex 32`. With `config.gatewayMode: control`, `config.grpcAuthToken` (`openssl rand -hex 16`) and `config.microgatewayEncryptionKey` (`openssl rand -base64 24`) are required too.
 
 ```yaml
 midsommar:
@@ -95,7 +97,7 @@ config:
   gatewayMode: "control"
   grpcPort: "50051"
   grpcHost: "0.0.0.0"
-  grpcTlsInsecure: "true"
+  # gRPC to the edges uses TLS with a CA the chart generates (see "gRPC TLS" below)
   grpcAuthToken: "CHANGE-ME-third-secret"
   microgatewayEncryptionKey: "CHANGE-ME-second-secret"
   # proxyUrl auto-resolves to the microgateway k8s service — no need to set it
@@ -230,7 +232,8 @@ config:
   gatewayMode: "control"
   grpcPort: "50051"
   grpcHost: "0.0.0.0"
-  grpcTlsInsecure: "true"                               # Set to "false" with TLS certs
+  grpcTls:
+    existingSecret: ""                                  # Empty: the chart generates a CA and certificate
   grpcAuthToken: "CHANGE-ME-third-secret"
   microgatewayEncryptionKey: "CHANGE-ME-second-secret"
   # proxyUrl, toolDisplayUrl, datasourceDisplayUrl auto-resolve from microgateway ingress config
@@ -263,7 +266,8 @@ microgateway:
     # EDGE_ID is set per-pod from the pod name; do not set edgeId here.
     edgeNamespace: "default"
     allowInsecure: "false"
-    tlsEnabled: "false"                                  # gRPC client TLS to AI Studio
+    tlsEnabled: "true"                                   # gRPC client TLS to AI Studio
+    tlsCaSecret: ""                                      # Empty: trusts the chart's generated CA
   secrets:
     edgeAuthToken: "CHANGE-ME-third-secret"
     encryptionKey: "CHANGE-ME-second-secret"
@@ -334,6 +338,19 @@ These values **must match** between AI Studio and Microgateway configuration:
 ---
 
 ## Advanced Configuration
+
+### gRPC TLS
+
+Edges receive their tokens and every configuration snapshot, LLM provider keys included, over AI Studio's gRPC control port (50051). Since 2.4.0 the chart serves that port with TLS by default:
+
+- With `config.grpcTls.existingSecret` empty, the chart creates the Secret `<fullname>-grpc-tls` holding a self-signed CA (`ca.crt`) and a certificate for the gRPC Service's in-cluster names (`<fullname>`, `<fullname>.<namespace>`, `<fullname>.<namespace>.svc` and `<fullname>.<namespace>.svc.cluster.local`), valid for `config.grpcTls.validityDays` (3650). `<fullname>` is the chart's full name: `<release>-midsommar`, or just `<release>` when the release name contains `midsommar` (as for the release `midsommar` on this page), or `fullnameOverride` when set. An upgrade keeps the existing Secret, so edges keep trusting it. Delete the Secret and upgrade to re-issue it.
+- The bundled Microgateway (`microgateway.config.tlsEnabled: "true"`) trusts that CA through `EDGE_TLS_CA_PATH`. An edge outside the cluster needs the CA (`kubectl get secret <fullname>-grpc-tls -o jsonpath='{.data.ca.crt}' | base64 -d`) as its `EDGE_TLS_CA_PATH`, and `EDGE_TLS_SERVER_NAME` set to one of the names above when it connects through another host name.
+- The Secret is kept across upgrades through Helm's `lookup`, which needs a cluster. `helm template`, and GitOps tools that render with it (Argo CD, Flux with some settings), generate a new CA on every render. In-cluster Studio and the bundled edge pick up the new pair together after a restart, but edges outside the cluster holding the old CA stop connecting. For those setups, create the certificate once (or with cert-manager) and set `config.grpcTls.existingSecret`.
+- With a name override (`fullnameOverride`, `nameOverride`) the bundled edge needs `microgateway.config.controlEndpoint` set to the Service, and then `microgateway.config.tlsCaSecret: <fullname>-grpc-tls`; the chart says which values to set.
+- To use your own certificate, for example from cert-manager, set `config.grpcTls.existingSecret` to a `kubernetes.io/tls` Secret and `microgateway.config.tlsCaSecret` to the Secret holding the CA that signed it (key `microgateway.config.tlsCaKey`, default `ca.crt`; it can be the same Secret). The chart refuses `existingSecret` without `tlsCaSecret` while the bundled edge uses TLS.
+- An edge with an explicit `controlEndpoint` or `controlEndpoints` and no `tlsCaSecret` verifies against the system trust store, which suits a publicly trusted certificate or a load balancer terminating TLS.
+
+Plaintext gRPC is for local development only. It needs all three of `config.grpcTlsInsecure: "true"`, `config.allowInsecureGrpc: true`, and `microgateway.config.tlsEnabled: "false"` with `allowInsecure: "true"`; the chart refuses `grpcTlsInsecure: "true"` without `allowInsecureGrpc`, and also while the bundled edge still has TLS on.
 
 ### Message Queue (NATS)
 

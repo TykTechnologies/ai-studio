@@ -31,6 +31,8 @@ The lower-case forms (`https_proxy`, `http_proxy`, `no_proxy`) work too. Set the
 | SSO and identity providers, license telemetry, OpenTelemetry (OTLP) exporters | Yes |
 | Edge-to-hub gRPC (Microgateway to AI Studio, port 50051) | Yes: gRPC honors `HTTPS_PROXY`. Put the hub's address in `NO_PROXY` unless the proxy should carry it (see below) |
 
+The LLM load balancer's health checks (1.2.3 and later) never follow a redirect and never reach a link-local or cloud metadata address (169.254.0.0/16, `fd00:ec2::254`). Without a proxy, a host name that resolves to one is refused when it is dialed; through a proxy, the proxy resolves host names, so only literal addresses in the upstream URL are refused.
+
 **Deliberately not proxied.** These clients pin the address they check and dial it directly, because a proxy would bypass that check:
 
 - webhooks (Enterprise);

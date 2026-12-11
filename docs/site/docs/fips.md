@@ -43,7 +43,7 @@ FIPS-mode processes write approved formats; every build reads both the old and t
 | User passwords, OAuth client secrets, microgateway credential secrets | bcrypt | PBKDF2-HMAC-SHA256 |
 | Hub-to-edge snapshot secrets | AES-GCM, random nonce | AES-GCM, random nonce |
 
-- **Secrets.** At startup, in the background, a FIPS-mode AI Studio re-encrypts stored secrets from older formats to `v3`: the Secrets page, and the encrypted values in other tables (LLM API keys and credential metadata, LLM resource signing secrets, webhook headers and signing secrets, Tyk connection tokens and gateway definitions, submission credentials, MCP credential tokens). Until it has run, older values are still read; a standard build does not re-encrypt.
+- **Secrets.** At startup, in the background, a FIPS-mode AI Studio re-encrypts stored secrets from older formats to `v3`: the Secrets page, and the encrypted values in other tables (LLM API keys and credential metadata, LLM resource signing secrets, webhook headers and signing secrets, Tyk connection tokens and gateway definitions, submission credentials, MCP credential tokens). Until it has run, older values are still read. Since 2.4.0 a standard build runs the same re-encryption, moving values written before the `v2` format (AES-CFB) to `v2`.
 - **Passwords.** A user's bcrypt hash is replaced with a PBKDF2 one the next time they log in on a FIPS build; an OAuth client secret on its next successful use.
 - **Schema version.** These formats raise the database schema version to 26, and the minimum version that can read the database with it. An older headless replica refuses a database a newer one has migrated. An older full AI Studio does not: it starts with a warning and cannot read the newer secrets, so roll back by restoring a database backup taken before the upgrade.
 - **Legacy secrets.** Under `fips140=only`, values encrypted before the `v2` format (AES-CFB) are read only by the startup re-encryption: until it has run, a read of one returns an error. Start AI Studio once in FIPS mode before enforcing strict mode, and let the re-encryption finish (it logs how many values it re-encrypted).
@@ -66,5 +66,5 @@ These uses are not approved in FIPS mode. The first three are read paths for dat
 |---|---|---|
 | bcrypt verification | passwords and secrets stored by standard builds | replaced on next login or use |
 | scrypt key derivation | `v2:` secrets written by standard builds | re-encrypted to `v3` at startup in FIPS mode |
-| AES-CFB decryption | secrets written before `v2:` | read only by the startup re-encryption |
+| AES-CFB decryption | secrets written before `v2:` | read only by the startup re-encryption (every build since 2.4.0) |
 | MD5 / SHA-1 | the vendored MongoDB driver used by SSO's identity broker | only when talking to MongoDB, which AI Studio never does |
