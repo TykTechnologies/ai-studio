@@ -275,6 +275,17 @@ describe("drawer", () => {
     );
   });
 
+  it("starts below the top nav so its title and Close are not hidden (TAS-66 QA)", async () => {
+    const drawer = await openDrawer();
+    expect(screen.getByTestId("spend-anomaly-drawer")).toBe(drawer);
+    expect(drawer).toHaveStyle({
+      top: "var(--studio-header-height)",
+      height: "calc(100% - var(--studio-header-height))",
+    });
+    expect(await within(drawer).findByRole("heading", { name: "App: Support bot" })).toBeVisible();
+    expect(within(drawer).getByRole("button", { name: "Close" })).toBeVisible();
+  });
+
   it("says nothing about hidden contributors when contributors_redacted is false", async () => {
     const drawer = await openDrawer({ contributors_redacted: false });
     await within(drawer).findByText("Top contributors");
