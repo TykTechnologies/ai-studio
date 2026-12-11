@@ -1,6 +1,7 @@
 package switches
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -27,10 +28,10 @@ func TestExtractResponseText_OpenAIResponses(t *testing.T) {
 		}
 	}
 
-	// Only a tool call: no text, and no error (the tool call is screened on
-	// its own).
+	// Only a tool call: no text, which is not an unreadable body (the tool
+	// call is screened on its own).
 	got, err := ExtractResponseText(models.OPENAI, []byte(`{"object":"response","output":[{"type":"function_call","call_id":"c1","name":"shell","arguments":"{}"}]}`))
-	if err != nil || got != "" {
+	if !errors.Is(err, ErrNoResponseText) || got != "" {
 		t.Errorf("tool call only: %q %v", got, err)
 	}
 
@@ -42,5 +43,104 @@ func TestExtractResponseText_OpenAIResponses(t *testing.T) {
 	}
 	if _, err := ExtractResponseText(models.OPENAI, []byte(`{"id":"x"}`)); err == nil {
 		t.Error("a body with no choices and no output was accepted")
+	}
+}
+
+// Every vendor and endpoint shape the proxy serves has its text read
+// (TAS-94 D1: /v1/completions choices[].text was not, so a flagged answer
+// passed unscreened). The vendor does not decide the shape: one vendor
+// serves several.
+func TestExtractResponseText_EveryShape(t *testing.T) {
+	cases := []struct {
+		name, vendor, body, want string
+	}{
+		{"openai chat", "openai", `{"object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"SECRET chat"},"finish_reason":"stop"}]}`, "SECRET chat"},
+		{"openai text completions", "openai", `{"object":"text_completion","choices":[{"index":0,"text":"SECRET completion","finish_reason":"stop"}]}`, "SECRET completion"},
+		{"openai chat, every choice (n=2)", "openai", `{"choices":[{"index":0,"message":{"content":"first"}},{"index":1,"message":{"content":"SECRET second"}}]}`, "first\nSECRET second"},
+		{"openai completions, every choice", "openai", `{"choices":[{"index":0,"text":"a"},{"index":1,"text":"SECRET b"}]}`, "a\nSECRET b"},
+		{"openai content parts", "openai", `{"choices":[{"message":{"content":[{"type":"text","text":"SECRET "},{"type":"text","text":"parts"}]}}]}`, "SECRET parts"},
+		{"openai refusal", "openai", `{"choices":[{"message":{"content":null,"refusal":"SECRET refusal"}}]}`, "SECRET refusal"},
+		{"openai audio transcript", "openai", `{"choices":[{"message":{"content":null,"audio":{"id":"a","data":"AAAA","transcript":"SECRET spoken"}}}]}`, "SECRET spoken"},
+		{"openai responses", "openai", `{"object":"response","output":[{"type":"message","content":[{"type":"output_text","text":"SECRET responses"}]}]}`, "SECRET responses"},
+		{"openai transcription", "openai", `{"text":"SECRET transcript"}`, "SECRET transcript"},
+		{"ollama openai-compatible completions", "ollama", `{"choices":[{"text":"SECRET ollama completion"}]}`, "SECRET ollama completion"},
+		{"ollama native chat", "ollama", `{"model":"llama3","message":{"role":"assistant","content":"SECRET ollama chat"},"done":true}`, "SECRET ollama chat"},
+		{"ollama native generate", "ollama", `{"model":"llama3","response":"SECRET ollama generate","done":true}`, "SECRET ollama generate"},
+		{"anthropic messages", "anthropic", `{"type":"message","role":"assistant","content":[{"type":"text","text":"SECRET "},{"type":"tool_use","id":"t","name":"x","input":{}},{"type":"text","text":"anthropic"}]}`, "SECRET anthropic"},
+		{"anthropic text completions", "anthropic", `{"type":"completion","completion":"SECRET legacy"}`, "SECRET legacy"},
+		{"anthropic shape on vertex", "vertex", `{"type":"message","content":[{"type":"text","text":"SECRET vertex claude"}]}`, "SECRET vertex claude"},
+		{"openai shape on anthropic (compat endpoint)", "anthropic", `{"choices":[{"message":{"content":"SECRET compat"}}]}`, "SECRET compat"},
+		{"google", "google_ai", `{"candidates":[{"content":{"parts":[{"text":"SECRET "},{"text":"gemini"}]}}]}`, "SECRET gemini"},
+		{"google, every candidate", "vertex", `{"candidates":[{"content":{"parts":[{"text":"one"}]}},{"content":{"parts":[{"text":"SECRET two"}]}}]}`, "one\nSECRET two"},
+		{"bedrock converse", "bedrock", `{"output":{"message":{"role":"assistant","content":[{"text":"SECRET converse"}]}},"stopReason":"end_turn"}`, "SECRET converse"},
+		{"bedrock invoke anthropic", "bedrock", `{"type":"message","content":[{"type":"text","text":"SECRET invoke claude"}]}`, "SECRET invoke claude"},
+		{"bedrock invoke llama", "bedrock", `{"generation":"SECRET llama","stop_reason":"stop"}`, "SECRET llama"},
+		{"bedrock invoke mistral", "bedrock", `{"outputs":[{"text":"SECRET mistral","stop_reason":"stop"}]}`, "SECRET mistral"},
+		{"bedrock invoke titan", "bedrock", `{"inputTextTokenCount":3,"results":[{"outputText":"SECRET titan"}]}`, "SECRET titan"},
+		{"bedrock invoke cohere", "bedrock", `{"generations":[{"text":"SECRET cohere"}]}`, "SECRET cohere"},
+		{"bedrock invoke openai", "bedrock", `{"choices":[{"message":{"content":"SECRET gpt-oss"}}]}`, "SECRET gpt-oss"},
+		{"unknown vendor", "huggingface", `{"choices":[{"text":"SECRET hf"}]}`, "SECRET hf"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ExtractResponseText(models.Vendor(tc.vendor), []byte(tc.body))
+			if err != nil {
+				t.Fatalf("error: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A body of a known shape with no text is ErrNoResponseText (not
+// unreadable); a body the gateway does not know is an error that is not
+// ErrNoResponseText, so a response guardrail applies its fail mode to it.
+func TestExtractResponseText_NoTextAndUnreadable(t *testing.T) {
+	noText := map[string]string{
+		"openai tool calls":     `{"choices":[{"message":{"content":null,"tool_calls":[{"id":"c","type":"function","function":{"name":"f","arguments":"{}"}}]}}]}`,
+		"anthropic tool use":    `{"type":"message","content":[{"type":"tool_use","id":"t","name":"x","input":{}}]}`,
+		"google function call":  `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"f","args":{}}}]}}]}`,
+		"google prompt blocked": `{"promptFeedback":{"blockReason":"SAFETY"}}`,
+		"bedrock tool use":      `{"output":{"message":{"content":[{"toolUse":{"toolUseId":"t","name":"f","input":{}}}]}}}`,
+		"embeddings":            `{"object":"list","data":[{"object":"embedding","embedding":[0.1,0.2],"index":0}]}`,
+		"ollama embed":          `{"model":"m","embeddings":[[0.1]]}`,
+		"google embed":          `{"embedding":{"values":[0.1]}}`,
+		"model list":            `{"object":"list","data":[{"id":"gpt-4o","object":"model"}]}`,
+		"google model list":     `{"models":[{"name":"models/gemini"}]}`,
+		"moderation":            `{"id":"m","results":[{"flagged":false,"categories":{}}]}`,
+		"anthropic count":       `{"input_tokens":12}`,
+		"google count":          `{"totalTokens":12}`,
+	}
+	for name, body := range noText {
+		if _, err := ExtractResponseText(models.OPENAI, []byte(body)); !errors.Is(err, ErrNoResponseText) {
+			t.Errorf("%s: want ErrNoResponseText, got %v", name, err)
+		}
+	}
+	unreadable := map[string]string{
+		"not json":                     `SECRET plain text`,
+		"json array":                   `["SECRET"]`,
+		"unknown field":                `{"answer_text":"SECRET"}`,
+		"choice of an unknown shape":   `{"choices":[{"index":0,"output":"SECRET"}]}`,
+		"empty choices":                `{"choices":[]}`,
+		"message is a string":          `{"message":"SECRET"}`,
+		"content is a string":          `{"type":"message","content":"SECRET"}`,
+		"generations of unknown shape": `{"generations":[{"answer":"SECRET"}]}`,
+	}
+	for name, body := range unreadable {
+		_, err := ExtractResponseText(models.OPENAI, []byte(body))
+		if err == nil || errors.Is(err, ErrNoResponseText) {
+			t.Errorf("%s: want an unreadable error, got %v", name, err)
+		}
+	}
+}
+
+// The per-chunk extractor reads a text completions stream (choices[].text)
+// and every choice.
+func TestExtractStreamingChunkText_Completions(t *testing.T) {
+	chunk := []byte("data: {\"choices\":[{\"index\":0,\"text\":\"SECRET \"},{\"index\":1,\"text\":\"two\"}]}\n\ndata: [DONE]\n\n")
+	if got := ExtractStreamingChunkText(models.OPENAI, chunk); got != "SECRET two" {
+		t.Errorf("got %q", got)
 	}
 }

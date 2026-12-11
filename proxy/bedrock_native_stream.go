@@ -186,7 +186,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	if hasResponseFilters && responseFiltersScanToolCalls(llm) {
 		hold = newToolCallHold(dialect)
 	}
-	var textBuffer strings.Builder
+	textBuffer := newStreamText(dialect)
 	bt := newBedrockTrace(r, "bedrock")
 	defer bt.abandon()
 	var capture *streamCapture
@@ -257,8 +257,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 				if hooks {
 					full.Write(converseEventLine(ev))
 				}
-				t := dialect.text(ev)
-				delta.WriteString(t)
+				delta.WriteString(textBuffer.observe(ev))
 				if hold == nil {
 					release = append(release, ev.raw...)
 					continue
@@ -280,9 +279,8 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 				}
 				release = append(release, held...)
 			}
-			textBuffer.WriteString(delta.String())
 			if hasResponseFilters && len(events) > 0 {
-				blocked, msg, ferr := ExecuteStreamTextFilters(llm, p.gatewayService, delta.String(), http.StatusOK, chunkIndex, textBuffer.String(), r)
+				blocked, msg, ferr := ExecuteStreamTextFilters(llm, p.gatewayService, delta.String(), textBuffer.unreadableNow(), http.StatusOK, chunkIndex, textBuffer.String(), r)
 				if ferr != nil {
 					log.Error().Ctx(r.Context()).Err(ferr).Int("chunk", chunkIndex).
 						Msg("Response filter error on Bedrock stream chunk")
@@ -323,6 +321,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	var tail []byte
 	if hasResponseFilters {
 		if ev := framer.flush(); ev != nil {
+			textBuffer.observe(*ev)
 			tail = ev.raw
 		}
 		if hold != nil && hold.holding {
@@ -344,7 +343,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 			}
 		}
 		if !isErr {
-			blocked, msg, ferr := ExecuteFinalResponseFilters(llm, p.gatewayService, http.StatusOK, chunkIndex, textBuffer.String(), r)
+			blocked, msg, ferr := ExecuteFinalResponseFilters(llm, p.gatewayService, http.StatusOK, chunkIndex, textBuffer.String(), textBuffer.unreadableAtEnd(), r)
 			if ferr != nil {
 				log.Error().Ctx(r.Context()).Err(ferr).
 					Msg("Response filter error at the end of a Bedrock stream")

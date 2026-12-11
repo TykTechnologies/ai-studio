@@ -188,11 +188,15 @@ func responseFiltersScanToolCalls(llm *models.LLM) bool {
 // ExecuteStreamTextFilters runs the response filters on a streamed response
 // whose events the gateway has framed and read: delta is the text the
 // latest events added, buffer all the text so far. Script filters see delta
-// as the chunk's raw input, as they did with per-read extraction.
+// as the chunk's raw input, as they did with per-read extraction. readErr,
+// when set, is an event of the stream the gateway could not read
+// (streamText.unreadableNow): the response guardrails apply their fail mode
+// to it first, as for a whole response (TAS-94 D2).
 func ExecuteStreamTextFilters(
 	llm *models.LLM,
 	service services.ServiceInterface,
 	delta string,
+	readErr error,
 	statusCode int,
 	chunkIndex int,
 	buffer string,
@@ -200,6 +204,11 @@ func ExecuteStreamTextFilters(
 ) (blocked bool, blockMessage string, err error) {
 	if !hasResponseFilterList(llm) {
 		return false, "", nil
+	}
+	if readErr != nil {
+		if blocked, msg := unreadableResponse(llm, r, statusCode, readErr); blocked {
+			return true, msg, nil
+		}
 	}
 	return runResponseFilters(llm, service, delta, statusCode, true, false, chunkIndex, buffer, r, nil)
 }
@@ -210,16 +219,29 @@ func ExecuteStreamTextFilters(
 // buffer threshold or a guardrail's cadence; this pass makes sure every
 // streamed response is looked at in full at least once. The chunks are
 // already with the client, so a block here ends the stream with an error
-// event and is recorded, rather than withholding content.
+// event and is recorded, rather than withholding content. readErr, when set,
+// is the stream's extraction failure (streamText.unreadableAtEnd: an event
+// it could not read, or no text at all): the response guardrails apply their
+// fail mode to it, with the metric and event, before the filters run on
+// whatever text there is (TAS-94 D2).
 func ExecuteFinalResponseFilters(
 	llm *models.LLM,
 	service services.ServiceInterface,
 	statusCode int,
 	chunkIndex int,
 	fullText string,
+	readErr error,
 	r *http.Request,
 ) (blocked bool, blockMessage string, err error) {
-	if !hasResponseFilterList(llm) || fullText == "" {
+	if !hasResponseFilterList(llm) {
+		return false, "", nil
+	}
+	if readErr != nil {
+		if blocked, msg := unreadableResponse(llm, r, statusCode, readErr); blocked {
+			return true, msg, nil
+		}
+	}
+	if fullText == "" {
 		return false, "", nil
 	}
 	return runResponseFilters(llm, service, "", statusCode, true, true, chunkIndex, fullText, r, nil)
