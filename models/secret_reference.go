@@ -183,8 +183,9 @@ func (t *Tool) AfterDelete(tx *gorm.DB) error {
 
 // AfterSave keeps the secret_references rows for this datasource current.
 func (d *Datasource) AfterSave(tx *gorm.DB) error {
-	// BeforeSave stored the key encrypted: give the caller back plaintext.
-	datasourceConnAPIKey.decrypt(d.ID, &d.DBConnAPIKey)
+	// BeforeSave stored the credentials encrypted: give the caller back
+	// plaintext.
+	d.decryptCredentials()
 	if d.ID == 0 {
 		return nil
 	}

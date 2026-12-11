@@ -15,17 +15,18 @@ const (
 	fakeToolKey      = "tool-fake-unit-test-key"
 	fakeConnKey      = "conn-fake-unit-test-key"
 	fakeEmbedderKey  = "embed-fake-unit-test-key"
+	fakeConnString   = "postgres://app:fake-unit-test-pass@db.example/vectors"
 	resourceTestKey  = "credentials-unit-test-key"
 	resourceOtherKey = "another-unit-test-key-entirely"
 )
 
 // resourceFixtures creates a tool, a datasource and an embedder with literal
-// keys.
+// keys (and the datasource a connection string with a password).
 func resourceFixtures(t *testing.T, db *gorm.DB) (*Tool, *Datasource, *Embedder) {
 	t.Helper()
 	tool := &Tool{Name: "keyed tool", AuthKey: fakeToolKey}
 	require.NoError(t, db.Create(tool).Error)
-	ds := &Datasource{Name: "keyed datasource", DBConnAPIKey: fakeConnKey}
+	ds := &Datasource{Name: "keyed datasource", DBConnAPIKey: fakeConnKey, DBConnString: fakeConnString}
 	require.NoError(t, db.Create(ds).Error)
 	emb := &Embedder{Name: "keyed embedder", Vendor: OPENAI, APIKey: fakeEmbedderKey, ModelName: "m"}
 	require.NoError(t, db.Create(emb).Error)
@@ -44,11 +45,14 @@ func TestResourceCredentialsEncryptedAtRest(t *testing.T) {
 
 	assert.Equal(t, fakeToolKey, tool.AuthKey, "the caller's struct is back in plaintext")
 	assert.Equal(t, fakeConnKey, ds.DBConnAPIKey)
+	assert.Equal(t, fakeConnString, ds.DBConnString)
 	assert.Equal(t, fakeEmbedderKey, emb.APIKey)
 
 	toolCipher := rawColumn(t, db, "tools", "auth_key", tool.ID)
 	assert.Equal(t, "v2", encVersion(toolCipher))
 	assert.Equal(t, "v2", encVersion(rawColumn(t, db, "datasources", "db_conn_api_key", ds.ID)))
+	connCipher := rawColumn(t, db, "datasources", "db_conn_string", ds.ID)
+	assert.Equal(t, "v2", encVersion(connCipher))
 	assert.Equal(t, "v2", encVersion(rawColumn(t, db, "embedders", "api_key", emb.ID)))
 
 	var gotTool Tool
@@ -57,9 +61,16 @@ func TestResourceCredentialsEncryptedAtRest(t *testing.T) {
 	var gotDS Datasource
 	require.NoError(t, db.First(&gotDS, ds.ID).Error)
 	assert.Equal(t, fakeConnKey, gotDS.DBConnAPIKey)
+	assert.Equal(t, fakeConnString, gotDS.DBConnString)
 	var gotEmb Embedder
 	require.NoError(t, db.First(&gotEmb, emb.ID).Error)
 	assert.Equal(t, fakeEmbedderKey, gotEmb.APIKey)
+
+	// An unchanged datasource save keeps the connection string's ciphertext.
+	gotDS.ShortDescription = "changed"
+	require.NoError(t, db.Save(&gotDS).Error)
+	assert.Equal(t, connCipher, rawColumn(t, db, "datasources", "db_conn_string", ds.ID))
+	assert.Equal(t, fakeConnString, gotDS.DBConnString, "the saved struct is back in plaintext")
 
 	// An unchanged save writes the same ciphertext; a changed key a new one.
 	gotTool.Description = "changed"
@@ -82,6 +93,14 @@ func TestResourceCredentialsEncryptedAtRest(t *testing.T) {
 	envEmb := &Embedder{Name: "env embedder", Vendor: OPENAI, APIKey: "$ENV/EMBED_KEY", ModelName: "m"}
 	require.NoError(t, db.Create(envEmb).Error)
 	assert.Equal(t, "$ENV/EMBED_KEY", rawColumn(t, db, "embedders", "api_key", envEmb.ID))
+	// A connection string reference stays the whole value, as the secret
+	// holder lookup (db_conn_string = ref) and edge resolution expect.
+	refDS := &Datasource{Name: "ref datasource", DBConnString: "$SECRET/VECTOR_DSN"}
+	require.NoError(t, db.Create(refDS).Error)
+	assert.Equal(t, "$SECRET/VECTOR_DSN", rawColumn(t, db, "datasources", "db_conn_string", refDS.ID))
+	var gotRefDS Datasource
+	require.NoError(t, db.First(&gotRefDS, refDS.ID).Error)
+	assert.Equal(t, "$SECRET/VECTOR_DSN", gotRefDS.DBConnString)
 }
 
 // A key stored under another TYK_AI_SECRET_KEY reads as RefusedCredential,
@@ -100,6 +119,7 @@ func TestResourceCredentialsRefusedUnderAnotherKey(t *testing.T) {
 	var gotDS Datasource
 	require.NoError(t, db.First(&gotDS, ds.ID).Error)
 	assert.Equal(t, secrets.RefusedCredential, gotDS.DBConnAPIKey)
+	assert.Equal(t, secrets.RefusedCredential, gotDS.DBConnString, "never the ciphertext, which a connector would dial")
 	var gotEmb Embedder
 	require.NoError(t, db.First(&gotEmb, emb.ID).Error)
 	assert.Equal(t, secrets.RefusedCredential, gotEmb.APIKey)
@@ -109,6 +129,16 @@ func TestResourceCredentialsRefusedUnderAnotherKey(t *testing.T) {
 	gotTool.Description = "changed"
 	require.NoError(t, db.Save(&gotTool).Error)
 	assert.Equal(t, stored, rawColumn(t, db, "tools", "auth_key", tool.ID))
+	storedConn := rawColumn(t, db, "datasources", "db_conn_string", ds.ID)
+	gotDS.ShortDescription = "changed"
+	require.NoError(t, db.Save(&gotDS).Error)
+	assert.Equal(t, storedConn, rawColumn(t, db, "datasources", "db_conn_string", ds.ID))
+
+	// Writing the marker as a new value (a column update with no cached
+	// ciphertext) is refused, never stored.
+	llmCiphers.Range(func(k, _ any) bool { llmCiphers.Delete(k); return true })
+	err := EncryptCredentialUpdates("datasources", ds.ID, map[string]interface{}{"db_conn_string": secrets.RefusedCredential})
+	assert.ErrorIs(t, err, secrets.ErrRefusedCredentialSave)
 }
 
 // Keys written in plaintext (before 2.4, or while no key was set) are
@@ -122,7 +152,9 @@ func TestBackfillResourceCredentialEncryption(t *testing.T) {
 	require.NoError(t, db.Create(ref).Error)
 	// The rows as a keyless 2.3.1 left them.
 	require.NoError(t, db.Exec("UPDATE tools SET auth_key = ? WHERE id = ?", fakeToolKey, tool.ID).Error)
-	require.NoError(t, db.Exec("UPDATE datasources SET db_conn_api_key = ? WHERE id = ?", fakeConnKey, ds.ID).Error)
+	require.NoError(t, db.Exec("UPDATE datasources SET db_conn_api_key = ?, db_conn_string = ? WHERE id = ?", fakeConnKey, fakeConnString, ds.ID).Error)
+	refDS := &Datasource{Name: "ref datasource", DBConnString: "$SECRET/VECTOR_DSN"}
+	require.NoError(t, db.Create(refDS).Error)
 	require.NoError(t, db.Exec("UPDATE embedders SET api_key = ? WHERE id = ?", fakeEmbedderKey, emb.ID).Error)
 	require.NoError(t, db.Delete(ds).Error)
 
@@ -135,12 +167,17 @@ func TestBackfillResourceCredentialEncryption(t *testing.T) {
 	t.Setenv("TYK_AI_SECRET_KEY", resourceTestKey)
 	n, err = BackfillResourceCredentialEncryption(db)
 	require.NoError(t, err)
-	assert.Equal(t, 3, n, "the tool, the (soft-deleted) datasource and the embedder")
+	assert.Equal(t, 4, n, "the tool, the (soft-deleted) datasource's key and connection string, and the embedder")
 	assert.Equal(t, "v2", encVersion(rawColumn(t, db, "tools", "auth_key", tool.ID)))
 	assert.Equal(t, "v2", encVersion(rawColumn(t, db, "datasources", "db_conn_api_key", ds.ID)))
 	assert.Equal(t, "v2", encVersion(rawColumn(t, db, "embedders", "api_key", emb.ID)))
+	assert.Equal(t, "v2", encVersion(rawColumn(t, db, "datasources", "db_conn_string", ds.ID)))
 	assert.Equal(t, "$SECRET/TOOL_KEY", rawColumn(t, db, "tools", "auth_key", ref.ID))
+	assert.Equal(t, "$SECRET/VECTOR_DSN", rawColumn(t, db, "datasources", "db_conn_string", refDS.ID))
 
+	var gotDS Datasource
+	require.NoError(t, db.Unscoped().First(&gotDS, ds.ID).Error)
+	assert.Equal(t, fakeConnString, gotDS.DBConnString)
 	var gotTool Tool
 	require.NoError(t, db.First(&gotTool, tool.ID).Error)
 	assert.Equal(t, fakeToolKey, gotTool.AuthKey)
@@ -166,12 +203,14 @@ func TestReencryptStoredCredentials_ResourceKeys(t *testing.T) {
 	secrets.ForceFIPSModeForTest(t)
 	n, err := ReencryptStoredCredentials(db)
 	require.NoError(t, err)
-	assert.Equal(t, 3, n)
+	assert.Equal(t, 4, n)
 	assert.Equal(t, "v3", encVersion(rawColumn(t, db, "tools", "auth_key", tool.ID)))
+	assert.Equal(t, "v3", encVersion(rawColumn(t, db, "datasources", "db_conn_string", ds.ID)))
 	assert.Equal(t, "v3", encVersion(rawColumn(t, db, "datasources", "db_conn_api_key", ds.ID)))
 	assert.Equal(t, "v3", encVersion(rawColumn(t, db, "embedders", "api_key", emb.ID)))
 
 	var gotDS Datasource
 	require.NoError(t, db.First(&gotDS, ds.ID).Error)
 	assert.Equal(t, fakeConnKey, gotDS.DBConnAPIKey)
+	assert.Equal(t, fakeConnString, gotDS.DBConnString)
 }
