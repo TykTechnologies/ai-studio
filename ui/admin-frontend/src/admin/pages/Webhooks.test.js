@@ -5,6 +5,7 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { MemoryRouter } from "react-router-dom";
 import Webhooks from "./Webhooks";
 import apiClient from "../utils/apiClient";
+import { setIdentity, clearIdentity } from "../utils/identityStore";
 
 jest.mock("../utils/apiClient");
 
@@ -127,6 +128,7 @@ const mockApi = ({ status = healthyStatus, list = targets } = {}) => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  clearIdentity();
 });
 
 describe("Webhooks", () => {
@@ -179,6 +181,33 @@ describe("Webhooks", () => {
       expect(apiClient.post).toHaveBeenCalledWith("/webhooks/targets/t-pending/approve", { note: "checked with security" })
     );
     expect(await screen.findByText(/Ops Slack: approve done/)).toBeInTheDocument();
+  });
+
+  it("does not offer Approve to the user who submitted the target when a different approver is required", async () => {
+    setIdentity({ id: "5", attributes: { email: "admin@tyk.io", is_admin: true } });
+    const mine = { ...targets[0], submitted_by_user_id: 5 };
+    const openMenu = async () => {
+      await screen.findByText("Ops Slack");
+      fireEvent.click(screen.getByLabelText("actions for Ops Slack"));
+      return screen.findByRole("menuitem", { name: /^Approve/ });
+    };
+
+    mockApi({ status: { ...healthyStatus, require_different_approver: true }, list: [mine, targets[1]] });
+    const { unmount } = renderPage();
+    const approve = await openMenu();
+    expect(approve).toHaveAttribute("aria-disabled", "true");
+    expect(approve).toHaveTextContent(/another administrator must approve/);
+    unmount();
+
+    // Another user's submission, or no different approver required: offered.
+    mockApi({ status: { ...healthyStatus, require_different_approver: true }, list: [{ ...mine, submitted_by_user_id: 6 }, targets[1]] });
+    const second = renderPage();
+    expect(await openMenu()).not.toHaveAttribute("aria-disabled");
+    second.unmount();
+
+    mockApi({ status: { ...healthyStatus, require_different_approver: false }, list: [mine, targets[1]] });
+    renderPage();
+    expect(await openMenu()).not.toHaveAttribute("aria-disabled");
   });
 
   it("shows a Slack URL masked and keeps it when the edit form sends it back", async () => {

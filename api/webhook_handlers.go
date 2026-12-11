@@ -219,7 +219,11 @@ func parseDeliveryQuery(c *gin.Context) (webhooks.DeliveryQuery, error) {
 // @Success 200 {object} webhooks.Status
 // @Router /webhooks/status [get]
 func (a *API) getWebhooksStatus(c *gin.Context) {
-	c.JSON(http.StatusOK, a.webhooksService().Status())
+	st := a.webhooksService().Status()
+	if a.service != nil && a.service.Webhooks != nil {
+		st.RequireDifferentApprover = a.service.WebhooksRequireDifferentApprover()
+	}
+	c.JSON(http.StatusOK, st)
 }
 
 // listWebhookTopics godoc

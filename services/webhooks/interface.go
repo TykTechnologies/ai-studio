@@ -222,6 +222,11 @@ type Status struct {
 	// spilling to memory. Non-zero means at-least-once was violated.
 	DroppedEvents int64      `json:"dropped_events"`
 	LastIngestAt  *time.Time `json:"last_ingest_at,omitempty"`
+	// RequireDifferentApprover says the user who submitted a target
+	// (WebhookTarget.Submitter) may not approve it, so the UI does not offer
+	// them Approve. The API sets it from the configuration the service was
+	// built with.
+	RequireDifferentApprover bool `json:"require_different_approver"`
 }
 
 // Export formats.
