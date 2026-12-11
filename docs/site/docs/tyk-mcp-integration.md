@@ -347,8 +347,11 @@ explicit confirmation before AI Studio overwrites it.
 
 Registering a server (or running tool discovery) with an upstream URL that
 carries a credential in its query string (`?api_key=`,
-`?token=`, `?key=`, `?sig=`, ...) is refused: send it in the upstream auth
-header, which AI Studio masks.
+`?token=`, `?key=`, `?sig=`, a presigned URL's `X-Amz-Signature` or
+`AWSAccessKeyId`, `?jwt=`, `?private_key=`, ...) is refused: send it in the upstream auth
+header, which AI Studio masks. An upstream URL whose query string does not
+parse (a `;` separator or a bad `%`-escape) is refused too, because its
+parameter names cannot be checked.
 
 Deleting a Studio-registered proxy removes it from the Dashboard; keys that
 would be left without access are revoked when the administrator says so.

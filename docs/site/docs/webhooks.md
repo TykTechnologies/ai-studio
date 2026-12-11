@@ -26,7 +26,9 @@ webhook target goes through an approval step:
    who submitted the target (its creator, or whoever made the edit that sent
    it back to pending) cannot approve it; on an installation with a
    single administrator, set `WEBHOOKS_REQUIRE_DIFFERENT_APPROVER=false` to
-   allow it (before 2.4 this was the default). Header values are stored encrypted and never displayed, only their
+   allow it (before 2.4 this was the default). The Webhooks page disables
+   Approve for that administrator and says why, and the API shows who submitted a target
+   as `submitted_by_user_id`. Header values are stored encrypted and never displayed, only their
    names.
 
    The URL is shown with its credentials hidden, because a chat webhook URL
@@ -227,8 +229,10 @@ Retention: succeeded and cancelled deliveries are kept for
   nodes that should only manage targets. SQLite deployments are single-node.
 - **Health**: `GET /api/v1/webhooks/status` reports bus connectivity, queue
   depth, retrying, in-flight and dead-lettered counts and `dropped_events`
-  (events this node could not persist). The Webhooks page shows the same as a
-  health pill and warning banners.
+  (events this node could not persist), and `require_different_approver`
+  (whether a target's submitter is refused as its approver). The Webhooks
+  page shows the health fields as a health pill and warning banners, and uses
+  `require_different_approver` to disable Approve for the submitter.
 - **Secrets at rest**: `TYK_AI_SECRET_KEY` is required; custom header
   values and signing secrets are encrypted with it, and the feature refuses
   to start without it (the Webhooks page explains why).
