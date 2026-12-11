@@ -13,7 +13,8 @@ import (
 
 // An approved update submission writes its payload as a column update, which
 // runs no BeforeSave: the tool's auth key and the datasource's API key in it
-// are still stored encrypted (TAS-92 QA defect 3, vhgj.199).
+// and connection string are still stored encrypted (TAS-92 QA defect 3,
+// vhgj.199, 6ahx).
 func TestApproveUpdateSubmission_KeysEncryptedAtRest(t *testing.T) {
 	t.Setenv("TYK_AI_SECRET_KEY", "submission-keys-unit-test-key")
 	db := setupTestDBForVersions(t)
@@ -52,17 +53,22 @@ func TestApproveUpdateSubmission_KeysEncryptedAtRest(t *testing.T) {
 	assert.Equal(t, "second-plain-key", tool.AuthKey)
 
 	sub, err = service.CreateSubmission(user.ID, models.SubmissionResourceTypeDatasource, models.SubmissionStatusSubmitted,
-		models.JSONMap{"name": "Docs DS", "short_description": "docs", "db_source_type": "pgvector", "db_conn_api_key": "first-conn-key"},
+		models.JSONMap{"name": "Docs DS", "short_description": "docs", "db_source_type": "pgvector", "db_conn_api_key": "first-conn-key",
+			"db_conn_string": "postgres://app:first-unit-pass@db.example/vectors"},
 		nil, 2, "", "contact@test.com", "", "", nil, "", "")
 	require.NoError(t, err)
 	approved, err = service.ApproveSubmission(sub.ID, admin.ID, 2, nil, "")
 	require.NoError(t, err)
 	dsID := *approved.ResourceID
-	approveUpdate(models.SubmissionResourceTypeDatasource, dsID, models.JSONMap{"name": "Docs DS v2", "db_conn_api_key": "second-conn-key"})
+	approveUpdate(models.SubmissionResourceTypeDatasource, dsID, models.JSONMap{"name": "Docs DS v2", "db_conn_api_key": "second-conn-key",
+		"db_conn_string": "postgres://app:second-unit-pass@db.example/vectors"})
 
 	stored = raw("datasources", "db_conn_api_key", dsID)
 	assert.True(t, strings.HasPrefix(stored, "$ENC/"), "stored as written: %q", stored)
 	ds, err := service.GetDatasourceByID(dsID)
 	require.NoError(t, err)
 	assert.Equal(t, "second-conn-key", ds.DBConnAPIKey)
+	stored = raw("datasources", "db_conn_string", dsID)
+	assert.True(t, strings.HasPrefix(stored, "$ENC/"), "stored as written: %q", stored)
+	assert.Equal(t, "postgres://app:second-unit-pass@db.example/vectors", ds.DBConnString)
 }

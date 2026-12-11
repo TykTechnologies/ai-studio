@@ -9,8 +9,8 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
-// Tool auth keys, datasource API keys and embedder API keys are encrypted at
-// rest the way LLM keys are (llm_credentials.go): a literal value is stored
+// Tool auth keys, datasource API keys and connection strings, and embedder
+// API keys are encrypted at rest the way LLM keys are (llm_credentials.go): a literal value is stored
 // as secrets.EncryptValue output ($ENC/), references ($SECRET/, $ENV/) and
 // the redaction placeholder as written. BeforeSave encrypts, AfterSave and
 // AfterFind decrypt, so every reader sees plaintext; a value that does not
@@ -26,12 +26,15 @@ type resourceCredential struct {
 var (
 	toolAuthKey          = resourceCredential{"tools", "auth_key"}
 	datasourceConnAPIKey = resourceCredential{"datasources", "db_conn_api_key"}
+	// The connection string can carry the vector store's password
+	// (postgres://user:pass@host/db, redis://:pass@host).
+	datasourceConnString = resourceCredential{"datasources", "db_conn_string"}
 	embedderAPIKey       = resourceCredential{"embedders", "api_key"}
 )
 
 // resourceCredentials are the columns BackfillResourceCredentialEncryption
 // encrypts.
-var resourceCredentials = []resourceCredential{toolAuthKey, datasourceConnAPIKey, embedderAPIKey}
+var resourceCredentials = []resourceCredential{toolAuthKey, datasourceConnAPIKey, datasourceConnString, embedderAPIKey}
 
 func (c resourceCredential) field() string { return c.table + "." + c.column }
 
@@ -85,18 +88,27 @@ func EncryptCredentialUpdates(table string, id uint, updates map[string]interfac
 	return nil
 }
 
-// BeforeSave encrypts the datasource's API key (see resourceCredential).
+// BeforeSave encrypts the datasource's API key and connection string (see
+// resourceCredential).
 func (d *Datasource) BeforeSave(tx *gorm.DB) error {
 	if !writesStruct(tx) {
 		return nil
 	}
-	return datasourceConnAPIKey.encrypt(d.ID, &d.DBConnAPIKey)
+	if err := datasourceConnAPIKey.encrypt(d.ID, &d.DBConnAPIKey); err != nil {
+		return err
+	}
+	return datasourceConnString.encrypt(d.ID, &d.DBConnString)
 }
 
-// AfterFind decrypts the datasource's API key.
+// AfterFind decrypts the datasource's API key and connection string.
 func (d *Datasource) AfterFind(tx *gorm.DB) error {
-	datasourceConnAPIKey.decrypt(d.ID, &d.DBConnAPIKey)
+	d.decryptCredentials()
 	return nil
+}
+
+func (d *Datasource) decryptCredentials() {
+	datasourceConnAPIKey.decrypt(d.ID, &d.DBConnAPIKey)
+	datasourceConnString.decrypt(d.ID, &d.DBConnString)
 }
 
 // BeforeSave encrypts the embedder's API key (see resourceCredential).
@@ -120,7 +132,7 @@ func (t *Tool) AfterFind(tx *gorm.DB) error {
 }
 
 // BackfillResourceCredentialEncryption encrypts the literal tool auth keys,
-// datasource API keys and embedder API keys (soft-deleted rows included)
+// datasource API keys and connection strings, and embedder API keys (soft-deleted rows included)
 // written before they were encrypted at rest. It does nothing without
 // TYK_AI_SECRET_KEY. Each row is written with a compare-and-set on what was
 // read, so an edit made meanwhile, or another replica's backfill, is never

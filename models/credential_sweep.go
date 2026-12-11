@@ -24,7 +24,7 @@ var encryptedColumns = []struct {
 	{"submissions", []string{"resource_payload"}},
 	{"mcp_credentials", []string{"tyk_key_plain_token"}},
 	{"tools", []string{"auth_key"}},
-	{"datasources", []string{"db_conn_api_key"}},
+	{"datasources", []string{"db_conn_api_key", "db_conn_string"}},
 	{"embedders", []string{"api_key"}},
 }
 
