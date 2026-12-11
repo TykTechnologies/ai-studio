@@ -818,13 +818,16 @@ jobs:
           echo "placeholder" > docs/site/dist/index.html
           echo "placeholder" > ui/admin-frontend/build/index.html
 
-      # --report-only keeps the job non-blocking until the K2 (crewjam/saml,
-      # GO-2026-6909) and K3 (mcp-go, GO-2026-6911) upgrades are on main
-      # (TAS-96); drop it then.
+      # Studio EE does not load without the linked *_entlink.go files
+      # (enterpriseFeaturesLinked).
+      - name: Link enterprise tests of core packages
+        if: env.FORK_PR != 'true'
+        run: make ent-link
+
       - name: Run govulncheck
         env:
           CE_ONLY: ${{ env.FORK_PR == 'true' && '1' || '' }}
-        run: scripts/govulncheck.sh --report-only
+        run: scripts/govulncheck.sh
 
   # ==========================================================================
   # Documentation Build (cheap, and the site may read files outside docs/,
