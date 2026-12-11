@@ -100,6 +100,9 @@ type Service struct {
 	Entitlements entitlements.Service
 	// Webhooks (Enterprise; set by InitWebhooks once the event bus is wired)
 	Webhooks webhooks.Service
+	// webhooksRequireDifferentApprover is the Webhooks configuration's
+	// RequireDifferentApprover (InitWebhooks).
+	webhooksRequireDifferentApprover bool
 	// AgentTracing is Agent Call Tracing (Enterprise; set by InitAgentTracing)
 	AgentTracing agenttracing.Service
 	// agentTracingStarted is set once the start gate passed and the service
@@ -214,6 +217,12 @@ func (s *Service) ProjectsService() projects.Service {
 	return s.Projects
 }
 
+// WebhooksRequireDifferentApprover reports whether the webhooks service was
+// built to refuse a target's approval by its submitter.
+func (s *Service) WebhooksRequireDifferentApprover() bool {
+	return s.webhooksRequireDifferentApprover
+}
+
 // InitWebhooks builds the webhooks service (Enterprise implementation when
 // linked in, community stub otherwise). Call after SetEventBus so ingestion
 // can subscribe; the audit trail is looked up lazily through Audit().
@@ -225,6 +234,7 @@ func (s *Service) InitWebhooks(cfg config.WebhooksConfig, version string) {
 	if hostname == "" {
 		hostname = "studio"
 	}
+	s.webhooksRequireDifferentApprover = cfg.RequireDifferentApprover
 	s.Webhooks = webhooks.NewService(webhooks.Deps{
 		DB:       s.DB,
 		Bus:      s.EventBus,

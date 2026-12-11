@@ -255,6 +255,7 @@ type WebhookTargetResponse struct {
 	RevokedByEmail      string     `json:"revoked_by_email"`
 	RevokedAt           *time.Time `json:"revoked_at"`
 	RevokedReason       string     `json:"revoked_reason"`
+	SubmittedByUserID   uint       `json:"submitted_by_user_id"` // Submitter
 	LastDeliveryAt      *time.Time `json:"last_delivery_at"`
 	LastSuccessAt       *time.Time `json:"last_success_at"`
 	LastFailureAt       *time.Time `json:"last_failure_at"`
@@ -262,6 +263,17 @@ type WebhookTargetResponse struct {
 	LockVersion         int        `json:"lock_version"`
 	CreatedAt           time.Time  `json:"created_at"`
 	UpdatedAt           time.Time  `json:"updated_at"`
+}
+
+// Submitter is the user whose change last put the target up for approval:
+// SubmittedByUserID, or the creator for targets that predate it. The
+// approval check (Enterprise) refuses this user as the approver, and the UI
+// does not offer them Approve.
+func (t *WebhookTarget) Submitter() uint {
+	if t.SubmittedByUserID != 0 {
+		return t.SubmittedByUserID
+	}
+	return t.CreatedByUserID
 }
 
 // ToResponse converts the target to its API shape, dropping every secret.
@@ -281,6 +293,7 @@ func (t *WebhookTarget) ToResponse() WebhookTargetResponse {
 		ApprovedByUserID: t.ApprovedByUserID, ApprovedByEmail: t.ApprovedByEmail, ApprovedAt: t.ApprovedAt,
 		RejectedReason:  t.RejectedReason,
 		RevokedByUserID: t.RevokedByUserID, RevokedByEmail: t.RevokedByEmail, RevokedAt: t.RevokedAt, RevokedReason: t.RevokedReason,
+		SubmittedByUserID: t.Submitter(),
 		LastDeliveryAt: t.LastDeliveryAt, LastSuccessAt: t.LastSuccessAt, LastFailureAt: t.LastFailureAt,
 		ConsecutiveFailures: t.ConsecutiveFailures, LockVersion: t.LockVersion,
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,

@@ -34,6 +34,7 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 import ListAltIcon from "@mui/icons-material/ListAlt";
 import apiClient from "../utils/apiClient";
+import useUserEntitlements from "../hooks/useUserEntitlements";
 import {
   TitleBox,
   StyledPaper,
@@ -508,6 +509,7 @@ const TargetDetails = ({ target, detail, history }) => (
 
 const Webhooks = () => {
   const navigate = useNavigate();
+  const { userId } = useUserEntitlements(true);
   // ?topic= opens a new target subscribed to it (a guardrail alert's
   // "Create a webhook for this event").
   const [searchParams, setSearchParams] = useSearchParams();
@@ -698,6 +700,13 @@ const Webhooks = () => {
   };
   const closeMenu = () => setMenu({ anchor: null, target: null });
   const menuTarget = menu.target;
+  // The server refuses approval by the user who submitted the target when
+  // the configuration requires a different approver: don't offer it.
+  const submittedByMe =
+    Boolean(status?.require_different_approver) &&
+    userId != null &&
+    menuTarget?.submitted_by_user_id != null &&
+    String(menuTarget.submitted_by_user_id) === String(userId);
 
   const header = (
     <TitleBox top="var(--studio-header-height)">
@@ -906,12 +915,13 @@ const Webhooks = () => {
       <Menu anchorEl={menu.anchor} open={Boolean(menu.anchor)} onClose={closeMenu}>
         {menuTarget?.status === "pending" && (
           <MenuItem
+            disabled={submittedByMe}
             onClick={() => {
               setReason({ action: "approve", target: menuTarget });
               closeMenu();
             }}
           >
-            Approve
+            {submittedByMe ? "Approve (another administrator must approve your change)" : "Approve"}
           </MenuItem>
         )}
         {menuTarget?.status === "pending" && (
