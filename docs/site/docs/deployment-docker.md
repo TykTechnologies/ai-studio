@@ -143,7 +143,7 @@ DATABASE_URL=postgresql://tyk:your-db-password@postgres:5432/tyk_ai_studio?sslmo
 # =============================================================================
 # Security — CHANGE THESE (use values from "Generate Secrets" above)
 # =============================================================================
-TYK_AI_SECRET_KEY=CHANGE-ME-generate-with-openssl-rand-hex-32
+TYK_AI_SECRET_KEY=__REPLACE_WITH_RANDOM_SECRET_KEY__
 MICROGATEWAY_ENCRYPTION_KEY=CHANGE-ME-generate-with-openssl-rand-base64-24
 
 # =============================================================================

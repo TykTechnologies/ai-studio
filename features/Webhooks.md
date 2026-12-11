@@ -87,13 +87,15 @@ CRUD handler ──emit──▶ event bus (pkg/eventbridge, synchronous)
 | pending    | approve (URL policy re-checked)                | approved  |
 | pending    | reject (reason)                                | rejected  |
 | approved   | revoke (reason; queued deliveries cancelled)   | revoked   |
-| approved   | edit URL or headers                            | pending   |
+| approved   | edit URL, headers or template; widen topics    | pending   |
 | rejected / revoked | any edit (resubmit)                    | pending   |
 
-Name, description, topic filters, template and concurrency edits do not
-re-pend an approved target (they change what is sent, not where); all edits
+Name, description and concurrency edits, and topic filters that match no
+more than before, do not re-pend an approved target; a template change
+(preset or body) or topic filters that match more do (TAS-95 I2). All edits
 are audited. `WEBHOOKS_REQUIRE_DIFFERENT_APPROVER` (default `true` since 2.4, TAS-95) rejects approval by
-the administrator who created the target (`webhooks.ErrSameApprover`, a 403 whose detail names the variable); the dev and UI test stacks set it to `false`. `webhook_targets.submitted_by_user_id` records who last put the target up for approval (I2 compares the approver against it). Pause keeps queueing deliveries but
+the administrator who last put the target up for approval (the creator for
+targets that predate `submitted_by_user_id`) (`webhooks.ErrSameApprover`, a 403 whose detail names the variable); the dev and UI test stacks set it to `false`. `webhook_targets.submitted_by_user_id` records who last put the target up for approval (I2 compares the approver against it). Pause keeps queueing deliveries but
 stops sending; resume drains the backlog. Deliveries are created only for
 approved targets and the worker re-checks approval before every send.
 
