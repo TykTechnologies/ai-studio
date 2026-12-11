@@ -1,9 +1,14 @@
 package proxy
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream"
@@ -23,6 +28,44 @@ import (
 // whose binary event stream the gateway does not read.
 func bedrockInvokeStream(path string) bool {
 	return strings.Contains(strings.ToLower(path), "invoke-with-response-stream")
+}
+
+// plainJSONAnswer reports a response to a streaming request that is one JSON
+// object rather than a stream (TAS-94 D3): a body that opens with "{" under
+// any Content-Type but a stream's (SSE, NDJSON, the AWS event stream), so a
+// JSON answer labelled text/plain, octet-stream or nothing is screened whole
+// too (vhgj.230). An SSE body opens with a field name, never "{". Google's
+// streamGenerateContent without alt=sse is JSON, but an array, and stays a
+// stream. whole is true with the body read in full; otherwise resp.Body is
+// left to be read as a stream (replaced by a reader holding what was
+// peeked).
+func plainJSONAnswer(resp *http.Response) (body []byte, whole bool, err error) {
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	if strings.Contains(ct, "ndjson") || strings.Contains(ct, "event-stream") || strings.Contains(ct, "eventstream") {
+		return nil, false, nil
+	}
+	br := bufio.NewReader(resp.Body)
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{br, resp.Body}
+	for n := 1; ; n++ {
+		b, perr := br.Peek(n)
+		if len(b) < n {
+			// The body ended (or failed) before any JSON value: a stream
+			// reader deals with it.
+			_ = perr
+			return nil, false, nil
+		}
+		switch c := b[n-1]; c {
+		case ' ', '\t', '\r', '\n':
+			continue
+		case '{':
+			body, err = io.ReadAll(resp.Body)
+			return body, err == nil, err
+		}
+		return nil, false, nil
+	}
 }
 
 // streamWire is how a streamed body is framed.
@@ -53,6 +96,10 @@ type streamEvent struct {
 	raw  []byte
 	name string
 	data []byte
+	// undecoded: the framer could not decode the event (an event stream
+	// message that does not decode, or bytes left at the end of a body that
+	// make no whole event).
+	undecoded bool
 }
 
 // eventFramer splits a streamed body into whole events.
@@ -137,8 +184,9 @@ func (f *eventFramer) eventStreamEvents() []streamEvent {
 			return out
 		}
 		raw := f.buf[:total]
-		ev := streamEvent{raw: raw}
+		ev := streamEvent{raw: raw, undecoded: true}
 		if msg, err := eventstream.NewDecoder().Decode(bytes.NewReader(raw), nil); err == nil {
+			ev.undecoded = false
 			ev.data = msg.Payload
 			if h := msg.Headers.Get(":message-type"); h != nil && h.String() == "exception" {
 				ev.name = "exception:"
@@ -167,6 +215,12 @@ func (f *eventFramer) flush() *streamEvent {
 		ev.name, ev.data = parseSSEFields(f.buf)
 	case wireNDJSON:
 		ev.data = bytes.TrimSpace(f.buf)
+	case wireEventStream:
+		ev.undecoded = true
+	case wireJSONArray:
+		// Only the array's closing bracket may be left over.
+		rest := bytes.TrimSpace(f.buf)
+		ev.undecoded = len(rest) > 0 && string(rest) != "]"
 	}
 	f.buf = nil
 	return ev
@@ -270,7 +324,9 @@ func (f *eventFramer) arrayEvents() []streamEvent {
 // vertex, ollama).
 type streamDialect string
 
-// text is the response text an event carries.
+// text is the response text an event carries, the model's reasoning
+// included: it reaches the client like the answer, so it is screened like
+// the answer (TAS-94 vhgj.231).
 func (d streamDialect) text(ev streamEvent) string {
 	if len(ev.data) == 0 || ev.data[0] != '{' {
 		return ""
@@ -281,11 +337,14 @@ func (d streamDialect) text(ev streamEvent) string {
 		}
 		var e struct {
 			Delta struct {
-				Text string `json:"text"`
+				Text             string `json:"text"`
+				ReasoningContent struct {
+					Text string `json:"text"`
+				} `json:"reasoningContent"`
 			} `json:"delta"`
 		}
 		_ = json.Unmarshal(ev.data, &e)
-		return e.Delta.Text
+		return e.Delta.ReasoningContent.Text + e.Delta.Text
 	}
 	var m map[string]json.RawMessage
 	if json.Unmarshal(ev.data, &m) != nil {
@@ -296,10 +355,15 @@ func (d streamDialect) text(ev streamEvent) string {
 		_ = json.Unmarshal(raw, &s)
 		return s
 	}
+	// A transcription stream's text.
+	if str(m["type"]) == "transcript.text.delta" {
+		return str(m["delta"])
+	}
 	// Responses events name themselves in type, whatever the vendor path.
 	if t := str(m["type"]); strings.HasPrefix(t, "response.") {
 		switch t {
-		case "response.output_text.delta", "response.refusal.delta":
+		case "response.output_text.delta", "response.refusal.delta",
+			"response.reasoning_summary_text.delta", "response.reasoning_text.delta":
 			return str(m["delta"])
 		}
 		return ""
@@ -310,12 +374,16 @@ func (d streamDialect) text(ev streamEvent) string {
 			return ""
 		}
 		var delta struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			Thinking string `json:"thinking"`
 		}
 		_ = json.Unmarshal(m["delta"], &delta)
-		if delta.Type == "text_delta" {
+		switch delta.Type {
+		case "text_delta":
 			return delta.Text
+		case "thinking_delta":
+			return delta.Thinking
 		}
 		return ""
 	case "google_ai", "vertex":
@@ -323,8 +391,7 @@ func (d streamDialect) text(ev streamEvent) string {
 			Candidates []struct {
 				Content struct {
 					Parts []struct {
-						Text    string `json:"text"`
-						Thought bool   `json:"thought"`
+						Text string `json:"text"`
 					} `json:"parts"`
 				} `json:"content"`
 			} `json:"candidates"`
@@ -332,39 +399,56 @@ func (d streamDialect) text(ev streamEvent) string {
 		_ = json.Unmarshal(ev.data, &c)
 		var b strings.Builder
 		for _, cand := range c.Candidates {
+			// Thought parts (thought: true) included.
 			for _, p := range cand.Content.Parts {
-				if !p.Thought {
-					b.WriteString(p.Text)
-				}
+				b.WriteString(p.Text)
 			}
 		}
 		return b.String()
 	}
 	// OpenAI chat completions, and Ollama (native: message.content or
-	// response; its OpenAI-compatible endpoint streams chat chunks).
+	// response, with its reasoning in thinking; its OpenAI-compatible
+	// endpoint streams chat chunks). Reasoning comes as reasoning_content
+	// (DeepSeek, vLLM) or reasoning (Ollama /v1, OpenRouter).
+	type chatMessage struct {
+		ReasoningContent string `json:"reasoning_content"`
+		Reasoning        string `json:"reasoning"`
+		Thinking         string `json:"thinking"`
+		Content          string `json:"content"`
+		Refusal          string `json:"refusal"`
+	}
+	write := func(b *strings.Builder, msg chatMessage) {
+		b.WriteString(msg.ReasoningContent)
+		b.WriteString(msg.Reasoning)
+		b.WriteString(msg.Thinking)
+		b.WriteString(msg.Content)
+		b.WriteString(msg.Refusal)
+	}
+	var b strings.Builder
 	if raw, ok := m["choices"]; ok {
+		// A text completions stream (/v1/completions) carries choices[].text,
+		// and a whole chat completion (an upstream that ignored stream:true
+		// with a stream Content-Type) a message.
 		var choices []struct {
-			Delta struct {
-				Content string `json:"content"`
-				Refusal string `json:"refusal"`
-			} `json:"delta"`
+			Delta   chatMessage `json:"delta"`
+			Message chatMessage `json:"message"`
+			Text    string      `json:"text"`
 		}
 		_ = json.Unmarshal(raw, &choices)
-		var b strings.Builder
 		for _, ch := range choices {
-			b.WriteString(ch.Delta.Content)
-			b.WriteString(ch.Delta.Refusal)
+			write(&b, ch.Delta)
+			write(&b, ch.Message)
+			b.WriteString(ch.Text)
 		}
 		return b.String()
 	}
 	if raw, ok := m["message"]; ok {
-		var msg struct {
-			Content string `json:"content"`
-		}
+		var msg chatMessage
 		_ = json.Unmarshal(raw, &msg)
-		return msg.Content
+		write(&b, msg)
+		return b.String()
 	}
-	return str(m["response"])
+	return str(m["thinking"]) + str(m["response"])
 }
 
 // marksItsEnd reports a dialect whose streams end with an event saying so
@@ -486,4 +570,110 @@ func (d streamDialect) blockEvent(f *eventFramer, msg string) []byte {
 	return []byte("data: " + string(enc(map[string]any{
 		"error": map[string]string{"message": text, "type": "policy_violation", "code": "policy_violation"},
 	})) + "\n\ndata: [DONE]\n\n")
+}
+
+// streamText is a stream's response text as the response filters read it,
+// and what could not be read (TAS-94 D2): an event whose payload is not
+// JSON, or that the framer could not decode, is unreadable; a stream that
+// ends with no text and no tool call or image has text the gateway did not
+// find. Either is an extraction failure, which a response guardrail decides
+// by its fail mode, as on a whole response.
+//
+// Until a stream shows text, a tool call or an image, its events are held
+// (release): what the gateway has read so far could be text it cannot see,
+// so nothing reaches the client before the end-of-stream decision on a
+// stream that never shows any (TAS-94 vhgj.230). Leading events with no
+// text (a role, a message start) cost no visible latency.
+type streamText struct {
+	strings.Builder
+	dialect    streamDialect
+	unreadable int
+	// nonText: an event carried a tool call or an image, so a stream with
+	// no text is not unreadable.
+	nonText bool
+	// reported: the failure has had its fail mode applied, which is done
+	// once per stream.
+	reported bool
+	// held: the bytes of events held until the stream shows text, a tool
+	// call or an image.
+	held []byte
+}
+
+// release returns the bytes to send for events the filters have passed:
+// none while the stream has shown no text, tool call or image (they are
+// held), and then what was held followed by b.
+func (s *streamText) release(b []byte) []byte {
+	if s.Len() == 0 && !s.nonText {
+		s.held = append(s.held, b...)
+		return nil
+	}
+	if s.held != nil {
+		b = append(s.held, b...)
+		s.held = nil
+	}
+	return b
+}
+
+// takeHeld returns what is still held, once the stream has ended and the
+// final filters have passed it.
+func (s *streamText) takeHeld() []byte {
+	b := s.held
+	s.held = nil
+	return b
+}
+
+func newStreamText(d streamDialect) *streamText { return &streamText{dialect: d} }
+
+// observe adds ev's text and returns it.
+func (s *streamText) observe(ev streamEvent) string {
+	data := bytes.TrimSpace(ev.data)
+	if ev.undecoded || (len(data) > 0 && string(data) != "[DONE]" && !json.Valid(data)) {
+		s.unreadable++
+		return ""
+	}
+	// Only a stream with no text needs to know (and the check parses the
+	// event again, so it stops once text arrives).
+	if s.Len() == 0 && !s.nonText {
+		var e struct {
+			Type string `json:"type"`
+		}
+		_ = json.Unmarshal(data, &e)
+		ops, _ := s.dialect.callOps(ev)
+		for _, op := range ops {
+			// A block's stop alone is no call: a text block stops too.
+			if op.start || op.name != "" || op.args != "" {
+				s.nonText = true
+			}
+		}
+		// OpenAI image generation and edit streams carry images, no text.
+		if strings.HasPrefix(e.Type, "image_generation.") || strings.HasPrefix(e.Type, "image_edit.") {
+			s.nonText = true
+		}
+	}
+	t := s.dialect.text(ev)
+	s.WriteString(t)
+	return t
+}
+
+// unreadableNow is the failure to report while the stream runs: an event
+// that could not be read, once.
+func (s *streamText) unreadableNow() error {
+	if s.reported || s.unreadable == 0 {
+		return nil
+	}
+	s.reported = true
+	return fmt.Errorf("%d stream event(s) could not be read", s.unreadable)
+}
+
+// unreadableAtEnd is the failure to report when the stream has ended: an
+// unreadable event not yet reported, or no text where some was expected.
+func (s *streamText) unreadableAtEnd() error {
+	if err := s.unreadableNow(); err != nil || s.reported {
+		return err
+	}
+	if s.Len() == 0 && !s.nonText {
+		s.reported = true
+		return errors.New("no response text in the stream")
+	}
+	return nil
 }

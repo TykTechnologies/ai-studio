@@ -341,6 +341,18 @@ type pluginChain interface {
 	ExecutePluginChain(llmID uint, hookType interfaces.HookType, input interface{}, pluginCtx *interfaces.PluginContext) (interface{}, error)
 }
 
+// appOwner is the owner of the App the request authenticated as: the user a
+// plugin context names, as in AI Studio (proxy.responsePluginContext). The
+// gateway put the App, with its owner synced from the hub, in the request
+// context before calling the post-auth hook, so no lookup is needed. It is 0
+// (no user) when the context holds no App, or another one (TAS-94 D4).
+func appOwner(r *http.Request, appID uint) uint {
+	if app, ok := r.Context().Value("app").(*models.App); ok && app != nil && app.ID == appID {
+		return app.UserID
+	}
+	return 0
+}
+
 func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManager pluginChain, llms *hookLLMLookup) func(http.ResponseWriter, *http.Request, uint) bool {
 	return func(w http.ResponseWriter, r *http.Request, appID uint) bool {
 		// Only for LLM requests
@@ -411,7 +423,7 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 			Vendor:       vendor,
 			RequestKind:  decisions.KindForPath(r.URL.Path),
 			AppID:        appID, // AUTHENTICATED app_id available!
-			UserID:       uint(0),
+			UserID:       appOwner(r, appID),
 			Metadata:     postAuthMetadata,
 			TraceContext: make(map[string]string),
 		}

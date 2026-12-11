@@ -8,7 +8,6 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/decisions"
-	"github.com/TykTechnologies/midsommar/v2/responses"
 )
 
 // ErrNoResponseText marks an ExtractResponseText error for a response that
@@ -22,9 +21,18 @@ type noTextError string
 func (e noTextError) Error() string        { return string(e) }
 func (e noTextError) Is(target error) bool { return target == ErrNoResponseText }
 
-// ExtractResponseText extracts the assistant/model message content from a vendor-specific response body
-// This leverages the existing vendor parsers for consistency
-// Returns the response text that would be sent to the user
+// ExtractResponseText extracts the generated text of a whole (not streamed)
+// response body for the response filters. The body is read by its shape, not
+// by the LLM's vendor, because one vendor serves several shapes (OpenAI chat
+// and text completions and the Responses API; Ollama's native and
+// OpenAI-compatible endpoints; Bedrock Converse and each model family's
+// InvokeModel body; Vertex serving Anthropic models).
+//
+// An error wrapping ErrNoResponseText is a body of a known shape that carries
+// no text (tool calls only, embeddings, a model list). Any other error is a
+// body the gateway cannot read, which a response guardrail treats as an
+// extraction failure under its fail mode (TAS-94 D1): a shape this function
+// does not know is never passed as text-free.
 func ExtractResponseText(vendor models.Vendor, responseBody []byte) (string, error) {
 	// Decision models answer typed questions instead of generating text, in
 	// either the OpenAI or the System One format. Filters get the answers
@@ -43,83 +51,272 @@ func ExtractResponseText(vendor models.Vendor, responseBody []byte) (string, err
 		return "", fmt.Errorf("no answers in decision response")
 	}
 
-	switch vendor {
-	case models.OPENAI, models.OLLAMA:
-		var resp responses.OpenAIResponse
-		if err := json.Unmarshal(responseBody, &resp); err != nil {
-			return "", fmt.Errorf("failed to parse OpenAI response: %w", err)
-		}
-		if len(resp.Choices) == 0 {
-			if text, ok := responsesOutputText(responseBody); ok {
-				return text, nil
-			}
-			return "", fmt.Errorf("no choices in OpenAI response")
-		}
-		return resp.Choices[0].Message.Content, nil
-
-	case models.ANTHROPIC:
-		var resp responses.AnthropicResponse
-		if err := json.Unmarshal(responseBody, &resp); err != nil {
-			return "", fmt.Errorf("failed to parse Anthropic response: %w", err)
-		}
-		// Concatenate all text content blocks
-		var fullText string
-		for _, content := range resp.Content {
-			if content.GetType() == "text" {
-				// Type assert to TextContent to access Text field
-				if textContent, ok := content.(*responses.TextContent); ok {
-					fullText += textContent.Text
-				}
-			}
-		}
-		if fullText == "" {
-			return "", noTextError("no text content in Anthropic response")
-		}
-		return fullText, nil
-
-	case models.GOOGLEAI, models.VERTEX:
-		var resp responses.GoogleAIChatResponse
-		if err := json.Unmarshal(responseBody, &resp); err != nil {
-			return "", fmt.Errorf("failed to parse Google AI response: %w", err)
-		}
-		if len(resp.Candidates) == 0 {
-			return "", fmt.Errorf("no candidates in Google AI response")
-		}
-		// Concatenate all text parts from first candidate
-		var fullText string
-		for _, part := range resp.Candidates[0].Content.Parts {
-			fullText += part.Text
-		}
-		if fullText == "" {
-			return "", noTextError("no text content in Google AI response")
-		}
-		return fullText, nil
-
-	case models.BEDROCK:
-		var resp responses.BedrockConverseResponse
-		if err := json.Unmarshal(responseBody, &resp); err != nil {
-			return "", fmt.Errorf("failed to parse Bedrock Converse response: %w", err)
-		}
-		var fullText string
-		for _, c := range resp.Output.Message.Content {
-			fullText += c.Text
-		}
-		if fullText == "" {
-			return "", noTextError("no text content in Bedrock response")
-		}
-		return fullText, nil
-
-	default:
-		// For unknown vendors, try OpenAI format as it's most common
-		var resp responses.OpenAIResponse
-		if err := json.Unmarshal(responseBody, &resp); err != nil {
-			return "", fmt.Errorf("unsupported vendor for response extraction: %s", vendor)
-		}
-		if len(resp.Choices) == 0 {
-			return "", fmt.Errorf("no choices in response")
-		}
-		return resp.Choices[0].Message.Content, nil
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(responseBody, &body); err != nil {
+		return "", fmt.Errorf("failed to parse %s response: %w", vendor, err)
 	}
+	var t textReading
+	if !t.read(body) {
+		return "", fmt.Errorf("unrecognized %s response: no field the gateway reads text from", vendor)
+	}
+	if len(t.texts) == 0 {
+		return "", noTextError(fmt.Sprintf("no text content in %s response", vendor))
+	}
+	return strings.Join(t.texts, "\n"), nil
+}
+
+// textReading collects the text of a response body: one entry per choice,
+// candidate or message, the parts of each joined as they came.
+type textReading struct {
+	texts []string
+}
+
+func (t *textReading) add(s string) {
+	if s != "" {
+		t.texts = append(t.texts, s)
+	}
+}
+
+// read reads body by its shape and reports whether it knew the shape.
+func (t *textReading) read(body map[string]json.RawMessage) bool {
+	str := func(key string) (string, bool) {
+		var s string
+		return s, json.Unmarshal(body[key], &s) == nil && body[key] != nil
+	}
+	switch {
+	case body["choices"] != nil:
+		// OpenAI chat completions (message) and text completions (text),
+		// and every OpenAI-compatible endpoint.
+		return t.choices(body["choices"])
+	case body["candidates"] != nil:
+		// Google AI and Vertex (Gemini).
+		return t.candidates(body["candidates"])
+	case body["promptFeedback"] != nil:
+		// Gemini refused the prompt: no candidates, nothing generated.
+		return true
+	case body["output"] != nil:
+		if text, ok := responsesOutputText(body["output"]); ok {
+			// OpenAI Responses API.
+			t.add(text)
+			return true
+		}
+		// Bedrock Converse, and Nova's InvokeModel body.
+		var out struct {
+			Message *struct {
+				Content []json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(body["output"], &out) != nil || out.Message == nil {
+			return false
+		}
+		return t.parts(out.Message.Content)
+	case body["content"] != nil:
+		// Anthropic Messages (also from Vertex and Bedrock InvokeModel).
+		var blocks []json.RawMessage
+		if json.Unmarshal(body["content"], &blocks) != nil {
+			return false
+		}
+		return t.parts(blocks)
+	case body["message"] != nil:
+		// Ollama /api/chat.
+		return t.message(body["message"])
+	}
+	// Bodies whose text is one string field: Ollama /api/generate
+	// (response, and its reasoning in thinking), Anthropic text completions
+	// (completion), Bedrock InvokeModel for Llama (generation),
+	// transcriptions and Cohere (text).
+	for _, key := range []string{"response", "completion", "generation", "text"} {
+		if s, ok := str(key); ok {
+			if body["thinking"] != nil {
+				thinking, ok := str("thinking")
+				if !ok && string(body["thinking"]) != "null" {
+					return false
+				}
+				t.add(thinking)
+			}
+			t.add(s)
+			return true
+		}
+	}
+	// Lists of generations, each with its text: Mistral (outputs), Cohere
+	// (generations), Titan (results[].outputText).
+	for _, key := range []string{"outputs", "generations", "results"} {
+		if body[key] == nil {
+			continue
+		}
+		var items []struct {
+			Text       *string `json:"text"`
+			OutputText *string `json:"outputText"`
+		}
+		if json.Unmarshal(body[key], &items) != nil {
+			return false
+		}
+		for _, it := range items {
+			switch {
+			case it.Text != nil:
+				t.add(*it.Text)
+			case it.OutputText != nil:
+				t.add(*it.OutputText)
+			case key != "results":
+				return false
+			}
+			// A results entry with neither is a moderation result: no text.
+		}
+		return true
+	}
+	// Answers that carry no generated text: embeddings (data, embedding,
+	// embeddings), model and file lists (data, models), and token counts.
+	for _, key := range []string{"data", "embedding", "embeddings", "models", "input_tokens", "totalTokens"} {
+		if body[key] != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// choices reads OpenAI choices. Every choice is read (n > 1), and a choice
+// with none of message, text or delta is not a shape the gateway knows.
+func (t *textReading) choices(raw json.RawMessage) bool {
+	var choices []map[string]json.RawMessage
+	if json.Unmarshal(raw, &choices) != nil || len(choices) == 0 {
+		return false
+	}
+	for _, c := range choices {
+		known := false
+		if c["message"] != nil {
+			if !t.message(c["message"]) {
+				return false
+			}
+			known = true
+		}
+		if c["delta"] != nil {
+			if !t.message(c["delta"]) {
+				return false
+			}
+			known = true
+		}
+		if c["text"] != nil {
+			var s string
+			if json.Unmarshal(c["text"], &s) != nil {
+				return false
+			}
+			t.add(s)
+			known = true
+		}
+		if !known {
+			return false
+		}
+	}
+	return true
+}
+
+// message reads a chat message: its reasoning (reasoning_content from
+// DeepSeek and vLLM, reasoning from Ollama's and OpenRouter's
+// OpenAI-compatible endpoints, thinking from Ollama /api/chat), its content
+// (a string or a list of parts), a refusal, and an audio answer's
+// transcript. Reasoning reaches the client like the answer, so it is
+// screened like the answer. Tool calls carry no text.
+func (t *textReading) message(raw json.RawMessage) bool {
+	var m struct {
+		ReasoningContent *string         `json:"reasoning_content"`
+		Reasoning        *string         `json:"reasoning"`
+		Thinking         *string         `json:"thinking"`
+		Content          json.RawMessage `json:"content"`
+		Refusal          string          `json:"refusal"`
+		Audio            *struct {
+			Transcript string `json:"transcript"`
+		} `json:"audio"`
+	}
+	if json.Unmarshal(raw, &m) != nil {
+		return false
+	}
+	for _, r := range []*string{m.ReasoningContent, m.Reasoning, m.Thinking} {
+		if r != nil {
+			t.add(*r)
+		}
+	}
+	var b strings.Builder
+	var s string
+	var parts []json.RawMessage
+	switch {
+	case len(m.Content) == 0 || string(m.Content) == "null":
+	case json.Unmarshal(m.Content, &s) == nil:
+		b.WriteString(s)
+	case json.Unmarshal(m.Content, &parts) == nil:
+		text, ok := partsText(parts)
+		if !ok {
+			return false
+		}
+		b.WriteString(text)
+	default:
+		return false
+	}
+	b.WriteString(m.Refusal)
+	if m.Audio != nil {
+		b.WriteString(m.Audio.Transcript)
+	}
+	t.add(b.String())
+	return true
+}
+
+// candidates reads every Gemini candidate's text parts.
+func (t *textReading) candidates(raw json.RawMessage) bool {
+	var cands []struct {
+		Content struct {
+			Parts []json.RawMessage `json:"parts"`
+		} `json:"content"`
+	}
+	if json.Unmarshal(raw, &cands) != nil {
+		return false
+	}
+	for _, c := range cands {
+		if !t.parts(c.Content.Parts) {
+			return false
+		}
+	}
+	return true
+}
+
+// parts adds the text of one message's parts, and reports whether every
+// part could be read.
+func (t *textReading) parts(parts []json.RawMessage) bool {
+	text, ok := partsText(parts)
+	t.add(text)
+	return ok
+}
+
+// partsText joins the text of a list of content parts or blocks: the text
+// (or refusal) of every part that has one, whatever its type, so a text part
+// of a type added later is still screened, and reasoning: Anthropic thinking
+// blocks (thinking), Bedrock Converse reasoningContent.reasoningText.text,
+// and Gemini thought parts (text). Tool calls, images, and redacted or
+// encrypted reasoning have no text. ok is false when a part does not decode
+// (a text that is not a string, say): an extraction failure, never a part
+// skipped as text-free (TAS-94 vhgj.232).
+func partsText(parts []json.RawMessage) (string, bool) {
+	var b strings.Builder
+	for _, raw := range parts {
+		var p struct {
+			Text             string `json:"text"`
+			Refusal          string `json:"refusal"`
+			Thinking         string `json:"thinking"`
+			ReasoningContent *struct {
+				ReasoningText *struct {
+					Text string `json:"text"`
+				} `json:"reasoningText"`
+			} `json:"reasoningContent"`
+		}
+		if json.Unmarshal(raw, &p) != nil {
+			return "", false
+		}
+		b.WriteString(p.Thinking)
+		if p.ReasoningContent != nil && p.ReasoningContent.ReasoningText != nil {
+			b.WriteString(p.ReasoningContent.ReasoningText.Text)
+		}
+		b.WriteString(p.Text)
+		b.WriteString(p.Refusal)
+	}
+	return b.String(), true
 }
 
 // hasChoices reports whether a body has a top-level choices field.
@@ -130,37 +327,46 @@ func hasChoices(body []byte) bool {
 	return json.Unmarshal(body, &probe) == nil && len(probe.Choices) > 0
 }
 
-// responsesOutputText reads the text of an OpenAI Responses API body: the
-// output_text and refusal parts of its message items, in order (parts of
-// one message joined, messages one per line). ok is false for a body with no
-// output array; a body whose output holds only tool calls or reasoning has
-// no text.
-func responsesOutputText(body []byte) (string, bool) {
-	var resp struct {
-		Output []struct {
+// responsesOutputText reads the text of an OpenAI Responses API output
+// array, in order (parts of one item joined, items one per line): the
+// output_text and refusal parts of its message items, and the reasoning of
+// its reasoning items (summary texts, and reasoning_text content from
+// open-weight models). ok is false when output is not an array; an output
+// holding only tool calls or encrypted reasoning has no text.
+func responsesOutputText(output json.RawMessage) (string, bool) {
+	var items []struct {
+		Type    string `json:"type"`
+		Summary []struct {
+			Text string `json:"text"`
+		} `json:"summary"`
+		Content []struct {
 			Type    string `json:"type"`
-			Content []struct {
-				Type    string `json:"type"`
-				Text    string `json:"text"`
-				Refusal string `json:"refusal"`
-			} `json:"content"`
-		} `json:"output"`
+			Text    string `json:"text"`
+			Refusal string `json:"refusal"`
+		} `json:"content"`
 	}
-	if json.Unmarshal(body, &resp) != nil || resp.Output == nil {
+	if json.Unmarshal(output, &items) != nil {
 		return "", false
 	}
 	var messages []string
-	for _, item := range resp.Output {
-		if item.Type != "message" {
-			continue
-		}
+	for _, item := range items {
 		var b strings.Builder
-		for _, part := range item.Content {
-			switch part.Type {
-			case "output_text":
+		switch item.Type {
+		case "message":
+			for _, part := range item.Content {
+				switch part.Type {
+				case "output_text":
+					b.WriteString(part.Text)
+				case "refusal":
+					b.WriteString(part.Refusal)
+				}
+			}
+		case "reasoning":
+			for _, s := range item.Summary {
+				b.WriteString(s.Text)
+			}
+			for _, part := range item.Content {
 				b.WriteString(part.Text)
-			case "refusal":
-				b.WriteString(part.Refusal)
 			}
 		}
 		if b.Len() > 0 {
@@ -261,13 +467,15 @@ func stripSSEFraming(chunk []byte) []byte {
 	return []byte{}
 }
 
-// extractOpenAIChunkText extracts text from OpenAI SSE chunk
+// extractOpenAIChunkText extracts text from an OpenAI SSE chunk: every
+// choice's chat delta, or its text on a text completions stream.
 func extractOpenAIChunkText(chunk []byte) string {
 	var chunkData struct {
 		Choices []struct {
 			Delta struct {
 				Content string `json:"content"`
 			} `json:"delta"`
+			Text string `json:"text"`
 		} `json:"choices"`
 	}
 
@@ -275,11 +483,12 @@ func extractOpenAIChunkText(chunk []byte) string {
 		return ""
 	}
 
-	if len(chunkData.Choices) == 0 {
-		return ""
+	var b strings.Builder
+	for _, c := range chunkData.Choices {
+		b.WriteString(c.Delta.Content)
+		b.WriteString(c.Text)
 	}
-
-	return chunkData.Choices[0].Delta.Content
+	return b.String()
 }
 
 // extractAnthropicChunkText extracts text from Anthropic SSE chunk
