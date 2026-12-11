@@ -919,8 +919,11 @@ func (s *AIStudioManagementServer) ExecuteTool(ctx context.Context, req *pb.Exec
 	}
 
 	// Call existing tool execution service with app credential context
-	// The service.CallToolOperation method handles authentication internally
-	result, err := s.service.CallToolOperation(
+	// The service method handles authentication internally. Agent plugins
+	// pass model output here, so only the headers the operation declares
+	// reach the tool (TAS-91, C-L4).
+	result, err := s.service.CallToolOperationFromCaller(
+		ctx,
 		uint(toolID),
 		req.GetOperationId(),
 		parseJSONToMap(req.GetParamsJson()),

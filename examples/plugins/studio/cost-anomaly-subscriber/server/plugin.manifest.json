@@ -1,0 +1,16 @@
+{
+  "id": "com.tyk.cost-anomaly-subscriber",
+  "version": "1.0.0",
+  "name": "Cost Anomaly Subscriber",
+  "description": "Subscribes to cost.anomaly.opened and keeps a summary of each new spend anomaly in plugin KV",
+  "capabilities": {
+    "hooks": ["studio_ui"],
+    "primary_hook": "studio_ui"
+  },
+  "permissions": {
+    "services": ["kv.readwrite"]
+  },
+  "compat": {
+    "app": ">=2.4 <3.0"
+  }
+}

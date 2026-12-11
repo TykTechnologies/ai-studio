@@ -1,0 +1,10 @@
+# Test values for the keys the chart requires, passed first by the chart
+# render tests (helmRequiredKeys) so their own values override them.
+config:
+  tykAiSecretKey: "helm-test-secret-key-0123456789abcdef"
+  grpcAuthToken: "helm-test-grpc-token-0123456789"
+  microgatewayEncryptionKey: "helm-test-enc-key-0123456789abc"
+microgateway:
+  secrets:
+    edgeAuthToken: "helm-test-grpc-token-0123456789"
+    encryptionKey: "helm-test-enc-key-0123456789abc"

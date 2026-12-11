@@ -515,6 +515,7 @@ func recordBedrockFailedAttempt(llm *models.LLM, app *models.App, modelID string
 		ResponseBody: truncateString(string(respBody), maxBodySize),
 		ResponseCode: status,
 	}
+	proxyLog.MarkBlock() // before the body is dropped
 	if llm.DontLogBodies {
 		proxyLog.RequestBody = ""
 		proxyLog.ResponseBody = ""
@@ -563,6 +564,7 @@ func bedrockProxyLog(llm *models.LLM, app *models.App, modelID string, reqBody [
 		ResponseBody: truncateString(responseText, maxBodySize),
 		ResponseCode: http.StatusOK,
 	}
+	proxyLog.MarkBlock() // before the body is dropped
 	if llm.DontLogBodies {
 		proxyLog.RequestBody = ""
 		proxyLog.ResponseBody = ""

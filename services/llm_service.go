@@ -311,6 +311,7 @@ func (s *Service) UpdateLLM(id uint, name, apiKey, apiEndpoint string,
 	becomesVertex := llm.Vendor != vendor
 	endpointChanged := becomesVertex || llm.APIEndpoint != apiEndpoint
 	keyChanged := becomesVertex || apiKey != "[redacted]"
+	before := *llm
 	llm.Name = name
 	// Smart API key update logic
 	if apiKey == "[redacted]" {
@@ -346,6 +347,9 @@ func (s *Service) UpdateLLM(id uint, name, apiKey, apiEndpoint string,
 	if failover != nil {
 		llm.Failover = *failover
 	}
+	// New hosts clear "Allow internal host" (C-M6); an administrator's
+	// WithAllowInternalHost below sets it again.
+	ClearAllowInternalHostIfRetargeted(&before, llm)
 	if err := applyLLMOptions(llm, opts); err != nil {
 		return nil, err
 	}
@@ -495,7 +499,11 @@ func (s *Service) UpdateLLMMetadata(id uint, metadata models.JSONMap) error {
 	}
 	// A column update runs no struct hook: the credentials are put in their
 	// stored form here (encrypted at rest, see models/llm_credentials.go).
-	return s.DB.Model(&llm).Update("metadata", models.EncryptLLMMetadata(id, metadata)).Error
+	stored, err := models.EncryptLLMMetadata(id, metadata)
+	if err != nil {
+		return err
+	}
+	return s.DB.Model(&llm).Update("metadata", stored).Error
 }
 
 // The following functions remain unchanged

@@ -8,6 +8,18 @@ import { PrimaryButton, DangerOutlineButton } from '../../admin/styles/sharedSty
 import { FormLabel, FormText, StyledTextField } from '../styles/authStyles';
 import { withBase } from '../../runtimeConfig';
 
+// Why a redirect target deserves a second look: anything on this machine,
+// or any app that claims the scheme, receives the access.
+export function redirectWarningText(kind) {
+  if (kind === 'loopback') {
+    return 'This application receives access on your own computer (a local address). Only continue if you started this sign-in from an application you trust on this machine.';
+  }
+  if (kind === 'custom_scheme') {
+    return 'This application receives access through a custom app link, which any installed application can claim. Only continue if you started this sign-in from the application named above.';
+  }
+  return 'This redirect address was registered before the current redirect policy and would not be accepted today. Only continue if you trust it.';
+}
+
 function OAuthConsentPage() {
   const theme = useTheme();
   const [clientName, setClientName] = useState('');
@@ -18,6 +30,7 @@ function OAuthConsentPage() {
   const [availableApps, setAvailableApps] = useState([]);
   const [selectedAppId, setSelectedAppId] = useState('');
   const [noAppsMessage, setNoAppsMessage] = useState('');
+  const [redirect, setRedirect] = useState({ uri: '', host: '', kind: '', warning: false });
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -40,6 +53,12 @@ function OAuthConsentPage() {
         setScopes(response.data.scopes || []);
         setAvailableApps(response.data.available_apps || []);
         setNoAppsMessage(response.data.no_apps_message || '');
+        setRedirect({
+          uri: response.data.redirect_uri || '',
+          host: response.data.redirect_host || '',
+          kind: response.data.redirect_kind || '',
+          warning: Boolean(response.data.redirect_warning),
+        });
         
         // Auto-select first app if only one available
         if (response.data.available_apps && response.data.available_apps.length === 1) {
@@ -182,6 +201,25 @@ function OAuthConsentPage() {
         </List>
       </Box>
         
+      {redirect.uri && (
+        <Box sx={{ mb: 3 }} data-testid="oauth-consent-redirect">
+          <FormText sx={{ mb: 1 }}>
+            On approval, access is sent to{' '}
+            <Box component="strong" sx={{ fontWeight: 'bold', color: theme.palette.text.primary }}>
+              {redirect.host || redirect.uri}
+            </Box>
+          </FormText>
+          <FormText sx={{ fontSize: '0.75rem', wordBreak: 'break-all' }}>
+            {redirect.uri}
+          </FormText>
+          {redirect.warning && (
+            <Alert severity="warning" sx={{ mt: 1 }}>
+              {redirectWarningText(redirect.kind)}
+            </Alert>
+          )}
+        </Box>
+      )}
+
       <Box mb={2}>
         <FormLabel component="label">
           App Selection

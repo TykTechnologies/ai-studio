@@ -75,7 +75,7 @@ func TestSendPluginControlBatch_ForwardsWithoutPluginManager(t *testing.T) {
 	fwd := &recordingPayloads{}
 	server.SetEdgePayloadForwarder(fwd)
 
-	resp, err := server.SendPluginControlBatch(context.Background(), pluginBatch())
+	resp, err := server.SendPluginControlBatch(edgeCtx("default"), pluginBatch())
 	require.NoError(t, err)
 	assert.True(t, resp.Success, resp.Message)
 	assert.Equal(t, uint64(2), resp.ProcessedCount)
@@ -93,7 +93,7 @@ func TestSendPluginControlBatch_RoutesLocallyWhenItHasPlugins(t *testing.T) {
 	server.SetPluginManager(local)
 	server.SetEdgePayloadForwarder(fwd)
 
-	resp, err := server.SendPluginControlBatch(context.Background(), pluginBatch())
+	resp, err := server.SendPluginControlBatch(edgeCtx("default"), pluginBatch())
 	require.NoError(t, err)
 	assert.True(t, resp.Success)
 	assert.Equal(t, 2, local.count())
@@ -107,7 +107,7 @@ func TestSendPluginControlBatch_ForwardFailureIsPerPayload(t *testing.T) {
 	t.Cleanup(server.Stop)
 	server.SetEdgePayloadForwarder(&recordingPayloads{err: errors.New("cluster log unavailable")})
 
-	resp, err := server.SendPluginControlBatch(context.Background(), pluginBatch())
+	resp, err := server.SendPluginControlBatch(edgeCtx("default"), pluginBatch())
 	require.NoError(t, err)
 	assert.False(t, resp.Success)
 	require.Len(t, resp.Errors, 2)
@@ -136,7 +136,7 @@ func TestSendPluginControlBatch_FlagsRetryableFailures(t *testing.T) {
 	batch := pluginBatch()
 	batch.Payloads = append(batch.Payloads, &pb.PluginControlPayload{PluginId: 7, Payload: []byte("three"), CorrelationId: "c3"})
 
-	resp, err := server.SendPluginControlBatch(context.Background(), batch)
+	resp, err := server.SendPluginControlBatch(edgeCtx("default"), batch)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(1), resp.ProcessedCount)
 	require.Len(t, resp.Errors, 2)
@@ -148,7 +148,7 @@ func TestSendPluginControlBatch_FlagsRetryableFailures(t *testing.T) {
 	// A batch the forwarder cannot take may be sent again too.
 	server.pluginManager = nil
 	server.SetEdgePayloadForwarder(&recordingPayloads{err: errors.New("cluster log unavailable")})
-	resp, err = server.SendPluginControlBatch(context.Background(), pluginBatch())
+	resp, err = server.SendPluginControlBatch(edgeCtx("default"), pluginBatch())
 	require.NoError(t, err)
 	require.Len(t, resp.Errors, 2)
 	assert.True(t, resp.Errors[1].Retry)

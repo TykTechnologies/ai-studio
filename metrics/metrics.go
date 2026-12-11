@@ -197,6 +197,8 @@ func registerInstruments(m otelmetric.Meter) {
 	initAgentTracing(meter)
 	initAgentMetrics(meter)
 	initDatabase(meter)
+	initSpendAnomaly(meter)
+	initUsageAccounting(meter)
 
 	// Register counters
 	requestsTotal, _ = meter.Int64Counter("aistudio_llm_requests_total",

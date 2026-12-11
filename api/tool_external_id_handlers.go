@@ -201,7 +201,7 @@ func (a *API) authorizeToolExternalID(c *gin.Context, op externalIDOp, stored *m
 	// and an update keeps the stored value.
 	tracing := desired.TracingContentModeMax
 	w := toolWrite{
-		Stored: stored, AuthKey: desired.AuthKey, TracingContentModeMax: &tracing,
+		Stored: stored, AuthKey: desired.AuthKey, OASSpec: desired.OASSpec, TracingContentModeMax: &tracing,
 		AllowInternalHost: &desired.AllowInternalHost, Active: input.Data.Attributes.Active,
 		Namespace: desired.Namespace, GovernedMetadata: input.Data.Attributes.GovernedMetadata,
 	}

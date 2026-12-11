@@ -287,7 +287,16 @@ func (a *API) updateDatasource(c *gin.Context) {
 	if moveTo != nil && input.Data.Attributes.EmbedderID == nil && !a.requireEmbedderStaysIn(c, *moveTo, existingDS.EmbedderID) {
 		return
 	}
+	// New hosts clear the switch unless the request sets it again (C-M6;
+	// checkDatasourceWrite let only an administrator retarget it).
 	allowInternal := existingDS.AllowInternalHost
+	next := *existingDS
+	if input.Data.Attributes.DBConnString != "" { // empty keeps the stored one
+		next.DBConnString = input.Data.Attributes.DBConnString
+	}
+	if services.InternalHostRetargeted(existingDS, &next) {
+		allowInternal = false
+	}
 	if input.Data.Attributes.AllowInternalHost != nil {
 		allowInternal = *input.Data.Attributes.AllowInternalHost
 	}

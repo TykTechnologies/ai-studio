@@ -251,8 +251,11 @@ function App() {
     );
   }
 
+  // useTransitions={false} keeps v6's synchronous navigation: v7 wraps
+  // location updates in startTransition, so a lazy route that suspends
+  // leaves the previous page on screen under the new URL.
   return (
-    <Router basename={basePath() || undefined}>
+    <Router basename={basePath() || undefined} useTransitions={false}>
       <EditionProvider>
         <PermissionsProvider identity={me}>
         <SyncStatusProvider>

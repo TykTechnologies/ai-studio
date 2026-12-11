@@ -9,8 +9,10 @@ TABLE access_tokens
   column `scope` varchar(255)
   column `expires_at` datetime NOT NULL
   column `app_id` integer
+  column `family_id` varchar(36)
   index CREATE INDEX `idx_access_tokens_app_id` ON `access_tokens`(`app_id`)
   index CREATE INDEX `idx_access_tokens_deleted_at` ON `access_tokens`(`deleted_at`)
+  index CREATE INDEX `idx_access_tokens_family_id` ON `access_tokens`(`family_id`)
   index CREATE UNIQUE INDEX `idx_access_tokens_token` ON `access_tokens`(`token`)
 TABLE agent_configs
   column `id` integer PRIMARY KEY AUTOINCREMENT
@@ -453,6 +455,7 @@ TABLE auth_codes
   column `code_challenge_method` varchar(50)
   column `used` numeric DEFAULT false
   column `app_id` integer
+  column `family_id` varchar(36)
   index CREATE INDEX `idx_auth_codes_deleted_at` ON `auth_codes`(`deleted_at`)
   index CREATE UNIQUE INDEX `idx_auth_codes_code` ON `auth_codes`(`code`)
 TABLE branding_assets
@@ -641,6 +644,8 @@ TABLE compliance_events
   column `model_name` text
   column `time_stamp` datetime
   column `owner_visible` numeric
+  column `action` text
+  column `request_id` text
   index CREATE INDEX `idx_ce_app_owner_time` ON `compliance_events`(`app_id`,`owner_visible`,`time_stamp`)
   index CREATE INDEX `idx_ce_app_time` ON `compliance_events`(`app_id`,`time_stamp`)
   index CREATE INDEX `idx_ce_time` ON `compliance_events`(`time_stamp`)
@@ -650,6 +655,8 @@ TABLE compliance_events
   index CREATE INDEX `idx_compliance_events_llm_id` ON `compliance_events`(`llm_id`)
   index CREATE INDEX `idx_compliance_events_severity` ON `compliance_events`(`severity`)
   index CREATE INDEX `idx_compliance_events_user_id` ON `compliance_events`(`user_id`)
+  index CREATE INDEX idx_compliance_events_action_time ON compliance_events (action, time_stamp) WHERE deleted_at IS NULL
+  index CREATE INDEX idx_compliance_events_request_id ON compliance_events (request_id) WHERE deleted_at IS NULL
 TABLE credentials
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -816,6 +823,21 @@ TABLE edge_push_commands
   index CREATE INDEX `idx_edge_push_commands_status_deadline` ON `edge_push_commands`(`status`,`deadline_at`)
   index CREATE INDEX `idx_edge_push_commands_status_edge` ON `edge_push_commands`(`status`,`edge_id`)
   index CREATE UNIQUE INDEX `idx_edge_push_commands_op_edge` ON `edge_push_commands`(`operation_id`,`edge_id`)
+TABLE edge_tokens
+  column `id` text
+  column `namespace` text NOT NULL
+  column `name` text NOT NULL
+  column `token_hash` text NOT NULL
+  column `prefix` text
+  column `created_by` integer
+  column `last_used_at` datetime
+  column `revoked_at` datetime
+  column `created_at` datetime
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`id`)
+  autoindex origin=pk unique=1 (id)
+  index CREATE INDEX `idx_edge_tokens_namespace` ON `edge_tokens`(`namespace`)
+  index CREATE UNIQUE INDEX `idx_edge_tokens_token_hash` ON `edge_tokens`(`token_hash`)
 TABLE embedders
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -1580,6 +1602,8 @@ TABLE o_auth_clients
   column `redirect_uris` text NOT NULL
   column `user_id` integer
   column `scope` varchar(255)
+  column `token_endpoint_auth_method` varchar(32) NOT NULL DEFAULT ""
+  column `grant_types` varchar(255) NOT NULL DEFAULT ""
   constraint CONSTRAINT `fk_o_auth_clients_user` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`)
   index CREATE INDEX `idx_o_auth_clients_deleted_at` ON `o_auth_clients`(`deleted_at`)
   index CREATE INDEX `idx_o_auth_clients_user_id` ON `o_auth_clients`(`user_id`)
@@ -1795,6 +1819,7 @@ TABLE profiles
   column `user_group_mapping` json
   column `user_group_separator` text
   column `sso_only_for_registered_users` numeric
+  column `link_existing_users` numeric NOT NULL DEFAULT false
   column `new_user_show_portal` numeric
   column `new_user_show_chat` numeric
   column `selected_provider_type` text
@@ -1945,6 +1970,8 @@ TABLE proxy_logs
   column `trace_span_id` text
   column `request_id` text
   column `client_request_id` text
+  column `blocked` numeric
+  column `block_type` text DEFAULT ""
   index CREATE INDEX `idx_proxy_logs_app_code_time` ON `proxy_logs`(`app_id`,`response_code`,`time_stamp`)
   index CREATE INDEX `idx_proxy_logs_app_time` ON `proxy_logs`(`app_id`,`time_stamp`)
   index CREATE INDEX `idx_proxy_logs_code` ON `proxy_logs`(`response_code`)
@@ -1957,6 +1984,7 @@ TABLE proxy_logs
   index CREATE INDEX `idx_proxy_logs_time` ON `proxy_logs`(`time_stamp`)
   index CREATE INDEX `idx_proxy_logs_trace_span` ON `proxy_logs`(`trace_span_id`)
   index CREATE INDEX `idx_proxy_logs_user_id` ON `proxy_logs`(`user_id`)
+  index CREATE INDEX idx_proxy_logs_window_code ON proxy_logs (time_stamp, response_code) WHERE deleted_at IS NULL
 TABLE push_operations
   column `operation_id` text
   column `scope` text NOT NULL
@@ -1987,6 +2015,21 @@ TABLE rate_limit_settings
   column `redis_password` text
   column `fail_open` numeric NOT NULL
   index CREATE UNIQUE INDEX `idx_rate_limit_settings_namespace` ON `rate_limit_settings`(`namespace`)
+TABLE refresh_tokens
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `token_hash` varchar(255) NOT NULL
+  column `family_id` varchar(36) NOT NULL
+  column `client_id` varchar(255) NOT NULL
+  column `user_id` integer NOT NULL
+  column `app_id` integer
+  column `scope` varchar(255)
+  column `expires_at` datetime NOT NULL
+  column `used_at` datetime
+  column `revoked_at` datetime
+  column `created_at` datetime
+  index CREATE INDEX `idx_refresh_tokens_app_id` ON `refresh_tokens`(`app_id`)
+  index CREATE INDEX `idx_refresh_tokens_family_id` ON `refresh_tokens`(`family_id`)
+  index CREATE UNIQUE INDEX `idx_refresh_tokens_token_hash` ON `refresh_tokens`(`token_hash`)
 TABLE registered_plugins
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -2369,6 +2412,7 @@ TABLE token_issuers
   column `issuer_url` text NOT NULL
   column `jwks_uri` text
   column `audience` text
+  column `allow_any_audience` numeric NOT NULL DEFAULT false
   column `tenant_claim` text NOT NULL
   column `client_id_claim` text NOT NULL
   column `subject_claim` text NOT NULL
@@ -2677,6 +2721,7 @@ TABLE users
   column `api_key_last_used_at` datetime
   column `disabled` numeric NOT NULL DEFAULT false
   column `disabled_at` datetime
+  column `session_expires_at` datetime
   column `metadata` json
   column `account_type` text NOT NULL DEFAULT ""
   index CREATE INDEX `idx_users_account_type` ON `users`(`account_type`)
@@ -2773,6 +2818,7 @@ TABLE webhook_targets
   column `revoked_by_email` text
   column `revoked_at` datetime
   column `revoked_reason` text
+  column `submitted_by_user_id` integer
   column `last_delivery_at` datetime
   column `last_success_at` datetime
   column `last_failure_at` datetime

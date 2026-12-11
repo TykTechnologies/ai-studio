@@ -106,6 +106,25 @@ func attachNativeResourceStore(adapter aiservices.ServiceInterface, sc *services
 	}
 }
 
+// attachProjects gives the gateway adapter the projects request path over
+// the edge's database (TAS-78/79): X-Tyk-Project, personal keys and
+// require_project, as on the hub.
+func attachProjects(adapter aiservices.ServiceInterface, sc *services.ServiceContainer) {
+	a, ok := adapter.(*services.GatewayServiceAdapter)
+	if !ok || sc.DB == nil {
+		return
+	}
+	a.SetProjects(services.NewEdgeProjects(sc.DB, a.GetAppByCredentialID)) // an edge App is loaded by its id, as for its key
+}
+
+// attachAccessTokenResolver has the adapter look up, on the control plane,
+// MCP OAuth access tokens minted after the edge's last snapshot.
+func attachAccessTokenResolver(adapter aiservices.ServiceInterface, sc *services.ServiceContainer) {
+	if a, ok := adapter.(*services.GatewayServiceAdapter); ok && sc.AccessTokens != nil {
+		a.SetAccessTokenResolver(sc.AccessTokens)
+	}
+}
+
 // New creates a new server instance
 func New(cfg *config.Config, serviceContainer *services.ServiceContainer, version, buildHash, buildTime string) (*Server, error) {
 	// Set gin mode based on log level
@@ -128,6 +147,8 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 	)
 
 	attachNativeResourceStore(gatewayServiceAdapter, serviceContainer)
+	attachProjects(gatewayServiceAdapter, serviceContainer)
+	attachAccessTokenResolver(gatewayServiceAdapter, serviceContainer)
 	attachLLMBudgetChecker(gatewayServiceAdapter, serviceContainer.BudgetService)
 
 	budgetServiceAdapter := services.NewBudgetServiceAdapter(
@@ -174,6 +195,8 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 			DisableUnifiedRouter:  cfg.Gateway.UnifiedRouterDisabled,
 			ServerTiming:          cfg.Gateway.ServerTiming,
 			NativePublicURL:       cfg.Gateway.PublicURL,
+			MaxRequestBodyBytes:   cfg.Gateway.MaxRequestBodyBytes,
+			StripClientHeaders:    cfg.Gateway.StripClientHeaders,
 
 			NativeMaxBodyBytes:         cfg.Gateway.NativeMaxBodyBytes,
 			NativeMaxConcurrentCreates: cfg.Gateway.NativeMaxConcurrentCreates,
@@ -316,13 +339,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 	router := api.SetupRouter(routerConfig)
 
 	// Create HTTP server
-	server := &http.Server{
-		Addr:         fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port),
-		Handler:      router,
-		ReadTimeout:  cfg.Server.ReadTimeout,
-		WriteTimeout: cfg.Server.WriteTimeout,
-		IdleTimeout:  cfg.Server.IdleTimeout,
-	}
+	server := newHTTPServer(cfg, router)
 
 	srv := &Server{
 		config:          cfg,
@@ -500,4 +517,17 @@ func rateLimitDecrypter(crypto services.CryptoServiceInterface) func(string) (st
 		return func(string) (string, error) { return "", errors.New("no crypto service") }
 	}
 	return crypto.Decrypt
+}
+
+// newHTTPServer is the gateway's HTTP server. ReadHeaderTimeout bounds
+// slow-header (Slowloris) clients, at most the configured ReadTimeout.
+func newHTTPServer(cfg *config.Config, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port),
+		Handler:           handler,
+		ReadHeaderTimeout: proxy.ReadHeaderTimeout(cfg.Server.ReadTimeout),
+		ReadTimeout:       cfg.Server.ReadTimeout,
+		WriteTimeout:      cfg.Server.WriteTimeout,
+		IdleTimeout:       cfg.Server.IdleTimeout,
+	}
 }

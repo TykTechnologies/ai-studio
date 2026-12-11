@@ -26,7 +26,7 @@ func TestWebhookTargetURL_ReadsPlainAndEncrypted(t *testing.T) {
 
 	enc := &WebhookTarget{ID: "t-enc", Name: "enc", URL: hook}
 	require.NoError(t, db.Create(enc).Error)
-	ciphertext := secrets.EncryptValue(hook)
+	ciphertext := secrets.MustEncryptValue(t, hook)
 	require.True(t, strings.HasPrefix(ciphertext, "$ENC/"))
 	require.NoError(t, db.Exec("UPDATE webhook_targets SET url = ? WHERE id = ?", ciphertext, "t-enc").Error)
 

@@ -204,7 +204,9 @@ func (s *ToolsServer) CallToolOperation(ctx context.Context, req *pb.CallToolOpe
 	}
 
 	// Call existing service method
-	result, err := s.service.CallToolOperation(uint(toolID), operationID, params, payload, headers)
+	// Plugins can pass model output here, so only the headers the operation
+	// declares reach the tool (TAS-91, C-L4).
+	result, err := s.service.CallToolOperationFromCaller(ctx, uint(toolID), operationID, params, payload, headers)
 	if err != nil {
 		log.Error().Err(err).
 			Uint32("tool_id", toolID).

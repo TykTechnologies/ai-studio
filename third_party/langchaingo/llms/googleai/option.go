@@ -30,6 +30,11 @@ type Options struct {
 	// not a genai client and cannot read genai.WithREST) uses REST too.
 	REST bool
 
+	// Tyk: APIKey records WithAPIKey and OwnHTTPClient WithHTTPClient, so
+	// New can keep the key out of request URLs (see New).
+	APIKey        bool
+	OwnHTTPClient bool
+
 	ClientOptions []option.ClientOption
 }
 
@@ -66,6 +71,7 @@ type Option func(*Options)
 func WithAPIKey(apiKey string) Option {
 	return func(opts *Options) {
 		opts.ClientOptions = append(opts.ClientOptions, option.WithAPIKey(apiKey))
+		opts.APIKey = true // Tyk: see Options.APIKey.
 	}
 }
 
@@ -107,6 +113,7 @@ func WithRest() Option {
 func WithHTTPClient(httpClient *http.Client) Option {
 	return func(opts *Options) {
 		opts.ClientOptions = append(opts.ClientOptions, option.WithHTTPClient(httpClient))
+		opts.OwnHTTPClient = true // Tyk: see Options.APIKey.
 	}
 }
 

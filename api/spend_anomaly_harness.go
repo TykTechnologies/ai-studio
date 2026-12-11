@@ -32,7 +32,11 @@ func (a *API) registerSpendAnomalyHarnessRoutes(v1 *permRouter, enabled bool) {
 	if !enabled {
 		return
 	}
-	log.Warn().Msg("SPEND_ANOMALIES_TEST_HARNESS: the spend anomaly evaluate endpoint (POST /api/v1/spend-anomalies/evaluate) is enabled; do not use this in production")
+	// While the feature is off the endpoint answers 404, so it is not
+	// reported as enabled.
+	if spendAnomaliesEnabled() {
+		log.Warn().Msg("SPEND_ANOMALIES_TEST_HARNESS: the spend anomaly evaluate endpoint (POST /api/v1/spend-anomalies/evaluate) is enabled; do not use this in production")
+	}
 	v1.POST("/spend-anomalies/evaluate", authz.FullAdmin, a.requireSpendAnomaliesEnabled(), a.evaluateSpendAnomaliesAt)
 }
 

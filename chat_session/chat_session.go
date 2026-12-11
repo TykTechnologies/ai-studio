@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -164,6 +165,11 @@ func (cs *ChatSession) ID() string {
 	return cs.id
 }
 
+// UserID is the user the session belongs to.
+func (cs *ChatSession) UserID() uint {
+	return cs.userID
+}
+
 func (cs *ChatSession) Errors() <-chan error {
 	return cs.queue.ConsumeErrors(context.Background())
 }
@@ -293,7 +299,7 @@ func (cs *ChatSession) AddTool(id string, t models.Tool) error {
 				dep.Name,
 				*dep)
 			if err != nil {
-				return fmt.Errorf("error adding tool dependency: %v", err)
+				return fmt.Errorf("error adding tool dependency: %w", err)
 			}
 		}
 	}
@@ -653,15 +659,29 @@ func (cs *ChatSession) sendError(err error) {
 // left out, or the turn refused (an *ErrToolDefinitionsBlocked).
 func (cs *ChatSession) prepareTools() ([]llms.Tool, error) {
 	tools := make([]llms.Tool, 0)
-	ids := make(map[string]struct{})
-	for _, t := range cs.snapshotTools() {
-		// make sure only unique tool names go into the final array
-		if _, ok := ids[t.Name]; ok {
-			continue
-		}
-
+	snapshot := cs.snapshotTools()
+	// Each operation is offered under the name dispatch resolves it by: its
+	// own, or <tool-slug>_<operation> when another tool shares it.
+	names := exposedNames(exposedOperations(snapshot))
+	keys := make([]string, 0, len(snapshot))
+	for k := range snapshot {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		t := snapshot[key]
 		switch t.ToolType {
 		case models.ToolTypeREST:
+			ops := []string{}
+			for _, op := range toolOperationNames(t) {
+				if _, ok := names[[2]string{key, op}]; ok {
+					ops = append(ops, op)
+				}
+			}
+			if len(ops) == 0 {
+				// No operations, or the same tool already offered under another key.
+				continue
+			}
 			opts := []universalclient.ClientOption{universalclient.WithAllowInternalHost(t.AllowInternalHost)}
 			if t.AuthKey != "" {
 				// API Key only at the moment
@@ -678,25 +698,28 @@ func (cs *ChatSession) prepareTools() ([]llms.Tool, error) {
 				continue
 			}
 
-			if len(t.GetOperations()) > 0 {
-				asToolDef, err := uc.AsTool(t.GetOperations()...)
-				if err != nil {
-					cs.sendError(fmt.Errorf("error creating tool definition: %v", err))
-					continue
-				}
-
-				tools = append(tools, asToolDef...)
-				ids[t.Name] = struct{}{}
+			asToolDef, err := uc.AsTool(ops...)
+			if err != nil {
+				cs.sendError(fmt.Errorf("error creating tool definition: %v", err))
+				continue
 			}
+			for i := range asToolDef {
+				asToolDef[i].Function.Name = names[[2]string{key, ops[i]}]
+			}
+			tools = append(tools, asToolDef...)
 
 		case models.ToolTypeClient:
+			name, ok := names[[2]string{key, t.ClientOperation()}]
+			if !ok {
+				continue
+			}
 			def, err := clientToolDefinition(t)
 			if err != nil {
 				cs.sendError(fmt.Errorf("error creating client tool definition: %v", err))
 				continue
 			}
+			def.Function.Name = name
 			tools = append(tools, def)
-			ids[t.Name] = struct{}{}
 
 		default:
 			cs.sendError(fmt.Errorf("unknown tool type: %s", t.ToolType))
@@ -928,6 +951,7 @@ func (cs *ChatSession) scanFiles(refs []string) (string, bool) {
 						"user_id":    int64(cs.userID),     // Convert uint to int64 for Tengo
 						"chat_id":    int64(cs.chatRef.ID), // Convert uint to int64 for Tengo
 						"file_ref":   refs[i],
+						"llm_id":     int64(cs.chatRef.LLM.ID), // privacy floor of tyk.llm calls (E-M1)
 					},
 					IsChat: true,
 					Ctx:    cs.ctx,
@@ -1262,6 +1286,7 @@ func (cs *ChatSession) HandleLLMResponse(w *LLMResponseWrapper) (continued bool,
 			cs.id,
 			cs.userID,
 			cs.chatRef.ID,
+			cs.chatRef.LLM.ID,
 		)
 		if filterErr != nil {
 			slog.Error("chat response filter execution error", "error", filterErr)
@@ -1451,7 +1476,11 @@ func (cs *ChatSession) HandleUserMessage(msg *models.UserMessage, docs []schema.
 	cs.maybeGenerateTitle(msg.Payload)
 
 	mc := llms.TextParts(llms.ChatMessageTypeHuman, pl)
-	analytics.RecordContentMessage(
+	var projectID *uint
+	if cs.service != nil {
+		projectID = cs.service.ChatSessionProject(ctx, cs.userID, cs.id)
+	}
+	analytics.RecordProjectContentMessage(
 		&mc,
 		resp,
 		cs.chatRef.LLM.Vendor,
@@ -1464,6 +1493,7 @@ func (cs *ChatSession) HandleUserMessage(msg *models.UserMessage, docs []schema.
 		time.Now(),
 		cs.service,
 		cs.chatRef.LLM.DontLogBodies,
+		projectID,
 	)
 
 	return resp, nil
@@ -1738,6 +1768,16 @@ func (cs *ChatSession) convertLLMArgsToUniversalClientInputs(params []byte, opNa
 		}
 	}
 
+	// Only headers the operation declares reach the tool: the model's
+	// arguments are steerable by anyone whose text reaches the chat, so an
+	// undeclared header (X-Forwarded-For, an identity or tenant header) is
+	// dropped here, before the input filters, which may still add their own.
+	if uc != nil {
+		if actualParams.Headers, err = uc.DeclaredHeaders(opName, actualParams.Headers); err != nil {
+			return nil, err
+		}
+	}
+
 	return actualParams, nil
 }
 
@@ -1811,7 +1851,7 @@ func (cs *ChatSession) handleToolCalls(ctx context.Context, choice *llms.Content
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	currentTools := cs.snapshotTools()
+	exposed := exposedOperations(cs.snapshotTools())
 	for i, _ := range choice.ToolCalls {
 		t := choice.ToolCalls[i]
 
@@ -1835,30 +1875,16 @@ func (cs *ChatSession) handleToolCalls(ctx context.Context, choice *llms.Content
 		cs.emit(EventToolCallDelta, ToolCallDeltaData{ToolCallID: t.ID, ArgsText: t.FunctionCall.Arguments})
 		cs.emit(EventToolCallEnd, ToolCallEndData{ToolCallID: t.ID})
 
-		toolDefIndex := ""
-		for i, tool := range currentTools {
-			if tool.ToolType == models.ToolTypeClient && tool.ClientOperation() == t.FunctionCall.Name {
-				toolDefIndex = i
-				break
-			}
-			asList := strings.Split(tool.AvailableOperations, ",")
-			for _, op := range asList {
-				if op == t.FunctionCall.Name {
-					toolDefIndex = i
-					break
-				}
-				if toolDefIndex != "" {
-					break
-				}
-			}
-		}
-
-		toolDef, ok := currentTools[toolDefIndex]
+		// The name resolves to the tool and operation it was offered for (see
+		// tool_names.go); a name from an older turn that no longer does is
+		// not found.
+		target, ok := exposed[t.FunctionCall.Name]
 		if !ok {
 			errMsg := fmt.Sprintf("tool not found: %s", t.FunctionCall.Name)
 			cs.handleToolError(errMsg, t.ID, t.FunctionCall.Name, toolResult)
 			continue
 		}
+		toolDef := target.tool
 
 		// The chat's guardrails that scan tool calls see the call before it
 		// runs or reaches the user: a blocked call is never executed, and a
@@ -1871,7 +1897,7 @@ func (cs *ChatSession) handleToolCalls(ctx context.Context, choice *llms.Content
 
 		switch toolDef.ToolType {
 		case models.ToolTypeREST:
-			cs.executeRESTToolCall(ctx, t, toolDef, toolResult)
+			cs.executeRESTToolCall(ctx, t, toolDef, target.operation, toolResult)
 		case models.ToolTypeClient:
 			cs.parkClientCall(t, toolDef)
 			parked++
@@ -1887,7 +1913,9 @@ func (cs *ChatSession) handleToolCalls(ctx context.Context, choice *llms.Content
 // filters on the arguments, the call itself, then governance filters on the
 // response. Every failure path returns, so a blocked call contributes exactly
 // one error part to the result and never the payload it blocked.
-func (cs *ChatSession) executeRESTToolCall(ctx context.Context, t llms.ToolCall, toolDef models.Tool, toolResult *llms.MessageContent) {
+// operation is the operation's id in the tool's spec, which the model may
+// know by a prefixed name (t.FunctionCall.Name, see tool_names.go).
+func (cs *ChatSession) executeRESTToolCall(ctx context.Context, t llms.ToolCall, toolDef models.Tool, operation string, toolResult *llms.MessageContent) {
 	// One span per tool call, a child of whatever ctx carries. With tracing
 	// disabled this is a no-op span and costs nothing.
 	ctx, span := tracing.Tracer().Start(ctx, "execute_tool "+t.FunctionCall.Name,
@@ -1923,7 +1951,7 @@ func (cs *ChatSession) executeRESTToolCall(ctx context.Context, t llms.ToolCall,
 	}
 
 	t0 := time.Now()
-	args, err := cs.convertLLMArgsToUniversalClientInputs([]byte(t.FunctionCall.Arguments), t.FunctionCall.Name, uc)
+	args, err := cs.convertLLMArgsToUniversalClientInputs([]byte(t.FunctionCall.Arguments), operation, uc)
 	if err != nil {
 		errMsg := fmt.Sprintf("error converting LLM args to universal client inputs: %v", err)
 		cs.handleToolError(errMsg, t.ID, t.FunctionCall.Name, toolResult)
@@ -1931,18 +1959,20 @@ func (cs *ChatSession) executeRESTToolCall(ctx context.Context, t llms.ToolCall,
 	}
 
 	identity := scripting.ToolFilterIdentity{
-		ToolID:    toolDef.ID,
-		ToolName:  toolDef.Name,
-		UserID:    cs.userID,
-		SessionID: cs.ID(),
-		CallID:    t.ID,
-		IsChat:    true,
+		ToolID:       toolDef.ID,
+		ToolName:     toolDef.Name,
+		UserID:       cs.userID,
+		SessionID:    cs.ID(),
+		CallID:       t.ID,
+		IsChat:       true,
+		PrivacyScore: toolDef.PrivacyScore,
+		LLMID:        cs.chatRef.LLM.ID,
 	}
 
 	// Request-side filters see the arguments before they leave for the tool,
 	// so sensitive content can be stopped or redacted on the way out.
 	callArgs := scripting.ToolCallArgs{
-		OperationID: t.FunctionCall.Name,
+		OperationID: operation,
 		Parameters:  args.Parameters,
 		Payload:     args.Body,
 		Headers:     args.Headers,
@@ -1971,7 +2001,7 @@ func (cs *ChatSession) executeRESTToolCall(ctx context.Context, t llms.ToolCall,
 		return
 	}
 
-	resp, err := uc.CallOperationWithContext(ctx, t.FunctionCall.Name, callArgs.Parameters, callArgs.Payload, callArgs.Headers)
+	resp, err := uc.CallOperationWithContext(ctx, operation, callArgs.Parameters, callArgs.Payload, callArgs.Headers)
 	if err != nil {
 		span.SetStatus(codes.Error, "tool call failed")
 		if config.Get("").EchoConversation {
@@ -2099,6 +2129,7 @@ func (cs *ChatSession) streamingFunc(ctx context.Context, chunk []byte) error {
 				cs.id,
 				cs.userID,
 				cs.chatRef.ID,
+				cs.chatRef.LLM.ID,
 			)
 		}
 

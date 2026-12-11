@@ -353,7 +353,7 @@ func registerGatewayRoutes(router *gin.Engine, config *RouterConfig) {
 
 		log.Debug().Msg("Mounting AI Gateway handler (plugins integrated via hooks)")
 		// An unauthenticated MCP request to the edge answers with
-		// WWW-Authenticate: Bearer ... resource_metadata_uri="<edge>/.well-known/
+		// WWW-Authenticate: Bearer ... resource_metadata="<edge>/.well-known/
 		// oauth-protected-resource". Without this mount the edge advertised a
 		// document it did not serve, and a client following the metadata got a
 		// 404 from gin. The gateway handler already implements the endpoint.

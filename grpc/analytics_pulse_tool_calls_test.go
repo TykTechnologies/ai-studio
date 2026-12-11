@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -33,7 +32,7 @@ func TestSendAnalyticsPulse_ToolCallsAreRecorded(t *testing.T) {
 		},
 	}
 
-	response, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	response, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	assert.True(t, response.Success)
 	assert.Equal(t, uint64(3), response.ProcessedRecords)
@@ -76,7 +75,7 @@ func TestSendAnalyticsPulse_ToolCallWithoutTimestamp(t *testing.T) {
 		},
 	}
 
-	response, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	response, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	assert.True(t, response.Success)
 
@@ -104,7 +103,7 @@ func TestSendAnalyticsPulse_NoToolCalls(t *testing.T) {
 		},
 	}
 
-	response, err := server.SendAnalyticsPulse(context.Background(), pulse)
+	response, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	assert.True(t, response.Success)
 	assert.Equal(t, uint64(1), response.ProcessedRecords)

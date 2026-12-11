@@ -82,6 +82,8 @@ import Marketplace from "./components/marketplace/Marketplace";
 import MarketplaceSettings from "./pages/MarketplaceSettings";
 import BrandingSettings from "./pages/BrandingSettings";
 import RateLimitingSettings from "./pages/RateLimitingSettings";
+import SpendAnomalies from "./pages/SpendAnomalies";
+import AnomalyLinkRedirect from "./components/spend-anomalies/AnomalyLinkRedirect";
 import TokenAuthenticationSettings from "./pages/TokenAuthenticationSettings";
 import License from "./pages/License";
 import RequireOwner from "./components/rbac/RequireOwner";
@@ -117,6 +119,11 @@ import Roles from "./pages/roles/Roles";
 import Workspaces from "./pages/workspaces/Workspaces";
 import WorkspaceDetail from "./pages/workspaces/WorkspaceDetail";
 import WorkspaceForm from "./pages/workspaces/WorkspaceForm";
+import Projects from "./pages/projects/Projects";
+import ProjectDetail from "./pages/projects/ProjectDetail";
+import ProjectWizard from "./pages/projects/ProjectWizard";
+import ProjectSettings from "./pages/projects/ProjectSettings";
+import ProjectsAccessGate from "./components/projects/ProjectsAccessGate";
 import RoleDetail from "./components/roles/RoleDetail";
 import RoleForm from "./components/roles/RoleForm";
 
@@ -142,6 +149,9 @@ const mainAdminRoutes = [
   { index: true, element: <Overview /> },
   { path: "dash", element: <Dashboard />, permission: P.ANALYTICS_READ },
   { path: "dashboard", element: <Dashboard />, permission: P.ANALYTICS_READ },
+  { path: "spend-anomalies", element: <SpendAnomalies />, permission: P.SPEND_ANOMALIES_READ },
+  // The link in spend anomaly events and admin notifications.
+  { path: "spend-anomalies/:id", element: <AnomalyLinkRedirect />, permission: P.SPEND_ANOMALIES_READ },
   { path: "branding", element: <BrandingSettings />, permission: P.BRANDING_WRITE },
   // Full administrators only, as the rate-limit settings API.
   { path: "rate-limiting", element: <RateLimitingSettings />, permission: FULL_ADMIN },
@@ -330,6 +340,23 @@ const workspaceRoutes = [
   { path: "workspaces/:id", element: <WorkspaceDetail />, permission: P.WORKSPACES_READ },
 ];
 
+// Projects (Enterprise). Always rendered: in Community Edition the pages show
+// the upgrade prompt on the API's 402. Guarded by ProjectsAccessGate, not a
+// permission: Project Leads and Coordinators hold no projects permission but
+// open their own projects. Creating one needs projects write.
+const projectRoutes = [
+  { path: "projects", element: <ProjectsAccessGate><Projects /></ProjectsAccessGate> },
+  { path: "projects/new", element: <ProjectWizard />, permission: P.PROJECTS_WRITE },
+  { path: "projects/:id", element: <ProjectsAccessGate><ProjectDetail /></ProjectsAccessGate> },
+  // Settings > Projects is global configuration: projects read granted
+  // globally, as its API (a Workspace grant or a project role is not enough).
+  {
+    path: "project-settings",
+    element: <ProjectSettings />,
+    permission: { test: (access) => access.can(P.PROJECTS_READ), label: P.PROJECTS_READ },
+  },
+];
+
 // Semantic Router routes (Enterprise only - requires feature_semantic_router)
 const semanticRouterRoutes = [
   { path: "semantic-routers", element: <SemanticRouterList />, permission: P.SEMANTIC_ROUTERS_READ },
@@ -339,5 +366,5 @@ const semanticRouterRoutes = [
   { path: "semantic-routers/new", element: <SemanticRouterForm />, permission: P.SEMANTIC_ROUTERS_WRITE },
 ];
 
-export { mainAdminRoutes, ssoRoutes, groupRoutes, catalogRoutes, modelRouterRoutes, semanticRouterRoutes, roleRoutes, workspaceRoutes, tokenAuthRoutes };
+export { mainAdminRoutes, ssoRoutes, groupRoutes, catalogRoutes, modelRouterRoutes, semanticRouterRoutes, roleRoutes, workspaceRoutes, projectRoutes, tokenAuthRoutes };
 export default mainAdminRoutes;

@@ -188,7 +188,7 @@ func openCredentialSecret(tx *gorm.DB, keyID, stored string) (string, bool) {
 		return plain, err == nil
 	case strings.HasPrefix(stored, encryptedPrefix):
 		plain := secrets.DecryptValue(stored)
-		return plain, !strings.HasPrefix(plain, encryptedPrefix)
+		return plain, plain != secrets.RefusedCredential
 	}
 	return stored, true
 }

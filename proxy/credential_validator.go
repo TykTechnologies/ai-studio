@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/rs/zerolog/log"
 )
 
@@ -63,6 +64,22 @@ func toolSlugFromPath(path string) string {
 	pathParts := strings.Split(path, "/")
 	if len(pathParts) >= 3 && pathParts[1] == "tools" {
 		return pathParts[2]
+	}
+	return ""
+}
+
+// mcpToolSlugFromPath returns the tool slug of an MCP transport path
+// (/tools/{slug}/mcp, /tools/{slug}/mcp/sse, /tools/{slug}/mcp/message),
+// or "" for any other path, the REST tool route /tools/{slug} included.
+func mcpToolSlugFromPath(path string) string {
+	parts := strings.Split(path, "/")
+	if len(parts) < 4 || parts[1] != "tools" || parts[2] == "" || parts[3] != "mcp" {
+		return ""
+	}
+	switch rest := parts[4:]; {
+	case len(rest) == 0,
+		len(rest) == 1 && (rest[0] == "sse" || rest[0] == "message"):
+		return parts[2]
 	}
 	return ""
 }
@@ -303,8 +320,12 @@ func respondCredentialLookupError(w http.ResponseWriter, err error) bool {
 // aistudio.auth span, and credential resolution runs with that span current.
 func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 	authenticate := cv.authenticate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Every way in (App key, token client, auth plugin, the loopback
-		// hand-off) has put the App in the context by now.
+		// Every way in (App key, personal key, token client, auth plugin,
+		// the loopback hand-off) has put the App in the context by now.
+		r, refused := cv.resolveProject(w, r)
+		if refused {
+			return
+		}
 		if cv.requireProject(w, r) {
 			return
 		}
@@ -370,13 +391,14 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				// selected at consent, which the token carries as AppID, and from the
 				// app's tool grants. This branch used to stop at "the token exists and
 				// has not expired", which let any token reach any tool's MCP server.
-				toolSlug := toolSlugFromPath(r.URL.Path)
+				toolSlug := mcpToolSlugFromPath(r.URL.Path)
 				if toolSlug == "" {
-					// OAuth access tokens are issued for MCP. They authorise the tool
-					// endpoints and their MCP transports, nothing else: LLM, datasource
-					// and /ai/ traffic authenticates with an app secret or API key.
+					// OAuth access tokens are issued for MCP. They authorise a tool's
+					// MCP transports, nothing else: the REST tool route /tools/{slug}
+					// (midsommar-clean-vhgj.185), LLM, datasource and /ai/ traffic
+					// authenticate with an app secret or API key.
 					log.Debug().Ctx(r.Context()).Str("path", r.URL.Path).
-						Msg("OAuth token presented on a non-tool path")
+						Msg("OAuth token presented on a path other than a tool's MCP transport")
 					respondWithError(w, http.StatusUnauthorized, "Invalid or expired bearer token", nil, true)
 					return
 				}
@@ -485,7 +507,18 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 			// Standard Bearer token validation (app secret)
 			cred, err := cv.credentialBySecret(r.Context(), tokenString)
 			if err == nil && cred.Active {
-				app, err := cv.service.GetAppByCredentialID(cred.ID)
+				var app *models.App
+				var err error
+				if cred.Kind == models.CredentialKindPersonal {
+					// A personal key continues as the user's member App in
+					// the project it resolves to (DESIGN section 7).
+					if app, r, err = cv.resolvePersonalKey(r, cred); err != nil {
+						cv.respondPersonalKeyError(w, r, err)
+						return
+					}
+				} else {
+					app, err = cv.service.GetAppByCredentialID(cred.ID)
+				}
 				if err == nil && !app.IsActive {
 					respondWithError(w, http.StatusForbidden, "app is inactive", nil, true)
 					return
@@ -541,6 +574,12 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 			// The app secret could not be checked, or belongs to an inactive
 			// App: neither is "invalid token".
 			if err != nil && respondCredentialLookupError(w, err) {
+				return
+			}
+			// A personal key this gateway cannot resolve (a Microgateway
+			// without full credential sync): refused as such.
+			if pe, ok := projects.AsError(err); ok {
+				cv.refuseProject(w, r, pe)
 				return
 			}
 
@@ -667,6 +706,10 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 		// === STANDARD API KEY VALIDATION (only if no auth plugin) ===
 		denial, reqWithCtx := cv.checkAPICredential(apiKey, dsSlug, llmSlug, routeID, toolSlug, r)
 		if denial != nil {
+			if denial.project != nil {
+				cv.respondPersonalKeyError(w, reqWithCtx, denial.project)
+				return
+			}
 			if denial.err != nil && respondCredentialLookupError(w, denial.err) {
 				return
 			}
@@ -716,6 +759,9 @@ type apiKeyDenial struct {
 	status  int
 	message string
 	err     error
+	// project, when set, is why a personal key could not be resolved: a
+	// project refusal, or a lookup that failed (respondPersonalKeyError).
+	project error
 }
 
 // apiKeyInvalid is the answer for a key that does not authenticate.
@@ -744,6 +790,11 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 	if err != nil {
 		log.Debug().Ctx(reqLogCtx(r)).Err(err).Str("api_key_prefix", apiKey[:min(len(apiKey), 8)]).
 			Msg("CheckAPICredential: GetCredentialBySecret failed")
+		// A personal key this gateway cannot resolve (a Microgateway
+		// without full credential sync) is refused as such, not as a bad key.
+		if _, ok := projects.AsError(err); ok {
+			return &apiKeyDenial{project: err}, r
+		}
 		return &apiKeyDenial{status: apiKeyInvalid.status, message: apiKeyInvalid.message, err: err}, r
 	}
 	if !cred.Active {
@@ -769,11 +820,21 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 		Str("key_id", cred.KeyID).
 		Msg("CheckAPICredential: Credential found and active")
 
-	app, err := cv.service.GetAppByCredentialID(cred.ID)
-	if err != nil {
-		log.Debug().Ctx(reqLogCtx(r)).Err(err).Uint("cred_id", cred.ID).Int("cred_id_signed", int(cred.ID)).
-			Msg("CheckAPICredential: GetAppByCredentialID failed")
-		return &apiKeyDenial{status: apiKeyInvalid.status, message: apiKeyInvalid.message, err: err}, r
+	var app *models.App
+	if cred.Kind == models.CredentialKindPersonal {
+		// A personal key continues as the user's member App in the project
+		// it resolves to (DESIGN section 7).
+		app, r, err = cv.resolvePersonalKey(r, cred)
+		if err != nil {
+			return &apiKeyDenial{project: err}, r
+		}
+	} else {
+		app, err = cv.service.GetAppByCredentialID(cred.ID)
+		if err != nil {
+			log.Debug().Ctx(reqLogCtx(r)).Err(err).Uint("cred_id", cred.ID).Int("cred_id_signed", int(cred.ID)).
+				Msg("CheckAPICredential: GetAppByCredentialID failed")
+			return &apiKeyDenial{status: apiKeyInvalid.status, message: apiKeyInvalid.message, err: err}, r
+		}
 	}
 
 	if !app.IsActive {

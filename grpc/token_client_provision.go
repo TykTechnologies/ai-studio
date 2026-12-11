@@ -41,12 +41,9 @@ func (s *ControlServer) ProvisionTokenClient(ctx context.Context, req *pb.Provis
 	if req.IssuerId == 0 || req.ClientId == "" {
 		return refused("the request names no issuer or client")
 	}
-	namespace := s.edgeManagementService.GetNamespaceForEdge(req.EdgeNamespace)
-	if req.EdgeId != "" {
-		var edge models.EdgeInstance
-		if err := edge.GetByEdgeID(s.db, req.EdgeId); err == nil {
-			namespace = edge.Namespace
-		}
+	namespace, err := s.callerNamespace(ctx, req.EdgeNamespace, req.EdgeId)
+	if err != nil {
+		return nil, err
 	}
 	if !s.namespaceLicensed(namespace) {
 		return refused(unlicensedNamespaceMessage(namespace))

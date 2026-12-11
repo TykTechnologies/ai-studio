@@ -104,6 +104,22 @@ describe('UserGroupMappingSection', () => {
     expect(screen.getByTestId('new-user-show-chat')).toHaveTextContent('No');
   });
 
+  test('shows whether the profile links existing users', () => {
+    const { rerender } = render(
+      <TestWrapper>
+        <UserGroupMappingSection {...defaultProps} profileData={{ ...mockProfileData, LinkExistingUsers: true }} />
+      </TestWrapper>
+    );
+    expect(screen.getByText('Link existing users')).toBeInTheDocument();
+    expect(screen.getByTestId('link-existing-users')).toHaveTextContent('Yes');
+    rerender(
+      <TestWrapper>
+        <UserGroupMappingSection {...defaultProps} profileData={mockProfileData} />
+      </TestWrapper>
+    );
+    expect(screen.getByTestId('link-existing-users')).toHaveTextContent('No');
+  });
+
   test('treats missing provisioning defaults as visible', () => {
     render(
       <TestWrapper>

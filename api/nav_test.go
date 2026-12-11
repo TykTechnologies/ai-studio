@@ -23,7 +23,7 @@ func allFeatures() map[string]bool {
 		"feature_portal": true, "feature_chat": true, "feature_gateway": true,
 		"feature_groups": true, "feature_rbac": true, "feature_model_router": true,
 		"feature_semantic_router": true, "feature_tyk_mcp": true, "feature_webhooks": true,
-		"feature_agent_tracing": true,
+		"feature_agent_tracing": true, "feature_spend_anomalies": true,
 	}
 }
 
@@ -52,7 +52,7 @@ func allowAll(NavItem) bool { return true }
 func TestAdminNavGroupOrder(t *testing.T) {
 	nav := filterNav(adminNav(navInputs{features: features(allFeatures()), enterprise: true}), allowAll)
 	assert.Equal(t, []string{
-		"Overview", "Analytics", "Access", "Catalogs", "Agent sessions", "Model management",
+		"Overview", "Analytics", "Spend anomalies", "Access", "Catalogs", "Agent sessions", "Model management",
 		"Context management", "Portal administration", "Community", "Governance",
 		"Settings", "Chat administration", "Plugins",
 	}, labels(nav))
@@ -177,10 +177,11 @@ func TestFilterNavByPermission(t *testing.T) {
 // UPDATE_NAV_GOLDEN=1 rewrites it.
 func TestNavGolden(t *testing.T) {
 	golden := map[string][]NavItem{
-		"admin": filterNav(adminNav(navInputs{features: features(allFeatures()), enterprise: true, identityProviders: true, isOwner: true}), allowAll),
+		"admin": filterNav(adminNav(navInputs{features: features(allFeatures()), enterprise: true, identityProviders: true, isOwner: true, projectSettings: true}), allowAll),
 		"portal": portalNav(portalNavInputs{
 			features:      features(allFeatures()),
 			resourceTypes: []navResourceType{{PluginID: 7, Slug: "datasets", Name: "Datasets"}},
+			projects:      true,
 		}),
 		"chat": chatNav(chatNavInputs{
 			chats:   []models.Chat{{ID: 3, Name: "Support"}},
@@ -224,6 +225,11 @@ func TestPortalNav(t *testing.T) {
 
 	all := portalNav(portalNavInputs{features: features(allFeatures())})
 	assert.Equal(t, []string{"All assets", "Model providers", "Data sources", "Tools", "Model routers", "Semantic routers", "MCP servers"}, labels(find(all, "browse").Items))
+
+	// Projects (Enterprise) follows Apps when projects are enabled.
+	withProjects := portalNav(portalNavInputs{features: features(map[string]bool{"feature_portal": true}), projects: true})
+	assert.Equal(t, []string{"Overview", "Apps", "Projects", "Browse", "Community"}, labels(withProjects))
+	assert.Equal(t, "/portal/projects", find(withProjects, "projects").Path)
 }
 
 func TestChatNav(t *testing.T) {

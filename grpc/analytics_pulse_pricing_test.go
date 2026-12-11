@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -33,7 +32,7 @@ func TestSendAnalyticsPulse_RequestedModelAndMultiplierPersisted(t *testing.T) {
 	bogus := event("r3", 2*time.Second)
 	bogus.PriceMultiplier = protobuf.Float64(1e6)
 
-	resp, err := server.SendAnalyticsPulse(context.Background(), &pb.AnalyticsPulse{
+	resp, err := server.SendAnalyticsPulse(requestCtx("test"), &pb.AnalyticsPulse{
 		EdgeId: "edge-1", EdgeNamespace: "test", SequenceNumber: 1, TotalRecords: 3,
 		AnalyticsEvents: []*pb.AnalyticsEvent{batch, older, bogus},
 	})

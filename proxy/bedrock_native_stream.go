@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -129,7 +130,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	// (streamCompletion); the last resort is a broken stream's 502.
 	sc := p.newStreamCompletion(r, llm, app, reqBody)
 	defer sc.complete(http.StatusBadGateway, nil, nil, 0)
-	resp, err := (&http.Client{Timeout: p.config.llmTimeout(), Transport: upstreamTransport}).Do(upReq)
+	resp, err := (&http.Client{Timeout: p.config.llmTimeout(), Transport: upstreamTransport, CheckRedirect: neverFollowRedirects}).Do(upReq)
 	if err != nil {
 		// A vendor that cannot be reached answers 502 (a timeout 504) and
 		// leaves its row, as on every other stream.
@@ -194,10 +195,17 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	}
 	ttftSeen := false
 	var usage bedrockUsage
+	// ended is set by the events only a stream's end carries: messageStop,
+	// metadata (the usage, sent last) or an exception.
+	ended := false
 	usageFrom := func(ev streamEvent) {
+		if ev.name == "messageStop" || strings.HasPrefix(ev.name, "exception:") {
+			ended = true
+		}
 		if ev.name != "metadata" {
 			return
 		}
+		ended = true
 		var m struct {
 			Usage struct {
 				InputTokens           int                            `json:"inputTokens"`
@@ -354,7 +362,29 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	if !isErr && (usage.prompt > 0 || usage.response > 0) {
+	if !isErr && !clientGone && !ended {
+		// The upstream closed the stream cleanly but before its end: it was
+		// cut short, as if the connection had broken.
+		log.Warn().Ctx(r.Context()).Msg("Bedrock closed the stream before its end")
+		isErr = true
+	}
+	if usage.prompt == 0 && usage.response == 0 && usage.cacheWrite == 0 && usage.cacheRead == 0 {
+		// No usage arrived: the tokens are estimated from the request and
+		// the text streamed so far (stream_usage.go).
+		reason := noUsage
+		switch {
+		case isErr:
+			reason = cutUpstreamError
+		case clientGone:
+			reason = cutClientGone
+		}
+		usage.prompt = estimateTokens(requestText(reqBody))
+		usage.response = estimateTokens(textBuffer.String())
+		if usage.prompt > 0 || usage.response > 0 {
+			metrics.RecordEstimatedUsage(context.WithoutCancel(r.Context()), string(llm.Vendor), string(reason))
+		}
+	}
+	if usage.prompt > 0 || usage.response > 0 || usage.cacheWrite > 0 || usage.cacheRead > 0 {
 		responseText := textBuffer.String()
 		if capture != nil {
 			bt.setExtracts(capture.Finish().Extracts)

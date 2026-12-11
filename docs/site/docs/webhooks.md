@@ -71,10 +71,11 @@ Targets subscribe with glob patterns:
 | `asset_catalog.*` | topics published by the asset catalog plugin |
 | `guardrail.alert.*` | every [guardrail alert](./guardrails.md#alerts-log-and-raise-event) (`guardrail.alert.<name>`) |
 | `guardrail.outcome.*` | every [guardrail outcome event](./guardrails.md#outcome-events-blocked-quarantined-softened-by-the-judge): `guardrail.outcome.blocked`, `.quarantined` and `.judge_softened` |
+| `cost.anomaly.*` | every [spend anomaly event](./spend-anomaly-events.md): `cost.anomaly.opened`, `.escalated`, `.status_changed` and `.resolved` |
 
 The target editor lists the platform's system topics, the guardrail alert
 topics configured on filters and exceptions, the guardrail outcome topics,
-and every topic seen on the bus
+the spend anomaly topics, and every topic seen on the bus
 in the last 30 days. A guardrail's **Create a webhook for this event** link
 opens a new target already subscribed to its alert.
 
@@ -100,6 +101,13 @@ traffic saw), `reason_code`, `exception_ids`, `request_id`,
 `judge` (`verdict`, `reason`, `model`, `prompt_version`, `coverage`,
 `softened_from`, `softened_to`). No flagged text. Only AI Studio raises
 `guardrail.outcome.*`.
+
+A spend anomaly event arrives with object type `spend_anomaly`, the topic's
+suffix (`opened`, `escalated`, `status_changed` or `resolved`) as its action,
+the anomaly's id as its object id and the administrator who changed its
+status, if any, as the actor. Its object is the event's whole payload; see
+[Spend anomaly events](./spend-anomaly-events.md#webhooks) for the fields.
+Only AI Studio raises `cost.anomaly.*`.
 
 `link` is the Compliance page's path that opens the event
 (`/admin/compliance?event=<id>`); `url` is the same link in full, built from

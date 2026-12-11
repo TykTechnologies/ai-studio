@@ -61,9 +61,11 @@ func InitModels(db *gorm.DB) error {
 		&OAuthClient{},
 		&AuthCode{},
 		&AccessToken{},
+		&RefreshToken{}, // Rotating MCP OAuth refresh tokens (hash only)
 		&PendingOAuthRequest{},
 		// Hub-and-Spoke Models
 		&EdgeInstance{},       // Edge instance tracking
+		&EdgeToken{},          // Namespace-bound edge credentials (hash only)
 		&ClusterNode{},        // Running Studio replicas (pkg/cluster)
 		&ClusterEvent{},       // Cluster event log (pkg/cluster)
 		&ClusterLease{},       // Leader lease for singleton jobs (pkg/cluster)
@@ -240,6 +242,26 @@ func InitModels(db *gorm.DB) error {
 	// Migration: move datasource embedding settings onto Embedder rows
 	// (runs until no datasource carries inline settings).
 	if err := MigrateEmbedders(db); err != nil {
+		return err
+	}
+
+	// Migration: response guardrails stored without a fail mode keep
+	// failing open now that an empty one means closed (runs every start;
+	// touches only rows without one).
+	if err := BackfillResponseGuardrailFailMode(db); err != nil {
+		return err
+	}
+
+	// Migration: OAuth access tokens and authorization codes are stored as
+	// SHA-256 hashes (until the recorded schema version includes hashing).
+	if err := HashOAuthSecretsAtRest(db); err != nil {
+		return err
+	}
+
+	// Migration: token issuers stored without an audience keep accepting
+	// any audience now that one is required (runs every start; touches only
+	// rows with neither an audience nor the waiver).
+	if err := BackfillTokenIssuerAudienceWaiver(db); err != nil {
 		return err
 	}
 

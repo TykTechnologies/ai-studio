@@ -54,6 +54,12 @@ type ToolFilterIdentity struct {
 	SessionID string
 	CallID    string
 	IsChat    bool
+	// PrivacyScore is the tool's, and LLMID the chat's LLM when the call
+	// comes from a chat (0 otherwise). Together they set the privacy floor
+	// of tyk.llm calls from the filter script (E-M1): the tool's data goes
+	// only to an LLM scored at least as high as the tool and the chat's LLM.
+	PrivacyScore int
+	LLMID        uint
 }
 
 // ToolBlock describes a tool call halted by a filter. The reason is for logs
@@ -298,6 +304,12 @@ func (id ToolFilterIdentity) scriptContext() map[string]interface{} {
 		"tool_name": id.ToolName,
 		"app_id":    int64(id.AppID),
 		"user_id":   int64(id.UserID),
+		// ToolPrivacyScoreKey: the floor of tyk.llm calls (ScriptRunner.scope).
+		ToolPrivacyScoreKey: int64(id.PrivacyScore),
+	}
+
+	if id.LLMID != 0 {
+		scriptCtx["llm_id"] = int64(id.LLMID)
 	}
 
 	if id.SessionID != "" {

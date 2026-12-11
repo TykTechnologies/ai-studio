@@ -96,6 +96,12 @@ import LLMPriceMultipliersField, {
 // Mirrors the server's vendor_workspace_id rule.
 const WORKSPACE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
+// unanchoredModelPatterns lists the allowed-model patterns not anchored at
+// both ends: they match anywhere in a model name ("gpt-4.*" also lets
+// "legacy-gpt-4o" through).
+export const unanchoredModelPatterns = (patterns) =>
+  (patterns || []).filter((p) => !(p.startsWith("^") && p.endsWith("$")));
+
 const SectionTitle = ({ children }) => (
   <Typography variant="h6" gutterBottom sx={{ mt: 3, mb: 2 }}>
     {children}
@@ -976,9 +982,16 @@ const LLMForm = () => {
                 values={llm.allowed_models}
                 onChange={(list) => setLLM((prev) => ({ ...prev, allowed_models: list }))}
                 label="Model Pattern"
-                placeholder="Enter model pattern (e.g., gpt-4.*)"
+                placeholder="Enter model pattern (e.g., ^gpt-4.*$)"
                 addLabel="Add allowed model pattern"
               />
+              {unanchoredModelPatterns(llm.allowed_models).length > 0 && (
+                <Alert severity="warning" sx={{ mt: 1 }} data-testid="unanchored-model-pattern-warning">
+                  Not anchored, so matched anywhere in a model name:{" "}
+                  {unanchoredModelPatterns(llm.allowed_models).join(", ")}. Start with ^ and end
+                  with $ to match the whole name.
+                </Alert>
+              )}
             </Grid>
             {llm.vendor === "bedrock" && (
               <Grid item xs={12} data-testid="selectable-models-section">

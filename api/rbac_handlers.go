@@ -49,6 +49,8 @@ func rbacErrorResponse(c *gin.Context, err error) {
 		c.JSON(http.StatusConflict, authz.Body("Service Account", err.Error(), services.ServiceAccountCode))
 	case errors.Is(err, rbac.ErrOwnerRequired):
 		c.JSON(http.StatusForbidden, authz.Body("Owner Required", err.Error(), authz.CodeOwnerRequired))
+	case errors.Is(err, rbac.ErrGrantBeyondOwn), errors.Is(err, rbac.ErrFullAdminRequired):
+		c.JSON(http.StatusForbidden, authz.Body("Forbidden", err.Error(), authz.CodePermissionDenied))
 	case errors.Is(err, rbac.ErrOwnerScopeForbidden):
 		c.JSON(http.StatusConflict, authz.Body("Owner Is Global", err.Error(), authz.CodeOwnerScopeForbidden))
 	case errors.Is(err, rbac.ErrInvalidScope):

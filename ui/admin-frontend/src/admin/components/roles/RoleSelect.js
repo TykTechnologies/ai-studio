@@ -20,7 +20,7 @@ import { listRoles, sortRoles } from '../../services/rbacService';
  * Multi-select of roles, system roles first. `value` and `onChange` deal in
  * role IDs (numbers). Loads the role list itself unless `roles` is given.
  * `lockedIds` are roles that stay selected and cannot be removed here (the
- * host application assigns them).
+ * host application assigns them). Project roles are never offered.
  */
 const RoleSelect = ({ value = [], onChange, roles: providedRoles, label = 'Roles', helperText, disabled = false, id = 'role-select', lockedIds = [] }) => {
   const [roles, setRoles] = useState(providedRoles || []);
@@ -48,8 +48,11 @@ const RoleSelect = ({ value = [], onChange, roles: providedRoles, label = 'Roles
   const locked = (lockedIds || []).map(Number);
   const selected = (value || []).map(Number);
   const byId = new Map(roles.map((r) => [Number(r.id), r]));
-  const system = roles.filter((r) => r.attributes.is_system);
-  const custom = roles.filter((r) => !r.attributes.is_system);
+  // Project Lead and Project Coordinator are assigned on a project's page,
+  // never bound (the API refuses with project_role_fixed): not offered.
+  const bindable = roles.filter((r) => !r.attributes.project_role);
+  const system = bindable.filter((r) => r.attributes.is_system);
+  const custom = bindable.filter((r) => !r.attributes.is_system);
 
   const renderItem = (role) => {
     const isLocked = locked.includes(Number(role.id));

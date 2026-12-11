@@ -156,6 +156,7 @@ agent_session/bin/
 utils/proxy-tests/ollama/ollama
 examples/plugins/studio/custom-auth-ui/server/custom-auth-ui-plugin
 examples/plugins/studio/scheduler-demo/server/scheduler-demo
+examples/plugins/studio/cost-anomaly-subscriber/server/cost-anomaly-subscriber
 examples/plugins/studio/portal-feedback/portal-feedback
 
 # Enterprise tests and registrations of core packages, linked in from
@@ -163,3 +164,6 @@ examples/plugins/studio/portal-feedback/portal-feedback
 # Never commit them here.
 *_entlink_test.go
 *_entlink.go
+
+# Cookie jars from curl logins (never commit session cookies)
+cookies.txt

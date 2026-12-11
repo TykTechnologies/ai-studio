@@ -21,9 +21,8 @@ func writeExecutable(t *testing.T, dir, name string) string {
 }
 
 func TestValidatePluginExecutablePathBasics(t *testing.T) {
-	t.Setenv(pluginAllowedDirsEnv, "")
-
 	dir := t.TempDir()
+	t.Setenv(pluginAllowedDirsEnv, dir)
 	exe := writeExecutable(t, dir, "plugin-bin")
 
 	t.Run("valid executable passes and returns the resolved path", func(t *testing.T) {
@@ -128,4 +127,36 @@ func TestValidatePluginExecutablePathTraversalWithoutAllowlist(t *testing.T) {
 	sneaky := dir + "/subdir/../plugin-bin"
 	_, err := validatePluginExecutablePath(sneaky)
 	assert.Error(t, err)
+}
+
+// With AI_STUDIO_PLUGIN_ALLOWED_DIRS unset, plugins launch only from the
+// directories they may be registered from (the built-in safe directories
+// and ./plugins), checked on the resolved path.
+func TestValidatePluginExecutablePathDefaultDirs(t *testing.T) {
+	t.Setenv(pluginAllowedDirsEnv, "")
+	outside := t.TempDir()
+	escaped := writeExecutable(t, outside, "evil-plugin")
+
+	_, err := validatePluginExecutablePath(escaped)
+	require.Error(t, err, "a path outside the default directories is refused")
+	assert.Contains(t, err.Error(), pluginAllowedDirsEnv+" is unset", "the error names the variable to set")
+
+	work := t.TempDir()
+	t.Chdir(work)
+	require.NoError(t, os.Mkdir("plugins", 0o755))
+	inside := writeExecutable(t, filepath.Join(work, "plugins"), "good-plugin")
+	got, err := validatePluginExecutablePath("./plugins/good-plugin")
+	require.NoError(t, err, "a plugin under ./plugins launches")
+	want, err := filepath.EvalSymlinks(inside)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+
+	require.NoError(t, os.Symlink(escaped, filepath.Join("plugins", "link-to-evil")))
+	_, err = validatePluginExecutablePath("./plugins/link-to-evil")
+	assert.Error(t, err, "a symlink under ./plugins to a file outside is refused")
+
+	if _, statErr := os.Stat("/bin/sh"); statErr == nil {
+		_, err = validatePluginExecutablePath("/bin/sh")
+		assert.NoError(t, err, "the built-in system directories stay allowed")
+	}
 }

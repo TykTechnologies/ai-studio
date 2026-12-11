@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/config"
+	"github.com/TykTechnologies/midsommar/v2/pkg/sqlitedsn"
 )
 
 func TestMain(m *testing.M) {
@@ -49,7 +50,12 @@ func newTestOptions(t *testing.T) Options {
 	conf := config.LoadFrom(func(k string) string { return vals[k] })
 	t.Cleanup(config.ResetGlobalConfig)
 
-	var dialector gorm.Dialector = sqlite.Open(dbPath + "?_busy_timeout=5000")
+	// The DSN Studio's SQLite driver opens a file with (sqlitedb.Open: WAL,
+	// _txlock=immediate, busy timeout), so a test's writes and Studio's
+	// background writers (the spend roller's backfill, on by default)
+	// queue instead of failing with "database is locked".
+	tuned, _ := sqlitedsn.Normalize(dbPath)
+	var dialector gorm.Dialector = sqlite.Open(tuned)
 	if dsn := os.Getenv("STUDIO_TEST_POSTGRES_DSN"); dsn != "" {
 		dialector = postgresSchema(t, dsn)
 	}

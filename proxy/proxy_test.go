@@ -612,7 +612,7 @@ func TestHandleOAuthProtectedResourceMetadata(t *testing.T) {
 	authServers, ok := metadata["authorization_servers"].([]interface{})
 	require.True(t, ok)
 	require.Len(t, authServers, 1)
-	require.Equal(t, "http://auth.example.com/.well-known/oauth-authorization-server", authServers[0])
+	require.Equal(t, "http://auth.example.com", authServers[0], "an issuer, not the metadata URL (RFC 9728 section 2)")
 
 	scopesSupported, ok := metadata["scopes_supported"].([]interface{})
 	require.True(t, ok)
@@ -623,6 +623,33 @@ func TestHandleOAuthProtectedResourceMetadata(t *testing.T) {
 	require.Contains(t, bearerMethods, "auth_header")
 
 	require.Equal(t, "1.0", metadata["mcp_protocol_version"])
+}
+
+// authorization_servers holds the issuer verbatim, path included, since
+// clients build the RFC 8414 metadata URL from it; without one the document
+// is refused rather than listing an empty issuer.
+func TestHandleOAuthProtectedResourceMetadata_Issuer(t *testing.T) {
+	conf := config.Get("")
+	origAuth, origMeta := conf.AuthServerURL, conf.ProxyOAuthMetadataURL
+	defer func() { conf.AuthServerURL, conf.ProxyOAuthMetadataURL = origAuth, origMeta }()
+	conf.ProxyOAuthMetadataURL = "https://gw.example.com/.well-known/oauth-protected-resource"
+	handler := http.HandlerFunc((&Proxy{}).handleOAuthProtectedResourceMetadata)
+
+	conf.AuthServerURL = "https://example.com/ai-studio"
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest("GET", "/.well-known/oauth-protected-resource", nil))
+	require.Equal(t, http.StatusOK, rr.Code)
+	var metadata struct {
+		AuthorizationServers []string `json:"authorization_servers"`
+	}
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &metadata))
+	require.Equal(t, []string{"https://example.com/ai-studio"}, metadata.AuthorizationServers)
+
+	conf.AuthServerURL = ""
+	rr = httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest("GET", "/.well-known/oauth-protected-resource", nil))
+	require.Equal(t, http.StatusInternalServerError, rr.Code)
+	require.NotContains(t, rr.Body.String(), "authorization_servers")
 }
 
 func TestRespondWithError_WWWAuthenticate(t *testing.T) {
@@ -637,7 +664,7 @@ func TestRespondWithError_WWWAuthenticate(t *testing.T) {
 	respondWithError(rr, http.StatusUnauthorized, "test auth error", nil, true)
 
 	require.Equal(t, http.StatusUnauthorized, rr.Code)
-	expectedHeader := `Bearer realm="MCPResources", resource_metadata_uri="http://proxy.example.com/.well-known/oauth-protected-resource"`
+	expectedHeader := `Bearer realm="MCPResources", resource_metadata="http://proxy.example.com/.well-known/oauth-protected-resource"`
 	require.Equal(t, expectedHeader, rr.Header().Get("WWW-Authenticate"))
 
 	// Test without WWW-Authenticate
@@ -664,7 +691,7 @@ func TestRespondWithOAIError_WWWAuthenticate(t *testing.T) {
 	respondWithOAIError(rr, http.StatusUnauthorized, "test oai auth error", nil, true)
 
 	require.Equal(t, http.StatusUnauthorized, rr.Code)
-	expectedHeader := `Bearer realm="MCPResources", resource_metadata_uri="http://proxy.example.com/oai/.well-known/oauth-protected-resource"`
+	expectedHeader := `Bearer realm="MCPResources", resource_metadata="http://proxy.example.com/oai/.well-known/oauth-protected-resource"`
 	require.Equal(t, expectedHeader, rr.Header().Get("WWW-Authenticate"))
 
 	// Test without WWW-Authenticate
@@ -956,9 +983,8 @@ func TestHandleToolRequest_BackendServerError(t *testing.T) {
 	err = json.Unmarshal(rr.Body.Bytes(), &errorResponse)
 	require.NoError(t, err, "Failed to unmarshal error response")
 	assert.Contains(t, errorResponse.Message, "failed to call tool operation", "Error message should indicate tool operation call failed")
-	assert.Contains(t, errorResponse.Error, "request failed with status code", "Error should mention status code")
-	// The universalclient.Client.CallOperation method returns an error that includes the status code from the server
-	assert.Contains(t, errorResponse.Error, "error: 500", "Error message should contain the 500 status code")
+	// The tool client's error (upstream URL, status) is logged, not sent (C-L1).
+	assert.Empty(t, errorResponse.Error, "the upstream error is not sent to the client")
 
 	// 7. Assert Mock Server Received Request (even though it failed)
 	require.Len(t, mockServerConfig.ReceivedRequests, 1, "Mock server should have received one request")

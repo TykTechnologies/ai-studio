@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -36,7 +35,7 @@ func TestSendAnalyticsPulse_GuardrailJudgeRecord(t *testing.T) {
 	db := setupPulseTestDB(t)
 	server := setupControlServer(t, db)
 	now := time.Now()
-	_, err := server.SendAnalyticsPulse(context.Background(), &pb.AnalyticsPulse{
+	_, err := server.SendAnalyticsPulse(requestCtx("test"), &pb.AnalyticsPulse{
 		EdgeId: "edge-judge", EdgeNamespace: "test", SequenceNumber: 1, TotalRecords: 2,
 		AnalyticsEvents: []*pb.AnalyticsEvent{
 			{RequestId: "chat_0_1", AppId: 0, LlmId: 70, ModelName: "judge-mini", Vendor: "openai", InteractionType: "guardrail_judge",

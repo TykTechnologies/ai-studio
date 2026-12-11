@@ -246,12 +246,43 @@ func (s *Service) snapshotAndUpdateResourceTx(tx *gorm.DB, submission *models.Su
 	case models.SubmissionResourceTypeDatasource:
 		return s.applyDatasourceUpdates(tx, targetID, updates, privacyScore)
 	case models.SubmissionResourceTypeTool:
-		if err := models.PrepareToolUpdates(tx, targetID, updates); err != nil {
-			return err
-		}
-		return tx.Model(&models.Tool{}).Where("id = ?", targetID).Updates(updates).Error
+		return applyToolUpdatesTx(tx, targetID, updates)
 	}
 	return nil
+}
+
+// applyToolUpdatesTx writes a payload's column updates to a tool.
+func applyToolUpdatesTx(tx *gorm.DB, id uint, updates map[string]interface{}) error {
+	if err := models.PrepareToolUpdates(tx, id, updates); err != nil {
+		return err
+	}
+	if err := models.EncryptCredentialUpdates("tools", id, updates); err != nil {
+		return err
+	}
+	return clearInternalHostIfPayloadRetargets(tx, &models.Tool{}, &models.Tool{}, id, func() error {
+		return tx.Model(&models.Tool{}).Where("id = ?", id).Updates(updates).Error
+	})
+}
+
+// clearInternalHostIfPayloadRetargets runs apply (a payload's update of the
+// row id, before and after being empty objects of its model) and then
+// switches "Allow internal host" off when the update gave the row other
+// hosts (C-M6): a submission or a rollback never carries the switch, so it
+// never follows the asset to new hosts.
+func clearInternalHostIfPayloadRetargets(tx *gorm.DB, before, after any, id uint, apply func() error) error {
+	if err := tx.First(before, id).Error; err != nil {
+		return err
+	}
+	if err := apply(); err != nil {
+		return err
+	}
+	if err := tx.First(after, id).Error; err != nil {
+		return err
+	}
+	if !ClearAllowInternalHostIfRetargeted(before, after) {
+		return nil
+	}
+	return tx.Model(after).Where("id = ?", id).Update("allow_internal_host", false).Error
 }
 
 // payloadToUpdatesMap converts a JSONMap payload into a map suitable for GORM Updates,
@@ -467,7 +498,12 @@ func (s *Service) applyDatasourceUpdate(id uint, payload models.JSONMap, privacy
 // columns but are resolved to an embedder the way a datasource API write is.
 func (s *Service) applyDatasourceUpdates(tx *gorm.DB, id uint, updates map[string]interface{}, privacyScore int) error {
 	in, touched := embedderInputFromUpdates(updates)
-	if err := tx.Model(&models.Datasource{}).Where("id = ?", id).Updates(updates).Error; err != nil {
+	if err := models.EncryptCredentialUpdates("datasources", id, updates); err != nil {
+		return err
+	}
+	if err := clearInternalHostIfPayloadRetargets(tx, &models.Datasource{}, &models.Datasource{}, id, func() error {
+		return tx.Model(&models.Datasource{}).Where("id = ?", id).Updates(updates).Error
+	}); err != nil {
 		return err
 	}
 	if !touched {
@@ -533,10 +569,9 @@ func embedderInputFromUpdates(updates map[string]interface{}) (EmbedderInput, bo
 func (s *Service) applyToolUpdate(id uint, payload models.JSONMap, privacyScore int) error {
 	updates := payloadToUpdatesMap(payload)
 	updates["privacy_score"] = privacyScore
-	if err := models.PrepareToolUpdates(s.DB, id, updates); err != nil {
-		return err
-	}
-	return s.DB.Model(&models.Tool{}).Where("id = ?", id).Updates(updates).Error
+	return s.DB.Transaction(func(tx *gorm.DB) error {
+		return applyToolUpdatesTx(tx, id, updates)
+	})
 }
 
 // --- Version listing and rollback ---

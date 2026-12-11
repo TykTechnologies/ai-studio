@@ -120,16 +120,28 @@ func TestLLMCredentialsUnchangedSaveKeepsCiphertext(t *testing.T) {
 	assert.Equal(t, "another/fake/secret", got.Metadata["aws_secret_access_key"])
 }
 
-// Without a key, credentials are stored as written, as before (the
-// existing warnings say so).
-func TestLLMCredentialsWithoutAKeyStayAsWritten(t *testing.T) {
+// Without a key, an LLM with credentials is not stored at all: nothing is
+// written in plaintext (C-M4).
+func TestLLMCredentialsWithoutAKeyAreRefused(t *testing.T) {
 	t.Setenv("TYK_AI_SECRET_KEY", "")
 	db := setupTestDB(t)
 	l := bedrockLLM("Bedrock")
+	assert.ErrorIs(t, l.Create(db), secrets.ErrEncryptionKeyRequired)
+	var n int64
+	require.NoError(t, db.Table("llms").Count(&n).Error)
+	assert.Zero(t, n)
+}
+
+// storePlaintextLLM creates a Bedrock LLM and rewrites its credentials in
+// plaintext, as builds before 2.3 (or before 2.4, without a key) stored
+// them.
+func storePlaintextLLM(t *testing.T, db *gorm.DB, name string) *LLM {
+	t.Helper()
+	l := bedrockLLM(name)
 	require.NoError(t, l.Create(db))
-	raw := rawLLM(t, db, l.ID)
-	assert.Equal(t, fakeAPIKey, raw.APIKey)
-	assert.Equal(t, fakeSecretKey, raw.Metadata["aws_secret_access_key"])
+	require.NoError(t, db.Table("llms").Where("id = ?", l.ID).
+		UpdateColumns(map[string]any{"api_key": fakeAPIKey, "metadata": bedrockLLM(name).Metadata}).Error)
+	return l
 }
 
 // A credential that does not decrypt (the key unset or changed) reads as
@@ -165,7 +177,8 @@ func TestLLMCredentialsThatDoNotDecryptAreRefused(t *testing.T) {
 func TestEncryptLLMMetadata(t *testing.T) {
 	t.Setenv("TYK_AI_SECRET_KEY", "credentials-unit-test-key")
 	in := JSONMap{"aws_secret_access_key": fakeSecretKey, "aws_region": "eu-west-1", "aws_session_token": "$ENV/TOKEN"}
-	out := EncryptLLMMetadata(7, in)
+	out, err := EncryptLLMMetadata(7, in)
+	require.NoError(t, err)
 	assert.True(t, isEnc(out["aws_secret_access_key"]))
 	assert.Equal(t, "eu-west-1", out["aws_region"])
 	assert.Equal(t, "$ENV/TOKEN", out["aws_session_token"])
@@ -175,14 +188,13 @@ func TestEncryptLLMMetadata(t *testing.T) {
 // The startup backfill encrypts rows written in plaintext (before 2.3, or
 // while no key was set), once, and replicas running it together agree.
 func TestBackfillLLMCredentialEncryption(t *testing.T) {
-	t.Setenv("TYK_AI_SECRET_KEY", "")
+	t.Setenv("TYK_AI_SECRET_KEY", "credentials-unit-test-key")
 	db := setupTestDB(t)
-	a, b := bedrockLLM("A"), bedrockLLM("B")
-	require.NoError(t, a.Create(db))
-	require.NoError(t, b.Create(db))
+	a, b := storePlaintextLLM(t, db, "A"), storePlaintextLLM(t, db, "B")
 	ref := &LLM{Name: "Ref", Vendor: OPENAI, APIKey: "$SECRET/OPENAI_KEY"}
 	require.NoError(t, ref.Create(db))
 
+	t.Setenv("TYK_AI_SECRET_KEY", "")
 	n, err := BackfillLLMCredentialEncryption(db)
 	require.NoError(t, err)
 	assert.Zero(t, n, "nothing without a key")
@@ -225,11 +237,9 @@ func TestBackfillLLMCredentialEncryption(t *testing.T) {
 
 // The backfill never overwrites a row that changed since it was read.
 func TestBackfillLLMCredentialEncryptionComparesAndSets(t *testing.T) {
-	t.Setenv("TYK_AI_SECRET_KEY", "")
-	db := setupTestDB(t)
-	a := bedrockLLM("A")
-	require.NoError(t, a.Create(db))
 	t.Setenv("TYK_AI_SECRET_KEY", "credentials-unit-test-key")
+	db := setupTestDB(t)
+	a := storePlaintextLLM(t, db, "A")
 
 	// An edit lands between the backfill's read and its write.
 	readDone := false

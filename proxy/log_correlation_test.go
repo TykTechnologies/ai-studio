@@ -54,7 +54,7 @@ func TestProxyLogLinesCarryTheRequestTrace(t *testing.T) {
 	require.NoError(t, p.loadResources())
 
 	logged := &lockedBuffer{}
-	prevLog, prevLevel := logger.Log, zerolog.GlobalLevel()
+	prevLog, prevLevel := logger.Log.Logger(), zerolog.GlobalLevel()
 	logger.Use(zerolog.New(logged).Hook(logger.TraceHook))
 	zerolog.SetGlobalLevel(zerolog.DebugLevel)
 	t.Cleanup(func() {

@@ -33,10 +33,10 @@ func TestAllowInternalHostUpdate(t *testing.T) {
 	admin, member := &models.User{IsAdmin: true}, &models.User{}
 
 	c, _ := ctx(member)
-	v, ok := allowInternalHostUpdate(c, true, nil)
+	v, ok := allowInternalHostUpdate(c, true, nil, false)
 	assert.True(t, ok)
 	assert.True(t, v, "omitted keeps the stored value, for anyone")
-	v, ok = allowInternalHostUpdate(c, true, &on)
+	v, ok = allowInternalHostUpdate(c, true, &on, false)
 	assert.True(t, ok)
 	assert.True(t, v, "resending the stored value is no change")
 
@@ -46,16 +46,40 @@ func TestAllowInternalHostUpdate(t *testing.T) {
 		req    *bool
 	}{{member, false, &on}, {member, true, &off}, {nil, false, &on}} {
 		c, w := ctx(tc.user)
-		v, ok := allowInternalHostUpdate(c, tc.stored, tc.req)
+		v, ok := allowInternalHostUpdate(c, tc.stored, tc.req, false)
 		assert.False(t, ok)
 		assert.Equal(t, tc.stored, v)
 		assert.Equal(t, http.StatusForbidden, w.Code)
 	}
 
 	c, _ = ctx(admin)
-	v, ok = allowInternalHostUpdate(c, false, &on)
+	v, ok = allowInternalHostUpdate(c, false, &on, false)
 	assert.True(t, ok)
 	assert.True(t, v)
+
+	// C-M6: new hosts with the switch on need an administrator, who keeps
+	// the switch only by setting it again.
+	for _, req := range []*bool{nil, &on, &off} {
+		c, w := ctx(member)
+		v, ok = allowInternalHostUpdate(c, true, req, true)
+		assert.False(t, ok)
+		assert.True(t, v)
+		assert.Equal(t, http.StatusForbidden, w.Code)
+	}
+	for _, tc := range []struct {
+		req  *bool
+		want bool
+	}{{nil, false}, {&off, false}, {&on, true}} {
+		c, _ = ctx(admin)
+		v, ok = allowInternalHostUpdate(c, true, tc.req, true)
+		assert.True(t, ok)
+		assert.Equal(t, tc.want, v)
+	}
+	// With the switch off, new hosts are an ordinary edit.
+	c, _ = ctx(member)
+	v, ok = allowInternalHostUpdate(c, false, nil, true)
+	assert.True(t, ok)
+	assert.False(t, v)
 }
 
 // asAdmin returns a request function authenticated as a new administrator.

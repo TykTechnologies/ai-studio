@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
@@ -142,6 +143,16 @@ func CheckCommandHostsWith(command string, exempt netguard.Exemption) error {
 // scoping so one variable governs both layers.
 const allowedDirsEnv = "AI_STUDIO_PLUGIN_ALLOWED_DIRS"
 
+// BuiltinPluginDirs are the directories plugin executables may be
+// registered from without AI_STUDIO_PLUGIN_ALLOWED_DIRS, besides the
+// relative RelativePluginDir. The plugin manager launches from the same
+// directories when the variable is unset.
+var BuiltinPluginDirs = []string{"/usr/bin/", "/bin/", "/usr/local/bin/", "/opt/plugins/"}
+
+// RelativePluginDir is the directory, relative to the working directory,
+// that relative plugin paths must be under.
+const RelativePluginDir = "plugins"
+
 // validatePathInSafeDirs enforces the safe-directory policy on a plugin
 // executable path. Relative paths must live under plugins/; absolute paths
 // must be inside a built-in safe directory or one listed in
@@ -157,9 +168,7 @@ func validatePathInSafeDirs(filePath, command string) error {
 
 	// Restrict to safe directories by default; operators extend the list via
 	// AI_STUDIO_PLUGIN_ALLOWED_DIRS
-	safeDirs := []string{
-		"/usr/bin/", "/bin/", "/usr/local/bin/", "/opt/plugins/",
-	}
+	safeDirs := slices.Clone(BuiltinPluginDirs)
 	for _, dir := range filepath.SplitList(os.Getenv(allowedDirsEnv)) {
 		if dir == "" {
 			continue

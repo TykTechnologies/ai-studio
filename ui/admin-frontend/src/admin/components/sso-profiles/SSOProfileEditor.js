@@ -8,6 +8,8 @@ import {
   Alert,
   Snackbar,
   Paper,
+  FormControlLabel,
+  Switch,
 } from "@mui/material";
 import ConfirmationDialog from "../../components/common/ConfirmationDialog";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
@@ -70,6 +72,22 @@ const SSOProfileEditor = () => {
       setLoading(false);
     }
   }, [profileId]);
+
+  // The JSON editor holds the profile; the toggle reads and writes its
+  // LinkExistingUsers field (null while the JSON does not parse).
+  const parsedProfile = (() => {
+    try {
+      return JSON.parse(editorContent);
+    } catch {
+      return null;
+    }
+  })();
+  const handleLinkExistingChange = (event) => {
+    if (!parsedProfile) return;
+    setEditorContent(
+      JSON.stringify({ ...parsedProfile, LinkExistingUsers: event.target.checked }, null, 2)
+    );
+  };
 
   const handleSave = async () => {
     try {
@@ -214,6 +232,34 @@ const SSOProfileEditor = () => {
         </ResponsiveTitleBox>
       </TitleBox>
       <ContentBox>
+        <Box sx={{ mb: 2 }}>
+          <FormControlLabel
+            control={
+              <Switch
+                checked={parsedProfile?.LinkExistingUsers === true}
+                disabled={!parsedProfile}
+                onChange={handleLinkExistingChange}
+                inputProps={{ "aria-describedby": "link-existing-users-help" }}
+                data-testid="link-existing-users-toggle"
+              />
+            }
+            label="Link existing users"
+          />
+          <Typography
+            id="link-existing-users-help"
+            variant="bodySmallDefault"
+            color="text.defaultSubdued"
+            component="p"
+          >
+            Allow this profile to sign in to an existing local account with the same email.
+            Leave it off unless this identity provider is trusted to vouch for those emails.
+          </Typography>
+          <Typography variant="bodySmallDefault" color="text.defaultSubdued" component="p" sx={{ mt: 1 }}>
+            <code>ProviderConstraints.Domain</code> is enforced for every provider type: the email
+            must end in exactly <code>@</code> followed by that domain. To allow subdomains as well,
+            start the domain with a dot (<code>.example.com</code>).
+          </Typography>
+        </Box>
         <Paper 
           sx={{ 
             height: 'calc(100vh - 117px)', 

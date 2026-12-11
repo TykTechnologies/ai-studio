@@ -5,6 +5,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/gin-gonic/gin"
 )
 
@@ -70,7 +71,8 @@ func (a *API) checkFilterWrite(c *gin.Context, w filterWrite) (map[string]string
 		return nil, false
 	}
 	allow := guardrailAllowInternalHost(w.Input.Config)
-	if _, ok := allowInternalHostUpdate(c, guardrailAllowInternalHost(storedConfig), &allow); !ok {
+	if _, ok := allowInternalHostUpdate(c, guardrailAllowInternalHost(storedConfig), &allow,
+		w.Stored != nil && services.GuardrailInternalHostRetargeted(storedConfig, w.Input.Config)); !ok {
 		return nil, false
 	}
 	return newConn, true

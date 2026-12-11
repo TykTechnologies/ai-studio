@@ -2,6 +2,8 @@ package grpc
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"sync"
@@ -11,14 +13,15 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 const (
@@ -162,11 +165,11 @@ func createTestCredentialAndApp(db *gorm.DB, token string) (*models.Credential, 
 // TestNewControlServer tests the control server creation and configuration validation
 func TestNewControlServer(t *testing.T) {
 	tests := []struct {
-		name        string
-		setupEnv    func()
-		config      *Config
-		expectErr   bool
-		errMsg      string
+		name      string
+		setupEnv  func()
+		config    *Config
+		expectErr bool
+		errMsg    string
 	}{
 		{
 			name: "valid configuration",
@@ -179,7 +182,7 @@ func TestNewControlServer(t *testing.T) {
 				AuthToken:            testAuthToken,
 				MaxConcurrentStreams: 1000,
 			},
-			expectErr:   false,
+			expectErr: false,
 		},
 		{
 			name: "missing encryption key",
@@ -189,8 +192,8 @@ func TestNewControlServer(t *testing.T) {
 			config: &Config{
 				AuthToken: testAuthToken,
 			},
-			expectErr:   true,
-			errMsg:      "MICROGATEWAY_ENCRYPTION_KEY is required",
+			expectErr: true,
+			errMsg:    "MICROGATEWAY_ENCRYPTION_KEY is required",
 		},
 		{
 			name: "invalid encryption key length",
@@ -200,8 +203,8 @@ func TestNewControlServer(t *testing.T) {
 			config: &Config{
 				AuthToken: testAuthToken,
 			},
-			expectErr:   true,
-			errMsg:      "must be exactly 32 characters long",
+			expectErr: true,
+			errMsg:    "must be exactly 32 characters long",
 		},
 		{
 			name: "default insecure key",
@@ -211,8 +214,8 @@ func TestNewControlServer(t *testing.T) {
 			config: &Config{
 				AuthToken: testAuthToken,
 			},
-			expectErr:   true,
-			errMsg:      "cannot use the default insecure key",
+			expectErr: true,
+			errMsg:    "cannot use the default insecure key",
 		},
 		{
 			name: "zero max concurrent streams - should use default",
@@ -223,7 +226,7 @@ func TestNewControlServer(t *testing.T) {
 				AuthToken:            testAuthToken,
 				MaxConcurrentStreams: 0,
 			},
-			expectErr:   false,
+			expectErr: false,
 		},
 	}
 
@@ -317,17 +320,17 @@ func TestControlServer_authenticate(t *testing.T) {
 			expectErr: false,
 		},
 		{
-			name:      "missing metadata",
-			authToken: testAuthToken,
-			metadata:  nil,
-			expectErr: true,
+			name:       "missing metadata",
+			authToken:  testAuthToken,
+			metadata:   nil,
+			expectErr:  true,
 			expectCode: codes.Unauthenticated,
 		},
 		{
-			name:      "missing authorization header",
-			authToken: testAuthToken,
-			metadata:  map[string]string{},
-			expectErr: true,
+			name:       "missing authorization header",
+			authToken:  testAuthToken,
+			metadata:   map[string]string{},
+			expectErr:  true,
 			expectCode: codes.Unauthenticated,
 		},
 		{
@@ -366,7 +369,7 @@ func TestControlServer_authenticate(t *testing.T) {
 				ctx = metadata.NewIncomingContext(ctx, md)
 			}
 
-			err := server.authenticate(ctx)
+			authCtx, err := server.authenticate(ctx)
 
 			if tt.expectErr {
 				assert.Error(t, err)
@@ -377,6 +380,8 @@ func TestControlServer_authenticate(t *testing.T) {
 				}
 			} else {
 				assert.NoError(t, err)
+				// The shared token authenticates the default namespace.
+				assert.Equal(t, "default", edgeNamespace(authCtx))
 			}
 		})
 	}
@@ -450,14 +455,17 @@ func TestControlServer_encryptForMicrogateway_NoKey(t *testing.T) {
 // TestControlServer_RegisterEdge tests edge registration functionality
 func TestControlServer_RegisterEdge(t *testing.T) {
 	server, db := setupTestServer(t, nil)
+	// The namespace a token for "test-namespace" is for: CE forces
+	// "default", Enterprise keeps it.
+	tokenNS := server.edgeManagementService.GetNamespaceForEdge("test-namespace")
 
 	tests := []struct {
-		name        string
-		request     *pb.EdgeRegistrationRequest
-		expectErr   bool
-		expectCode  codes.Code
-		setupDB     func()
-		validateDB  func(t *testing.T)
+		name       string
+		request    *pb.EdgeRegistrationRequest
+		expectErr  bool
+		expectCode codes.Code
+		setupDB    func()
+		validateDB func(t *testing.T)
 	}{
 		{
 			name: "new edge registration",
@@ -498,7 +506,7 @@ func TestControlServer_RegisterEdge(t *testing.T) {
 				// Create existing edge
 				edge := models.EdgeInstance{
 					EdgeID:    "edge-002",
-					Namespace: "test-namespace",
+					Namespace: tokenNS,
 					Version:   "1.0.0",
 					Status:    models.EdgeStatusDisconnected,
 				}
@@ -520,7 +528,7 @@ func TestControlServer_RegisterEdge(t *testing.T) {
 				tt.setupDB()
 			}
 
-			ctx := context.Background()
+			ctx := edgeCtx(tokenNS)
 			response, err := server.RegisterEdge(ctx, tt.request)
 
 			if tt.expectErr {
@@ -566,7 +574,7 @@ func TestControlServer_UnregisterEdge(t *testing.T) {
 	}
 	db.Create(&edge)
 
-	ctx := context.Background()
+	ctx := edgeCtx("test")
 	req := &pb.EdgeUnregistrationRequest{
 		EdgeId: "edge-test",
 		Reason: "shutdown",
@@ -636,7 +644,7 @@ func TestControlServer_SendHeartbeat(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := edgeCtx("test")
 			response, err := server.SendHeartbeat(ctx, tt.request)
 
 			if tt.expectErr {
@@ -684,7 +692,7 @@ func TestControlServer_ValidateToken(t *testing.T) {
 				assert.True(t, response.Valid)
 				assert.Equal(t, uint32(app.ID), response.AppId)
 				assert.Equal(t, app.Name, response.AppName)
-				assert.Empty(t, response.Scopes) // AI Studio doesn't use scopes
+				assert.Empty(t, response.Scopes)  // AI Studio doesn't use scopes
 				assert.Nil(t, response.ExpiresAt) // AI Studio credentials don't expire
 			},
 		},
@@ -761,6 +769,29 @@ func TestControlServer_ValidateToken(t *testing.T) {
 			},
 		},
 		{
+			// A personal key has no App: edges resolve it only from the
+			// credential sync, and an on-demand edge is told so, to refuse
+			// it with 403 personal_keys_unavailable (midsommar-clean-uise.143).
+			name: "personal key",
+			request: &pb.TokenValidationRequest{
+				Token:         "personal-token",
+				EdgeId:        "edge-001",
+				EdgeNamespace: "test",
+			},
+			setupDB: func() {
+				uid := uint(42)
+				db.Create(&models.Credential{KeyID: "personal-key-id", Secret: "personal-token", Active: true,
+					Kind: models.CredentialKindPersonal, UserID: &uid})
+			},
+			expectErr: false,
+			validate: func(t *testing.T, response *pb.TokenValidationResponse) {
+				assert.False(t, response.Valid)
+				assert.Equal(t, projects.PersonalKeyOnDemandMessage, response.ErrorMessage)
+				assert.Zero(t, response.AppId)
+				assert.Nil(t, response.App)
+			},
+		},
+		{
 			name: "credential without an app",
 			request: &pb.TokenValidationRequest{
 				Token:         "orphan-token",
@@ -784,7 +815,7 @@ func TestControlServer_ValidateToken(t *testing.T) {
 				tt.setupDB()
 			}
 
-			ctx := context.Background()
+			ctx := requestCtx("test")
 			response, err := server.ValidateToken(ctx, tt.request)
 
 			if tt.expectErr {
@@ -813,6 +844,7 @@ func TestControlServer_ValidateToken(t *testing.T) {
 func TestControlServer_ValidateToken_PullOnMissAppSync(t *testing.T) {
 	t.Run("includes app for global namespace app", func(t *testing.T) {
 		server, db := setupTestServer(t, nil)
+		server.edgeManagementService = passthroughNamespaces{} // Enterprise: namespaces kept
 
 		// Create app with global namespace (empty string)
 		credential := &models.Credential{
@@ -839,7 +871,7 @@ func TestControlServer_ValidateToken_PullOnMissAppSync(t *testing.T) {
 		db.Create(app)
 		db.Save(app) // Save to persist LLM associations
 
-		ctx := context.Background()
+		ctx := edgeCtx("any-namespace")
 		response, err := server.ValidateToken(ctx, &pb.TokenValidationRequest{
 			Token:         "global-app-token",
 			EdgeId:        "edge-001",
@@ -855,6 +887,7 @@ func TestControlServer_ValidateToken_PullOnMissAppSync(t *testing.T) {
 
 	t.Run("includes app when namespace matches exactly", func(t *testing.T) {
 		server, db := setupTestServer(t, nil)
+		server.edgeManagementService = passthroughNamespaces{} // Enterprise: namespaces kept
 
 		// Create app with specific namespace
 		credential := &models.Credential{
@@ -878,7 +911,7 @@ func TestControlServer_ValidateToken_PullOnMissAppSync(t *testing.T) {
 		db.Create(app)
 		db.Save(app)
 
-		ctx := context.Background()
+		ctx := edgeCtx("region-eu")
 		response, err := server.ValidateToken(ctx, &pb.TokenValidationRequest{
 			Token:         "namespaced-app-token",
 			EdgeId:        "edge-001",
@@ -893,6 +926,7 @@ func TestControlServer_ValidateToken_PullOnMissAppSync(t *testing.T) {
 
 	t.Run("excludes app when namespace does not match", func(t *testing.T) {
 		server, db := setupTestServer(t, nil)
+		server.edgeManagementService = passthroughNamespaces{} // Enterprise: namespaces kept
 
 		// Create app with specific namespace
 		credential := &models.Credential{
@@ -911,22 +945,26 @@ func TestControlServer_ValidateToken_PullOnMissAppSync(t *testing.T) {
 		}
 		db.Create(app)
 
-		ctx := context.Background()
+		ctx := edgeCtx("region-eu")
 		response, err := server.ValidateToken(ctx, &pb.TokenValidationRequest{
 			Token:         "mismatched-app-token",
 			EdgeId:        "edge-001",
 			EdgeNamespace: "region-eu", // Different namespace
 		})
 
+		// Another namespace's key is answered as an unknown one: nothing
+		// about its App (E-H4, hna2).
 		require.NoError(t, err)
-		assert.True(t, response.Valid)
-		assert.Nil(t, response.App, "Mismatched namespace app should NOT be included in response")
-		// But AppId should still be returned for basic validation
-		assert.Equal(t, uint32(app.ID), response.AppId)
+		assert.False(t, response.Valid)
+		assert.Equal(t, "Invalid token", response.ErrorMessage)
+		assert.Nil(t, response.App)
+		assert.Zero(t, response.AppId)
+		assert.Empty(t, response.AppName)
 	})
 
 	t.Run("app includes llm ids", func(t *testing.T) {
 		server, db := setupTestServer(t, nil)
+		server.edgeManagementService = passthroughNamespaces{} // Enterprise: namespaces kept
 
 		credential := &models.Credential{
 			KeyID:  "llm-test-key-id",
@@ -955,7 +993,7 @@ func TestControlServer_ValidateToken_PullOnMissAppSync(t *testing.T) {
 		db.Create(app)
 		db.Save(app)
 
-		ctx := context.Background()
+		ctx := edgeCtx("test")
 		response, err := server.ValidateToken(ctx, &pb.TokenValidationRequest{
 			Token:         "llm-test-token",
 			EdgeId:        "edge-001",
@@ -1055,11 +1093,11 @@ func TestControlServer_getConfigurationSnapshot(t *testing.T) {
 
 	// Create test model price
 	modelPrice := models.ModelPrice{
-		Vendor:      "openai",
-		ModelName:   "gpt-4",
-		CPT:         0.03,
-		CPIT:        0.06,
-		Currency:    "USD",
+		Vendor:    "openai",
+		ModelName: "gpt-4",
+		CPT:       0.03,
+		CPIT:      0.06,
+		Currency:  "USD",
 	}
 	db.Create(&modelPrice)
 
@@ -1283,7 +1321,7 @@ func TestControlServer_GetFullConfiguration(t *testing.T) {
 	namespace := "test"
 	createTestLLMs(db, namespace)
 
-	ctx := context.Background()
+	ctx := requestCtx(namespace)
 	req := &pb.ConfigurationRequest{
 		EdgeNamespace: namespace,
 	}
@@ -1462,6 +1500,11 @@ func TestControlServer_SendAnalyticsPulse(t *testing.T) {
 	}
 	db.Create(&llm)
 
+	// The App the analytics events are for (the hub keeps records only for
+	// the edge's namespace's Apps and global ones).
+	app := models.App{Name: "Pulse App"}
+	require.NoError(t, db.Create(&app).Error)
+
 	tests := []struct {
 		name     string
 		request  *pb.AnalyticsPulse
@@ -1477,7 +1520,7 @@ func TestControlServer_SendAnalyticsPulse(t *testing.T) {
 				AnalyticsEvents: []*pb.AnalyticsEvent{
 					{
 						RequestId:      "req-001",
-						AppId:          1,
+						AppId:          uint32(app.ID),
 						LlmId:          uint32(llm.ID),
 						ModelName:      "gpt-4",
 						Vendor:         "openai",
@@ -1542,8 +1585,9 @@ func TestControlServer_SendAnalyticsPulse(t *testing.T) {
 				AnalyticsEvents: []*pb.AnalyticsEvent{
 					{
 						RequestId:      "req-002",
-						AppId:          1,
-						LlmId:          999, // Non-existent LLM
+						AppId:          uint32(app.ID),
+						// No LLM: the vendor comes from the endpoint. (An unknown LLM ID
+						// is not in the edge's namespace, so its record is dropped.)
 						Endpoint:       "https://api.anthropic.com/v1/messages",
 						StatusCode:     200,
 						TotalTokens:    50,
@@ -1563,7 +1607,7 @@ func TestControlServer_SendAnalyticsPulse(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := requestCtx("test")
 			response, err := server.SendAnalyticsPulse(ctx, tt.request)
 
 			assert.NoError(t, err)
@@ -1596,7 +1640,7 @@ func TestControlServer_ConcurrentConnections(t *testing.T) {
 		go func(index int) {
 			defer wg.Done()
 
-			ctx := context.Background()
+			ctx := requestCtx("test")
 			req := &pb.EdgeRegistrationRequest{
 				EdgeId:        "edge-" + string(rune(index+'A')),
 				EdgeNamespace: "test",
@@ -1679,10 +1723,12 @@ func TestControlServer_ThreadSafety(t *testing.T) {
 func TestControlServer_SnapshotCarriesAccessTokenAppBinding(t *testing.T) {
 	server, db := setupTestServer(t, nil)
 
-	boundAppID := uint(42)
+	app := &models.App{Name: "Bound App", IsActive: true}
+	require.NoError(t, db.Create(app).Error)
+	boundAppID := app.ID
 	tokens := []models.AccessToken{
 		{
-			Token:     "bound-access-token",
+			Token:     models.HashOAuthSecret("bound-access-token"),
 			ClientID:  "mcp-client",
 			UserID:    7,
 			Scope:     "mcp",
@@ -1690,7 +1736,7 @@ func TestControlServer_SnapshotCarriesAccessTokenAppBinding(t *testing.T) {
 			AppID:     &boundAppID,
 		},
 		{
-			Token:     "unbound-access-token",
+			Token:     models.HashOAuthSecret("unbound-access-token"),
 			ClientID:  "mcp-client",
 			UserID:    7,
 			Scope:     "mcp",
@@ -1704,22 +1750,67 @@ func TestControlServer_SnapshotCarriesAccessTokenAppBinding(t *testing.T) {
 	snapshot, err := server.getConfigurationSnapshot("")
 	require.NoError(t, err)
 
-	require.Len(t, snapshot.AccessTokens, 2)
-
-	var bound, unbound *pb.AccessTokenConfig
-	for _, tok := range snapshot.AccessTokens {
-		if tok.AppId == uint32(boundAppID) {
-			bound = tok
-		} else {
-			unbound = tok
-		}
-	}
-
-	require.NotNil(t, bound, "the app-bound token should be in the snapshot")
+	// A token with no binding grants nothing (the validators refuse it on
+	// the hub and on edges), so it is not sent at all (E-H4).
+	require.Len(t, snapshot.AccessTokens, 1)
+	bound := snapshot.AccessTokens[0]
 	assert.Equal(t, uint32(boundAppID), bound.AppId)
 
-	// A token with no binding travels as 0, which the edge maps back to a nil
-	// AppID so the validator fails it closed rather than resolving app 0.
-	require.NotNil(t, unbound, "the unbound token should still be in the snapshot")
-	assert.Equal(t, uint32(0), unbound.AppId)
+	// The snapshot carries the hex SHA-256 the edge looks tokens up by, and
+	// never the token: the hub no longer has it.
+	sum := sha256.Sum256([]byte("bound-access-token"))
+	assert.Equal(t, hex.EncodeToString(sum[:]), bound.TokenHash)
+	assert.Empty(t, bound.TokenEncrypted, "no token value in the snapshot")
+}
+
+// A row still holding a raw token (written before hashing, not yet
+// migrated) is left out of the snapshot rather than sent.
+func TestControlServer_SnapshotSkipsUnhashedAccessToken(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	app := &models.App{Name: "App", IsActive: true}
+	require.NoError(t, db.Create(app).Error)
+	require.NoError(t, db.Create(&models.AccessToken{
+		Token: "raw-legacy-token", ClientID: "c1", UserID: 1, AppID: &app.ID, ExpiresAt: time.Now().Add(time.Hour),
+	}).Error)
+
+	snapshot, err := server.getConfigurationSnapshot("")
+	require.NoError(t, err)
+	assert.Empty(t, snapshot.AccessTokens)
+}
+
+// E-H4: an edge's snapshot carries only the OAuth access tokens of Apps it
+// carries: global ones and its own namespace's, never another namespace's,
+// nor those of an inactive App.
+func TestControlServer_SnapshotAccessTokensStayInTheirNamespace(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+
+	token := func(app *models.App, name string) {
+		require.NoError(t, db.Create(&models.AccessToken{
+			Token: models.HashOAuthSecret(name), ClientID: "mcp-client", UserID: 7, Scope: "mcp",
+			ExpiresAt: time.Now().Add(time.Hour), AppID: &app.ID,
+		}).Error)
+	}
+	apps := map[string]*models.App{}
+	for _, a := range []struct{ name, ns string }{{"global", ""}, {"team-a", "team-a"}, {"team-b", "team-b"}, {"inactive-a", "team-a"}} {
+		app := &models.App{Name: a.name, Namespace: a.ns, IsActive: true}
+		require.NoError(t, db.Create(app).Error)
+		apps[a.name] = app
+		token(app, "token-of-"+a.name)
+	}
+	require.NoError(t, db.Model(apps["inactive-a"]).Update("is_active", false).Error)
+
+	appIDs := func(ns string) []uint32 {
+		snapshot, err := server.getConfigurationSnapshot(ns)
+		require.NoError(t, err)
+		var ids []uint32
+		for _, tok := range snapshot.AccessTokens {
+			ids = append(ids, tok.AppId)
+		}
+		return ids
+	}
+	id := func(name string) uint32 { return uint32(apps[name].ID) }
+	assert.ElementsMatch(t, []uint32{id("global"), id("team-a")}, appIDs("team-a"))
+	assert.ElementsMatch(t, []uint32{id("global"), id("team-b")}, appIDs("team-b"))
+	assert.ElementsMatch(t, []uint32{id("global")}, appIDs(""))
+	assert.ElementsMatch(t, []uint32{id("global")}, appIDs("team-c"))
 }

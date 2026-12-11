@@ -11,10 +11,12 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/credhash"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/singleflight"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -219,6 +221,16 @@ func (h *HybridGatewayService) validateFromSyncedList(key string) (res *TokenVal
 		c.counted(ValidationLocal)
 		return nil, fmt.Errorf("invalid token: the credential is not active"), true
 	}
+	// A personal project key has no App: the gateway resolves it to one of
+	// its user's project Apps (EdgeProjects.ResolveRequest).
+	if row.Kind == models.CredentialKindPersonal && row.UserID != 0 {
+		c.counted(ValidationLocal)
+		return &TokenValidationResult{
+			TokenID:        row.CredentialID,
+			TokenName:      "synced-personal-key",
+			PersonalUserID: row.UserID,
+		}, nil, true
+	}
 	// A credential the control plane sent without an App has none this
 	// edge may serve: refused here, like an inactive one.
 	if row.AppID == 0 {
@@ -327,6 +339,19 @@ func (h *HybridGatewayService) validateWithControl(ctx context.Context, token, k
 			// the embedded gateway does (403 "app is inactive"), not as a bad key.
 			if resp.ErrorMessage == coresvc.AppInactiveMessage {
 				return nil, fmt.Errorf("invalid token: %w", coresvc.ErrAppInactive)
+			}
+			// A personal key: the hub resolves those only through the
+			// credential sync (DESIGN section 9). Refused as such (403
+			// personal_keys_unavailable), not as a bad key.
+			if resp.ErrorMessage == projects.PersonalKeyOnDemandMessage {
+				if h.credentials != nil {
+					// Full credential sync, but the key is not on the list:
+					// the edge serves none of the user's projects, or the
+					// list is not current yet.
+					return nil, fmt.Errorf("invalid token: %w", projects.ErrPersonalKeysUnavailable.WithMessage(
+						"this gateway does not hold this personal key: it serves none of your projects, or its credential list is not up to date yet"))
+				}
+				return nil, fmt.Errorf("invalid token: %w", projects.ErrPersonalKeysUnavailable)
 			}
 			return nil, fmt.Errorf("invalid token: %s", resp.ErrorMessage)
 		}
@@ -778,6 +803,12 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 			BudgetPeriod:  pbApp.BudgetPeriod,
 			RateLimitRPM:  int(pbApp.RateLimitRpm),
 			Namespace:     pbApp.Namespace,
+
+			ProjectID:       uint(pbApp.ProjectId),
+			ProjectCode:     pbApp.ProjectCode,
+			ProjectArchived: pbApp.ProjectArchived,
+
+			ManagedByProject: pbApp.ManagedByProject,
 		}
 
 		// Handle budget start date if available
@@ -808,6 +839,11 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 				"rate_limit_rpm":    app.RateLimitRPM,
 				"namespace":         app.Namespace,
 				"metadata":          app.Metadata,
+				"project_id":        app.ProjectID,
+				"project_code":      app.ProjectCode,
+				"project_archived":  app.ProjectArchived,
+
+				"managed_by_project": app.ManagedByProject,
 				"updated_at":        time.Now(),
 				"deleted_at":        nil,
 			}).

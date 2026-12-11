@@ -120,6 +120,31 @@ func (c *OCIPluginClient) signaturesEnforced() bool {
 	return true
 }
 
+// cannotVerifySignatures reports whether the security service is one that
+// cannot verify signatures at all (the Community Edition service, see
+// SignatureCapability), whatever RequireSignature says.
+func (c *OCIPluginClient) cannotVerifySignatures() bool {
+	capability, ok := c.securityService.(SignatureCapability)
+	return ok && !capability.VerifiesSignatures()
+}
+
+// checkPinAndKey refuses what a plugin command may not ask for. Without
+// signature verification (Community Edition) a tag can be moved to another
+// artifact, so the reference must name a digest. A public key named in the
+// command (?pubkey=) must be a configured key ID (CommandKeyID), so a
+// command cannot bring its own trust anchor.
+func (c *OCIPluginClient) checkPinAndKey(ref *OCIReference, params *OCIPluginParams) error {
+	if ref.Digest == "" && c.cannotVerifySignatures() {
+		return &ErrDigestRequired{Reference: ref.FullReference()}
+	}
+	if params != nil && params.PublicKey != "" {
+		if err := CommandKeyID(c.config, params.PublicKey); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // FetchPlugin fetches a plugin by OCI reference, verifies it, and returns local information
 func (c *OCIPluginClient) FetchPlugin(ctx context.Context, ref *OCIReference, params *OCIPluginParams) (*LocalPlugin, error) {
 	startTime := time.Now()
@@ -132,6 +157,9 @@ func (c *OCIPluginClient) FetchPlugin(ctx context.Context, ref *OCIReference, pa
 	// Validate reference against configuration
 	if err := ValidateOCIReference(ref, c.config); err != nil {
 		return nil, fmt.Errorf("reference validation failed: %w", err)
+	}
+	if err := c.checkPinAndKey(ref, params); err != nil {
+		return nil, err
 	}
 	if err := CheckRegistryHost(ref); err != nil {
 		return nil, err
@@ -442,6 +470,9 @@ func (c *OCIPluginClient) HasPlugin(digest, arch string) bool {
 
 // GetPlugin returns a local plugin if it exists in cache
 func (c *OCIPluginClient) GetPlugin(ref *OCIReference, params *OCIPluginParams) (*LocalPlugin, error) {
+	if err := c.checkPinAndKey(ref, params); err != nil {
+		return nil, err
+	}
 	// A cached copy is not loaded from a registry the host rule refuses, so
 	// installed plugins follow the rule as well as new fetches. The one
 	// exception: a registry name that does not resolve (DNS down) does not

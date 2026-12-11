@@ -13,4 +13,6 @@ type (
 	ScriptOutput = engine.ScriptOutput
 	// MessageTool is the tool behind one tool-result message.
 	MessageTool = engine.MessageTool
+	// ScriptScope is what a filter script may reach (ScriptInput.Scope).
+	ScriptScope = engine.ScriptScope
 )

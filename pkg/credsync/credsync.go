@@ -99,6 +99,11 @@ type Row struct {
 	// App is the live (not soft-deleted) App whose key this is, with what
 	// AppConfig needs loaded, or nil when there is none.
 	App *models.App
+	// For a personal key (Credential.Kind personal; it has no App): the
+	// user's default project (nil: none) and the namespaces of the user's
+	// live project Apps, which are the edges that can resolve the key.
+	DefaultProjectID *uint
+	MemberNamespaces []string
 }
 
 // Hashable reports whether the credential's secret can be hashed for edges.
@@ -123,9 +128,14 @@ func Rows(ctx context.Context, db *gorm.DB, afterID uint, limit int, changedSinc
 		t := *changedSince
 		// The Apps that changed are found once, in an uncorrelated
 		// subquery, not once per credential.
+		// A personal key comes up again when its user's project Apps or
+		// the user (default project) changed.
 		q = q.Where(`credentials.updated_at >= ? OR credentials.deleted_at >= ?
-			OR credentials.id IN (SELECT apps.credential_id FROM apps WHERE apps.updated_at >= ? OR apps.deleted_at >= ?)`,
-			t, t, t, t)
+			OR credentials.id IN (SELECT apps.credential_id FROM apps WHERE apps.updated_at >= ? OR apps.deleted_at >= ?)
+			OR (credentials.kind = ? AND (
+				credentials.user_id IN (SELECT apps.user_id FROM apps WHERE apps.project_id IS NOT NULL AND (apps.updated_at >= ? OR apps.deleted_at >= ?))
+				OR credentials.user_id IN (SELECT users.id FROM users WHERE users.updated_at >= ?)))`,
+			t, t, t, t, models.CredentialKindPersonal, t, t, t)
 	}
 	var creds []models.Credential
 	if err := q.Order("credentials.id").Limit(limit).Find(&creds).Error; err != nil {
@@ -154,8 +164,51 @@ func Rows(ctx context.Context, db *gorm.DB, afterID uint, limit int, changedSinc
 	}
 
 	rows := make([]Row, len(creds))
+	var users []uint
 	for i, c := range creds {
 		rows[i] = Row{Credential: c, App: byCredential[c.ID]}
+		if c.Kind == models.CredentialKindPersonal && c.UserID != nil {
+			users = append(users, *c.UserID)
+		}
+	}
+	if len(users) > 0 {
+		if err := personalKeyRows(db, rows, users); err != nil {
+			return nil, err
+		}
 	}
 	return rows, nil
+}
+
+// personalKeyRows fills the personal keys' default project and member
+// namespaces, for the users given.
+func personalKeyRows(db *gorm.DB, rows []Row, users []uint) error {
+	var us []models.User
+	if err := db.Select("id", "default_project_id").Where("id IN ?", users).Find(&us).Error; err != nil {
+		return err
+	}
+	defaults := make(map[uint]*uint, len(us))
+	for _, u := range us {
+		defaults[u.ID] = u.DefaultProjectID
+	}
+	var apps []struct {
+		UserID    uint
+		Namespace string
+	}
+	if err := db.Model(&models.App{}).Distinct("user_id", "namespace").
+		Where("user_id IN ? AND project_id IS NOT NULL", users).Find(&apps).Error; err != nil {
+		return err
+	}
+	namespaces := map[uint][]string{}
+	for _, a := range apps {
+		namespaces[a.UserID] = append(namespaces[a.UserID], a.Namespace)
+	}
+	for i := range rows {
+		c := rows[i].Credential
+		if c.Kind != models.CredentialKindPersonal || c.UserID == nil {
+			continue
+		}
+		rows[i].DefaultProjectID = defaults[*c.UserID]
+		rows[i].MemberNamespaces = namespaces[*c.UserID]
+	}
+	return nil
 }

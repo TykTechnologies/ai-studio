@@ -153,6 +153,16 @@ func linkToolCatalogueToGroup(db *gorm.DB, group *models.Group, catalogue *model
 	return nil
 }
 
+// sweepEmptyKeySecrets re-encrypts the secrets an older build stored under
+// the empty key (secrets.ReencryptEmptyKeySecrets); tests replace it to
+// count the starts that sweep.
+var sweepEmptyKeySecrets = defaultSweepEmptyKeySecrets
+
+func defaultSweepEmptyKeySecrets(db *gorm.DB) error {
+	_, err := secrets.ReencryptEmptyKeySecrets(db)
+	return err
+}
+
 // reencryptSecrets is reencryptLegacySecrets; tests replace it.
 var reencryptSecrets = reencryptLegacySecrets
 
@@ -177,14 +187,14 @@ func reencryptLegacySecrets(ctx context.Context, db *gorm.DB) {
 	} else {
 		logger.Info("No legacy-format secrets to re-encrypt")
 	}
-	// In FIPS 140-3 mode, also move the encrypted values in other tables
-	// (LLM keys, webhook and Tyk connection secrets, ...) to v3; it does
-	// nothing in standard builds.
+	// Also move the encrypted values in other tables (LLM keys, webhook and
+	// Tyk connection secrets, ...): legacy AES-CFB to v2, or to v3 in FIPS
+	// 140-3 mode.
 	if migrated, err := models.ReencryptStoredCredentials(db.WithContext(ctx)); err != nil {
 		if ctx.Err() == nil {
-			logger.Errorf("Failed to re-encrypt stored credentials to the FIPS format: %v", err)
+			logger.Errorf("Failed to re-encrypt stored credentials: %v", err)
 		}
 	} else if migrated > 0 {
-		logger.Infof("Re-encrypted %d stored credential(s) to the FIPS (v3) format", migrated)
+		logger.Infof("Re-encrypted %d stored credential(s) to the current format", migrated)
 	}
 }

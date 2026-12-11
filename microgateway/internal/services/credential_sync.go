@@ -59,6 +59,10 @@ type SyncedCredentialUpdate struct {
 	Active       bool
 	Deleted      bool
 	UpdatedAt    time.Time
+	// A personal key's kind, user and default project (TAS-79).
+	Kind             string
+	UserID           uint
+	DefaultProjectID uint
 }
 
 // CredentialSyncPage is one page of a credential sync.
@@ -220,6 +224,12 @@ func CredentialSyncEnabled(hs config.HubSpokeConfig) bool {
 		return false
 	}
 	return true
+}
+
+// FullCredentialSyncConfigured is CredentialSyncEnabled without its warning:
+// whether hs asks for full credential sync and this build may run it.
+func FullCredentialSyncConfigured(hs config.HubSpokeConfig) bool {
+	return hs.CredentialSync == config.CredentialSyncFull && fullCredentialSyncAvailable
 }
 
 // NewCredentialSync returns the synced credential list on db. The time of
@@ -648,6 +658,10 @@ func (s *CredentialSync) applyPage(page *CredentialSyncPage, syncedAt time.Time,
 			Deleted:      c.Deleted,
 			UpdatedAt:    c.UpdatedAt.UTC(),
 			SyncedAt:     syncedAt,
+
+			Kind:             c.Kind,
+			UserID:           c.UserID,
+			DefaultProjectID: c.DefaultProjectID,
 		})
 	}
 	if len(apps) == 0 && len(tombstones) == 0 && len(rows) == 0 {
@@ -685,7 +699,8 @@ func (s *CredentialSync) applyPage(page *CredentialSyncPage, syncedAt time.Time,
 		}
 		return tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "secret_hash"}},
-			DoUpdates: clause.AssignmentColumns([]string{"credential_id", "app_id", "active", "deleted", "updated_at", "synced_at"}),
+			DoUpdates: clause.AssignmentColumns([]string{"credential_id", "app_id", "active", "deleted", "updated_at", "synced_at",
+				"kind", "user_id", "default_project_id"}),
 		}).CreateInBatches(rows, credentialBatch).Error
 	})
 	if err != nil {
@@ -820,6 +835,11 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 			"rate_limit_rpm":    app.RateLimitRpm,
 			"namespace":         app.Namespace,
 			"metadata":          nil,
+			"project_id":        app.ProjectId,
+			"project_code":      app.ProjectCode,
+			"project_archived":  app.ProjectArchived,
+
+			"managed_by_project": app.ManagedByProject,
 		}
 		if app.BudgetStartDate != "" {
 			if start, err := time.Parse(time.RFC3339, app.BudgetStartDate); err == nil {
@@ -842,7 +862,8 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 		if err := tx.Table("apps").Clauses(clause.OnConflict{
 			Columns: []clause.Column{{Name: "id"}},
 			DoUpdates: clause.AssignmentColumns([]string{"updated_at", "deleted_at", "name", "description", "owner_email",
-				"user_id", "is_active", "monthly_budget", "budget_start_date", "budget_period", "rate_limit_rpm", "namespace", "metadata"}),
+				"user_id", "is_active", "monthly_budget", "budget_start_date", "budget_period", "rate_limit_rpm", "namespace", "metadata",
+				"project_id", "project_code", "project_archived", "managed_by_project"}),
 		}).Create(rows[i:min(i+appBatch, len(rows))]).Error; err != nil {
 			return fmt.Errorf("store apps: %w", err)
 		}

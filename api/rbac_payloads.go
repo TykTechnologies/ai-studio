@@ -220,6 +220,11 @@ func (a *API) finishGroup(c *gin.Context, group GroupResponse) GroupResponse {
 	if len(group.Attributes.Users) > 0 {
 		group.Attributes.Users = a.finishUsers(c, group.Attributes.Users)
 	}
+	if id, err := strconv.ParseUint(group.ID, 10, 64); err == nil {
+		if owners, err := a.service.GroupOwnerIDs(uint(id)); err == nil {
+			group.Attributes.OwnerIDs = owners
+		}
+	}
 	a.finishGroupRoles(c, &group)
 	return group
 }
@@ -341,6 +346,9 @@ func (a *API) reconcileUserRoles(c *gin.Context, userID uint, desired []uint) bo
 	}
 	if !authz.Can(c, authz.Write("roles")) {
 		c.JSON(http.StatusForbidden, authz.Denied(authz.Write("roles")))
+		return false
+	}
+	if !a.mayAddUserRoles(c, userID, desired) {
 		return false
 	}
 	actor, _ := auth.UserFromContext(c)

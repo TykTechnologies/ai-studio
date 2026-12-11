@@ -226,8 +226,8 @@ func TestConfigJSONForEdge_OldEdgeFailsClosedWithEncryptedSecrets(t *testing.T) 
 		if cfg.FailMode != mode {
 			t.Errorf("a current edge reads fail_mode %q, want the admin's %q", cfg.FailMode, mode)
 		}
-		if cfg, _ = Normalize(cfg, true); mode == "" && cfg.FailMode != FailOpen {
-			t.Errorf("the response default became %q", cfg.FailMode)
+		if cfg, _ = Normalize(cfg, true); mode == "" && cfg.FailMode != FailClosed {
+			t.Errorf("the response default became %q, want closed (E-M3)", cfg.FailMode)
 		}
 	}
 

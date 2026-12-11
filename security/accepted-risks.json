@@ -1,0 +1,68 @@
+{
+  "about": "Accepted vulnerability findings (VEX-style). Each entry is an advisory a scanner reports that we do not fix now, with the reason it does not affect what we ship and what makes us look again. scripts/govulncheck.sh fails on any called vulnerability not listed here with \"govulncheck\" in scanners; the release Trivy scan (.github/workflows/release.yml) ignores the ids and aliases listed with \"trivy\". Remove an entry as soon as its recheck condition is met or no scanner reports it.",
+  "advisories": [
+    {
+      "id": "GO-2025-3884",
+      "aliases": ["CVE-2025-47909"],
+      "component": "github.com/gorilla/csrf v1.7.3",
+      "scanners": ["govulncheck", "trivy"],
+      "status": "not_affected",
+      "reason": "The flaw is in csrf.TrustedOrigins, which api/csrf_guard.go (studioCSRF) sets only in DEVMODE. Production builds never configure trusted origins. No fixed release exists.",
+      "recheck": "A fixed gorilla/csrf release, or any use of csrf.TrustedOrigins outside DEVMODE."
+    },
+    {
+      "id": "CVE-2026-116587",
+      "aliases": ["CVE-2026-116585", "CVE-2026-116586"],
+      "component": "github.com/go-jose/go-jose/v3 v3.0.5",
+      "scanners": ["trivy"],
+      "status": "fix_pending",
+      "reason": "Pulled in through tyk-identity-broker before 1.8.4. K2 (TAS-96) moves TIB to go-jose v4, after which no build contains go-jose v3.",
+      "recheck": "Remove when K2 has merged (no image reports go-jose v3)."
+    },
+    {
+      "id": "CVE-2026-41567",
+      "aliases": ["CVE-2026-42306", "CVE-2026-33997", "CVE-2026-41568", "CVE-2026-92542"],
+      "component": "github.com/docker/docker v28.5.2+incompatible",
+      "scanners": ["trivy"],
+      "status": "not_affected",
+      "reason": "Test-only: imported by pkg/testinfra/containers for test containers. No Studio, Microgateway or Enterprise binary links it (go list -deps). Manifest scanners report it from go.mod.",
+      "recheck": "Any shipped package importing github.com/docker/docker."
+    },
+    {
+      "id": "GO-2026-7067",
+      "aliases": ["CVE-2026-92542", "GHSA-6m9p-4h64-m6vh"],
+      "component": "github.com/docker/docker v28.5.2+incompatible",
+      "scanners": ["govulncheck"],
+      "status": "not_affected",
+      "reason": "Test-only: imported by pkg/testinfra/containers (through testcontainers-go), which govulncheck ./... analyses. No Studio, Microgateway or Enterprise binary links it (go list -deps); the reported path through http.Client's redirect check only exists with that package loaded. No fixed v28 release exists (fixes are in moby/moby/v2).",
+      "recheck": "Any shipped package importing github.com/docker/docker, or a fixed github.com/docker/docker release."
+    },
+    {
+      "id": "CVE-2024-44905",
+      "aliases": [],
+      "component": "github.com/go-pg/pg/v10 v10.11.1",
+      "scanners": ["trivy"],
+      "status": "not_affected",
+      "reason": "Test-only: required only by the tests of github.com/pgvector/pgvector-go (go mod why). Not linked into any binary. Manifest scanners report it from go.mod.",
+      "recheck": "Any shipped package importing github.com/go-pg/pg."
+    },
+    {
+      "id": "CVE-2023-39810",
+      "aliases": ["CVE-2026-124737", "CVE-2026-124739", "CVE-2026-124741", "CVE-2026-124747", "CVE-2026-26157", "CVE-2026-26158", "CVE-2026-29004", "CVE-2026-38754", "CVE-2026-88830", "CVE-2026-88832", "CVE-2026-90954"],
+      "component": "busybox 1.37.0 in the FIPS base image (tykio/dhi-busybox:1.37-fips)",
+      "scanners": ["trivy"],
+      "status": "not_affected",
+      "reason": "The FIPS images run the Studio or Microgateway binary as the entrypoint and never invoke busybox applets on untrusted input. No fixed package exists.",
+      "recheck": "A fixed busybox in the base image (Renovate digest update), or anything in the image starting a shell or busybox applet."
+    },
+    {
+      "id": "CVE-2026-84782",
+      "aliases": ["CVE-2026-107494", "CVE-2026-124709"],
+      "component": "OpenSSL (libssl3, libssl3t64, openssl, openssl-provider-*) in the base images",
+      "scanners": ["trivy"],
+      "status": "not_affected",
+      "reason": "The Studio and Microgateway binaries do not link OpenSSL (readelf -d lists only libc, libresolv, libpthread and libdl) and use Go's crypto, including the Go Cryptographic Module in the FIPS builds. The libraries are part of the base images only.",
+      "recheck": "A base-image digest update (Renovate), or a binary that links or loads libssl. A new OpenSSL id needs the same check before it is added here."
+    }
+  ]
+}

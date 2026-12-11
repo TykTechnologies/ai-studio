@@ -29,10 +29,8 @@ func TestGetOrCreateDefaultFilters(t *testing.T) {
 		if f.Config["fail_mode"] == nil || f.Config["scope"] == nil || f.Config["block_message"] == nil {
 			t.Errorf("%s: config not normalised: %v", f.Name, f.Config)
 		}
+		// Closed on both sides since E-M3.
 		want := guardrails.FailClosed
-		if f.ResponseFilter {
-			want = guardrails.FailOpen
-		}
 		if f.Config["fail_mode"] != want {
 			t.Errorf("%s: fail_mode = %v, want %s", f.Name, f.Config["fail_mode"], want)
 		}

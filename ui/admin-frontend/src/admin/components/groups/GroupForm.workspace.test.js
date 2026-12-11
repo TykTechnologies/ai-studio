@@ -43,6 +43,7 @@ jest.mock("./components/GroupMembersSection", () => ({
   },
 }));
 jest.mock("./components/GroupRolesSection", () => ({ __esModule: true, default: () => null }));
+jest.mock("./components/GroupOwnersSection", () => ({ __esModule: true, default: () => null }));
 jest.mock("./components/GroupPluginResourcesSection", () => ({ __esModule: true, default: () => null }));
 jest.mock("../common/CollapsibleSection", () => require("../../../test-utils/component-mocks").collapsibleSectionMock);
 jest.mock("../common/relationship-picker", () => require("../../../test-utils/component-mocks").relationshipPickerMock);

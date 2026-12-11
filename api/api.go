@@ -91,14 +91,28 @@ type API struct {
 	frontend fs.FS
 	// basePath is the path prefix the API and UI are served under ("" for
 	// the root); see Handler.
-	basePath                     string
-	setupChatRoutesFunc          func(*gin.RouterGroup)
-	ssoService                   sso.Service
-	licensingService             licensing.Service
+	basePath            string
+	setupChatRoutesFunc func(*gin.RouterGroup)
+	ssoService          sso.Service
+	licensingService    licensing.Service
+
+	// Spend anomalies (TAS-64): the running lifecycle store and floors
+	// (SetSpendAnomalies), and a store on the API's database when Studio
+	// did not hand one over.
+	spendStore         *spendanomaly.Store
+	spendFloors        spendanomaly.FloorProvider
+	spendStoreOnce     sync.Once
+	spendStoreFallback *spendanomaly.Store
+	// spendSeriesEval computes an anomaly's chart series (built on first use).
+	spendSeriesOnce              sync.Once
+	spendSeriesEval              *spendanomaly.Evaluator
 	pluginSecurityService        plugin_security.Service
 	marketplaceManagementService marketplace_management.Service
 	// Audit trail (ENT: records management API activity, CE: no-op)
 	auditService audit.Service
+	// authThrottle counts login, password-reset, registration and OAuth
+	// token attempts (C-L6).
+	authThrottle *authThrottle
 	// webhooksFallback answers webhook routes when the service has no
 	// webhooks implementation attached (community stub semantics).
 	webhooksFallback webhooks.Service
@@ -164,7 +178,7 @@ func New(service *services.Service, disableCORS bool, authService *auth.AuthServ
 
 	// Only add Gin's request logger if debug logging is enabled
 	if logger.IsDebugEnabled() {
-		router.Use(gin.Logger())
+		router.Use(requestLogger())
 	}
 
 	// Add debug middleware only if DEBUG_HTTP=true
@@ -208,6 +222,7 @@ func New(service *services.Service, disableCORS bool, authService *auth.AuthServ
 	}
 
 	api := &API{
+		authThrottle:     newAuthThrottle(),
 		webhooksFallback: webhooks.NewCommunityService(),
 		tykMCPFallback:   tykmcp.NewCommunityService(),
 		service:          service,
@@ -353,6 +368,9 @@ func (a *API) Shutdown(ctx context.Context) error {
 	if a.auditService != nil {
 		a.auditService.Stop()
 	}
+	if a.authThrottle != nil {
+		_ = a.authThrottle.store.Close()
+	}
 
 	logger.Info("API server stopped successfully")
 	return nil
@@ -473,7 +491,7 @@ func (a *API) setupRoutes() error {
 		oauthGroup.GET("/authorize", a.auth.AuthMiddleware(), refuseServiceAccount(), a.handleOAuthAuthorize)
 		oauthGroup.OPTIONS("/authorize", a.handleOAuthAuthorize)
 		// Token Endpoint - typically requires client authentication
-		oauthGroup.POST("/token", a.handleOAuthToken)
+		oauthGroup.POST("/token", a.authThrottle.perIP(limitOAuthPerIP), a.handleOAuthToken)
 		oauthGroup.OPTIONS("/token", a.handleOAuthToken)
 
 		// Endpoints for consent screen flow - require user authentication
@@ -485,6 +503,14 @@ func (a *API) setupRoutes() error {
 	// AS Metadata - public
 	public.GET("/.well-known/oauth-authorization-server", a.handleOAuthMetadata)
 	public.OPTIONS("/.well-known/oauth-authorization-server", a.handleOAuthMetadata)
+	if a.basePath != "" {
+		// Under a base path the issuer carries it, and RFC 8414 clients ask
+		// the host root for /.well-known/oauth-authorization-server/ai-studio.
+		// A request that reaches Studio without the prefix is routed as is
+		// (withBasePath), so serve it here too instead of the SPA fallback.
+		public.GET("/.well-known/oauth-authorization-server"+a.basePath, a.handleOAuthMetadata)
+		public.OPTIONS("/.well-known/oauth-authorization-server"+a.basePath, a.handleOAuthMetadata)
+	}
 
 	// Serve index.html for all other routes, including /reset-password
 	a.router.NoRoute(func(c *gin.Context) {
@@ -533,10 +559,10 @@ func (a *API) setupRoutes() error {
 	// verification) are off when a host application authenticates.
 	local := a.localAccountsOnly()
 	public.POST("/auth/login", local, a.handleLogin)
-	public.POST("/auth/register", local, a.handleRegister)
+	public.POST("/auth/register", local, a.authThrottle.perIP(limitRegisterPerIP), a.handleRegister)
 	public.POST("/auth/forgot-password", local, a.handleForgotPassword)
-	public.POST("/auth/reset-password", local, a.handleResetPassword)
-	public.GET("/auth/validate-reset-token", local, a.handleValidateResetToken)
+	public.POST("/auth/reset-password", local, a.authThrottle.perIP(limitResetPerIP), a.handleResetPassword)
+	public.GET("/auth/validate-reset-token", local, a.authThrottle.perIP(limitResetPerIP), a.handleValidateResetToken)
 	public.GET("/auth/verify-email", local, a.handleVerifyEmail)
 	public.POST("/auth/resend-verification", local, a.handleResendVerification)
 	public.GET("/auth/config", a.handleGetConfig)
@@ -591,6 +617,13 @@ func (a *API) setupRoutes() error {
 	authed.POST("/projects/:id/leave", a.leaveMyProject)
 	authed.GET("/projects/:id/key", a.getMyProjectKey)
 	authed.POST("/projects/:id/key/rotate", a.rotateMyProjectKey)
+	authed.GET("/projects/:id/usage", a.getMyProjectUsage)
+	// ... and their personal key (never the management API key).
+	authed.GET("/personal-key", a.getMyPersonalKey)
+	authed.POST("/personal-key", a.createMyPersonalKey)
+	authed.DELETE("/personal-key", a.revokeMyPersonalKey)
+	authed.POST("/personal-key/rotate", a.rotateMyPersonalKey)
+	authed.PUT("/personal-key/default-project", a.setMyDefaultProject)
 	authed.GET("/apps", a.getUserApps)
 	authed.GET("/apps/usage-summary", a.getUserAppsUsageSummary)
 	authed.POST("/apps", a.createUserApp)
@@ -603,6 +636,12 @@ func (a *API) setupRoutes() error {
 	authed.POST("/apps/:id/mcp/credentials", a.mintUserAppMCPCredential)
 	authed.POST("/apps/:id/mcp/credentials/:cid/rotate", a.rotateUserAppMCPCredential)
 	authed.POST("/apps/:id/mcp/credentials/:cid/revoke", a.revokeUserAppMCPCredential)
+	// Spend anomalies of the scopes the caller owns (TAS-66); 404 while
+	// SPEND_ANOMALIES_ENABLED is off and for anyone else's anomaly.
+	mySpend := authed.Group("", a.requireSpendAnomaliesEnabled())
+	mySpend.GET("/spend-anomalies", a.listMySpendAnomalies)
+	mySpend.GET("/spend-anomalies/:id", a.getMySpendAnomaly)
+	mySpend.POST("/spend-anomalies/:id/acknowledge", a.acknowledgeMySpendAnomaly)
 
 	// CHAT FEATURES
 	authed.GET("/data-catalogues/:id/datasources", a.getDataCatalogueDatasources)
@@ -1089,6 +1128,25 @@ func (a *API) setupRoutes() error {
 	v1.PUT("/rate-limit-settings/:namespace", authz.FullAdmin, a.upsertRateLimitSettings)
 	v1.DELETE("/rate-limit-settings/:namespace", authz.FullAdmin, a.deleteRateLimitSettings)
 
+	// Spend anomaly detection settings and mutes (TAS-64): 404 while
+	// SPEND_ANOMALIES_ENABLED is off.
+	spend := v1.Group("", a.requireSpendAnomaliesEnabled())
+	spend.GET("/spend-anomaly-settings", authz.Read("spend-anomalies"), a.getSpendAnomalySettings)
+	spend.PUT("/spend-anomaly-settings", authz.Write("spend-anomalies"), a.updateSpendAnomalySettings)
+	registerExternalIDRoutes(spend, a.spendAnomalySettingsExternalIDRoutes())
+	spend.GET("/spend-anomaly-mutes", authz.Read("spend-anomalies"), a.listSpendAnomalyMutes)
+	spend.POST("/spend-anomaly-mutes", authz.Write("spend-anomalies"), a.createSpendAnomalyMute)
+	spend.GET("/spend-anomaly-mutes/:id", authz.Read("spend-anomalies"), a.getSpendAnomalyMute)
+	spend.PATCH("/spend-anomaly-mutes/:id", authz.Write("spend-anomalies"), a.updateSpendAnomalyMute)
+	spend.DELETE("/spend-anomaly-mutes/:id", authz.Write("spend-anomalies"), a.cancelSpendAnomalyMute)
+	registerExternalIDRoutes(spend, a.spendAnomalyMuteExternalIDRoutes())
+	// Anomalies (TAS-66): App and LLM anomalies are further hidden (404)
+	// where their object is not visible, Team and org ones without a global
+	// read of Apps (spend_anomaly_handlers.go).
+	spend.GET("/spend-anomalies", authz.Read("spend-anomalies"), a.listSpendAnomalies)
+	spend.GET("/spend-anomalies/:id", authz.Read("spend-anomalies"), a.getSpendAnomaly)
+	spend.PATCH("/spend-anomalies/:id", authz.Write("spend-anomalies"), a.actOnSpendAnomaly)
+
 	// Native token authentication (TAS-51, Enterprise; 402 otherwise):
 	// issuers, settings and template mappings for full administrators (issuer
 	// names for the picker to whoever can write some endpoint); an
@@ -1248,6 +1306,8 @@ func (a *API) setupRoutes() error {
 	// them to their own projects (DESIGN 13.5).
 	v1.InWorkspace().ProjectRole(authz.ProjectCoordinator).GET("/analytics/projects/export/chargeback", authz.Read("projects"), a.exportProjectChargeback)
 	v1.InWorkspace().ProjectRole(authz.ProjectCoordinator).GET("/analytics/projects/export/records", authz.Read("projects"), a.exportProjectRecords)
+	// Governance reads (DESIGN section 13), scoped the same way.
+	a.registerProjectGovernanceRoutes(v1)
 	v1.GET("/analytics/budget-usage-for-app", authz.Read("analytics"), a.getBudgetUsageForApp)
 	v1.GET("/analytics/app-interactions-over-time", authz.Read("analytics"), a.getAppInteractionsOverTime)
 	v1.GET("/analytics/apps-for-model", authz.Read("analytics"), a.getAppsForModel)
@@ -1478,6 +1538,11 @@ func (a *API) setupRoutes() error {
 	v1.GET("/edges/reload-operations", authz.Read("edges"), a.listReloadOperations)
 	v1.GET("/reload-operations/:operation_id/status", authz.Read("edges"), a.getReloadOperationStatus)
 	v1.DELETE("/edges/:edge_id", authz.Delete("edges"), a.deleteEdge)
+	// Edge tokens (E-H4): minting one grants an edge its namespace's
+	// configuration, so creating and revoking need execute.
+	v1.GET("/edge-tokens", authz.Read("edges"), a.listEdgeTokens)
+	v1.POST("/edge-tokens", authz.Execute("edges"), a.createEdgeToken)
+	v1.DELETE("/edge-tokens/:id", authz.Execute("edges"), a.revokeEdgeToken) // revokes; the row stays listed
 
 	// Namespace Management routes (Hub-and-Spoke)
 	// Namespace names for the forms of namespaced objects (workspace_lookups.go).

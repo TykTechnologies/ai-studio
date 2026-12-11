@@ -811,6 +811,13 @@ func (s *Service) deleteApp(id uint, emit, projectHost bool) error {
 		return err
 	}
 	s.syncAppMCPGrants(id)
+	// Deleting the credential above revoked its Apps' MCP OAuth tokens; an
+	// App without one is revoked here (midsommar-clean-vhgj.186).
+	if app.CredentialID == 0 {
+		if err := s.revokeAppOAuthGrants(id); err != nil {
+			return err
+		}
+	}
 
 	// Emit system event
 	if emit && s.SystemEvents != nil {
@@ -892,7 +899,7 @@ func (s *Service) deactivateAppCredential(appID uint, projectHost bool) error {
 	}
 	s.syncAppMCPGrants(app.ID)
 	s.appCredentialChanged(app)
-	return nil
+	return s.revokeCredentialOAuthGrants(app.CredentialID)
 }
 
 // ResetAppBudget resets the budget period for an app by setting the start date to today

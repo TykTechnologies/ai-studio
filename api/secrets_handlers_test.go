@@ -4,19 +4,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
 
 func TestSecretsHandlersWithoutKey(t *testing.T) {
-	// Save current env and restore after test
-	originalKey := os.Getenv("TYK_AI_SECRET_KEY")
-	defer os.Setenv("TYK_AI_SECRET_KEY", originalKey)
-
-	// Unset the key for testing
-	os.Unsetenv("TYK_AI_SECRET_KEY")
+	// An empty key (an unset one gets the test binary's default key).
+	t.Setenv("TYK_AI_SECRET_KEY", "")
 
 	api, _ := setupTestAPI(t)
 

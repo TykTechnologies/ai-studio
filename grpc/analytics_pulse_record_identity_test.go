@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -30,7 +29,7 @@ func TestSendAnalyticsPulse_RecordIdentity(t *testing.T) {
 						Timestamp: timestamppb.New(now.Add(time.Second))},
 				},
 			}
-			resp, err := server.SendAnalyticsPulse(context.Background(), pulse)
+			resp, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 			require.NoError(t, err)
 			require.True(t, resp.Success)
 

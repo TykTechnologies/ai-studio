@@ -259,6 +259,9 @@ The setting is off by default because it is a deliberate exception to the rule t
 ### Trusted prompt templates
 *   Shortest constant at an anchored edge of a [trusted prompt template](./guardrails.md#trusted-prompt-templates) (`PROMPT_TEMPLATE_MIN_ANCHORED_CONST_BYTES`): default `16`, from `8` to `32`. This is the first part of a template anchored at the start, or the last of one anchored at the end; every other constant needs 32 bytes. Raise it to `32` for one rule everywhere. Edge gateways accept whatever their AI Studio approved, so the setting is only needed on AI Studio.
 
+### Projects (Enterprise)
+Projects add no environment variables. Their two settings, **Personal keys** and **Require a project** (both off by default), are stored in the database and set on **Settings > Projects** or with `PUT /api/v1/project-settings`; they apply to the embedded gateway and to every edge gateway that supports projects (edges released before project support do not apply **Require a project**). On edge gateways, personal project keys need full credential sync (`EDGE_CREDENTIAL_SYNC=full`, Enterprise): an edge that validates keys on demand, the default, refuses them with `403 personal_keys_unavailable`. See [Projects for Administrators](./projects-admin.md#settings-projects).
+
 ### Audit Trail (Enterprise)
 Every action on the management API is recorded for incident reconstruction. On by default in Enterprise Edition.
 
@@ -286,6 +289,13 @@ Turns gateway traffic into sessions, turns and span trees. Off by default. It ru
 Microgateway edges also read `AGENT_TRACING_ENABLED`, the queue caps, and the flush cadence (`AGENT_TRACING_FLUSH_INTERVAL`, default `10s`; `AGENT_TRACING_FLUSH_MAX_EVENTS`, default `500`; `AGENT_TRACING_CHUNK_MAX_BYTES`, default `4194304`).
 
 The complete variable list, including correlation, propagation and export settings, is in `config/agent_tracing.go` until the Agent Call Tracing guide is published.
+
+### Spend Anomaly Detection
+Flags spend that runs well above a scope's usual level (TAS-64), in Community and Enterprise Edition. On by default. Invalid values log a warning at start-up and fall back to the default.
+
+*   Enable (`SPEND_ANOMALIES_ENABLED`): default `true`. With `false`, nothing is rolled up or evaluated, the spend anomaly API routes answer `404`, and `/common/system` reports `feature_spend_anomalies: false`, which hides the admin page.
+*   Notifications (`SPEND_ANOMALIES_NOTIFICATIONS`): default `true`. `false` stops in-app and email notifications for anomalies; the events are still published to plugins and webhooks.
+*   Test harness (`SPEND_ANOMALIES_TEST_HARNESS`): default `false`. For QA and development only, never in production: it adds an endpoint that evaluates at a given instant and stops the background evaluation, so runs are deterministic.
 
 ### Message Queue Configuration
 *   Queue Type (`QUEUE_TYPE`): `inmemory` (default), `nats`, or `postgres`

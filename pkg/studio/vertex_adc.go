@@ -17,7 +17,7 @@ func logVertexADCState() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	st := vertexVendor.CheckADC(ctx)
-	logADCState(logger.Log, st)
+	logADCState(logger.Log.Logger(), st)
 }
 
 // logADCState writes the startup line for st to l: info when the setting is

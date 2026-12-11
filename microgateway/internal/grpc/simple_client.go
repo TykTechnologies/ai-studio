@@ -15,6 +15,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/fipsinfo"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
@@ -22,11 +23,13 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tracing"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -336,6 +339,30 @@ func (c *SimpleEdgeClient) registerWithControl() error {
 	return nil
 }
 
+// edgeCapabilities is what this edge reports in its registration metadata
+// (models.EdgeMetadataCapabilities), comma-separated. The hub warns about
+// edges in a namespace serving project Apps that lack projects_v1, or that
+// lack personal_keys_v1: personal keys resolve only from the credential
+// sync, so only an edge running full credential sync (EDGE_CREDENTIAL_SYNC=
+// full on an Enterprise build) reports it.
+func edgeCapabilities(cfg *config.Config) string {
+	caps := []string{models.EdgeCapabilityProjects}
+	if cfg != nil && services.FullCredentialSyncConfigured(cfg.HubSpoke) {
+		caps = append(caps, models.EdgeCapabilityPersonalKeys)
+	}
+	return strings.Join(caps, ",")
+}
+
+// registrationMetadata is the metadata this edge registers with. The hub
+// replaces the edge's stored metadata with it on each registration.
+func (c *SimpleEdgeClient) registrationMetadata() map[string]string {
+	return map[string]string{
+		"test":                          "true",
+		"build_time":                    c.buildTime,
+		models.EdgeMetadataCapabilities: edgeCapabilities(c.config),
+	}
+}
+
 // registerOn registers this edge through client.
 func (c *SimpleEdgeClient) registerOn(ctx context.Context, client pb.ConfigurationSyncServiceClient) (*pb.EdgeRegistrationResponse, error) {
 	// Create registration request
@@ -344,10 +371,7 @@ func (c *SimpleEdgeClient) registerOn(ctx context.Context, client pb.Configurati
 		EdgeNamespace: c.config.HubSpoke.EdgeNamespace,
 		Version:       c.version,
 		BuildHash:     c.buildHash,
-		Metadata: map[string]string{
-			"test":       "true",
-			"build_time": c.buildTime,
-		},
+		Metadata:      c.registrationMetadata(),
 		Health: &pb.HealthStatus{
 			Status:    pb.HealthStatus_HEALTHY,
 			Message:   "Starting up",
@@ -360,6 +384,9 @@ func (c *SimpleEdgeClient) registerOn(ctx context.Context, client pb.Configurati
 	authCtx := c.createAuthContext(ctx)
 	resp, err := client.RegisterEdge(authCtx, req)
 	if err != nil {
+		if hint := credentialsRefused(err); hint != "" {
+			return nil, fmt.Errorf("registration failed: %s: %w", hint, err)
+		}
 		return nil, fmt.Errorf("registration failed: %w", err)
 	}
 
@@ -623,6 +650,21 @@ func (c *SimpleEdgeClient) ValidateTokenOnDemandContext(ctx context.Context, tok
 	return resp, nil
 }
 
+// ValidateAccessToken asks the control plane about an MCP OAuth access
+// token this edge does not hold, by its SHA-256 (C-H1). ctx's values are
+// carried, not its cancellation; the call has the token validation timeout.
+func (c *SimpleEdgeClient) ValidateAccessToken(ctx context.Context, req *pb.AccessTokenValidationRequest) (*pb.AccessTokenValidationResponse, error) {
+	_, client := c.connection()
+	if client == nil {
+		return nil, fmt.Errorf("not connected to control instance")
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tokenValidationTimeout)
+	defer cancel()
+	req.EdgeId = c.config.HubSpoke.EdgeID
+	req.EdgeNamespace = c.config.HubSpoke.EdgeNamespace
+	return client.ValidateAccessToken(c.createAuthContext(ctx), req)
+}
+
 // ProvisionTokenClient asks the control plane to resolve a token client
 // (TAS-51): an App for an unbound client, or the App of a bound one this
 // edge does not hold. ctx bounds the call (the provisioning timeout).
@@ -811,10 +853,7 @@ func (c *SimpleEdgeClient) establishStream() error {
 				EdgeNamespace: c.config.HubSpoke.EdgeNamespace,
 				Version:       c.version,
 				BuildHash:     c.buildHash,
-				Metadata: map[string]string{
-					"test":       "true",
-					"build_time": c.buildTime,
-				},
+				Metadata:      c.registrationMetadata(),
 				Health: &pb.HealthStatus{
 					Status:    pb.HealthStatus_HEALTHY,
 					Message:   "Streaming connection established",
@@ -947,6 +986,8 @@ func (c *SimpleEdgeClient) categorizeStreamError(err error) string {
 	errStr := err.Error()
 
 	switch {
+	case credentialsRefused(err) != "":
+		return "CREDENTIALS_REFUSED"
 	case strings.Contains(errStr, "connection refused"):
 		return "CONNECTION_REFUSED"
 	case strings.Contains(errStr, "deadline exceeded"):
@@ -971,6 +1012,8 @@ func (c *SimpleEdgeClient) categorizeStreamError(err error) string {
 // handleStreamError handles different categories of stream errors
 func (c *SimpleEdgeClient) handleStreamError(err error, category string) {
 	switch category {
+	case "CREDENTIALS_REFUSED":
+		log.Error().Err(err).Str("category", category).Msg(credentialsRefused(err))
 	case "CONNECTION_REFUSED", "SERVICE_UNAVAILABLE":
 		log.Error().Err(err).Str("category", category).Msg("Control server unavailable - will retry with backoff")
 	case "TIMEOUT", "KEEPALIVE_TIMEOUT":
@@ -1976,4 +2019,17 @@ func (c *SimpleEdgeClient) send(msg *pb.EdgeMessage) error {
 		return fmt.Errorf("no stream to control")
 	}
 	return stream.Send(msg)
+}
+
+// credentialsRefused explains a hub refusal of this edge's credentials
+// (E-H4): an edge token is bound to one namespace, and the legacy shared
+// token serves the default namespace only. Empty for any other error.
+func credentialsRefused(err error) string {
+	switch status.Code(err) {
+	case codes.Unauthenticated:
+		return "the hub refused this edge's token (EDGE_AUTH_TOKEN): it is unknown or has been revoked"
+	case codes.PermissionDenied:
+		return "the hub refused this edge's token (EDGE_AUTH_TOKEN) for this edge: the token is bound to another namespace than EDGE_NAMESPACE, or the edge ID is registered in another namespace"
+	}
+	return ""
 }

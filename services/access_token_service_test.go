@@ -43,11 +43,19 @@ func TestAccessTokenService(t *testing.T) {
 		require.Equal(t, createArgs.Scope, tokenModel.Scope)
 		require.WithinDuration(t, time.Now().Add(createArgs.ExpiresIn), tokenModel.ExpiresAt, time.Second)
 
-		// Verify it's in DB
+		// Only the hash is stored: the row holds "sha256:<hex>" of the value,
+		// and nothing matches the value itself, or the stored hash presented
+		// as a token.
 		var dbToken models.AccessToken
-		err = db.First(&dbToken, "token = ?", tokenValue).Error
+		err = db.First(&dbToken, "token = ?", models.HashOAuthSecret(tokenValue)).Error
 		require.NoError(t, err)
 		require.Equal(t, tokenModel.ID, dbToken.ID)
+		require.NotContains(t, dbToken.Token, tokenValue)
+		var raw int64
+		require.NoError(t, db.Model(&models.AccessToken{}).Where("token = ?", tokenValue).Count(&raw).Error)
+		require.Zero(t, raw)
+		_, err = service.GetValidAccessTokenByToken(dbToken.Token)
+		require.Error(t, err, "the stored hash must not work as a token")
 	})
 
 	t.Run("TestGetValidAccessTokenByToken_Valid", func(t *testing.T) {

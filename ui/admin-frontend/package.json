@@ -22,16 +22,12 @@
     "@rjsf/utils": "^5.24.13",
     "@rjsf/validator-ajv8": "^5.24.13",
     "@tanstack/react-virtual": "3.10.8",
-    "@testing-library/jest-dom": "^6.6.3",
-    "@testing-library/react": "^16.2.0",
-    "@testing-library/user-event": "^14.6.1",
     "assistant-stream": "0.3.42",
     "axios": "^1.12.0",
     "chart.js": "^4.4.4",
     "chartjs-adapter-date-fns": "^3.0.0",
     "date-fns": "^4.1.0",
     "dropzone": "^6.0.0-beta.2",
-    "http-proxy-middleware": "^2.0.7",
     "js-yaml": "^4.1.0",
     "notistack": "^3.0.2",
     "prismjs": "^1.30.0",
@@ -41,8 +37,7 @@
     "react-dom": "^18.3.1",
     "react-dropzone": "^14.2.9",
     "react-markdown": "^9.0.1",
-    "react-router-dom": "^6.28.0",
-    "react-scripts": "5.0.1",
+    "react-router-dom": "^7.18.7",
     "react-simple-code-editor": "^0.13.1",
     "react-syntax-highlighter": "^15.6.1",
     "react-window": "^1.8.10",
@@ -80,7 +75,8 @@
       "^@assistant-ui/react-markdown/code-fence$": "<rootDir>/node_modules/@assistant-ui/react-markdown/dist/code-fence.js",
       "^radix-ui/(.*)$": "<rootDir>/node_modules/radix-ui/dist/$1.js",
       "^zustand/(.*)$": "<rootDir>/node_modules/zustand/$1.js",
-      "^@radix-ui/primitive/is-development$": "<rootDir>/node_modules/@radix-ui/primitive/dist/internal/is-development.false.js"
+      "^@radix-ui/primitive/is-development$": "<rootDir>/node_modules/@radix-ui/primitive/dist/internal/is-development.false.js",
+      "^react-router/dom$": "<rootDir>/node_modules/react-router/dist/development/dom-export.js"
     },
     "transformIgnorePatterns": [
       "node_modules/(?!(@assistant-ui|assistant-stream|assistant-cloud|safe-content-frame|nanoid|chart.js|chartjs-adapter-date-fns|axios|react-markdown|remark-gfm|vfile[^/]*|unist-util-[^/]+|unified|bail|is-plain-obj|trough|remark|remark-[^/]+|rehype-[^/]+|mdast-util-[^/]+|micromark[^/]*|parse-entities|character-entities[^/]*|character-reference-invalid|decode-named-character-reference|property-information|space-separated-tokens|comma-separated-tokens|hast-util-[^/]+|html-url-attributes|estree-util-[^/]+|devlop|style-to-object|style-to-js|inline-style-parser|trim-lines|ccount|longest-streak|markdown-table|zwitch|escape-string-regexp|is-decimal|is-hexadecimal|is-alphanumerical|is-alphabetical|extend)/)"
@@ -108,12 +104,17 @@
   "devDependencies": {
     "@babel/plugin-proposal-private-property-in-object": "^7.21.11",
     "@babel/plugin-transform-private-property-in-object": "^7.23.4",
-    "babel-preset-react-app": "^10.0.1"
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.2.0",
+    "@testing-library/user-event": "^14.6.1",
+    "babel-preset-react-app": "^10.0.1",
+    "http-proxy-middleware": "^2.0.7",
+    "react-scripts": "5.0.1"
   },
   "overrides": {
     "nth-check": "^2.1.1",
     "postcss": "^8.4.49",
-    "dompurify": "^3.4.14",
+    "dompurify": "^3.5.1",
     "underscore": "^1.13.8",
     "serialize-javascript": "^7.1.0",
     "prismjs": "^1.30.0"

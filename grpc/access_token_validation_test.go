@@ -1,0 +1,253 @@
+package grpc
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// edgeHash is what an edge sends for token: its SHA-256 in hex.
+func edgeHash(token string) string {
+	return strings.TrimPrefix(models.HashOAuthSecret(token), models.OAuthSecretHashPrefix)
+}
+
+type accessTokenWorld struct {
+	db     *gorm.DB
+	user   models.User
+	client *models.OAuthClient
+	tokens *services.OAuthTokenService
+}
+
+// mint issues a token for app through the token endpoint's service.
+func (w *accessTokenWorld) mint(t *testing.T, appID uint) (*services.IssuedTokens, string) {
+	t.Helper()
+	row, code, err := services.NewAuthCodeService(w.db).CreateAuthCode(services.CreateAuthCodeArgs{
+		ClientID: w.client.ClientID, UserID: w.user.ID, RedirectURI: "https://client.example.com/cb",
+		Scope: "mcp", ExpiresIn: time.Minute, CodeChallenge: "c", CodeChallengeMethod: "S256", AppID: &appID,
+	})
+	require.NoError(t, err)
+	issued, err := w.tokens.RedeemAuthCode(code, row)
+	require.NoError(t, err)
+	rt, err := w.tokens.FindRefreshToken(issued.RefreshToken)
+	require.NoError(t, err)
+	return issued, rt.FamilyID
+}
+
+func (w *accessTokenWorld) app(t *testing.T, name, namespace string) *models.App {
+	t.Helper()
+	tool := &models.Tool{Name: name + " tool", ToolType: models.ToolTypeREST, Namespace: namespace}
+	require.NoError(t, w.db.Create(tool).Error)
+	app := &models.App{Name: name, UserID: w.user.ID, IsActive: true, Namespace: namespace, Tools: []models.Tool{*tool}}
+	require.NoError(t, w.db.Create(app).Error)
+	return app
+}
+
+// ValidateAccessToken answers an edge that does not hold a token: valid
+// with the token, App and client for a live token of an App its namespace
+// serves; not_found for anything that is not (unknown, expired, revoked,
+// another namespace's); a refusal for the rest; an error for a database
+// fault.
+func TestControlServer_ValidateAccessToken(t *testing.T) {
+	server, db := licensedTestServer(t, 1)
+	// Each edge calls with a credential for its own namespace.
+	// Registered in order: team-a takes the one namespace slot, team-b none.
+	edgeNS := map[string]string{"edge-a": "team-a", "edge-b": "team-b", "edge-d": "default"}
+	for _, id := range []string{"edge-a", "edge-b", "edge-d"} {
+		_, err := server.RegisterEdge(edgeCtx(edgeNS[id]), &pb.EdgeRegistrationRequest{EdgeId: id, EdgeNamespace: edgeNS[id], Version: "1.0.0"})
+		require.NoError(t, err)
+	}
+
+	w := &accessTokenWorld{db: db, tokens: services.NewOAuthTokenService(db, time.Hour, time.Hour)}
+	w.user = models.User{Email: "c3-edge@example.com", Name: "C3"}
+	require.NoError(t, db.Create(&w.user).Error)
+	client, _, err := services.NewOAuthClientService(db).CreateClient("C3 client", []string{"https://client.example.com/cb"}, &w.user.ID, "mcp")
+	require.NoError(t, err)
+	w.client = client
+
+	teamApp := w.app(t, "Team A app", "team-a")
+	globalApp := w.app(t, "Global app", "")
+
+	validate := func(t *testing.T, hash, edgeID string) *pb.AccessTokenValidationResponse {
+		t.Helper()
+		resp, err := server.ValidateAccessToken(edgeCtx(edgeNS[edgeID]), &pb.AccessTokenValidationRequest{TokenHash: hash, EdgeId: edgeID})
+		require.NoError(t, err)
+		return resp
+	}
+	requireNotFound := func(t *testing.T, resp *pb.AccessTokenValidationResponse) {
+		t.Helper()
+		assert.False(t, resp.Valid)
+		assert.True(t, resp.NotFound, resp.ErrorMessage)
+		assert.Nil(t, resp.Token)
+		assert.Nil(t, resp.App)
+	}
+	requireRefused := func(t *testing.T, resp *pb.AccessTokenValidationResponse, msg string) {
+		t.Helper()
+		assert.False(t, resp.Valid)
+		assert.False(t, resp.NotFound, "a refusal of an existing token is not not_found")
+		assert.Contains(t, resp.ErrorMessage, msg)
+		assert.Nil(t, resp.Token)
+	}
+
+	t.Run("a live token of the edge's namespace", func(t *testing.T) {
+		issued, _ := w.mint(t, teamApp.ID)
+		resp := validate(t, edgeHash(issued.AccessToken), "edge-a")
+		require.True(t, resp.Valid, resp.ErrorMessage)
+		assert.Equal(t, edgeHash(issued.AccessToken), resp.Token.TokenHash)
+		assert.Empty(t, resp.Token.TokenEncrypted)
+		assert.Equal(t, uint32(teamApp.ID), resp.Token.AppId)
+		assert.Equal(t, uint32(w.user.ID), resp.Token.UserId)
+		assert.Equal(t, "mcp", resp.Token.Scope)
+		assert.Equal(t, uint32(teamApp.ID), resp.App.Id)
+		assert.Len(t, resp.App.ToolIds, 1, "the App comes with its tool grants")
+		assert.Equal(t, w.client.ClientID, resp.Client.ClientId)
+		assert.Equal(t, w.client.ClientID, resp.Token.ClientId)
+	})
+
+	t.Run("a global App's token on any licensed edge", func(t *testing.T) {
+		issued, _ := w.mint(t, globalApp.ID)
+		assert.True(t, validate(t, edgeHash(issued.AccessToken), "edge-d").Valid)
+		assert.True(t, validate(t, edgeHash(issued.AccessToken), "edge-a").Valid)
+	})
+
+	t.Run("another namespace's token is not_found", func(t *testing.T) {
+		issued, _ := w.mint(t, teamApp.ID)
+		requireNotFound(t, validate(t, edgeHash(issued.AccessToken), "edge-d"))
+	})
+
+	// The namespace is the credential's, never the request's (vhgj.163):
+	// a request naming another namespace, or another namespace's edge, is
+	// refused, and a request naming none is answered for the credential's.
+	t.Run("cross-namespace requests", func(t *testing.T) {
+		issued, _ := w.mint(t, teamApp.ID)
+		hash := edgeHash(issued.AccessToken)
+		call := func(ctx context.Context, edgeID, ns string) (*pb.AccessTokenValidationResponse, error) {
+			return server.ValidateAccessToken(ctx, &pb.AccessTokenValidationRequest{TokenHash: hash, EdgeId: edgeID, EdgeNamespace: ns})
+		}
+
+		resp, err := call(edgeCtx("default"), "edge-d", "team-a")
+		assert.Equal(t, codes.PermissionDenied, status.Code(err), "a default credential naming team-a")
+		assert.Nil(t, resp)
+
+		resp, err = call(edgeCtx("default"), "edge-a", "")
+		assert.Equal(t, codes.PermissionDenied, status.Code(err), "a default credential acting for team-a's edge")
+		assert.Nil(t, resp)
+
+		resp, err = call(edgeCtx("default"), "", "")
+		require.NoError(t, err)
+		requireNotFound(t, resp)
+
+		resp, err = call(context.Background(), "edge-a", "team-a")
+		assert.Equal(t, codes.Unauthenticated, status.Code(err), "no edge identity")
+		assert.Nil(t, resp)
+
+		resp, err = call(edgeCtx("team-a"), "", "team-a")
+		require.NoError(t, err)
+		assert.True(t, resp.Valid, resp.ErrorMessage)
+	})
+
+	t.Run("malformed and unknown hashes", func(t *testing.T) {
+		requireNotFound(t, validate(t, "not-hex", "edge-a"))
+		requireNotFound(t, validate(t, strings.Repeat("ab", 16), "edge-a"))
+		requireNotFound(t, validate(t, edgeHash("mcpat_unknown"), "edge-a"))
+		issued, _ := w.mint(t, teamApp.ID)
+		requireNotFound(t, validate(t, models.HashOAuthSecret(issued.AccessToken), "edge-a")) // prefixed form
+		requireNotFound(t, validate(t, issued.AccessToken, "edge-a"))                         // the token itself
+	})
+
+	// TAS-89 QA D2: a key that is switched off or regenerated takes the
+	// App's issued tokens with it, so an edge that asks gets not_found.
+	t.Run("a token whose App credential was deactivated or regenerated", func(t *testing.T) {
+		svc := services.NewService(db)
+		for _, change := range []struct {
+			name  string
+			apply func(t *testing.T, credID uint)
+		}{
+			{"deactivated", func(t *testing.T, credID uint) { require.NoError(t, svc.DeactivateCredential(credID)) }},
+			{"regenerated", func(t *testing.T, credID uint) {
+				cred, err := svc.GetCredentialByID(credID)
+				require.NoError(t, err)
+				fresh, err := models.NewCredential()
+				require.NoError(t, err)
+				cred.Secret = fresh.Secret
+				require.NoError(t, svc.UpdateCredential(cred))
+			}},
+		} {
+			t.Run(change.name, func(t *testing.T) {
+				cred, err := svc.CreateCredential()
+				require.NoError(t, err)
+				require.NoError(t, cred.Activate(db))
+				app := w.app(t, "D2 "+change.name, "team-a")
+				require.NoError(t, db.Model(app).Update("credential_id", cred.ID).Error)
+				issued, _ := w.mint(t, app.ID)
+				require.True(t, validate(t, edgeHash(issued.AccessToken), "edge-a").Valid)
+				change.apply(t, cred.ID)
+				requireNotFound(t, validate(t, edgeHash(issued.AccessToken), "edge-a"))
+			})
+		}
+	})
+
+	t.Run("expired", func(t *testing.T) {
+		issued, _ := w.mint(t, teamApp.ID)
+		require.NoError(t, db.Model(&models.AccessToken{}).Where("token = ?", models.HashOAuthSecret(issued.AccessToken)).
+			Update("expires_at", time.Now().Add(-time.Second)).Error)
+		requireNotFound(t, validate(t, edgeHash(issued.AccessToken), "edge-a"))
+	})
+
+	t.Run("revoked family", func(t *testing.T) {
+		issued, family := w.mint(t, teamApp.ID)
+		_, err := w.tokens.RevokeFamily(family)
+		require.NoError(t, err)
+		requireNotFound(t, validate(t, edgeHash(issued.AccessToken), "edge-a"))
+	})
+
+	t.Run("unlicensed namespace", func(t *testing.T) {
+		issued, _ := w.mint(t, globalApp.ID)
+		requireRefused(t, validate(t, edgeHash(issued.AccessToken), "edge-b"), "not licensed")
+	})
+
+	t.Run("inactive app", func(t *testing.T) {
+		issued, _ := w.mint(t, teamApp.ID)
+		require.NoError(t, db.Model(&models.App{}).Where("id = ?", teamApp.ID).Update("is_active", false).Error)
+		defer db.Model(&models.App{}).Where("id = ?", teamApp.ID).Update("is_active", true)
+		requireRefused(t, validate(t, edgeHash(issued.AccessToken), "edge-a"), services.AppInactiveMessage)
+	})
+
+	t.Run("disabled user", func(t *testing.T) {
+		issued, _ := w.mint(t, teamApp.ID)
+		require.NoError(t, db.Model(&models.User{}).Where("id = ?", w.user.ID).Update("disabled", true).Error)
+		defer db.Model(&models.User{}).Where("id = ?", w.user.ID).Update("disabled", false)
+		requireRefused(t, validate(t, edgeHash(issued.AccessToken), "edge-a"), "user is not active")
+	})
+
+	t.Run("app given to another user", func(t *testing.T) {
+		issued, _ := w.mint(t, teamApp.ID)
+		require.NoError(t, db.Model(&models.App{}).Where("id = ?", teamApp.ID).Update("user_id", w.user.ID+1000).Error)
+		defer db.Model(&models.App{}).Where("id = ?", teamApp.ID).Update("user_id", w.user.ID)
+		requireRefused(t, validate(t, edgeHash(issued.AccessToken), "edge-a"), "not owned")
+	})
+
+	t.Run("client deleted", func(t *testing.T) {
+		issued, _ := w.mint(t, teamApp.ID)
+		require.NoError(t, db.Unscoped().Where("client_id = ?", w.client.ClientID).Delete(&models.OAuthClient{}).Error)
+		requireRefused(t, validate(t, edgeHash(issued.AccessToken), "edge-a"), "client no longer exists")
+	})
+
+	t.Run("a database fault is an error, not a refusal", func(t *testing.T) {
+		require.NoError(t, db.Exec("DROP TABLE access_tokens").Error)
+		resp, err := server.ValidateAccessToken(edgeCtx("team-a"), &pb.AccessTokenValidationRequest{TokenHash: edgeHash("mcpat_x"), EdgeId: "edge-a"})
+		require.Error(t, err)
+		assert.Equal(t, codes.Internal, status.Code(err))
+		assert.Nil(t, resp)
+	})
+}

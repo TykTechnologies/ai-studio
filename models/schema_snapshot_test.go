@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,6 +25,7 @@ func migrateStudioSchema(t *testing.T, db *gorm.DB) {
 	require.NoError(t, MigrateProfiles(db))
 	require.NoError(t, db.AutoMigrate(&KVPair{}))
 	require.NoError(t, db.AutoMigrate(AnalyticsModels()...)) // analytics.Migrate
+	require.NoError(t, EnsureConcurrentIndexes(context.Background(), db))
 
 }
 

@@ -1949,6 +1949,216 @@ const docTemplate = `{
                 }
             }
         },
+        "/analytics/projects/overview": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Spend in projects against unattributed spend for the range, the number of projects over budget and blocking, and one row per project the caller may read: budget code, Workspace, the range's spend (by currency), tokens and requests with a daily series, and the current budget period (spend from the enforcement tracker, ceiling, forecast after 48 hours of the period, allocated, flags) with active and total members. Unattributed and total spend are shown only to callers who read every project (then in_projects + unattributed = total); otherwise null. Range at most 366 days, default the 30 days up to end_date (else today). Projects read, or a Lead/Coordinator role (their projects only). Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Organisation overview of projects",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD, inclusive)",
+                        "name": "end_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only the projects of this Workspace",
+                        "name": "workspace_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.OrgOverviewBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/analytics/projects/{id}/members/{user_id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One member's figures in the project (their member App's): allocation and this period's spend and use, and for the range spend, tokens and requests, a daily series and the models used. Any membership status (a removed member keeps their history); a user who was never a member answers 404. Range at most 366 days, default the 30 days up to end_date (else today). Projects read, or a Lead/Coordinator role on the project. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "A member's usage in a project",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "User ID",
+                        "name": "user_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD, inclusive)",
+                        "name": "end_date",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.MemberUsageBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/analytics/projects/{id}/overview": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The project's budget report and period tiles (spend from the enforcement tracker, forecast after 48 hours of the period, allocated, flags), active and total members, cost per active member, and for the range: spend (API and chat), token mix and requests, the daily series also stacked by model and by member (top 5, then other), the members table (allocation, period spend and use, range figures, share of the project's spend), spend by model and LLM, and the access snapshot (assets with privacy score, members holding them, since when). Range at most 366 days, default the 30 days up to end_date (else today). Projects read, or a Lead/Coordinator role on the project. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "A project's Overview",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD, inclusive)",
+                        "name": "end_date",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectOverviewBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/analytics/proxy-logs-for-app": {
             "get": {
                 "description": "Get paginated proxy logs for a specific app",
@@ -2779,6 +2989,70 @@ const docTemplate = `{
                         "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/analytics/users/{id}/projects": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The user's figures (their member App's) in each project the caller may read where they are or were a member, for the range; their spend outside projects (own Apps and chat) only for callers who read every project (null otherwise). A user with no membership the caller may read answers 404. Range at most 366 days, default the 30 days up to end_date (else today). Projects read, or a Lead/Coordinator role (their projects only). Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "A user's spend across projects",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "User ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD, inclusive)",
+                        "name": "end_date",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.UserProjectsBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
                         }
                     }
                 }
@@ -8489,6 +8763,114 @@ const docTemplate = `{
                 }
             }
         },
+        "/common/chat-sessions/{session_id}/project": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The project the session's chat spend is charged to (null for none).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "chat"
+                ],
+                "summary": "A chat session's project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Chat session ID",
+                        "name": "session_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ChatSessionProjectBody"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Charges the session's chat spend from now on to one of the caller's projects (an active membership of an active project), or to none with project_id null. Chat is not budget-checked; the project only attributes the chat records. A project the caller is not a member of answers 403 project_not_allowed (also project_archived, membership_suspended). Enterprise for a project (402 in Community Edition); null is always accepted.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "chat"
+                ],
+                "summary": "Charge a chat session to a project",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Chat session ID",
+                        "name": "session_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The project",
+                        "name": "input",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.ChatSessionProjectInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ChatSessionProjectBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/common/chats/{id}/defaults": {
             "get": {
                 "description": "Get the default tools and datasource configured for a specific chat with redacted sensitive information",
@@ -8908,6 +9290,215 @@ const docTemplate = `{
                 }
             }
         },
+        "/common/personal-key": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The caller's personal key (shown again, as App keys are), default project and eligibility. Without a key the key fields are empty. A suspended key carries suspended_reason (personal_keys_disabled or too_few_memberships) and resumes by itself. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "My personal key",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PersonalKeyBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Needs personal keys on and active membership of at least two projects (403 otherwise), and a default project among them (400). One per user (409). Enterprise.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Create my personal key",
+                "parameters": [
+                    {
+                        "description": "Default project",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.PersonalKeyCreateBody"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.PersonalKeyBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The key stops working at once. Enterprise.",
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Revoke my personal key",
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/personal-key/default-project": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The project a personal key charges when a request has no X-Tyk-Project: one of the caller's active projects (400 otherwise), or null for none (such requests are then refused with project_required). Leaving the default project clears it. Enterprise.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Set my default project",
+                "parameters": [
+                    {
+                        "description": "Default project",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.DefaultProjectBody"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PersonalKeyBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/personal-key/rotate": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "A new secret; the old key stops working at once on every replica and edge. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Rotate my personal key",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PersonalKeyBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/common/project-invites": {
             "get": {
                 "security": [
@@ -8946,7 +9537,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Creates the caller's member App, ready to use: the project's assets, the caller's allocation as its budget, an active key. Accepting an invite already accepted answers the same membership. A closed invite is refused (409); a license limit refuses the join (409) and leaves the invite pending. Enterprise.",
+                "description": "Creates the caller's member App, ready to use: the project's assets, the caller's allocation as its budget, an active key. Accepting an invite already accepted answers the same membership. A closed invite is refused (409); a license limit refuses the join (409) and leaves the invite pending. The project's budget figures (monthly_budget, budget_period, budget_start_date, enforcement, default_member_allocation) are sent only to its Leads and Coordinators. Enterprise.",
                 "produces": [
                     "application/json"
                 ],
@@ -9044,7 +9635,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The caller's memberships (active and suspended) with their status. Enterprise.",
+                "description": "The caller's memberships (active and suspended) with their status. The project's budget figures (monthly_budget, budget_period, budget_start_date, enforcement, default_member_allocation) are sent only to its Leads and Coordinators. Enterprise.",
                 "produces": [
                     "application/json"
                 ],
@@ -9075,7 +9666,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The project, its assets and the caller's membership. Someone else's project answers 404. Enterprise.",
+                "description": "The project, its assets and the caller's membership. Someone else's project answers 404. The project's budget figures (monthly_budget, budget_period, budget_start_date, enforcement, default_member_allocation) are sent only to its Leads and Coordinators. Enterprise.",
                 "produces": [
                     "application/json"
                 ],
@@ -9252,6 +9843,58 @@ const docTemplate = `{
                 }
             }
         },
+        "/common/projects/{id}/usage": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The caller's own spend this period against their allocation, last use and 30-day requests, and the project's ceiling as a percentage. Never another member's spend. Someone else's project answers 404. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "My usage in a project",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.MyProjectUsageBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/common/sessions/{session_id}/messages": {
             "get": {
                 "description": "Get paginated messages for a given session ID, ordered from oldest to newest",
@@ -9307,6 +9950,187 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/spend-anomalies": {
+            "get": {
+                "description": "Anomalies of the Apps the caller owns or that belong to a Team they own, and of the Teams they own (Enterprise with a valid license), newest opened first. Same filters as the admin list. 404 while SPEND_ANOMALIES_ENABLED is off.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "common"
+                ],
+                "summary": "List the anomalies of the scopes the caller owns",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "app or team",
+                        "name": "scope_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "open, acknowledged, expected or resolved",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "hourly, daily, early_signal or new_spender",
+                        "name": "type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "medium, high or critical",
+                        "name": "severity",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Window overlaps from (RFC 3339)",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Window overlaps until (RFC 3339)",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "opened_at, updated_at, window_start, excess or id; prefix - for descending",
+                        "name": "sort",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/spend-anomalies/{id}": {
+            "get": {
+                "description": "The anomaly and its hourly series for its window ±48 h. 404 unless the caller owns its App or Team.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "common"
+                ],
+                "summary": "Get an anomaly of a scope the caller owns",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Anomaly ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyDetailResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/spend-anomalies/{id}/acknowledge": {
+            "post": {
+                "description": "Marks an open anomaly acknowledged with the caller as the actor, and emits cost.anomaly.status_changed. Resolving and marking expected are for administrators. 404 unless the caller owns its App or Team; 409 when it is not open.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "common"
+                ],
+                "summary": "Acknowledge an anomaly of a scope the caller owns",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Anomaly ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Reason",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyAcknowledgeInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -10023,7 +10847,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "Maximum number of apps to return, defaults to 10",
+                        "description": "Maximum number of apps to return, defaults to 10, at most 500",
                         "name": "limit",
                         "in": "query"
                     }
@@ -10209,7 +11033,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "Maximum number of records to return, defaults to 100",
+                        "description": "Maximum number of records to return, defaults to 100, at most 500",
                         "name": "limit",
                         "in": "query"
                     }
@@ -14699,7 +15523,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Idempotent apply: creates the group (team) with this external_id (201) or updates it (200); an unchanged body writes nothing and emits no event (200). Takes the create input; omitted operator-owned attributes are reset to their create defaults. References are checked before anything is written (unknown: 422). A body external_id that differs from the path is a 400. A PUT never moves the object to another Workspace (400). Enterprise (Community Edition: 402). Catalogues by external_id: catalogue_external_ids, data_catalogue_external_ids, tool_catalogue_external_ids. Members are not set by apply (a body with members is a 400).",
+                "description": "Idempotent apply: creates the group (team) with this external_id (201) or updates it (200); an unchanged body writes nothing and emits no event (200). Takes the create input; omitted operator-owned attributes are reset to their create defaults. References are checked before anything is written (unknown: 422). A body external_id that differs from the path is a 400. A PUT never moves the object to another Workspace (400). Enterprise (Community Edition: 402). Catalogues by external_id: catalogue_external_ids, data_catalogue_external_ids, tool_catalogue_external_ids. Members are not set by apply (a body with members is a 400). owner_ids (team owners) is operator-owned: omitted empties it, and every owner must already be a member (400), so a create takes no owners. Provisioning order: create the group (PUT without owner_ids), add its members with /groups/{id}/users, then PUT again with owner_ids.",
                 "consumes": [
                     "application/json"
                 ],
@@ -23279,6 +24103,31 @@ const docTemplate = `{
                 }
             }
         },
+        "/project-settings/older-edges": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Edges (other than disconnected ones) in a namespace that serves an App charged to any project, which did not report the projects_v1 capability. They refuse personal project keys and X-Tyk-Project resolution until upgraded. without_personal_keys lists the edges that did report projects_v1 but not personal_keys_v1: they run without full credential sync (EDGE_CREDENTIAL_SYNC=full) and refuse personal keys with 403 personal_keys_unavailable. Both are empty when no App is charged to a project.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "List older edges serving project Apps",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.OlderProjectEdgesBody"
+                        }
+                    }
+                }
+            }
+        },
         "/projects": {
             "get": {
                 "security": [
@@ -23833,6 +24682,150 @@ const docTemplate = `{
                 }
             }
         },
+        "/projects/{id}/assets/impact": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "What PUT /projects/{id}/assets with this set would change, without changing anything: the assets added and removed, the member Apps it updates (active and suspended members), and those of them that reach edges, with the edge namespaces that will show Pending until an administrator pushes. Enterprise.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Preview a change to a project's assets",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The new asset set",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectAssetsBody"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectAssetImpactBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/budget": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The project's ceiling, period and enforcement; spend this period (API and chat, by currency; the figure the ceiling check uses); the members' allocations (allocated, unallocated) with the flags over_budget, blocking (a hard-blocking project whose Apps are refused) and over_allocated (allowed, a warning); and one row per member (not removed) with their allocation and their member App's spend this period. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "A project's budget",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectBudgetBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/budget/reset": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Starts a new budget period now (budget_start_date becomes now): spend before it no longer counts against the ceiling, and a blocked project's Apps are served again. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Reset a project's budget",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectBudgetBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/projects/{id}/invites": {
             "get": {
                 "security": [
@@ -24116,6 +25109,80 @@ const docTemplate = `{
                         "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/older-edges": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "As /project-settings/older-edges, for the namespaces serving this project's member and pinned Apps.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "List older edges serving a project's Apps",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.OlderProjectEdgesBody"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/pending-push": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The project's member Apps and pinned Apps (deleted ones included) changed since the last push of an edge namespace they reach, with the change and the namespaces. Push with the pending-changes push, limited to the project's Workspace. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "List a project's Apps waiting for a push",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectPendingPushBody"
                         }
                     }
                 }
@@ -26263,6 +27330,105 @@ const docTemplate = `{
                 }
             }
         },
+        "/spend-anomalies": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Anomalies the caller may see, newest opened first: App anomalies in the Workspaces where the caller reads Apps, LLM anomalies with LLM read, and Team and org anomalies with a global read of Apps. Without a global read of Apps, an LLM anomaly's contributors leave out dimensions app, user, on_behalf_of and acting_agent (other Workspaces' traffic) and contributors_redacted is true when any were left out. Team anomalies (and scope_type=team) only in Enterprise with a valid license. from and to select anomalies whose window overlaps [from, to). Amounts are in currency units for cost. 404 while SPEND_ANOMALIES_ENABLED is off.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "List spend anomalies",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "app, team, llm or org",
+                        "name": "scope_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Scope id",
+                        "name": "scope_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "hourly, daily, early_signal or new_spender",
+                        "name": "type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "medium, high or critical",
+                        "name": "severity",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "open, acknowledged, expected or resolved",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Window overlaps from (RFC 3339)",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Window overlaps until (RFC 3339)",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "opened_at, updated_at, window_start, excess or id; prefix - for descending",
+                        "name": "sort",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/spend-anomalies/evaluate": {
             "post": {
                 "security": [
@@ -26309,6 +27475,797 @@ const docTemplate = `{
                     },
                     "503": {
                         "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/spend-anomalies/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The anomaly, its hourly series for its window ±48 h (actual, and the expected amount and band upper where a baseline was ready, judged with the current settings), and links to the scope's analytics and request logs over the window. Contributors are redacted as in the list (contributors_redacted). 404 when the anomaly does not exist or is hidden from the caller.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Get a spend anomaly",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Anomaly ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyDetailResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "acknowledge (open only) keeps detection updating the anomaly; resolve closes it (reason manual) and emits cost.anomaly.resolved; expected closes it, keeps its window out of later baselines and stops further alerts for it. Acknowledge and expected emit cost.anomaly.status_changed. Each records the caller and the reason. 409 when the anomaly's status does not allow the action.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Acknowledge, resolve or mark a spend anomaly expected",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Anomaly ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Action",
+                        "name": "action",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyActionInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/spend-anomaly-mutes": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Mutes, newest first. Filters: scope_type, scope_id, status (scheduled, active, ended or cancelled) and external_id. 404 while SPEND_ANOMALIES_ENABLED is off.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "List spend anomaly mutes",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "app, llm, team or org",
+                        "name": "scope_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Scope id",
+                        "name": "scope_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "scheduled, active, ended or cancelled",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "External ID",
+                        "name": "external_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Mutes an App, LLM, Team (Enterprise with a valid license) or the org for a period: the scope is not evaluated for a window the mute overlaps, and its open anomaly is left as it is. starts_at may be up to a minute in the past (omitted: now), ends_at must be after it, and a reason is required. Each open anomaly of the scope emits cost.anomaly.status_changed (muted).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Mute spend anomaly detection for a scope",
+                "parameters": [
+                    {
+                        "description": "Mute",
+                        "name": "mute",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/spend-anomaly-mutes/by-external-id/{external_id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The mute with this external_id. The ETag header carries its resource_version.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Get a spend anomaly mute by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Idempotent apply of the whole mute: creates it (201, validated as a POST) or updates it (200); an unchanged body writes nothing (200). An update may keep a start in the past and revives a cancelled mute; it cannot change the scope (400). 404 while SPEND_ANOMALIES_ENABLED is off.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Create or update a spend anomaly mute by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The mute, plus optional managed_by",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Cancels the mute with this external_id: 204, also when there is none. A later PUT under the same external_id revives it.",
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Cancel a spend anomaly mute by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/spend-anomaly-mutes/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Get a spend anomaly mute",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Mute ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Ends the mute now: the scope is evaluated again from the next window. The mute is kept, cancelled; cancelling it again changes nothing.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Cancel a spend anomaly mute",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Mute ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Changes starts_at, ends_at, reason or external_id; omitted fields are kept and the scope cannot change. A new start may be up to a minute in the past; a running mute keeps its start. A cancelled mute cannot change (409).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Change a spend anomaly mute",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Mute ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Changes",
+                        "name": "mute",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/spend-anomaly-settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The settings in effect (the defaults when none are stored: enabled, medium sensitivity, no floor overrides), the floors in effect per currency with their source (scaled or override), and whether the spend history is still warming up. 404 while SPEND_ANOMALIES_ENABLED is off.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Get the spend anomaly detection settings",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalySettingsResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Replaces the settings; enabled is required (400 if absent), and any other omitted field takes its default. A floor override must be greater than 0, and null clears it (the scaled floor applies again). Switching detection on starts at the latest window, with no alerts for the time it was off. The settings' external_id and managed_by are kept.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Replace the spend anomaly detection settings",
+                "parameters": [
+                    {
+                        "description": "Settings",
+                        "name": "settings",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalySettingsInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalySettingsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/spend-anomaly-settings/by-external-id/{external_id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The settings stored under this external_id. The ETag header carries their resource_version.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Get the spend anomaly settings by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalySettingsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Idempotent apply of the one settings row: creates it (201), takes over a stored row that has no external_id, or updates it (200); an unchanged body writes nothing (200). Takes the PUT /spend-anomaly-settings input (enabled is required). Settings managed under another external_id are a 409. 404 while SPEND_ANOMALIES_ENABLED is off.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Create or update the spend anomaly settings by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The settings, plus optional managed_by",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalySettingsInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalySettingsResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.SpendAnomalySettingsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Removes the settings stored under this external_id, so the defaults apply again: 204, also when there are none.",
+                "tags": [
+                    "spend-anomalies"
+                ],
+                "summary": "Delete the spend anomaly settings by external_id",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The caller-defined ID (URL-encoded; may contain /)",
+                        "name": "external_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -31704,7 +33661,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Create a new user with the provided information. A person's password must meet the password policy served in /auth/config as password_policy (at least 8 characters with an uppercase letter, a lowercase letter, a digit and a special character, i.e. any character outside A-Z, a-z and 0-9); otherwise 400 with the policy message and no user is created. Optional data.attributes.role_ids (Enterprise) binds roles; it needs roles:write, checked before the user is created. Optional data.attributes.account_type \"service\" creates a service account: send only name (and is_admin, role_ids); its email (svc-...@service-account.invalid) and API key are generated, the key is returned once in this response, and it has no password, Portal, Chat, teams or notifications (422 service_account otherwise).",
+                "description": "Create a new user with the provided information. A person's password must meet the password policy served in /auth/config as password_policy (at least 8 characters with an uppercase letter, a lowercase letter, a digit and a special character, i.e. any character outside A-Z, a-z and 0-9); otherwise 400 with the policy message and no user is created. Optional data.attributes.role_ids (Enterprise) binds roles; it needs roles:write, checked before the user is created. Optional data.attributes.account_type \"service\" creates a service account: send only name (and is_admin, role_ids); its email (svc-...@service-account.invalid) and API key are generated, the key is returned once in this response, and it has no password, Portal, Chat, teams or notifications (422 service_account otherwise). is_admin true needs a full administrator (403).",
                 "consumes": [
                     "application/json"
                 ],
@@ -31864,7 +33821,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Update an existing user's information. account_type cannot change; a service account's email and password cannot be set, nor Portal, Chat, notifications or teams (422). A password is not set here: a non-empty password is refused with 422 password_not_patchable naming POST /users/{id}/password and POST /users/{id}/password-reset.",
+                "description": "Update an existing user's information. account_type cannot change; a service account's email and password cannot be set, nor Portal, Chat, notifications or teams (422). A password is not set here: a non-empty password is refused with 422 password_not_patchable naming POST /users/{id}/password and POST /users/{id}/password-reset. Changing is_admin, or any change to an administrator, needs a full administrator (403).",
                 "consumes": [
                     "application/json"
                 ],
@@ -31906,6 +33863,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
                     "422": {
                         "description": "Unprocessable Entity",
                         "schema": {
@@ -31928,7 +33891,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Clear a user's API key. The key stops working immediately; the user shows as having none issued.",
+                "description": "Clear a user's API key. The key stops working immediately; the user shows as having none issued. An administrator's key needs a full administrator (403).",
                 "produces": [
                     "application/json"
                 ],
@@ -31954,6 +33917,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -32173,7 +34142,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "An administrator sets another user's password (or their own). The password must meet the password policy (see /auth/config password_policy); otherwise 400 with the policy message and nothing changes. The user's live session and any pending reset token end; the API key is kept. When callers set their own password over a session, the session is re-issued so they stay signed in. Refused with 422 for a service account (service_account) and a host user (host_user); SSO-provisioned users may be given a password. Only an Owner (without roles, the Super Admin) can set an Owner's password (403). Administrator targets need users:write.",
+                "description": "An administrator sets another user's password (or their own). The password must meet the password policy (see /auth/config password_policy); otherwise 400 with the policy message and nothing changes. The user's live session and any pending reset token end; the API key is kept. When callers set their own password over a session, the session is re-issued so they stay signed in. Refused with 422 for a service account (service_account) and a host user (host_user); SSO-provisioned users may be given a password. Only an Owner (without roles, the Super Admin) can set an Owner's password (403). Administrator targets need a full administrator.",
                 "consumes": [
                     "application/json"
                 ],
@@ -32243,7 +34212,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sends the user the same reset link as /auth/forgot-password, so the administrator never knows the new password. The password does not change until the user follows the link. Refused with 422 for a service account (service_account), a host user (host_user) and a disabled user (user_disabled). Only an Owner (without roles, the Super Admin) can send an Owner a reset email (403). Administrator targets need users:write.",
+                "description": "Sends the user the same reset link as /auth/forgot-password, so the administrator never knows the new password. The password does not change until the user follows the link. Refused with 422 for a service account (service_account), a host user (host_user) and a disabled user (user_disabled). Only an Owner (without roles, the Super Admin) can send an Owner a reset email (403). Administrator targets need a full administrator.",
                 "produces": [
                     "application/json"
                 ],
@@ -32304,7 +34273,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Issue a new API key for a user, replacing any existing one. Refused for SSO-provisioned users unless ALLOW_SSO_USER_API_KEYS is set.",
+                "description": "Issue a new API key for a user, replacing any existing one. Refused for SSO-provisioned users unless ALLOW_SSO_USER_API_KEYS is set. An administrator's key needs a full administrator (403).",
                 "consumes": [
                     "application/json"
                 ],
@@ -36183,6 +38152,34 @@ const docTemplate = `{
                 }
             }
         },
+        "api.ChatSessionProjectBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.ChatSessionProjectView"
+                }
+            }
+        },
+        "api.ChatSessionProjectInput": {
+            "type": "object",
+            "properties": {
+                "project_id": {
+                    "description": "ProjectID is one of the caller's active memberships; null charges no\nproject.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.ChatSessionProjectView": {
+            "type": "object",
+            "properties": {
+                "project_id": {
+                    "type": "integer"
+                },
+                "session_id": {
+                    "type": "string"
+                }
+            }
+        },
         "api.CloneRoleInput": {
             "description": "Clone role input",
             "type": "object",
@@ -36210,6 +38207,21 @@ const docTemplate = `{
                 "no_apps_message": {
                     "type": "string"
                 },
+                "redirect_host": {
+                    "type": "string"
+                },
+                "redirect_kind": {
+                    "description": "RedirectKind is https, loopback or custom_scheme (empty for a URI\nregistered before the redirect policy that it would now refuse).",
+                    "type": "string"
+                },
+                "redirect_uri": {
+                    "description": "RedirectURI is where the authorization code goes on approval, and\nRedirectHost its host (for a private-use scheme, the scheme and host).",
+                    "type": "string"
+                },
+                "redirect_warning": {
+                    "description": "RedirectWarning is set for anything but https on a named host: a\nloopback or custom-scheme redirect is received by whichever local\nprogram listens on it.",
+                    "type": "boolean"
+                },
                 "scopes": {
                     "type": "array",
                     "items": {
@@ -36228,13 +38240,6 @@ const docTemplate = `{
                 "tool_ids"
             ],
             "properties": {
-                "budget_period": {
-                    "description": "BudgetPeriod is \"monthly\", \"weekly\", \"daily\" or \"\" (unset: the\nteam's period, else monthly).",
-                    "type": "string"
-                },
-                "budget_start_date": {
-                    "type": "string"
-                },
                 "data_source_ids": {
                     "type": "array",
                     "items": {
@@ -36264,13 +38269,11 @@ const docTemplate = `{
                         "type": "integer"
                     }
                 },
-                "monthly_budget": {
-                    "type": "number"
-                },
                 "name": {
                     "type": "string"
                 },
                 "plugin_resources": {
+                    "description": "No budget fields: a self-service App takes its owner's team default,\nelse DEFAULT_APP_BUDGET, and only an administrator sets its budget\n(C-M9). monthly_budget, budget_start_date and budget_period in the\nbody are ignored.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/api.PluginResourceInput"
@@ -36689,6 +38692,19 @@ const docTemplate = `{
                 },
                 "type": {
                     "type": "string"
+                }
+            }
+        },
+        "api.DefaultProjectBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "default_project_id": {
+                            "type": "integer"
+                        }
+                    }
                 }
             }
         },
@@ -37417,6 +39433,13 @@ const docTemplate = `{
                 },
                 "name": {
                     "type": "string"
+                },
+                "owner_ids": {
+                    "description": "OwnerIDs are the team's owners (members), set on create and update.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "resource_version": {
                     "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
@@ -38292,6 +40315,14 @@ const docTemplate = `{
                 }
             }
         },
+        "api.MemberUsageBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/projects.MemberUsage"
+                }
+            }
+        },
         "api.MetadataSchemaInput": {
             "type": "object",
             "properties": {
@@ -38632,11 +40663,110 @@ const docTemplate = `{
                 }
             }
         },
+        "api.MyProjectAttributes": {
+            "type": "object",
+            "properties": {
+                "budget_code": {
+                    "type": "string"
+                },
+                "budget_period": {
+                    "type": "string"
+                },
+                "budget_start_date": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "default_member_allocation": {
+                    "type": "number"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "enforcement": {
+                    "type": "string"
+                },
+                "external_id": {
+                    "type": "string"
+                },
+                "managed_by": {
+                    "type": "string"
+                },
+                "monthly_budget": {
+                    "type": "number"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "resource_version": {
+                    "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "workspace_id": {
+                    "type": "integer"
+                }
+            }
+        },
         "api.MyProjectBody": {
             "type": "object",
             "properties": {
                 "data": {
                     "$ref": "#/definitions/api.MyProjectView"
+                }
+            }
+        },
+        "api.MyProjectResponse": {
+            "type": "object",
+            "properties": {
+                "attributes": {
+                    "$ref": "#/definitions/api.MyProjectAttributes"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.MyProjectUsage": {
+            "type": "object",
+            "properties": {
+                "ceiling_mixed_currency": {
+                    "type": "boolean"
+                },
+                "ceiling_percentage": {
+                    "description": "CeilingPercentage is the project's spend this period as a percent of\nits budget ceiling: nil without a ceiling, when spend is not tracked,\nor when the period mixes currencies (CeilingMixedCurrency).",
+                    "type": "number"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "spend_tracked": {
+                    "type": "boolean"
+                },
+                "usage": {
+                    "description": "Usage is nil while the membership has no member App.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.AppUsageSummary"
+                        }
+                    ]
+                }
+            }
+        },
+        "api.MyProjectUsageBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.MyProjectUsage"
                 }
             }
         },
@@ -38656,7 +40786,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "project": {
-                    "$ref": "#/definitions/api.ProjectResponse"
+                    "$ref": "#/definitions/api.MyProjectResponse"
                 },
                 "role": {
                     "type": "string"
@@ -38916,6 +41046,23 @@ const docTemplate = `{
                 }
             }
         },
+        "api.OlderProjectEdgesBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.OlderProjectEdge"
+                    }
+                },
+                "without_personal_keys": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.OlderProjectEdge"
+                    }
+                }
+            }
+        },
         "api.OperationInput": {
             "description": "Operation input model",
             "type": "object",
@@ -38954,6 +41101,14 @@ const docTemplate = `{
                 }
             }
         },
+        "api.OrgOverviewBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/projects.OrgOverview"
+                }
+            }
+        },
         "api.PermissionCatalogueResponse": {
             "description": "Permission catalogue",
             "type": "object",
@@ -38982,6 +41137,30 @@ const docTemplate = `{
                 "version": {
                     "description": "Version changes whenever a plugin registers or removes permission\nresources, so clients can tell a cached catalogue is stale.",
                     "type": "integer"
+                }
+            }
+        },
+        "api.PersonalKeyBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/projects.PersonalKey"
+                }
+            }
+        },
+        "api.PersonalKeyCreateBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "object",
+                    "required": [
+                        "default_project_id"
+                    ],
+                    "properties": {
+                        "default_project_id": {
+                            "type": "integer"
+                        }
+                    }
                 }
             }
         },
@@ -39278,6 +41457,10 @@ const docTemplate = `{
                                     "type": "object",
                                     "additionalProperties": true
                                 },
+                                "link_existing_users": {
+                                    "description": "LinkExistingUsers lets a sign-in through this profile take\nover an existing local account with the same email that no\nprofile has claimed. Omitted: false on create, unchanged on\nupdate.",
+                                    "type": "boolean"
+                                },
                                 "matched_policy_id": {
                                     "type": "string"
                                 },
@@ -39407,6 +41590,9 @@ const docTemplate = `{
                             "type": "object",
                             "additionalProperties": true
                         },
+                        "link_existing_users": {
+                            "type": "boolean"
+                        },
                         "login_url": {
                             "type": "string"
                         },
@@ -39504,6 +41690,14 @@ const docTemplate = `{
                 }
             }
         },
+        "api.ProjectAssetImpactBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/projects.AssetImpact"
+                }
+            }
+        },
         "api.ProjectAssetsBody": {
             "type": "object",
             "properties": {
@@ -39559,6 +41753,14 @@ const docTemplate = `{
                 },
                 "workspace_id": {
                     "type": "integer"
+                }
+            }
+        },
+        "api.ProjectBudgetBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/projects.BudgetReport"
                 }
             }
         },
@@ -39787,68 +41989,19 @@ const docTemplate = `{
                 }
             }
         },
-        "api.ProjectResponse": {
+        "api.ProjectOverviewBody": {
             "type": "object",
             "properties": {
-                "attributes": {
-                    "$ref": "#/definitions/api.ProjectResponseAttributes"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "type": {
-                    "type": "string"
+                "data": {
+                    "$ref": "#/definitions/projects.ProjectOverview"
                 }
             }
         },
-        "api.ProjectResponseAttributes": {
+        "api.ProjectPendingPushBody": {
             "type": "object",
             "properties": {
-                "budget_code": {
-                    "type": "string"
-                },
-                "budget_period": {
-                    "type": "string"
-                },
-                "budget_start_date": {
-                    "type": "string"
-                },
-                "created_at": {
-                    "type": "string"
-                },
-                "default_member_allocation": {
-                    "type": "number"
-                },
-                "description": {
-                    "type": "string"
-                },
-                "enforcement": {
-                    "type": "string"
-                },
-                "external_id": {
-                    "type": "string"
-                },
-                "managed_by": {
-                    "type": "string"
-                },
-                "monthly_budget": {
-                    "type": "number"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "resource_version": {
-                    "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
-                    "type": "string"
-                },
-                "status": {
-                    "type": "string"
-                },
-                "updated_at": {
-                    "type": "string"
-                },
-                "workspace_id": {
-                    "type": "integer"
+                "data": {
+                    "$ref": "#/definitions/projects.PendingPush"
                 }
             }
         },
@@ -40198,6 +42351,7 @@ const docTemplate = `{
                 },
                 "redirect_uris": {
                     "type": "array",
+                    "minItems": 1,
                     "items": {
                         "type": "string"
                     }
@@ -40956,6 +43110,486 @@ const docTemplate = `{
                 }
             }
         },
+        "api.SpendAnomalyAcknowledgeInput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "attributes": {
+                            "type": "object",
+                            "properties": {
+                                "reason": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "api.SpendAnomalyActionInput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "attributes": {
+                            "type": "object",
+                            "properties": {
+                                "action": {
+                                    "description": "Action is acknowledge, resolve or expected.",
+                                    "type": "string"
+                                },
+                                "reason": {
+                                    "description": "Reason is recorded with the action and carried in its event.",
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "api.SpendAnomalyAttributes": {
+            "type": "object",
+            "properties": {
+                "action_reason": {
+                    "type": "string"
+                },
+                "actor_id": {
+                    "description": "ActorID and ActionReason are the last action's (0 and \"\" for the\ndetector).",
+                    "type": "integer"
+                },
+                "actual": {
+                    "type": "number"
+                },
+                "band_upper": {
+                    "type": "number"
+                },
+                "budget": {
+                    "$ref": "#/definitions/models.SpendAnomalyBudget"
+                },
+                "confidence": {
+                    "type": "string"
+                },
+                "contributors": {
+                    "description": "Contributors are the top 3 by excess. For a caller without a global\nread of Apps, an LLM, Team or org anomaly (traffic from several\nWorkspaces) leaves out the identifying ones (dimensions app, user,\non_behalf_of and acting_agent); contributors_redacted is then true if\nany were left out.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.SpendAnomalyContributor"
+                    }
+                },
+                "contributors_redacted": {
+                    "type": "boolean"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "deviation_pct": {
+                    "description": "DeviationPct is null for new activity on an idle scope.",
+                    "type": "number"
+                },
+                "driver": {
+                    "type": "string"
+                },
+                "excess": {
+                    "type": "number"
+                },
+                "expected": {
+                    "type": "number"
+                },
+                "floor": {
+                    "type": "number"
+                },
+                "granularity": {
+                    "type": "string"
+                },
+                "metric": {
+                    "description": "Metric is cost, tokens or requests.",
+                    "type": "string"
+                },
+                "new_activity": {
+                    "type": "boolean"
+                },
+                "opened_at": {
+                    "type": "string"
+                },
+                "projected": {
+                    "type": "number"
+                },
+                "related_scopes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.SpendAnomalyRelatedScope"
+                    }
+                },
+                "resolve_reason": {
+                    "type": "string"
+                },
+                "resolved_at": {
+                    "type": "string"
+                },
+                "scope_external_id": {
+                    "type": "string"
+                },
+                "scope_id": {
+                    "type": "integer"
+                },
+                "scope_name": {
+                    "type": "string"
+                },
+                "scope_type": {
+                    "type": "string"
+                },
+                "severity": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status is open, acknowledged, expected or resolved.",
+                    "type": "string"
+                },
+                "type": {
+                    "description": "Type is hourly, daily, early_signal or new_spender.",
+                    "type": "string"
+                },
+                "unpriced": {
+                    "type": "boolean"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "window_end": {
+                    "type": "string"
+                },
+                "window_start": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.SpendAnomalyDetailResponse": {
+            "type": "object",
+            "properties": {
+                "attributes": {
+                    "$ref": "#/definitions/api.SpendAnomalyAttributes"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "links": {
+                    "$ref": "#/definitions/api.SpendAnomalyLinks"
+                },
+                "series": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/spendanomaly.SeriesPoint"
+                    }
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.SpendAnomalyFloorOverrideInput": {
+            "type": "object",
+            "properties": {
+                "daily": {
+                    "type": "number"
+                },
+                "hourly": {
+                    "type": "number"
+                }
+            }
+        },
+        "api.SpendAnomalyFloorsResponse": {
+            "type": "object",
+            "properties": {
+                "daily": {
+                    "type": "number"
+                },
+                "hourly": {
+                    "type": "number"
+                },
+                "source": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.SpendAnomalyLinks": {
+            "type": "object",
+            "properties": {
+                "analytics": {
+                    "type": "string"
+                },
+                "request_logs": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.SpendAnomalyListResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.SpendAnomalyResponse"
+                    }
+                },
+                "meta": {
+                    "type": "object",
+                    "properties": {
+                        "page_number": {
+                            "type": "integer"
+                        },
+                        "page_size": {
+                            "type": "integer"
+                        },
+                        "total_count": {
+                            "type": "integer"
+                        },
+                        "total_pages": {
+                            "type": "integer"
+                        }
+                    }
+                }
+            }
+        },
+        "api.SpendAnomalyMuteAttributes": {
+            "type": "object",
+            "properties": {
+                "ends_at": {
+                    "description": "EndsAt must be after StartsAt.",
+                    "type": "string"
+                },
+                "external_id": {
+                    "description": "Caller-defined stable identifier: lowercase letters, digits, '.', '_', '/' and '-', 1-253 characters. Fixed once set.",
+                    "type": "string"
+                },
+                "managed_by": {
+                    "description": "The tool that manages the object (e.g. tyk-operator), at most 64 characters.",
+                    "type": "string"
+                },
+                "reason": {
+                    "description": "Reason is required.",
+                    "type": "string"
+                },
+                "scope_id": {
+                    "description": "ScopeID is the App, LLM or Team id; 0 for org.",
+                    "type": "integer"
+                },
+                "scope_type": {
+                    "description": "ScopeType is app, llm, team (Enterprise with a valid license) or org.",
+                    "type": "string"
+                },
+                "starts_at": {
+                    "description": "StartsAt may be up to a minute in the past; omitted is now.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.SpendAnomalyMuteInput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "attributes": {
+                            "$ref": "#/definitions/api.SpendAnomalyMuteAttributes"
+                        }
+                    }
+                }
+            }
+        },
+        "api.SpendAnomalyMuteListResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.SpendAnomalyMuteResponse"
+                    }
+                },
+                "meta": {
+                    "type": "object",
+                    "properties": {
+                        "page_number": {
+                            "type": "integer"
+                        },
+                        "page_size": {
+                            "type": "integer"
+                        },
+                        "total_count": {
+                            "type": "integer"
+                        },
+                        "total_pages": {
+                            "type": "integer"
+                        }
+                    }
+                }
+            }
+        },
+        "api.SpendAnomalyMuteResponse": {
+            "type": "object",
+            "properties": {
+                "attributes": {
+                    "type": "object",
+                    "properties": {
+                        "cancelled_at": {
+                            "type": "string"
+                        },
+                        "created_at": {
+                            "type": "string"
+                        },
+                        "created_by": {
+                            "type": "integer"
+                        },
+                        "ends_at": {
+                            "type": "string"
+                        },
+                        "external_id": {
+                            "type": "string"
+                        },
+                        "managed_by": {
+                            "type": "string"
+                        },
+                        "reason": {
+                            "type": "string"
+                        },
+                        "resource_version": {
+                            "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
+                            "type": "string"
+                        },
+                        "scope_id": {
+                            "type": "integer"
+                        },
+                        "scope_name": {
+                            "description": "ScopeName is the App's, LLM's or Team's current name; empty\nfor org or a deleted object.",
+                            "type": "string"
+                        },
+                        "scope_type": {
+                            "type": "string"
+                        },
+                        "starts_at": {
+                            "type": "string"
+                        },
+                        "status": {
+                            "description": "Status is scheduled, active, ended or cancelled.",
+                            "type": "string"
+                        }
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.SpendAnomalyResponse": {
+            "type": "object",
+            "properties": {
+                "attributes": {
+                    "$ref": "#/definitions/api.SpendAnomalyAttributes"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.SpendAnomalySettingsAttributes": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "description": "Enabled switches evaluation; switching it on starts at the latest\nwindow, with no alerts for the time it was off (EC-23). Required.",
+                    "type": "boolean"
+                },
+                "external_id": {
+                    "description": "Caller-defined stable identifier: lowercase letters, digits, '.', '_', '/' and '-', 1-253 characters. Fixed once set.",
+                    "type": "string"
+                },
+                "floor_overrides": {
+                    "description": "FloorOverrides is keyed by currency (USD); an override must be\ngreater than 0, and null clears it (EC-42).",
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/api.SpendAnomalyFloorOverrideInput"
+                    }
+                },
+                "managed_by": {
+                    "description": "The tool that manages the object (e.g. tyk-operator), at most 64 characters.",
+                    "type": "string"
+                },
+                "sensitivity": {
+                    "description": "Sensitivity is low, medium (default) or high.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.SpendAnomalySettingsInput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "object",
+                    "properties": {
+                        "attributes": {
+                            "$ref": "#/definitions/api.SpendAnomalySettingsAttributes"
+                        }
+                    }
+                }
+            }
+        },
+        "api.SpendAnomalySettingsResponse": {
+            "type": "object",
+            "properties": {
+                "attributes": {
+                    "type": "object",
+                    "properties": {
+                        "enabled": {
+                            "type": "boolean"
+                        },
+                        "external_id": {
+                            "type": "string"
+                        },
+                        "floor_overrides": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/models.SpendAnomalyFloorOverride"
+                            }
+                        },
+                        "floors_in_effect": {
+                            "description": "FloorsInEffect are the floors of the last run per currency.",
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/api.SpendAnomalyFloorsResponse"
+                            }
+                        },
+                        "managed_by": {
+                            "type": "string"
+                        },
+                        "resource_version": {
+                            "description": "The object's version (its last update, RFC 3339 to the microsecond); also the ETag of PUT and GET by external_id.",
+                            "type": "string"
+                        },
+                        "sensitivity": {
+                            "type": "string"
+                        },
+                        "warming_up": {
+                            "description": "WarmingUp is true while the spend history is still being rolled\nup, so baselines are short.",
+                            "type": "boolean"
+                        }
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
         "api.SubmitConsentInput": {
             "type": "object",
             "required": [
@@ -41060,7 +43694,11 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "allow_any_audience": {
+                    "type": "boolean"
+                },
                 "audience": {
+                    "description": "Audience is required unless AllowAnyAudience is set, which accepts\ntokens the identity provider minted for any service.",
                     "type": "string"
                 },
                 "ca_bundle": {
@@ -41134,8 +43772,12 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "allow_any_audience": {
+                    "description": "AllowAnyAudience lets the issuer have no Audience, so a token minted\nby the identity provider for any other service is accepted. Issuers\nstored without an audience before 2.4.0 have it set\n(BackfillTokenIssuerAudienceWaiver).",
+                    "type": "boolean"
+                },
                 "audience": {
-                    "description": "Audience is checked against aud when set.",
+                    "description": "Audience is checked against aud when set. It is required unless\nAllowAnyAudience is set (E-L1).",
                     "type": "string"
                 },
                 "ca_bundle": {
@@ -41746,6 +44388,14 @@ const docTemplate = `{
                             "type": "string"
                         }
                     }
+                }
+            }
+        },
+        "api.UserProjectsBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/projects.UserProjects"
                 }
             }
         },
@@ -44826,6 +47476,62 @@ const docTemplate = `{
                 }
             }
         },
+        "models.SpendAnomalyBudget": {
+            "type": "object",
+            "properties": {
+                "has_budget": {
+                    "type": "boolean"
+                },
+                "limit": {
+                    "type": "number"
+                },
+                "pct_used": {
+                    "type": "number"
+                }
+            }
+        },
+        "models.SpendAnomalyContributor": {
+            "type": "object",
+            "properties": {
+                "actual": {
+                    "type": "number"
+                },
+                "dimension": {
+                    "type": "string"
+                },
+                "expected": {
+                    "type": "number"
+                },
+                "value": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.SpendAnomalyFloorOverride": {
+            "type": "object",
+            "properties": {
+                "daily": {
+                    "type": "number"
+                },
+                "hourly": {
+                    "type": "number"
+                }
+            }
+        },
+        "models.SpendAnomalyRelatedScope": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
         "models.TeamCostRow": {
             "type": "object",
             "properties": {
@@ -45566,6 +48272,34 @@ const docTemplate = `{
                 }
             }
         },
+        "projects.AccessRow": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "members": {
+                    "description": "Members is how many active members hold it (every active member's\nApp carries the project's assets).",
+                    "type": "integer"
+                },
+                "name": {
+                    "description": "Name is filled on reads; ignored on writes.",
+                    "type": "string"
+                },
+                "privacy_score": {
+                    "description": "PrivacyScore of an LLM, tool or datasource (nil for other types or an\nasset deleted since).",
+                    "type": "integer"
+                },
+                "since": {
+                    "description": "Since is when the asset entered the project's set as it is now.",
+                    "type": "string"
+                },
+                "type": {
+                    "description": "models.ProjectAsset*",
+                    "type": "string"
+                }
+            }
+        },
         "projects.Asset": {
             "type": "object",
             "properties": {
@@ -45579,6 +48313,145 @@ const docTemplate = `{
                 "type": {
                     "description": "models.ProjectAsset*",
                     "type": "string"
+                }
+            }
+        },
+        "projects.AssetImpact": {
+            "type": "object",
+            "properties": {
+                "added": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.Asset"
+                    }
+                },
+                "edge_apps": {
+                    "type": "integer"
+                },
+                "member_apps": {
+                    "type": "integer"
+                },
+                "namespaces": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "removed": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.Asset"
+                    }
+                }
+            }
+        },
+        "projects.BudgetReport": {
+            "type": "object",
+            "properties": {
+                "allocated": {
+                    "type": "number"
+                },
+                "archived": {
+                    "type": "boolean"
+                },
+                "blocking": {
+                    "description": "Blocking: the project hard-blocks and its Apps are being refused.",
+                    "type": "boolean"
+                },
+                "budget_code": {
+                    "type": "string"
+                },
+                "budget_period": {
+                    "description": "stored value; \"\" is monthly",
+                    "type": "string"
+                },
+                "budget_start_date": {
+                    "type": "string"
+                },
+                "chat_spent": {
+                    "type": "number"
+                },
+                "default_member_allocation": {
+                    "type": "number"
+                },
+                "enforcement": {
+                    "type": "string"
+                },
+                "managed": {
+                    "type": "boolean"
+                },
+                "members": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.MemberBudget"
+                    }
+                },
+                "mixed_currency": {
+                    "type": "boolean"
+                },
+                "monthly_budget": {
+                    "type": "number"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "over_allocated": {
+                    "type": "boolean"
+                },
+                "over_budget": {
+                    "type": "boolean"
+                },
+                "period_end": {
+                    "type": "string"
+                },
+                "period_start": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "spent": {
+                    "description": "Spent is all spend charged to the project this period (API and chat,\ndeleted Apps included); ChatSpent is the chat part.",
+                    "type": "number"
+                },
+                "spent_by_currency": {
+                    "description": "SpentByCurrency splits Spent by currency; MixedCurrency is set when\nthere is more than one (enforcement then refuses, as team budgets).",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "status": {
+                    "type": "string"
+                },
+                "unallocated": {
+                    "description": "negative when over-allocated",
+                    "type": "number"
+                },
+                "usage": {
+                    "description": "percent of MonthlyBudget",
+                    "type": "number"
+                }
+            }
+        },
+        "projects.DailyPoint": {
+            "type": "object",
+            "properties": {
+                "date": {
+                    "description": "YYYY-MM-DD",
+                    "type": "string"
+                },
+                "requests": {
+                    "type": "integer"
+                },
+                "spent": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "total_tokens": {
+                    "type": "integer"
                 }
             }
         },
@@ -45696,6 +48569,47 @@ const docTemplate = `{
                 }
             }
         },
+        "projects.MemberRow": {
+            "type": "object",
+            "properties": {
+                "allocation": {
+                    "description": "Allocation is the effective allocation (nil: no limit); OnDefault\nsays whether it is the project's default.",
+                    "type": "number"
+                },
+                "app_id": {
+                    "type": "integer"
+                },
+                "email": {
+                    "type": "string"
+                },
+                "member_usage": {
+                    "description": "MemberUsage is Spent as a percent of Allocation (0 without one).",
+                    "type": "number"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "on_default": {
+                    "type": "boolean"
+                },
+                "range": {
+                    "$ref": "#/definitions/projects.Usage"
+                },
+                "share": {
+                    "description": "Share is the member's part of the project's range spend in percent;\nnil when either is in several currencies.",
+                    "type": "number"
+                },
+                "spent": {
+                    "type": "number"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
         "projects.MemberUpdate": {
             "type": "object",
             "properties": {
@@ -45712,6 +48626,445 @@ const docTemplate = `{
                 }
             }
         },
+        "projects.MemberUsage": {
+            "type": "object",
+            "properties": {
+                "allocation": {
+                    "description": "Allocation is the effective allocation (nil: no limit); PeriodSpent\nand PeriodUsage are this period's spend and its percent of it.",
+                    "type": "number"
+                },
+                "app_id": {
+                    "type": "integer"
+                },
+                "daily": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.DailyPoint"
+                    }
+                },
+                "email": {
+                    "type": "string"
+                },
+                "end": {
+                    "type": "string"
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.ModelRow"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "on_default": {
+                    "type": "boolean"
+                },
+                "period_end": {
+                    "type": "string"
+                },
+                "period_spent": {
+                    "type": "number"
+                },
+                "period_start": {
+                    "type": "string"
+                },
+                "period_usage": {
+                    "type": "number"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "range": {
+                    "$ref": "#/definitions/projects.Usage"
+                },
+                "start": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "projects.ModelRow": {
+            "type": "object",
+            "properties": {
+                "api_spent": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "avg_cost_per_request": {
+                    "description": "AvgCostPerRequest by currency.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "cache_read_tokens": {
+                    "type": "integer"
+                },
+                "cache_write_tokens": {
+                    "type": "integer"
+                },
+                "chat_spent": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "last_active": {
+                    "description": "LastActive is the time of the latest record (nil without one).",
+                    "type": "string"
+                },
+                "llm_id": {
+                    "type": "integer"
+                },
+                "llm_name": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "prompt_tokens": {
+                    "type": "integer"
+                },
+                "requests": {
+                    "type": "integer"
+                },
+                "response_tokens": {
+                    "type": "integer"
+                },
+                "spent": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "total_tokens": {
+                    "type": "integer"
+                }
+            }
+        },
+        "projects.OrgOverview": {
+            "type": "object",
+            "properties": {
+                "blocking": {
+                    "type": "integer"
+                },
+                "end": {
+                    "type": "string"
+                },
+                "in_projects": {
+                    "description": "InProjects is the range spend of the projects listed.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "over_budget": {
+                    "description": "OverBudget and Blocking count the listed projects with that flag.",
+                    "type": "integer"
+                },
+                "pending_pushes": {
+                    "description": "PendingPushes counts the listed projects with an App change no edge\nhas yet (MemberApps.PendingProjectCounts): an administrator's push\nis pending, and each project's pending-push view lists the Apps.",
+                    "type": "integer"
+                },
+                "projects": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.ProjectOverviewRow"
+                    }
+                },
+                "start": {
+                    "type": "string"
+                },
+                "total": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "unattributed": {
+                    "description": "Unattributed (spend charged to no project) and Total (all spend) are\nshown only to callers who read every project (null otherwise); then\nInProjects + Unattributed = Total.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                }
+            }
+        },
+        "projects.PendingApp": {
+            "type": "object",
+            "properties": {
+                "app_id": {
+                    "type": "integer"
+                },
+                "at": {
+                    "type": "string"
+                },
+                "change": {
+                    "description": "Change is created, updated or deleted (services.PendingChange*), as\nof the latest change among Namespaces; At is when.",
+                    "type": "string"
+                },
+                "member": {
+                    "description": "Member: a member App; otherwise an ordinary App pinned to the project.",
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "namespaces": {
+                    "description": "Namespaces are the edge namespaces (canonical) that have not had it.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "projects.PendingPush": {
+            "type": "object",
+            "properties": {
+                "apps": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.PendingApp"
+                    }
+                },
+                "namespaces": {
+                    "description": "Namespaces lists every namespace with a pending App (canonical,\nsorted).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "workspace_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "projects.PeriodFigures": {
+            "type": "object",
+            "properties": {
+                "allocated": {
+                    "type": "number"
+                },
+                "blocking": {
+                    "type": "boolean"
+                },
+                "budget_period": {
+                    "type": "string"
+                },
+                "enforcement": {
+                    "type": "string"
+                },
+                "forecast": {
+                    "description": "Forecast: see Forecast; also nil when the period mixes currencies.",
+                    "type": "number"
+                },
+                "mixed_currency": {
+                    "type": "boolean"
+                },
+                "monthly_budget": {
+                    "type": "number"
+                },
+                "over_allocated": {
+                    "type": "boolean"
+                },
+                "over_budget": {
+                    "type": "boolean"
+                },
+                "period_end": {
+                    "type": "string"
+                },
+                "period_start": {
+                    "type": "string"
+                },
+                "spent": {
+                    "type": "number"
+                },
+                "spent_by_currency": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "unallocated": {
+                    "type": "number"
+                },
+                "usage": {
+                    "type": "number"
+                }
+            }
+        },
+        "projects.PersonalKey": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "type": "boolean"
+                },
+                "credential_id": {
+                    "type": "integer"
+                },
+                "default_project_id": {
+                    "type": "integer"
+                },
+                "eligible": {
+                    "type": "boolean"
+                },
+                "key_id": {
+                    "type": "string"
+                },
+                "last_used_at": {
+                    "type": "string"
+                },
+                "secret": {
+                    "type": "string"
+                },
+                "suspended_reason": {
+                    "type": "string"
+                }
+            }
+        },
+        "projects.ProjectOverview": {
+            "type": "object",
+            "properties": {
+                "access": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.AccessRow"
+                    }
+                },
+                "active_members": {
+                    "type": "integer"
+                },
+                "budget": {
+                    "$ref": "#/definitions/projects.BudgetReport"
+                },
+                "by_member_daily": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.SeriesStack"
+                    }
+                },
+                "by_model_daily": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.SeriesStack"
+                    }
+                },
+                "cost_per_active_member": {
+                    "description": "CostPerActiveMember is the range spend per active member, by currency\n(empty without active members).",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "daily": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.DailyPoint"
+                    }
+                },
+                "end": {
+                    "type": "string"
+                },
+                "members": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.MemberRow"
+                    }
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.ModelRow"
+                    }
+                },
+                "period": {
+                    "description": "Period adds the forecast to the budget report's tiles.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/projects.PeriodFigures"
+                        }
+                    ]
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "range": {
+                    "$ref": "#/definitions/projects.Usage"
+                },
+                "start": {
+                    "type": "string"
+                },
+                "total_members": {
+                    "type": "integer"
+                }
+            }
+        },
+        "projects.ProjectOverviewRow": {
+            "type": "object",
+            "properties": {
+                "active_members": {
+                    "type": "integer"
+                },
+                "archived": {
+                    "type": "boolean"
+                },
+                "budget_code": {
+                    "type": "string"
+                },
+                "daily": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.DailyPoint"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "period": {
+                    "$ref": "#/definitions/projects.PeriodFigures"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "range": {
+                    "description": "Range is the range's figures (Spent repeated, tokens, requests).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/projects.Usage"
+                        }
+                    ]
+                },
+                "spent": {
+                    "description": "range, by currency",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "status": {
+                    "type": "string"
+                },
+                "total_members": {
+                    "description": "not removed",
+                    "type": "integer"
+                },
+                "workspace_id": {
+                    "type": "integer"
+                }
+            }
+        },
         "projects.RoleAssignment": {
             "type": "object",
             "properties": {
@@ -45723,6 +49076,122 @@ const docTemplate = `{
                 },
                 "role": {
                     "description": "models.ProjectRoleLead or ProjectRoleCoordinator",
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "projects.SeriesStack": {
+            "type": "object",
+            "properties": {
+                "daily": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.DailyPoint"
+                    }
+                },
+                "key": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                }
+            }
+        },
+        "projects.Usage": {
+            "type": "object",
+            "properties": {
+                "api_spent": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "cache_read_tokens": {
+                    "type": "integer"
+                },
+                "cache_write_tokens": {
+                    "type": "integer"
+                },
+                "chat_spent": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "last_active": {
+                    "description": "LastActive is the time of the latest record (nil without one).",
+                    "type": "string"
+                },
+                "prompt_tokens": {
+                    "type": "integer"
+                },
+                "requests": {
+                    "type": "integer"
+                },
+                "response_tokens": {
+                    "type": "integer"
+                },
+                "spent": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "total_tokens": {
+                    "type": "integer"
+                }
+            }
+        },
+        "projects.UserProjectRow": {
+            "type": "object",
+            "properties": {
+                "app_id": {
+                    "type": "integer"
+                },
+                "budget_code": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "range": {
+                    "$ref": "#/definitions/projects.Usage"
+                },
+                "status": {
+                    "description": "the membership's",
+                    "type": "string"
+                }
+            }
+        },
+        "projects.UserProjects": {
+            "type": "object",
+            "properties": {
+                "end": {
+                    "type": "string"
+                },
+                "outside": {
+                    "$ref": "#/definitions/projects.Usage"
+                },
+                "outside_spent": {
+                    "description": "OutsideSpent is the user's range spend charged to no project (their\nown Apps and chat), shown only to callers who read every project\n(null otherwise).",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "projects": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.UserProjectRow"
+                    }
+                },
+                "start": {
                     "type": "string"
                 },
                 "user_id": {
@@ -46159,6 +49628,23 @@ const docTemplate = `{
                 }
             }
         },
+        "services.OlderProjectEdge": {
+            "type": "object",
+            "properties": {
+                "edge_id": {
+                    "type": "string"
+                },
+                "namespace": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
         "services.PendingChange": {
             "type": "object",
             "properties": {
@@ -46422,6 +49908,23 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "spendanomaly.SeriesPoint": {
+            "type": "object",
+            "properties": {
+                "actual": {
+                    "type": "number"
+                },
+                "band_upper": {
+                    "type": "number"
+                },
+                "expected": {
+                    "type": "number"
+                },
+                "hour": {
                     "type": "string"
                 }
             }

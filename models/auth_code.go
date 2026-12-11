@@ -19,4 +19,7 @@ type AuthCode struct {
 	CodeChallengeMethod string    `gorm:"type:varchar(50)"`  // For PKCE (e.g., "S256")
 	Used                bool      `gorm:"default:false"`
 	AppID               *uint     `gorm:"column:app_id"` // Selected app ID for MCP OAuth
+	// FamilyID is the token family the code was redeemed for, so a second
+	// redemption attempt revokes the tokens the first one issued.
+	FamilyID string `gorm:"type:varchar(36)"`
 }

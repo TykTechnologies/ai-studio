@@ -696,11 +696,10 @@ func Normalize(cfg Config, responseFilter bool) (Config, error) {
 
 	switch cfg.FailMode {
 	case "":
-		if responseFilter {
-			cfg.FailMode = FailOpen
-		} else {
-			cfg.FailMode = FailClosed
-		}
+		// Closed on both sides (E-M3). Response guardrails stored before
+		// this default changed were given an explicit open on upgrade
+		// (models.BackfillResponseGuardrailFailMode).
+		cfg.FailMode = FailClosed
 	case FailOpen, FailClosed:
 	default:
 		return cfg, fmt.Errorf("%w: fail_mode %q is not one of open, closed", ErrInvalidConfig, cfg.FailMode)

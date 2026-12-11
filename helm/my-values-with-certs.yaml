@@ -40,7 +40,6 @@ config:
   gatewayMode: "control"
   grpcPort: "50051"
   grpcHost: "0.0.0.0"
-  grpcTlsInsecure: "true"
   grpcAuthToken: "production-grpc-auth-token"
   microgatewayEncryptionKey: "production-encryption-key"
   # proxyUrl, toolDisplayUrl, datasourceDisplayUrl auto-resolve from microgateway ingress config
@@ -73,7 +72,7 @@ microgateway:
     edgeId: "edge-1"
     edgeNamespace: "default"
     allowInsecure: "false"
-    tlsEnabled: "false"
+    tlsEnabled: "true"
   secrets:
     edgeAuthToken: "production-grpc-auth-token"
     encryptionKey: "production-encryption-key"

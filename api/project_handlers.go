@@ -137,7 +137,7 @@ func writeProjectError(c *gin.Context, err error) {
 	case errors.Is(err, projects.ErrDuplicateBudgetCode), errors.Is(err, projects.ErrConflict),
 		errors.Is(err, models.ErrExternalIDImmutable):
 		simpleError(c, http.StatusConflict, "Conflict", err.Error())
-	case errors.Is(err, projects.ErrForbidden):
+	case errors.Is(err, projects.ErrForbidden), errors.Is(err, projects.ErrNotEligible):
 		simpleError(c, http.StatusForbidden, "Forbidden", err.Error())
 	case models.IsUniqueViolation(err):
 		simpleError(c, http.StatusConflict, "Conflict", "another project has that external_id")
@@ -702,6 +702,10 @@ func (a *API) updateProjectSettings(c *gin.Context) {
 		return
 	}
 	projectChanged(c)
+	// The settings are in the edge snapshot: edges become pending.
+	if a.service.SystemEvents != nil {
+		a.service.SystemEvents.EmitProjectSettingsChanged(currentUserID(c))
+	}
 	c.JSON(http.StatusOK, s)
 }
 
@@ -793,12 +797,15 @@ func (a *API) registerProjectRoutes(v1 *permRouter) {
 	coordinator.GET("/projects/:id/assets", authz.Read("projects"), a.getProjectAssets)
 	lead.PUT("/projects/:id/assets", authz.Write("projects"), a.setProjectAssets)
 	coordinator.GET("/projects/:id/roles", authz.Read("projects"), a.getProjectRoles)
+	coordinator.GET("/projects/:id/older-edges", authz.Read("projects"), a.listProjectOlderEdges)
 	ws.PUT("/projects/:id/roles", authz.Write("projects"), a.setProjectRoles)
 	coordinator.GET("/projects/:id/invites", authz.Read("projects"), a.listProjectInvites)
 	coordinator.POST("/projects/:id/invites", authz.Write("projects"), a.createProjectInvite)
 	coordinator.POST("/project-invites/:id/resend", authz.Write("projects"), a.resendProjectInvite)
 	coordinator.DELETE("/project-invites/:id", authz.Write("projects"), a.revokeProjectInvite)
 	a.registerProjectMemberRoutes(ws)
+	a.registerProjectBudgetRoutes(ws)
+	a.registerProjectAssetRoutes(ws)
 
 	// By external_id: PUT (apply) and GET. DELETE is not registered: the
 	// generic route emits its own deleted event beside the service's.
@@ -813,4 +820,5 @@ func (a *API) registerProjectRoutes(v1 *permRouter) {
 	// enough, so they need the global grant.
 	v1.GET("/project-settings", authz.Read("projects"), a.getProjectSettings)
 	v1.PUT("/project-settings", authz.Write("projects"), a.updateProjectSettings)
+	v1.GET("/project-settings/older-edges", authz.Read("projects"), a.listOlderProjectEdges)
 }

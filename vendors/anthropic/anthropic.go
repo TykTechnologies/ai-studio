@@ -139,8 +139,10 @@ func (v *Anthropic) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, s
 				aggregate.CacheWritePromptTokens = startMsg.Message.Usage.CacheCreationInputTokens
 				aggregate.CacheReadPromptTokens = startMsg.Message.Usage.CacheReadInputTokens
 				aggregate.CacheWrite1hPromptTokens = startMsg.Message.Usage.CacheCreation.Ephemeral1hInputTokens
-				// Until a message_delta arrives, message_start's count is all we have.
-				aggregate.CompletionTokens = startMsg.Message.Usage.OutputTokens
+				// message_start's output_tokens is a placeholder (usually 1),
+				// not a count: only message_delta reports the completion. A
+				// stream cut or blocked before it is left with none, so the
+				// proxy estimates it from the text streamed (TAS-93).
 
 			case "message_delta":
 				deltaMsg := &responses.AnthropicStreamingChunkDelta{}

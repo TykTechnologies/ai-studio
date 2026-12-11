@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,7 +19,7 @@ func TestSendAnalyticsPulse_CaptureGatewayNodeIsTheEdge(t *testing.T) {
 	spoofed.GatewayNode = "hub-node-0"
 	missing := edgeCaptureEvent(4, 7)
 	missing.GatewayNode = ""
-	resp, err := server.SendAnalyticsPulse(context.Background(), capturePulse(1, spoofed, missing))
+	resp, err := server.SendAnalyticsPulse(edgeCtx("default"), capturePulse(1, spoofed, missing))
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 

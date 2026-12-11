@@ -22,7 +22,9 @@ type TykMCPConfig struct {
 	AllowedHosts []string
 	DeniedHosts  []string
 	// RequireDifferentActivator rejects activation of a connection by the
-	// administrator who created it.
+	// administrator who created it (default true;
+	// TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR=false lets a single administrator
+	// activate their own connections).
 	RequireDifferentActivator bool
 	// SyncRunRetention deletes sync run records older than this.
 	SyncRunRetention time.Duration
@@ -42,6 +44,8 @@ func getTykMCPConfig(getenv func(string) string) TykMCPConfig {
 		RequestTimeout:     10 * time.Second,
 		SyncRunRetention:   30 * 24 * time.Hour,
 		RateLimitPerSecond: 10,
+		// Two-person activation by default (TAS-95).
+		RequireDifferentActivator: true,
 	}
 	if v := getenv("TYK_MCP_ENABLED"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
@@ -65,6 +69,8 @@ func getTykMCPConfig(getenv func(string) string) TykMCPConfig {
 	if v := getenv("TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
 			cfg.RequireDifferentActivator = b
+		} else {
+			cfgLog.Warn().Msgf("Invalid TYK_MCP_REQUIRE_DIFFERENT_ACTIVATOR value: %s. Using default: %t", v, cfg.RequireDifferentActivator)
 		}
 	}
 	cfg.SyncRunRetention = parseDurationWithDefault(getenv, "TYK_MCP_SYNC_RUN_RETENTION", cfg.SyncRunRetention)

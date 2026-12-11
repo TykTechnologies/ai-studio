@@ -146,6 +146,7 @@ type Proxy struct {
 	budgetService           services.BudgetServiceInterface
 	serverMu                sync.Mutex
 	server                  *http.Server // set by Start, read by Stop under serverMu
+	strippedHeaders         *headerMatcher // client headers never sent to a vendor
 	stopped                 bool         // Stop was called; a later Start does not listen
 	llms                    map[string]*models.LLM
 	llmsByID       map[uint]*models.LLM // same entries as llms, keyed by id for failover rungs
@@ -257,6 +258,17 @@ type Config struct {
 	// The request's Host and forwarding headers are never used instead.
 	NativePublicURL string
 
+	// MaxRequestBodyBytes caps every request body the gateway reads
+	// (PROXY_MAX_REQUEST_BODY_BYTES); a larger body is refused with 413.
+	// Native operations keep their own caps (NativeMaxBodyBytes). Zero:
+	// DefaultMaxRequestBodyBytes (64 MiB).
+	MaxRequestBodyBytes int64
+
+	// StripClientHeaders names client headers, in addition to the built-in
+	// denylist, that are never forwarded to an LLM vendor
+	// (PROXY_STRIP_CLIENT_HEADERS). A trailing "*" names a prefix.
+	StripClientHeaders []string
+
 	// NativeMaxBodyBytes caps the body of a native create (an Anthropic
 	// message batch). Zero: 64 MiB. Larger values are capped at 256 MiB.
 	NativeMaxBodyBytes int64
@@ -332,6 +344,37 @@ func upstreamErrorMessage(message string, err error) string {
 	return message
 }
 
+// sanitizeTransportErr returns err with the query string of the URL a
+// *url.Error carries (http.Client.Do wraps every transport failure in one)
+// removed from its text, for logs, analytics and any error text a client
+// sees. A vendor credential or a client's own key can sit in that query
+// (C-H3, C-L1). The result still unwraps to err, so errors.Is/As (timeouts,
+// netguard refusals) see through it.
+func sanitizeTransportErr(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	i := strings.IndexAny(ue.URL, "?#")
+	if i < 0 {
+		return err
+	}
+	return &sanitizedErr{msg: strings.ReplaceAll(err.Error(), ue.URL, ue.URL[:i]), err: err}
+}
+
+// neverFollowRedirects is the CheckRedirect of the vendor stream clients:
+// the redirect response itself is returned.
+func neverFollowRedirects(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+// sanitizedErr is an error whose text has been redacted (sanitizeTransportErr).
+type sanitizedErr struct {
+	msg string
+	err error
+}
+
+func (e *sanitizedErr) Error() string { return e.msg }
+func (e *sanitizedErr) Unwrap() error { return e.err }
+
 // loopbackAwareTransportStatus is upstreamTransportStatus for a request that
 // may be the /ai/ loopback hop. Over the loopback, whatever ended the outer
 // attempt reaches the inner hop as context.Canceled: the outer attempt's
@@ -350,10 +393,29 @@ func loopbackAwareTransportStatus(r *http.Request, err error) int {
 // before any response arrived.
 func upstreamFailureBody(status int, err error) []byte {
 	body, _ := json.Marshal(map[string]interface{}{"error": map[string]interface{}{
-		"message": "failed to make upstream request: " + err.Error(),
+		"message": "failed to make upstream request: " + sanitizeTransportErr(err).Error(),
 		"type":    oaiErrorType(status),
 	}})
 	return body
+}
+
+// newServer is the standalone server Start runs handler on.
+func (p *Proxy) newServer(handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              fmt.Sprintf(":%d", p.config.Port),
+		Handler:           handler,
+		ReadHeaderTimeout: ReadHeaderTimeout(p.config.serverReadTimeout()),
+		ReadTimeout:       p.config.serverReadTimeout(),
+		WriteTimeout:      p.config.serverWriteTimeout(),
+		IdleTimeout:       p.config.serverIdleTimeout(),
+	}
+}
+
+func (c *Config) stripClientHeaders() []string {
+	if c == nil {
+		return nil
+	}
+	return c.StripClientHeaders
 }
 
 func (c *Config) serverReadTimeout() time.Duration {
@@ -388,6 +450,7 @@ func New(gatewayService services.ServiceInterface, budgetService services.Budget
 		failoverToken:       newFailoverToken(),
 		datasources:         make(map[string]*models.Datasource),
 		config:              cfg,
+		strippedHeaders:     newHeaderMatcher(defaultStrippedClientHeaders, cfg.stripClientHeaders()),
 		filters:             make([]*models.Filter, 0),
 		mcpServers:          make(map[string]*MCPServerCache),
 		openAPICache:        make(map[string]*OpenAPICache),
@@ -485,13 +548,7 @@ func (p *Proxy) Start() error {
 		})
 	}
 
-	server := &http.Server{
-		Addr:         fmt.Sprintf(":%d", p.config.Port),
-		Handler:      handler,
-		ReadTimeout:  p.config.serverReadTimeout(),
-		WriteTimeout: p.config.serverWriteTimeout(),
-		IdleTimeout:  p.config.serverIdleTimeout(),
-	}
+	server := p.newServer(handler)
 	p.serverMu.Lock()
 	if p.stopped {
 		p.serverMu.Unlock()
@@ -551,7 +608,7 @@ func (p *Proxy) Reload() error {
 // Handler returns the HTTP handler for the proxy, allowing it to be used
 // with existing HTTP servers instead of starting its own server
 func (p *Proxy) Handler() http.Handler {
-	return withRequestID(fixDoubleSlash(p.createHandler()))
+	return withRequestID(fixDoubleSlash(p.limitRequestBody(p.createHandler())))
 }
 
 func (p *Proxy) loadResources() error {
@@ -815,6 +872,12 @@ func budgetDenialError(status int, msg string, err error) *APIError {
 // respondPolicyBlock).
 func respondBudgetDenial(w http.ResponseWriter, r *http.Request, status int, msg string, err error) {
 	if r.Header.Get(hdrInternalHop) == "" {
+		// A spent budget's reason is written for the caller; a check that
+		// could not run is a database error and stays in the log.
+		if status == http.StatusForbidden && !errors.Is(err, services.ErrAppInactive) {
+			respondWithReason(w, status, msg, err)
+			return
+		}
 		respondWithError(w, status, msg, err, false)
 		return
 	}
@@ -886,16 +949,18 @@ func (p *Proxy) handleOAuthProtectedResourceMetadata(w http.ResponseWriter, r *h
 		respondWithError(w, http.StatusInternalServerError, "Server configuration not loaded", nil, false)
 		return
 	}
-	authServerMetadataURL := appConf.AuthServerURL
-	if !strings.HasSuffix(authServerMetadataURL, "/") {
-		authServerMetadataURL += "/"
+	// RFC 9728 authorization_servers lists issuers, exactly as the
+	// authorization server's metadata states them (Studio's issuer is
+	// AUTH_SERVER_URL verbatim). Clients derive the metadata URL from the
+	// issuer (RFC 8414 section 3); listing the metadata URL itself made them
+	// append the well-known path a second time.
+	if appConf.AuthServerURL == "" {
+		respondWithError(w, http.StatusInternalServerError, "protected resource metadata is not configured: set AUTH_SERVER_URL", nil, false)
+		return
 	}
-	authServerMetadataURL += ".well-known/oauth-authorization-server"
 
-	proxyScheme := "http"
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-		proxyScheme = "https"
-	}
+	// The resource comes from configuration only: never from the request's
+	// Host or forwarding headers, which the caller chooses (TAS-91, C-M8).
 	var resourceBaseURI string
 	if appConf.ProxyOAuthMetadataURL != "" {
 		if parsedMetaURL, err := url.Parse(appConf.ProxyOAuthMetadataURL); err == nil && parsedMetaURL.Scheme != "" && parsedMetaURL.Host != "" {
@@ -908,11 +973,12 @@ func (p *Proxy) handleOAuthProtectedResourceMetadata(w http.ResponseWriter, r *h
 		}
 	}
 	if resourceBaseURI == "" {
-		resourceBaseURI = fmt.Sprintf("%s://%s", proxyScheme, r.Host)
+		respondWithError(w, http.StatusInternalServerError, "protected resource metadata is not configured: set PROXY_URL", nil, false)
+		return
 	}
 
 	metadata := map[string]interface{}{
-		"resource": resourceBaseURI, "authorization_servers": []string{authServerMetadataURL},
+		"resource": resourceBaseURI, "authorization_servers": []string{appConf.AuthServerURL},
 		// Only scopes that are actually enforced are advertised. This used to claim
 		// mcp_read and mcp_write, which no client ever requested, no token ever
 		// carried and nothing ever checked - and it disagreed with the list the
@@ -982,18 +1048,35 @@ func respondPolicyBlock(w http.ResponseWriter, r *http.Request, err error) {
 	})
 }
 
+// respondWithError writes the pass-through's ErrorResponse. err is logged
+// (its URL query redacted, sanitizeTransportErr) but never sent to the
+// client: it can hold an upstream URL, internal addresses or a driver's
+// detail (C-L1). What the client may know goes in message (e.g.
+// upstreamErrorMessage's netguard reason).
 func respondWithError(w http.ResponseWriter, status int, message string, err error, wwwAuthenticate bool) {
-	slog.Error("api client error", "message", message, "status", status, "error", err)
-	response := ErrorResponse{Status: status, Message: message}
 	if err != nil {
-		response.Error = err.Error()
+		err = sanitizeTransportErr(err)
 	}
+	slog.Error("api client error", "message", message, "status", status, "error", err)
+	writeErrorResponse(w, ErrorResponse{Status: status, Message: message}, wwwAuthenticate)
+}
+
+// respondWithReason is respondWithError for an error whose text is written
+// for the caller (a spent budget's reason), which goes in the body's error
+// field. Never pass it an error from a transport, a driver or the database.
+func respondWithReason(w http.ResponseWriter, status int, message string, reason error) {
+	slog.Error("api client error", "message", message, "status", status, "error", reason)
+	writeErrorResponse(w, ErrorResponse{Status: status, Message: message, Error: reason.Error()}, false)
+}
+
+func writeErrorResponse(w http.ResponseWriter, response ErrorResponse, wwwAuthenticate bool) {
+	status := response.Status
 	w.Header().Set("Content-Type", "application/json")
 	if status == http.StatusUnauthorized && wwwAuthenticate {
 		appConf := config.Get("")
 		metadataURL := appConf.ProxyOAuthMetadataURL
 		if metadataURL != "" {
-			w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer realm=\"MCPResources\", resource_metadata_uri=\"%s\"", metadataURL))
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer realm=\"MCPResources\", resource_metadata=\"%s\"", metadataURL))
 		} else {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="MCPResources"`)
 		}
@@ -1019,7 +1102,7 @@ func respondWithOAIError(w http.ResponseWriter, status int, message string, err 
 		HTTPStatusCode: status,
 	}
 	if err != nil {
-		apiError.Message = fmt.Sprintf("[ERROR] msg: %s err: %s", message, err.Error())
+		apiError.Message = fmt.Sprintf("[ERROR] msg: %s err: %s", message, sanitizeTransportErr(err).Error())
 	}
 	response := OAIErrorResponse{Error: apiError}
 	w.Header().Set("Content-Type", "application/json")
@@ -1027,7 +1110,7 @@ func respondWithOAIError(w http.ResponseWriter, status int, message string, err 
 		appConf := config.Get("")
 		metadataURL := appConf.ProxyOAuthMetadataURL
 		if metadataURL != "" {
-			w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer realm=\"MCPResources\", resource_metadata_uri=\"%s\"", metadataURL))
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer realm=\"MCPResources\", resource_metadata=\"%s\"", metadataURL))
 		} else {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="MCPResources"`)
 		}
@@ -1235,7 +1318,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 	// The director cannot fail a request, so the key is checked here.
 	if err := switches.CheckLLMCredential(llm); err != nil {
 		respStatus = http.StatusBadGateway
-		respondWithError(w, http.StatusBadGateway, "LLM credential not usable", err, false)
+		respondWithError(w, http.StatusBadGateway, "LLM credential not usable: "+err.Error(), err, false)
 		return
 	}
 	r = r.WithContext(exempt.WithContext(r.Context()))
@@ -1271,8 +1354,12 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 			*req, upstreamCall = *out, cs
 		}
 		injectUpstreamTrace(req.Context(), req.Header, llm)
-		// Clear the Auth header, some vendors don't use it for auth and return error if its present(e.g Google AI)
-		req.Header.Del("Authorization")
+		// The client's credentials, account selectors, cookies and network
+		// details never reach the vendor (Authorization among them: some
+		// vendors, Google AI for one, refuse a request that carries it).
+		p.stripClientHeaders(req.Header)
+		// A nil X-Forwarded-For stops ReverseProxy adding the caller's address.
+		req.Header["X-Forwarded-For"] = nil
 		// The loopback failover marker is ours alone; never show it to a vendor.
 		stripFailoverHeaders(req.Header)
 		// Nor the X-Tyk-* agent tracing headers, in every edition.
@@ -1645,6 +1732,20 @@ func (p *Proxy) handleToolRequest(w http.ResponseWriter, r *http.Request) {
 	if !tool.AllowsOperation(input.OperationID) {
 		respondWithError(w, http.StatusForbidden, toolOperationNotPermittedMessage, nil, false)
 		return
+	}
+
+	// Only headers the operation declares reach the tool; the filters below
+	// may still add their own (see universalclient.DeclaredHeaders).
+	if len(input.Headers) > 0 {
+		client, _, err := p.getParsedOpenAPISpec(tool)
+		if err != nil {
+			respondWithError(w, http.StatusInternalServerError, "failed to read tool specification", err, false)
+			return
+		}
+		if input.Headers, err = client.DeclaredHeaders(input.OperationID, input.Headers); err != nil {
+			respondWithError(w, http.StatusBadRequest, "unknown operation", err, false)
+			return
+		}
 	}
 
 	// Governance filters attached to the tool run on the way in, before the
@@ -2163,7 +2264,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	}
 	if err := switches.CheckLLMCredential(llm); err != nil {
 		respStatus = http.StatusBadGateway
-		respondWithError(w, http.StatusBadGateway, "LLM credential not usable", err, false)
+		respondWithError(w, http.StatusBadGateway, "LLM credential not usable: "+err.Error(), err, false)
 		return
 	}
 	r = r.WithContext(exempt.WithContext(r.Context()))
@@ -2193,6 +2294,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// Clear the Auth header, some vendors don't use it for auth and return error if its present(e.g Google AI)
 	r.Header.Del("Authorization")
 	upstreamReq.Header = r.Header.Clone()
+	// As the REST director: the client's credentials, account selectors,
+	// cookies and network details never reach the vendor.
+	p.stripClientHeaders(upstreamReq.Header)
 	// The length is upstreamReq.ContentLength; the caller's framing headers
 	// describe the body before any filter rewrote it.
 	upstreamReq.Header.Del("Content-Length")
@@ -2222,6 +2326,11 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	client := &http.Client{
 		Timeout:   p.config.llmTimeout(),
 		Transport: upstreamTransport,
+		// A vendor's redirect goes back to the client as it came, as on the
+		// REST path (httputil.ReverseProxy never follows one): following it
+		// would resend the request, credential included, to a host the
+		// outbound policy never checked.
+		CheckRedirect: neverFollowRedirects,
 	}
 	// From here every exit completes the stream for the response hooks; a
 	// transport error with no response does so with the status the client got.
@@ -2277,6 +2386,8 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	chunkIndex := 0
 	framer := newEventFramer(resp.Header.Get("Content-Type"))
 	dialect := streamDialect(requestFilterFormatFor(r, llm))
+	// A stream cut short is charged from what arrived (analyzeCutStream).
+	cut := cutStream{upstreamStatus: resp.StatusCode, contentType: resp.Header.Get("Content-Type"), contentEncoding: resp.Header.Get("Content-Encoding"), dialect: dialect}
 	// Streamed tool calls are held until classified only when a response
 	// guardrail scans tool calls (stream_toolcalls.go).
 	var hold *toolCallHold
@@ -2339,7 +2450,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 						isErr = true
 						blockedResponseBody := buildFilterBlockedAnalyticsBody(tcMsg, chunkIndex, fullResponse.String())
 						p.goAnalyzeFor(r, func() {
-							p.analyzeStreamingResponse(llm, app, upstreamReq, http.StatusBadRequest, blockedResponseBody, reqBody, responses, time.Now(), "")
+							p.analyzeCutStream(llm, app, upstreamReq, cut.because(cutBlocked), http.StatusBadRequest, blockedResponseBody, fullResponse.Bytes(), reqBody, responses)
 						})
 						sc.complete(http.StatusBadRequest, resp.Header, fullResponse.Bytes(), chunkIndex)
 						return
@@ -2370,7 +2481,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 					// Log with 400 status and include both the block reason and partial LLM response for audit trail
 					blockedResponseBody := buildFilterBlockedAnalyticsBody(blockMsg, chunkIndex, fullResponse.String())
 					p.goAnalyzeFor(r, func() {
-						p.analyzeStreamingResponse(llm, app, upstreamReq, http.StatusBadRequest, blockedResponseBody, reqBody, responses, time.Now(), "")
+						p.analyzeCutStream(llm, app, upstreamReq, cut.because(cutBlocked), http.StatusBadRequest, blockedResponseBody, fullResponse.Bytes(), reqBody, responses)
 					})
 					sc.complete(http.StatusBadRequest, resp.Header, fullResponse.Bytes(), chunkIndex)
 					return
@@ -2443,7 +2554,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				}
 				blockedResponseBody := buildFilterBlockedAnalyticsBody(tcMsg, chunkIndex, fullResponse.String())
 				p.goAnalyzeFor(r, func() {
-					p.analyzeStreamingResponse(llm, app, upstreamReq, http.StatusBadRequest, blockedResponseBody, reqBody, responses, time.Now(), "")
+					p.analyzeCutStream(llm, app, upstreamReq, cut.because(cutBlocked), http.StatusBadRequest, blockedResponseBody, fullResponse.Bytes(), reqBody, responses)
 				})
 				sc.complete(http.StatusBadRequest, resp.Header, fullResponse.Bytes(), chunkIndex)
 				return
@@ -2470,7 +2581,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			isErr = true
 			blockedResponseBody := buildFilterBlockedAnalyticsBody(blockMsg, chunkIndex, fullResponse.String())
 			p.goAnalyzeFor(r, func() {
-				p.analyzeStreamingResponse(llm, app, upstreamReq, http.StatusBadRequest, blockedResponseBody, reqBody, responses, time.Now(), "")
+				p.analyzeCutStream(llm, app, upstreamReq, cut.because(cutBlocked), http.StatusBadRequest, blockedResponseBody, fullResponse.Bytes(), reqBody, responses)
 			})
 			sc.complete(http.StatusBadRequest, resp.Header, fullResponse.Bytes(), chunkIndex)
 			return
@@ -2482,17 +2593,33 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			f.Flush()
 		}
 	}
+	if !isErr && !clientGone && !streamEnded(fullResponse.Bytes(), cut) {
+		// The upstream closed the stream cleanly but before its end event:
+		// it was cut short, as if the connection had broken.
+		log.Warn().Ctx(r.Context()).Str("vendor", string(llm.Vendor)).Msg("Upstream closed the stream before its end")
+		isErr = true
+	}
 	if !isErr {
 		markStreamTokensUsed(w, r, string(llm.Vendor), resp.Header.Get("Content-Encoding"), fullResponse.Bytes())
 		p.goAnalyzeFor(r, func() {
-			p.analyzeStreamingResponse(llm, app, withUpstreamContentType(upstreamReq, resp), resp.StatusCode, fullResponse.Bytes(), reqBody, responses, time.Now(), resp.Header.Get("Content-Encoding"))
+			if clientGone {
+				// The caller hung up, and the upstream was not read to its
+				// end: its usage event may not have arrived.
+				p.analyzeCutStream(llm, app, withUpstreamContentType(upstreamReq, resp), cut.because(cutClientGone), resp.StatusCode, nil, fullResponse.Bytes(), reqBody, responses)
+				return
+			}
+			analyzeEndedStream(p.gatewayService, llm, app, cut, fullResponse.Bytes(), reqBody, withUpstreamContentType(upstreamReq, resp), responses, time.Now())
 		})
 
 		// Execute OnStreamComplete hook for plugins (e.g., caching)
 		sc.complete(resp.StatusCode, resp.Header, fullResponse.Bytes(), chunkIndex)
 	} else {
 		// The upstream broke off mid-stream: the client has a truncated
-		// stream, which no cache may store.
+		// stream, which no cache may store. What it generated so far is
+		// still billed by the vendor, and charged here.
+		p.goAnalyzeFor(r, func() {
+			p.analyzeCutStream(llm, app, withUpstreamContentType(upstreamReq, resp), cut.because(cutUpstreamError), http.StatusBadGateway, nil, fullResponse.Bytes(), reqBody, responses)
+		})
 		sc.complete(http.StatusBadGateway, resp.Header, fullResponse.Bytes(), chunkIndex)
 	}
 }
@@ -2906,6 +3033,13 @@ func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models
 }
 func (p *Proxy) analyzeStreamingResponse(llm *models.LLM, app *models.App, req *http.Request, code int, fullResponse []byte, reqBody []byte, chunks [][]byte, timestamp time.Time, contentEncoding string) {
 	AnalyzeStreamingResponse(p.gatewayService, llm, app, code, fullResponse, reqBody, req, chunks, timestamp, contentEncoding)
+}
+
+// analyzeCutStream records a stream the gateway stopped reading before its
+// end (stream_usage.go): raw is what arrived, logCode and logBody what the
+// proxy log shows (logBody nil: the stream as it arrived).
+func (p *Proxy) analyzeCutStream(llm *models.LLM, app *models.App, req *http.Request, cut cutStream, logCode int, logBody, raw, reqBody []byte, chunks [][]byte) {
+	analyzeCutStream(p.gatewayService, llm, app, cut, logCode, logBody, raw, reqBody, req, chunks, time.Now())
 }
 func readBodyWithoutConsuming(r *http.Request) ([]byte, error) {
 	body, err := io.ReadAll(r.Body)
@@ -3461,19 +3595,20 @@ func (p *Proxy) getMCPServerForTool(toolModel *models.Tool, r *http.Request) (*M
 		}))
 	}
 
-	// Create both SSE and StreamableHTTP servers that will handle this tool's MCP format
-	// We need to get the host from the request to properly configure the servers
-	scheme := "http"
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-		scheme = "https"
-	}
-
-	host := r.Host
-	baseURL := fmt.Sprintf("%s://%s", scheme, host)
-
-	// Create SSE server for legacy support
+	// Create both SSE and StreamableHTTP servers that will handle this tool's MCP format.
+	// The SSE endpoint event is a relative URL, which the client resolves
+	// against the URL it connected to. The server is cached per tool, so a
+	// base URL taken from the first caller's Host would be handed to every
+	// later client (TAS-91, C-M8).
+	//
+	// mcp-go's DNS rebinding protection is off on both servers: it guards
+	// unauthenticated MCP servers on a developer's machine, while these
+	// routes require an App credential, and it would refuse every request a
+	// reverse proxy or sidecar on the same host forwards over loopback with
+	// the public Host header.
 	sseServer := server.NewSSEServer(mcpServer,
-		server.WithBaseURL(baseURL),
+		server.WithUseFullURLForMessageEndpoint(false),
+		server.WithSSEDisableLocalhostProtection(true),
 		server.WithDynamicBasePath(func(req *http.Request, sessionID string) string {
 			// This tells the server that its base path is /tools/{toolSlug}/mcp
 			return fmt.Sprintf("/tools/%s/mcp", toolSlug)
@@ -3481,7 +3616,7 @@ func (p *Proxy) getMCPServerForTool(toolModel *models.Tool, r *http.Request) (*M
 	)
 
 	// Create StreamableHTTP server for modern support
-	streamableServer := server.NewStreamableHTTPServer(mcpServer)
+	streamableServer := server.NewStreamableHTTPServer(mcpServer, server.WithDisableLocalhostProtection(true))
 
 	// Store in cache with version information
 	p.mcpServers[cacheKey] = &MCPServerCache{

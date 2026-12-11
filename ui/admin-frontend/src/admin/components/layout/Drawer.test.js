@@ -5,11 +5,16 @@ import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material/styles';
 import Drawer from './Drawer';
 import pubClient from '../../utils/pubClient';
+import { getMyProjectRoles } from '../../services/projectsService';
 import adminTheme from '../../theme';
 
 jest.mock('../../utils/pubClient', () => ({
   __esModule: true,
   default: { get: jest.fn() },
+}));
+jest.mock('../../services/projectsService', () => ({
+  ...jest.requireActual('../../services/projectsService'),
+  getMyProjectRoles: jest.fn(),
 }));
 let mockGranted = new Set(['*']);
 let mockWorkspaces = [];
@@ -80,6 +85,7 @@ describe('admin Drawer', () => {
     mockGranted = new Set(['*']);
     mockWorkspaces = [];
     pubClient.get.mockResolvedValue({ data: manifest });
+    getMyProjectRoles.mockResolvedValue([]);
     Object.defineProperty(window, 'localStorage', {
       value: { getItem: jest.fn(() => null), setItem: jest.fn(), removeItem: jest.fn(), clear: jest.fn() },
       configurable: true,
@@ -154,5 +160,42 @@ describe('admin Drawer', () => {
     renderDrawer();
     await waitFor(() => expect(pubClient.get).toHaveBeenCalled());
     await waitFor(() => expect(topLevelLabels()).toEqual([]));
+  });
+
+  describe('Projects for Project Leads and Coordinators', () => {
+    const withProjects = {
+      ...manifest,
+      admin: [
+        manifest.admin[0],
+        { id: 'access', text: 'Access', icon: 'users', items: [{ id: 'projects', text: 'Projects', path: '/admin/projects', permission: 'projects:read' }] },
+      ],
+    };
+
+    it('shows Projects to a role holder without projects read', async () => {
+      mockGranted = new Set();
+      pubClient.get.mockResolvedValue({ data: withProjects });
+      getMyProjectRoles.mockResolvedValue([{ project_id: 7, role: 'coordinator' }]);
+      renderDrawer();
+      await expandGroup('Access');
+      expect(await screen.findByText('Projects')).toBeInTheDocument();
+    });
+
+    it('hides Projects once the role is gone', async () => {
+      mockGranted = new Set();
+      pubClient.get.mockResolvedValue({ data: withProjects });
+      renderDrawer();
+      await screen.findByText('Overview');
+      await waitFor(() => expect(getMyProjectRoles).toHaveBeenCalled());
+      expect(topLevelLabels()).toEqual(['Overview']);
+    });
+
+    it('does not load project roles for a holder of projects read', async () => {
+      mockGranted = new Set(['projects:read']);
+      pubClient.get.mockResolvedValue({ data: withProjects });
+      renderDrawer();
+      await expandGroup('Access');
+      expect(await screen.findByText('Projects')).toBeInTheDocument();
+      expect(getMyProjectRoles).not.toHaveBeenCalled();
+    });
   });
 });

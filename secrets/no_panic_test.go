@@ -33,19 +33,19 @@ func TestDecryptMalformedInputReturnsError(t *testing.T) {
 func TestDecryptValueMalformedReturnsOriginal(t *testing.T) {
 	t.Setenv(midsommarSecret, "test-key")
 
-	// A "$ENC/" prefixed value whose payload is garbage must not panic and
-	// must fall back to returning the stored value untouched.
+	// A "$ENC/" prefixed value whose payload is garbage must not panic, and
+	// reads as RefusedCredential, never as the stored value (C-M4).
 	malformed := "$ENC/YWJj"
 	assert.NotPanics(t, func() {
 		got := DecryptValue(malformed)
-		assert.Equal(t, malformed, got)
+		assert.Equal(t, RefusedCredential, got)
 	})
 }
 
 func TestDecryptValueRoundTrip(t *testing.T) {
 	t.Setenv(midsommarSecret, "test-key")
 
-	enc := EncryptValue("super-secret")
+	enc := MustEncryptValue(t, "super-secret")
 	assert.NotEqual(t, "super-secret", enc)
 	assert.Equal(t, "super-secret", DecryptValue(enc))
 }

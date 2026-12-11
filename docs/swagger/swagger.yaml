@@ -1521,6 +1521,26 @@ definitions:
       type:
         type: string
     type: object
+  api.ChatSessionProjectBody:
+    properties:
+      data:
+        $ref: '#/definitions/api.ChatSessionProjectView'
+    type: object
+  api.ChatSessionProjectInput:
+    properties:
+      project_id:
+        description: |-
+          ProjectID is one of the caller's active memberships; null charges no
+          project.
+        type: integer
+    type: object
+  api.ChatSessionProjectView:
+    properties:
+      project_id:
+        type: integer
+      session_id:
+        type: string
+    type: object
   api.CloneRoleInput:
     description: Clone role input
     properties:
@@ -1539,6 +1559,24 @@ definitions:
         type: string
       no_apps_message:
         type: string
+      redirect_host:
+        type: string
+      redirect_kind:
+        description: |-
+          RedirectKind is https, loopback or custom_scheme (empty for a URI
+          registered before the redirect policy that it would now refuse).
+        type: string
+      redirect_uri:
+        description: |-
+          RedirectURI is where the authorization code goes on approval, and
+          RedirectHost its host (for a private-use scheme, the scheme and host).
+        type: string
+      redirect_warning:
+        description: |-
+          RedirectWarning is set for anything but https on a named host: a
+          loopback or custom-scheme redirect is received by whichever local
+          program listens on it.
+        type: boolean
       scopes:
         items:
           type: string
@@ -1546,13 +1584,6 @@ definitions:
     type: object
   api.CreateAppRequest:
     properties:
-      budget_period:
-        description: |-
-          BudgetPeriod is "monthly", "weekly", "daily" or "" (unset: the
-          team's period, else monthly).
-        type: string
-      budget_start_date:
-        type: string
       data_source_ids:
         items:
           type: integer
@@ -1576,11 +1607,14 @@ definitions:
         items:
           type: integer
         type: array
-      monthly_budget:
-        type: number
       name:
         type: string
       plugin_resources:
+        description: |-
+          No budget fields: a self-service App takes its owner's team default,
+          else DEFAULT_APP_BUDGET, and only an administrator sets its budget
+          (C-M9). monthly_budget, budget_start_date and budget_period in the
+          body are ignored.
         items:
           $ref: '#/definitions/api.PluginResourceInput'
         type: array
@@ -1884,6 +1918,14 @@ definitions:
         type: string
       type:
         type: string
+    type: object
+  api.DefaultProjectBody:
+    properties:
+      data:
+        properties:
+          default_project_id:
+            type: integer
+        type: object
     type: object
   api.DependencyListResponse:
     description: Dependency list response model
@@ -2422,6 +2464,11 @@ definitions:
         type: string
       name:
         type: string
+      owner_ids:
+        description: OwnerIDs are the team's owners (members), set on create and update.
+        items:
+          type: integer
+        type: array
       resource_version:
         description: The object's version (its last update, RFC 3339 to the microsecond);
           also the ETag of PUT and GET by external_id.
@@ -3029,6 +3076,11 @@ definitions:
       meta:
         $ref: '#/definitions/api.MCPPageMeta'
     type: object
+  api.MemberUsageBody:
+    properties:
+      data:
+        $ref: '#/definitions/projects.MemberUsage'
+    type: object
   api.MetadataSchemaInput:
     properties:
       data:
@@ -3275,10 +3327,78 @@ definitions:
       used:
         type: integer
     type: object
+  api.MyProjectAttributes:
+    properties:
+      budget_code:
+        type: string
+      budget_period:
+        type: string
+      budget_start_date:
+        type: string
+      created_at:
+        type: string
+      default_member_allocation:
+        type: number
+      description:
+        type: string
+      enforcement:
+        type: string
+      external_id:
+        type: string
+      managed_by:
+        type: string
+      monthly_budget:
+        type: number
+      name:
+        type: string
+      resource_version:
+        description: The object's version (its last update, RFC 3339 to the microsecond);
+          also the ETag of PUT and GET by external_id.
+        type: string
+      status:
+        type: string
+      updated_at:
+        type: string
+      workspace_id:
+        type: integer
+    type: object
   api.MyProjectBody:
     properties:
       data:
         $ref: '#/definitions/api.MyProjectView'
+    type: object
+  api.MyProjectResponse:
+    properties:
+      attributes:
+        $ref: '#/definitions/api.MyProjectAttributes'
+      id:
+        type: string
+      type:
+        type: string
+    type: object
+  api.MyProjectUsage:
+    properties:
+      ceiling_mixed_currency:
+        type: boolean
+      ceiling_percentage:
+        description: |-
+          CeilingPercentage is the project's spend this period as a percent of
+          its budget ceiling: nil without a ceiling, when spend is not tracked,
+          or when the period mixes currencies (CeilingMixedCurrency).
+        type: number
+      project_id:
+        type: integer
+      spend_tracked:
+        type: boolean
+      usage:
+        allOf:
+        - $ref: '#/definitions/api.AppUsageSummary'
+        description: Usage is nil while the membership has no member App.
+    type: object
+  api.MyProjectUsageBody:
+    properties:
+      data:
+        $ref: '#/definitions/api.MyProjectUsage'
     type: object
   api.MyProjectView:
     properties:
@@ -3291,7 +3411,7 @@ definitions:
       joined_at:
         type: string
       project:
-        $ref: '#/definitions/api.ProjectResponse'
+        $ref: '#/definitions/api.MyProjectResponse'
       role:
         type: string
       status:
@@ -3463,6 +3583,17 @@ definitions:
         additionalProperties: true
         type: object
     type: object
+  api.OlderProjectEdgesBody:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/services.OlderProjectEdge'
+        type: array
+      without_personal_keys:
+        items:
+          $ref: '#/definitions/services.OlderProjectEdge'
+        type: array
+    type: object
   api.OperationInput:
     description: Operation input model
     properties:
@@ -3488,6 +3619,11 @@ definitions:
           type: string
         type: array
     type: object
+  api.OrgOverviewBody:
+    properties:
+      data:
+        $ref: '#/definitions/projects.OrgOverview'
+    type: object
   api.PermissionCatalogueResponse:
     description: Permission catalogue
     properties:
@@ -3510,6 +3646,21 @@ definitions:
           Version changes whenever a plugin registers or removes permission
           resources, so clients can tell a cached catalogue is stale.
         type: integer
+    type: object
+  api.PersonalKeyBody:
+    properties:
+      data:
+        $ref: '#/definitions/projects.PersonalKey'
+    type: object
+  api.PersonalKeyCreateBody:
+    properties:
+      data:
+        properties:
+          default_project_id:
+            type: integer
+        required:
+        - default_project_id
+        type: object
     type: object
   api.PluginListResponse:
     properties:
@@ -3715,6 +3866,13 @@ definitions:
               identity_handler_config:
                 additionalProperties: true
                 type: object
+              link_existing_users:
+                description: |-
+                  LinkExistingUsers lets a sign-in through this profile take
+                  over an existing local account with the same email that no
+                  profile has claimed. Omitted: false on create, unchanged on
+                  update.
+                type: boolean
               matched_policy_id:
                 type: string
               name:
@@ -3803,6 +3961,8 @@ definitions:
           identity_handler_config:
             additionalProperties: true
             type: object
+          link_existing_users:
+            type: boolean
           login_url:
             type: string
           matched_policy_id:
@@ -3867,6 +4027,11 @@ definitions:
             type: integer
         type: object
     type: object
+  api.ProjectAssetImpactBody:
+    properties:
+      data:
+        $ref: '#/definitions/projects.AssetImpact'
+    type: object
   api.ProjectAssetsBody:
     properties:
       data:
@@ -3907,6 +4072,11 @@ definitions:
         type: string
       workspace_id:
         type: integer
+    type: object
+  api.ProjectBudgetBody:
+    properties:
+      data:
+        $ref: '#/definitions/projects.BudgetReport'
     type: object
   api.ProjectInboxBody:
     properties:
@@ -4064,49 +4234,15 @@ definitions:
           $ref: '#/definitions/projects.Member'
         type: array
     type: object
-  api.ProjectResponse:
+  api.ProjectOverviewBody:
     properties:
-      attributes:
-        $ref: '#/definitions/api.ProjectResponseAttributes'
-      id:
-        type: string
-      type:
-        type: string
+      data:
+        $ref: '#/definitions/projects.ProjectOverview'
     type: object
-  api.ProjectResponseAttributes:
+  api.ProjectPendingPushBody:
     properties:
-      budget_code:
-        type: string
-      budget_period:
-        type: string
-      budget_start_date:
-        type: string
-      created_at:
-        type: string
-      default_member_allocation:
-        type: number
-      description:
-        type: string
-      enforcement:
-        type: string
-      external_id:
-        type: string
-      managed_by:
-        type: string
-      monthly_budget:
-        type: number
-      name:
-        type: string
-      resource_version:
-        description: The object's version (its last update, RFC 3339 to the microsecond);
-          also the ETag of PUT and GET by external_id.
-        type: string
-      status:
-        type: string
-      updated_at:
-        type: string
-      workspace_id:
-        type: integer
+      data:
+        $ref: '#/definitions/projects.PendingPush'
     type: object
   api.ProjectRolesBody:
     properties:
@@ -4357,6 +4493,7 @@ definitions:
       redirect_uris:
         items:
           type: string
+        minItems: 1
         type: array
       response_types:
         items:
@@ -4894,6 +5031,349 @@ definitions:
       name:
         type: string
     type: object
+  api.SpendAnomalyAcknowledgeInput:
+    properties:
+      data:
+        properties:
+          attributes:
+            properties:
+              reason:
+                type: string
+            type: object
+        type: object
+    type: object
+  api.SpendAnomalyActionInput:
+    properties:
+      data:
+        properties:
+          attributes:
+            properties:
+              action:
+                description: Action is acknowledge, resolve or expected.
+                type: string
+              reason:
+                description: Reason is recorded with the action and carried in its
+                  event.
+                type: string
+            type: object
+        type: object
+    type: object
+  api.SpendAnomalyAttributes:
+    properties:
+      action_reason:
+        type: string
+      actor_id:
+        description: |-
+          ActorID and ActionReason are the last action's (0 and "" for the
+          detector).
+        type: integer
+      actual:
+        type: number
+      band_upper:
+        type: number
+      budget:
+        $ref: '#/definitions/models.SpendAnomalyBudget'
+      confidence:
+        type: string
+      contributors:
+        description: |-
+          Contributors are the top 3 by excess. For a caller without a global
+          read of Apps, an LLM, Team or org anomaly (traffic from several
+          Workspaces) leaves out the identifying ones (dimensions app, user,
+          on_behalf_of and acting_agent); contributors_redacted is then true if
+          any were left out.
+        items:
+          $ref: '#/definitions/models.SpendAnomalyContributor'
+        type: array
+      contributors_redacted:
+        type: boolean
+      currency:
+        type: string
+      deviation_pct:
+        description: DeviationPct is null for new activity on an idle scope.
+        type: number
+      driver:
+        type: string
+      excess:
+        type: number
+      expected:
+        type: number
+      floor:
+        type: number
+      granularity:
+        type: string
+      metric:
+        description: Metric is cost, tokens or requests.
+        type: string
+      new_activity:
+        type: boolean
+      opened_at:
+        type: string
+      projected:
+        type: number
+      related_scopes:
+        items:
+          $ref: '#/definitions/models.SpendAnomalyRelatedScope'
+        type: array
+      resolve_reason:
+        type: string
+      resolved_at:
+        type: string
+      scope_external_id:
+        type: string
+      scope_id:
+        type: integer
+      scope_name:
+        type: string
+      scope_type:
+        type: string
+      severity:
+        type: string
+      status:
+        description: Status is open, acknowledged, expected or resolved.
+        type: string
+      type:
+        description: Type is hourly, daily, early_signal or new_spender.
+        type: string
+      unpriced:
+        type: boolean
+      updated_at:
+        type: string
+      window_end:
+        type: string
+      window_start:
+        type: string
+    type: object
+  api.SpendAnomalyDetailResponse:
+    properties:
+      attributes:
+        $ref: '#/definitions/api.SpendAnomalyAttributes'
+      id:
+        type: string
+      links:
+        $ref: '#/definitions/api.SpendAnomalyLinks'
+      series:
+        items:
+          $ref: '#/definitions/spendanomaly.SeriesPoint'
+        type: array
+      type:
+        type: string
+    type: object
+  api.SpendAnomalyFloorOverrideInput:
+    properties:
+      daily:
+        type: number
+      hourly:
+        type: number
+    type: object
+  api.SpendAnomalyFloorsResponse:
+    properties:
+      daily:
+        type: number
+      hourly:
+        type: number
+      source:
+        type: string
+    type: object
+  api.SpendAnomalyLinks:
+    properties:
+      analytics:
+        type: string
+      request_logs:
+        type: string
+    type: object
+  api.SpendAnomalyListResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.SpendAnomalyResponse'
+        type: array
+      meta:
+        properties:
+          page_number:
+            type: integer
+          page_size:
+            type: integer
+          total_count:
+            type: integer
+          total_pages:
+            type: integer
+        type: object
+    type: object
+  api.SpendAnomalyMuteAttributes:
+    properties:
+      ends_at:
+        description: EndsAt must be after StartsAt.
+        type: string
+      external_id:
+        description: 'Caller-defined stable identifier: lowercase letters, digits,
+          ''.'', ''_'', ''/'' and ''-'', 1-253 characters. Fixed once set.'
+        type: string
+      managed_by:
+        description: The tool that manages the object (e.g. tyk-operator), at most
+          64 characters.
+        type: string
+      reason:
+        description: Reason is required.
+        type: string
+      scope_id:
+        description: ScopeID is the App, LLM or Team id; 0 for org.
+        type: integer
+      scope_type:
+        description: ScopeType is app, llm, team (Enterprise with a valid license)
+          or org.
+        type: string
+      starts_at:
+        description: StartsAt may be up to a minute in the past; omitted is now.
+        type: string
+    type: object
+  api.SpendAnomalyMuteInput:
+    properties:
+      data:
+        properties:
+          attributes:
+            $ref: '#/definitions/api.SpendAnomalyMuteAttributes'
+        type: object
+    type: object
+  api.SpendAnomalyMuteListResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.SpendAnomalyMuteResponse'
+        type: array
+      meta:
+        properties:
+          page_number:
+            type: integer
+          page_size:
+            type: integer
+          total_count:
+            type: integer
+          total_pages:
+            type: integer
+        type: object
+    type: object
+  api.SpendAnomalyMuteResponse:
+    properties:
+      attributes:
+        properties:
+          cancelled_at:
+            type: string
+          created_at:
+            type: string
+          created_by:
+            type: integer
+          ends_at:
+            type: string
+          external_id:
+            type: string
+          managed_by:
+            type: string
+          reason:
+            type: string
+          resource_version:
+            description: The object's version (its last update, RFC 3339 to the microsecond);
+              also the ETag of PUT and GET by external_id.
+            type: string
+          scope_id:
+            type: integer
+          scope_name:
+            description: |-
+              ScopeName is the App's, LLM's or Team's current name; empty
+              for org or a deleted object.
+            type: string
+          scope_type:
+            type: string
+          starts_at:
+            type: string
+          status:
+            description: Status is scheduled, active, ended or cancelled.
+            type: string
+        type: object
+      id:
+        type: string
+      type:
+        type: string
+    type: object
+  api.SpendAnomalyResponse:
+    properties:
+      attributes:
+        $ref: '#/definitions/api.SpendAnomalyAttributes'
+      id:
+        type: string
+      type:
+        type: string
+    type: object
+  api.SpendAnomalySettingsAttributes:
+    properties:
+      enabled:
+        description: |-
+          Enabled switches evaluation; switching it on starts at the latest
+          window, with no alerts for the time it was off (EC-23). Required.
+        type: boolean
+      external_id:
+        description: 'Caller-defined stable identifier: lowercase letters, digits,
+          ''.'', ''_'', ''/'' and ''-'', 1-253 characters. Fixed once set.'
+        type: string
+      floor_overrides:
+        additionalProperties:
+          $ref: '#/definitions/api.SpendAnomalyFloorOverrideInput'
+        description: |-
+          FloorOverrides is keyed by currency (USD); an override must be
+          greater than 0, and null clears it (EC-42).
+        type: object
+      managed_by:
+        description: The tool that manages the object (e.g. tyk-operator), at most
+          64 characters.
+        type: string
+      sensitivity:
+        description: Sensitivity is low, medium (default) or high.
+        type: string
+    type: object
+  api.SpendAnomalySettingsInput:
+    properties:
+      data:
+        properties:
+          attributes:
+            $ref: '#/definitions/api.SpendAnomalySettingsAttributes'
+        type: object
+    type: object
+  api.SpendAnomalySettingsResponse:
+    properties:
+      attributes:
+        properties:
+          enabled:
+            type: boolean
+          external_id:
+            type: string
+          floor_overrides:
+            additionalProperties:
+              $ref: '#/definitions/models.SpendAnomalyFloorOverride'
+            type: object
+          floors_in_effect:
+            additionalProperties:
+              $ref: '#/definitions/api.SpendAnomalyFloorsResponse'
+            description: FloorsInEffect are the floors of the last run per currency.
+            type: object
+          managed_by:
+            type: string
+          resource_version:
+            description: The object's version (its last update, RFC 3339 to the microsecond);
+              also the ETag of PUT and GET by external_id.
+            type: string
+          sensitivity:
+            type: string
+          warming_up:
+            description: |-
+              WarmingUp is true while the spend history is still being rolled
+              up, so baselines are short.
+            type: boolean
+        type: object
+      id:
+        type: string
+      type:
+        type: string
+    type: object
   api.SubmitConsentInput:
     properties:
       auth_req_id:
@@ -4966,7 +5446,12 @@ definitions:
         additionalProperties:
           type: string
         type: object
+      allow_any_audience:
+        type: boolean
       audience:
+        description: |-
+          Audience is required unless AllowAnyAudience is set, which accepts
+          tokens the identity provider minted for any service.
         type: string
       ca_bundle:
         description: |-
@@ -5026,8 +5511,17 @@ definitions:
           type: string
         description: AdditionalClaims must match exactly; names may be dot paths.
         type: object
+      allow_any_audience:
+        description: |-
+          AllowAnyAudience lets the issuer have no Audience, so a token minted
+          by the identity provider for any other service is accepted. Issuers
+          stored without an audience before 2.4.0 have it set
+          (BackfillTokenIssuerAudienceWaiver).
+        type: boolean
       audience:
-        description: Audience is checked against aud when set.
+        description: |-
+          Audience is checked against aud when set. It is required unless
+          AllowAnyAudience is set (E-L1).
         type: string
       ca_bundle:
         description: CABundle is an optional PEM bundle trusted for the issuer's endpoints.
@@ -5484,6 +5978,11 @@ definitions:
           type:
             type: string
         type: object
+    type: object
+  api.UserProjectsBody:
+    properties:
+      data:
+        $ref: '#/definitions/projects.UserProjects'
     type: object
   api.UserResponse:
     description: User response model
@@ -7701,6 +8200,42 @@ definitions:
       type:
         type: string
     type: object
+  models.SpendAnomalyBudget:
+    properties:
+      has_budget:
+        type: boolean
+      limit:
+        type: number
+      pct_used:
+        type: number
+    type: object
+  models.SpendAnomalyContributor:
+    properties:
+      actual:
+        type: number
+      dimension:
+        type: string
+      expected:
+        type: number
+      value:
+        type: string
+    type: object
+  models.SpendAnomalyFloorOverride:
+    properties:
+      daily:
+        type: number
+      hourly:
+        type: number
+    type: object
+  models.SpendAnomalyRelatedScope:
+    properties:
+      id:
+        type: integer
+      name:
+        type: string
+      type:
+        type: string
+    type: object
   models.TeamCostRow:
     properties:
       cost:
@@ -8204,6 +8739,30 @@ definitions:
       url_masked:
         type: boolean
     type: object
+  projects.AccessRow:
+    properties:
+      id:
+        type: string
+      members:
+        description: |-
+          Members is how many active members hold it (every active member's
+          App carries the project's assets).
+        type: integer
+      name:
+        description: Name is filled on reads; ignored on writes.
+        type: string
+      privacy_score:
+        description: |-
+          PrivacyScore of an LLM, tool or datasource (nil for other types or an
+          asset deleted since).
+        type: integer
+      since:
+        description: Since is when the asset entered the project's set as it is now.
+        type: string
+      type:
+        description: models.ProjectAsset*
+        type: string
+    type: object
   projects.Asset:
     properties:
       id:
@@ -8214,6 +8773,104 @@ definitions:
       type:
         description: models.ProjectAsset*
         type: string
+    type: object
+  projects.AssetImpact:
+    properties:
+      added:
+        items:
+          $ref: '#/definitions/projects.Asset'
+        type: array
+      edge_apps:
+        type: integer
+      member_apps:
+        type: integer
+      namespaces:
+        items:
+          type: string
+        type: array
+      removed:
+        items:
+          $ref: '#/definitions/projects.Asset'
+        type: array
+    type: object
+  projects.BudgetReport:
+    properties:
+      allocated:
+        type: number
+      archived:
+        type: boolean
+      blocking:
+        description: 'Blocking: the project hard-blocks and its Apps are being refused.'
+        type: boolean
+      budget_code:
+        type: string
+      budget_period:
+        description: stored value; "" is monthly
+        type: string
+      budget_start_date:
+        type: string
+      chat_spent:
+        type: number
+      default_member_allocation:
+        type: number
+      enforcement:
+        type: string
+      managed:
+        type: boolean
+      members:
+        items:
+          $ref: '#/definitions/projects.MemberBudget'
+        type: array
+      mixed_currency:
+        type: boolean
+      monthly_budget:
+        type: number
+      name:
+        type: string
+      over_allocated:
+        type: boolean
+      over_budget:
+        type: boolean
+      period_end:
+        type: string
+      period_start:
+        type: string
+      project_id:
+        type: integer
+      spent:
+        description: |-
+          Spent is all spend charged to the project this period (API and chat,
+          deleted Apps included); ChatSpent is the chat part.
+        type: number
+      spent_by_currency:
+        additionalProperties:
+          type: number
+        description: |-
+          SpentByCurrency splits Spent by currency; MixedCurrency is set when
+          there is more than one (enforcement then refuses, as team budgets).
+        type: object
+      status:
+        type: string
+      unallocated:
+        description: negative when over-allocated
+        type: number
+      usage:
+        description: percent of MonthlyBudget
+        type: number
+    type: object
+  projects.DailyPoint:
+    properties:
+      date:
+        description: YYYY-MM-DD
+        type: string
+      requests:
+        type: integer
+      spent:
+        additionalProperties:
+          type: number
+        type: object
+      total_tokens:
+        type: integer
     type: object
   projects.Key:
     properties:
@@ -8298,6 +8955,38 @@ definitions:
       user_id:
         type: integer
     type: object
+  projects.MemberRow:
+    properties:
+      allocation:
+        description: |-
+          Allocation is the effective allocation (nil: no limit); OnDefault
+          says whether it is the project's default.
+        type: number
+      app_id:
+        type: integer
+      email:
+        type: string
+      member_usage:
+        description: MemberUsage is Spent as a percent of Allocation (0 without one).
+        type: number
+      name:
+        type: string
+      on_default:
+        type: boolean
+      range:
+        $ref: '#/definitions/projects.Usage'
+      share:
+        description: |-
+          Share is the member's part of the project's range spend in percent;
+          nil when either is in several currencies.
+        type: number
+      spent:
+        type: number
+      status:
+        type: string
+      user_id:
+        type: integer
+    type: object
   projects.MemberUpdate:
     properties:
       allocation:
@@ -8309,6 +8998,314 @@ definitions:
         description: UseDefault drops the member's override (back to the default).
         type: boolean
     type: object
+  projects.MemberUsage:
+    properties:
+      allocation:
+        description: |-
+          Allocation is the effective allocation (nil: no limit); PeriodSpent
+          and PeriodUsage are this period's spend and its percent of it.
+        type: number
+      app_id:
+        type: integer
+      daily:
+        items:
+          $ref: '#/definitions/projects.DailyPoint'
+        type: array
+      email:
+        type: string
+      end:
+        type: string
+      models:
+        items:
+          $ref: '#/definitions/projects.ModelRow'
+        type: array
+      name:
+        type: string
+      on_default:
+        type: boolean
+      period_end:
+        type: string
+      period_spent:
+        type: number
+      period_start:
+        type: string
+      period_usage:
+        type: number
+      project_id:
+        type: integer
+      range:
+        $ref: '#/definitions/projects.Usage'
+      start:
+        type: string
+      status:
+        type: string
+      user_id:
+        type: integer
+    type: object
+  projects.ModelRow:
+    properties:
+      api_spent:
+        additionalProperties:
+          type: number
+        type: object
+      avg_cost_per_request:
+        additionalProperties:
+          type: number
+        description: AvgCostPerRequest by currency.
+        type: object
+      cache_read_tokens:
+        type: integer
+      cache_write_tokens:
+        type: integer
+      chat_spent:
+        additionalProperties:
+          type: number
+        type: object
+      last_active:
+        description: LastActive is the time of the latest record (nil without one).
+        type: string
+      llm_id:
+        type: integer
+      llm_name:
+        type: string
+      model:
+        type: string
+      prompt_tokens:
+        type: integer
+      requests:
+        type: integer
+      response_tokens:
+        type: integer
+      spent:
+        additionalProperties:
+          type: number
+        type: object
+      total_tokens:
+        type: integer
+    type: object
+  projects.OrgOverview:
+    properties:
+      blocking:
+        type: integer
+      end:
+        type: string
+      in_projects:
+        additionalProperties:
+          type: number
+        description: InProjects is the range spend of the projects listed.
+        type: object
+      over_budget:
+        description: OverBudget and Blocking count the listed projects with that flag.
+        type: integer
+      pending_pushes:
+        description: |-
+          PendingPushes counts the listed projects with an App change no edge
+          has yet (MemberApps.PendingProjectCounts): an administrator's push
+          is pending, and each project's pending-push view lists the Apps.
+        type: integer
+      projects:
+        items:
+          $ref: '#/definitions/projects.ProjectOverviewRow'
+        type: array
+      start:
+        type: string
+      total:
+        additionalProperties:
+          type: number
+        type: object
+      unattributed:
+        additionalProperties:
+          type: number
+        description: |-
+          Unattributed (spend charged to no project) and Total (all spend) are
+          shown only to callers who read every project (null otherwise); then
+          InProjects + Unattributed = Total.
+        type: object
+    type: object
+  projects.PendingApp:
+    properties:
+      app_id:
+        type: integer
+      at:
+        type: string
+      change:
+        description: |-
+          Change is created, updated or deleted (services.PendingChange*), as
+          of the latest change among Namespaces; At is when.
+        type: string
+      member:
+        description: 'Member: a member App; otherwise an ordinary App pinned to the
+          project.'
+        type: boolean
+      name:
+        type: string
+      namespaces:
+        description: Namespaces are the edge namespaces (canonical) that have not
+          had it.
+        items:
+          type: string
+        type: array
+    type: object
+  projects.PendingPush:
+    properties:
+      apps:
+        items:
+          $ref: '#/definitions/projects.PendingApp'
+        type: array
+      namespaces:
+        description: |-
+          Namespaces lists every namespace with a pending App (canonical,
+          sorted).
+        items:
+          type: string
+        type: array
+      project_id:
+        type: integer
+      workspace_id:
+        type: integer
+    type: object
+  projects.PeriodFigures:
+    properties:
+      allocated:
+        type: number
+      blocking:
+        type: boolean
+      budget_period:
+        type: string
+      enforcement:
+        type: string
+      forecast:
+        description: 'Forecast: see Forecast; also nil when the period mixes currencies.'
+        type: number
+      mixed_currency:
+        type: boolean
+      monthly_budget:
+        type: number
+      over_allocated:
+        type: boolean
+      over_budget:
+        type: boolean
+      period_end:
+        type: string
+      period_start:
+        type: string
+      spent:
+        type: number
+      spent_by_currency:
+        additionalProperties:
+          type: number
+        type: object
+      unallocated:
+        type: number
+      usage:
+        type: number
+    type: object
+  projects.PersonalKey:
+    properties:
+      active:
+        type: boolean
+      credential_id:
+        type: integer
+      default_project_id:
+        type: integer
+      eligible:
+        type: boolean
+      key_id:
+        type: string
+      last_used_at:
+        type: string
+      secret:
+        type: string
+      suspended_reason:
+        type: string
+    type: object
+  projects.ProjectOverview:
+    properties:
+      access:
+        items:
+          $ref: '#/definitions/projects.AccessRow'
+        type: array
+      active_members:
+        type: integer
+      budget:
+        $ref: '#/definitions/projects.BudgetReport'
+      by_member_daily:
+        items:
+          $ref: '#/definitions/projects.SeriesStack'
+        type: array
+      by_model_daily:
+        items:
+          $ref: '#/definitions/projects.SeriesStack'
+        type: array
+      cost_per_active_member:
+        additionalProperties:
+          type: number
+        description: |-
+          CostPerActiveMember is the range spend per active member, by currency
+          (empty without active members).
+        type: object
+      daily:
+        items:
+          $ref: '#/definitions/projects.DailyPoint'
+        type: array
+      end:
+        type: string
+      members:
+        items:
+          $ref: '#/definitions/projects.MemberRow'
+        type: array
+      models:
+        items:
+          $ref: '#/definitions/projects.ModelRow'
+        type: array
+      period:
+        allOf:
+        - $ref: '#/definitions/projects.PeriodFigures'
+        description: Period adds the forecast to the budget report's tiles.
+      project_id:
+        type: integer
+      range:
+        $ref: '#/definitions/projects.Usage'
+      start:
+        type: string
+      total_members:
+        type: integer
+    type: object
+  projects.ProjectOverviewRow:
+    properties:
+      active_members:
+        type: integer
+      archived:
+        type: boolean
+      budget_code:
+        type: string
+      daily:
+        items:
+          $ref: '#/definitions/projects.DailyPoint'
+        type: array
+      name:
+        type: string
+      period:
+        $ref: '#/definitions/projects.PeriodFigures'
+      project_id:
+        type: integer
+      range:
+        allOf:
+        - $ref: '#/definitions/projects.Usage'
+        description: Range is the range's figures (Spent repeated, tokens, requests).
+      spent:
+        additionalProperties:
+          type: number
+        description: range, by currency
+        type: object
+      status:
+        type: string
+      total_members:
+        description: not removed
+        type: integer
+      workspace_id:
+        type: integer
+    type: object
   projects.RoleAssignment:
     properties:
       email:
@@ -8317,6 +9314,86 @@ definitions:
         type: string
       role:
         description: models.ProjectRoleLead or ProjectRoleCoordinator
+        type: string
+      user_id:
+        type: integer
+    type: object
+  projects.SeriesStack:
+    properties:
+      daily:
+        items:
+          $ref: '#/definitions/projects.DailyPoint'
+        type: array
+      key:
+        type: string
+      label:
+        type: string
+    type: object
+  projects.Usage:
+    properties:
+      api_spent:
+        additionalProperties:
+          type: number
+        type: object
+      cache_read_tokens:
+        type: integer
+      cache_write_tokens:
+        type: integer
+      chat_spent:
+        additionalProperties:
+          type: number
+        type: object
+      last_active:
+        description: LastActive is the time of the latest record (nil without one).
+        type: string
+      prompt_tokens:
+        type: integer
+      requests:
+        type: integer
+      response_tokens:
+        type: integer
+      spent:
+        additionalProperties:
+          type: number
+        type: object
+      total_tokens:
+        type: integer
+    type: object
+  projects.UserProjectRow:
+    properties:
+      app_id:
+        type: integer
+      budget_code:
+        type: string
+      name:
+        type: string
+      project_id:
+        type: integer
+      range:
+        $ref: '#/definitions/projects.Usage'
+      status:
+        description: the membership's
+        type: string
+    type: object
+  projects.UserProjects:
+    properties:
+      end:
+        type: string
+      outside:
+        $ref: '#/definitions/projects.Usage'
+      outside_spent:
+        additionalProperties:
+          type: number
+        description: |-
+          OutsideSpent is the user's range spend charged to no project (their
+          own Apps and chat), shown only to callers who read every project
+          (null otherwise).
+        type: object
+      projects:
+        items:
+          $ref: '#/definitions/projects.UserProjectRow'
+        type: array
+      start:
         type: string
       user_id:
         type: integer
@@ -8629,6 +9706,17 @@ definitions:
         description: Total counts every dependent, including Hidden ones.
         type: integer
     type: object
+  services.OlderProjectEdge:
+    properties:
+      edge_id:
+        type: string
+      namespace:
+        type: string
+      status:
+        type: string
+      version:
+        type: string
+    type: object
   services.PendingChange:
     properties:
       at:
@@ -8826,6 +9914,17 @@ definitions:
       released_at:
         type: string
       version:
+        type: string
+    type: object
+  spendanomaly.SeriesPoint:
+    properties:
+      actual:
+        type: number
+      band_upper:
+        type: number
+      expected:
+        type: number
+      hour:
         type: string
     type: object
   sso.NonceTokenRequest:
@@ -11242,6 +12341,114 @@ paths:
       summary: Get most used LLM models
       tags:
       - Analytics
+  /analytics/projects/{id}/members/{user_id}:
+    get:
+      description: 'One member''s figures in the project (their member App''s): allocation
+        and this period''s spend and use, and for the range spend, tokens and requests,
+        a daily series and the models used. Any membership status (a removed member
+        keeps their history); a user who was never a member answers 404. Range at
+        most 366 days, default the 30 days up to end_date (else today). Projects read,
+        or a Lead/Coordinator role on the project. Enterprise.'
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: User ID
+        in: path
+        name: user_id
+        required: true
+        type: integer
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        type: string
+      - description: End date (YYYY-MM-DD, inclusive)
+        in: query
+        name: end_date
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.MemberUsageBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: A member's usage in a project
+      tags:
+      - Analytics
+  /analytics/projects/{id}/overview:
+    get:
+      description: 'The project''s budget report and period tiles (spend from the
+        enforcement tracker, forecast after 48 hours of the period, allocated, flags),
+        active and total members, cost per active member, and for the range: spend
+        (API and chat), token mix and requests, the daily series also stacked by model
+        and by member (top 5, then other), the members table (allocation, period spend
+        and use, range figures, share of the project''s spend), spend by model and
+        LLM, and the access snapshot (assets with privacy score, members holding them,
+        since when). Range at most 366 days, default the 30 days up to end_date (else
+        today). Projects read, or a Lead/Coordinator role on the project. Enterprise.'
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        type: string
+      - description: End date (YYYY-MM-DD, inclusive)
+        in: query
+        name: end_date
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectOverviewBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: A project's Overview
+      tags:
+      - Analytics
   /analytics/projects/export/chargeback:
     get:
       description: 'Spend charged to projects per period and budget code (optionally
@@ -11338,6 +12545,55 @@ paths:
       security:
       - BearerAuth: []
       summary: Spend record export for projects
+      tags:
+      - Analytics
+  /analytics/projects/overview:
+    get:
+      description: 'Spend in projects against unattributed spend for the range, the
+        number of projects over budget and blocking, and one row per project the caller
+        may read: budget code, Workspace, the range''s spend (by currency), tokens
+        and requests with a daily series, and the current budget period (spend from
+        the enforcement tracker, ceiling, forecast after 48 hours of the period, allocated,
+        flags) with active and total members. Unattributed and total spend are shown
+        only to callers who read every project (then in_projects + unattributed =
+        total); otherwise null. Range at most 366 days, default the 30 days up to
+        end_date (else today). Projects read, or a Lead/Coordinator role (their projects
+        only). Enterprise.'
+      parameters:
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        type: string
+      - description: End date (YYYY-MM-DD, inclusive)
+        in: query
+        name: end_date
+        type: string
+      - description: Only the projects of this Workspace
+        in: query
+        name: workspace_id
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.OrgOverviewBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Organisation overview of projects
       tags:
       - Analytics
   /analytics/proxy-logs-for-app:
@@ -11901,6 +13157,52 @@ paths:
           schema:
             $ref: '#/definitions/models.ErrorResponse'
       summary: Get token usage and cost data with flexible filtering
+      tags:
+      - Analytics
+  /analytics/users/{id}/projects:
+    get:
+      description: The user's figures (their member App's) in each project the caller
+        may read where they are or were a member, for the range; their spend outside
+        projects (own Apps and chat) only for callers who read every project (null
+        otherwise). A user with no membership the caller may read answers 404. Range
+        at most 366 days, default the 30 days up to end_date (else today). Projects
+        read, or a Lead/Coordinator role (their projects only). Enterprise.
+      parameters:
+      - description: User ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        type: string
+      - description: End date (YYYY-MM-DD, inclusive)
+        in: query
+        name: end_date
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.UserProjectsBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: A user's spend across projects
       tags:
       - Analytics
   /analytics/vendor-usage:
@@ -15690,6 +16992,80 @@ paths:
       summary: Update the name of a chat history record
       tags:
       - chat-history
+  /common/chat-sessions/{session_id}/project:
+    get:
+      description: The project the session's chat spend is charged to (null for none).
+      parameters:
+      - description: Chat session ID
+        in: path
+        name: session_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ChatSessionProjectBody'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: A chat session's project
+      tags:
+      - chat
+    put:
+      consumes:
+      - application/json
+      description: Charges the session's chat spend from now on to one of the caller's
+        projects (an active membership of an active project), or to none with project_id
+        null. Chat is not budget-checked; the project only attributes the chat records.
+        A project the caller is not a member of answers 403 project_not_allowed (also
+        project_archived, membership_suspended). Enterprise for a project (402 in
+        Community Edition); null is always accepted.
+      parameters:
+      - description: Chat session ID
+        in: path
+        name: session_id
+        required: true
+        type: string
+      - description: The project
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.ChatSessionProjectInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ChatSessionProjectBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Charge a chat session to a project
+      tags:
+      - chat
   /common/chats/{id}/defaults:
     get:
       consumes:
@@ -15967,6 +17343,146 @@ paths:
       summary: Dismiss a notice
       tags:
       - common
+  /common/personal-key:
+    delete:
+      description: The key stops working at once. Enterprise.
+      responses:
+        "204":
+          description: No Content
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Revoke my personal key
+      tags:
+      - portal
+    get:
+      description: The caller's personal key (shown again, as App keys are), default
+        project and eligibility. Without a key the key fields are empty. A suspended
+        key carries suspended_reason (personal_keys_disabled or too_few_memberships)
+        and resumes by itself. Enterprise.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.PersonalKeyBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: My personal key
+      tags:
+      - portal
+    post:
+      consumes:
+      - application/json
+      description: Needs personal keys on and active membership of at least two projects
+        (403 otherwise), and a default project among them (400). One per user (409).
+        Enterprise.
+      parameters:
+      - description: Default project
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.PersonalKeyCreateBody'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.PersonalKeyBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create my personal key
+      tags:
+      - portal
+  /common/personal-key/default-project:
+    put:
+      consumes:
+      - application/json
+      description: 'The project a personal key charges when a request has no X-Tyk-Project:
+        one of the caller''s active projects (400 otherwise), or null for none (such
+        requests are then refused with project_required). Leaving the default project
+        clears it. Enterprise.'
+      parameters:
+      - description: Default project
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.DefaultProjectBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.PersonalKeyBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Set my default project
+      tags:
+      - portal
+  /common/personal-key/rotate:
+    post:
+      description: A new secret; the old key stops working at once on every replica
+        and edge. Enterprise.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.PersonalKeyBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Rotate my personal key
+      tags:
+      - portal
   /common/project-invites:
     get:
       description: The caller's open invites with the project, budget code, inviter,
@@ -15993,6 +17509,8 @@ paths:
         assets, the caller''s allocation as its budget, an active key. Accepting an
         invite already accepted answers the same membership. A closed invite is refused
         (409); a license limit refuses the join (409) and leaves the invite pending.
+        The project''s budget figures (monthly_budget, budget_period, budget_start_date,
+        enforcement, default_member_allocation) are sent only to its Leads and Coordinators.
         Enterprise.'
       parameters:
       - description: Invite ID
@@ -16057,6 +17575,8 @@ paths:
   /common/projects:
     get:
       description: The caller's memberships (active and suspended) with their status.
+        The project's budget figures (monthly_budget, budget_period, budget_start_date,
+        enforcement, default_member_allocation) are sent only to its Leads and Coordinators.
         Enterprise.
       produces:
       - application/json
@@ -16077,7 +17597,9 @@ paths:
   /common/projects/{id}:
     get:
       description: The project, its assets and the caller's membership. Someone else's
-        project answers 404. Enterprise.
+        project answers 404. The project's budget figures (monthly_budget, budget_period,
+        budget_start_date, enforcement, default_member_allocation) are sent only to
+        its Leads and Coordinators. Enterprise.
       parameters:
       - description: Project ID
         in: path
@@ -16194,6 +17716,41 @@ paths:
       summary: Leave a project
       tags:
       - portal
+  /common/projects/{id}/usage:
+    get:
+      description: The caller's own spend this period against their allocation, last
+        use and 30-day requests, and the project's ceiling as a percentage. Never
+        another member's spend. Someone else's project answers 404. Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.MyProjectUsageBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: My usage in a project
+      tags:
+      - portal
   /common/sessions/{session_id}/messages:
     get:
       consumes:
@@ -16234,6 +17791,133 @@ paths:
           schema:
             $ref: '#/definitions/api.ErrorResponse'
       summary: Get messages for a session
+      tags:
+      - common
+  /common/spend-anomalies:
+    get:
+      description: Anomalies of the Apps the caller owns or that belong to a Team
+        they own, and of the Teams they own (Enterprise with a valid license), newest
+        opened first. Same filters as the admin list. 404 while SPEND_ANOMALIES_ENABLED
+        is off.
+      parameters:
+      - description: app or team
+        in: query
+        name: scope_type
+        type: string
+      - description: open, acknowledged, expected or resolved
+        in: query
+        name: status
+        type: string
+      - description: hourly, daily, early_signal or new_spender
+        in: query
+        name: type
+        type: string
+      - description: medium, high or critical
+        in: query
+        name: severity
+        type: string
+      - description: Window overlaps from (RFC 3339)
+        in: query
+        name: from
+        type: string
+      - description: Window overlaps until (RFC 3339)
+        in: query
+        name: to
+        type: string
+      - description: opened_at, updated_at, window_start, excess or id; prefix - for
+          descending
+        in: query
+        name: sort
+        type: string
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Page size
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: List the anomalies of the scopes the caller owns
+      tags:
+      - common
+  /common/spend-anomalies/{id}:
+    get:
+      description: The anomaly and its hourly series for its window ±48 h. 404 unless
+        the caller owns its App or Team.
+      parameters:
+      - description: Anomaly ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyDetailResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: Get an anomaly of a scope the caller owns
+      tags:
+      - common
+  /common/spend-anomalies/{id}/acknowledge:
+    post:
+      consumes:
+      - application/json
+      description: Marks an open anomaly acknowledged with the caller as the actor,
+        and emits cost.anomaly.status_changed. Resolving and marking expected are
+        for administrators. 404 unless the caller owns its App or Team; 409 when it
+        is not open.
+      parameters:
+      - description: Anomaly ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Reason
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/api.SpendAnomalyAcknowledgeInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: Acknowledge an anomaly of a scope the caller owns
       tags:
       - common
   /common/system:
@@ -16705,7 +18389,7 @@ paths:
         in: query
         name: end_date
         type: string
-      - description: Maximum number of apps to return, defaults to 10
+      - description: Maximum number of apps to return, defaults to 10, at most 500
         in: query
         name: limit
         type: integer
@@ -16828,7 +18512,8 @@ paths:
         in: query
         name: app_id
         type: integer
-      - description: Maximum number of records to return, defaults to 100
+      - description: Maximum number of records to return, defaults to 100, at most
+          500
         in: query
         name: limit
         type: integer
@@ -20629,7 +22314,10 @@ paths:
         PUT never moves the object to another Workspace (400). Enterprise (Community
         Edition: 402). Catalogues by external_id: catalogue_external_ids, data_catalogue_external_ids,
         tool_catalogue_external_ids. Members are not set by apply (a body with members
-        is a 400).'
+        is a 400). owner_ids (team owners) is operator-owned: omitted empties it,
+        and every owner must already be a member (400), so a create takes no owners.
+        Provisioning order: create the group (PUT without owner_ids), add its members
+        with /groups/{id}/users, then PUT again with owner_ids.'
       parameters:
       - description: The caller-defined ID (URL-encoded; may contain /)
         in: path
@@ -25389,6 +27077,27 @@ paths:
       summary: Update the project settings
       tags:
       - projects
+  /project-settings/older-edges:
+    get:
+      description: 'Edges (other than disconnected ones) in a namespace that serves
+        an App charged to any project, which did not report the projects_v1 capability.
+        They refuse personal project keys and X-Tyk-Project resolution until upgraded.
+        without_personal_keys lists the edges that did report projects_v1 but not
+        personal_keys_v1: they run without full credential sync (EDGE_CREDENTIAL_SYNC=full)
+        and refuse personal keys with 403 personal_keys_unavailable. Both are empty
+        when no App is charged to a project.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.OlderProjectEdgesBody'
+      security:
+      - BearerAuth: []
+      summary: List older edges serving project Apps
+      tags:
+      - projects
   /projects:
     get:
       description: Projects in the Workspaces the caller can read, and those they
@@ -25658,6 +27367,107 @@ paths:
       summary: Replace a project's assets
       tags:
       - projects
+  /projects/{id}/assets/impact:
+    post:
+      consumes:
+      - application/json
+      description: 'What PUT /projects/{id}/assets with this set would change, without
+        changing anything: the assets added and removed, the member Apps it updates
+        (active and suspended members), and those of them that reach edges, with the
+        edge namespaces that will show Pending until an administrator pushes. Enterprise.'
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: The new asset set
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.ProjectAssetsBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectAssetImpactBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Preview a change to a project's assets
+      tags:
+      - projects
+  /projects/{id}/budget:
+    get:
+      description: The project's ceiling, period and enforcement; spend this period
+        (API and chat, by currency; the figure the ceiling check uses); the members'
+        allocations (allocated, unallocated) with the flags over_budget, blocking
+        (a hard-blocking project whose Apps are refused) and over_allocated (allowed,
+        a warning); and one row per member (not removed) with their allocation and
+        their member App's spend this period. Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectBudgetBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: A project's budget
+      tags:
+      - projects
+  /projects/{id}/budget/reset:
+    post:
+      description: 'Starts a new budget period now (budget_start_date becomes now):
+        spend before it no longer counts against the ceiling, and a blocked project''s
+        Apps are served again. Enterprise.'
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectBudgetBody'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Reset a project's budget
+      tags:
+      - projects
   /projects/{id}/invites:
     get:
       description: Newest first; status filters (pending, accepted, declined, revoked,
@@ -25852,6 +27662,56 @@ paths:
       security:
       - BearerAuth: []
       summary: Change a project member
+      tags:
+      - projects
+  /projects/{id}/older-edges:
+    get:
+      description: As /project-settings/older-edges, for the namespaces serving this
+        project's member and pinned Apps.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.OlderProjectEdgesBody'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List older edges serving a project's Apps
+      tags:
+      - projects
+  /projects/{id}/pending-push:
+    get:
+      description: The project's member Apps and pinned Apps (deleted ones included)
+        changed since the last push of an edge namespace they reach, with the change
+        and the namespaces. Push with the pending-changes push, limited to the project's
+        Workspace. Enterprise.
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ProjectPendingPushBody'
+      security:
+      - BearerAuth: []
+      summary: List a project's Apps waiting for a push
       tags:
       - projects
   /projects/{id}/roles:
@@ -27356,6 +29216,152 @@ paths:
       summary: Test a draft semantic router
       tags:
       - semantic-routers
+  /spend-anomalies:
+    get:
+      description: 'Anomalies the caller may see, newest opened first: App anomalies
+        in the Workspaces where the caller reads Apps, LLM anomalies with LLM read,
+        and Team and org anomalies with a global read of Apps. Without a global read
+        of Apps, an LLM anomaly''s contributors leave out dimensions app, user, on_behalf_of
+        and acting_agent (other Workspaces'' traffic) and contributors_redacted is
+        true when any were left out. Team anomalies (and scope_type=team) only in
+        Enterprise with a valid license. from and to select anomalies whose window
+        overlaps [from, to). Amounts are in currency units for cost. 404 while SPEND_ANOMALIES_ENABLED
+        is off.'
+      parameters:
+      - description: app, team, llm or org
+        in: query
+        name: scope_type
+        type: string
+      - description: Scope id
+        in: query
+        name: scope_id
+        type: integer
+      - description: hourly, daily, early_signal or new_spender
+        in: query
+        name: type
+        type: string
+      - description: medium, high or critical
+        in: query
+        name: severity
+        type: string
+      - description: open, acknowledged, expected or resolved
+        in: query
+        name: status
+        type: string
+      - description: Window overlaps from (RFC 3339)
+        in: query
+        name: from
+        type: string
+      - description: Window overlaps until (RFC 3339)
+        in: query
+        name: to
+        type: string
+      - description: opened_at, updated_at, window_start, excess or id; prefix - for
+          descending
+        in: query
+        name: sort
+        type: string
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Page size
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List spend anomalies
+      tags:
+      - spend-anomalies
+  /spend-anomalies/{id}:
+    get:
+      description: The anomaly, its hourly series for its window ±48 h (actual, and
+        the expected amount and band upper where a baseline was ready, judged with
+        the current settings), and links to the scope's analytics and request logs
+        over the window. Contributors are redacted as in the list (contributors_redacted).
+        404 when the anomaly does not exist or is hidden from the caller.
+      parameters:
+      - description: Anomaly ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyDetailResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a spend anomaly
+      tags:
+      - spend-anomalies
+    patch:
+      consumes:
+      - application/json
+      description: acknowledge (open only) keeps detection updating the anomaly; resolve
+        closes it (reason manual) and emits cost.anomaly.resolved; expected closes
+        it, keeps its window out of later baselines and stops further alerts for it.
+        Acknowledge and expected emit cost.anomaly.status_changed. Each records the
+        caller and the reason. 409 when the anomaly's status does not allow the action.
+      parameters:
+      - description: Anomaly ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Action
+        in: body
+        name: action
+        required: true
+        schema:
+          $ref: '#/definitions/api.SpendAnomalyActionInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Acknowledge, resolve or mark a spend anomaly expected
+      tags:
+      - spend-anomalies
   /spend-anomalies/evaluate:
     post:
       description: Runs the roll-up and every spend anomaly evaluation due at `at`
@@ -27390,6 +29396,471 @@ paths:
       security:
       - BearerAuth: []
       summary: Evaluate spend anomalies at an instant (test harness)
+      tags:
+      - spend-anomalies
+  /spend-anomaly-mutes:
+    get:
+      description: 'Mutes, newest first. Filters: scope_type, scope_id, status (scheduled,
+        active, ended or cancelled) and external_id. 404 while SPEND_ANOMALIES_ENABLED
+        is off.'
+      parameters:
+      - description: app, llm, team or org
+        in: query
+        name: scope_type
+        type: string
+      - description: Scope id
+        in: query
+        name: scope_id
+        type: integer
+      - description: scheduled, active, ended or cancelled
+        in: query
+        name: status
+        type: string
+      - description: External ID
+        in: query
+        name: external_id
+        type: string
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Page size
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyMuteListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List spend anomaly mutes
+      tags:
+      - spend-anomalies
+    post:
+      consumes:
+      - application/json
+      description: 'Mutes an App, LLM, Team (Enterprise with a valid license) or the
+        org for a period: the scope is not evaluated for a window the mute overlaps,
+        and its open anomaly is left as it is. starts_at may be up to a minute in
+        the past (omitted: now), ends_at must be after it, and a reason is required.
+        Each open anomaly of the scope emits cost.anomaly.status_changed (muted).'
+      parameters:
+      - description: Mute
+        in: body
+        name: mute
+        required: true
+        schema:
+          $ref: '#/definitions/api.SpendAnomalyMuteInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyMuteResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Mute spend anomaly detection for a scope
+      tags:
+      - spend-anomalies
+  /spend-anomaly-mutes/{id}:
+    delete:
+      description: 'Ends the mute now: the scope is evaluated again from the next
+        window. The mute is kept, cancelled; cancelling it again changes nothing.'
+      parameters:
+      - description: Mute ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyMuteResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Cancel a spend anomaly mute
+      tags:
+      - spend-anomalies
+    get:
+      parameters:
+      - description: Mute ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyMuteResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a spend anomaly mute
+      tags:
+      - spend-anomalies
+    patch:
+      consumes:
+      - application/json
+      description: Changes starts_at, ends_at, reason or external_id; omitted fields
+        are kept and the scope cannot change. A new start may be up to a minute in
+        the past; a running mute keeps its start. A cancelled mute cannot change (409).
+      parameters:
+      - description: Mute ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Changes
+        in: body
+        name: mute
+        required: true
+        schema:
+          $ref: '#/definitions/api.SpendAnomalyMuteInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyMuteResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Change a spend anomaly mute
+      tags:
+      - spend-anomalies
+  /spend-anomaly-mutes/by-external-id/{external_id}:
+    delete:
+      description: 'Cancels the mute with this external_id: 204, also when there is
+        none. A later PUT under the same external_id revives it.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Cancel a spend anomaly mute by external_id
+      tags:
+      - spend-anomalies
+    get:
+      description: The mute with this external_id. The ETag header carries its resource_version.
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyMuteResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a spend anomaly mute by external_id
+      tags:
+      - spend-anomalies
+    put:
+      consumes:
+      - application/json
+      description: 'Idempotent apply of the whole mute: creates it (201, validated
+        as a POST) or updates it (200); an unchanged body writes nothing (200). An
+        update may keep a start in the past and revives a cancelled mute; it cannot
+        change the scope (400). 404 while SPEND_ANOMALIES_ENABLED is off.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      - description: The mute, plus optional managed_by
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.SpendAnomalyMuteInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyMuteResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.SpendAnomalyMuteResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create or update a spend anomaly mute by external_id
+      tags:
+      - spend-anomalies
+  /spend-anomaly-settings:
+    get:
+      description: 'The settings in effect (the defaults when none are stored: enabled,
+        medium sensitivity, no floor overrides), the floors in effect per currency
+        with their source (scaled or override), and whether the spend history is still
+        warming up. 404 while SPEND_ANOMALIES_ENABLED is off.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalySettingsResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get the spend anomaly detection settings
+      tags:
+      - spend-anomalies
+    put:
+      consumes:
+      - application/json
+      description: Replaces the settings; enabled is required (400 if absent), and
+        any other omitted field takes its default. A floor override must be greater
+        than 0, and null clears it (the scaled floor applies again). Switching detection
+        on starts at the latest window, with no alerts for the time it was off. The
+        settings' external_id and managed_by are kept.
+      parameters:
+      - description: Settings
+        in: body
+        name: settings
+        required: true
+        schema:
+          $ref: '#/definitions/api.SpendAnomalySettingsInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalySettingsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Replace the spend anomaly detection settings
+      tags:
+      - spend-anomalies
+  /spend-anomaly-settings/by-external-id/{external_id}:
+    delete:
+      description: 'Removes the settings stored under this external_id, so the defaults
+        apply again: 204, also when there are none.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete the spend anomaly settings by external_id
+      tags:
+      - spend-anomalies
+    get:
+      description: The settings stored under this external_id. The ETag header carries
+        their resource_version.
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalySettingsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get the spend anomaly settings by external_id
+      tags:
+      - spend-anomalies
+    put:
+      consumes:
+      - application/json
+      description: 'Idempotent apply of the one settings row: creates it (201), takes
+        over a stored row that has no external_id, or updates it (200); an unchanged
+        body writes nothing (200). Takes the PUT /spend-anomaly-settings input (enabled
+        is required). Settings managed under another external_id are a 409. 404 while
+        SPEND_ANOMALIES_ENABLED is off.'
+      parameters:
+      - description: The caller-defined ID (URL-encoded; may contain /)
+        in: path
+        name: external_id
+        required: true
+        type: string
+      - description: The settings, plus optional managed_by
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.SpendAnomalySettingsInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SpendAnomalySettingsResponse'
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.SpendAnomalySettingsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create or update the spend anomaly settings by external_id
       tags:
       - spend-anomalies
   /sso:
@@ -30942,7 +33413,7 @@ paths:
         account: send only name (and is_admin, role_ids); its email (svc-...@service-account.invalid)
         and API key are generated, the key is returned once in this response, and
         it has no password, Portal, Chat, teams or notifications (422 service_account
-        otherwise).'
+        otherwise). is_admin true needs a full administrator (403).'
       parameters:
       - description: User information
         in: body
@@ -31048,7 +33519,8 @@ paths:
         a service account''s email and password cannot be set, nor Portal, Chat, notifications
         or teams (422). A password is not set here: a non-empty password is refused
         with 422 password_not_patchable naming POST /users/{id}/password and POST
-        /users/{id}/password-reset.'
+        /users/{id}/password-reset. Changing is_admin, or any change to an administrator,
+        needs a full administrator (403).'
       parameters:
       - description: User ID
         in: path
@@ -31072,6 +33544,10 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "422":
           description: Unprocessable Entity
           schema:
@@ -31088,7 +33564,8 @@ paths:
   /users/{id}/api-key:
     delete:
       description: Clear a user's API key. The key stops working immediately; the
-        user shows as having none issued.
+        user shows as having none issued. An administrator's key needs a full administrator
+        (403).
       parameters:
       - description: User ID
         in: path
@@ -31104,6 +33581,10 @@ paths:
             $ref: '#/definitions/api.UserResponse'
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "404":
@@ -31257,7 +33738,7 @@ paths:
         signed in. Refused with 422 for a service account (service_account) and a
         host user (host_user); SSO-provisioned users may be given a password. Only
         an Owner (without roles, the Super Admin) can set an Owner's password (403).
-        Administrator targets need users:write.
+        Administrator targets need a full administrator.
       parameters:
       - description: User ID
         in: path
@@ -31305,7 +33786,7 @@ paths:
         until the user follows the link. Refused with 422 for a service account (service_account),
         a host user (host_user) and a disabled user (user_disabled). Only an Owner
         (without roles, the Super Admin) can send an Owner a reset email (403). Administrator
-        targets need users:write.
+        targets need a full administrator.
       parameters:
       - description: User ID
         in: path
@@ -31347,7 +33828,8 @@ paths:
       consumes:
       - application/json
       description: Issue a new API key for a user, replacing any existing one. Refused
-        for SSO-provisioned users unless ALLOW_SSO_USER_API_KEYS is set.
+        for SSO-provisioned users unless ALLOW_SSO_USER_API_KEYS is set. An administrator's
+        key needs a full administrator (403).
       parameters:
       - description: User ID
         in: path

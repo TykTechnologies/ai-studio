@@ -17,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/TykTechnologies/midsommar/v2/models/extref"
 	"github.com/TykTechnologies/midsommar/v2/models/wsstamp"
@@ -155,6 +157,27 @@ var fipsEnforced = fips140.Enforced
 // outside the re-encryption sweep in a fips140=only process.
 var errLegacyUnderEnforcement = errors.New("legacy AES-CFB value is not readable under fips140=only; run the re-encryption sweep (it runs at start-up) before enabling fips140=only")
 
+// errLegacyRefused is returned for a legacy AES-CFB value read outside the
+// re-encryption sweep (since 2.4.0). AES-CFB is unauthenticated, so a stored
+// value could be altered without detection; the start-up sweep moves every
+// such value to AES-GCM.
+var errLegacyRefused = errors.New("legacy AES-CFB value is no longer read: the start-up re-encryption sweep moves such values to AES-GCM, so check the AI Studio log for re-encryption errors (a value written with another TYK_AI_SECRET_KEY is skipped), or enter the value again")
+
+// legacyReadWindow counts open legacy read windows (OpenLegacyReadWindow).
+var legacyReadWindow atomic.Int32
+
+// OpenLegacyReadWindow lets normal reads decrypt legacy AES-CFB values until
+// the returned function is called. Studio opens it before starting the
+// background re-encryption sweep and closes it when the sweep ends, so
+// values the sweep has not reached yet stay readable meanwhile; afterwards
+// a legacy value is refused (errLegacyRefused). It does not lift fips140=only
+// enforcement.
+func OpenLegacyReadWindow() (closeWindow func()) {
+	legacyReadWindow.Add(1)
+	var once sync.Once
+	return func() { once.Do(func() { legacyReadWindow.Add(-1) }) }
+}
+
 // v3Iterations is the PBKDF2 count new v3 values get.
 func v3Iterations() int {
 	if testing.Testing() {
@@ -289,13 +312,28 @@ func SetEncryptionKey(key string) {
 	configuredKey.Store(&key)
 }
 
+// testEncryptionKey is the key of a test binary that sets none (see
+// encryptionKey). It is public, so CheckEncryptionKey refuses it outside
+// test binaries.
+const testEncryptionKey = "test-binary-secret-key-not-for-production"
+
+// inTestBinary reports whether this is a test binary; a variable so a test
+// can check the production refusal of testEncryptionKey.
+var inTestBinary = testing.Testing
+
 // encryptionKey returns the key installed with SetEncryptionKey, or the value
-// of TYK_AI_SECRET_KEY when none was installed.
+// of TYK_AI_SECRET_KEY when none was installed. Studio refuses to start
+// without a key and nothing is stored unencrypted, so a test binary that
+// sets neither gets testEncryptionKey; a test of the missing key sets
+// TYK_AI_SECRET_KEY to "" (t.Setenv) or calls SetEncryptionKey("").
 func encryptionKey() string {
 	if key := configuredKey.Load(); key != nil {
 		return *key
 	}
-	return os.Getenv(midsommarSecret)
+	if v, ok := os.LookupEnv(midsommarSecret); ok || !testing.Testing() {
+		return v
+	}
+	return testEncryptionKey
 }
 
 // encrypt encrypts a value with the current scheme: a 32-byte key derived
@@ -313,7 +351,11 @@ func encrypt(keyString string, stringToEncrypt string) (encryptedString string, 
 
 	prefix := encVersionPrefix
 	var key []byte
-	if fipsEnabled() {
+	// Under a test binary's implicit key, v3 at the test iteration count:
+	// scrypt (~100 ms a value) made tests that encrypt under a database
+	// lock, such as parallel creates on SQLite, overrun its busy timeout.
+	// Every build reads v3.
+	if fipsEnabled() || keyString == testEncryptionKey {
 		iter := v3Iterations()
 		prefix = encV3Prefix + strconv.Itoa(iter) + ":"
 		key, err = deriveKeyPBKDF2(keyString, salt, iter)
@@ -348,7 +390,8 @@ func encrypt(keyString string, stringToEncrypt string) (encryptedString string, 
 
 // decrypt decrypts a stored value. Values with the "v3:" prefix use
 // PBKDF2+AES-GCM, "v2:" scrypt+AES-GCM; anything else is treated as a
-// legacy AES-CFB value. Every build reads all three. Malformed input is
+// legacy AES-CFB value. Legacy values are read by the re-encryption sweep
+// only (see decryptCFBLegacy). Malformed input is
 // reported as an error rather than a panic, since stored values can be
 // tampered with or truncated outside our control.
 func decrypt(keyString string, stringToDecrypt string) (string, error) {
@@ -437,13 +480,18 @@ func decryptGCM(keyString string, encoded string, derive func(salt []byte) ([]by
 }
 
 // decryptCFBLegacy decrypts values written before the GCM scheme
-// (SHA256-derived key + AES-CFB). Retained for migration of stored values.
-// AES-CFB is not approved and panics under GODEBUG=fips140=only, so in that
-// mode only the sweep (migration) reads it, outside enforcement; any other
-// read returns errLegacyUnderEnforcement.
+// (SHA256-derived key + AES-CFB). Retained for migration of stored values:
+// only the sweep (migration) reads it, and normal reads only while a legacy
+// read window is open (OpenLegacyReadWindow); any other read returns
+// errLegacyRefused. AES-CFB is not approved and panics under
+// GODEBUG=fips140=only, so in that mode the sweep reads it outside
+// enforcement and normal reads return errLegacyUnderEnforcement.
 func decryptCFBLegacy(keyString string, stringToDecrypt string, migration bool) (string, error) {
 	if !migration && fipsEnforced() {
 		return "", errLegacyUnderEnforcement
+	}
+	if !migration && legacyReadWindow.Load() == 0 {
+		return "", errLegacyRefused
 	}
 	key := deriveKey(keyString)
 	ciphertext, err := base64.URLEncoding.DecodeString(stringToDecrypt)
@@ -477,7 +525,34 @@ func decryptCFBLegacy(keyString string, stringToDecrypt string, migration bool) 
 		read()
 	}
 
-	return string(ciphertext), nil
+	plaintext := string(ciphertext)
+	if !legacyPlaintext(plaintext) {
+		return "", errLegacyWrongKey
+	}
+	return plaintext, nil
+}
+
+// errLegacyWrongKey is returned for a legacy AES-CFB value that does not
+// decrypt to text. AES-CFB has no integrity check, so under another key it
+// "decrypts" to random bytes; those must never be used as a credential or
+// re-encrypted by the sweep (which would make them look authentic).
+var errLegacyWrongKey = errors.New("legacy AES-CFB value does not decrypt to text with TYK_AI_SECRET_KEY (written with another key?)")
+
+// legacyPlaintext reports whether s can be what a legacy value held: valid
+// UTF-8 with no control characters other than tab, newline and carriage
+// return. Every stored credential, token and JSON document is; the output of
+// a wrong key is random bytes, which pass with a probability of about
+// (98/256)^n for n bytes (under 1 in 2,000 at 8 bytes, 1 in 10^13 at 32).
+func legacyPlaintext(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) && r != '\t' && r != '\n' && r != '\r' {
+			return false
+		}
+	}
+	return true
 }
 
 // reencryptBatchSize bounds how many Secret rows are held in memory at once
@@ -491,7 +566,8 @@ var reencryptBatchSize = 100
 // current, or fail to decrypt (e.g. written under a different key) are left
 // untouched. Rows are processed in batches to bound memory usage, with each
 // batch's updates applied in a single transaction. Returns the number of
-// migrated rows.
+// migrated rows. Rows stored under the empty key are
+// ReencryptEmptyKeySecrets' job.
 func ReencryptLegacySecrets(db *gorm.DB) (int, error) {
 	key := encryptionKey()
 	if key == "" {
@@ -530,6 +606,62 @@ func ReencryptLegacySecrets(db *gorm.DB) (int, error) {
 	return migrated, nil
 }
 
+// ReencryptEmptyKeySecrets re-encrypts, under the configured key, the Secret
+// rows that were encrypted under the empty key: before 2.4, CreateSecret ran
+// with TYK_AI_SECRET_KEY unset and "encrypted" values under "", which anyone
+// can decrypt. A row that decrypts with the key is left alone; one that
+// decrypts with neither (another key) is left for its own key. Same batching
+// and compare-and-set as the legacy sweep.
+//
+// It trial-decrypts every encrypted row (a key derivation each), so Studio
+// runs it once, on the start that upgrades the database from an older
+// schema version, not on every start: builds that refuse an empty key never
+// write such rows.
+func ReencryptEmptyKeySecrets(db *gorm.DB) (int, error) {
+	key := encryptionKey()
+	if key == "" {
+		return 0, ErrEncryptionKeyRequired
+	}
+	return reencryptEmptyKeySecrets(db, key)
+}
+
+func reencryptEmptyKeySecrets(db *gorm.DB, key string) (int, error) {
+	recovered := 0
+	var batch []Secret
+	err := db.Where("value LIKE ? OR value LIKE ?", encVersionPrefix+"%", encV3Prefix+"%").
+		FindInBatches(&batch, reencryptBatchSize, func(_ *gorm.DB, _ int) error {
+			return db.Transaction(func(tx *gorm.DB) error {
+				for i := range batch {
+					s := &batch[i]
+					if _, err := decrypt(key, s.Value); err == nil {
+						continue
+					}
+					plaintext, err := decrypt("", s.Value)
+					if err != nil {
+						continue
+					}
+					reencrypted, err := encrypt(key, plaintext)
+					if err != nil {
+						return fmt.Errorf("failed to re-encrypt secret %q: %w", s.VarName, err)
+					}
+					res := tx.Model(&Secret{}).Where("id = ? AND value = ?", s.ID, s.Value).Update("value", reencrypted)
+					if res.Error != nil {
+						return fmt.Errorf("failed to save re-encrypted secret %q: %w", s.VarName, res.Error)
+					}
+					recovered += int(res.RowsAffected)
+				}
+				return nil
+			})
+		}).Error
+	if err != nil {
+		return recovered, fmt.Errorf("failed to re-encrypt secrets stored without a key: %w", err)
+	}
+	if recovered > 0 {
+		log.Warnf("re-encrypted %d secret(s) that were stored while %s was unset (readable by anyone with database access until now)", recovered, midsommarSecret)
+	}
+	return recovered, nil
+}
+
 // reencryptRow re-encrypts one row read by the sweep. It writes only over
 // the value that was read, so a secret updated meanwhile (through the API, or
 // by another replica during a rolling start) keeps its new value; ok is false
@@ -554,9 +686,54 @@ func reencryptRow(tx *gorm.DB, key string, s *Secret) (ok bool, err error) {
 	return res.RowsAffected == 1, nil
 }
 
-// plaintextFallbackWarnOnce ensures the loud missing-key warning is emitted
-// once per process rather than on every call.
-var plaintextFallbackWarnOnce sync.Once
+// ErrEncryptionKeyRequired: no TYK_AI_SECRET_KEY (or embedding-host key).
+// Studio does not start without one, and nothing is stored unencrypted.
+var ErrEncryptionKeyRequired = errors.New(midsommarSecret + " is not set; Studio encrypts stored secrets with it and does not start without one (generate one with: openssl rand -hex 32)")
+
+// ErrRefusedCredentialSave: a value that did not decrypt (read as
+// RefusedCredential) is being saved; storing the marker would replace the
+// stored value for good.
+var ErrRefusedCredentialSave = errors.New("a stored credential does not decrypt with " + midsommarSecret + " (unset or changed) and cannot be saved; set the key it was stored with, or enter the credential again")
+
+// placeholderKeys are example values of TYK_AI_SECRET_KEY from the docs,
+// Helm example values and install templates. A key anyone can read in the
+// docs encrypts nothing, so Studio refuses to start with one. Add a value
+// here to refuse it as well.
+var placeholderKeys = []string{
+	"your-secret-key-here",
+	"your-secret-key",
+	"your-generated-secret-key",
+	"production-secret-key",
+	"CHANGE-ME-generate-with-openssl-rand-hex-16",
+	"CHANGE-ME-first-secret",              // Helm guide (deployment-helm-k8s.md)
+	"dev-secret-key-change-in-production", // dev and UI-test compose fallback
+}
+
+// quickstartPlaceholderMarker starts the quickstart's
+// __REPLACE_WITH_..._KEY__ values (config.PlaceholderMarker).
+const quickstartPlaceholderMarker = "__REPLACE_WITH_"
+
+// CheckEncryptionKey refuses a missing key and a known placeholder, with a
+// one-line error that says how to generate a key. Studio calls it at
+// start, before the database is touched.
+func CheckEncryptionKey(key string) error {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return ErrEncryptionKeyRequired
+	}
+	if key == testEncryptionKey && !inTestBinary() {
+		return fmt.Errorf("%s is the test-binary key from the source, which anyone can read; set a random key (generate one with: openssl rand -hex 32)", midsommarSecret)
+	}
+	for _, p := range placeholderKeys {
+		if key == p {
+			return fmt.Errorf("%s is the example value %q, which anyone can read in the docs; set a random key (generate one with: openssl rand -hex 32)", midsommarSecret, p)
+		}
+	}
+	if strings.Contains(key, quickstartPlaceholderMarker) {
+		return fmt.Errorf("%s still holds a %s... placeholder; set a random key (generate one with: openssl rand -hex 32)", midsommarSecret, quickstartPlaceholderMarker)
+	}
+	return nil
+}
 
 // EncryptionKeyConfigured reports whether a secrets encryption key is set,
 // through SetEncryptionKey or the environment.
@@ -564,56 +741,47 @@ func EncryptionKeyConfigured() bool {
 	return encryptionKey() != ""
 }
 
-// WarnIfEncryptionUnconfigured emits a prominent startup warning when the
-// encryption key is not configured, so operators know stored secrets will be
-// persisted as plaintext. Returns true when the key is configured.
-func WarnIfEncryptionUnconfigured() bool {
-	if EncryptionKeyConfigured() {
-		return true
-	}
-	log.Errorf("SECURITY WARNING: %s is not set — secrets and credentials will be stored as PLAINTEXT. Set %s to enable encryption at rest.", midsommarSecret, midsommarSecret)
-	return false
-}
-
-// EncryptValue encrypts a plaintext string using the application's AES key.
-// Returns the encrypted value or the original if encryption fails or is not configured.
-func EncryptValue(plaintext string) string {
+// EncryptValue encrypts a plaintext string using the application's AES key,
+// as "$ENC/" + ciphertext. It never falls back to plaintext: without a key
+// it returns ErrEncryptionKeyRequired, and RefusedCredential (a value that
+// did not decrypt) is refused with ErrRefusedCredentialSave. Empty and
+// "[redacted]" pass through unchanged.
+func EncryptValue(plaintext string) (string, error) {
 	if plaintext == "" || plaintext == "[redacted]" {
-		return plaintext
+		return plaintext, nil
+	}
+	if plaintext == RefusedCredential {
+		return "", ErrRefusedCredentialSave
 	}
 	key := encryptionKey()
 	if key == "" {
-		// No encryption key configured: the value is stored as plaintext.
-		// Warn loudly once, and at debug level on subsequent calls.
-		plaintextFallbackWarnOnce.Do(func() {
-			log.Errorf("SECURITY WARNING: %s is not set — value stored as plaintext without encryption. This warning is logged once per process.", midsommarSecret)
-		})
-		log.Debugf("%s not set; storing value as plaintext", midsommarSecret)
-		return plaintext
+		return "", ErrEncryptionKeyRequired
 	}
 	encrypted, err := encrypt(key, plaintext)
 	if err != nil {
-		log.Errorf("SECURITY WARNING: encryption failed (%v) — value stored as plaintext", err)
-		return plaintext // Graceful fallback
+		return "", fmt.Errorf("encrypt value: %w", err)
 	}
-	return "$ENC/" + encrypted
+	return "$ENC/" + encrypted, nil
 }
 
 // DecryptValue decrypts a value that was encrypted with EncryptValue.
-// Returns the decrypted plaintext, or the original value if not encrypted.
+// A value without the "$ENC/" prefix is returned as is. One that does not
+// decrypt (no key, another key, tampered) is RefusedCredential, never the
+// ciphertext, which a client would otherwise send upstream as the
+// credential; the failure is logged without the value.
 func DecryptValue(value string) string {
 	if !strings.HasPrefix(value, "$ENC/") {
 		return value // Not encrypted
 	}
 	key := encryptionKey()
 	if key == "" {
-		return value // No key to decrypt with
+		log.Errorf("a stored value is encrypted but %s is not set; it is refused", midsommarSecret)
+		return RefusedCredential
 	}
-	encrypted := strings.TrimPrefix(value, "$ENC/")
-	decrypted, err := decrypt(key, encrypted)
+	decrypted, err := decrypt(key, strings.TrimPrefix(value, "$ENC/"))
 	if err != nil {
-		log.Errorf("failed to decrypt stored value: %v", err)
-		return value // Return stored value untouched rather than crashing
+		log.Errorf("a stored value does not decrypt with %s (changed?); it is refused: %v", midsommarSecret, err)
+		return RefusedCredential
 	}
 	return decrypted
 }
@@ -758,7 +926,9 @@ func DeleteSecretByID(db *gorm.DB, id uint) error {
 // CreateSecret creates a new Secret record in the database.
 func CreateSecret(db *gorm.DB, settings *Secret) error {
 	key := encryptionKey()
-	log.Debugf("[DEBUG] CreateSecret: Got key from env, length: %d", len(key))
+	if key == "" {
+		return ErrEncryptionKeyRequired
+	}
 
 	var err error
 	settings.Value, err = encrypt(key, settings.Value)
@@ -780,6 +950,9 @@ func CreateSecret(db *gorm.DB, settings *Secret) error {
 func UpdateSecret(db *gorm.DB, settings *Secret, encryptValue bool) error {
 	if encryptValue {
 		key := encryptionKey()
+		if key == "" {
+			return ErrEncryptionKeyRequired
+		}
 		var err error
 		settings.Value, err = encrypt(key, settings.Value)
 		if err != nil {
@@ -884,4 +1057,14 @@ func (s *Secret) BeforeCreate(tx *gorm.DB) error {
 		return err
 	}
 	return wsstamp.OnCreate(tx, &s.WorkspaceID)
+}
+
+// MustEncryptValue is EncryptValue for tests: it fails tb on an error.
+func MustEncryptValue(tb testing.TB, plaintext string) string {
+	tb.Helper()
+	v, err := EncryptValue(plaintext)
+	if err != nil {
+		tb.Fatalf("secrets.EncryptValue: %v", err)
+	}
+	return v
 }

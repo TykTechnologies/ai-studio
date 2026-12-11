@@ -49,7 +49,7 @@ func TestAppKeyIsNotInSQLLogsOrEvents(t *testing.T) {
 	t.Setenv("TYK_AI_SECRET_KEY", "credential-leak-test-key")
 	t.Setenv("DB_LOG_SQL_PARAMS", "")
 
-	prev := logger.Log
+	prev := logger.Log.Logger()
 	t.Cleanup(func() { logger.Use(prev) })
 	logs := &lockedBuffer{}
 	logger.Use(zerolog.New(logs).Level(zerolog.DebugLevel))
