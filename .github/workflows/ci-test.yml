@@ -818,6 +818,12 @@ jobs:
           echo "placeholder" > docs/site/dist/index.html
           echo "placeholder" > ui/admin-frontend/build/index.html
 
+      # Studio EE does not load without the linked *_entlink.go files
+      # (enterpriseFeaturesLinked).
+      - name: Link enterprise tests of core packages
+        if: env.FORK_PR != 'true'
+        run: make ent-link
+
       - name: Run govulncheck
         env:
           CE_ONLY: ${{ env.FORK_PR == 'true' && '1' || '' }}
