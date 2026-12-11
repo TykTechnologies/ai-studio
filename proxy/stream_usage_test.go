@@ -162,7 +162,9 @@ func TestCutStream_BlockedMidStreamIsCharged(t *testing.T) {
 			} else {
 				assert.Positive(t, rec.PromptTokens, "prompt estimated from the request")
 			}
-			assert.Positive(t, rec.ResponseTokens, "completion estimated from the text streamed")
+			// More than one token: Anthropic's message_start output_tokens
+			// (1) is a placeholder, never the completion (TAS-93 QA round 2).
+			assert.Greater(t, rec.ResponseTokens, 1, "completion estimated from the text streamed")
 			assert.Positive(t, rec.Cost)
 
 			logs := h.proxyLogs()
@@ -173,6 +175,37 @@ func TestCutStream_BlockedMidStreamIsCharged(t *testing.T) {
 	}
 	assert.Contains(t, scrapePrometheusMetrics(t), `aistudio_llm_estimated_usage_total{`)
 	assert.Contains(t, scrapePrometheusMetrics(t), `reason="blocked"`)
+	assert.Regexp(t, `aistudio_llm_estimated_usage_total\{[^}]*reason="blocked"[^}]*vendor="anthropic"`, scrapePrometheusMetrics(t))
+}
+
+// TAS-93 QA round 2: an Anthropic stream cut after its text deltas but
+// before message_delta reported only message_start's placeholder
+// output_tokens (1). The completion is estimated from the text streamed and
+// counted in the metric; the prompt keeps message_start's real count.
+func TestCutStream_AnthropicPlaceholderOutputIsEstimated(t *testing.T) {
+	metrics.Init()
+	fin := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"gpt-4o\",\"usage\":{\"input_tokens\":42,\"output_tokens\":1}}}\n\n" +
+			"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Once upon a time there was a dragon who guarded a mountain of gold\"}}\n\n"))
+		// The handler returns: a clean close before message_delta.
+	}
+	h := newFailoverHarness(t, fin, serveOpenAIText("never"), func(primary, _ *models.LLM) {
+		primary.Vendor = models.ANTHROPIC
+		primary.Failover = models.LLMFailover{}
+	})
+	h.addPrice("gpt-4o", models.ANTHROPIC, 0.001)
+
+	resp, body := h.post("/llm/stream/primary/v1/messages", `{"model":"gpt-4o","stream":true,"max_tokens":500,"messages":[{"role":"user","content":"Tell me a story"}]}`)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+
+	waitForAnalytics(t, h.db, 1)
+	h.proxy.waitForAnalyzers()
+	recs := h.chatRecords()
+	require.Len(t, recs, 1)
+	assert.Equal(t, 42, recs[0].PromptTokens, "the vendor's prompt count is kept")
+	assert.Greater(t, recs[0].ResponseTokens, 1, "completion estimated from the text streamed")
+	assert.Regexp(t, `aistudio_llm_estimated_usage_total\{[^}]*reason="upstream_error"[^}]*vendor="anthropic"`, scrapePrometheusMetrics(t))
 }
 
 // C-M10: an upstream that breaks off mid-stream is charged for what it
@@ -474,4 +507,30 @@ func TestStreamEnded(t *testing.T) {
 		"a stream that does not decompress was cut off")
 	assert.True(t, streamEnded([]byte(`{"error":{"message":"slow down"}}`), cutStream{upstreamStatus: http.StatusTooManyRequests, contentType: "application/json", dialect: "openai"}),
 		"an upstream's error answer is whole as sent")
+}
+
+// TAS-93 QA round 2: a native Ollama stream (/api/chat) is charged from the
+// prompt_eval_count and eval_count of its done chunk, not estimated.
+func TestEndedStream_OllamaNativeUsageIsKept(t *testing.T) {
+	t.Parallel()
+	native := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write([]byte("{\"model\":\"gpt-4o\",\"message\":{\"role\":\"assistant\",\"content\":\"Once upon a time\"},\"done\":false}\n" +
+			"{\"model\":\"gpt-4o\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\",\"prompt_eval_count\":31,\"eval_count\":17}\n"))
+	}
+	h := newFailoverHarness(t, native, serveOpenAIText("never"), func(primary, _ *models.LLM) {
+		primary.Vendor = models.OLLAMA
+		primary.Failover = models.LLMFailover{}
+	})
+	resp, body := h.post("/llm/stream/primary/api/chat", `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"Tell me a story"}]}`)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	waitForAnalytics(t, h.db, 1)
+	h.proxy.waitForAnalyzers()
+	recs := h.chatRecords()
+	require.Len(t, recs, 1)
+	assert.Equal(t, 31, recs[0].PromptTokens)
+	assert.Equal(t, 17, recs[0].ResponseTokens)
+	logs := h.proxyLogs()
+	require.Len(t, logs, 1)
+	assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
 }

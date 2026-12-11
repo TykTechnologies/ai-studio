@@ -92,9 +92,12 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":
 			want: 12,
 		},
 		{
-			name:   "stream cut before any delta keeps message_start's count",
+			// message_start's output_tokens is a placeholder: a stream cut
+			// before any delta reports no completion, which the proxy then
+			// estimates from the streamed text (TAS-93).
+			name:   "stream cut before any delta reports no completion",
 			stream: start,
-			want:   3,
+			want:   0,
 		},
 		{
 			name: "empty turn at max_tokens",
