@@ -526,7 +526,6 @@ func TestEndedStream_OllamaNativeUsageIsKept(t *testing.T) {
 	require.Len(t, recs, 1)
 	assert.Equal(t, 31, recs[0].PromptTokens)
 	assert.Equal(t, 17, recs[0].ResponseTokens)
-	logs := h.proxyLogs()
-	require.Len(t, logs, 1)
+	logs := waitForLogs(t, h, 1)
 	assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
 }
