@@ -188,6 +188,9 @@ func TestStreamingGuardrail_UnreadableAppliesFailMode(t *testing.T) {
 				if mode == "open" {
 					assert.Equal(t, "warning", errs[0].Severity)
 					assert.NotContains(t, string(got), blockMarker)
+					// Open: events held while the stream showed no text go
+					// out once it has ended.
+					assert.Contains(t, string(got), "data: [DONE]", "the held events are delivered")
 				} else {
 					assert.Equal(t, "critical", errs[0].Severity)
 					assert.Contains(t, string(got), blockMarker)
