@@ -167,8 +167,8 @@ func TestCutStream_BlockedMidStreamIsCharged(t *testing.T) {
 			assert.Greater(t, rec.ResponseTokens, 1, "completion estimated from the text streamed")
 			assert.Positive(t, rec.Cost)
 
-			logs := h.proxyLogs()
-			require.Len(t, logs, 1)
+			// The proxy log has its own writer: it can land after the chat record.
+			logs := waitForLogs(t, h, 1)
 			assert.Equal(t, http.StatusBadRequest, logs[0].ResponseCode)
 			assert.Contains(t, logs[0].ResponseBody, "filter_blocked", "the audit body is kept")
 		})
@@ -231,8 +231,7 @@ func TestCutStream_UpstreamResetIsCharged(t *testing.T) {
 	assert.Positive(t, recs[0].PromptTokens)
 	assert.Positive(t, recs[0].ResponseTokens)
 	assert.Positive(t, recs[0].Cost)
-	logs := h.proxyLogs()
-	require.Len(t, logs, 1)
+	logs := waitForLogs(t, h, 1)
 	assert.Equal(t, http.StatusBadGateway, logs[0].ResponseCode)
 }
 
@@ -375,8 +374,7 @@ func TestEndedStream_CleanCloseBeforeTheEndIsCut(t *testing.T) {
 			assert.Positive(t, recs[0].PromptTokens, "prompt estimated from the request")
 			assert.Positive(t, recs[0].ResponseTokens, "completion estimated from the text streamed")
 			assert.Positive(t, recs[0].Cost)
-			logs := h.proxyLogs()
-			require.Len(t, logs, 1)
+			logs := waitForLogs(t, h, 1)
 			assert.Equal(t, http.StatusBadGateway, logs[0].ResponseCode, "logged as a failed stream")
 			assert.Contains(t, scrapePrometheusMetrics(t), `reason="upstream_error"`)
 		})
@@ -408,8 +406,7 @@ func TestEndedStream_NoUsageIsEstimated(t *testing.T) {
 	assert.Positive(t, recs[0].PromptTokens, "prompt estimated from the request")
 	assert.Positive(t, recs[0].ResponseTokens, "completion estimated from the text streamed")
 	assert.Positive(t, recs[0].Cost)
-	logs := h.proxyLogs()
-	require.Len(t, logs, 1)
+	logs := waitForLogs(t, h, 1)
 	assert.Equal(t, http.StatusOK, logs[0].ResponseCode, "a whole stream")
 	assert.Contains(t, scrapePrometheusMetrics(t), `reason="no_usage"`)
 }
@@ -456,8 +453,7 @@ func TestEndedStream_VendorUsageIsKept(t *testing.T) {
 	require.Len(t, recs, 1)
 	assert.Equal(t, 11, recs[0].PromptTokens)
 	assert.Equal(t, 3, recs[0].ResponseTokens)
-	logs := h.proxyLogs()
-	require.Len(t, logs, 1)
+	logs := waitForLogs(t, h, 1)
 	assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
 }
 
