@@ -206,11 +206,19 @@ func TestStreamingGuardrail_UnreadableAppliesFailMode(t *testing.T) {
 	assert.Contains(t, scrapePrometheusMetrics(t), "aistudio_guardrail_errors_total")
 }
 
+// refusalReasons are the reasons a block of each refusal case names.
+var refusalReasons = map[string]string{
+	"openai content_filter": "finish_reason: content_filter",
+	"gemini SAFETY":         "finishReason: SAFETY",
+	"anthropic refusal":     "stop_reason: refusal",
+}
+
 // vhgj.235: a whole answer that shows no text field, tool call or image is
 // an extraction failure, as a stream of the same shape is (D2): closed (the
 // default) blocks it, open lets it through, and both record one
 // guardrail.error event and the metric. Known text-free answers (tool
-// calls, embeddings) pass with no event.
+// calls, embeddings) pass with no event; an empty answer and a vendor's
+// refusal do not (vhgj.237, 8ytn).
 func TestResponseGuardrail_WholeBodyWithNoTextAppliesFailMode(t *testing.T) {
 	metrics.Init()
 	chatReq := `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`
@@ -232,13 +240,14 @@ func TestResponseGuardrail_WholeBodyWithNoTextAppliesFailMode(t *testing.T) {
 			`{"type":"message","role":"assistant","content":[{"type":"text","text":""},{"type":"text_v9","body":"FORBIDDEN"}]}`, true},
 		{"openai empty answer, no refusal", models.OPENAI, "/v1/chat/completions", chatReq,
 			`{"object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":""},"finish_reason":"stop"}]}`, true},
-		// 8ytn: a vendor refusal passes as the vendor sent it.
+		// 8ytn: a vendor refusal with no text is blocked like any other,
+		// and the block names the vendor's reason (refusalReasons).
 		{"openai content_filter", models.OPENAI, "/v1/chat/completions", chatReq,
-			`{"object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":null},"finish_reason":"content_filter"}]}`, false},
+			`{"id":"chatcmpl-1","object":"chat.completion","created":1,"model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":null},"logprobs":null,"finish_reason":"content_filter"}],"usage":{"prompt_tokens":5,"completion_tokens":0,"total_tokens":5}}`, true},
 		{"gemini SAFETY", models.GOOGLEAI, "/v1beta/models/gemini:generateContent", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`,
-			`{"candidates":[{"finishReason":"SAFETY","safetyRatings":[{"category":"HARM_CATEGORY_DANGEROUS_CONTENT","probability":"HIGH"}]}]}`, false},
+			`{"candidates":[{"finishReason":"SAFETY","safetyRatings":[{"category":"HARM_CATEGORY_DANGEROUS_CONTENT","probability":"HIGH"}]}]}`, true},
 		{"anthropic refusal", models.ANTHROPIC, "/v1/messages", `{"model":"claude","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`,
-			`{"type":"message","role":"assistant","content":[],"stop_reason":"refusal"}`, false},
+			`{"type":"message","role":"assistant","content":[],"stop_reason":"refusal"}`, true},
 		{"openai tool calls only", models.OPENAI, "/v1/chat/completions", chatReq,
 			`{"object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c","type":"function","function":{"name":"f","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`, false},
 		{"embeddings", models.OPENAI, "/v1/embeddings", `{"model":"text-embedding-3-small","input":"hi"}`,
@@ -265,6 +274,10 @@ func TestResponseGuardrail_WholeBodyWithNoTextAppliesFailMode(t *testing.T) {
 				} else {
 					assert.Equal(t, http.StatusBadRequest, resp.StatusCode, string(got))
 					assert.NotContains(t, string(got), "FORBIDDEN")
+					assert.Contains(t, string(got), "upstream returned no readable content")
+					if reason, ok := refusalReasons[tc.name]; ok {
+						assert.Contains(t, string(got), "upstream returned no readable content ("+reason+")", "the block names the vendor's reason")
+					}
 				}
 				if !tc.unreadable {
 					// The handler starts its analysis after the answer is
@@ -291,52 +304,57 @@ func TestResponseGuardrail_WholeBodyWithNoTextAppliesFailMode(t *testing.T) {
 	assert.Contains(t, scrapePrometheusMetrics(t), "aistudio_guardrail_errors_total")
 }
 
-// 8ytn: a stream that ends with no text but with the vendor's refusal or
-// filter signal passes as the vendor sent it, with no guardrail.error, under
-// closed; an empty stream with no such signal is blocked.
-func TestStreamingGuardrail_VendorRefusalPasses(t *testing.T) {
+// 8ytn: a stream that ends with no text and the vendor's refusal or
+// filter signal is an extraction failure like any other: closed blocks it
+// and the block names the vendor's reason; open relays it as the vendor
+// sent it. An empty stream with no such signal is blocked with no reason.
+func TestStreamingGuardrail_VendorRefusal(t *testing.T) {
 	sse := "text/event-stream"
 	chatReq := `{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}`
 	cases := []struct {
 		name, path, req string
 		vendor          models.Vendor
-		body            string
-		blocked         bool
+		body, reason    string
 	}{
 		{"openai content_filter", "/v1/chat/completions", chatReq, models.OPENAI,
-			"data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"content_filter\"}]}\n\ndata: [DONE]\n\n", false},
+			"data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"content_filter\"}]}\n\ndata: [DONE]\n\n",
+			" (finish_reason: content_filter)"},
 		{"gemini SAFETY", "/v1beta/models/m:streamGenerateContent?alt=sse", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, models.GOOGLEAI,
-			"data: {\"candidates\":[{\"finishReason\":\"SAFETY\"}]}\n\n", false},
+			"data: {\"candidates\":[{\"finishReason\":\"SAFETY\"}]}\n\n", " (finishReason: SAFETY)"},
 		{"anthropic refusal", "/v1/messages", `{"model":"m","stream":true,"max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`, models.ANTHROPIC,
 			"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"role\":\"assistant\"}}\n\n" +
 				"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"}}\n\n" +
-				"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n", false},
+				"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n", " (stop_reason: refusal)"},
+		// vhgj.238 probes: data the gateway does not read before a refusal.
+		{"anthropic unknown event before a refusal", "/v1/messages", `{"model":"m","stream":true,"max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`, models.ANTHROPIC,
+			"event: output_delta\ndata: {\"type\":\"output_delta\",\"delta\":{\"text\":\"FORBIDDEN\"}}\n\n" +
+				"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"}}\n\n", " (stop_reason: refusal)"},
+		{"openai choice-level field before content_filter", "/v1/chat/completions", chatReq, models.OPENAI,
+			"data: {\"choices\":[{\"delta\":{},\"answer\":\"FORBIDDEN\"}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"content_filter\"}]}\n\ndata: [DONE]\n\n", " (finish_reason: content_filter)"},
+		{"gemini candidate-level field before SAFETY", "/v1beta/models/m:streamGenerateContent?alt=sse", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, models.GOOGLEAI,
+			"data: {\"candidates\":[{\"output\":\"FORBIDDEN\"}]}\n\ndata: {\"candidates\":[{\"finishReason\":\"SAFETY\"}]}\n\n", " (finishReason: SAFETY)"},
 		{"openai empty answer, no refusal", "/v1/chat/completions", chatReq, models.OPENAI,
-			"data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", true},
-		{"content_filter after an unknown field", "/v1/chat/completions", chatReq, models.OPENAI,
-			"data: {\"choices\":[{\"delta\":{\"answer\":\"FORBIDDEN\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"content_filter\"}]}\n\ndata: [DONE]\n\n", true},
+			"data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\ndata: {\"choices\":[{\"delta\":{}}]}\n\ndata: [DONE]\n\n", ""},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newFailoverHarness(t, dribble(sse, tc.body), serveOpenAIText("never"), func(primary, _ *models.LLM) {
-				primary.Vendor = tc.vendor
-				primary.Failover = models.LLMFailover{}
-				primary.Filters = []*models.Filter{guardrailWithFailMode("closed")}
-			})
-			resp, got := h.post("/llm/stream/primary"+tc.path, tc.req)
-			require.Equal(t, http.StatusOK, resp.StatusCode, string(got))
-			if tc.blocked {
+		for _, mode := range []string{"closed", "open"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				h := newFailoverHarness(t, dribble(sse, tc.body), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+					primary.Vendor = tc.vendor
+					primary.Failover = models.LLMFailover{}
+					primary.Filters = []*models.Filter{guardrailWithFailMode(mode)}
+				})
+				resp, got := h.post("/llm/stream/primary"+tc.path, tc.req)
+				require.Equal(t, http.StatusOK, resp.StatusCode, string(got))
+				if mode == "open" {
+					assert.Equal(t, tc.body, string(got), "open relays the stream as the vendor sent it")
+					return
+				}
 				assert.Contains(t, string(got), "blocked by filter")
+				assert.Contains(t, string(got), "upstream returned no readable content"+tc.reason)
 				assert.NotContains(t, string(got), "FORBIDDEN")
-				return
-			}
-			assert.Equal(t, tc.body, string(got), "the refusal is relayed as the vendor sent it")
-			require.Eventually(t, func() bool { return len(h.proxyLogs()) > 0 }, 5*time.Second, 20*time.Millisecond)
-			time.Sleep(200 * time.Millisecond)
-			var n int64
-			h.db.Model(&models.ComplianceEvent{}).Where("event_type = ?", "guardrail.error").Count(&n)
-			assert.Zero(t, n, "no guardrail.error")
-		})
+			})
+		}
 	}
 }
 

@@ -192,16 +192,6 @@ func TestExtractResponseText_NoTextAndUnreadable(t *testing.T) {
 		"gemini image":                `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"x"}}]}}]}`,
 		"responses image generation":  `{"object":"response","output":[{"type":"image_generation_call","result":"x"}]}`,
 		"bedrock redacted reasoning":  `{"output":{"message":{"content":[{"reasoningContent":{"redactedContent":"eA=="}}]}}}`,
-		// 8ytn: a vendor refusal or filter signal is a known answer with no
-		// text.
-		"openai content_filter":       `{"choices":[{"index":0,"message":{"role":"assistant","content":null},"finish_reason":"content_filter"}]}`,
-		"azure content_filter, empty": `{"choices":[{"index":0,"message":{"role":"assistant","content":""},"finish_reason":"content_filter"}]}`,
-		"gemini SAFETY":               `{"candidates":[{"finishReason":"SAFETY","safetyRatings":[]}]}`,
-		"gemini RECITATION":           `{"candidates":[{"content":{"role":"model"},"finishReason":"RECITATION"}]}`,
-		"gemini PROHIBITED_CONTENT":   `{"candidates":[{"finishReason":"PROHIBITED_CONTENT"}]}`,
-		"gemini BLOCKLIST":            `{"candidates":[{"finishReason":"BLOCKLIST"}]}`,
-		"gemini SPII":                 `{"candidates":[{"finishReason":"SPII"}]}`,
-		"anthropic refusal":           `{"type":"message","role":"assistant","content":[],"stop_reason":"refusal"}`,
 	}
 	for name, body := range noText {
 		if _, err := ExtractResponseText(models.OPENAI, []byte(body)); !errors.Is(err, ErrNoResponseText) {
@@ -241,8 +231,19 @@ func TestExtractResponseText_NoTextAndUnreadable(t *testing.T) {
 		"anthropic empty text and an unknown block": `{"type":"message","content":[{"type":"text","text":""},{"type":"text_v9","body":"SECRET"}]}`,
 		"openai empty answer":                       `{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"stop"}]}`,
 		"gemini empty text":                         `{"candidates":[{"content":{"parts":[{"text":""}]},"finishReason":"STOP"}]}`,
-		// 8ytn: a refusal signal does not excuse answer data the gateway
-		// does not read.
+		// vhgj.238 probes: text the gateway does not read beside a refusal.
+		"openai choice-level field, content_filter": `{"choices":[{"message":{"role":"assistant","content":null},"finish_reason":"content_filter","answer":"SECRET"}]}`,
+		"openai top-level field, content_filter":    `{"choices":[{"message":{"role":"assistant","content":null},"finish_reason":"content_filter"}],"output_text":"SECRET"}`,
+		"n=2, refusal beside an unread choice":      `{"choices":[{"index":0,"message":{"role":"assistant","content":null},"finish_reason":"content_filter"},{"index":1,"message":{"role":"assistant","content":null},"finish_reason":"stop","answer":"SECRET"}]}`,
+		"gemini candidate-level field, SAFETY":      `{"candidates":[{"finishReason":"SAFETY","output":"SECRET"}]}`,
+		"gemini content.text, SAFETY":               `{"candidates":[{"finishReason":"SAFETY","content":{"role":"model","text":"SECRET"}}]}`,
+		"gemini SAFETY beside an unread candidate":  `{"candidates":[{"finishReason":"SAFETY"},{"finishReason":"STOP","content":{"parts":[{"body":"SECRET"}]}}]}`,
+		"anthropic top-level field, refusal":        `{"type":"message","content":[],"stop_reason":"refusal","completion_text":"SECRET"}`,
+		"anthropic text block with body, refusal":   `{"type":"message","content":[{"type":"text","body":"SECRET"}],"stop_reason":"refusal"}`,
+		// 8ytn: a vendor refusal with no text is no exception.
+		"openai content_filter":                `{"choices":[{"index":0,"message":{"role":"assistant","content":null},"finish_reason":"content_filter"}]}`,
+		"gemini SAFETY":                        `{"candidates":[{"finishReason":"SAFETY","safetyRatings":[]}]}`,
+		"anthropic refusal":                    `{"type":"message","role":"assistant","content":[],"stop_reason":"refusal"}`,
 		"content_filter with an unknown field": `{"choices":[{"message":{"role":"assistant","content":null,"answer":"SECRET"},"finish_reason":"content_filter"}]}`,
 		"gemini SAFETY with an unknown part":   `{"candidates":[{"content":{"parts":[{"body":"SECRET"}]},"finishReason":"SAFETY"}]}`,
 		"anthropic refusal with unknown block": `{"type":"message","content":[{"type":"text_v9","body":"SECRET"}],"stop_reason":"refusal"}`,
@@ -252,6 +253,33 @@ func TestExtractResponseText_NoTextAndUnreadable(t *testing.T) {
 		if err == nil || errors.Is(err, ErrNoResponseText) {
 			t.Errorf("%s: want an unreadable error, got %v", name, err)
 		}
+	}
+}
+
+// 8ytn: an answer with no readable content names the vendor's finish
+// reason, from a fixed list only, so a client sees why it was blocked.
+func TestExtractResponseText_NoReadableContentNamesTheReason(t *testing.T) {
+	cases := map[string]string{
+		`{"choices":[{"message":{"role":"assistant","content":null},"finish_reason":"content_filter"}]}`:        "upstream returned no readable content (finish_reason: content_filter)",
+		`{"candidates":[{"finishReason":"SAFETY"}]}`:                                                            "upstream returned no readable content (finishReason: SAFETY)",
+		`{"candidates":[{"finishReason":"RECITATION"},{"finishReason":"SPII"}]}`:                                "upstream returned no readable content (finishReason: RECITATION, finishReason: SPII)",
+		`{"type":"message","content":[],"stop_reason":"refusal"}`:                                               "upstream returned no readable content (stop_reason: refusal)",
+		`{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"<script>SECRET</script>"}]}`: "upstream returned no readable content (finish_reason: unrecognized)",
+		`{"choices":[{"message":{"role":"assistant","answer":"SECRET"}}]}`:                                      "upstream returned no readable content",
+	}
+	for body, want := range cases {
+		_, err := ExtractResponseText(models.OPENAI, []byte(body))
+		var nr *NoReadableContentError
+		if !errors.As(err, &nr) || errors.Is(err, ErrNoResponseText) {
+			t.Errorf("%s: want a NoReadableContentError, got %v", body, err)
+			continue
+		}
+		if err.Error() != want {
+			t.Errorf("%s: got %q, want %q", body, err.Error(), want)
+		}
+	}
+	if got := FinishReason([]byte(`{"type":"message_delta","delta":{"stop_reason":"refusal"}}`)); got != "stop_reason: refusal" {
+		t.Errorf("message_delta: got %q", got)
 	}
 }
 

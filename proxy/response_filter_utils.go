@@ -171,6 +171,13 @@ func guardrailResponseFailure(llm *models.LLM, r *http.Request, f *models.Filter
 	log.Warn().Ctx(reqLogCtx(r)).
 		Fields([]any{"filter_name", f.Name, "error_class", errClass, "error", cause}).
 		Msg("response guardrail could not evaluate; blocked by its fail mode (closed)")
+	// A body with no readable content says why, with the vendor's finish
+	// reason (a refusal or content filter, say), so the client understands
+	// the block (midsommar-clean-8ytn).
+	var noContent *switches.NoReadableContentError
+	if errors.As(cause, &noContent) {
+		blockMsg += ": " + noContent.Error()
+	}
 	return true, responseBlockMessage(r, blockMsg, out)
 }
 

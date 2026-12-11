@@ -35,9 +35,9 @@ func (e noTextError) Is(target error) bool { return target == ErrNoResponseText 
 // does not know is never passed as text-free. Nor is a known envelope that
 // shows no text (an empty text field does not count), tool call or image (a
 // message with its answer in a field the gateway does not read, a content
-// block of an unknown type), as for a stream that ends without one (TAS-94
-// vhgj.235, vhgj.237), unless the vendor says it refused or filtered the
-// answer (VendorRefusal).
+// block of an unknown type, an empty answer, a vendor's refusal), as for a
+// stream that ends without one (TAS-94 vhgj.235, vhgj.237): the error is a
+// *NoReadableContentError naming the vendor's finish reason.
 func ExtractResponseText(vendor models.Vendor, responseBody []byte) (string, error) {
 	// Decision models answer typed questions instead of generating text, in
 	// either the OpenAI or the System One format. Filters get the answers
@@ -64,8 +64,8 @@ func ExtractResponseText(vendor models.Vendor, responseBody []byte) (string, err
 	if !t.read(body) {
 		return "", fmt.Errorf("unrecognized %s response: no field the gateway reads text from", vendor)
 	}
-	if !t.shown && !VendorRefusal(responseBody) {
-		return "", fmt.Errorf("unrecognized %s response: no text, tool call or image", vendor)
+	if !t.shown {
+		return "", &NoReadableContentError{Reason: FinishReason(responseBody)}
 	}
 	if len(t.texts) == 0 {
 		return "", noTextError(fmt.Sprintf("no text content in %s response", vendor))
@@ -396,141 +396,89 @@ func reasoningText(rc *struct {
 	return &rc.ReasoningText.Text
 }
 
-// geminiRefusals are the Gemini finish reasons for an answer the vendor
-// withheld.
-var geminiRefusals = map[string]bool{
-	"SAFETY": true, "RECITATION": true, "PROHIBITED_CONTENT": true, "BLOCKLIST": true, "SPII": true,
+// NoReadableContentError is a response of a known shape that shows no text,
+// tool call or image: an extraction failure, which a response guardrail
+// decides by its fail mode. A vendor's refusal or content filter is one
+// too (midsommar-clean-8ytn); Reason names it so the client understands a
+// block.
+type NoReadableContentError struct {
+	// Reason is the vendor's finish reason as FinishReason renders it, or
+	// empty.
+	Reason string
 }
 
-// VendorRefusal reports whether a response body or stream event says the
-// vendor refused or filtered the answer: OpenAI and Azure finish_reason
-// content_filter, a Gemini finishReason of SAFETY, RECITATION,
-// PROHIBITED_CONTENT, BLOCKLIST or SPII, or Anthropic stop_reason refusal
-// (on the message, or on a stream's message_delta). Such an answer is a
-// known shape with no text: nothing reached the client to screen, and the
-// client gets the vendor's refusal, not a guardrail error
-// (midsommar-clean-8ytn). A body that also carries a field the gateway
-// does not read (UnreadAnswerFields) is not taken for one.
-func VendorRefusal(body []byte) bool {
+func (e *NoReadableContentError) Error() string {
+	if e.Reason == "" {
+		return "upstream returned no readable content"
+	}
+	return "upstream returned no readable content (" + e.Reason + ")"
+}
+
+// Finish reasons the gateway names in an error, per field. Only these are
+// echoed, so a vendor (or anything posing as one) cannot put its own text
+// in the client's error.
+var finishReasons = map[string]map[string]bool{
+	"finish_reason": keySet("stop", "length", "content_filter", "tool_calls", "function_call"),
+	"finishReason": keySet("STOP", "MAX_TOKENS", "SAFETY", "RECITATION", "LANGUAGE", "OTHER", "BLOCKLIST",
+		"PROHIBITED_CONTENT", "SPII", "MALFORMED_FUNCTION_CALL", "IMAGE_SAFETY", "UNEXPECTED_TOOL_CALL"),
+	"stop_reason": keySet("end_turn", "max_tokens", "stop_sequence", "tool_use", "pause_turn", "refusal"),
+}
+
+func keySet(keys ...string) map[string]bool {
+	m := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		m[k] = true
+	}
+	return m
+}
+
+// FinishReason names the finish reasons a response body or stream event
+// carries ("finish_reason: content_filter", "finishReason: SAFETY",
+// "stop_reason: refusal"; several joined with ", "): OpenAI choices,
+// Gemini candidates, an Anthropic message or a stream's message_delta. A
+// value the gateway does not know is named "unrecognized".
+func FinishReason(body []byte) string {
 	var b struct {
-		StopReason string `json:"stop_reason"`
+		StopReason *string `json:"stop_reason"`
 		Delta      struct {
-			StopReason string `json:"stop_reason"`
+			StopReason *string `json:"stop_reason"`
 		} `json:"delta"`
 		Choices []struct {
-			FinishReason string `json:"finish_reason"`
+			FinishReason *string `json:"finish_reason"`
 		} `json:"choices"`
 		Candidates []struct {
-			FinishReason string `json:"finishReason"`
+			FinishReason *string `json:"finishReason"`
 		} `json:"candidates"`
-	}
-	if json.Unmarshal(body, &b) != nil || UnreadAnswerFields(body) {
-		return false
-	}
-	if b.StopReason == "refusal" || b.Delta.StopReason == "refusal" {
-		return true
-	}
-	for _, c := range b.Choices {
-		if c.FinishReason == "content_filter" {
-			return true
-		}
-	}
-	for _, c := range b.Candidates {
-		if geminiRefusals[c.FinishReason] {
-			return true
-		}
-	}
-	return false
-}
-
-// Fields of an answer the gateway reads or knows to carry no text, per
-// container.
-var (
-	knownMessageFields = map[string]bool{
-		"role": true, "content": true, "refusal": true, "annotations": true, "tool_calls": true,
-		"function_call": true, "audio": true, "reasoning_content": true, "reasoning": true,
-		"thinking": true, "images": true, "name": true, "tool_call_id": true,
-	}
-	knownGeminiPartFields = map[string]bool{
-		"text": true, "thought": true, "thoughtSignature": true, "functionCall": true,
-		"inlineData": true, "fileData": true,
-	}
-	knownAnthropicBlocks = map[string]bool{
-		"text": true, "thinking": true, "redacted_thinking": true, "tool_use": true,
-		"server_tool_use": true, "image": true,
-	}
-	knownAnthropicDeltas = map[string]bool{
-		"text_delta": true, "thinking_delta": true, "signature_delta": true,
-		"input_json_delta": true, "citations_delta": true,
-	}
-)
-
-// UnreadAnswerFields reports whether a response body or stream event
-// carries answer data the gateway does not read: an OpenAI message or delta
-// field, a Gemini part field, or an Anthropic content block or delta type
-// outside the ones it knows. A vendor refusal with such data is screened as
-// any other answer (midsommar-clean-8ytn).
-func UnreadAnswerFields(body []byte) bool {
-	var b struct {
-		Type    string `json:"type"`
-		Choices []struct {
-			Message map[string]json.RawMessage `json:"message"`
-			Delta   map[string]json.RawMessage `json:"delta"`
-		} `json:"choices"`
-		Candidates []struct {
-			Content struct {
-				Parts []map[string]json.RawMessage `json:"parts"`
-			} `json:"content"`
-		} `json:"candidates"`
-		Content      json.RawMessage `json:"content"`
-		ContentBlock *struct {
-			Type string `json:"type"`
-		} `json:"content_block"`
-		Delta json.RawMessage `json:"delta"`
 	}
 	if json.Unmarshal(body, &b) != nil {
-		return false
+		return ""
 	}
-	for _, c := range b.Choices {
-		for _, m := range []map[string]json.RawMessage{c.Message, c.Delta} {
-			for k := range m {
-				if !knownMessageFields[k] {
-					return true
-				}
+	var out []string
+	add := func(field string, v *string) {
+		if v == nil || *v == "" {
+			return
+		}
+		value := *v
+		if !finishReasons[field][value] {
+			value = "unrecognized"
+		}
+		s := field + ": " + value
+		for _, o := range out {
+			if o == s {
+				return
 			}
 		}
+		out = append(out, s)
+	}
+	add("stop_reason", b.StopReason)
+	add("stop_reason", b.Delta.StopReason)
+	for _, c := range b.Choices {
+		add("finish_reason", c.FinishReason)
 	}
 	for _, c := range b.Candidates {
-		for _, p := range c.Content.Parts {
-			for k := range p {
-				if !knownGeminiPartFields[k] {
-					return true
-				}
-			}
-		}
+		add("finishReason", c.FinishReason)
 	}
-	var blocks []struct {
-		Type string `json:"type"`
-	}
-	if json.Unmarshal(b.Content, &blocks) == nil {
-		for _, bl := range blocks {
-			if !knownAnthropicBlocks[bl.Type] {
-				return true
-			}
-		}
-	}
-	if b.ContentBlock != nil && !knownAnthropicBlocks[b.ContentBlock.Type] {
-		return true
-	}
-	if b.Type == "content_block_delta" {
-		var d struct {
-			Type string `json:"type"`
-		}
-		if json.Unmarshal(b.Delta, &d) != nil || !knownAnthropicDeltas[d.Type] {
-			return true
-		}
-	}
-	return false
+	return strings.Join(out, ", ")
 }
 
 // hasChoices reports whether a body has a top-level choices field.
