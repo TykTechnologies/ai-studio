@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Checks that a module importing the public plugin SDK resolves its whole
 # module graph from the public Go proxy, as a third-party plugin author's
-# does: `go mod tidy`, `go list -m all` (what govulncheck, Dependabot and
-# Renovate walk) and a build.
+# does: `go mod tidy`, `go list -m all` (what govulncheck and Dependabot
+# walk) and a build.
 #
 # The root module must never require the private enterprise module: Go
 # ignores the root's `replace` in a consumer, so any such requirement makes
