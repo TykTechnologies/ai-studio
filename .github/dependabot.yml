@@ -52,6 +52,8 @@ updates:
       # (make gorm-vendor; third_party/README.md).
       - dependency-name: "gorm.io/*"
       - dependency-name: github.com/tmc/langchaingo
+      # Replaced by the in-tree copy in third_party/mgo.v2.
+      - dependency-name: gopkg.in/mgo.v2
     groups:
       go-modules:
         applies-to: version-updates
