@@ -2,6 +2,7 @@ package switches
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -103,7 +104,7 @@ func TestExtractResponseText_Reasoning(t *testing.T) {
 		name, vendor, body, want string
 	}{
 		{"anthropic thinking and a tool call", "anthropic", `{"type":"message","content":[{"type":"thinking","thinking":"SECRET thought","signature":"s"},{"type":"tool_use","id":"t","name":"x","input":{}}]}`, "SECRET thought"},
-		{"anthropic thinking and text", "anthropic", `{"type":"message","content":[{"type":"thinking","thinking":"SECRET ","signature":"s"},{"type":"text","text":"answer"}]}`, "SECRET answer"},
+		{"anthropic thinking and text", "anthropic", `{"type":"message","content":[{"type":"thinking","thinking":"SECRET ","signature":"s"},{"type":"text","text":"answer"}]}`, "SECRET \nanswer"},
 		{"deepseek/vllm reasoning_content", "openai", `{"choices":[{"message":{"role":"assistant","reasoning_content":"SECRET reasoning","content":"answer"}}]}`, "SECRET reasoning\nanswer"},
 		{"reasoning_content only", "openai", `{"choices":[{"message":{"role":"assistant","reasoning_content":"SECRET reasoning","content":null}}]}`, "SECRET reasoning"},
 		{"ollama /v1 reasoning", "ollama", `{"choices":[{"message":{"role":"assistant","reasoning":"SECRET reasoning","content":""}}]}`, "SECRET reasoning"},
@@ -113,6 +114,43 @@ func TestExtractResponseText_Reasoning(t *testing.T) {
 		{"responses reasoning text", "openai", `{"object":"response","output":[{"type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"SECRET raw"}]}]}`, "SECRET raw"},
 		{"bedrock converse reasoning", "bedrock", `{"output":{"message":{"content":[{"reasoningContent":{"reasoningText":{"text":"SECRET reasoning","signature":"s"}}},{"toolUse":{"toolUseId":"t","name":"f","input":{}}}]}}}`, "SECRET reasoning"},
 		{"gemini thought", "google_ai", `{"candidates":[{"content":{"parts":[{"text":"SECRET thought","thought":true},{"functionCall":{"name":"f","args":{}}}]}}]}`, "SECRET thought"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ExtractResponseText(models.Vendor(tc.vendor), []byte(tc.body))
+			if err != nil {
+				t.Fatalf("error: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Reasoning and the answer are joined with a newline, so a detector
+// anchored on a word boundary sees a secret at the end of the reasoning
+// (midsommar-clean-tz79). Parts of one kind are joined as they came.
+func TestExtractResponseText_ReasoningAnswerBoundary(t *testing.T) {
+	token := "ghp_" + strings.Repeat("aB3", 12)
+	cases := []struct {
+		name, vendor, body, want string
+	}{
+		{"anthropic thinking then text", "anthropic",
+			`{"type":"message","content":[{"type":"thinking","thinking":"key ` + token + `","signature":"s"},{"type":"text","text":"all fine here"}]}`,
+			"key " + token + "\nall fine here"},
+		{"gemini thought then answer", "google_ai",
+			`{"candidates":[{"content":{"parts":[{"text":"key ` + token + `","thought":true},{"text":"all fine here"}]}}]}`,
+			"key " + token + "\nall fine here"},
+		{"bedrock reasoning then text", "bedrock",
+			`{"output":{"message":{"content":[{"reasoningContent":{"reasoningText":{"text":"key ` + token + `"}}},{"text":"all fine here"}]}}}`,
+			"key " + token + "\nall fine here"},
+		{"answer then reasoning", "anthropic",
+			`{"type":"message","content":[{"type":"text","text":"key ` + token + `"},{"type":"thinking","thinking":"more","signature":"s"}]}`,
+			"key " + token + "\nmore"},
+		{"text parts of one kind", "anthropic",
+			`{"type":"message","content":[{"type":"text","text":"ghp_"},{"type":"text","text":"rest"}]}`,
+			"ghp_rest"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -147,6 +185,13 @@ func TestExtractResponseText_NoTextAndUnreadable(t *testing.T) {
 		"google count":                  `{"totalTokens":12}`,
 		"anthropic redacted thinking":   `{"type":"message","content":[{"type":"redacted_thinking","data":"xyz"},{"type":"tool_use","id":"t","name":"x","input":{}}]}`,
 		"responses encrypted reasoning": `{"object":"response","output":[{"type":"reasoning","summary":[],"encrypted_content":"xyz"}]}`,
+		// vhgj.235: an image or a tool call is shown, so the body is
+		// text-free rather than unreadable.
+		"openai legacy function call": `{"choices":[{"message":{"role":"assistant","content":null,"function_call":{"name":"f","arguments":"{}"}}}]}`,
+		"openai image":                `{"choices":[{"message":{"role":"assistant","content":null,"images":[{"type":"image_url","image_url":{"url":"data:x"}}]}}]}`,
+		"gemini image":                `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"x"}}]}}]}`,
+		"responses image generation":  `{"object":"response","output":[{"type":"image_generation_call","result":"x"}]}`,
+		"bedrock redacted reasoning":  `{"output":{"message":{"content":[{"reasoningContent":{"redactedContent":"eA=="}}]}}}`,
 	}
 	for name, body := range noText {
 		if _, err := ExtractResponseText(models.OPENAI, []byte(body)); !errors.Is(err, ErrNoResponseText) {
@@ -168,12 +213,73 @@ func TestExtractResponseText_NoTextAndUnreadable(t *testing.T) {
 		"anthropic text is a list":  `{"type":"message","content":[{"type":"text","text":["SECRET"]}]}`,
 		"gemini text is a number":   `{"candidates":[{"content":{"parts":[{"text":42}]}}]}`,
 		"reasoning is not a string": `{"choices":[{"message":{"reasoning":{"text":"SECRET"},"content":null}}]}`,
+		// vhgj.235: a known envelope with no text field, tool call or image
+		// has its text where the gateway does not look.
+		"openai message, unknown field only": `{"choices":[{"message":{"role":"assistant","answer":"SECRET"}}]}`,
+		"openai message, null content only":  `{"choices":[{"message":{"role":"assistant","content":null}}]}`,
+		"anthropic block of unknown type":    `{"type":"message","content":[{"type":"text_v9","body":"SECRET"}]}`,
+		"anthropic empty content":            `{"type":"message","content":[]}`,
+		"gemini part of unknown shape":       `{"candidates":[{"content":{"parts":[{"body":"SECRET"}]}}]}`,
+		"gemini candidate with no parts":     `{"candidates":[{"content":{"role":"model"}}]}`,
+		"bedrock block of unknown shape":     `{"output":{"message":{"content":[{"answer":"SECRET"}]}}}`,
+		"responses item of unknown type":     `{"object":"response","output":[{"type":"message_v2","content":[{"type":"output_text_v2","text":"SECRET"}]}]}`,
+		"empty generations":                  `{"generations":[]}`,
+		// vhgj.237: an empty text field is no text, so the answer in an
+		// unknown field beside it is not passed as text-free, and neither is
+		// a plain empty answer with no refusal signal.
+		"openai empty content and an unknown field": `{"choices":[{"message":{"role":"assistant","content":"","answer":"SECRET"}}]}`,
+		"anthropic empty text and an unknown block": `{"type":"message","content":[{"type":"text","text":""},{"type":"text_v9","body":"SECRET"}]}`,
+		"openai empty answer":                       `{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"stop"}]}`,
+		"gemini empty text":                         `{"candidates":[{"content":{"parts":[{"text":""}]},"finishReason":"STOP"}]}`,
+		// vhgj.238 probes: text the gateway does not read beside a refusal.
+		"openai choice-level field, content_filter": `{"choices":[{"message":{"role":"assistant","content":null},"finish_reason":"content_filter","answer":"SECRET"}]}`,
+		"openai top-level field, content_filter":    `{"choices":[{"message":{"role":"assistant","content":null},"finish_reason":"content_filter"}],"output_text":"SECRET"}`,
+		"n=2, refusal beside an unread choice":      `{"choices":[{"index":0,"message":{"role":"assistant","content":null},"finish_reason":"content_filter"},{"index":1,"message":{"role":"assistant","content":null},"finish_reason":"stop","answer":"SECRET"}]}`,
+		"gemini candidate-level field, SAFETY":      `{"candidates":[{"finishReason":"SAFETY","output":"SECRET"}]}`,
+		"gemini content.text, SAFETY":               `{"candidates":[{"finishReason":"SAFETY","content":{"role":"model","text":"SECRET"}}]}`,
+		"gemini SAFETY beside an unread candidate":  `{"candidates":[{"finishReason":"SAFETY"},{"finishReason":"STOP","content":{"parts":[{"body":"SECRET"}]}}]}`,
+		"anthropic top-level field, refusal":        `{"type":"message","content":[],"stop_reason":"refusal","completion_text":"SECRET"}`,
+		"anthropic text block with body, refusal":   `{"type":"message","content":[{"type":"text","body":"SECRET"}],"stop_reason":"refusal"}`,
+		// 8ytn: a vendor refusal with no text is no exception.
+		"openai content_filter":                `{"choices":[{"index":0,"message":{"role":"assistant","content":null},"finish_reason":"content_filter"}]}`,
+		"gemini SAFETY":                        `{"candidates":[{"finishReason":"SAFETY","safetyRatings":[]}]}`,
+		"anthropic refusal":                    `{"type":"message","role":"assistant","content":[],"stop_reason":"refusal"}`,
+		"content_filter with an unknown field": `{"choices":[{"message":{"role":"assistant","content":null,"answer":"SECRET"},"finish_reason":"content_filter"}]}`,
+		"gemini SAFETY with an unknown part":   `{"candidates":[{"content":{"parts":[{"body":"SECRET"}]},"finishReason":"SAFETY"}]}`,
+		"anthropic refusal with unknown block": `{"type":"message","content":[{"type":"text_v9","body":"SECRET"}],"stop_reason":"refusal"}`,
 	}
 	for name, body := range unreadable {
 		_, err := ExtractResponseText(models.OPENAI, []byte(body))
 		if err == nil || errors.Is(err, ErrNoResponseText) {
 			t.Errorf("%s: want an unreadable error, got %v", name, err)
 		}
+	}
+}
+
+// 8ytn: an answer with no readable content names the vendor's finish
+// reason, from a fixed list only, so a client sees why it was blocked.
+func TestExtractResponseText_NoReadableContentNamesTheReason(t *testing.T) {
+	cases := map[string]string{
+		`{"choices":[{"message":{"role":"assistant","content":null},"finish_reason":"content_filter"}]}`:        "upstream returned no readable content (finish_reason: content_filter)",
+		`{"candidates":[{"finishReason":"SAFETY"}]}`:                                                            "upstream returned no readable content (finishReason: SAFETY)",
+		`{"candidates":[{"finishReason":"RECITATION"},{"finishReason":"SPII"}]}`:                                "upstream returned no readable content (finishReason: RECITATION, finishReason: SPII)",
+		`{"type":"message","content":[],"stop_reason":"refusal"}`:                                               "upstream returned no readable content (stop_reason: refusal)",
+		`{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"<script>SECRET</script>"}]}`: "upstream returned no readable content (finish_reason: unrecognized)",
+		`{"choices":[{"message":{"role":"assistant","answer":"SECRET"}}]}`:                                      "upstream returned no readable content",
+	}
+	for body, want := range cases {
+		_, err := ExtractResponseText(models.OPENAI, []byte(body))
+		var nr *NoReadableContentError
+		if !errors.As(err, &nr) || errors.Is(err, ErrNoResponseText) {
+			t.Errorf("%s: want a NoReadableContentError, got %v", body, err)
+			continue
+		}
+		if err.Error() != want {
+			t.Errorf("%s: got %q, want %q", body, err.Error(), want)
+		}
+	}
+	if got := FinishReason([]byte(`{"type":"message_delta","delta":{"stop_reason":"refusal"}}`)); got != "stop_reason: refusal" {
+		t.Errorf("message_delta: got %q", got)
 	}
 }
 

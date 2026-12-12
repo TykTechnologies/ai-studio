@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +12,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream"
 	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream/eventstreamapi"
+
+	"github.com/TykTechnologies/midsommar/v2/switches"
 )
 
 // Streamed responses reach the gateway in reads of any size, which cut
@@ -328,12 +329,26 @@ type streamDialect string
 // included: it reaches the client like the answer, so it is screened like
 // the answer (TAS-94 vhgj.231).
 func (d streamDialect) text(ev streamEvent) string {
+	return joinNonEmpty(d.textParts(ev))
+}
+
+// joinNonEmpty joins reasoning and answer text with a newline, so a detector
+// sees the boundary between them (midsommar-clean-tz79).
+func joinNonEmpty(reasoning, answer string) string {
+	if reasoning != "" && answer != "" {
+		return reasoning + "\n" + answer
+	}
+	return reasoning + answer
+}
+
+// textParts is text split into the model's reasoning and its answer.
+func (d streamDialect) textParts(ev streamEvent) (reasoning, answer string) {
 	if len(ev.data) == 0 || ev.data[0] != '{' {
-		return ""
+		return "", ""
 	}
 	if d == "bedrock" {
 		if ev.name != "contentBlockDelta" {
-			return ""
+			return "", ""
 		}
 		var e struct {
 			Delta struct {
@@ -344,11 +359,11 @@ func (d streamDialect) text(ev streamEvent) string {
 			} `json:"delta"`
 		}
 		_ = json.Unmarshal(ev.data, &e)
-		return e.Delta.ReasoningContent.Text + e.Delta.Text
+		return e.Delta.ReasoningContent.Text, e.Delta.Text
 	}
 	var m map[string]json.RawMessage
 	if json.Unmarshal(ev.data, &m) != nil {
-		return ""
+		return "", ""
 	}
 	str := func(raw json.RawMessage) string {
 		var s string
@@ -357,21 +372,22 @@ func (d streamDialect) text(ev streamEvent) string {
 	}
 	// A transcription stream's text.
 	if str(m["type"]) == "transcript.text.delta" {
-		return str(m["delta"])
+		return "", str(m["delta"])
 	}
 	// Responses events name themselves in type, whatever the vendor path.
 	if t := str(m["type"]); strings.HasPrefix(t, "response.") {
 		switch t {
-		case "response.output_text.delta", "response.refusal.delta",
-			"response.reasoning_summary_text.delta", "response.reasoning_text.delta":
-			return str(m["delta"])
+		case "response.output_text.delta", "response.refusal.delta":
+			return "", str(m["delta"])
+		case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
+			return str(m["delta"]), ""
 		}
-		return ""
+		return "", ""
 	}
 	switch d {
 	case "anthropic":
 		if str(m["type"]) != "content_block_delta" {
-			return ""
+			return "", ""
 		}
 		var delta struct {
 			Type     string `json:"type"`
@@ -381,30 +397,34 @@ func (d streamDialect) text(ev streamEvent) string {
 		_ = json.Unmarshal(m["delta"], &delta)
 		switch delta.Type {
 		case "text_delta":
-			return delta.Text
+			return "", delta.Text
 		case "thinking_delta":
-			return delta.Thinking
+			return delta.Thinking, ""
 		}
-		return ""
+		return "", ""
 	case "google_ai", "vertex":
 		var c struct {
 			Candidates []struct {
 				Content struct {
 					Parts []struct {
-						Text string `json:"text"`
+						Text    string `json:"text"`
+						Thought bool   `json:"thought"`
 					} `json:"parts"`
 				} `json:"content"`
 			} `json:"candidates"`
 		}
 		_ = json.Unmarshal(ev.data, &c)
-		var b strings.Builder
+		var r, a strings.Builder
 		for _, cand := range c.Candidates {
-			// Thought parts (thought: true) included.
 			for _, p := range cand.Content.Parts {
-				b.WriteString(p.Text)
+				if p.Thought {
+					r.WriteString(p.Text)
+				} else {
+					a.WriteString(p.Text)
+				}
 			}
 		}
-		return b.String()
+		return r.String(), a.String()
 	}
 	// OpenAI chat completions, and Ollama (native: message.content or
 	// response, with its reasoning in thinking; its OpenAI-compatible
@@ -417,14 +437,14 @@ func (d streamDialect) text(ev streamEvent) string {
 		Content          string `json:"content"`
 		Refusal          string `json:"refusal"`
 	}
-	write := func(b *strings.Builder, msg chatMessage) {
-		b.WriteString(msg.ReasoningContent)
-		b.WriteString(msg.Reasoning)
-		b.WriteString(msg.Thinking)
-		b.WriteString(msg.Content)
-		b.WriteString(msg.Refusal)
+	var r, a strings.Builder
+	write := func(msg chatMessage) {
+		r.WriteString(msg.ReasoningContent)
+		r.WriteString(msg.Reasoning)
+		r.WriteString(msg.Thinking)
+		a.WriteString(msg.Content)
+		a.WriteString(msg.Refusal)
 	}
-	var b strings.Builder
 	if raw, ok := m["choices"]; ok {
 		// A text completions stream (/v1/completions) carries choices[].text,
 		// and a whole chat completion (an upstream that ignored stream:true
@@ -436,19 +456,19 @@ func (d streamDialect) text(ev streamEvent) string {
 		}
 		_ = json.Unmarshal(raw, &choices)
 		for _, ch := range choices {
-			write(&b, ch.Delta)
-			write(&b, ch.Message)
-			b.WriteString(ch.Text)
+			write(ch.Delta)
+			write(ch.Message)
+			a.WriteString(ch.Text)
 		}
-		return b.String()
+		return r.String(), a.String()
 	}
 	if raw, ok := m["message"]; ok {
 		var msg chatMessage
 		_ = json.Unmarshal(raw, &msg)
-		write(&b, msg)
-		return b.String()
+		write(msg)
+		return r.String(), a.String()
 	}
-	return str(m["thinking"]) + str(m["response"])
+	return str(m["thinking"]), str(m["response"])
 }
 
 // marksItsEnd reports a dialect whose streams end with an event saying so
@@ -597,6 +617,13 @@ type streamText struct {
 	// held: the bytes of events held until the stream shows text, a tool
 	// call or an image.
 	held []byte
+	// finish: the vendor's finish reason, read while the stream has shown
+	// nothing, for the error of a stream that ends with no text.
+	finish string
+	// inReasoning: the text read last was the model's reasoning, so a
+	// newline goes before the answer that follows it, and the other way
+	// round (midsommar-clean-tz79).
+	inReasoning bool
 }
 
 // release returns the bytes to send for events the filters have passed:
@@ -649,10 +676,26 @@ func (s *streamText) observe(ev streamEvent) string {
 		if strings.HasPrefix(e.Type, "image_generation.") || strings.HasPrefix(e.Type, "image_edit.") {
 			s.nonText = true
 		}
+		if r := switches.FinishReason(data); r != "" {
+			s.finish = r
+		}
 	}
-	t := s.dialect.text(ev)
-	s.WriteString(t)
-	return t
+	reasoning, answer := s.dialect.textParts(ev)
+	start := s.Len()
+	for _, part := range []struct {
+		text      string
+		reasoning bool
+	}{{reasoning, true}, {answer, false}} {
+		if part.text == "" {
+			continue
+		}
+		if s.Len() > 0 && part.reasoning != s.inReasoning {
+			s.WriteByte('\n')
+		}
+		s.WriteString(part.text)
+		s.inReasoning = part.reasoning
+	}
+	return s.String()[start:]
 }
 
 // unreadableNow is the failure to report while the stream runs: an event
@@ -673,7 +716,7 @@ func (s *streamText) unreadableAtEnd() error {
 	}
 	if s.Len() == 0 && !s.nonText {
 		s.reported = true
-		return errors.New("no response text in the stream")
+		return &switches.NoReadableContentError{Reason: s.finish}
 	}
 	return nil
 }

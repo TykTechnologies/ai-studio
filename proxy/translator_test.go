@@ -8,57 +8,46 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestHandleOptions(t *testing.T) {
-	t.Run("Convert all options", func(t *testing.T) {
-		maxTokens := 100
-		temp := 0.7
-		topP := 0.9
-		presencePenalty := 0.5
-		freqPenalty := 0.3
+// The legacy completion request is sent as a chat completion with the prompt
+// as its one user turn, carrying every sampling option.
+func TestCreateCompletionRequest_ChatRequest(t *testing.T) {
+	maxTokens, n := 100, 2
+	temp, topP, presence, freq := 0.7, 0.9, 0.5, 0.3
+	req := &CreateCompletionRequest{
+		Model: "gpt-4", Prompt: "say hi", MaxTokens: &maxTokens, N: &n,
+		Temperature: &temp, TopP: &topP, PresencePenalty: &presence, FrequencyPenalty: &freq,
+		Stop: []any{"STOP", "END"}, User: "u1",
+	}
+	chat := req.chatRequest()
+	assert.Equal(t, []Message{{Role: "user", Content: "say hi"}}, chat.Messages)
+	assert.Equal(t, "gpt-4", chat.Model)
+	assert.Equal(t, &maxTokens, chat.MaxTokens)
+	assert.Equal(t, &n, chat.N)
+	assert.Equal(t, &temp, chat.Temperature)
+	assert.Equal(t, &topP, chat.TopP)
+	assert.Equal(t, &presence, chat.PresencePenalty)
+	assert.Equal(t, &freq, chat.FrequencyPenalty)
+	stop, ok := chat.GetStop()
+	assert.True(t, ok)
+	assert.Equal(t, []string{"STOP", "END"}, stop)
+	assert.Equal(t, "u1", *chat.User)
 
-		req := &CreateCompletionRequest{
-			Model:            "gpt-4",
-			MaxTokens:        &maxTokens,
-			Temperature:      &temp,
-			TopP:             &topP,
-			PresencePenalty:  &presencePenalty,
-			FrequencyPenalty: &freqPenalty,
-			Stop:             "STOP",
-		}
+	assert.Nil(t, (&CreateCompletionRequest{}).chatRequest().User)
+}
 
-		opts := handleOptions(req)
-		assert.NotNil(t, opts)
-		assert.Greater(t, len(opts), 0)
-	})
+func TestChatToTextCompletion(t *testing.T) {
+	out, err := chatToTextCompletion([]byte(`{"id":"abc","object":"chat.completion","created":7,"model":"gpt-4o",` +
+		`"choices":[{"index":0,"message":{"role":"assistant","content":"one"},"finish_reason":"stop"},` +
+		`{"index":1,"message":{"role":"assistant","content":"two"},"finish_reason":"length"}],` +
+		`"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`))
+	assert.NoError(t, err)
+	assert.JSONEq(t, `{"id":"cmpl-abc","object":"text_completion","created":7,"model":"gpt-4o",`+
+		`"choices":[{"text":"one","index":0,"logprobs":null,"finish_reason":"stop"},`+
+		`{"text":"two","index":1,"logprobs":null,"finish_reason":"length"}],`+
+		`"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`, string(out))
 
-	t.Run("Handle string stop word", func(t *testing.T) {
-		req := &CreateCompletionRequest{
-			Stop: "END",
-		}
-
-		opts := handleOptions(req)
-		assert.NotNil(t, opts)
-	})
-
-	t.Run("Handle array stop words", func(t *testing.T) {
-		req := &CreateCompletionRequest{
-			Stop: []string{"STOP", "END"},
-		}
-
-		opts := handleOptions(req)
-		assert.NotNil(t, opts)
-	})
-
-	t.Run("Handle nil options", func(t *testing.T) {
-		req := &CreateCompletionRequest{
-			Model: "gpt-4",
-		}
-
-		opts := handleOptions(req)
-		assert.NotNil(t, opts)
-		// Should at least include model
-		assert.GreaterOrEqual(t, len(opts), 1)
-	})
+	_, err = chatToTextCompletion([]byte(`not json`))
+	assert.Error(t, err)
 }
 
 func TestExtractTokenUsageFromContentResponse(t *testing.T) {

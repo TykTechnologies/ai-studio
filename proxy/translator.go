@@ -192,16 +192,20 @@ func (p *Proxy) CreateCompletionHandler(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
+	reqBody, err := helpers.CopyRequestBody(r)
+	if err != nil {
+		respondWithOAIError(w, http.StatusInternalServerError, "Failed to read request body", err, false)
+		return
+	}
 	var req CreateCompletionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		respondWithOAIError(w, http.StatusBadRequest, "Invalid request body", err, false)
 		return
 	}
 
 	if conf == nil {
-		body, _ := json.Marshal(req)
 		var ok bool
-		if conf, r, _, ok = p.routeBridgeRequest(w, r, routerRef, &req.Model, body); !ok {
+		if conf, r, reqBody, ok = p.routeBridgeRequest(w, r, routerRef, &req.Model, reqBody); !ok {
 			return
 		}
 	}
@@ -213,42 +217,22 @@ func (p *Proxy) CreateCompletionHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// create a standard llangchain completion request based on the input
-	llm, err := switches.FetchDriver(conf, nil, nil, func(ctx context.Context, chunk []byte) error { return nil })
-	if err != nil {
-		http.Error(w, "Failed to create LLM client", http.StatusInternalServerError)
-		return
-	}
-
-	// send the request to the LLM
-	ctx := context.Background()
-	// 1. create the options
-	opts := handleOptions(&req)
-
 	if req.Stream != nil {
-		http.Error(w, "Streaming is not supported", http.StatusBadRequest)
+		respondWithOAIError(w, http.StatusBadRequest, "Streaming is not supported", nil, false)
+		return
+	}
+	if !switches.SupportsChat(conf.Vendor) {
+		decisionOnlyVendorError(w, routeID, conf.Vendor)
 		return
 	}
 
-	// 3. call the LLM
-	log.Warn().Ctx(r.Context()).
-		Msg("completions API is deprecated, use the /v1/chat/completions API instead (no analytics stored)")
-	resp, err := llm.Call(ctx, req.Prompt, opts...)
-
-	// convert the response to OpenAI format
-	response := CompletionResponse{
-		ID: "completion-" + uuid.New().String(),
-		Choices: []CompletionChoice{
-			{
-				Text:         resp,
-				FinishReason: "stop",
-			},
-		},
-		Model: req.Model,
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(response)
+	// The prompt is sent as one user turn of a chat completion, over the
+	// same /llm/call/ loopback as the chat bridge, so request and response
+	// filters, plugins, budget and analytics all run on it (vhgj.234).
+	r, outerSpan := startProxySpan(r, conf)
+	defer outerSpan.End()
+	chatReq := req.chatRequest()
+	p.serveBufferedChat(w, r, conf, &chatReq, reqBody, chatToTextCompletion)
 }
 
 func (p *Proxy) CreateChatCompletionHandler(w http.ResponseWriter, r *http.Request) {
@@ -334,6 +318,15 @@ func (p *Proxy) CreateChatCompletionHandler(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	p.serveBufferedChat(w, r, conf, &req, reqBody, nil)
+}
+
+// serveBufferedChat answers a buffered (non-stream) chat request through the
+// /llm/call/ loopback and writes the answer. render, when set, turns the
+// OpenAI chat completion into the body the client gets (the legacy
+// completions bridge); a failure is the inner hop's, relayed as for chat.
+func (p *Proxy) serveBufferedChat(w http.ResponseWriter, r *http.Request, conf *models.LLM, req *ChatCompletionRequest,
+	reqBody []byte, render func([]byte) ([]byte, error)) {
 	// Walk the failover waterfall: the primary first, then each rung in turn
 	// while the failure is one the primary's triggers say to fail over on.
 	// With no waterfall this is exactly one attempt, as before.
@@ -361,7 +354,7 @@ func (p *Proxy) CreateChatCompletionHandler(w http.ResponseWriter, r *http.Reque
 		if a.conf.Vendor == models.BEDROCK {
 			var fail attemptFailure
 			var attemptRelay *loopbackRelay
-			respBody, attemptRelay, fail = p.bedrockChatCompletionAttempt(actx, r, a, &req)
+			respBody, attemptRelay, fail = p.bedrockChatCompletionAttempt(actx, r, a, req)
 			cancel()
 			if fail.err == nil {
 				served, relay = a, attemptRelay
@@ -371,7 +364,7 @@ func (p *Proxy) CreateChatCompletionHandler(w http.ResponseWriter, r *http.Reque
 		} else {
 			var err error
 			attemptRelay := &loopbackRelay{}
-			resp, err = p.runDriverAttempt(actx, r, a, &req, nil, attemptRelay)
+			resp, err = p.runDriverAttempt(actx, r, a, req, nil, attemptRelay)
 			if msg := attemptRelay.streamBlocked(); msg != "" {
 				// The inner hop's response filters blocked the answer: it is
 				// refused whatever the driver made of the error event, and
@@ -424,8 +417,17 @@ func (p *Proxy) CreateChatCompletionHandler(w http.ResponseWriter, r *http.Reque
 		response.Usage = usage
 
 		// Marshal response
+		var err error
 		respBody, err = json.Marshal(response)
 		if err != nil {
+			respondWithOAIError(w, http.StatusInternalServerError, "Failed to marshal response", err, false)
+			return
+		}
+	}
+
+	if render != nil {
+		var err error
+		if respBody, err = render(respBody); err != nil {
 			respondWithOAIError(w, http.StatusInternalServerError, "Failed to marshal response", err, false)
 			return
 		}
@@ -436,47 +438,6 @@ func (p *Proxy) CreateChatCompletionHandler(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusOK)
 	w.Write(respBody)
 	p.captureOuterCall(r, served, tried, http.StatusOK, reqBody, respBody)
-}
-
-func handleOptions(req *CreateCompletionRequest) []llms.CallOption {
-	opts := make([]llms.CallOption, 0)
-	if req.MaxTokens != nil {
-		opts = append(opts, llms.WithMaxTokens(*req.MaxTokens))
-	}
-
-	if req.Temperature != nil {
-		opts = append(opts, llms.WithTemperature(*req.Temperature))
-	}
-
-	if req.TopP != nil {
-		opts = append(opts, llms.WithTopP(*req.TopP))
-	}
-
-	if req.PresencePenalty != nil {
-		opts = append(opts, llms.WithPresencePenalty(*req.PresencePenalty))
-	}
-
-	if req.FrequencyPenalty != nil {
-		opts = append(opts, llms.WithFrequencyPenalty(*req.FrequencyPenalty))
-	}
-
-	if req.Model != "" {
-		opts = append(opts, llms.WithModel(req.Model))
-	}
-
-	if req.Stop != "" {
-		stopWords := []string{}
-		switch req.Stop.(type) {
-		case string:
-			stopWords = append(stopWords, req.Stop.(string))
-		case []string:
-			stopWords = req.Stop.([]string)
-		}
-
-		opts = append(opts, llms.WithStopWords(stopWords))
-	}
-
-	return opts
 }
 
 // extractTokenUsageFromContentResponse extracts token usage from langchaingo ContentResponse.

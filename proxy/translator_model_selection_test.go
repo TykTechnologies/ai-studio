@@ -118,13 +118,13 @@ func TestToLangchainOptions_DoesNotMutateRequest(t *testing.T) {
 		"ToLangchainOptions must not mutate the request's model field")
 }
 
-func TestHandleOptions_LegacyCompletionsRespectsRequestModel(t *testing.T) {
-	// Regression guard: the legacy /ai/{slug}/v1/completions path already honors the
-	// request model (translator.go handleOptions). The chat completions path must
-	// behave the same way.
+func TestLegacyCompletionsRespectsRequestModel(t *testing.T) {
+	// Regression guard: the legacy /ai/{slug}/v1/completions path honors the
+	// request model; it is sent as a chat completion (translator.go chatRequest).
 	req := &CreateCompletionRequest{Model: "requested-model"}
+	chat := req.chatRequest()
 
-	model := resolveModelOption(handleOptions(req))
+	model := resolveModelOption(chat.ToLangchainOptions(&models.LLM{Vendor: models.OPENAI, DefaultModel: "gpt-4"}))
 
 	assert.Equal(t, "requested-model", model)
 }
