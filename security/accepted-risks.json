@@ -44,25 +44,25 @@
       "scanners": ["trivy"],
       "status": "not_affected",
       "reason": "The FIPS images run the Studio or Microgateway binary as the entrypoint and never invoke busybox applets on untrusted input. No fixed package exists.",
-      "recheck": "A fixed busybox in the base image (Renovate digest update), or anything in the image starting a shell or busybox applet."
+      "recheck": "A fixed busybox in the base image (Dependabot digest update), or anything in the image starting a shell or busybox applet."
     },
     {
       "id": "CVE-2026-84782",
       "aliases": ["CVE-2026-107494", "CVE-2026-124709"],
-      "component": "OpenSSL (libssl3, libssl3t64, openssl, openssl-provider-*) in the base images",
+      "component": "OpenSSL (libssl3 3.0.20-1~deb12u2) in the distroless base image (gcr.io/distroless/base-debian12:nonroot)",
       "scanners": ["trivy"],
       "status": "not_affected",
-      "reason": "The Studio and Microgateway binaries do not link OpenSSL (readelf -d lists only libc, libresolv, libpthread and libdl) and use Go's crypto, including the Go Cryptographic Module in the FIPS builds. The libraries are part of the base images only.",
-      "recheck": "A base-image digest update (Renovate), or a binary that links or loads libssl. A new OpenSSL id needs the same check before it is added here."
+      "reason": "The Studio and Microgateway binaries do not link OpenSSL (readelf -d lists only libc, libresolv, libpthread and libdl) and use Go's crypto, including the Go Cryptographic Module in the FIPS builds. The libraries are part of the base image only. The FIPS base image (tykio/dhi-busybox:1.37-fips, OpenSSL 3.5.10) no longer reports these ids.",
+      "recheck": "A base-image digest update (Dependabot), or a binary that links or loads libssl. A new OpenSSL id needs the same check before it is added here."
     },
     {
       "id": "CVE-2026-136270",
       "aliases": ["GLIBC-SA-2026-0033"],
-      "component": "glibc (libc6 2.36-9+deb12u14 in gcr.io/distroless/base-debian12:nonroot, 2.41-12+deb13u5+dhi1 in tykio/dhi-busybox:1.37-fips) in the base images",
+      "component": "glibc (libc6 2.36-9+deb12u14) in the distroless base image (gcr.io/distroless/base-debian12:nonroot)",
       "scanners": ["trivy"],
       "status": "not_affected",
-      "reason": "OUTPUT_CHARSET is passed unsanitized to AT_SECURE (setuid) programs; exploiting it needs both control of the environment and a standard setuid program to run. The images run as the non-root uid 65532 and contain no setuid or setgid file (find -perm -4000 on both base images), so there is no AT_SECURE program to escalate through. The binaries link libc.so.6, but only setuid execution is affected. Fixed in 2.36-9+deb12u15 (DLA-4975-1) and 2.41-12+deb13u6 (DSA-6693-1); on 2026-12-11 the pinned digests are still the latest upstream for both tags.",
-      "recheck": "Remove once the upstream base digests carry glibc 2.36-9+deb12u15 / 2.41-12+deb13u6 or later (bump the digests then), or if an image gains a setuid program."
+      "reason": "OUTPUT_CHARSET is passed unsanitized to AT_SECURE (setuid) programs; exploiting it needs both control of the environment and a standard setuid program to run. The images run as the non-root uid 65532 and contain no setuid or setgid file (find -perm -4000 on both base images), so there is no AT_SECURE program to escalate through. The binaries link libc.so.6, but only setuid execution is affected. Fixed in 2.36-9+deb12u15 (DLA-4975-1); on 2026-12-12 the pinned distroless digest is still the latest upstream for its tag. The FIPS images are not listed: their base digest carries the fixed 2.41-12+deb13u6.",
+      "recheck": "Remove once the upstream distroless digest carries glibc 2.36-9+deb12u15 or later (bump the digest then), or if an image gains a setuid program."
     }
   ]
 }
