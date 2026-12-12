@@ -44,7 +44,7 @@
       "scanners": ["trivy"],
       "status": "not_affected",
       "reason": "The FIPS images run the Studio or Microgateway binary as the entrypoint and never invoke busybox applets on untrusted input. No fixed package exists.",
-      "recheck": "A fixed busybox in the base image (Renovate digest update), or anything in the image starting a shell or busybox applet."
+      "recheck": "A fixed busybox in the base image (Dependabot digest update), or anything in the image starting a shell or busybox applet."
     },
     {
       "id": "CVE-2026-84782",
@@ -53,7 +53,7 @@
       "scanners": ["trivy"],
       "status": "not_affected",
       "reason": "The Studio and Microgateway binaries do not link OpenSSL (readelf -d lists only libc, libresolv, libpthread and libdl) and use Go's crypto, including the Go Cryptographic Module in the FIPS builds. The libraries are part of the base image only. The FIPS base image (tykio/dhi-busybox:1.37-fips, OpenSSL 3.5.10) no longer reports these ids.",
-      "recheck": "A base-image digest update (Renovate), or a binary that links or loads libssl. A new OpenSSL id needs the same check before it is added here."
+      "recheck": "A base-image digest update (Dependabot), or a binary that links or loads libssl. A new OpenSSL id needs the same check before it is added here."
     },
     {
       "id": "CVE-2026-136270",
