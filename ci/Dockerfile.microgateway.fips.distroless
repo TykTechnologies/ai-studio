@@ -11,7 +11,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 COPY *${TARGETARCH}.deb /
 RUN dpkg -i /tyk-microgateway-fips*${TARGETARCH}.deb && rm /*.deb
 
-FROM tykio/dhi-busybox:1.37-fips@sha256:0a7548d2b286583fca231c870c6794afe98203b8ca02a5dfaa44b4f590e8f03b
+FROM tykio/dhi-busybox:1.37-fips@sha256:97797e526e6dd265a93a020f8f4bab7375d26ea5ccbd58759cef051f8f423e8b
 
 COPY --from=DEB /opt/tyk-microgateway /opt/tyk-microgateway
 
