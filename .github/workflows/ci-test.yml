@@ -745,7 +745,7 @@ jobs:
         run: make enterprise-import-guard
 
       # A plugin importing the SDK must resolve its whole module graph from
-      # the public proxy (go list -m all: govulncheck, Dependabot, Renovate).
+      # the public proxy (go list -m all: govulncheck, Dependabot).
       - name: Check the plugin SDK's module graph resolves publicly
         run: make sdk-consumer-check
 

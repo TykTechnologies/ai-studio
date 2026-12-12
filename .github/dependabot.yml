@@ -1,0 +1,82 @@
+# Automated dependency updates (TAS-96). Weekly, one grouped PR per
+# ecosystem for minor and patch updates; majors come one PR each.
+# Security updates (when enabled in the repository settings) use the same
+# groups. The Enterprise module has its own config in ai-studio-enterprise.
+version: 2
+
+updates:
+  # Base images: keeps the pinned digests current (ci/ holds the release
+  # Dockerfiles, including the FIPS ones on tykio/dhi-busybox).
+  - package-ecosystem: docker
+    directories:
+      - "/"
+      - "/ci"
+      - "/dev"
+      - "/microgateway/deployments"
+      - "/benchmarks/gateway/docker"
+      - "/tests/e2e/cosign-distroless"
+      - "/tests/packaging"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Europe/London
+    open-pull-requests-limit: 5
+    ignore:
+      # The Go toolchain moves with the builder images; minor and major Go
+      # releases are planned by hand.
+      - dependency-name: golang
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      base-images:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["patch", "minor"]
+      base-images-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  # Go modules: AI Studio (root) and the Microgateway.
+  - package-ecosystem: gomod
+    directories:
+      - "/"
+      - "/microgateway"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Europe/London
+    open-pull-requests-limit: 5
+    ignore:
+      # The in-tree gorm and langchaingo copies are upgraded by hand
+      # (make gorm-vendor; third_party/README.md).
+      - dependency-name: "gorm.io/*"
+      - dependency-name: github.com/tmc/langchaingo
+    groups:
+      go-modules:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["patch", "minor"]
+      go-modules-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  # Admin UI and docs site.
+  - package-ecosystem: npm
+    directories:
+      - "/ui/admin-frontend"
+      - "/docs/site"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Europe/London
+    open-pull-requests-limit: 5
+    groups:
+      npm-packages:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["patch", "minor"]
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]

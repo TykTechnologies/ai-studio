@@ -26,7 +26,7 @@ submodule, so commit them there.
 
 The root `go.mod` does not require the enterprise module at all: a plugin
 author or host inherits the root's requirements, and a private module there
-makes their `go list -m all` (govulncheck, Dependabot, Renovate) fail.
+makes their `go list -m all` (govulncheck, Dependabot) fail.
 `make sdk-consumer-check` (CI) checks this. Enterprise builds and tests of
 the root module therefore resolve it through the workspace file
 `enterprise.work` (`use . ./enterprise`), set explicitly with
