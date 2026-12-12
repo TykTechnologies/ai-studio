@@ -46,7 +46,7 @@
     "remark-react": "^9.0.1",
     "unist-util-visit": "^5.0.0",
     "use-debounce": "^10.0.4",
-    "web-vitals": "^2.1.4"
+    "web-vitals": "^6.2.3"
   },
   "scripts": {
     "start": "react-scripts start",
