@@ -88,7 +88,7 @@ graph LR
 
 *   **Endpoints:**
     *   `POST /ai/{routeId}/v1/chat/completions`: Handles OpenAI chat completion requests. Mapped to `proxy.CreateChatCompletionHandler`.
-    *   `POST /ai/{routeId}/v1/completions`: Handles legacy OpenAI completion requests. Mapped to `proxy.CreateCompletionHandler` (deprecated).
+    *   `POST /ai/{routeId}/v1/completions`: Handles legacy OpenAI completion requests. Mapped to `proxy.CreateCompletionHandler` (deprecated). The prompt is sent as one user message through the chat bridge's buffered path (`serveBufferedChat`, over `/llm/call/`), and the answer is rendered as a `text_completion`; streaming is refused.
     *   `{routeId}`: A path parameter identifying the specific `llm` configuration in the database to use for this request. This determines the *actual* backend vendor, allowed models, etc.
 *   **Unified Router (single endpoint):**
     *   `POST /v1/chat/completions` and `POST /v1/completions`: A single OpenRouter-style ingress with no route in the path. The route is taken from the request body's `model` field instead, which must be `"{routeId}/{model}"` (e.g. `"openai/gpt-4o"`); the prefix is the LLM route slug, split on the first `/` so model names containing slashes survive.
