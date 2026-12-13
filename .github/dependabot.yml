@@ -2,7 +2,23 @@
 # ecosystem for minor and patch updates; majors come one PR each.
 # Security updates (when enabled in the repository settings) use the same
 # groups. The Enterprise module has its own config in ai-studio-enterprise.
+#
+# The Microgateway's Go module is not listed: its go.mod replaces the
+# Enterprise module with ../enterprise, a private submodule Dependabot
+# does not check out, so every update fails (PathDependenciesNotReachable).
+# Its vulnerabilities are covered by the blocking govulncheck job in CI
+# (make govulncheck); plain version bumps are done by hand.
 version: 2
+
+registries:
+  # tykio/dhi-busybox (the FIPS base) is private. Read-only Docker Hub
+  # credentials, stored as Dependabot secrets.
+  dockerhub:
+    type: docker-registry
+    url: registry.hub.docker.com
+    username: ${{secrets.DOCKER_USERNAME}}
+    password: ${{secrets.DOCKER_PASSWORD}}
+    replaces-base: true
 
 updates:
   # Base images: keeps the pinned digests current (ci/ holds the release
@@ -16,6 +32,13 @@ updates:
       - "/benchmarks/gateway/docker"
       - "/tests/e2e/cosign-distroless"
       - "/tests/packaging"
+      # Python extras (published from python-extras.yml); their files are
+      # named dockerfile.cpu / dockerfile.gpu.
+      - "/extra/reranker"
+      - "/extra/transformer_server"
+      - "/utils/transformer-host"
+    registries:
+      - dockerhub
     schedule:
       interval: weekly
       day: monday
@@ -27,6 +50,9 @@ updates:
       # releases are planned by hand.
       - dependency-name: golang
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # Likewise the Python version of the extras images.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       base-images:
         applies-to: version-updates
@@ -36,11 +62,10 @@ updates:
         applies-to: security-updates
         patterns: ["*"]
 
-  # Go modules: AI Studio (root) and the Microgateway.
+  # Go modules: AI Studio (root). The Microgateway is not listed (see top).
   - package-ecosystem: gomod
     directories:
       - "/"
-      - "/microgateway"
     schedule:
       interval: weekly
       day: monday
@@ -80,5 +105,27 @@ updates:
         patterns: ["*"]
         update-types: ["patch", "minor"]
       npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  # Python extras: pinned requirements of the reranker, transformer server
+  # and transformer host images.
+  - package-ecosystem: pip
+    directories:
+      - "/extra/reranker"
+      - "/extra/transformer_server"
+      - "/utils/transformer-host"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: Europe/London
+    open-pull-requests-limit: 5
+    groups:
+      python-packages:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["patch", "minor"]
+      python-security:
         applies-to: security-updates
         patterns: ["*"]
