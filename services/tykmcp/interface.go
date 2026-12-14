@@ -174,8 +174,9 @@ type AppMCPConnectionState struct {
 }
 
 // AppAggregatorView is an App's Tyk MCP aggregator on one connection: one
-// MCP endpoint for the App's servers there. The members are fixed when the
-// aggregator is saved; saving it again picks up the App's current servers.
+// MCP endpoint for the App's servers there. Removals apply immediately (a
+// server or tool the App's key no longer reaches leaves the aggregator);
+// new servers join on the next save.
 type AppAggregatorView struct {
 	ConnectionID uint                         `json:"connection_id"`
 	TykAPIID     string                       `json:"tyk_api_id"`
