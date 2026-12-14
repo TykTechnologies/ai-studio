@@ -56,19 +56,26 @@ func oauthIdentity(app *models.App, userID uint, clientID string) *AuthIdentity 
 }
 
 // pluginIdentity is the identity of a request an auth plugin authenticated.
-// Until plugins can say how they established it (midsommar-clean-znqr.10),
-// the credential counts as a key and the subject and actor they name
-// (result.Subject, the ClaimActor claim) as declared: recorded, never a
-// policy input.
-func pluginIdentity(appID uint, result AuthResult) *AuthIdentity {
+// The subject and actor are the typed ones the plugin returned, kept
+// verified only when it was given a credential to validate
+// (authidentity.FromPlugin); without typed values, the user id it returned
+// and the ClaimActor claim are declared. The credential counts as a key: a
+// plugin's word does not raise the assurance level.
+func pluginIdentity(appID uint, result AuthResult, credential bool) *AuthIdentity {
 	id := &AuthIdentity{Method: AuthMethodPlugin, PluginID: result.PluginID, PluginName: result.PluginName, Claims: result.Claims}
 	id.AppID = appID
 	id.CredentialType = authidentity.CredentialAPIKey
-	if result.Subject != "" {
+	switch {
+	case result.SubjectPrincipal != nil && result.SubjectPrincipal.ID != "":
+		id.Subject = authidentity.FromPlugin(result.SubjectPrincipal, credential)
+	case result.Subject != "":
 		id.Subject = &authidentity.Principal{ID: result.Subject, Verification: authidentity.VerificationDeclared}
 	}
-	if actor := result.Claims[authidentity.ClaimActor]; actor != "" {
-		id.Actor = &authidentity.Principal{ID: actor, Verification: authidentity.VerificationDeclared}
+	switch {
+	case result.Actor != nil && result.Actor.ID != "":
+		id.Actor = authidentity.FromPlugin(result.Actor, credential)
+	case result.Claims[authidentity.ClaimActor] != "":
+		id.Actor = &authidentity.Principal{ID: result.Claims[authidentity.ClaimActor], Verification: authidentity.VerificationDeclared}
 	}
 	return id
 }

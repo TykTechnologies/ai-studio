@@ -273,3 +273,18 @@ func mustJSON(t *testing.T, v any) []byte {
 	require.NoError(t, err)
 	return b
 }
+
+// An auth plugin's subject or actor keeps "verified" only with a
+// credential it validated; "asserted" and anything else is declared.
+func TestFromPlugin(t *testing.T) {
+	v := &Principal{Issuer: "https://idp", ID: "alice", Verification: VerificationVerified, ACR: "mfa"}
+	assert.Equal(t, v, FromPlugin(v, true))
+	assert.NotSame(t, v, FromPlugin(v, true))
+	assert.Equal(t, VerificationDeclared, FromPlugin(v, false).Verification)
+	assert.Equal(t, VerificationVerified, v.Verification, "the input is not changed")
+	for _, in := range []Verification{VerificationAsserted, VerificationDeclared, VerificationNone, "", "trusted"} {
+		assert.Equal(t, VerificationDeclared, FromPlugin(&Principal{ID: "x", Verification: in}, true).Verification, "%q", in)
+	}
+	assert.Nil(t, FromPlugin(nil, true))
+	assert.Nil(t, FromPlugin(&Principal{Verification: VerificationVerified}, true))
+}

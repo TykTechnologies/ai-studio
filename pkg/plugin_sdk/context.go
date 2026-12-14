@@ -5,7 +5,19 @@ import (
 	"encoding/json"
 	"os"
 	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/authidentitypb"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
+
+// IdentityPrincipal is a subject or actor for an auth plugin's
+// pb.AuthResponse (Subject, Actor). Mark it VerificationVerified only when
+// the plugin validated the credential it was given; the gateway records
+// anything else, "asserted" included, as declared.
+func IdentityPrincipal(p authidentity.Principal) *pb.IdentityPrincipalProto {
+	return authidentitypb.PrincipalToProto(&p)
+}
 
 // RuntimeType indicates where the plugin is running
 type RuntimeType string
@@ -58,6 +70,14 @@ type Context struct {
 
 	// TraceContext provides distributed tracing context
 	TraceContext map[string]string
+
+	// Identity is the request's identity context (identity contract
+	// section 3) in the PostAuth and response hooks: who the request is for
+	// (Subject), the acting agent (Actor, else Client), how each was
+	// established (Verification) and the request's Assurance. Only
+	// verified values are policy inputs. Nil before authentication and
+	// outside request hooks. Treat it as read-only.
+	Identity *authidentity.IdentityContext
 
 	// Services provides access to host services (KV storage, logging, app management)
 	Services ServiceBroker

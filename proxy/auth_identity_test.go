@@ -61,7 +61,7 @@ func TestIdentityBuilders(t *testing.T) {
 
 	t.Run("auth plugin: subject and actor declared, key level", func(t *testing.T) {
 		id := pluginIdentity(9, AuthResult{PluginID: 4, PluginName: "idp", Subject: "alice",
-			Claims: map[string]string{authidentity.ClaimActor: "agent-1"}})
+			Claims: map[string]string{authidentity.ClaimActor: "agent-1"}}, true)
 		assert.Equal(t, authidentity.CredentialAPIKey, id.CredentialType)
 		assert.Equal(t, authidentity.VerificationDeclared, id.Subject.Verification)
 		assert.Equal(t, authidentity.VerificationDeclared, id.Actor.Verification)
@@ -70,9 +70,45 @@ func TestIdentityBuilders(t *testing.T) {
 		assert.Equal(t, "alice", id.OnBehalfOf())
 		assert.Equal(t, "agent-1", id.ActingAgent())
 
-		bare := pluginIdentity(9, AuthResult{})
+		bare := pluginIdentity(9, AuthResult{}, true)
 		assert.Nil(t, bare.Subject)
 		assert.Nil(t, bare.Actor)
+	})
+
+	// A plugin that validated the credential it was given may return a
+	// verified subject and actor; one that marks them verified without a
+	// credential, or says "asserted", is recorded as declared (contract
+	// R9, R11). The level stays key either way.
+	t.Run("auth plugin: typed subject and actor", func(t *testing.T) {
+		res := AuthResult{
+			Subject:          "legacy-user",
+			SubjectPrincipal: &authidentity.Principal{Issuer: "https://idp", ID: "alice", Verification: authidentity.VerificationVerified, ACR: "mfa"},
+			Actor:            &authidentity.Principal{Issuer: "https://idp", ID: "bot", Verification: authidentity.VerificationVerified},
+			Claims:           map[string]string{authidentity.ClaimActor: "claim-actor"},
+		}
+		id := pluginIdentity(9, res, true)
+		assert.Equal(t, &authidentity.Principal{Issuer: "https://idp", ID: "alice", Verification: authidentity.VerificationVerified, ACR: "mfa"}, id.Subject,
+			"the typed subject wins over the user id")
+		assert.True(t, id.Actor.Verified())
+		assert.Equal(t, "bot", id.ActingAgent(), "the typed actor wins over the claim")
+		assert.Equal(t, authidentity.AssuranceKey, id.Assurance())
+		assert.Equal(t, authidentity.VerificationVerified, res.SubjectPrincipal.Verification, "the plugin's answer is not changed")
+
+		noCredential := pluginIdentity(9, res, false)
+		assert.Equal(t, authidentity.VerificationDeclared, noCredential.Subject.Verification)
+		assert.Equal(t, authidentity.VerificationDeclared, noCredential.Actor.Verification)
+
+		asserted := pluginIdentity(9, AuthResult{
+			SubjectPrincipal: &authidentity.Principal{ID: "bob", Verification: authidentity.VerificationAsserted},
+			Actor:            &authidentity.Principal{ID: "bot", Verification: "bogus"},
+		}, true)
+		assert.Equal(t, authidentity.VerificationDeclared, asserted.Subject.Verification)
+		assert.False(t, asserted.SubjectAsserted(), "a plugin cannot assert a subject")
+		assert.Equal(t, authidentity.VerificationDeclared, asserted.Actor.Verification)
+
+		empty := pluginIdentity(9, AuthResult{SubjectPrincipal: &authidentity.Principal{}, Subject: "legacy-user"}, true)
+		assert.Equal(t, "legacy-user", empty.Subject.ID, "a typed subject naming no one falls back to the user id")
+		assert.Equal(t, authidentity.VerificationDeclared, empty.Subject.Verification)
 	})
 
 	t.Run("native token: verified subject, actor and client", func(t *testing.T) {
