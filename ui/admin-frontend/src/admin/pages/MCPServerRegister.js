@@ -801,7 +801,7 @@ const MCPServerRegister = () => {
 
             <Section
               title="Advanced: x-tyk-api-gateway overrides"
-              description="Optional. A JSON merge-patch (RFC 7396) applied to the x-tyk-api-gateway object AI Studio renders, for Tyk settings this wizard does not offer. A null removes a key. It cannot change the listen path, upstream, consumer authentication, gateway tags or the proxy's identity; use the fields above for those."
+              description="Optional. A JSON merge-patch (RFC 7396) applied to the x-tyk-api-gateway object AI Studio renders, for Tyk settings this wizard does not offer. A null removes a key. It cannot change where requests go (under upstream only the rate limit, TLS and host-header settings may be set), the listen path, any consumer authentication setting, gateway tags or the proxy's identity; use the fields above for those."
             >
               <TextField
                 fullWidth

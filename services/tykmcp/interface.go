@@ -393,7 +393,10 @@ type RegisterInput struct {
 	// overrides": a JSON merge-patch (RFC 7396) applied to the
 	// x-tyk-api-gateway object Studio renders, for settings the wizard does
 	// not model. It may not change what the wizard owns (identity, listen
-	// path, upstream, consumer authentication, gateway tags). A Tyk Gateway
+	// path, consumer authentication settings, gateway tags, or where
+	// requests go: under upstream only rateLimit, certificatePinning,
+	// mutualTLS, tlsTransport, preserveHostHeader and preserveTrailingSlash
+	// may be set). A Tyk Gateway
 	// validates it in the dry run; a Dashboard validates it on create.
 	GatewayOverrides json.RawMessage `json:"gateway_overrides,omitempty" swaggertype:"object"`
 }
