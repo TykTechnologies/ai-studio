@@ -73,22 +73,32 @@ func pluginIdentity(appID uint, result AuthResult) *AuthIdentity {
 	return id
 }
 
-// tokenIdentity is the identity of a request native token auth accepted:
-// the validated token's subject and actor, verified, and its client. The
-// token auth adapters (midsommar-clean-znqr.22) fill in issuers and the act
-// chain.
+// tokenIdentity is the identity of a request native token auth accepted,
+// with subject_mode auto (contract R4): the token's subject is a human only
+// when it differs from both the client and the actor the validator read
+// (act.sub, else azp, else client_id, else the bound client). Otherwise the
+// token is the client's own (client credentials): no subject, the client is
+// the actor, and the assurance is jwt. A human subject keeps an actor only
+// when it differs from the client (an act.sub); a human token without act
+// has no actor. Both are verified. The token auth adapters
+// (midsommar-clean-znqr.22) replace this with the per-issuer subject mode
+// and the full act chain.
 func tokenIdentity(appID uint, res TokenAuthResult, claims map[string]string) *AuthIdentity {
 	id := &AuthIdentity{Method: AuthMethodToken, Claims: claims}
 	id.AppID = appID
 	id.CredentialType = authidentity.CredentialJWT
-	if res.Subject != "" {
-		id.Subject = &authidentity.Principal{ID: res.Subject, Verification: authidentity.VerificationVerified}
-	}
-	if res.Actor != "" {
-		id.Actor = &authidentity.Principal{ID: res.Actor, Verification: authidentity.VerificationVerified}
-	}
 	if res.ClientID != "" {
 		id.Client = &authidentity.Client{ID: res.ClientID}
+	}
+	human := res.Subject != "" && res.Subject != res.ClientID && res.Subject != res.Actor
+	switch {
+	case human:
+		id.Subject = &authidentity.Principal{ID: res.Subject, Verification: authidentity.VerificationVerified}
+		if res.Actor != "" && res.Actor != res.ClientID {
+			id.Actor = &authidentity.Principal{ID: res.Actor, Verification: authidentity.VerificationVerified}
+		}
+	case res.ClientID != "":
+		id.Actor = &authidentity.Principal{ID: res.ClientID, Verification: authidentity.VerificationVerified}
 	}
 	return id
 }

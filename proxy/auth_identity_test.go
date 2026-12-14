@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -88,6 +89,40 @@ func TestIdentityBuilders(t *testing.T) {
 		assert.Nil(t, clientOnly.Subject)
 		assert.Equal(t, authidentity.AssuranceJWT, clientOnly.Assurance())
 	})
+
+	// R4 subject_mode auto: a client-credentials token's sub is the client
+	// (Okta, Auth0: sub == client_id, or the azp the validator read as the
+	// actor). It is not a human: no subject, the client acts, assurance jwt.
+	t.Run("native token: client credentials have no human subject", func(t *testing.T) {
+		for name, res := range map[string]TokenAuthResult{
+			"sub is the client id": {ClientID: "0oa-svc", Subject: "0oa-svc", Actor: "0oa-svc"},
+			"sub is the azp":       {ClientID: "c1", Subject: "svc-app", Actor: "svc-app"},
+			"no sub":               {ClientID: "c1", Actor: "c1"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				id := tokenIdentity(9, res, nil)
+				assert.Nil(t, id.Subject)
+				require.NotNil(t, id.Actor)
+				assert.Equal(t, res.ClientID, id.Actor.ID)
+				assert.True(t, id.Actor.Verified())
+				assert.Equal(t, res.ClientID, id.Client.ID)
+				assert.Empty(t, id.OnBehalfOf())
+				assert.Equal(t, authidentity.AssuranceJWT, id.Assurance())
+				assert.Equal(t, authidentity.DelegationAsSelf, id.DelegationMode())
+			})
+		}
+	})
+
+	t.Run("native token: a human token without act has no actor", func(t *testing.T) {
+		id := tokenIdentity(9, TokenAuthResult{ClientID: "c1", Subject: "alice", Actor: "c1"}, nil)
+		require.NotNil(t, id.Subject)
+		assert.Equal(t, "alice", id.Subject.ID)
+		assert.True(t, id.Subject.Verified())
+		assert.Nil(t, id.Actor)
+		assert.Equal(t, "c1", id.ActingAgent())
+		assert.Equal(t, 0, id.DelegationDepth())
+		assert.Equal(t, authidentity.AssuranceDelegated, id.Assurance())
+	})
 }
 
 // The /ai/ loopback hands the whole identity context to the inner hop; the
@@ -124,6 +159,11 @@ func TestAuthHandoffCarriesTheContext(t *testing.T) {
 	assert.Nil(t, got.Subject)
 	assert.Equal(t, uint(9), got.AppID)
 
+	r.Header.Set("X-Tyk-Auth-Subject", "mallory")
 	stripAuthHandoffHeaders(r.Header)
+	for k := range r.Header {
+		assert.False(t, strings.HasPrefix(k, "X-Tyk-Auth-"), "%s survived the strip", k)
+	}
 	assert.Empty(t, r.Header.Get(hdrAuthHandoffIdentity))
+	assert.Empty(t, r.Header.Get("X-Tyk-Auth-Subject"), "the legacy subject header is stripped too")
 }
