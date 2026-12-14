@@ -100,7 +100,6 @@ func TestAgentApps_Bindings(t *testing.T) {
 	defer func(prev func() bool) { EnterpriseBindingsAvailable = prev }(EnterpriseBindingsAvailable)
 	EnterpriseBindingsAvailable = func() bool { return false }
 	for _, b := range []models.AppTokenBinding{
-		{Kind: models.AppBindingTokenClient, IssuerID: 1, ClientID: "c"},
 		{Kind: models.AppBindingTokenSubject, IssuerID: 1, ClientID: "s"},
 		{Kind: models.AppBindingEntraAgent, IssuerID: 1, ClientID: "o"},
 		{Kind: models.AppBindingSPIFFE, ClientID: "spiffe://td/agent"},
@@ -109,6 +108,15 @@ func TestAgentApps_Bindings(t *testing.T) {
 		_, err := s.CreateAppBinding(app.ID, b, user.ID)
 		var ee *BindingEditionError
 		assert.ErrorAs(t, err, &ee, b.Kind)
+	}
+	EnterpriseBindingsAvailable = func() bool { return true }
+	// The token client has its own route (PUT token-binding) with the
+	// enterprise checks; this one refuses it in either edition.
+	for _, ent := range []bool{false, true} {
+		EnterpriseBindingsAvailable = func() bool { return ent }
+		_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingTokenClient, IssuerID: 1, ClientID: "c"}, user.ID)
+		assert.ErrorIs(t, err, models.ErrInvalidBinding)
+		assert.Contains(t, err.Error(), "PUT /apps/{id}/token-binding")
 	}
 	EnterpriseBindingsAvailable = func() bool { return true }
 	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingSPIFFE, ClientID: "spiffe://td/agent"}, user.ID)
