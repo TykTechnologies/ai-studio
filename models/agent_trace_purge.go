@@ -1,7 +1,10 @@
 package models
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -83,12 +86,40 @@ func PurgeAgentTraceSession(db *gorm.DB, appID uint, sessionID string) (int64, e
 
 // AgentTraceSessionsOfEndUser returns the sessions in scope whose declared
 // end user or on-behalf-of subject is endUser (exact match), or with a span
-// on behalf of endUser, for a right-to-erasure purge.
+// on behalf of endUser, for a right-to-erasure purge. The subject is
+// compared as stored, cut by BoundTraceIdentity.
 func AgentTraceSessionsOfEndUser(db *gorm.DB, scope AgentTraceAppScope, endUser string) ([]AgentTraceSession, error) {
 	var out []AgentTraceSession
+	subject := BoundTraceIdentity(endUser)
 	spans := scope.apply(db.Model(&AgentTraceSpan{}), "app_id").Select("session_id").
-		Where("on_behalf_of = ?", endUser)
+		Where("on_behalf_of = ?", subject)
 	err := scope.apply(db.Model(&AgentTraceSession{}), "app_id").Select("id", "app_id").
-		Where("end_user = ? OR on_behalf_of = ? OR id IN (?)", endUser, endUser, spans).Find(&out).Error
+		Where("end_user = ? OR on_behalf_of = ? OR id IN (?)", endUser, subject, spans).Find(&out).Error
 	return out, err
+}
+
+// maxTraceIdentity is the width of the on_behalf_of and acting_agent trace
+// columns. The assembler cuts every sized column to its size in bytes, so
+// this is a byte count too.
+const maxTraceIdentity = 255
+
+// BoundTraceIdentity is how an on-behalf-of subject or acting agent is stored
+// on agent trace sessions and spans. A token's subject has no length limit;
+// a value over the column width keeps its first bytes (on a UTF-8 boundary)
+// and ends in "~" and 16 hex digits of its SHA-256, so subjects that share
+// the kept prefix stay distinct, and an erasure for the full subject, cut
+// the same way, still matches. Invalid UTF-8, which Postgres refuses,
+// becomes U+FFFD first.
+func BoundTraceIdentity(s string) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	if len(s) <= maxTraceIdentity {
+		return s
+	}
+	sum := sha256.Sum256([]byte(s))
+	suffix := "~" + hex.EncodeToString(sum[:8])
+	n := maxTraceIdentity - len(suffix)
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + suffix
 }

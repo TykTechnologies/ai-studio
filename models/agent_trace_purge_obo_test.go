@@ -2,8 +2,10 @@ package models
 
 import (
 	"sort"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
@@ -55,5 +57,46 @@ func TestAgentTraceSessionsOfEndUser_OnBehalfOf(t *testing.T) {
 		require.NoError(t, db.Where("app_id = ? AND session_id = ?", 7, "bob").First(&stored).Error)
 		assert.Equal(t, "bob@example.com", stored.OnBehalfOf)
 		assert.Equal(t, "agent-1", stored.ActingAgent)
+	})
+}
+
+// A subject or actor wider than the 255-byte columns is stored cut by
+// BoundTraceIdentity, and an erasure for the full subject still finds it
+// (SQLite and Postgres). Subjects that share the kept prefix stay distinct.
+func TestAgentTraceSessionsOfEndUser_LongSubject(t *testing.T) {
+	agentTraceDBs(t, func(t *testing.T, db *gorm.DB) {
+		now := time.Now().UTC()
+		prefix := strings.Repeat("é", 300) // multi-byte: the cut keeps whole runes
+		long, sibling := prefix+"-jane", prefix+"-bob"
+		require.LessOrEqual(t, len(BoundTraceIdentity(long)), 255)
+		require.True(t, utf8.ValidString(BoundTraceIdentity(long)))
+		require.Equal(t, strings.Repeat("a", 255), BoundTraceIdentity(strings.Repeat("a", 255)))
+		require.NotEqual(t, BoundTraceIdentity(long), BoundTraceIdentity(sibling))
+		require.Equal(t, "short", BoundTraceIdentity("short"))
+		require.Equal(t, "a�b", BoundTraceIdentity("a\xffb"))
+
+		for i, obo := range []string{long, sibling} {
+			id := []string{"jane", "bob"}[i]
+			require.NoError(t, db.Create(&AgentTraceSession{ID: id, AppID: 7, OnBehalfOf: BoundTraceIdentity(obo),
+				ActingAgent: BoundTraceIdentity(strings.Repeat("a", 400)), Source: "inferred", Status: "closed",
+				StartedAt: now, LastActivityAt: now, ContentMode: "metadata", RetentionUntil: now.Add(time.Hour)}).Error)
+		}
+		require.NoError(t, db.Create(&AgentTraceSpan{AppID: 7, SpanID: []byte{9, 0, 0, 0, 0, 0, 0, 1},
+			TraceID: []byte{1}, SessionID: "bob", Kind: "llm", Name: "chat", StartTime: now, Status: "ok",
+			OnBehalfOf: BoundTraceIdentity(long), ContentState: "metadata"}).Error)
+
+		got, err := AgentTraceSessionsOfEndUser(db, AgentTraceAppScope{AllApps: true}, long)
+		require.NoError(t, err)
+		ids := []string{}
+		for _, s := range got {
+			ids = append(ids, s.ID)
+		}
+		sort.Strings(ids)
+		assert.Equal(t, []string{"bob", "jane"}, ids, "the subject's session and the session with a span on their behalf")
+
+		got, err = AgentTraceSessionsOfEndUser(db, AgentTraceAppScope{AllApps: true}, sibling)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, "bob", got[0].ID)
 	})
 }
