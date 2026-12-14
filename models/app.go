@@ -50,11 +50,12 @@ type App struct {
 	Kind      string `json:"kind" gorm:"size:16;not null;default:'app';index:idx_apps_kind"`
 	OwnerType string `json:"owner_type" gorm:"size:16;not null;default:'user'"`
 	// Agent fields, empty unless Kind is agent. AgentStatus is the agent's
-	// lifecycle (active, suspended, revoked) and is separate from IsActive,
-	// which switches the App's credential on and off: a suspended or
-	// revoked agent is refused whatever IsActive says, and revoked is
-	// final. MinAssurance is the least identity assurance a call made as
-	// this agent must carry ("" = no minimum).
+	// lifecycle (active, suspended, revoked), separate from IsActive, which
+	// switches the App's credential on and off; revoked is final. The
+	// request paths that refuse a suspended or revoked agent come with
+	// znqr.12 (edges) and znqr.41 (suspension push). MinAssurance is the
+	// least identity assurance a call made as this agent must carry ("" =
+	// no minimum).
 	AgentType    string `json:"agent_type,omitempty" gorm:"size:64;not null;default:''"`
 	AgentStatus  string `json:"agent_status,omitempty" gorm:"size:16;not null;default:''"`
 	MinAssurance string `json:"min_assurance,omitempty" gorm:"size:32;not null;default:''"`
