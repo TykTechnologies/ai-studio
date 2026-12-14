@@ -206,7 +206,7 @@ func adminNav(in navInputs) []NavItem {
 	if f("feature_chat") {
 		out = append(out, group("chat", "Chat administration", "message-lines", []NavItem{
 			page("chats", "Chats", "/admin/chats", r("chats")),
-			page("agents", "Agents", "/admin/agents", r("agents")),
+			page("agents", "Managed Agents", "/admin/agents", r("agents")),
 			page("llm-settings", "Model call settings", "/admin/llm-settings", r("llm-settings")),
 		}))
 	}
@@ -403,7 +403,7 @@ func chatNav(in chatNavInputs) []NavItem {
 	if len(in.agents) > 0 {
 		agents := append([]models.AgentConfig(nil), in.agents...)
 		sort.SliceStable(agents, func(i, j int) bool { return agents[i].Name < agents[j].Name })
-		group := NavItem{ID: "agents", Text: "Agents", Icon: "microchip-ai"}
+		group := NavItem{ID: "agents", Text: "Managed Agents", Icon: "microchip-ai"}
 		for _, ag := range agents {
 			group.Items = append(group.Items, NavItem{ID: fmt.Sprintf("agent-%d", ag.ID), Text: ag.Name, Path: fmt.Sprintf("/chat/agent/%d", ag.ID)})
 		}

@@ -150,7 +150,7 @@ const Step4AgentConfiguration = ({
         </DialogTitle>
         <DialogContent>
           <Typography variant="bodyLargeDefault" gutterBottom>
-            This is an Agent Plugin. Would you like to configure it now to make it available in the AI Portal as a Chat option? (You can skip this step and configure the agent later from the Agents page.)
+            This is an Agent Plugin. Would you like to configure it now to make it available in the AI Portal as a Chat option? (You can skip this step and configure the managed agent later from the Managed Agents page.)
           </Typography>          
         </DialogContent>
         <DialogActions sx={{ p: 3, gap: 2 }}>
@@ -158,7 +158,7 @@ const Step4AgentConfiguration = ({
             Skip for Now
           </SecondaryOutlineButton>
           <PrimaryButton onClick={handleConfirmYes}>
-            Yes, Configure Agent
+            Yes, Configure Managed Agent
           </PrimaryButton>
         </DialogActions>
       </Dialog>
@@ -171,9 +171,9 @@ const Step4AgentConfiguration = ({
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>
         <SmartToyIcon fontSize="large" color="primary" />
         <Box>
-          <Typography variant="h6">Agent Configuration</Typography>
+          <Typography variant="h6">Managed Agent Configuration</Typography>
           <Typography variant="body2" color="textSecondary">
-            Configure your agent to make it available in the AI Portal
+            Configure your managed agent to make it available in the AI Portal
           </Typography>
         </Box>
       </Box>
@@ -211,7 +211,7 @@ const Step4AgentConfiguration = ({
                 value={formData.workspaceId}
                 onChange={(ws) => setFormData((prev) => ({ ...prev, workspaceId: ws }))}
                 error={workspaceError}
-                helperText="The Workspace the agent is created in."
+                helperText="The Workspace the managed agent is created in."
                 disabled={disabled || loading}
               />
             </Box>
@@ -222,7 +222,7 @@ const Step4AgentConfiguration = ({
                 Skip
               </SecondaryOutlineButton>
               <PrimaryButton onClick={handleSubmit} disabled={disabled || loading}>
-                {loading ? <CircularProgress size={24} /> : 'Create Agent'}
+                {loading ? <CircularProgress size={24} /> : 'Create Managed Agent'}
               </PrimaryButton>
             </Box>
           </CardContent>

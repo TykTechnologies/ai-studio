@@ -68,7 +68,7 @@ const AgentFormFields = ({
         fullWidth
         value={formData.name || ''}
         onChange={(e) => handleChange('name', e.target.value)}
-        helperText="A descriptive name for this agent"
+        helperText="A descriptive name for this managed agent"
         disabled={disabled}
       />
 
@@ -79,14 +79,14 @@ const AgentFormFields = ({
         rows={3}
         value={formData.description || ''}
         onChange={(e) => handleChange('description', e.target.value)}
-        helperText="Optional description of what this agent does"
+        helperText="Optional description of what this managed agent does"
         disabled={disabled}
       />
 
       <Divider />
 
       {/* Agent Configuration */}
-      <Typography variant="headingMedium">Agent Configuration</Typography>
+      <Typography variant="headingMedium">Managed Agent Configuration</Typography>
 
       {showPluginField && (
         <FormControl fullWidth required>

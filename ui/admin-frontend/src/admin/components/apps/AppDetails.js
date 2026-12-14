@@ -909,7 +909,7 @@ const AppDetails = () => {
               </React.Fragment>
             ))}
             <Grid item xs={3}>
-              <FieldLabel>Agents:</FieldLabel>
+              <FieldLabel>Managed Agents:</FieldLabel>
             </Grid>
             <Grid item xs={9}>
               {agentsLoading ? (

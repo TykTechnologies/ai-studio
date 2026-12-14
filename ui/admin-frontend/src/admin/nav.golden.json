@@ -312,7 +312,7 @@
         },
         {
           "id": "agents",
-          "text": "Agents",
+          "text": "Managed Agents",
           "path": "/admin/agents",
           "permission": "agents:read"
         },
@@ -390,7 +390,7 @@
     },
     {
       "id": "agents",
-      "text": "Agents",
+      "text": "Managed Agents",
       "icon": "microchip-ai",
       "items": [
         {
