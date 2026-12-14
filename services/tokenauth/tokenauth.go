@@ -220,6 +220,10 @@ func RegisterEnterpriseFactory(f FactoryFunc) { enterpriseFactory = f }
 // linked in.
 func IsEnterpriseAvailable() bool { return enterpriseFactory != nil }
 
+// Token, SPIFFE and CIMD identity bindings of Apps need the Enterprise
+// implementation.
+func init() { services.EnterpriseBindingsAvailable = IsEnterpriseAvailable }
+
 // NewService returns the Enterprise service, or nil when it is not linked
 // in.
 func NewService(d Deps) Service {

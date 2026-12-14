@@ -360,13 +360,15 @@ TABLE app_tags
 TABLE app_token_bindings
   constraint app_token_bindings_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX app_token_bindings_pkey ON app_token_bindings USING btree (id)
-  index CREATE UNIQUE INDEX idx_app_token_bindings_app_id ON app_token_bindings USING btree (app_id)
-  index CREATE UNIQUE INDEX idx_app_token_bindings_client ON app_token_bindings USING btree (issuer_id, tenant_id, client_id)
+  index CREATE INDEX idx_app_token_bindings_app ON app_token_bindings USING btree (app_id)
+  index CREATE UNIQUE INDEX idx_app_token_bindings_kind_value ON app_token_bindings USING btree (kind, issuer_id, tenant_id, client_id)
+  index CREATE UNIQUE INDEX idx_app_token_bindings_one_client ON app_token_bindings USING btree (app_id) WHERE ((kind)::text = 'token_client'::text)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('app_token_bindings_id_seq'::regclass)
   column created_at timestamp with time zone(timestamptz) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
   column app_id bigint(int8) nullable=NO precision=64 scale=0
-  column issuer_id bigint(int8) nullable=NO precision=64 scale=0
+  column kind character varying(varchar) nullable=NO len=32 default='token_client'::character varying
+  column issuer_id bigint(int8) nullable=NO precision=64 scale=0 default=0
   column tenant_id character varying(varchar) nullable=NO len=255 default=''::character varying
   column client_id character varying(varchar) nullable=NO len=255
   column approval_status character varying(varchar) nullable=NO len=16
@@ -388,6 +390,7 @@ TABLE apps
   index CREATE INDEX idx_apps_credential_id ON apps USING btree (credential_id)
   index CREATE INDEX idx_apps_deleted_at ON apps USING btree (deleted_at)
   index CREATE UNIQUE INDEX idx_apps_external_id ON apps USING btree (external_id) WHERE (((external_id)::text <> ''::text) AND (deleted_at IS NULL))
+  index CREATE INDEX idx_apps_kind ON apps USING btree (kind)
   index CREATE INDEX idx_apps_project_id ON apps USING btree (project_id)
   index CREATE INDEX idx_apps_team_id ON apps USING btree (team_id)
   index CREATE INDEX idx_apps_workspace_id ON apps USING btree (workspace_id)
@@ -410,6 +413,11 @@ TABLE apps
   column team_id bigint(int8) nullable=YES precision=64 scale=0
   column project_id bigint(int8) nullable=YES precision=64 scale=0
   column managed_by_project boolean(bool) nullable=NO default=false
+  column kind character varying(varchar) nullable=NO len=16 default='app'::character varying
+  column owner_type character varying(varchar) nullable=NO len=16 default='user'::character varying
+  column agent_type character varying(varchar) nullable=NO len=64 default=''::character varying
+  column agent_status character varying(varchar) nullable=NO len=16 default=''::character varying
+  column min_assurance character varying(varchar) nullable=NO len=32 default=''::character varying
   column metadata text(text) nullable=YES
   column namespace text(text) nullable=YES default=''::text
   column tracing json(json) nullable=YES

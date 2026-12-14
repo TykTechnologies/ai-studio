@@ -1,0 +1,268 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/gin-gonic/gin"
+)
+
+// appAgentOption turns an App request's kind and agent fields into a
+// services.WithAgent option (nil when the request names none). stored is
+// the App being updated, nil on create. It writes a 400 and returns false
+// for a request that changes a kind, sets agent fields on an App that is
+// not an agent, or names an unknown kind or owner.
+func appAgentOption(c *gin.Context, in *AppInput, stored *models.App) (services.AppOption, bool) {
+	at := in.Data.Attributes
+	bad := func(msg string) (services.AppOption, bool) {
+		jsonError(c, http.StatusBadRequest, "Bad Request", msg)
+		return nil, false
+	}
+	kind := ""
+	if at.Kind != nil {
+		kind = *at.Kind
+	}
+	if stored != nil {
+		if kind != "" && kind != stored.Kind {
+			return bad("kind is set when the App is created and cannot change")
+		}
+		if at.OwnerType != nil && *at.OwnerType != stored.OwnerType {
+			return bad("owner_type is set when the App is created and cannot change")
+		}
+		if at.AgentType == nil && at.MinAssurance == nil {
+			return nil, true
+		}
+		if !stored.IsAgent() {
+			return bad("agent_type and min_assurance are only for agent Apps")
+		}
+		return services.WithAgent(services.AgentSpec{AgentType: at.AgentType, MinAssurance: at.MinAssurance}), true
+	}
+	switch kind {
+	case "", models.AppKindApp:
+		if at.AgentType != nil || at.MinAssurance != nil || (at.OwnerType != nil && *at.OwnerType != models.AppOwnerUser) {
+			return bad("agent_type, min_assurance and a project owner are only for agent Apps (kind agent)")
+		}
+		return nil, true
+	case models.AppKindAgent:
+	default:
+		return bad("kind must be app or agent")
+	}
+	spec := services.AgentSpec{AgentType: at.AgentType, MinAssurance: at.MinAssurance}
+	if at.OwnerType != nil {
+		switch *at.OwnerType {
+		case models.AppOwnerUser:
+		case models.AppOwnerProject:
+			if at.ProjectID == nil {
+				return bad("a project-owned agent needs project_id")
+			}
+			spec.OwnedByProject = true
+		default:
+			return bad("owner_type must be user or project")
+		}
+	}
+	return services.WithAgent(spec), true
+}
+
+// writeAgentError answers the App kind, agent and binding errors, and
+// reports whether it did.
+func writeAgentError(c *gin.Context, err error) bool {
+	var ee *services.BindingEditionError
+	switch {
+	case err == nil:
+		return false
+	case errors.As(err, &ee):
+		jsonError(c, ee.Status(), "Enterprise Feature", ee.Error())
+	case errors.Is(err, models.ErrAgentRevoked), errors.Is(err, models.ErrProjectOwnedAgent), errors.Is(err, models.ErrBindingTaken):
+		jsonError(c, http.StatusConflict, "Conflict", err.Error())
+	case errors.Is(err, models.ErrInvalidAppKind), errors.Is(err, models.ErrInvalidBinding):
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+	default:
+		return false
+	}
+	return true
+}
+
+// AgentStatusResponse is an agent App after a status change.
+type AgentStatusResponse struct {
+	Data AppResponse `json:"data"`
+}
+
+// setAgentStatus returns a handler moving an agent App to status.
+//
+// @Summary Suspend, reactivate or revoke an agent App
+// @Description An agent App's status (active, suspended, revoked) is separate from is_active, the App credential's switch: a suspended or revoked agent is refused whatever is_active says. Revoked is final (409 afterwards). 400 for an App that is not an agent.
+// @Tags apps
+// @Produce json
+// @Param id path int true "App ID"
+// @Success 200 {object} AgentStatusResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
+// @Router /apps/{id}/suspend [post]
+// @Router /apps/{id}/reactivate [post]
+// @Router /apps/{id}/revoke [post]
+// @Security BearerAuth
+func (a *API) setAgentStatus(status string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, err := strconv.ParseUint(c.Param("id"), 10, 32)
+		if err != nil {
+			jsonError(c, http.StatusBadRequest, "Bad Request", "invalid App id")
+			return
+		}
+		app, err := a.service.SetAgentStatus(uint(id), status, currentUserID(c))
+		if writeAgentError(c, err) {
+			return
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			jsonError(c, http.StatusNotFound, "Not Found", "App not found")
+			return
+		}
+		if err != nil {
+			jsonError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+			return
+		}
+		c.JSON(http.StatusOK, AgentStatusResponse{Data: serializeApp(app)})
+	}
+}
+
+// AppBindingInput adds an identity binding to an App.
+type AppBindingInput struct {
+	// Kind is key, token_client, token_subject, entra_agent, oauth_client,
+	// cimd or spiffe. Token, SPIFFE and CIMD kinds need the Enterprise
+	// Edition (402).
+	Kind string `json:"kind" binding:"required"`
+	// IssuerID and TenantID are a token kind's issuer and tenant.
+	IssuerID uint   `json:"issuer_id,omitempty"`
+	TenantID string `json:"tenant_id,omitempty"`
+	// Value is what is bound: the App's credential id (key), the client
+	// id, subject or agent object id (token kinds), the OAuth client id,
+	// the client metadata URL (cimd) or the SPIFFE ID.
+	Value string `json:"value" binding:"required"`
+}
+
+// AppBindingOutput is one identity binding of an App.
+type AppBindingOutput struct {
+	ID             uint   `json:"id"`
+	Kind           string `json:"kind"`
+	IssuerID       uint   `json:"issuer_id,omitempty"`
+	TenantID       string `json:"tenant_id,omitempty"`
+	Value          string `json:"value"`
+	ApprovalStatus string `json:"approval_status"`
+}
+
+// AppBindingsResponse lists an App's identity bindings.
+type AppBindingsResponse struct {
+	Data []AppBindingOutput `json:"data"`
+}
+
+func bindingOutput(b models.AppTokenBinding) AppBindingOutput {
+	return AppBindingOutput{ID: b.ID, Kind: b.Kind, IssuerID: b.IssuerID, TenantID: b.TenantID, Value: b.ClientID, ApprovalStatus: b.ApprovalStatus}
+}
+
+// listAppBindings lists an App's identity bindings.
+//
+// @Summary List an App's identity bindings
+// @Description Every identity that resolves to the App: its key, token clients and subjects, Entra agent ids, OAuth clients, CIMD URLs and SPIFFE IDs. A binding resolves to one App only.
+// @Tags apps
+// @Produce json
+// @Param id path int true "App ID"
+// @Success 200 {object} AppBindingsResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /apps/{id}/bindings [get]
+// @Security BearerAuth
+func (a *API) listAppBindings(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
+	if err != nil {
+		jsonError(c, http.StatusBadRequest, "Bad Request", "invalid App id")
+		return
+	}
+	bs, err := a.service.ListAppBindings(uint(id))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		jsonError(c, http.StatusNotFound, "Not Found", "App not found")
+		return
+	}
+	if err != nil {
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		return
+	}
+	out := make([]AppBindingOutput, 0, len(bs))
+	for _, b := range bs {
+		out = append(out, bindingOutput(b))
+	}
+	c.JSON(http.StatusOK, AppBindingsResponse{Data: out})
+}
+
+// createAppBinding adds an identity binding to an App.
+//
+// @Summary Add an identity binding to an App
+// @Description 409 when the identity is already bound (to this App or another), or the App already has a token_client binding (change that one with PUT /apps/{id}/token-binding). 402 for a token, SPIFFE or CIMD binding in the Community Edition.
+// @Tags apps
+// @Accept json
+// @Produce json
+// @Param id path int true "App ID"
+// @Param binding body AppBindingInput true "Binding"
+// @Success 201 {object} AppBindingOutput
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
+// @Router /apps/{id}/bindings [post]
+// @Security BearerAuth
+func (a *API) createAppBinding(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
+	if err != nil {
+		jsonError(c, http.StatusBadRequest, "Bad Request", "invalid App id")
+		return
+	}
+	var in AppBindingInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	b, err := a.service.CreateAppBinding(uint(id), models.AppTokenBinding{Kind: in.Kind, IssuerID: in.IssuerID, TenantID: in.TenantID, ClientID: in.Value}, currentUserID(c))
+	if writeAgentError(c, err) {
+		return
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		jsonError(c, http.StatusNotFound, "Not Found", "App not found")
+		return
+	}
+	if err != nil {
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		return
+	}
+	c.JSON(http.StatusCreated, bindingOutput(*b))
+}
+
+// deleteAppBinding removes one identity binding of an App.
+//
+// @Summary Remove an identity binding from an App
+// @Tags apps
+// @Param id path int true "App ID"
+// @Param bindingId path int true "Binding ID"
+// @Success 204
+// @Failure 404 {object} ErrorResponse
+// @Router /apps/{id}/bindings/{bindingId} [delete]
+// @Security BearerAuth
+func (a *API) deleteAppBinding(c *gin.Context) {
+	id, err1 := strconv.ParseUint(c.Param("id"), 10, 32)
+	bid, err2 := strconv.ParseUint(c.Param("bindingId"), 10, 32)
+	if err1 != nil || err2 != nil {
+		jsonError(c, http.StatusBadRequest, "Bad Request", "invalid id")
+		return
+	}
+	err := a.service.DeleteAppBinding(uint(id), uint(bid), currentUserID(c))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		jsonError(c, http.StatusNotFound, "Not Found", "binding not found")
+		return
+	}
+	if err != nil {
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
