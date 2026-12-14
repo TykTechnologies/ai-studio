@@ -26,6 +26,7 @@ import { generateTheme } from "./admin/theme";
 
 // Pages (add OAuthConsentPage)
 import OAuthConsentPage from "./portal/pages/OAuthConsentPage";
+import OAuthDevicePage from "./portal/pages/OAuthDevicePage";
 
 // Components
 
@@ -312,6 +313,8 @@ function App() {
 
             {/* OAuth Consent Page Route - public layout, backend handles auth check */}
             <Route path="/oauth/consent" element={<OAuthConsentPage />} />
+            {/* Device authorization grant: enter the code a CLI showed */}
+            <Route path="/oauth/device" element={<OAuthDevicePage />} />
             
             {/* OAuth Backend Routes - redirect to backend to handle these */}
             <Route path="/oauth/authorize" element={<BackendRedirect />} />

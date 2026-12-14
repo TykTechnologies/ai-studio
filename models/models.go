@@ -69,6 +69,7 @@ func InitModels(db *gorm.DB) error {
 		&AccessToken{},
 		&RefreshToken{}, // Rotating MCP OAuth refresh tokens (hash only)
 		&PendingOAuthRequest{},
+		&DeviceAuthorization{}, // RFC 8628 device grant (hashes only)
 		// Hub-and-Spoke Models
 		&EdgeInstance{},       // Edge instance tracking
 		&EdgeToken{},          // Namespace-bound edge credentials (hash only)

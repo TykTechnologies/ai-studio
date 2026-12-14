@@ -1,0 +1,309 @@
+package api
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/TykTechnologies/midsommar/v2/config"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/pkg/corsutil"
+	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
+	"github.com/TykTechnologies/midsommar/v2/services"
+)
+
+// The RFC 8628 device authorization grant on Studio's OAuth server
+// (midsommar-clean-znqr.30): sign-in for LLM clients, an Enterprise
+// feature (D4). The client asks POST /oauth/device_authorization for a
+// device code and a user code; the user enters the code on the Studio page
+// /oauth/device (verification_uri), signed in to Studio, and approves it for
+// one of their Apps (GET /auth/device_details, POST /auth/device_decision);
+// the client polls POST /oauth/token with the device_code grant.
+
+// deviceGrantAvailable reports whether the device grant is served: the
+// Enterprise Edition. A variable so tests can run it in either edition.
+var deviceGrantAvailable = config.IsEnterprise
+
+// verificationPath is the Studio page where a user enters a user code.
+const verificationPath = "/oauth/device"
+
+// Entry of user codes is rate-limited per user and per address; only
+// failed lookups and decisions count.
+var (
+	limitDeviceCodeUser = authLimit{"device-code-user", 10, 15 * time.Minute}
+	limitDeviceCodeIP   = authLimit{"device-code-ip", 30, 15 * time.Minute}
+)
+
+// DeviceAuthorizationResponse is the RFC 8628 section 3.2 response.
+type DeviceAuthorizationResponse struct {
+	DeviceCode              string `json:"device_code"`
+	UserCode                string `json:"user_code"`
+	VerificationURI         string `json:"verification_uri"`
+	VerificationURIComplete string `json:"verification_uri_complete"`
+	ExpiresIn               int    `json:"expires_in"`
+	Interval                int    `json:"interval"`
+}
+
+func requireDeviceGrant(c *gin.Context) bool {
+	if !deviceGrantAvailable() {
+		c.AbortWithStatusJSON(http.StatusPaymentRequired, authz.EnterpriseRequired(
+			"Sign-in for LLM clients (the device grant) needs the Enterprise Edition"))
+		return false
+	}
+	return true
+}
+
+// @Summary OAuth device authorization (RFC 8628)
+// @Description Starts a device authorization for a client registered for the device_code grant (Enterprise).
+// @Tags oauth
+// @Accept x-www-form-urlencoded
+// @Produce json
+// @Param client_id formData string true "Client ID"
+// @Param scope formData string false "Requested scopes"
+// @Success 200 {object} DeviceAuthorizationResponse
+// @Failure 400 {object} OAuthErrorResponse
+// @Failure 401 {object} OAuthErrorResponse
+// @Router /oauth/device_authorization [post]
+func (a *API) handleDeviceAuthorization(c *gin.Context) {
+	corsutil.SetCORSHeaders(c.Writer.Header(), c.GetHeader("Origin"), "POST, OPTIONS")
+	if c.Request.Method == http.MethodOptions {
+		c.Status(http.StatusOK)
+		return
+	}
+	if !requireDeviceGrant(c) {
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	clientID, clientSecret, authMethod, ok := oauthClientCredentials(c, c.PostForm("client_id"), c.PostForm("client_secret"))
+	if !ok {
+		return
+	}
+	if clientID == "" {
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Missing required parameter: client_id"})
+		return
+	}
+	client, ok := a.authenticateOAuthClient(c, "Device authorization endpoint", clientID, clientSecret, authMethod)
+	if !ok {
+		return
+	}
+	if !client.AllowsGrantType(services.DeviceCodeGrantType) {
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "unauthorized_client", ErrorDescription: "The client is not registered for the device_code grant."})
+		return
+	}
+	scope := strings.Join(strings.Fields(c.PostForm("scope")), " ")
+	for _, s := range strings.Fields(scope) {
+		if !slices.Contains(oauthscope.Supported, s) {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_scope", ErrorDescription: fmt.Sprintf("Unsupported scope %q.", s)})
+			return
+		}
+	}
+
+	start, err := services.NewDeviceGrantService(a.config.DB, nil).Start(clientID, scope)
+	if err != nil {
+		log.Printf("Device authorization endpoint: client %s: %v", clientID, err)
+		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Could not start the device authorization."})
+		return
+	}
+	verify, err := a.publicURL(config.Get("").AuthServerURL, verificationPath)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Invalid authorization server URL configured."})
+		return
+	}
+	complete := *verify
+	complete.RawQuery = "user_code=" + start.UserCode
+	c.JSON(http.StatusOK, DeviceAuthorizationResponse{
+		DeviceCode:              start.DeviceCode,
+		UserCode:                start.UserCode,
+		VerificationURI:         verify.String(),
+		VerificationURIComplete: complete.String(),
+		ExpiresIn:               int(start.ExpiresIn / time.Second),
+		Interval:                int(start.Interval / time.Second),
+	})
+}
+
+// redeemDeviceCode answers the device_code grant for an authenticated
+// client (RFC 8628 section 3.5): authorization_pending, slow_down,
+// access_denied and expired_token while there are no tokens, then the
+// tokens once, bound to the approving user and App, which must still be
+// active.
+func (a *API) redeemDeviceCode(c *gin.Context, tokens *services.OAuthTokenService, clientID, deviceCode string) {
+	c.Header("Cache-Control", "no-store")
+	var refused *OAuthErrorResponse
+	refusedStatus := 0
+	check := func(row *models.DeviceAuthorization) error {
+		if row.UserID == nil {
+			refused, refusedStatus = &OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Authorizing user is not active."}, http.StatusBadRequest
+			return errors.New("refused")
+		}
+		if u, err := a.service.GetUserByID(*row.UserID); err != nil || u.Disabled {
+			refused, refusedStatus = &OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Authorizing user is not active."}, http.StatusBadRequest
+			return errors.New("refused")
+		}
+		if status, oe := a.checkOAuthGrantApp(row.AppID, *row.UserID, clientID); oe != nil {
+			refused, refusedStatus = oe, status
+			return errors.New("refused")
+		}
+		return nil
+	}
+	issued, err := services.NewDeviceGrantService(a.config.DB, tokens).Poll(deviceCode, clientID, check)
+	switch {
+	case err == nil:
+		writeIssuedTokens(c, issued)
+	case refused != nil:
+		c.JSON(refusedStatus, *refused)
+	case errors.Is(err, services.ErrDeviceAuthPending), errors.Is(err, services.ErrDeviceSlowDown),
+		errors.Is(err, services.ErrDeviceAccessDenied), errors.Is(err, services.ErrDeviceCodeExpired):
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: err.Error()})
+	case errors.Is(err, services.ErrDeviceCodeInvalid):
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Invalid, redeemed or expired device code."})
+	default:
+		log.Printf("Token endpoint: device code for client %s: %v", clientID, err)
+		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Failed to process the device code."})
+	}
+}
+
+// DeviceDetailsResponse is what the approval page shows for a user code:
+// the client asking and the Apps the user may approve it for.
+type DeviceDetailsResponse struct {
+	ClientID   string      `json:"client_id"`
+	ClientName string      `json:"client_name"`
+	Scope      string      `json:"scope"`
+	ExpiresAt  time.Time   `json:"expires_at"`
+	Apps       []DeviceApp `json:"apps"`
+}
+
+// DeviceApp is an App the user can bind the sign-in to.
+type DeviceApp struct {
+	ID          uint   `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// DeviceDecisionInput approves (with an App) or denies a user code.
+type DeviceDecisionInput struct {
+	UserCode string `json:"user_code" binding:"required"`
+	Decision string `json:"decision" binding:"required"` // "approve" or "deny"
+	AppID    uint   `json:"app_id"`
+}
+
+// deviceUser is the signed-in user of an approval page request, after the
+// entry rate limit; false when the request was answered.
+func (a *API) deviceUser(c *gin.Context) (*models.User, []throttleCheck, bool) {
+	u, _ := c.Get("user")
+	user, _ := u.(*models.User)
+	if user == nil {
+		jsonError(c, http.StatusUnauthorized, "Unauthorized", "User not authenticated")
+		return nil, nil, false
+	}
+	checks := []throttleCheck{
+		{limitDeviceCodeUser, fmt.Sprintf("u:%d", user.ID)},
+		{limitDeviceCodeIP, throttleIPKey(c)},
+	}
+	if !a.authThrottle.allow(c, checks...) {
+		return nil, nil, false
+	}
+	return user, checks, true
+}
+
+// @Summary Device sign-in details
+// @Description The client and the signed-in user's Apps for a pending user code (Enterprise).
+// @Tags oauth
+// @Produce json
+// @Param user_code query string true "User code"
+// @Success 200 {object} DeviceDetailsResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /auth/device_details [get]
+func (a *API) handleDeviceDetails(c *gin.Context) {
+	if !requireDeviceGrant(c) {
+		return
+	}
+	user, checks, ok := a.deviceUser(c)
+	if !ok {
+		return
+	}
+	row, err := services.NewDeviceGrantService(a.config.DB, nil).PendingByUserCode(c.Query("user_code"))
+	if err != nil {
+		a.deviceCodeError(c, err)
+		return
+	}
+	a.authThrottle.giveBack(c, checks...)
+
+	resp := DeviceDetailsResponse{ClientID: row.ClientID, Scope: row.Scope, ExpiresAt: row.ExpiresAt, Apps: []DeviceApp{}}
+	if client, err := services.NewOAuthClientService(a.config.DB).GetClient(row.ClientID); err == nil {
+		resp.ClientName = client.ClientName
+	}
+	apps, err := (&models.App{}).GetByUserID(a.config.DB, user.ID)
+	if err != nil {
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Could not list your Apps")
+		return
+	}
+	for _, app := range apps {
+		if app.IsActive && app.Credential.Active {
+			resp.Apps = append(resp.Apps, DeviceApp{ID: app.ID, Name: app.Name, Description: app.Description})
+		}
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+// @Summary Approve or deny a device sign-in
+// @Description Approves a pending user code for one of the signed-in user's Apps, or denies it (Enterprise). A code is decided once.
+// @Tags oauth
+// @Accept json
+// @Param input body DeviceDecisionInput true "Decision"
+// @Success 204
+// @Failure 400 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /auth/device_decision [post]
+func (a *API) handleDeviceDecision(c *gin.Context) {
+	if !requireDeviceGrant(c) {
+		return
+	}
+	var in DeviceDecisionInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		jsonError(c, http.StatusBadRequest, "Bad Request", "user_code and decision are required")
+		return
+	}
+	user, checks, ok := a.deviceUser(c)
+	if !ok {
+		return
+	}
+	grants := services.NewDeviceGrantService(a.config.DB, nil)
+	switch in.Decision {
+	case "deny":
+		err := grants.Deny(in.UserCode, user.ID)
+		if err != nil {
+			a.deviceCodeError(c, err)
+			return
+		}
+	case "approve":
+		if status, oe := a.checkOAuthGrantApp(&in.AppID, user.ID, ""); oe != nil {
+			jsonError(c, status, "Bad Request", oe.ErrorDescription)
+			return
+		}
+		if err := grants.Approve(in.UserCode, user.ID, in.AppID); err != nil {
+			a.deviceCodeError(c, err)
+			return
+		}
+	default:
+		jsonError(c, http.StatusBadRequest, "Bad Request", `decision must be "approve" or "deny"`)
+		return
+	}
+	a.authThrottle.giveBack(c, checks...)
+	c.Status(http.StatusNoContent)
+}
+
+func (a *API) deviceCodeError(c *gin.Context, err error) {
+	if errors.Is(err, services.ErrUserCodeInvalid) {
+		jsonError(c, http.StatusNotFound, "Not Found", "This code is not valid: it may have expired or already been used. Start the sign-in again.")
+		return
+	}
+	log.Printf("Device sign-in: %v", err)
+	jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Could not process the code")
+}
