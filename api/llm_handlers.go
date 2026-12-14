@@ -82,6 +82,7 @@ func (a *API) createLLM(c *gin.Context) {
 		services.WithLLMBudgetPeriod(input.Data.Attributes.BudgetPeriod),
 		services.WithPriceMultipliers(input.Data.Attributes.PriceMultipliers),
 		services.WithLLMTracing(input.Data.Attributes.TracingContentModeMax, input.Data.Attributes.TracingPropagationOptOut),
+		services.WithVendorEndUserID(input.Data.Attributes.VendorEndUserID),
 		services.WithSelectableModels(input.Data.Attributes.SelectableModels),
 		services.WithWorkspace(workspaceID),
 		services.WithExternalRef(ref),
@@ -321,6 +322,7 @@ func (a *API) updateLLM(c *gin.Context) {
 		services.WithLLMBudgetPeriod(input.Data.Attributes.BudgetPeriod),
 		services.WithPriceMultipliers(input.Data.Attributes.PriceMultipliers),
 		services.WithLLMTracing(input.Data.Attributes.TracingContentModeMax, input.Data.Attributes.TracingPropagationOptOut),
+		services.WithVendorEndUserID(input.Data.Attributes.VendorEndUserID),
 		services.WithSelectableModels(input.Data.Attributes.SelectableModels),
 		services.WithExternalRef(ref),
 	}
@@ -394,6 +396,7 @@ func (a *API) updateLLM(c *gin.Context) {
 			!maps.Equal(thisLLM.PriceMultipliers, input.Data.Attributes.PriceMultipliers) ||
 			thisLLM.TracingContentModeMax != input.Data.Attributes.TracingContentModeMax ||
 			thisLLM.TracingPropagationOptOut != input.Data.Attributes.TracingPropagationOptOut ||
+			thisLLM.VendorEndUserID != input.Data.Attributes.VendorEndUserID ||
 			(allowInternalHostSet && thisLLM.AllowInternalHost != allowInternalHost) ||
 			metadataChanged)
 
@@ -844,6 +847,7 @@ func (a *API) serializeLLM(llm *models.LLM) LLMResponse {
 			PriceMultipliers         models.LLMPriceMultipliers `json:"price_multipliers"`
 			TracingContentModeMax    string                     `json:"tracing_content_mode_max"`
 			TracingPropagationOptOut bool                       `json:"tracing_propagation_opt_out"`
+			VendorEndUserID          bool                       `json:"vendor_end_user_id"`
 			AllowInternalHost        bool                       `json:"allow_internal_host"`
 			WorkspaceID              uint                       `json:"workspace_id"`
 			ExternalRefAttributes
@@ -877,6 +881,7 @@ func (a *API) serializeLLM(llm *models.LLM) LLMResponse {
 			PriceMultipliers:         llm.PriceMultipliers,
 			TracingContentModeMax:    llm.TracingContentModeMax,
 			TracingPropagationOptOut: llm.TracingPropagationOptOut,
+			VendorEndUserID:          llm.VendorEndUserID,
 			AllowInternalHost:        llm.AllowInternalHost,
 			WorkspaceID:              a.responseWorkspaceID(llm.WorkspaceID),
 			ExternalRefAttributes:    externalRefAttributes(llm.ExternalRef, llm.UpdatedAt),
@@ -991,6 +996,7 @@ func (a *API) serializeLLMs(llms models.LLMs) []LLMResponse {
 				PriceMultipliers         models.LLMPriceMultipliers `json:"price_multipliers"`
 				TracingContentModeMax    string                     `json:"tracing_content_mode_max"`
 				TracingPropagationOptOut bool                       `json:"tracing_propagation_opt_out"`
+				VendorEndUserID          bool                       `json:"vendor_end_user_id"`
 				AllowInternalHost        bool                       `json:"allow_internal_host"`
 				WorkspaceID              uint                       `json:"workspace_id"`
 				ExternalRefAttributes
@@ -1024,6 +1030,7 @@ func (a *API) serializeLLMs(llms models.LLMs) []LLMResponse {
 				PriceMultipliers:         llm.PriceMultipliers,
 				TracingContentModeMax:    llm.TracingContentModeMax,
 				TracingPropagationOptOut: llm.TracingPropagationOptOut,
+				VendorEndUserID:          llm.VendorEndUserID,
 				AllowInternalHost:        llm.AllowInternalHost,
 				WorkspaceID:              a.responseWorkspaceID(llm.WorkspaceID),
 				ExternalRefAttributes:    externalRefAttributes(llm.ExternalRef, llm.UpdatedAt),

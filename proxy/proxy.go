@@ -148,6 +148,7 @@ type Proxy struct {
 	serverMu                sync.Mutex
 	server                  *http.Server // set by Start, read by Stop under serverMu
 	strippedHeaders         *headerMatcher // client headers never sent to a vendor
+	endUser                 *endUserHasher // vendor end-user values; nil: none are sent
 	stopped                 bool         // Stop was called; a later Start does not listen
 	llms                    map[string]*models.LLM
 	llmsByID       map[uint]*models.LLM // same entries as llms, keyed by id for failover rungs
@@ -299,6 +300,12 @@ type Config struct {
 	NativeReconcileWorkers  int
 	NativePollInterval      time.Duration
 	NativePollMaxBackoff    time.Duration
+
+	// VendorEndUserKey keys the vendor end-user field of LLMs that have it
+	// on (models.LLM.VendorEndUserID): Studio's MICROGATEWAY_ENCRYPTION_KEY,
+	// a Microgateway's ENCRYPTION_KEY, so hub and edges send the same value.
+	// Empty or under 14 bytes: no value is sent (vendor_end_user.go).
+	VendorEndUserKey string
 }
 
 // unifiedRouterBasePath returns the normalized ingress base path, or "" when the
@@ -419,6 +426,13 @@ func (c *Config) stripClientHeaders() []string {
 	return c.StripClientHeaders
 }
 
+func (c *Config) vendorEndUserKey() string {
+	if c == nil {
+		return ""
+	}
+	return c.VendorEndUserKey
+}
+
 func (c *Config) serverReadTimeout() time.Duration {
 	if c != nil && c.ServerReadTimeout > 0 {
 		return c.ServerReadTimeout
@@ -452,6 +466,7 @@ func New(gatewayService services.ServiceInterface, budgetService services.Budget
 		datasources:         make(map[string]*models.Datasource),
 		config:              cfg,
 		strippedHeaders:     newHeaderMatcher(defaultStrippedClientHeaders, cfg.stripClientHeaders()),
+		endUser:             newEndUserHasher(cfg.vendorEndUserKey()),
 		filters:             make([]*models.Filter, 0),
 		mcpServers:          make(map[string]*MCPServerCache),
 		openAPICache:        make(map[string]*OpenAPICache),
@@ -1264,6 +1279,12 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 			p.analyzeResponse(llm, app, http.StatusBadRequest, policyViolationBody(err), reqBody, r)
 		})
 		respondPolicyBlock(w, r, err)
+		return
+	}
+	// The vendor end-user field is the gateway's when the LLM sets it.
+	if err := p.setVendorEndUser(r, llm); err != nil {
+		respStatus = http.StatusInternalServerError
+		respondWithError(w, http.StatusInternalServerError, "Failed to read request body", err, false)
 		return
 	}
 	// Log what the filters let through, not what the caller sent: a filter
@@ -2227,6 +2248,12 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			p.analyzeStreamingResponse(llm, app, r, http.StatusBadRequest, policyViolationBody(err), reqBody, nil, time.Now(), "")
 		})
 		respondPolicyBlock(w, r, err)
+		return
+	}
+	// See the non-streaming handler.
+	if err := p.setVendorEndUser(r, llm); err != nil {
+		respStatus = http.StatusInternalServerError
+		respondWithError(w, http.StatusInternalServerError, "failed to read streaming request body", err, false)
 		return
 	}
 	// Log what the filters let through, not what the caller sent (see the

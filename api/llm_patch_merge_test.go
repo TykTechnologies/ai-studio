@@ -44,6 +44,7 @@ func existingLLM() *models.LLM {
 
 		TracingContentModeMax:    "metadata",
 		TracingPropagationOptOut: true,
+		VendorEndUserID:          true,
 	}
 }
 

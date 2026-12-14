@@ -2098,6 +2098,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			PriceMultipliers:                   priceMultipliersJSON,
 			TracingContentModeMax:              llm.TracingContentModeMax,
 			TracingPropagationOptOut:           llm.TracingPropagationOptOut,
+			VendorEndUserId:                    llm.VendorEndUserID,
 			MetadataSecretsEncrypted:           metadataSecrets,
 			AllowInternalHost:                  llm.AllowInternalHost,
 			SelectableModels:                   selectableModelsJSON,

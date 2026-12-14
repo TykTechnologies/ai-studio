@@ -93,6 +93,9 @@ func mergeLLMPatch(input *LLMInput, existing *models.LLM, present map[string]jso
 	if !has("tracing_propagation_opt_out") {
 		attrs.TracingPropagationOptOut = existing.TracingPropagationOptOut
 	}
+	if !has("vendor_end_user_id") {
+		attrs.VendorEndUserID = existing.VendorEndUserID
+	}
 	if !has("monthly_budget") {
 		attrs.MonthlyBudget = existing.MonthlyBudget
 	}

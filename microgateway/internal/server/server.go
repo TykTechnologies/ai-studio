@@ -209,6 +209,8 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 			NativeReconcileWorkers:  cfg.Gateway.NativeReconcileWorkers,
 			NativePollInterval:      cfg.Gateway.NativePollInterval,
 			NativePollMaxBackoff:    cfg.Gateway.NativePollMaxBackoff,
+
+			VendorEndUserKey: cfg.Security.EncryptionKey,
 		},
 	)
 	

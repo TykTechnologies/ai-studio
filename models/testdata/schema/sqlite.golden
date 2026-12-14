@@ -1178,6 +1178,7 @@ TABLE llms
   column `price_multipliers` json
   column `tracing_content_mode_max` text
   column `tracing_propagation_opt_out` numeric NOT NULL DEFAULT false
+  column `vendor_end_user_id` numeric NOT NULL DEFAULT false
   column `resource_signing_secret` text
   column `resource_signing_secret_prev` text
   column `resource_signing_prev_expires_at` datetime

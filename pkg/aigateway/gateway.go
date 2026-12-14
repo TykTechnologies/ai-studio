@@ -108,6 +108,10 @@ type Config struct {
 	NativeReconcileWorkers  int
 	NativePollInterval      time.Duration
 	NativePollMaxBackoff    time.Duration
+
+	// VendorEndUserKey keys the vendor end-user field (see the proxy.Config
+	// field of the same name); empty sends none.
+	VendorEndUserKey string
 }
 
 // New creates a new Gateway instance using the unified services interface with default database analytics.
@@ -197,6 +201,8 @@ func NewWithAnalytics(
 		NativeReconcileWorkers:  config.NativeReconcileWorkers,
 		NativePollInterval:      config.NativePollInterval,
 		NativePollMaxBackoff:    config.NativePollMaxBackoff,
+
+		VendorEndUserKey: config.VendorEndUserKey,
 	}
 	proxyInstance := proxy.New(gatewayService, budgetService, proxyConfig)
 	return &gateway{

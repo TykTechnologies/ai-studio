@@ -54,3 +54,10 @@ func TestConvertPBLLMToDatabase_SelectableModels(t *testing.T) {
 	assert.JSONEq(t, `["us.anthropic.claude-haiku-4-5-20251001-v1:0"]`, string(with.SelectableModels))
 	assert.Nil(t, p.convertPBLLMToDatabase(&pb.LLMConfig{Id: 2, Name: "plain"}).SelectableModels, "an empty string stays NULL")
 }
+
+// The in-memory path carries the vendor end-user switch (TAS-84 znqr.21).
+func TestConvertPBLLMToDatabase_VendorEndUserID(t *testing.T) {
+	p := &GRPCProvider{}
+	assert.True(t, p.convertPBLLMToDatabase(&pb.LLMConfig{Id: 1, Name: "on", VendorEndUserId: true}).VendorEndUserID)
+	assert.False(t, p.convertPBLLMToDatabase(&pb.LLMConfig{Id: 2, Name: "off"}).VendorEndUserID)
+}
