@@ -1286,6 +1286,20 @@ TABLE mcp_access_grants
   index CREATE INDEX `idx_mcp_access_grants_revoked_at` ON `mcp_access_grants`(`revoked_at`)
   index CREATE INDEX `idx_mcp_access_grants_user_id` ON `mcp_access_grants`(`user_id`)
   index CREATE UNIQUE INDEX `idx_mcp_grants_open` ON `mcp_access_grants`(`app_id`,`mcp_server_id`) WHERE revoked_at IS NULL
+TABLE mcp_aggregators
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `app_id` integer NOT NULL
+  column `connection_id` integer NOT NULL
+  column `tyk_api_id` text NOT NULL
+  column `listen_path` text
+  column `tyk_policy_id` text
+  column `members` text
+  column `members_hash` text
+  column `created_at` datetime
+  column `updated_at` datetime
+  index CREATE INDEX `idx_mcp_aggregators_connection_id` ON `mcp_aggregators`(`connection_id`)
+  index CREATE INDEX `idx_mcp_aggregators_tyk_api_id` ON `mcp_aggregators`(`tyk_api_id`)
+  index CREATE UNIQUE INDEX `idx_mcp_aggregator_app_conn` ON `mcp_aggregators`(`app_id`,`connection_id`)
 TABLE mcp_call_records
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime

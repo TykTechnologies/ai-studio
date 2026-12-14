@@ -169,6 +169,10 @@ func (s *communityService) AppMCPSummary(ctx context.Context, appID uint) (*AppM
 	return &AppMCPSummary{Servers: []AppMCPServerView{}, Credentials: []models.MCPCredentialResponse{}, Connections: []AppMCPConnectionState{}}, nil
 }
 
+func (s *communityService) SetAppAggregator(ctx context.Context, actor Actor, appID, connectionID uint, enabled bool) (*AppAggregatorView, error) {
+	return nil, ErrEnterpriseFeature
+}
+
 func (s *communityService) MintCredential(ctx context.Context, actor Actor, in MintInput) (*MintedCredential, error) {
 	return nil, ErrEnterpriseFeature
 }

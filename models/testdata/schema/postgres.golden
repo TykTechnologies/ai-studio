@@ -1369,6 +1369,22 @@ TABLE mcp_access_grants
   column granted_by_user_id bigint(int8) nullable=YES precision=64 scale=0
   column revoked_at timestamp with time zone(timestamptz) nullable=YES
   column revoke_reason character varying(varchar) nullable=YES len=255
+TABLE mcp_aggregators
+  constraint mcp_aggregators_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_mcp_aggregator_app_conn ON mcp_aggregators USING btree (app_id, connection_id)
+  index CREATE INDEX idx_mcp_aggregators_connection_id ON mcp_aggregators USING btree (connection_id)
+  index CREATE INDEX idx_mcp_aggregators_tyk_api_id ON mcp_aggregators USING btree (tyk_api_id)
+  index CREATE UNIQUE INDEX mcp_aggregators_pkey ON mcp_aggregators USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('mcp_aggregators_id_seq'::regclass)
+  column app_id bigint(int8) nullable=NO precision=64 scale=0
+  column connection_id bigint(int8) nullable=NO precision=64 scale=0
+  column tyk_api_id character varying(varchar) nullable=NO len=128
+  column listen_path character varying(varchar) nullable=YES len=512
+  column tyk_policy_id character varying(varchar) nullable=YES len=128
+  column members text(text) nullable=YES
+  column members_hash character varying(varchar) nullable=YES len=64
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE mcp_call_records
   constraint mcp_call_records_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_mcp_calls_app_time ON mcp_call_records USING btree (app_id, "timestamp")

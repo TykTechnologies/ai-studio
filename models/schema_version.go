@@ -285,7 +285,12 @@ const (
 	//     exchange with or without an actor token), parsed from the
 	//     definition for display; secret-free (midsommar-clean-znqr.44).
 	//     Older code ignores it.
-	SchemaVersion          = 68
+	// 69: taken by another open change.
+	// 70: mcp_aggregators (new table): the Tyk MCP aggregator proxy Studio
+	//     keeps for an App on a connection (midsommar-clean-znqr.48).
+	//     Older code ignores it; an aggregator it does not know keeps
+	//     working on the gateway until removed.
+	SchemaVersion          = 70
 	MinReaderSchemaVersion = 60
 )
 

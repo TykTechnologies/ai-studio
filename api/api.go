@@ -636,6 +636,7 @@ func (a *API) setupRoutes() error {
 	authed.POST("/apps/:id/mcp/credentials", a.mintUserAppMCPCredential)
 	authed.POST("/apps/:id/mcp/credentials/:cid/rotate", a.rotateUserAppMCPCredential)
 	authed.POST("/apps/:id/mcp/credentials/:cid/revoke", a.revokeUserAppMCPCredential)
+	authed.PUT("/apps/:id/mcp/aggregators/:connectionId", a.setUserAppMCPAggregator)
 	// Spend anomalies of the scopes the caller owns (TAS-66); 404 while
 	// SPEND_ANOMALIES_ENABLED is off and for anyone else's anomaly.
 	mySpend := authed.Group("", a.requireSpendAnomaliesEnabled())
