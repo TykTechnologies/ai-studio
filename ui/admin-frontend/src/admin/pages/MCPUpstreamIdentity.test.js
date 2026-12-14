@@ -1,0 +1,129 @@
+import React, { useState } from "react";
+import { screen, fireEvent } from "@testing-library/react";
+import "@testing-library/jest-dom";
+import { renderWithTheme } from "../../test-utils/render-with-theme";
+import {
+  UpstreamIdentityFields,
+  ToolOverridesFields,
+  UpstreamIdentitySummary,
+  buildUpstreamIdentity,
+  initialUpstream,
+  upstreamIdentityProblem,
+} from "./MCPUpstreamIdentity";
+
+// A Tyk 5.15 connection lacks the 5.17 MCP features; a 5.17 one has them.
+const tyk515 = { id: 1, capabilities: { token_exchange_actor: { state: "no" }, remote_tool_overrides: { state: "no" } } };
+const tyk517 = { id: 2, capabilities: { token_exchange_actor: { state: "ok" }, remote_tool_overrides: { state: "ok" } } };
+
+const exchangeForm = (upstream = {}) => ({
+  kind: "remote",
+  consumer_auth: "oauth21",
+  upstream_auth_token: "",
+  upstream: { ...initialUpstream, token_exchange: true, token_endpoint: "https://idp.example.com/token", client_id: "gw", client_secret: "vault://kv/gw", audience: "https://orders", scopes: "a, b", ...upstream },
+  tool_overrides: [],
+});
+
+const Harness = ({ initial, connection }) => {
+  const [form, setForm] = useState(initial);
+  return (
+    <>
+      <UpstreamIdentityFields form={form} setForm={setForm} connection={connection} />
+      <ToolOverridesFields form={form} setForm={setForm} connection={connection} />
+      <pre data-testid="payload">{JSON.stringify(buildUpstreamIdentity(form, connection))}</pre>
+    </>
+  );
+};
+
+const payload = () => JSON.parse(screen.getByTestId("payload").textContent);
+
+describe("MCPUpstreamIdentity", () => {
+  it("builds impersonation, and delegation only on a connection that supports it", () => {
+    const delegated = exchangeForm({ delegation: true, actor_source: "header", actor_header_name: "X-Actor-Token" });
+    const on517 = buildUpstreamIdentity(delegated, tyk517);
+    expect(on517.upstream_identity).toEqual({
+      mode: "token_exchange",
+      token_exchange: {
+        provider_name: "",
+        token_endpoint: "https://idp.example.com/token",
+        issuers: [],
+        grant_type: "token-exchange",
+        client_auth_method: "client_secret_basic",
+        client_id: "gw",
+        client_secret: "vault://kv/gw",
+        audience: "https://orders",
+        scopes: ["a", "b"],
+        timeout: "",
+        actor: { source: "header", actor_token_type: "urn:ietf:params:oauth:token-type:access_token", require_may_act: false, header_name: "X-Actor-Token", strip: true, required: true },
+      },
+    });
+    expect(buildUpstreamIdentity(delegated, tyk515).upstream_identity.token_exchange.actor).toBeUndefined();
+    // Token exchange needs OAuth 2.1 consumer authentication.
+    expect(buildUpstreamIdentity({ ...delegated, consumer_auth: "auth_token" }, tyk517)).toEqual({});
+    // private_key_jwt sends the certificate id, never a secret.
+    const pk = buildUpstreamIdentity(exchangeForm({ client_auth_method: "private_key_jwt", cert_id: "cert-1" }), tyk517).upstream_identity.token_exchange;
+    expect(pk.cert_id).toBe("cert-1");
+    expect(pk).not.toHaveProperty("client_secret");
+  });
+
+  it("sends tool overrides only on a connection that supports them", () => {
+    const f = { ...exchangeForm(), upstream: initialUpstream, tool_overrides: [{ tool_name: " get_order ", name: "orders_get", description: "" }, { tool_name: "", name: "x", description: "" }] };
+    expect(buildUpstreamIdentity(f, tyk517)).toEqual({ tool_overrides: [{ tool_name: "get_order", name: "orders_get", description: "" }] });
+    expect(buildUpstreamIdentity(f, tyk515)).toEqual({});
+  });
+
+  it("names what is missing", () => {
+    expect(upstreamIdentityProblem(exchangeForm())).toBeNull();
+    expect(upstreamIdentityProblem({ ...exchangeForm(), upstream_auth_token: "x" })).toMatch(/clear it/);
+    expect(upstreamIdentityProblem(exchangeForm({ token_endpoint: "" }))).toMatch(/token endpoint/);
+    expect(upstreamIdentityProblem(exchangeForm({ client_secret: "" }))).toMatch(/client secret/);
+    expect(upstreamIdentityProblem(exchangeForm({ delegation: true, actor_source: "static" }))).toMatch(/static actor token/);
+    expect(upstreamIdentityProblem({ ...exchangeForm(), consumer_auth: "keyless" })).toBeNull();
+  });
+
+  it("hides the 5.17 options on a Tyk 5.15 connection", () => {
+    renderWithTheme(<Harness initial={exchangeForm()} connection={tyk515} />);
+    expect(screen.getByTestId("token-exchange")).toBeInTheDocument();
+    expect(screen.queryByTestId("delegation")).not.toBeInTheDocument();
+    expect(screen.getByTestId("impersonation-only")).toHaveTextContent("needs Tyk 5.17");
+    expect(screen.queryByTestId("tool-overrides")).not.toBeInTheDocument();
+  });
+
+  it("offers delegation and tool overrides on a Tyk 5.17 connection", () => {
+    renderWithTheme(<Harness initial={exchangeForm()} connection={tyk517} />);
+    expect(screen.queryByTestId("impersonation-only")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("delegation"));
+    expect(screen.getByTestId("actor-token-endpoint")).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("actor-token-endpoint"), { target: { value: "https://idp.example.com/token" } });
+    fireEvent.change(screen.getByTestId("actor-client-id"), { target: { value: "agent-7" } });
+    fireEvent.change(screen.getByTestId("actor-client-secret"), { target: { value: "env://AGENT_SECRET" } });
+    expect(payload().upstream_identity.token_exchange.actor).toMatchObject({ source: "client_credentials", token_endpoint: "https://idp.example.com/token", client_id: "agent-7", client_secret: "env://AGENT_SECRET" });
+
+    // The jwt-bearer grant is labelled as delegation at the identity
+    // provider, not Tyk's own upstream JWT bearer.
+    expect(screen.getByText(/It is not Tyk's upstream JWT bearer/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("add-tool-override"));
+    fireEvent.change(screen.getByTestId("override-tool-0"), { target: { value: "get_order" } });
+    fireEvent.change(screen.getByTestId("override-name-0"), { target: { value: "orders_get" } });
+    expect(payload().tool_overrides).toEqual([{ tool_name: "get_order", name: "orders_get", description: "" }]);
+  });
+
+  it("shows nothing without OAuth 2.1 consumer authentication", () => {
+    renderWithTheme(<Harness initial={{ ...exchangeForm(), consumer_auth: "auth_token" }} connection={tyk517} />);
+    expect(screen.queryByTestId("token-exchange")).not.toBeInTheDocument();
+  });
+
+  it("summarises a server's upstream identity without credentials", () => {
+    const { rerender } = renderWithTheme(
+      <UpstreamIdentitySummary
+        identity={{ mode: "token_exchange", providers: [{ name: "corp", token_endpoint: "https://idp/token", grant_type: "token-exchange", audience: "https://orders", delegation: true, actor: { source: "client_credentials", require_may_act: true } }] }}
+      />
+    );
+    expect(screen.getByTestId("upstream-identity")).toHaveTextContent("This server receives a delegated user + agent token");
+    expect(screen.getByTestId("upstream-identity")).toHaveTextContent("may_act");
+    rerender(<UpstreamIdentitySummary identity={{ mode: "token_exchange", providers: [{ name: "corp", token_endpoint: "https://idp/token", grant_type: "jwt-bearer", delegation: false }] }} />);
+    expect(screen.getByTestId("upstream-identity")).toHaveTextContent("a token for the user (impersonation)");
+    rerender(<UpstreamIdentitySummary identity={{ mode: "static_header", header_name: "X-Api-Key" }} />);
+    expect(screen.getByTestId("upstream-identity")).toHaveTextContent("X-Api-Key");
+  });
+});

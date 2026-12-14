@@ -37,6 +37,7 @@ import PrivacyLevelChip from "../components/common/privacy/PrivacyLevelChip";
 import RelationshipPicker from "../components/common/relationship-picker";
 import { P } from "../rbac/permissions";
 import MCPKeyAccessEditor from "./MCPKeyAccessEditor";
+import { UpstreamIdentitySummary } from "./MCPUpstreamIdentity";
 import MCPServerUsage from "../components/mcp-analytics/MCPServerUsage";
 import { usePermissions } from "../context/PermissionsContext";
 import {
@@ -694,6 +695,11 @@ const MCPServerDetail = () => {
               ))}
             </InfoRow>
             <InfoRow label="Upstream">{server.upstream_url || "—"}</InfoRow>
+            {server.upstream_identity && (
+              <InfoRow label="Upstream identity">
+                <UpstreamIdentitySummary identity={server.upstream_identity} />
+              </InfoRow>
+            )}
             <InfoRow label="Consumer auth">
               {AUTH_MODE_LABELS[server.auth_mode] || server.auth_mode}
               {auth.header_name ? ` (header ${auth.header_name})` : ""}

@@ -279,7 +279,13 @@ const (
 	//     gateway's RFC 8693 subject and actor (midsommar-clean-znqr.5,
 	//     TAS-126). Older code ignores them; their end-user purge does not
 	//     match on_behalf_of.
-	SchemaVersion          = 64
+	// 65-67: taken by other open changes.
+	// 68: mcp_servers.upstream_identity (text, additive): how a Tyk MCP
+	//     proxy authenticates to its upstream (static header, token
+	//     exchange with or without an actor token), parsed from the
+	//     definition for display; secret-free (midsommar-clean-znqr.44).
+	//     Older code ignores it.
+	SchemaVersion          = 68
 	MinReaderSchemaVersion = 60
 )
 
