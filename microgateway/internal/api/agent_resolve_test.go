@@ -1,12 +1,15 @@
 package api
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
@@ -91,4 +94,48 @@ func TestResolveAgentHook(t *testing.T) {
 		assert.Nil(t, agentAppRefusal(reg, 21))
 		assert.Nil(t, agentAppRefusal(reg, 5))
 	})
+}
+
+// endpointKeyGateway validates every App key as appID.
+type endpointKeyGateway struct {
+	services.GatewayServiceInterface
+	appID uint
+}
+
+func (g *endpointKeyGateway) ValidateAPIToken(string) (*services.TokenValidationResult, error) {
+	return &services.TokenValidationResult{AppID: g.appID}, nil
+}
+
+// .103: a custom endpoint refuses a suspended agent App by its id, before
+// (and whether or not) its App row can be read: here there is no
+// management service, so the App is never loaded.
+func TestPluginEndpoint_SuspendedAgentAppRefusedWithoutItsRow(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	reg := agentregistry.New([]*pb.AgentAppConfig{
+		{AppId: 7301, Status: models.AgentStatusSuspended},
+		{AppId: 7302, Status: models.AgentStatusActive},
+	})
+	serve := func(appID uint) (*httptest.ResponseRecorder, *endpointPluginManager) {
+		pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 33, PluginName: "my-ep", RequireAuth: true}}
+		router := gin.New()
+		router.Any("/plugins/*path", handlePluginEndpoint(&RouterConfig{
+			PluginManager: pm,
+			Services:      &services.ServiceContainer{GatewayService: &endpointKeyGateway{appID: appID}},
+			Agents:        func() *agentregistry.Registry { return reg },
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/plugins/my-ep/things", nil)
+		req.Header.Set("Authorization", "Bearer app-key")
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		return rr, pm
+	}
+
+	rr, pm := serve(7301)
+	assert.Equal(t, http.StatusForbidden, rr.Code)
+	assert.Contains(t, rr.Body.String(), authidentity.ErrAgentSuspended)
+	assert.Nil(t, pm.got, "the plugin is not called")
+
+	rr, pm = serve(7302)
+	assert.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	assert.NotNil(t, pm.got, "an active agent App is served")
 }

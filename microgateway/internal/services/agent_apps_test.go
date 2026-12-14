@@ -32,6 +32,9 @@ func TestEdgeSync_AgentApps(t *testing.T) {
 	assert.Zero(t, TokenIssuerID("other"))
 
 	snap = exceptionSnapshot()
+	// The hub sends a suspended agent App inactive, for edges without the
+	// registry (mixed versions).
+	snap.Apps[0].IsActive = false
 	snap.AgentApps = []*pb.AgentAppConfig{
 		{AppId: 10, Status: models.AgentStatusSuspended},
 		{AppId: 11, Status: models.AgentStatusActive},
@@ -39,6 +42,10 @@ func TestEdgeSync_AgentApps(t *testing.T) {
 	require.NoError(t, sync.SyncConfiguration(snap))
 	assert.False(t, InstalledAgents().Agent(10).Usable(), "suspended after the next sync")
 	assert.True(t, InstalledAgents().Agent(11).Usable(), "other agents unaffected")
+	var active bool
+	require.NoError(t, db.Table("apps").Where("id = ?", 10).Select("is_active").Row().Scan(&active))
+	assert.True(t, active, "stored active: this edge refuses it from the registry (agent_suspended)")
+	assert.False(t, snap.Apps[0].IsActive, "the snapshot passed in is not changed")
 
 	snap = exceptionSnapshot()
 	require.NoError(t, sync.SyncConfiguration(snap))

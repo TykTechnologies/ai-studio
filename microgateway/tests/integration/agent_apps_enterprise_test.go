@@ -51,6 +51,16 @@ func TestAgentApps_EndToEnd(t *testing.T) {
 		snap := proto.Clone(edge.snapshot).(*pb.ConfigurationSnapshot)
 		snap.Version = fmt.Sprint(time.Now().UnixNano())
 		snap.AgentApps = agents(status7, status9, subjectBinding)
+		// As the hub sends them: a suspended or revoked agent App is
+		// inactive, for edges without the agent registry.
+		for _, app := range snap.Apps {
+			switch app.Id {
+			case 7:
+				app.IsActive = status7 == models.AgentStatusActive
+			case 9:
+				app.IsActive = status9 == models.AgentStatusActive
+			}
+		}
 		require.NoError(t, services.NewEdgeSyncService(edge.db, "").SyncConfiguration(snap))
 	}
 	const chat = `{"model":"gpt-4","messages":[{"role":"user","content":"hello"}]}`

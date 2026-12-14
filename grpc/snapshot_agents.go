@@ -6,6 +6,16 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
+// edgeAppActive is an App's is_active as edges receive it (snapshot,
+// credential sync, pull-on-miss): a suspended or revoked agent App is sent
+// inactive, so an edge released before agent Apps, which has no agent
+// registry, refuses it as an inactive App (mixed versions, znqr.12). An
+// edge with the registry finds the agent in the snapshot's agent_apps and
+// refuses it with agent_suspended instead.
+func edgeAppActive(app *models.App) bool {
+	return app.IsActive && app.AgentUsable()
+}
+
 // snapshotAgentApps is the agent registry of a snapshot (TAS-84 znqr.12):
 // each agent App among apps (the snapshot's Apps), whatever its status, with
 // its approved identity bindings, ordered so the checksum is stable. Apps

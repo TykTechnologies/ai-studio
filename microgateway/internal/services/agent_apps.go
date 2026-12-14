@@ -5,6 +5,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"google.golang.org/protobuf/proto"
 )
 
 // Agent Apps on the edge (TAS-84 znqr.12). The snapshot's agent Apps, with
@@ -18,6 +19,37 @@ var installedAgents atomic.Pointer[agentregistry.Registry]
 // installAgentApps holds a snapshot's agent Apps.
 func installAgentApps(cfgs []*pb.AgentAppConfig) {
 	installedAgents.Store(agentregistry.New(cfgs))
+}
+
+// storeAgentAppsActive undoes, for the edge's own store, the hub's
+// mixed-version projection: a suspended or revoked agent App arrives
+// inactive, so that edges without an agent registry refuse it. Only an App
+// the hub holds active is in the snapshot, so an agent App listed in
+// agent_apps is stored active, and this edge refuses it from the registry
+// with agent_suspended rather than as an inactive App. config may be the
+// snapshot as received, which is stored as it is: a snapshot that needs a
+// change is copied first.
+func storeAgentAppsActive(config *pb.ConfigurationSnapshot) *pb.ConfigurationSnapshot {
+	listed := map[uint32]bool{}
+	for _, a := range config.AgentApps {
+		if a != nil {
+			listed[a.AppId] = true
+		}
+	}
+	var out *pb.ConfigurationSnapshot
+	for i, app := range config.Apps {
+		if app == nil || app.IsActive || !listed[app.Id] {
+			continue
+		}
+		if out == nil {
+			out = proto.Clone(config).(*pb.ConfigurationSnapshot)
+		}
+		out.Apps[i].IsActive = true
+	}
+	if out == nil {
+		return config
+	}
+	return out
 }
 
 // InstalledAgents returns the agent registry of the snapshot last applied:
