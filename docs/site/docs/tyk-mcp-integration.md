@@ -321,8 +321,11 @@ connections. An API key proxy registered on a Dashboard connection before 2.4
 keeps forwarding the client's Tyk key to its upstream until it is pushed from
 AI Studio once: open the server in Context management → MCP servers, leave
 the **Definition** as it is and choose **Push to the Dashboard** (tick the
-confirmation first if the proxy was created on the Dashboard). Syncs only
-read from the Dashboard and do not change the proxy.
+confirmation first if the proxy was created on the Dashboard). Pushing needs
+a full-mode connection; on a connection in another mode, set
+`server.authentication.stripAuthorizationData` to `true` on the proxy in the
+Dashboard instead. Syncs only read from the Dashboard and do not change the
+proxy.
 :::
 
 ### Choosing the tools of a remote server
