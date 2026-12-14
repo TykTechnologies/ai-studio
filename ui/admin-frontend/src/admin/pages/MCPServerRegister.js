@@ -32,6 +32,7 @@ import RelationshipPicker from "../components/common/relationship-picker";
 import { TitleBox, ContentBox, PrimaryButton, SecondaryLinkButton, SecondaryOutlineButton } from "../styles/sharedStyles";
 import { apiErrorDetail, preStyle } from "./webhookShared";
 import { TykUpsell, TykDisabledNotice, productName, tykSupports } from "./tykShared";
+import { UpstreamIdentityFields, ToolOverridesFields, buildUpstreamIdentity, initialUpstream, upstreamIdentityProblem } from "./MCPUpstreamIdentity";
 import { TOOL_VS_MCP_SERVER } from "../components/tools/toolsVsMcpServers";
 import AllowInternalHostSwitch from "../components/common/AllowInternalHostSwitch";
 import WorkspaceSelect from "../components/workspaces/WorkspaceSelect";
@@ -63,7 +64,7 @@ export const selectedTools = (f) => (f.tool_access === "selected" ? [...new Set(
  * it as the server's known tools, since a proxy that allows every tool names
  * none in its definition.
  */
-export const buildPayload = (f, discovered) => {
+export const buildPayload = (f, discovered, connection) => {
   const body = {
     connection_id: Number(f.connection_id),
     kind: f.kind,
@@ -105,6 +106,9 @@ export const buildPayload = (f, discovered) => {
   // Enterprise: the Workspace the server lands in; omitted, the landing rule
   // applies (Workspaces D5).
   if (f.workspace_id !== null && f.workspace_id !== undefined && f.workspace_id !== "") body.workspace_id = Number(f.workspace_id);
+  // Token exchange and tool overrides (Tyk 5.17 options only when the
+  // connection supports them).
+  Object.assign(body, buildUpstreamIdentity(f, connection));
   const overrides = parseOverrides(f.gateway_overrides);
   if (overrides.value) body.gateway_overrides = overrides.value;
   return body;
@@ -162,6 +166,9 @@ const initialForm = {
   // Advanced: a JSON merge-patch of x-tyk-api-gateway, for settings the
   // wizard does not model.
   gateway_overrides: "",
+  // Upstream identity: token exchange (step 2) and remote tool overrides.
+  upstream: initialUpstream,
+  tool_overrides: [],
 };
 
 /**
@@ -460,6 +467,7 @@ const MCPServerRegister = () => {
         if (form.consumer_auth === "oauth21" && parseList(form.authorization_servers).length === 0) return "Enter at least one authorization server.";
         if (tagOptions.length > 0 && form.gateway_tags.length === 0 && !form.confirm_no_gateway_tags) return "Choose a deployment target or confirm that none is wanted.";
         if (form.publish && form.privacy_score === "") return "Publishing needs a privacy score.";
+        if (upstreamIdentityProblem(form)) return upstreamIdentityProblem(form);
         return parseOverrides(form.gateway_overrides).error;
       default:
         return null;
@@ -476,7 +484,7 @@ const MCPServerRegister = () => {
     if (step === 2) {
       setBusy(true);
       try {
-        const res = await apiClient.post("/mcp-servers/register?dry_run=1", buildPayload(form, discoveredTools));
+        const res = await apiClient.post("/mcp-servers/register?dry_run=1", buildPayload(form, discoveredTools, connection));
         setPreview(res.data);
         setStep(3);
       } catch (err) {
@@ -494,7 +502,7 @@ const MCPServerRegister = () => {
     setBusy(true);
     setError(null);
     try {
-      const res = await apiClient.post("/mcp-servers/register", buildPayload(form, discoveredTools));
+      const res = await apiClient.post("/mcp-servers/register", buildPayload(form, discoveredTools, connection));
       navigate(`/admin/mcp-servers/${res.data.server.id}`);
     } catch (err) {
       if (showWorkspaceError(err)) return;
@@ -621,6 +629,7 @@ const MCPServerRegister = () => {
                       onToggle={toggleTool}
                       onManualChange={set("manual_tools")}
                     />
+                    <ToolOverridesFields form={form} setForm={setForm} connection={connection} />
                   </Grid>
                 </>
               ) : (
@@ -764,6 +773,8 @@ const MCPServerRegister = () => {
                 )}
               </Grid>
             </Section>
+
+            <UpstreamIdentityFields form={form} setForm={setForm} connection={connection} />
 
             <Section title="Portal presentation" description="What portal users read about this server, and where it shows up.">
               <Grid container spacing={3}>
