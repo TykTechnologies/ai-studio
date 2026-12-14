@@ -388,6 +388,14 @@ type RegisterInput struct {
 	PrivacyScore     *int     `json:"privacy_score"`
 	Publish          bool     `json:"publish"`
 	ToolCatalogueIDs []uint   `json:"tool_catalogue_ids"`
+
+	// GatewayOverrides is the wizard's "Advanced: x-tyk-api-gateway
+	// overrides": a JSON merge-patch (RFC 7396) applied to the
+	// x-tyk-api-gateway object Studio renders, for settings the wizard does
+	// not model. It may not change what the wizard owns (identity, listen
+	// path, upstream, consumer authentication, gateway tags). A Tyk Gateway
+	// validates it in the dry run; a Dashboard validates it on create.
+	GatewayOverrides json.RawMessage `json:"gateway_overrides,omitempty" swaggertype:"object"`
 }
 
 // DiscoverToolsInput names a remote MCP server whose tools the registration
@@ -418,16 +426,21 @@ type RegisterPreview struct {
 	Rendered    json.RawMessage `json:"rendered,omitempty"`
 	Warnings    []string        `json:"warnings"`
 	EndpointURL string          `json:"endpoint_url,omitempty"`
-	// DashboardValidated is always false today: Dashboard 5.14 persists dry
-	// runs instead of validating them, so previews are Studio's own render
-	// and checks and the Dashboard validates on create or push.
+	// DashboardValidated is true only on a Tyk Gateway connection, whose
+	// nodes validate dry runs. Dashboard 5.14 persists dry runs instead of
+	// validating them, so a Dashboard preview is Studio's own render and
+	// checks, and the Dashboard validates on create or push.
 	DashboardValidated bool `json:"dashboard_validated"`
 }
 
-// PushInput replaces a server's definition on the Dashboard. Definition is
-// the edited document; masked values ("***") are restored from the live
-// document before sending. ExpectedHash is the hash the editor loaded; a
-// different live hash is a conflict.
+// PushInput changes a server's definition on the Dashboard. Definition is
+// the edited document. The push is read-modify-write: the difference between
+// the definition Studio last loaded and Definition is applied to the live
+// document, so fields Studio does not show or that changed on the Dashboard
+// meanwhile are kept; where both changed a field, the edit wins. Masked
+// values ("***") are restored from the live document before sending.
+// ExpectedHash is the hash the editor loaded; a different live hash is a
+// conflict.
 type PushInput struct {
 	Definition             json.RawMessage `json:"definition"`
 	ExpectedHash           string          `json:"expected_hash"`

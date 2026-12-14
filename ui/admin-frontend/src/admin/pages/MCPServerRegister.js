@@ -105,7 +105,29 @@ export const buildPayload = (f, discovered) => {
   // Enterprise: the Workspace the server lands in; omitted, the landing rule
   // applies (Workspaces D5).
   if (f.workspace_id !== null && f.workspace_id !== undefined && f.workspace_id !== "") body.workspace_id = Number(f.workspace_id);
+  const overrides = parseOverrides(f.gateway_overrides);
+  if (overrides.value) body.gateway_overrides = overrides.value;
   return body;
+};
+
+/**
+ * parseOverrides reads the "Advanced: x-tyk-api-gateway overrides" field, a
+ * JSON merge-patch (RFC 7396) of x-tyk-api-gateway. Empty means none; the
+ * result carries an error message when the text is not a JSON object.
+ */
+export const parseOverrides = (text) => {
+  const t = (text || "").trim();
+  if (!t) return { value: null, error: null };
+  let v;
+  try {
+    v = JSON.parse(t);
+  } catch (e) {
+    return { value: null, error: `The x-tyk-api-gateway overrides are not valid JSON: ${e.message}` };
+  }
+  if (v === null || typeof v !== "object" || Array.isArray(v)) {
+    return { value: null, error: "The x-tyk-api-gateway overrides must be a JSON object (a merge-patch of x-tyk-api-gateway)." };
+  }
+  return { value: Object.keys(v).length > 0 ? v : null, error: null };
 };
 
 const initialForm = {
@@ -137,6 +159,9 @@ const initialForm = {
   publish: false,
   tool_catalogues: [],
   workspace_id: null, // Enterprise: the Workspace the server is created in
+  // Advanced: a JSON merge-patch of x-tyk-api-gateway, for settings the
+  // wizard does not model.
+  gateway_overrides: "",
 };
 
 /**
@@ -435,7 +460,7 @@ const MCPServerRegister = () => {
         if (form.consumer_auth === "oauth21" && parseList(form.authorization_servers).length === 0) return "Enter at least one authorization server.";
         if (tagOptions.length > 0 && form.gateway_tags.length === 0 && !form.confirm_no_gateway_tags) return "Choose a deployment target or confirm that none is wanted.";
         if (form.publish && form.privacy_score === "") return "Publishing needs a privacy score.";
-        return null;
+        return parseOverrides(form.gateway_overrides).error;
       default:
         return null;
     }
@@ -772,6 +797,29 @@ const MCPServerRegister = () => {
                   </Tooltip>
                 </Grid>
               </Grid>
+            </Section>
+
+            <Section
+              title="Advanced: x-tyk-api-gateway overrides"
+              description="Optional. A JSON merge-patch (RFC 7396) applied to the x-tyk-api-gateway object AI Studio renders, for Tyk settings this wizard does not offer. A null removes a key. It cannot change the listen path, upstream, consumer authentication, gateway tags or the proxy's identity; use the fields above for those."
+            >
+              <TextField
+                fullWidth
+                multiline
+                minRows={4}
+                label="x-tyk-api-gateway overrides (JSON)"
+                value={form.gateway_overrides}
+                onChange={set("gateway_overrides")}
+                placeholder={'{"middleware": {"global": {"contextVariables": {"enabled": true}}}}'}
+                inputProps={{ "data-testid": "gateway-overrides", spellCheck: false, style: { fontFamily: "monospace" } }}
+                error={Boolean(parseOverrides(form.gateway_overrides).error)}
+                helperText={
+                  parseOverrides(form.gateway_overrides).error ||
+                  (connection?.kind === "gateway"
+                    ? "Validate and review sends the definition with these overrides to a Tyk Gateway node as a dry run and shows any error it reports."
+                    : `AI Studio checks the overrides locally. The ${product} validates them when the proxy is saved, and nothing is saved in AI Studio if it rejects them.`)
+                }
+              />
             </Section>
           </>
         )}
