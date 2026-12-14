@@ -6,7 +6,7 @@ export const AGGREGATOR_LIMITATION =
   "Known Tyk limitation (TT-20027): the aggregator does not pass the caller's identity on to the MCP servers behind it, and it does not run their token exchange. Call servers that need the caller's identity upstream directly.";
 
 export const AGGREGATOR_MEMBERS_FIXED =
-  "The servers are fixed when the aggregator is saved. After this app's MCP servers change, save it again.";
+  "Removals apply immediately: a server this app's key no longer reaches leaves the aggregator. New servers join on the next save.";
 
 /**
  * AppMCPAggregator is the opt-in Tyk MCP aggregator of an App on one
