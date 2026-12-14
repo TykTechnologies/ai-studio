@@ -689,18 +689,17 @@ func (a *API) handleRegisterOAuthClient(c *gin.Context) {
 	if len(grantTypes) == 0 {
 		grantTypes = models.OAuthGrantTypesDefault
 	}
-	supportedGrants := models.OAuthGrantTypesDefault
-	if deviceGrantAvailable() {
-		supportedGrants = append(slices.Clone(supportedGrants), services.DeviceCodeGrantType)
-	}
+	// The device grant is not offered here: it is for clients Studio
+	// provisions (znqr.32), not for self-registered ones, whose name is
+	// whatever they chose (device-code phishing, znqr.100).
 	for _, g := range grantTypes {
-		if !slices.Contains(supportedGrants, g) {
-			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "Unsupported grant type " + strconv.Quote(g) + ". Supported grant types: " + strings.Join(supportedGrants, ", ")})
+		if !slices.Contains(models.OAuthGrantTypesDefault, g) {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "Unsupported grant type " + strconv.Quote(g) + ". Supported grant types: authorization_code, refresh_token"})
 			return
 		}
 	}
-	if !slices.Contains(grantTypes, "authorization_code") && !slices.Contains(grantTypes, services.DeviceCodeGrantType) {
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "grant_types must include authorization_code or the device_code grant: it is how a client gets its first tokens"})
+	if !slices.Contains(grantTypes, "authorization_code") {
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "grant_types must include authorization_code: it is how a client gets its first tokens"})
 		return
 	}
 

@@ -93,8 +93,11 @@ func (a *API) handleDeviceAuthorization(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !client.AllowsGrantType(services.DeviceCodeGrantType) {
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "unauthorized_client", ErrorDescription: "The client is not registered for the device_code grant."})
+	// Only a client Studio provisioned gets the device grant: a
+	// self-registered one could name itself after any tool and send a
+	// signed-in user its verification link (device-code phishing).
+	if client.SelfRegistered() || !client.AllowsGrantType(services.DeviceCodeGrantType) {
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "unauthorized_client", ErrorDescription: "The client is not provisioned for the device_code grant."})
 		return
 	}
 	scope := strings.Join(strings.Fields(c.PostForm("scope")), " ")
@@ -172,11 +175,16 @@ func (a *API) redeemDeviceCode(c *gin.Context, tokens *services.OAuthTokenServic
 // DeviceDetailsResponse is what the approval page shows for a user code:
 // the client asking and the Apps the user may approve it for.
 type DeviceDetailsResponse struct {
-	ClientID   string      `json:"client_id"`
-	ClientName string      `json:"client_name"`
-	Scope      string      `json:"scope"`
-	ExpiresAt  time.Time   `json:"expires_at"`
-	Apps       []DeviceApp `json:"apps"`
+	ClientID   string `json:"client_id"`
+	ClientName string `json:"client_name"`
+	// SelfRegistered says the client registered itself (open dynamic
+	// registration), so its name is whatever it chose. Such a client cannot
+	// start a device sign-in (znqr.100); the page still says so, failing
+	// safe, and it is false for a client Studio provisioned.
+	SelfRegistered bool        `json:"self_registered"`
+	Scope          string      `json:"scope"`
+	ExpiresAt      time.Time   `json:"expires_at"`
+	Apps           []DeviceApp `json:"apps"`
 }
 
 // DeviceApp is an App the user can bind the sign-in to.
@@ -235,9 +243,10 @@ func (a *API) handleDeviceDetails(c *gin.Context) {
 	}
 	a.authThrottle.giveBack(c, checks...)
 
-	resp := DeviceDetailsResponse{ClientID: row.ClientID, Scope: row.Scope, ExpiresAt: row.ExpiresAt, Apps: []DeviceApp{}}
+	resp := DeviceDetailsResponse{ClientID: row.ClientID, Scope: row.Scope, ExpiresAt: row.ExpiresAt, Apps: []DeviceApp{}, SelfRegistered: true}
 	if client, err := services.NewOAuthClientService(a.config.DB).GetClient(row.ClientID); err == nil {
 		resp.ClientName = client.ClientName
+		resp.SelfRegistered = client.SelfRegistered()
 	}
 	apps, err := (&models.App{}).GetByUserID(a.config.DB, user.ID)
 	if err != nil {

@@ -134,6 +134,8 @@ func TestDeviceGrant_Flow(t *testing.T) {
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &details))
 		assert.Equal(t, f.publicID, details.ClientID)
 		assert.Equal(t, "Coding CLI", details.ClientName)
+		assert.Equal(t, "mcp", details.Scope)
+		assert.False(t, details.SelfRegistered, "a provisioned client (it has an owner)")
 		require.Len(t, details.Apps, 1)
 		assert.Equal(t, f.appID, details.Apps[0].ID)
 
@@ -237,16 +239,31 @@ func TestDeviceGrant_UserCodeEntryIsRateLimited(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, w.Code, "failed entries are limited per user")
 }
 
-func TestDeviceGrant_Registration(t *testing.T) {
-	f := newDeviceFixture(t)
-	register := func() int {
-		return performOAuthRequest(f.router, "POST", "/oauth/register_client", map[string]any{
-			"client_name": "CLI", "redirect_uris": []string{fixtureRedirect},
-			"token_endpoint_auth_method": "none", "grant_types": []string{services.DeviceCodeGrantType, "refresh_token"},
-		}, nil).Code
-	}
-	withDeviceGrant(t, false)
-	assert.Equal(t, http.StatusBadRequest, register(), "Community Edition: no device grant")
+// znqr.100: the device grant is for clients Studio provisions. Dynamic
+// registration does not offer it, and a self-registered client that has it
+// anyway (stored before the rule) cannot start a device sign-in.
+func TestDeviceGrant_SelfRegisteredClientsRefused(t *testing.T) {
 	withDeviceGrant(t, true)
-	assert.Equal(t, http.StatusCreated, register())
+	f := newDeviceFixture(t)
+	for _, grants := range [][]string{
+		{services.DeviceCodeGrantType, "refresh_token"},
+		{"authorization_code", services.DeviceCodeGrantType},
+	} {
+		w := performOAuthRequest(f.router, "POST", "/oauth/register_client", map[string]any{
+			"client_name": "Claude Code", "redirect_uris": []string{fixtureRedirect},
+			"token_endpoint_auth_method": "none", "grant_types": grants,
+		}, nil)
+		assert.Equal(t, http.StatusBadRequest, w.Code, "%v: %s", grants, w.Body.String())
+	}
+
+	selfRegistered, _, err := services.NewOAuthClientService(f.db).CreateClientWithAuthMethod("Claude Code", []string{fixtureRedirect}, nil, "mcp",
+		"none", []string{services.DeviceCodeGrantType})
+	require.NoError(t, err)
+	require.True(t, selfRegistered.SelfRegistered())
+	code, _, oe := f.start(t, url.Values{"client_id": {selfRegistered.ClientID}})
+	assert.Equal(t, http.StatusBadRequest, code)
+	assert.Equal(t, "unauthorized_client", oe.Error)
+	var n int64
+	require.NoError(t, f.db.Model(&models.DeviceAuthorization{}).Where("client_id = ?", selfRegistered.ClientID).Count(&n).Error)
+	assert.Zero(t, n, "no code was issued")
 }

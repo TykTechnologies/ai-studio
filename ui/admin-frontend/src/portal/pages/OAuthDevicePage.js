@@ -128,9 +128,28 @@ function OAuthDevicePage() {
         <Box component="strong" sx={{ fontWeight: 'bold' }}>{details.client_name || details.client_id}</Box>{' '}
         is asking to use the tools of one of your Apps.
       </FormText>
-      <FormText sx={{ mb: 3, textAlign: 'center' }}>
+      <FormText sx={{ mb: 1, textAlign: 'center' }}>
         Code <Box component="strong" data-testid="device-code">{code}</Box>: only continue if it matches the code on your device.
       </FormText>
+      <Box sx={{ mb: 2 }} data-testid="device-client">
+        <FormText sx={{ fontSize: '0.75rem', wordBreak: 'break-all' }}>
+          Client ID: <span data-testid="device-client-id">{details.client_id}</span>
+        </FormText>
+        <FormText sx={{ fontSize: '0.75rem' }}>
+          Access requested: <span data-testid="device-scopes">{details.scope ? details.scope.split(' ').join(', ') : 'the tools of the App you select'}</span>
+        </FormText>
+        <FormText sx={{ fontSize: '0.75rem' }} data-testid="device-registration">
+          {details.self_registered
+            ? 'Registered by the application itself: its name has not been checked by your administrator.'
+            : 'Provisioned by your administrator.'}
+        </FormText>
+      </Box>
+      {/* RFC 8628 section 5.4: a device code link can be sent to someone
+          else to get their access (remote phishing). */}
+      <Alert severity="warning" sx={{ mb: 2 }} data-testid="device-phishing-warning">
+        Only allow this if you started this sign-in yourself, just now, on a device you control.
+        If someone sent you this link or code, deny.
+      </Alert>
 
       {apps.length === 0 ? (
         <Alert severity="warning" sx={{ mb: 2 }}>

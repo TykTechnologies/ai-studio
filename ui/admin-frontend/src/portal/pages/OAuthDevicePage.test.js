@@ -45,6 +45,31 @@ describe('OAuthDevicePage', () => {
     expect(pubClient.post).toHaveBeenCalledWith('/auth/device_decision', { user_code: 'BCDF-GHJK', decision: 'approve', app_id: 7 });
   });
 
+  test('shows the client ID, the scopes, how the client was registered and the phishing warning', async () => {
+    pubClient.get.mockResolvedValue({
+      data: { client_id: 'c-123', client_name: 'Claude Code', scope: 'mcp llm', self_registered: false, apps: [{ id: 7, name: 'My App' }] },
+    });
+    renderPage('/oauth/device?user_code=BCDF-GHJK');
+
+    expect(await screen.findByText('Claude Code')).toBeInTheDocument();
+    expect(screen.getByTestId('device-client-id')).toHaveTextContent('c-123');
+    expect(screen.getByTestId('device-scopes')).toHaveTextContent('mcp, llm');
+    expect(screen.getByTestId('device-registration')).toHaveTextContent('Provisioned by your administrator');
+    expect(screen.getByTestId('device-phishing-warning')).toHaveTextContent(/started this sign-in yourself/);
+    expect(screen.getByTestId('device-phishing-warning')).toHaveTextContent(/If someone sent you this link or code, deny/);
+  });
+
+  test('says when the client registered itself', async () => {
+    pubClient.get.mockResolvedValue({
+      data: { client_id: 'c-9', client_name: 'Claude Code', scope: '', self_registered: true, apps: [] },
+    });
+    renderPage('/oauth/device?user_code=BCDF-GHJK');
+
+    expect(await screen.findByTestId('device-registration')).toHaveTextContent(/Registered by the application itself/);
+    expect(screen.getByTestId('device-scopes')).toHaveTextContent('the tools of the App you select');
+    expect(screen.getByTestId('device-phishing-warning')).toBeInTheDocument();
+  });
+
   test('takes the code from verification_uri_complete and denies', async () => {
     pubClient.get.mockResolvedValue(details([{ id: 1, name: 'A' }, { id: 2, name: 'B' }]));
     pubClient.post.mockResolvedValue({ status: 204 });

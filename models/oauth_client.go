@@ -42,3 +42,11 @@ func (c *OAuthClient) AllowsGrantType(grantType string) bool {
 	}
 	return slices.Contains(registered, grantType)
 }
+
+// SelfRegistered reports whether the client registered itself through open
+// dynamic registration (/oauth/register_client), which stores no owner: its
+// name and redirect URIs are whatever it chose. A client Studio provisions
+// has an owner. The device grant is refused to self-registered clients.
+func (c *OAuthClient) SelfRegistered() bool {
+	return c.UserID == nil
+}
