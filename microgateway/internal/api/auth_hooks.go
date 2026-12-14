@@ -454,7 +454,7 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 		subject := ""
 		authClaims := make(map[string]string)
 		if ident := proxy.AuthIdentityFromContext(r.Context()); ident != nil {
-			subject = ident.Subject
+			subject = ident.OnBehalfOf()
 			for k, v := range ident.Claims {
 				authClaims[k] = v
 			}

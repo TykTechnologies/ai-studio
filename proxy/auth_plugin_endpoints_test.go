@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/pluginlimits"
 )
 
@@ -98,7 +99,7 @@ func TestAuthPlugins_InnerHopFollowsTheRoute(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/llm/call/primary/v1/chat/completions", strings.NewReader(failoverChatBody))
 	req.RemoteAddr = "127.0.0.1:5555"
 	req.Header.Set("Authorization", "Bearer "+h.apiKey)
-	ctx := WithAuthIdentity(context.Background(), &AuthIdentity{AppID: h.app.ID, Method: AuthMethodAppKey})
+	ctx := WithAuthIdentity(context.Background(), appKeyIdentity(h.app, nil))
 	for k, v := range h.proxy.loopbackHeaders(ctx, llmAttempt{}) {
 		req.Header[k] = v
 	}
@@ -278,16 +279,25 @@ func TestAuthPlugins_IdentityOnContext(t *testing.T) {
 	got := serve("/llm/call/primary/v1/chat/completions", "Bearer jwt-for-app")
 	require.NotNil(t, got)
 	assert.Equal(t, AuthIdentity{
-		AppID: h.app.ID, Method: AuthMethodPlugin, PluginID: 42, PluginName: "fake-idp",
-		Subject: "user@example.com", Claims: map[string]string{"auth_actor": "agent-1"},
+		IdentityContext: authidentity.IdentityContext{
+			AppID:          h.app.ID,
+			CredentialType: authidentity.CredentialAPIKey,
+			Subject:        &authidentity.Principal{ID: "user@example.com", Verification: authidentity.VerificationDeclared},
+			Actor:          &authidentity.Principal{ID: "agent-1", Verification: authidentity.VerificationDeclared},
+		},
+		Method: AuthMethodPlugin, PluginID: 42, PluginName: "fake-idp",
+		Claims: map[string]string{"auth_actor": "agent-1"},
 	}, *got)
+	assert.Equal(t, authidentity.AssuranceKey, got.Assurance(), "a plugin's credential counts as a key until it says otherwise")
 	assert.Equal(t, got, postAuthIdentity, "the post-auth hook sees the same identity")
 
 	// No auth plugins on the route: an app key.
 	plugins.attached = map[string]bool{}
 	got = serve("/ai/primary/v1/chat/completions", "Bearer "+h.apiKey)
 	require.NotNil(t, got)
-	assert.Equal(t, AuthIdentity{AppID: h.app.ID, Method: AuthMethodAppKey}, *got)
+	assert.Equal(t, *appKeyIdentity(h.app, nil), *got)
+	assert.Equal(t, authidentity.CredentialAppSecret, got.CredentialType)
+	assert.Nil(t, got.Subject, "a shared App key has no subject")
 }
 
 // A tool's auth plugins authenticate its REST route and every MCP transport,

@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -425,6 +426,10 @@ type ProxyLog struct {
 	// or azp). UserID stays the App owner. Audit only.
 	OnBehalfOf  string `gorm:"size:255"`
 	ActingAgent string `gorm:"size:255"`
+	// Identity is the request's identity context, carried from the gateway
+	// to the edge pulse and the hub; not stored (its columns come with
+	// midsommar-clean-znqr.16).
+	Identity *authidentity.IdentityContext `gorm:"-" json:"-"`
 	// RequestKind is the model class of the call ("" generative, "decision").
 	RequestKind RequestKind `gorm:"size:16;default:'';index"`
 	// ServiceTier is the vendor service tier of the call's usage, as on its

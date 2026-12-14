@@ -1,0 +1,112 @@
+package identityvectors
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+)
+
+// deriveRequest is the core derivation of a request vector: a key bound to
+// an Agent (R7), and an X-Tyk-User-Id hint the vector says the Agent may
+// assert (R9). Whether the Agent may assert it is decided by the hint rules
+// (midsommar-clean-znqr.24); here the vector says so.
+func deriveRequest(v Vector) (*authidentity.IdentityContext, error) {
+	r := v.Request
+	c := &authidentity.IdentityContext{CredentialType: authidentity.CredentialType(r.CredentialType), AgentID: r.AgentID}
+	if r.AgentID != "" {
+		c.Actor = &authidentity.Principal{ID: r.AgentID, Verification: authidentity.VerificationVerified}
+	}
+	if hint := r.Headers["X-Tyk-User-Id"]; hint != "" && r.MayAssertSubject != "" {
+		c.AssertSubject(hint)
+	}
+	return c, nil
+}
+
+// The contract vectors that need no token adapter run; the rest are skipped
+// naming the bead that enables them.
+func TestContractVectors(t *testing.T) {
+	vectors, err := Contract()
+	require.NoError(t, err)
+	require.Len(t, vectors, 5)
+	Run(t, vectors, map[string]Deriver{AdapterRequest: deriveRequest})
+}
+
+func TestAdapterAndPending(t *testing.T) {
+	vectors, err := Contract()
+	require.NoError(t, err)
+	got := map[string]string{}
+	for _, v := range vectors {
+		got[v.Name] = v.Adapter()
+	}
+	assert.Equal(t, map[string]string{
+		"okta-client-credentials":                         AdapterGeneric,
+		"rfc8693-delegated-nested":                        AdapterGeneric,
+		"entra-agent-obo (confirm against a live tenant)": AdapterEntra,
+		"api-key-with-permitted-hint":                     AdapterRequest,
+		"act-without-sub":                                 AdapterGeneric,
+	}, got)
+	assert.Contains(t, pending(AdapterGeneric), "znqr.22")
+	assert.Contains(t, pending(AdapterEntra), "znqr.23")
+	assert.Equal(t, "an unplanned bead", pending("spiffe"))
+}
+
+// Check reports a context that does not match, field by field.
+func TestCheckMismatches(t *testing.T) {
+	v := Vector{Expect: map[string]any{
+		"subject":          map[string]any{"id": "alice", "verification": "verified"},
+		"actor":            nil,
+		"prior_actors":     []any{map[string]any{"id": "orchestrator"}},
+		"delegation_depth": float64(0),
+	}}
+	ok := &authidentity.IdentityContext{
+		Subject:     &authidentity.Principal{ID: "alice", Verification: authidentity.VerificationVerified},
+		PriorActors: []authidentity.Principal{{ID: "orchestrator"}},
+	}
+	assert.Empty(t, Check(v, ok, nil))
+
+	for name, tc := range map[string]struct {
+		got  *authidentity.IdentityContext
+		err  error
+		want string
+	}{
+		"wrong verification": {&authidentity.IdentityContext{
+			Subject:     &authidentity.Principal{ID: "alice", Verification: authidentity.VerificationAsserted},
+			PriorActors: ok.PriorActors,
+		}, nil, ".subject.verification"},
+		"missing subject": {&authidentity.IdentityContext{PriorActors: ok.PriorActors}, nil, ".subject: want"},
+		"unexpected actor": {&authidentity.IdentityContext{
+			Subject: ok.Subject, PriorActors: ok.PriorActors,
+			Actor: &authidentity.Principal{ID: "bot"},
+		}, nil, ".actor: want absent"},
+		"prior actors length": {&authidentity.IdentityContext{Subject: ok.Subject}, nil, ".prior_actors"},
+		"error not context":   {nil, authidentity.NewError(authidentity.ErrInvalidToken, ""), "want a context, got error"},
+		"nil context":         {nil, nil, "want a context, got nil"},
+	} {
+		t.Run(name, func(t *testing.T) { assert.Contains(t, Check(v, tc.got, tc.err), tc.want) })
+	}
+
+	refusal := Vector{Expect: map[string]any{"error": "invalid_token", "http": float64(401)}}
+	assert.Empty(t, Check(refusal, nil, authidentity.NewError(authidentity.ErrInvalidToken, "act without sub")))
+	assert.Contains(t, Check(refusal, ok, nil), "want refusal invalid_token")
+	assert.Contains(t, Check(refusal, nil, authidentity.NewError(authidentity.ErrSubjectRequired, "")), "got subject_required")
+	wrongStatus := Vector{Expect: map[string]any{"error": "invalid_token", "http": float64(403)}}
+	assert.Contains(t, Check(wrongStatus, nil, authidentity.NewError(authidentity.ErrInvalidToken, "")), "want HTTP 403")
+}
+
+// An unpermitted hint leaves no asserted subject, so the permitted-hint
+// vector fails: the runner catches a derivation that ignores permission.
+func TestRequestVectorNeedsPermission(t *testing.T) {
+	vectors, err := Contract()
+	require.NoError(t, err)
+	for _, v := range vectors {
+		if v.Adapter() != AdapterRequest {
+			continue
+		}
+		v.Request.MayAssertSubject = ""
+		got, err := deriveRequest(v)
+		assert.Contains(t, Check(v, got, err), ".subject")
+	}
+}

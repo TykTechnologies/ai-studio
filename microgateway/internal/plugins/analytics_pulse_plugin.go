@@ -13,6 +13,8 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/authidentitypb"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/google/uuid"
@@ -166,6 +168,8 @@ type AnalyticsMetadata struct {
 	// as the gateway classified them (nil Blocked: unknown).
 	Blocked   *bool
 	BlockType string
+	// Identity is the request's identity context (nil: none).
+	Identity *authidentity.IdentityContext
 }
 
 // Buffer structures for batching data
@@ -481,6 +485,7 @@ func (p *AnalyticsPulsePlugin) HandleAnalytics(ctx context.Context, req *interfa
 
 		RequestedModel:  req.RequestedModel,
 		PriceMultiplier: req.PriceMultiplier,
+		Identity:        req.Identity,
 	}
 
 	p.analyticsBuffer = append(p.analyticsBuffer, event)
@@ -1380,6 +1385,7 @@ func (p *AnalyticsPulsePlugin) buildPulseMessage(
 			BlockType:         eventMetadata.BlockType,
 			RequestedModel:    eventMetadata.RequestedModel,
 			PriceMultiplier:   eventMetadata.PriceMultiplier,
+			Identity:          authidentitypb.ToProto(eventMetadata.Identity),
 			UserId:                  uint32(event.UserID),
 			Endpoint:                event.Endpoint,
 			Method:                  event.Method,

@@ -1,5 +1,7 @@
 // Package authidentity carries who authenticated a gateway request, and how,
-// on the request context. The proxy's credential validator records it; the
+// on the request context: the identity context of the agent identity
+// contract (IdentityContext, contract v1 section 3) and the Studio
+// authentication method. The proxy's credential validator records it; the
 // analytics writers, the post-auth hook and the plugins read it. It is a leaf
 // package so analytics can read it without importing the proxy.
 package authidentity
@@ -19,38 +21,51 @@ const (
 // recorded with the request as the acting agent.
 const ClaimActor = "auth_actor"
 
-// Identity is who authenticated a request and how.
+// Identity is who authenticated a request and how: the contract identity
+// context (IdentityContext, which carries AppID and UserID), and how Studio
+// authenticated it.
 type Identity struct {
-	AppID  uint
+	IdentityContext
 	Method string // Method*
 	// The plugin that authenticated the request (MethodPlugin).
 	PluginID   uint
 	PluginName string
-	// Subject is who the call is for, when an auth plugin says (its user
-	// id) or a token names one (its subject claim). It is recorded for audit
-	// and never used for authorisation.
-	Subject string
-	Claims  map[string]string
-	// OAuthUserID is the Studio user an OAuth access token was issued to.
-	OAuthUserID uint
+	// Claims are the auth plugin's claims (or native token auth's), for
+	// post-auth plugins and audit. ClaimActor among them is also the actor.
+	Claims map[string]string
 }
 
 // OnBehalfOf is the subject the request was made for, as recorded in
-// analytics; empty unless an auth plugin or a token named one.
+// analytics (on_behalf_of: the subject id); empty with no subject.
 func (id *Identity) OnBehalfOf() string {
-	if id == nil {
+	if id == nil || id.Subject == nil {
 		return ""
 	}
-	return id.Subject
+	return id.Subject.ID
 }
 
-// ActingAgent is the agent acting for the subject, as recorded in analytics;
-// empty unless an auth plugin or a token named one (ClaimActor).
+// ActingAgent is the agent acting for the subject, as recorded in analytics
+// (acting_agent): the actor id, or the client id when there is no actor
+// (contract section 9, rule R4); empty with neither.
 func (id *Identity) ActingAgent() string {
 	if id == nil {
 		return ""
 	}
-	return id.Claims[ClaimActor]
+	if id.Actor != nil && id.Actor.ID != "" {
+		return id.Actor.ID
+	}
+	if id.Client != nil {
+		return id.Client.ID
+	}
+	return ""
+}
+
+// Context returns the request's identity context, or nil.
+func (id *Identity) Context() *IdentityContext {
+	if id == nil {
+		return nil
+	}
+	return &id.IdentityContext
 }
 
 type key struct{}
