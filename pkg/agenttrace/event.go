@@ -4,6 +4,8 @@ import (
 	"encoding/hex"
 	"strconv"
 	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 )
 
 // Kind is the kind of an observed span (spec §3.2). The assembler adds the
@@ -209,6 +211,9 @@ type Identity struct {
 	EndUserID    string // declared end user (X-Tyk-User-Id, baggage user.id), §4.3
 	OnBehalfOf   string // authidentity: who the call was for (auth plugin)
 	ActingAgent  string // authidentity: the agent that made it (auth plugin)
+	// Context is the identity context (identity contract section 3); nil
+	// when nothing authenticated the call, and from older edges.
+	Context *authidentity.IdentityContext
 }
 
 // Resource is the Studio catalogue entry a span used (§3.4).

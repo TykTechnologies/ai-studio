@@ -137,12 +137,7 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 	tokenAuthSpan(r, res.IssuerSlug, "")
 	log.Debug().Ctx(r.Context()).Uint("app_id", app.ID).Str("issuer", res.IssuerSlug).Str("client_id", res.ClientID).
 		Msg("Token auth: authenticated")
-	cv.completeAuth(w, r, next, app, &AuthIdentity{
-		AppID:   app.ID,
-		Method:  AuthMethodToken,
-		Subject: res.Subject,
-		Claims:  claims,
-	})
+	cv.completeAuth(w, r, next, app, tokenIdentity(app.ID, res, claims))
 	return true
 }
 

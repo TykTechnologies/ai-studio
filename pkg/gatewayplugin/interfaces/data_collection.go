@@ -4,6 +4,8 @@ package interfaces
 import (
 	"context"
 	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 )
 
 // Data collection plugins use HookTypeDataCollection from base.go
@@ -85,6 +87,9 @@ type AnalyticsData struct {
 	ShadowRoute            string    `json:"shadow_route,omitempty"` // Semantic Router shadow mode: the route the classifier picked
 	OnBehalfOf             string    `json:"on_behalf_of,omitempty"` // who the call was for, when an auth plugin said (audit only)
 	ActingAgent            string    `json:"acting_agent,omitempty"` // the agent that made it, when an auth plugin said (audit only)
+	// Identity is the request's identity context (identity contract
+	// section 3); nil when nothing authenticated the request.
+	Identity *authidentity.IdentityContext `json:"identity,omitempty"`
 	TraceSpanID            string    `json:"trace_span_id,omitempty"` // agent tracing gateway span id (16 hex); empty while tracing is off
 	// InteractionType is where the usage came from: "" or "proxy" for App
 	// traffic, "guardrail_judge" for a guardrail's call to its judge LLM

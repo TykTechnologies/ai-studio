@@ -18,6 +18,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -133,9 +134,20 @@ func TestTokenAuth_Identity(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer idp-token")
 	h.proxy.credValidator.Middleware(next).ServeHTTP(httptest.NewRecorder(), req)
 	require.NotNil(t, got)
-	assert.Equal(t, AuthIdentity{AppID: h.app.ID, Method: AuthMethodToken, Subject: "alice@example.com", Claims: map[string]string{
-		"auth_actor": "agent-7", ClaimTokenIssuer: "idp", ClaimTokenClientID: "client-1", ClaimTokenTenantID: "tenant-1",
-	}}, *got)
+	assert.Equal(t, AuthIdentity{
+		IdentityContext: authidentity.IdentityContext{
+			AppID:          h.app.ID,
+			CredentialType: authidentity.CredentialJWT,
+			Subject:        &authidentity.Principal{ID: "alice@example.com", Verification: authidentity.VerificationVerified},
+			Actor:          &authidentity.Principal{ID: "agent-7", Verification: authidentity.VerificationVerified},
+			Client:         &authidentity.Client{ID: "client-1"},
+		},
+		Method: AuthMethodToken,
+		Claims: map[string]string{
+			"auth_actor": "agent-7", ClaimTokenIssuer: "idp", ClaimTokenClientID: "client-1", ClaimTokenTenantID: "tenant-1",
+		},
+	}, *got)
+	assert.Equal(t, authidentity.AssuranceDelegated, got.Assurance())
 	assert.Equal(t, got, postAuth, "the post-auth hook sees the same identity")
 	assert.Equal(t, "alice@example.com", got.OnBehalfOf())
 	assert.Equal(t, "agent-7", got.ActingAgent())

@@ -474,6 +474,58 @@ message AnalyticsEvent {
   // The kind of violation the refusal named (filter_block, budget_exceeded,
   // model_access, ...); empty when it named none.
   string block_type = 54;
+  // The request's identity context (identity contract section 3); unset
+  // when nothing authenticated the request, and from older edges.
+  // on_behalf_of and acting_agent stay populated alongside.
+  IdentityContextProto identity = 55;
+}
+
+// IdentityContextProto is the identity context of an authenticated request
+// (identity contract v1, section 3), as an edge reports it. The derived
+// values (delegation_depth, delegation_mode, assurance, subject_asserted)
+// are sent for readers of the wire, and the hub recomputes them from the
+// inputs. It never carries a token, key, assertion or raw jti.
+message IdentityContextProto {
+  string contract_version = 1;
+  IdentityPrincipalProto subject = 2;
+  IdentityPrincipalProto actor = 3;
+  repeated IdentityPrincipalProto prior_actors = 4; // most recent first
+  uint32 delegation_depth = 5;
+  string delegation_mode = 6;     // on_behalf_of | as_self
+  string client_id = 7;
+  string agent_id = 8;
+  IdentityAgentTypeProto agent_type = 9;
+  IdentityManagedPolicyProto managed_policy = 10;
+  uint64 user_id = 11;
+  uint64 app_id = 12;
+  string credential_type = 13;    // api_key | app_secret | jwt | oauth_opaque | session | svid_jwt | svid_x509 | mtls
+  string assurance = 14;          // key | jwt | delegated | attested
+  bool sender_constrained = 15;
+  bool subject_asserted = 16;
+  string token_jti_hash = 17;     // hmac-sha256:<hex>, never the raw jti
+  string session_id = 18;
+}
+
+message IdentityPrincipalProto {
+  string iss = 1;
+  string id = 2;
+  string verification = 3;        // verified | asserted | declared | none
+  string acr = 4;
+  repeated string amr = 5;
+  string parent = 6;              // actor only: the IdP's agent-blueprint id
+}
+
+message IdentityAgentTypeProto {
+  string id = 1;
+  string version = 2;
+  string source = 3;              // registry | token | declared | detected
+}
+
+message IdentityManagedPolicyProto {
+  string id = 1;
+  string version = 2;
+  string checksum = 3;
+  string verification = 4;
 }
 
 // Budget usage event for pulse batching
@@ -590,6 +642,7 @@ message CaptureIdentityProto {
   string end_user_id = 5;
   string on_behalf_of = 6;
   string acting_agent = 7;
+  IdentityContextProto context = 8; // the identity context; unset from older edges
 }
 
 message CaptureResourceProto {

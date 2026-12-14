@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 )
 
@@ -22,6 +23,81 @@ const (
 // post-auth hook and the plugins read it. It lives in pkg/authidentity so
 // analytics can read it without importing the proxy.
 type AuthIdentity = authidentity.Identity
+
+// appKeyIdentity is the identity of a request authenticated by cred, an
+// App's secret or a user's personal key (rule R7). A shared App secret has no
+// subject; a personal key's subject is its owner, verified at the key level,
+// and the request is that user's.
+func appKeyIdentity(app *models.App, cred *models.Credential) *AuthIdentity {
+	id := &AuthIdentity{Method: AuthMethodAppKey}
+	id.AppID = app.ID
+	id.CredentialType = authidentity.CredentialAppSecret
+	if cred != nil && cred.Kind == models.CredentialKindPersonal && cred.UserID != nil && *cred.UserID != 0 {
+		id.CredentialType = authidentity.CredentialAPIKey
+		id.UserID = *cred.UserID
+		id.Subject = studioUserSubject(*cred.UserID)
+	}
+	return id
+}
+
+// oauthIdentity is the identity of a request authenticated by a Studio
+// OAuth access token (rule R6): the consenting user is the subject,
+// verified, and the OAuth client is the client.
+func oauthIdentity(app *models.App, userID uint, clientID string) *AuthIdentity {
+	id := &AuthIdentity{Method: AuthMethodOAuth}
+	id.AppID = app.ID
+	id.UserID = userID
+	id.CredentialType = authidentity.CredentialOAuthOpaque
+	id.Subject = studioUserSubject(userID)
+	if clientID != "" {
+		id.Client = &authidentity.Client{ID: clientID}
+	}
+	return id
+}
+
+// pluginIdentity is the identity of a request an auth plugin authenticated.
+// Until plugins can say how they established it (midsommar-clean-znqr.10),
+// the credential counts as a key and the subject and actor they name
+// (result.Subject, the ClaimActor claim) as declared: recorded, never a
+// policy input.
+func pluginIdentity(appID uint, result AuthResult) *AuthIdentity {
+	id := &AuthIdentity{Method: AuthMethodPlugin, PluginID: result.PluginID, PluginName: result.PluginName, Claims: result.Claims}
+	id.AppID = appID
+	id.CredentialType = authidentity.CredentialAPIKey
+	if result.Subject != "" {
+		id.Subject = &authidentity.Principal{ID: result.Subject, Verification: authidentity.VerificationDeclared}
+	}
+	if actor := result.Claims[authidentity.ClaimActor]; actor != "" {
+		id.Actor = &authidentity.Principal{ID: actor, Verification: authidentity.VerificationDeclared}
+	}
+	return id
+}
+
+// tokenIdentity is the identity of a request native token auth accepted:
+// the validated token's subject and actor, verified, and its client. The
+// token auth adapters (midsommar-clean-znqr.22) fill in issuers and the act
+// chain.
+func tokenIdentity(appID uint, res TokenAuthResult, claims map[string]string) *AuthIdentity {
+	id := &AuthIdentity{Method: AuthMethodToken, Claims: claims}
+	id.AppID = appID
+	id.CredentialType = authidentity.CredentialJWT
+	if res.Subject != "" {
+		id.Subject = &authidentity.Principal{ID: res.Subject, Verification: authidentity.VerificationVerified}
+	}
+	if res.Actor != "" {
+		id.Actor = &authidentity.Principal{ID: res.Actor, Verification: authidentity.VerificationVerified}
+	}
+	if res.ClientID != "" {
+		id.Client = &authidentity.Client{ID: res.ClientID}
+	}
+	return id
+}
+
+// studioUserSubject is a Studio user as a verified subject: the user id,
+// with no issuer (Studio's own user registry).
+func studioUserSubject(userID uint) *authidentity.Principal {
+	return &authidentity.Principal{ID: strconv.FormatUint(uint64(userID), 10), Verification: authidentity.VerificationVerified}
+}
 
 // WithAuthIdentity returns ctx carrying id.
 func WithAuthIdentity(ctx context.Context, id *AuthIdentity) context.Context {
@@ -43,12 +119,12 @@ func AuthIdentityFromContext(ctx context.Context) *AuthIdentity {
 // markers, the headers are trusted only with this process's token, and are
 // stripped before the request leaves for the vendor.
 const (
-	hdrAuthHandoffApp     = "X-Tyk-Auth-App"
-	hdrAuthHandoffMethod  = "X-Tyk-Auth-Method"
-	hdrAuthHandoffPlugin  = "X-Tyk-Auth-Plugin"
-	hdrAuthHandoffName    = "X-Tyk-Auth-Plugin-Name"
-	hdrAuthHandoffSubject = "X-Tyk-Auth-Subject"
-	hdrAuthHandoffClaims  = "X-Tyk-Auth-Claims"
+	hdrAuthHandoffApp      = "X-Tyk-Auth-App"
+	hdrAuthHandoffMethod   = "X-Tyk-Auth-Method"
+	hdrAuthHandoffPlugin   = "X-Tyk-Auth-Plugin"
+	hdrAuthHandoffName     = "X-Tyk-Auth-Plugin-Name"
+	hdrAuthHandoffIdentity = "X-Tyk-Auth-Identity"
+	hdrAuthHandoffClaims   = "X-Tyk-Auth-Claims"
 )
 
 // authHandoffHeaders adds the hand-off for the identity on ctx to h, and
@@ -62,7 +138,9 @@ func authHandoffHeaders(ctx context.Context, h http.Header) bool {
 	h.Set(hdrAuthHandoffMethod, id.Method)
 	h.Set(hdrAuthHandoffPlugin, strconv.FormatUint(uint64(id.PluginID), 10))
 	setIfNotEmpty(h, hdrAuthHandoffName, id.PluginName)
-	setIfNotEmpty(h, hdrAuthHandoffSubject, id.Subject)
+	if b, err := json.Marshal(id.IdentityContext); err == nil {
+		h.Set(hdrAuthHandoffIdentity, string(b))
+	}
 	if len(id.Claims) > 0 {
 		if b, err := json.Marshal(id.Claims); err == nil {
 			h.Set(hdrAuthHandoffClaims, string(b))
@@ -84,12 +162,16 @@ func (p *Proxy) parseAuthHandoff(r *http.Request) (*AuthIdentity, bool) {
 	}
 	pluginID, _ := strconv.ParseUint(r.Header.Get(hdrAuthHandoffPlugin), 10, 32)
 	id := &AuthIdentity{
-		AppID:      uint(appID),
 		Method:     r.Header.Get(hdrAuthHandoffMethod),
 		PluginID:   uint(pluginID),
 		PluginName: r.Header.Get(hdrAuthHandoffName),
-		Subject:    r.Header.Get(hdrAuthHandoffSubject),
 	}
+	if c := r.Header.Get(hdrAuthHandoffIdentity); c != "" {
+		// A context that does not parse is dropped: the inner hop keeps
+		// the App, with no subject or actor (nothing is widened).
+		_ = json.Unmarshal([]byte(c), &id.IdentityContext)
+	}
+	id.AppID = uint(appID)
 	if c := r.Header.Get(hdrAuthHandoffClaims); c != "" {
 		_ = json.Unmarshal([]byte(c), &id.Claims)
 	}
@@ -103,6 +185,9 @@ func stripAuthHandoffHeaders(h http.Header) {
 	h.Del(hdrAuthHandoffMethod)
 	h.Del(hdrAuthHandoffPlugin)
 	h.Del(hdrAuthHandoffName)
-	h.Del(hdrAuthHandoffSubject)
+	h.Del(hdrAuthHandoffIdentity)
+	// The subject's header before the whole context was handed off; still
+	// stripped so a client cannot pass it upstream.
+	h.Del("X-Tyk-Auth-Subject")
 	h.Del(hdrAuthHandoffClaims)
 }

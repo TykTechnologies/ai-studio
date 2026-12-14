@@ -139,14 +139,7 @@ func (cv *CredentialValidator) pluginAuth(w http.ResponseWriter, r *http.Request
 		return true
 	}
 
-	cv.completeAuth(w, r, next, app, &AuthIdentity{
-		AppID:      app.ID,
-		Method:     AuthMethodPlugin,
-		PluginID:   result.PluginID,
-		PluginName: result.PluginName,
-		Subject:    result.Subject,
-		Claims:     result.Claims,
-	})
+	cv.completeAuth(w, r, next, app, pluginIdentity(app.ID, result))
 	return true
 }
 

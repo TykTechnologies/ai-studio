@@ -29,7 +29,12 @@ func TestRecordExchange_RowsCarryTheIdentity(t *testing.T) {
 	t.Cleanup(func() { analytics.SetHandler(nil) })
 
 	ctx := authidentity.With(context.Background(), &authidentity.Identity{
-		AppID: 1, Method: authidentity.MethodPlugin, Subject: "alice@example.com",
+		IdentityContext: authidentity.IdentityContext{
+			AppID:   1,
+			Subject: &authidentity.Principal{ID: "alice@example.com", Verification: authidentity.VerificationDeclared},
+			Actor:   &authidentity.Principal{ID: "agent-7", Verification: authidentity.VerificationDeclared},
+		},
+		Method: authidentity.MethodPlugin,
 		Claims: map[string]string{authidentity.ClaimActor: "agent-7"},
 	})
 	now := time.Now()

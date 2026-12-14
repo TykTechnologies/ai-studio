@@ -3,6 +3,7 @@ package agenttrace
 import (
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/authidentitypb"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
 
@@ -27,6 +28,7 @@ func ToProto(e *Event) *pb.CaptureEventProto {
 			EndUserId:    e.Identity.EndUserID,
 			OnBehalfOf:   e.Identity.OnBehalfOf,
 			ActingAgent:  e.Identity.ActingAgent,
+			Context:      authidentitypb.ToProto(e.Identity.Context),
 		},
 		Resource: &pb.CaptureResourceProto{
 			Type: e.Resource.Type,
@@ -129,6 +131,7 @@ func FromProto(p *pb.CaptureEventProto) *Event {
 			EndUserID:    id.EndUserId,
 			OnBehalfOf:   id.OnBehalfOf,
 			ActingAgent:  id.ActingAgent,
+			Context:      authidentitypb.FromProto(id.Context),
 		}
 	}
 	if r := p.Resource; r != nil {
