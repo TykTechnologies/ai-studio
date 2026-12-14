@@ -94,7 +94,7 @@ type AgentStatusResponse struct {
 // setAgentStatus returns a handler moving an agent App to status.
 //
 // @Summary Suspend, reactivate or revoke an agent App
-// @Description An agent App's status (active, suspended, revoked) is separate from is_active, the App credential's switch: a suspended or revoked agent is refused whatever is_active says. Revoked is final (409 afterwards). 400 for an App that is not an agent.
+// @Description An agent App's status (active, suspended, revoked) is separate from is_active, the App credential's switch, and is recorded here; gateways act on it as their support lands. Revoked is final (409 afterwards). 400 for an App that is not an agent.
 // @Tags apps
 // @Produce json
 // @Param id path int true "App ID"

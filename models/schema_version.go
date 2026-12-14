@@ -287,11 +287,11 @@ const (
 	//     bindings: the unique index on app_id and the one on issuer,
 	//     tenant and client give way to one on kind, issuer, tenant and
 	//     value and a partial one keeping one token_client binding per
-	//     App. Older code reads every column it knows; it would recreate
+	//     App. Raises the minimum reader to 66: older code would recreate
 	//     its unique app_id index at start, which fails once an App holds
-	//     two bindings.
+	//     two bindings, and it would take any binding as a token client.
 	SchemaVersion          = 66
-	MinReaderSchemaVersion = 60
+	MinReaderSchemaVersion = 66
 )
 
 // studioSchemaRowID is the one row of studio_schema.
