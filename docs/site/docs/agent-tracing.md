@@ -684,7 +684,6 @@ From the Tyk Weaver registry the exporter is checked against:
 | `tyk.external.trace_id` | string | Original non-W3C trace id a client declared. |
 | `tyk.gateway.node` | string | Gateway node that served the call. |
 | `tyk.guardrail.name` | string | Guardrail that acted. |
-| `tyk.identity.actor.id` | string | RFC 8693 actor of the call: the agent that made it (agent identity contract section 8). |
 | `tyk.inferred` | boolean | The span was inferred from LLM traffic rather than observed. |
 | `tyk.link.type` | string | Type of a span link: caused_by, continues, provisional_context, candidate. |
 | `tyk.llm.id` | string | Studio catalogue id of the LLM. |
