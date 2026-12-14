@@ -128,7 +128,7 @@ func TestVerifiedHelpers(t *testing.T) {
 func TestMarshalContractShape(t *testing.T) {
 	c := IdentityContext{
 		Subject:       &Principal{Issuer: "https://login.example.com/tenant", ID: "00u1abcd", Verification: VerificationVerified, ACR: "mfa", AMR: []string{"pwd", "otp"}},
-		Actor:         &Principal{Issuer: "https://login.example.com/tenant", ID: "agent-support-bot", Verification: VerificationVerified},
+		Actor:         &Principal{Issuer: "https://login.example.com/tenant", ID: "agent-support-bot", Verification: VerificationVerified, Parent: "blueprint-id", AgentUserID: "agent-user-oid"},
 		PriorActors:   []Principal{{Issuer: "https://login.example.com/tenant", ID: "orchestrator"}},
 		Client:        &Client{ID: "0oa9client"},
 		AgentID:       "agt_7f3c",
@@ -144,7 +144,7 @@ func TestMarshalContractShape(t *testing.T) {
 	assert.JSONEq(t, `{
 	  "contract_version": "1",
 	  "subject": {"iss": "https://login.example.com/tenant", "id": "00u1abcd", "verification": "verified", "acr": "mfa", "amr": ["pwd", "otp"]},
-	  "actor": {"iss": "https://login.example.com/tenant", "id": "agent-support-bot", "verification": "verified"},
+	  "actor": {"iss": "https://login.example.com/tenant", "id": "agent-support-bot", "verification": "verified", "parent": "blueprint-id", "agent_user_id": "agent-user-oid"},
 	  "prior_actors": [{"iss": "https://login.example.com/tenant", "id": "orchestrator"}],
 	  "delegation_depth": 2,
 	  "delegation_mode": "on_behalf_of",

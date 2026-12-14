@@ -3117,7 +3117,8 @@ type IdentityPrincipalProto struct {
 	Verification  string                 `protobuf:"bytes,3,opt,name=verification,proto3" json:"verification,omitempty"` // verified | asserted | declared | none
 	Acr           string                 `protobuf:"bytes,4,opt,name=acr,proto3" json:"acr,omitempty"`
 	Amr           []string               `protobuf:"bytes,5,rep,name=amr,proto3" json:"amr,omitempty"`
-	Parent        string                 `protobuf:"bytes,6,opt,name=parent,proto3" json:"parent,omitempty"` // actor only: the IdP's agent-blueprint id
+	Parent        string                 `protobuf:"bytes,6,opt,name=parent,proto3" json:"parent,omitempty"`                                // actor only: the IdP's agent-blueprint id
+	AgentUserId   string                 `protobuf:"bytes,7,opt,name=agent_user_id,json=agentUserId,proto3" json:"agent_user_id,omitempty"` // actor only: the Entra agent user's oid (logging only)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3190,6 +3191,13 @@ func (x *IdentityPrincipalProto) GetAmr() []string {
 func (x *IdentityPrincipalProto) GetParent() string {
 	if x != nil {
 		return x.Parent
+	}
+	return ""
+}
+
+func (x *IdentityPrincipalProto) GetAgentUserId() string {
+	if x != nil {
+		return x.AgentUserId
 	}
 	return ""
 }
@@ -6081,14 +6089,15 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x10subject_asserted\x18\x10 \x01(\bR\x0fsubjectAsserted\x12$\n" +
 	"\x0etoken_jti_hash\x18\x11 \x01(\tR\ftokenJtiHash\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x12 \x01(\tR\tsessionId\"\x9a\x01\n" +
+	"session_id\x18\x12 \x01(\tR\tsessionId\"\xbe\x01\n" +
 	"\x16IdentityPrincipalProto\x12\x10\n" +
 	"\x03iss\x18\x01 \x01(\tR\x03iss\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\"\n" +
 	"\fverification\x18\x03 \x01(\tR\fverification\x12\x10\n" +
 	"\x03acr\x18\x04 \x01(\tR\x03acr\x12\x10\n" +
 	"\x03amr\x18\x05 \x03(\tR\x03amr\x12\x16\n" +
-	"\x06parent\x18\x06 \x01(\tR\x06parent\"Z\n" +
+	"\x06parent\x18\x06 \x01(\tR\x06parent\x12\"\n" +
+	"\ragent_user_id\x18\a \x01(\tR\vagentUserId\"Z\n" +
 	"\x16IdentityAgentTypeProto\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x16\n" +

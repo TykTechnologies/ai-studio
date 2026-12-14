@@ -513,6 +513,7 @@ message IdentityPrincipalProto {
   string acr = 4;
   repeated string amr = 5;
   string parent = 6;              // actor only: the IdP's agent-blueprint id
+  string agent_user_id = 7;       // actor only: the Entra agent user's oid (logging only)
 }
 
 message IdentityAgentTypeProto {

@@ -105,6 +105,7 @@ func principalToProto(p *authidentity.Principal) *pb.IdentityPrincipalProto {
 	}
 	return &pb.IdentityPrincipalProto{
 		Iss: p.Issuer, Id: p.ID, Verification: string(p.Verification), Acr: p.ACR, Amr: p.AMR, Parent: p.Parent,
+		AgentUserId: p.AgentUserID,
 	}
 }
 
@@ -121,6 +122,7 @@ func principalFromProto(p *pb.IdentityPrincipalProto, full bool) *authidentity.P
 	out.Verification = verification(p.Verification)
 	out.ACR = bound(p.Acr)
 	out.Parent = bound(p.Parent)
+	out.AgentUserID = bound(p.AgentUserId)
 	for i, m := range p.Amr {
 		if i == maxAMR {
 			break

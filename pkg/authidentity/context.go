@@ -92,9 +92,11 @@ const (
 )
 
 // Principal is a subject, an actor or a prior actor. Acr and Amr are for a
-// subject, copied from the token when present and never inferred; Parent is
-// for an actor (an IdP's agent-blueprint id), for logging only. A prior
-// actor carries Issuer and ID only.
+// subject, copied from the token when present and never inferred. Parent
+// (an IdP's agent-blueprint id) and AgentUserID (the Entra agent user's oid,
+// R3) are for an actor, for logging only: never policy inputs, and an
+// agent user is never resolved to a Studio user. A prior actor carries
+// Issuer and ID only.
 type Principal struct {
 	Issuer       string       `json:"iss,omitempty"`
 	ID           string       `json:"id"`
@@ -102,6 +104,7 @@ type Principal struct {
 	ACR          string       `json:"acr,omitempty"`
 	AMR          []string     `json:"amr,omitempty"`
 	Parent       string       `json:"parent,omitempty"`
+	AgentUserID  string       `json:"agent_user_id,omitempty"`
 }
 
 // Verified reports whether p is present and verified.

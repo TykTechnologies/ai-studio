@@ -15,7 +15,7 @@ import (
 func full() *authidentity.IdentityContext {
 	return &authidentity.IdentityContext{
 		Subject:        &authidentity.Principal{Issuer: "https://idp", ID: "alice", Verification: authidentity.VerificationVerified, ACR: "mfa", AMR: []string{"pwd", "otp"}},
-		Actor:          &authidentity.Principal{Issuer: "https://idp", ID: "bot", Verification: authidentity.VerificationVerified, Parent: "blueprint"},
+		Actor:          &authidentity.Principal{Issuer: "https://idp", ID: "bot", Verification: authidentity.VerificationVerified, Parent: "blueprint", AgentUserID: "agent-user-oid"},
 		PriorActors:    []authidentity.Principal{{Issuer: "https://idp", ID: "orchestrator"}},
 		Client:         &authidentity.Client{ID: "chat-ui"},
 		AgentID:        "17",
