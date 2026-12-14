@@ -719,6 +719,15 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 					return
 				}
 			}
+			// A suspended or revoked agent App is refused here too
+			// (TAS-84 znqr.12), however it authenticated.
+			if endpointReq.App != nil {
+				if ie := agentAppRefusal(services.InstalledAgents(), uint(endpointReq.App.Id)); ie != nil {
+					log.Warn().Str("code", ie.Code).Uint32("app_id", endpointReq.App.Id).Msg("identity refusal")
+					c.JSON(ie.Status(), gin.H{"error": ie.Code})
+					return
+				}
+			}
 		}
 
 		log.Debug().

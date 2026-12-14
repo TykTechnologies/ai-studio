@@ -105,16 +105,18 @@ func (p *testIDP) token(t *testing.T, over map[string]any) string {
 }
 
 type tokenAuthEdge struct {
-	baseURL string
-	db      *gorm.DB
-	backend *mockllm.MockLLMBackend
+	baseURL  string
+	db       *gorm.DB
+	backend  *mockllm.MockLLMBackend
+	snapshot *pb.ConfigurationSnapshot // the snapshot the edge booted from
 }
 
 // setupTokenAuthEdge boots the microgateway from a snapshot with two LLMs:
 // "tok-only" (token auth on, tokens only) and "tok-keys" (token auth on,
 // App keys accepted too), both granted to App 7, which client-a of the
-// issuer is bound to. App 7 also has an App key.
-func setupTokenAuthEdge(t *testing.T, idp *testIDP) *tokenAuthEdge {
+// issuer is bound to. App 7 also has an App key. extend, when given,
+// changes the snapshot before it is applied.
+func setupTokenAuthEdge(t *testing.T, idp *testIDP, extend ...func(*pb.ConfigurationSnapshot)) *tokenAuthEdge {
 	t.Helper()
 	t.Setenv(netguard.EnvAllowInternal, "true") // the IdP is on 127.0.0.1
 	backend := mockllm.NewMockLLMBackend()
@@ -169,6 +171,9 @@ func setupTokenAuthEdge(t *testing.T, idp *testIDP) *tokenAuthEdge {
 			Audience: tokenAuthAudience, CaBundle: idp.caPEM(), Enabled: true,
 		}},
 	}
+	for _, f := range extend {
+		f(snapshot)
+	}
 	require.NoError(t, services.NewEdgeSyncService(db, "").SyncConfiguration(snapshot))
 	require.NoError(t, db.Create(&mgwdb.APIToken{Token: tokenAuthAppKey, Name: "token-app-key", AppID: 7, IsActive: true}).Error)
 
@@ -193,7 +198,7 @@ func setupTokenAuthEdge(t *testing.T, idp *testIDP) *tokenAuthEdge {
 		defer cancel()
 		_ = srv.Shutdown(ctx)
 	})
-	edge := &tokenAuthEdge{baseURL: fmt.Sprintf("http://127.0.0.1:%d", port), db: db, backend: backend}
+	edge := &tokenAuthEdge{baseURL: fmt.Sprintf("http://127.0.0.1:%d", port), db: db, backend: backend, snapshot: snapshot}
 	waitForHealthy(t, edge.baseURL)
 	return edge
 }
