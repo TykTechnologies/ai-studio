@@ -123,6 +123,19 @@ export const SessionHeader = ({ onNotify }) => {
         <Fact label="User">
           <SessionUser session={s} masked={!viewer.can_read_content} />
         </Fact>
+        {s.on_behalf_of && (
+          <Fact label="On behalf of">
+            <span data-testid="session-on-behalf-of">
+              {s.on_behalf_of}
+              {!viewer.can_read_content && " (pseudonym)"}
+            </span>
+          </Fact>
+        )}
+        {s.acting_agent && (
+          <Fact label="Acting agent">
+            <span data-testid="session-acting-agent">{s.acting_agent}</span>
+          </Fact>
+        )}
         <Fact label="Started">{new Date(s.started_at).toLocaleString()}</Fact>
         <Fact label="Duration">{formatDuration(s.duration_ms)}</Fact>
         <Fact label="Tokens">{formatTokens((s.totals?.input_tokens || 0) + (s.totals?.output_tokens || 0))}</Fact>
