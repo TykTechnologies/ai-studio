@@ -227,8 +227,10 @@ key** on the App page, one per connection. Minting:
 1. inserts the ledger row first, so a second mint for the same App and
    connection fails before any Dashboard call,
 2. creates the key on the Dashboard with the desired policy ids, an alias,
-   metadata naming the App and user, the `ai-studio` tag and the expiry from
-   the connection's key defaults,
+   metadata (`studio_app_id`, `studio_app_name`, `studio_user_id` of the
+   App's owner, `studio_connection_id`, `studio_credential_id`,
+   `studio_version`; no e-mail address), the `ai-studio` tag and the expiry
+   from the connection's key defaults,
 3. returns the key **once**, with the endpoint of every server it reaches
    and an `mcp-remote` snippet, in a response sent with
    `Cache-Control: no-store`.
