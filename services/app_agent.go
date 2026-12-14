@@ -131,6 +131,11 @@ func (s *Service) CreateAppBinding(appID uint, b models.AppTokenBinding, userID 
 	if err := models.NormalizeAppBinding(&b); err != nil {
 		return nil, err
 	}
+	if b.Kind == models.AppBindingTokenClient {
+		// The App's token client has its own route, which runs the
+		// enterprise checks (tenant, conflicts, approval).
+		return nil, fmt.Errorf("%w: set an App's token client with PUT /apps/{id}/token-binding", models.ErrInvalidBinding)
+	}
 	if models.AppBindingEnterprise(b.Kind) && !EnterpriseBindingsAvailable() {
 		return nil, &BindingEditionError{Kind: b.Kind}
 	}
