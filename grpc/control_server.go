@@ -2267,6 +2267,9 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	snapshot.PromptTemplates = snapshotPromptTemplates(s.db, apps, takenAt)
 	snapshot.GuardrailExceptions = snapshotGuardrailExceptions(s.db, apps, takenAt)
 	snapshot.GuardrailCapabilities = snapshotGuardrailCapabilities(apps)
+	if snapshot.AgentApps, err = snapshotAgentApps(s.db, apps); err != nil {
+		return nil, fmt.Errorf("failed to read agent Apps: %w", err)
+	}
 	snapshot.RateLimitSettings = s.snapshotRateLimitSettings(namespace)
 	if snapshot.TokenIssuers, err = s.snapshotTokenIssuers(); err != nil {
 		return nil, fmt.Errorf("failed to read token issuers: %w", err)

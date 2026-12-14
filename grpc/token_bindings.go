@@ -148,8 +148,9 @@ type edgeTokenBindings struct {
 // namespace's edges may serve, global Apps and the namespace's own. A
 // binding is live while it is approved, its issuer is enabled, and its App
 // would still be served with its App key: the App is active and not
-// deleted, its credential (if it has one) is active, and its owner (if any
-// is left) is not disabled. Revoking any of these takes the client out of
+// deleted, its credential (if it has one) is active, its owner (if any is
+// left) is not disabled, and, for an agent App, the agent is active (not
+// suspended or revoked). Revoking any of these takes the client out of
 // the table, which every replica pushes to its edges within about a second
 // (tokenBindingsChanged), as fast as an App key is revoked.
 // As in snapshot_guardrail_exceptions, the default namespace also matches
@@ -168,7 +169,9 @@ func liveTokenBindings(db *gorm.DB, namespace string, only ...tokenbinding.Key) 
 		Joins("JOIN token_issuers ON token_issuers.id = app_token_bindings.issuer_id").
 		Joins("LEFT JOIN users ON users.id = apps.user_id AND users.deleted_at IS NULL").
 		Where("app_token_bindings.kind = ? AND app_token_bindings.approval_status = ? AND apps.is_active = ? AND token_issuers.enabled = ?", models.AppBindingTokenClient, models.TokenBindingApproved, true, true).
-		Where("(users.id IS NULL OR users.disabled = ?)", false)
+		Where("(users.id IS NULL OR users.disabled = ?)", false).
+		// A suspended or revoked agent App is not served (models.App.AgentUsable).
+		Where("(apps.kind <> ? OR apps.agent_status = ?)", models.AppKindAgent, models.AgentStatusActive)
 	q = q.Where("(apps.namespace = '' OR apps.namespace = ?)", namespace)
 	if len(only) > 0 {
 		const byKey = "app_token_bindings.issuer_id = ? AND app_token_bindings.tenant_id = ? AND app_token_bindings.client_id = ?"
