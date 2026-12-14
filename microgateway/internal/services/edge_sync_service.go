@@ -188,6 +188,7 @@ func (s *EdgeSyncService) SyncConfigurationReport(raw *pb.ConfigurationSnapshot)
 	s.recordSyncAttempt()
 
 	config, left := snapshotguard.Sanitize(raw)
+	config = storeAgentAppsActive(config)
 	skipped := append(append([]string(nil), raw.OmittedEntries...), snapshotguard.Strings(left)...)
 
 	// The configuration and its stored snapshot are one transaction: on a

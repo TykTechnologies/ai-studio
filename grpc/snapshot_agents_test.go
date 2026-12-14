@@ -61,6 +61,29 @@ func TestSnapshot_AgentApps(t *testing.T) {
 	require.Len(t, suspended.AgentApps, 1, "a suspended agent stays listed, so edges refuse it")
 	assert.Equal(t, models.AgentStatusSuspended, suspended.AgentApps[0].Status)
 	assert.NotEqual(t, withAgent.Checksum, suspended.Checksum, "suspending marks edges pending")
+	// Mixed versions: an edge without the registry sees the suspended agent
+	// App inactive, in the snapshot and in credential sync / pull-on-miss.
+	appActive := func(snap *pb.ConfigurationSnapshot, id uint) bool {
+		for _, a := range snap.Apps {
+			if a.Id == uint32(id) {
+				return a.IsActive
+			}
+		}
+		t.Fatalf("app %d not in the snapshot", id)
+		return false
+	}
+	assert.True(t, appActive(withAgent, agent.ID))
+	assert.False(t, appActive(suspended, agent.ID), "a pre-agent edge refuses it as an inactive App")
+	var stored models.App
+	require.NoError(t, db.First(&stored, agent.ID).Error)
+	assert.True(t, stored.IsActive, "the hub's App itself stays active")
+	assert.False(t, server.AppConfig(&stored).IsActive, "credential sync and pull-on-miss send it inactive too")
+	require.NoError(t, models.SetAgentStatus(db, agent.ID, models.AgentStatusRevoked))
+	require.NoError(t, db.First(&stored, agent.ID).Error)
+	assert.False(t, server.AppConfig(&stored).IsActive, "revoked")
+	require.NoError(t, db.Model(&stored).UpdateColumn("agent_status", models.AgentStatusActive).Error)
+	require.NoError(t, db.First(&stored, agent.ID).Error)
+	assert.True(t, server.AppConfig(&stored).IsActive)
 	require.NoError(t, models.SetAgentStatus(db, agent.ID, models.AgentStatusActive))
 	assert.Equal(t, withAgent.Checksum, snapshot().Checksum, "reactivating restores it")
 

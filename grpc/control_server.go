@@ -2205,7 +2205,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			Name:                app.Name,
 			Description:         app.Description,
 			OwnerEmail:          "", // AI Studio doesn't have owner email field yet
-			IsActive:            app.IsActive,
+			IsActive:            edgeAppActive(&app),
 			MonthlyBudget:       monthlyBudget,
 			BudgetStartDate:     budgetStartDate,
 			BudgetPeriod:        app.BudgetPeriod,
@@ -3713,7 +3713,7 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		Name:               app.Name,
 		Description:        app.Description,
 		OwnerEmail:         "", // AI Studio doesn't have owner email field yet
-		IsActive:           app.IsActive,
+		IsActive:           edgeAppActive(app),
 		MonthlyBudget:      monthlyBudget,
 		BudgetStartDate:    budgetStartDate,
 		BudgetPeriod:       app.BudgetPeriod,
