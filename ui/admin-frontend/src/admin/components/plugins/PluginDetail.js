@@ -255,7 +255,7 @@ const PluginDetail = () => {
       return (
         <Box>
           <Typography variant="body2" color="textSecondary" mb={2}>
-            No agent configurations using this plugin
+            No managed agents using this plugin
           </Typography>
           <Button
             variant="contained"
@@ -263,7 +263,7 @@ const PluginDetail = () => {
             size="small"
             onClick={() => navigate('/admin/agents/new')}
           >
-            Create Agent
+            Create Managed Agent
           </Button>
         </Box>
       );
@@ -275,7 +275,7 @@ const PluginDetail = () => {
           <Table size="small">
             <TableHead>
               <TableRow>
-                <TableCell>Agent Name</TableCell>
+                <TableCell>Managed Agent Name</TableCell>
                 <TableCell>App</TableCell>
                 <TableCell>Status</TableCell>
                 <TableCell>Actions</TableCell>
@@ -309,7 +309,7 @@ const PluginDetail = () => {
                       size="small"
                       variant="outlined"
                     >
-                      View Agent
+                      View Managed Agent
                     </Button>
                   </TableCell>
                 </TableRow>
@@ -323,7 +323,7 @@ const PluginDetail = () => {
             size="small"
             onClick={() => navigate('/admin/agents/new')}
           >
-            Create Another Agent
+            Create Another Managed Agent
           </Button>
         </Box>
       </Box>
@@ -624,7 +624,7 @@ const PluginDetail = () => {
               <Card>
                 <CardContent>
                   <Typography variant="h6" gutterBottom>
-                    Agent Configurations
+                    Managed Agents
                   </Typography>
                   <Divider sx={{ mb: 2 }} />
                   {renderAgentAssociations()}

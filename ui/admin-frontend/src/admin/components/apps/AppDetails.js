@@ -928,7 +928,7 @@ const AppDetails = () => {
                   ))}
                 </Box>
               ) : (
-                <Typography variant="body2">No agents using this app.</Typography>
+                <Typography variant="body2">No managed agents using this app.</Typography>
               )}
             </Grid>
             <Grid item xs={3}>
