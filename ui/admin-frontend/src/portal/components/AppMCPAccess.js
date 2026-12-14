@@ -20,6 +20,7 @@ import KeyIcon from "@mui/icons-material/VpnKey";
 import pubClient from "../../admin/utils/pubClient";
 import { MCP_AUTH_LABELS } from "../utils/catalog";
 import { mcpClientConfig, mcpServerEntry } from "./connect/mcpConfig";
+import AppMCPAggregator from "./AppMCPAggregator";
 
 const STATUS_LABELS = {
   minting: "Minting",
@@ -196,6 +197,15 @@ const AppMCPAccess = ({ appId, credentialActive, onSummary }) => {
       setMinted(res.data);
     });
   const revoke = (credential) => run(() => pubClient.post(`/common/apps/${appId}/mcp/credentials/${credential.id}/revoke`, {}));
+  // Returns the saved aggregator (with the servers it left out) or null.
+  const setAggregator = async (connectionId, enabled) => {
+    let saved = null;
+    await run(async () => {
+      const res = await pubClient.put(`/common/apps/${appId}/mcp/aggregators/${connectionId}`, { enabled });
+      saved = res.status === 204 ? null : res.data;
+    });
+    return saved;
+  };
 
   if (!summary && !error) {
     return (
@@ -266,6 +276,7 @@ const AppMCPAccess = ({ appId, credentialActive, onSummary }) => {
                   )}
                 </Box>
               )}
+              {conn && <AppMCPAggregator conn={conn} busy={busy} onSet={setAggregator} />}
             </CardContent>
           </Card>
         );

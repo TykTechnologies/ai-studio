@@ -331,7 +331,11 @@ const (
 	//     Older code ignores them: an older edge holding an ID-JAG token
 	//     checks it as a consented token (the App must be the user's), so
 	//     it refuses it, or grants the same App without the actors.
-	SchemaVersion          = 73
+	// 74: mcp_aggregators (new table): the Tyk MCP aggregator proxy Studio
+	//     keeps for an App on a connection (midsommar-clean-znqr.48).
+	//     Older code ignores it; an aggregator it does not know keeps
+	//     working on the gateway until removed.
+	SchemaVersion          = 74
 	MinReaderSchemaVersion = 66
 )
 

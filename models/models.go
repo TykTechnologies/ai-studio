@@ -147,6 +147,7 @@ func InitModels(db *gorm.DB) error {
 		&MCPSyncRun{},          // Discovery sync run log
 		&MCPAccessGrant{},      // Who has access to which MCP server
 		&MCPCredential{},       // Tyk keys minted for Apps (ledger; plaintext never stored)
+		&MCPAggregator{},       // Tyk MCP aggregator proxies, one per App and connection (opt-in)
 		&TykGatewayNode{},       // Nodes of Tyk OSS Gateway connections
 		&TykGatewayDefinition{}, // Desired MCP proxies Studio owns on Tyk OSS Gateways (encrypted)
 		&TykConnectionIngest{},  // Analytics ingest tokens (hash only) and state per connection
