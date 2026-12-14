@@ -104,6 +104,14 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
         update-types: ["patch", "minor"]
+      # Major versions of the admin UI's MUI and react-jsonschema-form
+      # packages come as one PR: they only install together (the @rjsf
+      # packages are peers of each other, and @rjsf/mui 6 needs MUI 7), so
+      # one PR per package can never pass CI.
+      ui-framework-majors:
+        applies-to: version-updates
+        patterns: ["@mui/*", "@rjsf/*"]
+        update-types: ["major"]
       npm-security:
         applies-to: security-updates
         patterns: ["*"]
@@ -122,10 +130,12 @@ updates:
       timezone: Europe/London
     open-pull-requests-limit: 5
     ignore:
-      # networkx 3.7 needs Python 3.12; the images are on python:3.11
-      # (TAS-131). Drop this when they move to 3.12.
+      # networkx 3.7 and numpy 2.5 need Python 3.12; the images are on
+      # python:3.11 (TAS-131). Drop these when they move to 3.12.
       - dependency-name: networkx
         versions: [">=3.7"]
+      - dependency-name: numpy
+        versions: [">=2.5"]
     groups:
       python-packages:
         applies-to: version-updates
