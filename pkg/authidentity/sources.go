@@ -61,7 +61,9 @@ type Sources struct {
 // ApplySources fills the context's agent_type, managed_policy and
 // session_id from s. Values already on the context (an identity handed off
 // by this process's loopback) are kept unless a verified source replaces
-// them. Unreadable header values are ignored.
+// them; a declared agent type or policy header also replaces a handed-off
+// declared value, never a verified one. Unreadable header values are
+// ignored.
 func (c *IdentityContext) ApplySources(s Sources) {
 	if c == nil {
 		return
