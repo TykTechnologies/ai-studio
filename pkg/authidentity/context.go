@@ -176,6 +176,11 @@ type IdentityContext struct {
 	TokenJTIHash string
 	// SessionID is the harness's session id; always declared.
 	SessionID string
+	// AgentTypeConflict and ManagedPolicyConflict: a declared value
+	// differed from the verified one, which won (ApplySources). Information
+	// only, never policy inputs.
+	AgentTypeConflict     bool
+	ManagedPolicyConflict bool
 }
 
 // DelegationDepth is 0 with no actor, 1 with an actor, plus one for each
@@ -265,8 +270,10 @@ func (c *IdentityContext) SetTokenJTI(key []byte, jti string) {
 
 // Flags are recorded next to the assurance level.
 type Flags struct {
-	SenderConstrained bool `json:"sender_constrained"`
-	SubjectAsserted   bool `json:"subject_asserted"`
+	SenderConstrained     bool `json:"sender_constrained"`
+	SubjectAsserted       bool `json:"subject_asserted"`
+	AgentTypeConflict     bool `json:"agent_type_conflict"`
+	ManagedPolicyConflict bool `json:"managed_policy_conflict"`
 }
 
 // wireContext is the contract section 3 JSON shape.
@@ -307,9 +314,10 @@ func (c IdentityContext) MarshalJSON() ([]byte, error) {
 		AppID:           idString(c.AppID),
 		CredentialType:  c.CredentialType,
 		Assurance:       c.Assurance(),
-		Flags:           Flags{SenderConstrained: c.SenderConstrained, SubjectAsserted: c.SubjectAsserted()},
-		TokenJTIHash:    c.TokenJTIHash,
-		SessionID:       c.SessionID,
+		Flags: Flags{SenderConstrained: c.SenderConstrained, SubjectAsserted: c.SubjectAsserted(),
+			AgentTypeConflict: c.AgentTypeConflict, ManagedPolicyConflict: c.ManagedPolicyConflict},
+		TokenJTIHash: c.TokenJTIHash,
+		SessionID:    c.SessionID,
 	}
 	if w.PriorActors == nil {
 		w.PriorActors = []Principal{}
@@ -351,6 +359,9 @@ func (c *IdentityContext) UnmarshalJSON(b []byte) error {
 		SenderConstrained: w.Flags.SenderConstrained,
 		TokenJTIHash:      w.TokenJTIHash,
 		SessionID:         w.SessionID,
+
+		AgentTypeConflict:     w.Flags.AgentTypeConflict,
+		ManagedPolicyConflict: w.Flags.ManagedPolicyConflict,
 	}
 	if len(c.PriorActors) == 0 {
 		c.PriorActors = nil

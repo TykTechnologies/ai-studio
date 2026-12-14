@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"strconv"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 )
@@ -108,6 +111,39 @@ func tokenIdentity(appID uint, res TokenAuthResult, claims map[string]string) *A
 func studioUserSubject(userID uint) *authidentity.Principal {
 	return &authidentity.Principal{ID: strconv.FormatUint(uint64(userID), 10), Verification: authidentity.VerificationVerified}
 }
+
+// applyIdentitySources fills the authenticated request's agent_type,
+// managed_policy and session_id (authidentity.Sources): today from the
+// X-Tyk-Agent-Type, X-Tyk-Policy and X-Tyk-Session-Id headers, declared.
+// The registry, token-binding, detected and harness-session inputs are
+// filled by the Agent registry, sign-in tokens (midsommar-clean-znqr.32)
+// and TAS-83's detection and extractors as they land. A conflict between a
+// verified value and a declared one is marked on the auth span (only when
+// true); the full tyk.identity.* span set is midsommar-clean-znqr.17.
+func applyIdentitySources(r *http.Request) {
+	id := AuthIdentityFromContext(r.Context())
+	if id == nil {
+		return
+	}
+	id.ApplySources(authidentity.Sources{Header: r.Header})
+	if !id.AgentTypeConflict && !id.ManagedPolicyConflict {
+		return
+	}
+	span := trace.SpanFromContext(r.Context())
+	if id.AgentTypeConflict {
+		span.SetAttributes(attribute.Bool(spanAttrAgentTypeConflict, true))
+	}
+	if id.ManagedPolicyConflict {
+		span.SetAttributes(attribute.Bool(spanAttrManagedPolicyConflict, true))
+	}
+}
+
+// Span attributes for a conflict between a verified and a declared value
+// (identity contract v9, section 8).
+const (
+	spanAttrAgentTypeConflict     = "tyk.identity.agent_type.conflict"
+	spanAttrManagedPolicyConflict = "tyk.identity.managed_policy.conflict"
+)
 
 // WithAuthIdentity returns ctx carrying id.
 func WithAuthIdentity(ctx context.Context, id *AuthIdentity) context.Context {

@@ -504,6 +504,8 @@ message IdentityContextProto {
   bool subject_asserted = 16;
   string token_jti_hash = 17;     // hmac-sha256:<hex>, never the raw jti
   string session_id = 18;
+  bool agent_type_conflict = 19;     // a declared agent type differed from the verified one
+  bool managed_policy_conflict = 20; // a declared policy differed from the token's binding
 }
 
 message IdentityPrincipalProto {

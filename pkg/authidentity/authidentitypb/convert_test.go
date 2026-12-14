@@ -26,6 +26,8 @@ func full() *authidentity.IdentityContext {
 		CredentialType: authidentity.CredentialJWT,
 		TokenJTIHash:   "hmac-sha256:9b1f",
 		SessionID:      "s-1",
+
+		AgentTypeConflict: true,
 	}
 }
 

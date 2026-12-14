@@ -17,6 +17,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/modelmatch"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
@@ -430,6 +431,8 @@ func stripFailoverHeaders(h http.Header) {
 	stripCompressionHeaders(h)
 	stripPromptTemplateHint(h)
 	stripProjectHeader(h)
+	// The client's X-Tyk-Agent-Type and X-Tyk-Policy (contract 7.1).
+	authidentity.StripDeclaredHeaders(h)
 }
 
 // stripProjectHeader removes X-Tyk-Project, however it is spelled.

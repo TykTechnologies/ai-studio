@@ -2931,27 +2931,29 @@ func (x *AnalyticsEvent) GetIdentity() *IdentityContextProto {
 // are sent for readers of the wire, and the hub recomputes them from the
 // inputs. It never carries a token, key, assertion or raw jti.
 type IdentityContextProto struct {
-	state             protoimpl.MessageState      `protogen:"open.v1"`
-	ContractVersion   string                      `protobuf:"bytes,1,opt,name=contract_version,json=contractVersion,proto3" json:"contract_version,omitempty"`
-	Subject           *IdentityPrincipalProto     `protobuf:"bytes,2,opt,name=subject,proto3" json:"subject,omitempty"`
-	Actor             *IdentityPrincipalProto     `protobuf:"bytes,3,opt,name=actor,proto3" json:"actor,omitempty"`
-	PriorActors       []*IdentityPrincipalProto   `protobuf:"bytes,4,rep,name=prior_actors,json=priorActors,proto3" json:"prior_actors,omitempty"` // most recent first
-	DelegationDepth   uint32                      `protobuf:"varint,5,opt,name=delegation_depth,json=delegationDepth,proto3" json:"delegation_depth,omitempty"`
-	DelegationMode    string                      `protobuf:"bytes,6,opt,name=delegation_mode,json=delegationMode,proto3" json:"delegation_mode,omitempty"` // on_behalf_of | as_self
-	ClientId          string                      `protobuf:"bytes,7,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
-	AgentId           string                      `protobuf:"bytes,8,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`
-	AgentType         *IdentityAgentTypeProto     `protobuf:"bytes,9,opt,name=agent_type,json=agentType,proto3" json:"agent_type,omitempty"`
-	ManagedPolicy     *IdentityManagedPolicyProto `protobuf:"bytes,10,opt,name=managed_policy,json=managedPolicy,proto3" json:"managed_policy,omitempty"`
-	UserId            uint64                      `protobuf:"varint,11,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	AppId             uint64                      `protobuf:"varint,12,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
-	CredentialType    string                      `protobuf:"bytes,13,opt,name=credential_type,json=credentialType,proto3" json:"credential_type,omitempty"` // api_key | app_secret | jwt | oauth_opaque | session | svid_jwt | svid_x509 | mtls
-	Assurance         string                      `protobuf:"bytes,14,opt,name=assurance,proto3" json:"assurance,omitempty"`                                 // key | jwt | delegated | attested
-	SenderConstrained bool                        `protobuf:"varint,15,opt,name=sender_constrained,json=senderConstrained,proto3" json:"sender_constrained,omitempty"`
-	SubjectAsserted   bool                        `protobuf:"varint,16,opt,name=subject_asserted,json=subjectAsserted,proto3" json:"subject_asserted,omitempty"`
-	TokenJtiHash      string                      `protobuf:"bytes,17,opt,name=token_jti_hash,json=tokenJtiHash,proto3" json:"token_jti_hash,omitempty"` // hmac-sha256:<hex>, never the raw jti
-	SessionId         string                      `protobuf:"bytes,18,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	state                 protoimpl.MessageState      `protogen:"open.v1"`
+	ContractVersion       string                      `protobuf:"bytes,1,opt,name=contract_version,json=contractVersion,proto3" json:"contract_version,omitempty"`
+	Subject               *IdentityPrincipalProto     `protobuf:"bytes,2,opt,name=subject,proto3" json:"subject,omitempty"`
+	Actor                 *IdentityPrincipalProto     `protobuf:"bytes,3,opt,name=actor,proto3" json:"actor,omitempty"`
+	PriorActors           []*IdentityPrincipalProto   `protobuf:"bytes,4,rep,name=prior_actors,json=priorActors,proto3" json:"prior_actors,omitempty"` // most recent first
+	DelegationDepth       uint32                      `protobuf:"varint,5,opt,name=delegation_depth,json=delegationDepth,proto3" json:"delegation_depth,omitempty"`
+	DelegationMode        string                      `protobuf:"bytes,6,opt,name=delegation_mode,json=delegationMode,proto3" json:"delegation_mode,omitempty"` // on_behalf_of | as_self
+	ClientId              string                      `protobuf:"bytes,7,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
+	AgentId               string                      `protobuf:"bytes,8,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`
+	AgentType             *IdentityAgentTypeProto     `protobuf:"bytes,9,opt,name=agent_type,json=agentType,proto3" json:"agent_type,omitempty"`
+	ManagedPolicy         *IdentityManagedPolicyProto `protobuf:"bytes,10,opt,name=managed_policy,json=managedPolicy,proto3" json:"managed_policy,omitempty"`
+	UserId                uint64                      `protobuf:"varint,11,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	AppId                 uint64                      `protobuf:"varint,12,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	CredentialType        string                      `protobuf:"bytes,13,opt,name=credential_type,json=credentialType,proto3" json:"credential_type,omitempty"` // api_key | app_secret | jwt | oauth_opaque | session | svid_jwt | svid_x509 | mtls
+	Assurance             string                      `protobuf:"bytes,14,opt,name=assurance,proto3" json:"assurance,omitempty"`                                 // key | jwt | delegated | attested
+	SenderConstrained     bool                        `protobuf:"varint,15,opt,name=sender_constrained,json=senderConstrained,proto3" json:"sender_constrained,omitempty"`
+	SubjectAsserted       bool                        `protobuf:"varint,16,opt,name=subject_asserted,json=subjectAsserted,proto3" json:"subject_asserted,omitempty"`
+	TokenJtiHash          string                      `protobuf:"bytes,17,opt,name=token_jti_hash,json=tokenJtiHash,proto3" json:"token_jti_hash,omitempty"` // hmac-sha256:<hex>, never the raw jti
+	SessionId             string                      `protobuf:"bytes,18,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	AgentTypeConflict     bool                        `protobuf:"varint,19,opt,name=agent_type_conflict,json=agentTypeConflict,proto3" json:"agent_type_conflict,omitempty"`             // a declared agent type differed from the verified one
+	ManagedPolicyConflict bool                        `protobuf:"varint,20,opt,name=managed_policy_conflict,json=managedPolicyConflict,proto3" json:"managed_policy_conflict,omitempty"` // a declared policy differed from the token's binding
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *IdentityContextProto) Reset() {
@@ -3108,6 +3110,20 @@ func (x *IdentityContextProto) GetSessionId() string {
 		return x.SessionId
 	}
 	return ""
+}
+
+func (x *IdentityContextProto) GetAgentTypeConflict() bool {
+	if x != nil {
+		return x.AgentTypeConflict
+	}
+	return false
+}
+
+func (x *IdentityContextProto) GetManagedPolicyConflict() bool {
+	if x != nil {
+		return x.ManagedPolicyConflict
+	}
+	return false
 }
 
 type IdentityPrincipalProto struct {
@@ -6067,7 +6083,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\bidentity\x187 \x01(\v2\".microgateway.IdentityContextProtoR\bidentityB\x13\n" +
 	"\x11_price_multiplierB\n" +
 	"\n" +
-	"\b_blocked\"\xbe\x06\n" +
+	"\b_blocked\"\xa6\a\n" +
 	"\x14IdentityContextProto\x12)\n" +
 	"\x10contract_version\x18\x01 \x01(\tR\x0fcontractVersion\x12>\n" +
 	"\asubject\x18\x02 \x01(\v2$.microgateway.IdentityPrincipalProtoR\asubject\x12:\n" +
@@ -6089,7 +6105,9 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x10subject_asserted\x18\x10 \x01(\bR\x0fsubjectAsserted\x12$\n" +
 	"\x0etoken_jti_hash\x18\x11 \x01(\tR\ftokenJtiHash\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x12 \x01(\tR\tsessionId\"\xbe\x01\n" +
+	"session_id\x18\x12 \x01(\tR\tsessionId\x12.\n" +
+	"\x13agent_type_conflict\x18\x13 \x01(\bR\x11agentTypeConflict\x126\n" +
+	"\x17managed_policy_conflict\x18\x14 \x01(\bR\x15managedPolicyConflict\"\xbe\x01\n" +
 	"\x16IdentityPrincipalProto\x12\x10\n" +
 	"\x03iss\x18\x01 \x01(\tR\x03iss\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\"\n" +
