@@ -113,6 +113,28 @@ func TestIdentityBuilders(t *testing.T) {
 		}
 	})
 
+	// The adapter's context, when the validator builds one, is used as is;
+	// only the App and the credential type are the proxy's. The fallback
+	// above is for validators that build none (removed in znqr.83).
+	t.Run("native token: the adapter's context wins", func(t *testing.T) {
+		ctx := &authidentity.IdentityContext{
+			Subject:     &authidentity.Principal{Issuer: "https://idp", ID: "alice", Verification: authidentity.VerificationVerified},
+			Actor:       &authidentity.Principal{Issuer: "https://idp", ID: "agent-2", Verification: authidentity.VerificationVerified},
+			PriorActors: []authidentity.Principal{{Issuer: "https://idp", ID: "agent-1"}},
+			Client:      &authidentity.Client{ID: "c1"},
+			AppID:       77,
+		}
+		// Subject, Actor and ClientID disagree with the context on purpose.
+		id := tokenIdentity(9, TokenAuthResult{ClientID: "c1", Subject: "c1", Actor: "c1", Identity: ctx}, nil)
+		assert.Equal(t, uint(9), id.AppID, "the App is the binding's, not the context's")
+		assert.Equal(t, authidentity.CredentialJWT, id.CredentialType)
+		require.NotNil(t, id.Subject)
+		assert.Equal(t, "alice", id.Subject.ID)
+		assert.Equal(t, "agent-2", id.ActingAgent())
+		assert.Equal(t, 2, id.DelegationDepth())
+		assert.Equal(t, uint(77), ctx.AppID, "the validator's context is not modified")
+	})
+
 	t.Run("native token: a human token without act has no actor", func(t *testing.T) {
 		id := tokenIdentity(9, TokenAuthResult{ClientID: "c1", Subject: "alice", Actor: "c1"}, nil)
 		require.NotNil(t, id.Subject)

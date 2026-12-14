@@ -9,6 +9,7 @@ import {
   DialogTitle,
   FormControlLabel,
   IconButton,
+  MenuItem,
   Stack,
   Switch,
   TextField,
@@ -33,6 +34,16 @@ const CLAIM_FIELDS = [
   ["permissions_claim", "Permissions claim", "permissions"],
 ];
 
+// How the issuer's tokens map to the identity: the adapter (only generic
+// for now) and, for a token without an act claim, whether its subject is a
+// person (identity contract rule R4).
+const ADAPTERS = [["generic", "Generic (OIDC / OAuth 2.0)"]];
+const SUBJECT_MODES = [
+  ["auto", "Automatic: a person unless the subject is the client itself"],
+  ["always", "Always a person"],
+  ["never", "Never a person (the client acts for itself)"],
+];
+
 // Each row has a key of its own, so React keeps a row's inputs (and the
 // SecretPicker's state) with that row when an earlier row is removed.
 let lastRowKey = 0;
@@ -51,6 +62,8 @@ export const issuerDraft = (issuer) => ({
   client_id_claim: issuer?.client_id_claim || "",
   subject_claim: issuer?.subject_claim || "",
   permissions_claim: issuer?.permissions_claim || "",
+  adapter: issuer?.adapter || "generic",
+  subject_mode: issuer?.subject_mode || "auto",
   additional_claims: pairs(issuer?.additional_claims),
   request_headers: pairs(issuer?.request_headers),
   ca_bundle: issuer?.ca_bundle || "",
@@ -196,6 +209,34 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
                 helperText={`Default ${def}; dot paths allowed.`}
               />
             ))}
+          </Box>
+          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 2 }}>
+            <TextField
+              select
+              label="Identity adapter"
+              value={draft.adapter}
+              onChange={(e) => set("adapter", e.target.value)}
+              helperText="How this provider's tokens name the person and the agent."
+            >
+              {ADAPTERS.map(([value, label]) => (
+                <MenuItem key={value} value={value}>
+                  {label}
+                </MenuItem>
+              ))}
+            </TextField>
+            <TextField
+              select
+              label="Subject mode"
+              value={draft.subject_mode}
+              onChange={(e) => set("subject_mode", e.target.value)}
+              helperText="For tokens without an act claim: is the subject a person?"
+            >
+              {SUBJECT_MODES.map(([value, label]) => (
+                <MenuItem key={value} value={value}>
+                  {label}
+                </MenuItem>
+              ))}
+            </TextField>
           </Box>
 
           <Box>

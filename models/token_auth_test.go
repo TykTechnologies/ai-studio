@@ -104,6 +104,14 @@ func TestTokenIssuerValidate(t *testing.T) {
 		}, "given twice"},
 		"good header":          {func(i *models.TokenIssuer) { i.RequestHeaders = map[string]string{"Authorization": "Bearer x"} }, ""},
 		"dot path extra claim": {func(i *models.TokenIssuer) { i.AdditionalClaims = map[string]string{"ext.org": "tyk"} }, ""},
+		"generic adapter":      {func(i *models.TokenIssuer) { i.Adapter = "generic" }, ""},
+		// entra arrives with its adapter (midsommar-clean-znqr.23); until
+		// then it is refused, never silently treated as generic.
+		"entra adapter":        {func(i *models.TokenIssuer) { i.Adapter = "entra" }, `adapter "entra" is not supported; use one of: generic`},
+		"unknown adapter":      {func(i *models.TokenIssuer) { i.Adapter = "okta" }, "adapter"},
+		"subject mode always":  {func(i *models.TokenIssuer) { i.SubjectMode = "always" }, ""},
+		"subject mode never":   {func(i *models.TokenIssuer) { i.SubjectMode = "never" }, ""},
+		"unknown subject mode": {func(i *models.TokenIssuer) { i.SubjectMode = "sometimes" }, `subject mode "sometimes" is not supported; use one of: auto, always, never`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			i := newTestIssuer("idp")
@@ -136,6 +144,9 @@ func TestTokenIssuerClaimDefaults(t *testing.T) {
 	assert.Equal(t, "azp", got.ClientIDClaim)
 	assert.Equal(t, "sub", got.SubjectClaim)
 	assert.Equal(t, "roles", got.PermissionsClaim, "a set claim name is kept")
+	assert.Equal(t, "generic", got.Adapter)
+	assert.Equal(t, "auto", got.SubjectMode)
+
 }
 
 // A literal header value is stored encrypted, a reference as written; both

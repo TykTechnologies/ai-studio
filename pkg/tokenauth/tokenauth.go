@@ -22,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 )
 
 // Defaults applied when a setting or claim name is zero.
@@ -36,6 +38,32 @@ const (
 	// PermissionsClaim for it.
 	DefaultPermissionsClaim = "permissions"
 )
+
+// Identity adapters (Issuer.Adapter): how an issuer's tokens map to the
+// identity context (identity contract section 4).
+const (
+	// AdapterGeneric: RFC 8693 act (R2), else the issuer's subject mode
+	// (R4).
+	AdapterGeneric = "generic"
+)
+
+// Adapters are the adapters an issuer may use.
+var Adapters = []string{AdapterGeneric}
+
+// Subject modes (Issuer.SubjectMode, contract rule R4): whether a token
+// with no act claim names a human subject.
+const (
+	// SubjectModeAuto: a human only when the subject differs from the
+	// client (client id claim, client_id and azp).
+	SubjectModeAuto = "auto"
+	// SubjectModeAlways: the subject is always a human.
+	SubjectModeAlways = "always"
+	// SubjectModeNever: the token never names a human.
+	SubjectModeNever = "never"
+)
+
+// SubjectModes are the subject modes an issuer may use.
+var SubjectModes = []string{SubjectModeAuto, SubjectModeAlways, SubjectModeNever}
 
 // Issuer is a token issuer as the edge receives it: secrets already resolved
 // and header values decrypted.
@@ -55,6 +83,10 @@ type Issuer struct {
 	ClientIDClaim    string
 	SubjectClaim     string
 	PermissionsClaim string
+	// Adapter and SubjectMode decide the identity context; empty means
+	// generic and auto.
+	Adapter     string
+	SubjectMode string
 	// AdditionalClaims must match exactly (claim path -> value).
 	AdditionalClaims map[string]string
 	// RequestHeaders are sent with discovery and JWKS fetches. Every value
@@ -105,9 +137,11 @@ type Result struct {
 	IssuerSlug string
 	TenantID   string
 	ClientID   string
-	// Subject is who the token was issued for (the subject claim), recorded
-	// as on_behalf_of. Actor is the agent acting for them: act.sub, else
-	// azp, else client_id, else ClientID; recorded as acting_agent.
+	// Identity is the token's identity context (contract section 4):
+	// subject, actor, prior actors and client, built by the issuer's
+	// adapter. Subject and Actor are its on_behalf_of and acting_agent
+	// (the actor, else the client).
+	Identity    *authidentity.IdentityContext
 	Subject     string
 	Actor       string
 	Permissions []string

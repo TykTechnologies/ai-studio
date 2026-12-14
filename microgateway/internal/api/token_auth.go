@@ -54,6 +54,7 @@ func newTokenAuthHook(a tokenAuthenticator) func(*http.Request, proxy.AuthTarget
 			ClientID:   auth.ClientID,
 			Subject:    auth.Subject,
 			Actor:      auth.Actor,
+			Identity:   auth.Identity,
 		}
 	}
 }

@@ -44,7 +44,7 @@ func TestSnapshotTokenIssuers(t *testing.T) {
 	assert.Nil(t, snap.TokenAuthSettings, "nothing saved: edges use the defaults")
 
 	good := &models.TokenIssuer{Name: "Good", Slug: "good", IssuerURL: "$SECRET/IDP_URL", Audience: "api://ai", Enabled: true,
-		PermissionsClaim: "roles", AdditionalClaims: map[string]string{"ext.org": "tyk"},
+		PermissionsClaim: "roles", SubjectMode: "never", AdditionalClaims: map[string]string{"ext.org": "tyk"},
 		RequestHeaders: map[string]string{"Authorization": "$SECRET/JWKS_TOKEN", "X-Literal": "literal-value"}, CABundle: "PEM"}
 	broken := &models.TokenIssuer{Name: "Broken", Slug: "broken", IssuerURL: "https://broken.example.com", Enabled: true,
 		RequestHeaders: map[string]string{"Authorization": "$SECRET/MISSING"}}
@@ -67,6 +67,8 @@ func TestSnapshotTokenIssuers(t *testing.T) {
 	assert.Equal(t, "azp", g.ClientIdClaim)
 	assert.Equal(t, "sub", g.SubjectClaim)
 	assert.Equal(t, "roles", g.PermissionsClaim)
+	assert.Equal(t, "generic", g.Adapter, "the default adapter is sent")
+	assert.Equal(t, "never", g.SubjectMode)
 	assert.Equal(t, map[string]string{"ext.org": "tyk"}, g.AdditionalClaims)
 	assert.Equal(t, "PEM", g.CaBundle)
 	assert.True(t, g.Enabled)

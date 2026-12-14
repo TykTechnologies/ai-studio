@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"golang.org/x/net/http/httpguts"
@@ -58,6 +60,11 @@ type TokenIssuer struct {
 	ClientIDClaim    string `json:"client_id_claim" gorm:"size:255;not null"`
 	SubjectClaim     string `json:"subject_claim" gorm:"size:255;not null"`
 	PermissionsClaim string `json:"permissions_claim" gorm:"size:255;not null"`
+	// Adapter is how the issuer's tokens map to the identity context
+	// (tokenauth.Adapters); SubjectMode whether a token without an act
+	// claim names a human (tokenauth.SubjectModes, contract rule R4).
+	Adapter     string `json:"adapter" gorm:"size:16;not null;default:'generic'"`
+	SubjectMode string `json:"subject_mode" gorm:"size:16;not null;default:'auto'"`
 	// AdditionalClaims must match exactly; names may be dot paths.
 	AdditionalClaims map[string]string `json:"additional_claims" gorm:"serializer:json"`
 
@@ -85,6 +92,8 @@ func (i *TokenIssuer) ApplyDefaults() {
 		{&i.ClientIDClaim, DefaultTokenClientIDClaim},
 		{&i.SubjectClaim, DefaultTokenSubjectClaim},
 		{&i.PermissionsClaim, DefaultTokenPermissionsClaim},
+		{&i.Adapter, tokenauth.AdapterGeneric},
+		{&i.SubjectMode, tokenauth.SubjectModeAuto},
 	} {
 		if strings.TrimSpace(*f.v) == "" {
 			*f.v = f.def
@@ -97,7 +106,8 @@ var tokenIssuerSlugRE = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 // Validate checks the issuer as written (after ApplyDefaults): name, slug
 // and issuer URL are required, and an audience unless AllowAnyAudience; literal URLs are https (a reference is
 // checked once resolved, ValidateTokenIssuerURL); claim names are not
-// blank; header names are valid HTTP field names, each given once.
+// blank; the adapter and subject mode are known; header names are valid
+// HTTP field names, each given once.
 func (i *TokenIssuer) Validate() error {
 	if strings.TrimSpace(i.Name) == "" {
 		return errors.New("name is required")
@@ -126,6 +136,12 @@ func (i *TokenIssuer) Validate() error {
 		if strings.TrimSpace(v) == "" {
 			return fmt.Errorf("%s must not be blank", name)
 		}
+	}
+	if !slices.Contains(tokenauth.Adapters, i.Adapter) {
+		return fmt.Errorf("adapter %q is not supported; use one of: %s", i.Adapter, strings.Join(tokenauth.Adapters, ", "))
+	}
+	if !slices.Contains(tokenauth.SubjectModes, i.SubjectMode) {
+		return fmt.Errorf("subject mode %q is not supported; use one of: %s", i.SubjectMode, strings.Join(tokenauth.SubjectModes, ", "))
 	}
 	for k := range i.AdditionalClaims {
 		if strings.TrimSpace(k) == "" {

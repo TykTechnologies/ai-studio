@@ -79,6 +79,14 @@ describe("issuer helpers", () => {
     expect(body.slug).toBe("entra");
   });
 
+  it("defaults the identity adapter and subject mode, and keeps stored ones", () => {
+    const fresh = issuerBody(issuerDraft(null));
+    expect(fresh.adapter).toBe("generic");
+    expect(fresh.subject_mode).toBe("auto");
+    const kept = issuerBody(issuerDraft({ ...storedIssuer, subject_mode: "never" }));
+    expect(kept.subject_mode).toBe("never");
+  });
+
   it("validates the slug, header names and unchosen secrets", () => {
     const d = { ...issuerDraft(null), name: "x", slug: "Bad Slug", issuer_url: "https://i", audience: "api://gw", request_headers: [{ name: "", value: "v" }, { name: "A", value: "$SECRET/" }] };
     expect(Object.keys(validateIssuer(d)).sort()).toEqual(["header_0", "header_1", "slug"]);
@@ -143,7 +151,7 @@ describe("Issuers", () => {
     await waitFor(() => expect(apiClient.post).toHaveBeenCalled());
     expect(apiClient.post).toHaveBeenCalledWith(
       "/token-auth/issuers",
-      expect.objectContaining({ name: "My IdP", slug: "my-idp", issuer_url: "https://idp.example.com", audience: "api://gw", allow_any_audience: false, request_headers: { "X-Api-Key": "$SECRET/IDP_KEY" }, enabled: true }),
+      expect.objectContaining({ name: "My IdP", slug: "my-idp", issuer_url: "https://idp.example.com", audience: "api://gw", allow_any_audience: false, adapter: "generic", subject_mode: "auto", request_headers: { "X-Api-Key": "$SECRET/IDP_KEY" }, enabled: true }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
