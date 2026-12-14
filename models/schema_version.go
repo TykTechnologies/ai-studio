@@ -283,7 +283,18 @@ const (
 	//     (defaulted 'auto'): the issuer's identity adapter and contract R4
 	//     subject mode (midsommar-clean-znqr.22; additive). Older code
 	//     ignores them and reads the subject and actor as before.
-	SchemaVersion          = 65
+	// 66: Apps of kind agent (TAS-118, D1 option D): apps.kind (defaulted
+	//     'app'; member Apps backfilled to project_member at start,
+	//     BackfillAppKinds), owner_type, agent_type, agent_status,
+	//     min_assurance (defaulted, additive); app_token_bindings.kind
+	//     (defaulted 'token_client'), and an App may hold several
+	//     bindings: the unique index on app_id and the one on issuer,
+	//     tenant and client give way to one on kind, issuer, tenant and
+	//     value and a partial one keeping one token_client binding per
+	//     App. Older code reads every column it knows; it would recreate
+	//     its unique app_id index at start, which fails once an App holds
+	//     two bindings.
+	SchemaVersion          = 66
 	MinReaderSchemaVersion = 60
 )
 

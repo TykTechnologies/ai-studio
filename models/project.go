@@ -433,7 +433,7 @@ var ErrManagedByProject = errors.New("this App is managed by its project: change
 
 // appProjectColumns are written only by an explicit statement selecting
 // them (SetAppProject, or the member App's insert).
-var appProjectColumns = []string{"project_id", "managed_by_project"}
+var appProjectColumns = []string{"project_id", "managed_by_project", "kind", "owner_type"}
 
 // ErrImplicitProjectChange is returned for an App update that names
 // project_id or managed_by_project in its values without selecting them.
@@ -450,7 +450,7 @@ func keepProjectOnUpdate(tx *gorm.DB) error {
 	for _, s := range tx.Statement.Selects {
 		selected[s] = true
 	}
-	fields := map[string]string{"project_id": "ProjectID", "managed_by_project": "ManagedByProject"}
+	fields := map[string]string{"project_id": "ProjectID", "managed_by_project": "ManagedByProject", "kind": "Kind", "owner_type": "OwnerType"}
 	for _, col := range appProjectColumns {
 		if selected[col] || selected[fields[col]] {
 			continue
@@ -473,11 +473,14 @@ func keepProjectOnUpdate(tx *gorm.DB) error {
 // (managed_by_project) never changes project: ErrManagedByProject.
 func SetAppProject(tx *gorm.DB, appID uint, projectID *uint) error {
 	var app App
-	if err := tx.Select("id", "managed_by_project").First(&app, appID).Error; err != nil {
+	if err := tx.Select("id", "managed_by_project", "owner_type").First(&app, appID).Error; err != nil {
 		return err
 	}
 	if app.ManagedByProject {
 		return ErrManagedByProject
+	}
+	if app.OwnerType == AppOwnerProject {
+		return ErrProjectOwnedAgent
 	}
 	return tx.Model(&App{}).Where("id = ?", appID).Select("project_id").
 		Updates(map[string]interface{}{"project_id": projectID}).Error
@@ -501,7 +504,7 @@ func KeepProjectID(original, modified any) {
 		o.Type() != m.Type() || o.Elem().Kind() != reflect.Struct {
 		return
 	}
-	for _, name := range []string{"ProjectID", "ManagedByProject"} {
+	for _, name := range []string{"ProjectID", "ManagedByProject", "Kind", "OwnerType"} {
 		of, mf := o.Elem().FieldByName(name), m.Elem().FieldByName(name)
 		if !of.IsValid() || !mf.CanSet() || of.Type() != mf.Type() {
 			continue

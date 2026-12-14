@@ -35,6 +35,12 @@ func InitModels(db *gorm.DB) error {
 		return err
 	}
 
+	// App identity bindings: drop the indexes of one binding per App
+	// before AutoMigrate creates the new ones (app_binding.go).
+	if err := prepareAppBindingIndexes(db); err != nil {
+		return err
+	}
+
 	if err := db.AutoMigrate(
 		&User{},      //Done
 		&Group{},     //Done
@@ -199,6 +205,15 @@ func InitModels(db *gorm.DB) error {
 		return err
 	}
 	if err := ensureProjectIndexes(db); err != nil {
+		return err
+	}
+	if err := ensureAppBindingIndexes(db); err != nil {
+		return err
+	}
+
+	// Migration: member Apps written before App kinds are project_member
+	// (runs every start; touches only rows an older build wrote).
+	if err := BackfillAppKinds(db); err != nil {
 		return err
 	}
 

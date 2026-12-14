@@ -57,6 +57,9 @@ func (s *Service) CreateApp(name, description string, userID uint, datasourceIDs
 		app.ManagedByProject = true
 	}
 
+	if err := applyNewAgent(app, o); err != nil {
+		return nil, err
+	}
 	// The requested period goes first, so the team attribution sees it.
 	if err := applyAppBudgetPeriod(app, o); err != nil {
 		return nil, err
@@ -211,6 +214,9 @@ func (s *Service) CreateAppWithNamespace(name, description string, userID uint, 
 		ExternalRef:     o.externalRef,
 	}
 
+	if err := applyNewAgent(app, o); err != nil {
+		return nil, err
+	}
 	// The requested period goes first, so the team attribution sees it.
 	if err := applyAppBudgetPeriod(app, o); err != nil {
 		return nil, err
@@ -309,6 +315,9 @@ func (s *Service) UpdateApp(id uint, name, description string, userID uint, data
 	if app.ManagedByProject {
 		// What changes passed the guard: the asset calls below may proceed.
 		o.projectHost = true
+	}
+	if err := applyAgentUpdate(app, o); err != nil {
+		return nil, err
 	}
 
 	// toolIDs is already of type []uint, no conversion needed
@@ -821,7 +830,7 @@ func (s *Service) deleteApp(id uint, emit, projectHost bool) error {
 
 	// Emit system event
 	if emit && s.SystemEvents != nil {
-		s.SystemEvents.EmitAppDeleted(id, 0)
+		s.SystemEvents.EmitAppDeletedOfKind(id, 0, app.Kind, "")
 	}
 
 	return nil

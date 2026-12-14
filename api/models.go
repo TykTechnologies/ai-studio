@@ -579,6 +579,17 @@ type AppInput struct {
 			// changing any of them needs traces:write. owner_may_view_content
 			// must be false until the Portal trace views ship (400 if true).
 			Tracing *models.AppTracingSettings `json:"tracing,omitempty"`
+			// Kind is app (default) or agent, set on create; an update
+			// may repeat it but never change it. OwnerType is user
+			// (default) or, for an agent pinned to a project
+			// (project_id), project; create only.
+			Kind      *string `json:"kind,omitempty"`
+			OwnerType *string `json:"owner_type,omitempty"`
+			// AgentType and MinAssurance are an agent App's fields
+			// (omitted = unchanged on update). min_assurance is key, jwt,
+			// delegated, attested or "" (none).
+			AgentType    *string `json:"agent_type,omitempty"`
+			MinAssurance *string `json:"min_assurance,omitempty"`
 		} `json:"attributes"`
 	} `json:"data"`
 }
@@ -617,6 +628,15 @@ type AppResponse struct {
 		ProjectID        *uint  `json:"project_id"`
 		BudgetCode       string `json:"budget_code"`
 		ManagedByProject bool   `json:"managed_by_project"`
+		// Kind is app, project_member or agent; OwnerType user or
+		// project. The agent fields are set for agent Apps only:
+		// agent_status (active, suspended, revoked) is separate from
+		// is_active, the credential's switch.
+		Kind         string `json:"kind"`
+		OwnerType    string `json:"owner_type"`
+		AgentType    string `json:"agent_type,omitempty"`
+		AgentStatus  string `json:"agent_status,omitempty"`
+		MinAssurance string `json:"min_assurance,omitempty"`
 		IsActive         bool                   `json:"is_active"` // live switch (apps:publish)
 		IsOrphaned       bool                   `json:"is_orphaned"`
 		// TokenClient summarises the App's token client binding (TAS-51) in

@@ -167,7 +167,7 @@ func liveTokenBindings(db *gorm.DB, namespace string, only ...tokenbinding.Key) 
 		Joins("JOIN apps ON apps.id = app_token_bindings.app_id AND apps.deleted_at IS NULL").
 		Joins("JOIN token_issuers ON token_issuers.id = app_token_bindings.issuer_id").
 		Joins("LEFT JOIN users ON users.id = apps.user_id AND users.deleted_at IS NULL").
-		Where("app_token_bindings.approval_status = ? AND apps.is_active = ? AND token_issuers.enabled = ?", models.TokenBindingApproved, true, true).
+		Where("app_token_bindings.kind = ? AND app_token_bindings.approval_status = ? AND apps.is_active = ? AND token_issuers.enabled = ?", models.AppBindingTokenClient, models.TokenBindingApproved, true, true).
 		Where("(users.id IS NULL OR users.disabled = ?)", false)
 	q = q.Where("(apps.namespace = '' OR apps.namespace = ?)", namespace)
 	if len(only) > 0 {
