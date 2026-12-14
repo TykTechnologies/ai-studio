@@ -311,15 +311,15 @@ func (a *pluginAuthenticator) authenticate(r *http.Request, target proxy.AuthTar
 			continue
 		}
 		return proxy.AuthResult{
-			Outcome:    proxy.AuthAccepted,
-			AppID:      uint(appID),
-			Subject:    resp.UserID,
-			Claims:     resp.Claims,
+			Outcome: proxy.AuthAccepted,
+			AppID:   uint(appID),
+			Subject: resp.UserID,
+			Claims:  resp.Claims,
 
 			SubjectPrincipal: resp.Subject,
 			Actor:            resp.Actor,
-			PluginID:   lp.ID,
-			PluginName: lp.Name,
+			PluginID:         lp.ID,
+			PluginName:       lp.Name,
 		}, nil
 	}
 	if !answered {
