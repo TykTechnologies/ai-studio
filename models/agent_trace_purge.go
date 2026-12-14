@@ -82,10 +82,13 @@ func PurgeAgentTraceSession(db *gorm.DB, appID uint, sessionID string) (int64, e
 }
 
 // AgentTraceSessionsOfEndUser returns the sessions in scope whose declared
-// end user is endUser (exact match), for a right-to-erasure purge.
+// end user or on-behalf-of subject is endUser (exact match), or with a span
+// on behalf of endUser, for a right-to-erasure purge.
 func AgentTraceSessionsOfEndUser(db *gorm.DB, scope AgentTraceAppScope, endUser string) ([]AgentTraceSession, error) {
 	var out []AgentTraceSession
+	spans := scope.apply(db.Model(&AgentTraceSpan{}), "app_id").Select("session_id").
+		Where("on_behalf_of = ?", endUser)
 	err := scope.apply(db.Model(&AgentTraceSession{}), "app_id").Select("id", "app_id").
-		Where("end_user = ?", endUser).Find(&out).Error
+		Where("end_user = ? OR on_behalf_of = ? OR id IN (?)", endUser, endUser, spans).Find(&out).Error
 	return out, err
 }

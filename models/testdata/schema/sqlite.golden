@@ -137,6 +137,8 @@ TABLE agent_trace_sessions
   column `team_id` integer
   column `user_id` integer
   column `end_user` text
+  column `on_behalf_of` text
+  column `acting_agent` text
   column `external_id` text
   column `external_source` text
   column `source` text NOT NULL
@@ -205,6 +207,8 @@ TABLE agent_trace_spans
   column `error_message` text
   column `credential_id` text
   column `user_id` integer
+  column `on_behalf_of` text
+  column `acting_agent` text
   column `resource_type` text
   column `resource_id` text
   column `provider` text
