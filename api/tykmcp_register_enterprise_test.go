@@ -33,6 +33,8 @@ type writableFakeDashboard struct {
 	policies []map[string]interface{}
 	bodies   []string
 	seq      int
+	// rejectPut, when set, is the message PUT /api/mcps/{id} answers 400 with.
+	rejectPut string
 }
 
 func newWritableFakeDashboard(t *testing.T, token string) *writableFakeDashboard {
@@ -95,6 +97,11 @@ func newWritableFakeDashboard(t *testing.T, token string) *writableFakeDashboard
 			case "GET":
 				_ = enc.Encode(f.mcps[i])
 			case "PUT":
+				if f.rejectPut != "" {
+					w.WriteHeader(400)
+					_ = enc.Encode(map[string]interface{}{"Status": "Error", "Message": f.rejectPut})
+					return
+				}
 				var doc map[string]interface{}
 				_ = json.Unmarshal(body, &doc)
 				f.mcps[i] = doc
