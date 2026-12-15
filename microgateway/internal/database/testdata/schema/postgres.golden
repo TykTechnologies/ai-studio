@@ -22,6 +22,9 @@ TABLE analytics_events
   constraint fk_llms_events FOREIGN KEY (llm_id) REFERENCES llms(id)
   index CREATE UNIQUE INDEX analytics_events_pkey ON analytics_events USING btree (id)
   index CREATE INDEX idx_analytics_app ON analytics_events USING btree (app_id, created_at)
+  index CREATE INDEX idx_analytics_events_agent_id ON analytics_events USING btree (agent_id)
+  index CREATE INDEX idx_analytics_events_agent_type_id ON analytics_events USING btree (agent_type_id)
+  index CREATE INDEX idx_analytics_events_identity_user_id ON analytics_events USING btree (identity_user_id)
   index CREATE UNIQUE INDEX idx_analytics_events_request_id ON analytics_events USING btree (request_id)
   index CREATE INDEX idx_analytics_failover_from ON analytics_events USING btree (failover_from_llm_id)
   index CREATE INDEX idx_analytics_gateway_request ON analytics_events USING btree (gateway_request_id)
@@ -68,6 +71,24 @@ TABLE analytics_events
   column shadow_route text(text) nullable=YES
   column on_behalf_of character varying(varchar) nullable=YES len=255
   column acting_agent character varying(varchar) nullable=YES len=255
+  column on_behalf_of_issuer character varying(varchar) nullable=YES len=255
+  column subject_verification character varying(varchar) nullable=YES len=16
+  column acting_agent_issuer character varying(varchar) nullable=YES len=255
+  column client_id character varying(varchar) nullable=YES len=255
+  column agent_id bigint(int8) nullable=YES precision=64 scale=0
+  column identity_user_id bigint(int8) nullable=YES precision=64 scale=0
+  column delegation_mode character varying(varchar) nullable=YES len=16
+  column assurance character varying(varchar) nullable=YES len=16
+  column credential_type character varying(varchar) nullable=YES len=16
+  column delegation_depth bigint(int8) nullable=YES precision=64 scale=0
+  column agent_type_id character varying(varchar) nullable=YES len=255
+  column agent_type_version character varying(varchar) nullable=YES len=255
+  column agent_type_source character varying(varchar) nullable=YES len=16
+  column managed_policy_id character varying(varchar) nullable=YES len=255
+  column managed_policy_version character varying(varchar) nullable=YES len=255
+  column managed_policy_verification character varying(varchar) nullable=YES len=16
+  column session_id character varying(varchar) nullable=YES len=255
+  column identity_contract_version character varying(varchar) nullable=YES len=8
   column failover_from_llm_id bigint(int8) nullable=YES precision=64 scale=0
   column failover_attempt bigint(int8) nullable=YES precision=64 scale=0 default=0
   column request_kind character varying(varchar) nullable=YES len=16 default=''::character varying

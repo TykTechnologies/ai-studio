@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -296,6 +297,9 @@ type AnalyticsEvent struct {
 	// said (a delegated token's sub, and its act or azp). Audit only.
 	OnBehalfOf  string `gorm:"size:255"`
 	ActingAgent string `gorm:"size:255"`
+	// AnalyticsIdentity is the rest of the request's identity (contract
+	// section 9), as on the hub's records.
+	models.AnalyticsIdentity
 
 	// LLM failover: set when this attempt was a rung of FailoverFromLLMID's
 	// waterfall; nil / 0 for a primary attempt.

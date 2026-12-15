@@ -463,7 +463,7 @@ func (h *DatabaseHandler) RecordProxyLog(_ context.Context, log *models.ProxyLog
 	}
 }
 
-func (h *DatabaseHandler) RecordToolCall(_ context.Context, name string, timestamp time.Time, execTime int, toolID uint) {
+func (h *DatabaseHandler) RecordToolCall(ctx context.Context, name string, timestamp time.Time, execTime int, toolID uint) {
 	h.recMutex.RLock()
 	if !h.recStarted {
 		h.recMutex.RUnlock()
@@ -477,6 +477,7 @@ func (h *DatabaseHandler) RecordToolCall(_ context.Context, name string, timesta
 		ExecTime:  execTime,
 		TimeStamp: timestamp,
 	}
+	stampToolCallIdentity(ctx, tcEntry)
 
 	select {
 	case <-h.ctx.Done():

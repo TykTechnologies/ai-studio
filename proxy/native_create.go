@@ -507,7 +507,8 @@ func (c *nativeCall) ledgerCreated(rt nativeapi.ResourceType, raw, wrapped []byt
 		AccountingState:  models.NativeAccountingNone,
 	}
 	if id := authidentity.From(c.r.Context()); id != nil {
-		row.OnBehalfOf, row.ActingAgent = id.OnBehalfOf(), id.ActingAgent()
+		row.OnBehalfOf = models.BoundTraceIdentity(id.OnBehalfOf())
+		row.ActingAgent = models.BoundTraceIdentity(id.ActingAgent())
 	}
 	row.SetRequestedModels(c.createdRequestedModels())
 	if c.op.Admit != nil {

@@ -290,7 +290,18 @@ const (
 	//     App. Raises the minimum reader to 66: older code would recreate
 	//     its unique app_id index at start, which fails once an App holds
 	//     two bindings, and it would take any binding as a token client.
-	SchemaVersion          = 66
+	// 71: analytics identity fields (identity contract section 9,
+	//     midsommar-clean-znqr.16, TAS-119): proxy_logs, llm_chat_records
+	//     and tool_call_records gain on_behalf_of_issuer,
+	//     subject_verification, acting_agent_issuer, client_id, agent_id,
+	//     identity_user_id, delegation_mode, assurance, credential_type,
+	//     delegation_depth, agent_type_id/_version/_source,
+	//     managed_policy_id/_version/_verification, session_id and
+	//     identity_contract_version, with indexes on agent_id,
+	//     identity_user_id and agent_type_id; tool_call_records also
+	//     app_id, on_behalf_of and acting_agent (all nullable, additive).
+	//     Older code ignores them.
+	SchemaVersion          = 71
 	MinReaderSchemaVersion = 66
 )
 
