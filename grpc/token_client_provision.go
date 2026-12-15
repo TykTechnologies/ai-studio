@@ -150,7 +150,7 @@ func (s *ControlServer) readyTokenClient(namespace string, key tokenbinding.Key)
 // client's binding says, if it has one.
 func boundTokenClient(db *gorm.DB, key tokenbinding.Key) (*tokenauth.ProvisionResult, error) {
 	var b models.AppTokenBinding
-	err := db.Where("issuer_id = ? AND tenant_id = ? AND client_id = ?", key.IssuerID, key.TenantID, key.ClientID).First(&b).Error
+	err := db.Where("kind = ? AND issuer_id = ? AND tenant_id = ? AND client_id = ?", models.AppBindingTokenClient, key.IssuerID, key.TenantID, key.ClientID).First(&b).Error
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		return &tokenauth.ProvisionResult{Status: tokenauth.ProvisionRefused, Reason: "the client is not bound, and auto-provisioning does not run here"}, nil

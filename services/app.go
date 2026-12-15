@@ -57,6 +57,9 @@ func (s *Service) CreateApp(name, description string, userID uint, datasourceIDs
 		app.ManagedByProject = true
 	}
 
+	if err := applyNewAgent(app, o); err != nil {
+		return nil, err
+	}
 	// The requested period goes first, so the team attribution sees it.
 	if err := applyAppBudgetPeriod(app, o); err != nil {
 		return nil, err
@@ -211,6 +214,9 @@ func (s *Service) CreateAppWithNamespace(name, description string, userID uint, 
 		ExternalRef:     o.externalRef,
 	}
 
+	if err := applyNewAgent(app, o); err != nil {
+		return nil, err
+	}
 	// The requested period goes first, so the team attribution sees it.
 	if err := applyAppBudgetPeriod(app, o); err != nil {
 		return nil, err
@@ -309,6 +315,9 @@ func (s *Service) UpdateApp(id uint, name, description string, userID uint, data
 	if app.ManagedByProject {
 		// What changes passed the guard: the asset calls below may proceed.
 		o.projectHost = true
+	}
+	if err := applyAgentUpdate(app, o); err != nil {
+		return nil, err
 	}
 
 	// toolIDs is already of type []uint, no conversion needed
@@ -821,7 +830,7 @@ func (s *Service) deleteApp(id uint, emit, projectHost bool) error {
 
 	// Emit system event
 	if emit && s.SystemEvents != nil {
-		s.SystemEvents.EmitAppDeleted(id, 0)
+		s.SystemEvents.EmitAppDeletedOfKind(id, 0, app.Kind, "")
 	}
 
 	return nil
@@ -882,6 +891,13 @@ func (s *Service) activateAppCredential(appID uint, projectHost bool) error {
 // app. A member App's key follows its membership: refused
 // (projects.ErrManagedByProject) outside the projects service.
 func (s *Service) DeactivateAppCredential(appID uint) error {
+	// Switched off by hand: reactivating a suspended agent must not switch
+	// it back on (SetAgentStatus resumes only an agent_suspended key).
+	if err := s.DB.Model(&models.Credential{}).
+		Where("id = (?) AND suspended_reason = ?", s.DB.Model(&models.App{}).Select("credential_id").Where("id = ?", appID), models.CredentialSuspendedAgent).
+		Update("suspended_reason", "").Error; err != nil {
+		return err
+	}
 	return s.deactivateAppCredential(appID, false)
 }
 
@@ -900,6 +916,26 @@ func (s *Service) deactivateAppCredential(appID uint, projectHost bool) error {
 	s.syncAppMCPGrants(app.ID)
 	s.appCredentialChanged(app)
 	return s.revokeCredentialOAuthGrants(app.CredentialID)
+}
+
+// suspendAppCredential switches an App's key off for a reason
+// (Credential.SuspendedReason), which resumeAppCredential clears.
+func (s *Service) suspendAppCredential(app *models.App, reason string, projectHost bool) error {
+	if err := s.DB.Model(&models.Credential{}).Where("id = ?", app.CredentialID).
+		Update("suspended_reason", reason).Error; err != nil {
+		return err
+	}
+	return s.deactivateAppCredential(app.ID, projectHost)
+}
+
+// resumeAppCredential clears an App key's suspension reason and switches
+// it back on.
+func (s *Service) resumeAppCredential(app *models.App, projectHost bool) error {
+	if err := s.DB.Model(&models.Credential{}).Where("id = ?", app.CredentialID).
+		Update("suspended_reason", "").Error; err != nil {
+		return err
+	}
+	return s.activateAppCredential(app.ID, projectHost)
 }
 
 // ResetAppBudget resets the budget period for an app by setting the start date to today

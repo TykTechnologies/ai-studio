@@ -1,0 +1,270 @@
+package services
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// AgentSpec makes a new App an agent App (D1 option D) or, on an update,
+// changes an agent App's fields (nil keeps the stored value).
+type AgentSpec struct {
+	// AgentType is a free-form label of the kind of agent ("coding",
+	// "support"); agent types as policy objects come later.
+	AgentType *string
+	// MinAssurance is the least identity assurance a call as the agent
+	// must carry ("" = none).
+	MinAssurance *string
+	// OwnedByProject makes the agent's project (WithAppProject) its owner
+	// instead of its user. Create only.
+	OwnedByProject bool
+}
+
+// WithAgent creates an agent App, or updates an agent App's fields. On an
+// App that is not an agent, an update with it is ErrNotAnAgent.
+func WithAgent(spec AgentSpec) AppOption {
+	return func(o *appOptions) { o.agent = &spec }
+}
+
+// ErrNotAnAgent is returned for an agent operation on an App that is not an
+// agent.
+var ErrNotAnAgent = fmt.Errorf("%w: the App is not an agent", models.ErrInvalidAppKind)
+
+// applyNewAgent sets a new App's kind and agent fields from the options.
+func applyNewAgent(app *models.App, o appOptions) error {
+	if o.agent == nil {
+		return nil
+	}
+	if app.ManagedByProject {
+		return fmt.Errorf("%w: a member App cannot be an agent", models.ErrInvalidAppKind)
+	}
+	app.Kind = models.AppKindAgent
+	app.AgentStatus = models.AgentStatusActive
+	if o.agent.AgentType != nil {
+		app.AgentType = *o.agent.AgentType
+	}
+	if o.agent.MinAssurance != nil {
+		app.MinAssurance = *o.agent.MinAssurance
+	}
+	if o.agent.OwnedByProject {
+		app.OwnerType = models.AppOwnerProject
+	}
+	return nil
+}
+
+// applyAgentUpdate changes an existing agent App's fields from the options.
+func applyAgentUpdate(app *models.App, o appOptions) error {
+	if o.agent == nil {
+		return nil
+	}
+	if !app.IsAgent() {
+		return ErrNotAnAgent
+	}
+	if o.agent.OwnedByProject {
+		return fmt.Errorf("%w: an agent's owner is set when it is created", models.ErrInvalidAppKind)
+	}
+	if o.agent.AgentType != nil {
+		app.AgentType = *o.agent.AgentType
+	}
+	if o.agent.MinAssurance != nil {
+		if err := models.ValidateMinAssurance(*o.agent.MinAssurance); err != nil {
+			return err
+		}
+		app.MinAssurance = *o.agent.MinAssurance
+	}
+	return nil
+}
+
+// SetAgentStatus suspends, reactivates or revokes an agent App
+// (models.SetAgentStatus) and emits system.app.updated. It is enforced
+// through the App's key: suspend and revoke switch an active key off
+// (suspended_reason agent_suspended), and reactivate switches it back on
+// only when that is why it is off, so a key an admin switched off stays
+// off. The token client leaves the edges' binding table with the status
+// (liveTokenBindings).
+func (s *Service) SetAgentStatus(appID uint, status string, userID uint) (*models.App, error) {
+	// The status goes first (fail closed: if the key switch fails, the
+	// token client is already refused).
+	if err := models.SetAgentStatus(s.DB, appID, status); err != nil {
+		return nil, err
+	}
+	app, err := s.GetAppByID(appID)
+	if err != nil {
+		return nil, err
+	}
+	var cred models.Credential
+	if app.CredentialID != 0 {
+		if err := s.DB.Select("id", "active", "suspended_reason").First(&cred, app.CredentialID).Error; err != nil {
+			return nil, err
+		}
+	}
+	switch {
+	case cred.ID == 0:
+	case status != models.AgentStatusActive && cred.Active:
+		if err := s.suspendAppCredential(app, models.CredentialSuspendedAgent, false); err != nil {
+			return nil, err
+		}
+	case status == models.AgentStatusActive && !cred.Active && cred.SuspendedReason == models.CredentialSuspendedAgent:
+		if err := s.resumeAppCredential(app, false); err != nil {
+			return nil, err
+		}
+	}
+	if app, err = s.GetAppByID(appID); err != nil {
+		return nil, err
+	}
+	if s.SystemEvents != nil {
+		s.SystemEvents.EmitAppUpdated(app, app.ID, userID)
+	}
+	return app, nil
+}
+
+// BindingEditionError refuses an Enterprise binding kind in the Community
+// Edition.
+type BindingEditionError struct{ Kind string }
+
+func (e *BindingEditionError) Error() string {
+	return fmt.Sprintf("%s identity bindings are an Enterprise Edition feature (token, SPIFFE and CIMD bindings need it; key and OAuth client bindings do not) - visit https://tyk.io/ai-studio/pricing for more information", e.Kind)
+}
+
+// Status is the HTTP status of the refusal.
+func (e *BindingEditionError) Status() int { return http.StatusPaymentRequired }
+
+// EnterpriseBindingsAvailable reports whether Enterprise binding kinds may
+// be created: package tokenauth sets it to its IsEnterpriseAvailable (it
+// imports this package, so not the other way round).
+var EnterpriseBindingsAvailable = func() bool { return false }
+
+// ListAppBindings returns an App's identity bindings.
+func (s *Service) ListAppBindings(appID uint) ([]models.AppTokenBinding, error) {
+	if _, err := s.GetAppByID(appID); err != nil {
+		return nil, err
+	}
+	return models.ListAppBindings(s.DB, appID)
+}
+
+// CreateAppBinding adds an identity binding to an App. A key binding names
+// the App's own credential; an oauth_client binding a client of Studio's
+// OAuth server; a token binding an existing issuer. Token, SPIFFE and CIMD
+// kinds need the Enterprise Edition (BindingEditionError).
+func (s *Service) CreateAppBinding(appID uint, b models.AppTokenBinding, userID uint) (*models.AppTokenBinding, error) {
+	app, err := s.GetAppByID(appID)
+	if err != nil {
+		return nil, err
+	}
+	b.ID, b.AppID = 0, app.ID
+	b.ApprovalStatus, b.AutoProvisioned = models.TokenBindingApproved, false
+	b.ProvisionedPermissions, b.ProvisionedTemplateIDs = nil, nil
+	if err := models.NormalizeAppBinding(&b); err != nil {
+		return nil, err
+	}
+	if b.Kind == models.AppBindingTokenClient {
+		// The App's token client has its own route, which runs the
+		// enterprise checks (tenant, conflicts, approval).
+		return nil, fmt.Errorf("%w: set an App's token client with PUT /apps/{id}/token-binding", models.ErrInvalidBinding)
+	}
+	if models.AppBindingEnterprise(b.Kind) && !EnterpriseBindingsAvailable() {
+		return nil, &BindingEditionError{Kind: b.Kind}
+	}
+	switch b.Kind {
+	case models.AppBindingKey:
+		if b.ClientID != fmt.Sprint(app.CredentialID) || app.CredentialID == 0 {
+			return nil, fmt.Errorf("%w: a key binding names the App's own credential (%d)", models.ErrInvalidBinding, app.CredentialID)
+		}
+	case models.AppBindingOAuthClient:
+		// A binding resolves the client to one App only, so binding a
+		// client takes it: only its owner or an admin may.
+		var client models.OAuthClient
+		err := s.DB.Select("id", "user_id").Where("client_id = ?", b.ClientID).First(&client).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("%w: no OAuth client %q", models.ErrInvalidBinding, b.ClientID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if client.UserID == nil || *client.UserID != userID {
+			admin, err := s.callerIsAdmin(userID)
+			if err != nil {
+				return nil, err
+			}
+			if !admin {
+				return nil, models.ErrBindingNotOwner
+			}
+		}
+	case models.AppBindingTokenSubject, models.AppBindingEntraAgent:
+		// A subject or Entra agent binding makes every token of that
+		// identity act as the App, approved at once: only an admin may
+		// claim one.
+		admin, err := s.callerIsAdmin(userID)
+		if err != nil {
+			return nil, err
+		}
+		if !admin {
+			return nil, fmt.Errorf("%w: only an admin may bind a %s", models.ErrBindingNotOwner, b.Kind)
+		}
+		var n int64
+		if err := s.DB.Model(&models.TokenIssuer{}).Where("id = ?", b.IssuerID).Count(&n).Error; err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			return nil, fmt.Errorf("%w: no token issuer %d", models.ErrInvalidBinding, b.IssuerID)
+		}
+		// The identity is the issuer's value whatever the tenant: one
+		// bound under another tenant is taken too.
+		if err := s.DB.Model(&models.AppTokenBinding{}).
+			Where("kind = ? AND issuer_id = ? AND client_id = ?", b.Kind, b.IssuerID, b.ClientID).Count(&n).Error; err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			return nil, models.ErrBindingTaken
+		}
+	}
+	if err := models.CreateAppBinding(s.DB, &b); err != nil {
+		return nil, err
+	}
+	if s.SystemEvents != nil {
+		s.SystemEvents.EmitAppUpdated(app, app.ID, userID)
+	}
+	return &b, nil
+}
+
+// callerIsAdmin reports whether the user is an admin (an unknown user is
+// not).
+func (s *Service) callerIsAdmin(userID uint) (bool, error) {
+	var caller models.User
+	err := s.DB.Select("id", "is_admin").First(&caller, userID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return caller.IsAdmin, nil
+}
+
+// DeleteAppBinding removes one identity binding of an App. The token_client
+// binding is removed with DELETE /apps/{id}/token-binding only, so its
+// approval flow stays the only way to change it.
+func (s *Service) DeleteAppBinding(appID, bindingID, userID uint) error {
+	app, err := s.GetAppByID(appID)
+	if err != nil {
+		return err
+	}
+	var kind string
+	if err := s.DB.Model(&models.AppTokenBinding{}).Where("id = ? AND app_id = ?", bindingID, appID).
+		Pluck("kind", &kind).Error; err != nil {
+		return err
+	}
+	if kind == models.AppBindingTokenClient {
+		return models.ErrTokenClientRoute
+	}
+	if err := models.DeleteAppBinding(s.DB, appID, bindingID); err != nil {
+		return err
+	}
+	if s.SystemEvents != nil {
+		s.SystemEvents.EmitAppUpdated(app, app.ID, userID)
+	}
+	return nil
+}

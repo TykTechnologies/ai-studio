@@ -1,0 +1,46 @@
+package grpc
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services"
+)
+
+// A suspended or revoked agent App's token client leaves the edges' table
+// (#1603 review), even when its key was switched back on by hand while the
+// agent stays suspended; reactivating the agent brings it back.
+func TestLiveTokenBindingsFollowTheAgentStatus(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	t.Cleanup(server.Stop)
+	bindingIssuer(t, db)
+	svc := services.NewService(db)
+	owner := &models.User{Email: "agent-owner@example.test", Name: "Owner", IsAdmin: true}
+	require.NoError(t, db.Create(owner).Error)
+	agent, err := svc.CreateApp("bot", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
+	require.NoError(t, err)
+	require.NoError(t, svc.ActivateAppCredential(agent.ID))
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: agent.ID, Kind: models.AppBindingTokenClient, IssuerID: 1,
+		ClientID: "bot-client", ApprovalStatus: models.TokenBindingApproved}).Error)
+	live := func() bool {
+		table, err := liveTokenBindings(db, models.DefaultNamespace)
+		require.NoError(t, err)
+		return len(table) == 1
+	}
+	require.True(t, live())
+
+	_, err = svc.SetAgentStatus(agent.ID, models.AgentStatusSuspended, owner.ID)
+	require.NoError(t, err)
+	assert.False(t, live(), "suspended")
+	require.NoError(t, svc.ActivateAppCredential(agent.ID))
+	assert.False(t, live(), "a key switched on by hand does not serve a suspended agent's token client")
+	_, err = svc.SetAgentStatus(agent.ID, models.AgentStatusActive, owner.ID)
+	require.NoError(t, err)
+	assert.True(t, live(), "reactivated")
+	_, err = svc.SetAgentStatus(agent.ID, models.AgentStatusRevoked, owner.ID)
+	require.NoError(t, err)
+	assert.False(t, live(), "revoked")
+}

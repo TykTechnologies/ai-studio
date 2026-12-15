@@ -348,15 +348,17 @@ TABLE app_token_bindings
   column `created_at` datetime
   column `updated_at` datetime
   column `app_id` integer NOT NULL
-  column `issuer_id` integer NOT NULL
+  column `kind` text NOT NULL DEFAULT "token_client"
+  column `issuer_id` integer NOT NULL DEFAULT 0
   column `tenant_id` text NOT NULL DEFAULT ""
   column `client_id` text NOT NULL
   column `approval_status` text NOT NULL
   column `provisioned_permissions` text
   column `provisioned_template_ids` text
   column `auto_provisioned` numeric NOT NULL
-  index CREATE UNIQUE INDEX `idx_app_token_bindings_app_id` ON `app_token_bindings`(`app_id`)
-  index CREATE UNIQUE INDEX `idx_app_token_bindings_client` ON `app_token_bindings`(`issuer_id`,`tenant_id`,`client_id`)
+  index CREATE INDEX `idx_app_token_bindings_app` ON `app_token_bindings`(`app_id`)
+  index CREATE UNIQUE INDEX `idx_app_token_bindings_kind_value` ON `app_token_bindings`(`kind`,`issuer_id`,`tenant_id`,`client_id`)
+  index CREATE UNIQUE INDEX idx_app_token_bindings_one_client ON app_token_bindings (app_id) WHERE kind = 'token_client'
 TABLE app_tools
   column `tool_id` integer
   column `app_id` integer
@@ -384,6 +386,11 @@ TABLE apps
   column `team_id` integer
   column `project_id` integer
   column `managed_by_project` numeric NOT NULL DEFAULT false
+  column `kind` text NOT NULL DEFAULT "app"
+  column `owner_type` text NOT NULL DEFAULT "user"
+  column `agent_type` text NOT NULL DEFAULT ""
+  column `agent_status` text NOT NULL DEFAULT ""
+  column `min_assurance` text NOT NULL DEFAULT ""
   column `metadata` text
   column `namespace` text DEFAULT ""
   column `tracing` json
@@ -394,6 +401,7 @@ TABLE apps
   index CREATE INDEX `idx_app_namespace` ON `apps`(`namespace`)
   index CREATE INDEX `idx_apps_credential_id` ON `apps`(`credential_id`)
   index CREATE INDEX `idx_apps_deleted_at` ON `apps`(`deleted_at`)
+  index CREATE INDEX `idx_apps_kind` ON `apps`(`kind`)
   index CREATE INDEX `idx_apps_project_id` ON `apps`(`project_id`)
   index CREATE INDEX `idx_apps_team_id` ON `apps`(`team_id`)
   index CREATE INDEX `idx_apps_workspace_id` ON `apps`(`workspace_id`)

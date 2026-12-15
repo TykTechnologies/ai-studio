@@ -3210,6 +3210,12 @@
                         "description": "pending: only Apps whose token client awaits approval (TAS-51)",
                         "name": "token_approval",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "app, project_member or agent: only Apps of this kind",
+                        "name": "kind",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -3912,6 +3918,167 @@
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/apps/{id}/bindings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Every identity that resolves to the App: its key, token clients and subjects, Entra agent ids, OAuth clients, CIMD URLs and SPIFFE IDs. A binding resolves to one App only.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "apps"
+                ],
+                "summary": "List an App's identity bindings",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "App ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.AppBindingsResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "409 when the identity is already bound (to this App or another), or the App already has a token_client binding (change that one with PUT /apps/{id}/token-binding). 402 for a token, SPIFFE or CIMD binding in the Community Edition. 403 for an oauth_client binding of a client the caller does not own (admins may bind any client), and for a token_subject or entra_agent binding by anyone but an admin; a subject or Entra agent already bound under another tenant of the issuer is 409.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "apps"
+                ],
+                "summary": "Add an identity binding to an App",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "App ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Binding",
+                        "name": "binding",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.AppBindingInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.AppBindingOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/apps/{id}/bindings/{bindingId}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "409 for the App's token_client binding: remove that one with DELETE /apps/{id}/token-binding.",
+                "tags": [
+                    "apps"
+                ],
+                "summary": "Remove an identity binding from an App",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "App ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Binding ID",
+                        "name": "bindingId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4752,6 +4919,58 @@
                 }
             }
         },
+        "/apps/{id}/reactivate": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). 400 for an App that is not an agent.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "apps"
+                ],
+                "summary": "Suspend, reactivate or revoke an agent App",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "App ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.AgentStatusResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/apps/{id}/reset-budget": {
             "post": {
                 "security": [
@@ -4791,6 +5010,110 @@
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/apps/{id}/revoke": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). 400 for an App that is not an agent.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "apps"
+                ],
+                "summary": "Suspend, reactivate or revoke an agent App",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "App ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.AgentStatusResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/apps/{id}/suspend": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). 400 for an App that is not an agent.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "apps"
+                ],
+                "summary": "Suspend, reactivate or revoke an agent App",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "App ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.AgentStatusResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -36611,6 +36934,72 @@
                 }
             }
         },
+        "api.AgentStatusResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.AppResponse"
+                }
+            }
+        },
+        "api.AppBindingInput": {
+            "type": "object",
+            "required": [
+                "kind",
+                "value"
+            ],
+            "properties": {
+                "issuer_id": {
+                    "description": "IssuerID and TenantID are a token kind's issuer and tenant.",
+                    "type": "integer"
+                },
+                "kind": {
+                    "description": "Kind is key, token_client, token_subject, entra_agent, oauth_client,\ncimd or spiffe. Token, SPIFFE and CIMD kinds need the Enterprise\nEdition (402).",
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "value": {
+                    "description": "Value is what is bound: the App's credential id (key), the client\nid, subject or agent object id (token kinds), the OAuth client id,\nthe client metadata URL (cimd) or the SPIFFE ID.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.AppBindingOutput": {
+            "type": "object",
+            "properties": {
+                "approval_status": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "issuer_id": {
+                    "type": "integer"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "value": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.AppBindingsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.AppBindingOutput"
+                    }
+                }
+            }
+        },
         "api.AppDetailResponse": {
             "description": "App detail response model",
             "type": "object",
@@ -36774,6 +37163,10 @@
                         "attributes": {
                             "type": "object",
                             "properties": {
+                                "agent_type": {
+                                    "description": "AgentType and MinAssurance are an agent App's fields\n(omitted = unchanged on update). min_assurance is key, jwt,\ndelegated, attested or \"\" (none).",
+                                    "type": "string"
+                                },
                                 "budget_period": {
                                     "description": "\"monthly\", \"weekly\", \"daily\" or \"\" (unset: the team's period, else monthly); omitted keeps the stored value",
                                     "type": "string"
@@ -36794,6 +37187,10 @@
                                     "description": "IsActive is the live switch. Omitted = unchanged on update, live\non create (unless the caller lacks apps:publish, in which case\nthe app is created inactive). Setting it needs apps:publish.",
                                     "type": "boolean"
                                 },
+                                "kind": {
+                                    "description": "Kind is app (default) or agent, set on create; an update\nmay repeat it but never change it. OwnerType is user\n(default) or, for an agent pinned to a project\n(project_id), project; create only.",
+                                    "type": "string"
+                                },
                                 "llm_ids": {
                                     "type": "array",
                                     "items": {
@@ -36811,6 +37208,9 @@
                                     "type": "object",
                                     "additionalProperties": true
                                 },
+                                "min_assurance": {
+                                    "type": "string"
+                                },
                                 "model_router_ids": {
                                     "description": "ModelRouterIDs grants Model Routers (Enterprise). Omitted leaves\nthe grants unchanged on update; an empty list clears them.",
                                     "type": "array",
@@ -36825,6 +37225,9 @@
                                     "type": "string"
                                 },
                                 "namespace": {
+                                    "type": "string"
+                                },
+                                "owner_type": {
                                     "type": "string"
                                 },
                                 "plugin_resources": {
@@ -37043,6 +37446,12 @@
                 "attributes": {
                     "type": "object",
                     "properties": {
+                        "agent_status": {
+                            "type": "string"
+                        },
+                        "agent_type": {
+                            "type": "string"
+                        },
                         "budget_code": {
                             "type": "string"
                         },
@@ -37086,6 +37495,10 @@
                         "is_orphaned": {
                             "type": "boolean"
                         },
+                        "kind": {
+                            "description": "Kind is app, project_member or agent; OwnerType user or\nproject. The agent fields are set for agent Apps only:\nagent_status (active, suspended, revoked) is separate from\nis_active, the credential's switch.",
+                            "type": "string"
+                        },
                         "llm_ids": {
                             "type": "array",
                             "items": {
@@ -37115,6 +37528,9 @@
                             "type": "object",
                             "additionalProperties": true
                         },
+                        "min_assurance": {
+                            "type": "string"
+                        },
                         "model_router_ids": {
                             "description": "Model Routers the app is granted (Enterprise).",
                             "type": "array",
@@ -37135,6 +37551,9 @@
                             "type": "string"
                         },
                         "namespace": {
+                            "type": "string"
+                        },
+                        "owner_type": {
                             "type": "string"
                         },
                         "plugin_resources": {
@@ -37255,6 +37674,7 @@
                     "type": "boolean"
                 },
                 "client_id": {
+                    "description": "ClientID is the bound value: the client id of a token_client, the\nsubject of a token_subject, the agent object id of an entra_agent,\nthe credential id of a key, the OAuth client id of an oauth_client,\nthe client metadata URL of a cimd, the SPIFFE ID of a spiffe.",
                     "type": "string"
                 },
                 "created_at": {
@@ -37273,6 +37693,9 @@
                 },
                 "issuer_id": {
                     "type": "integer"
+                },
+                "kind": {
+                    "type": "string"
                 },
                 "provisioned_permissions": {
                     "description": "Provisioning record of an auto-provisioned App: the token's\npermissions and the template mappings it matched.",
@@ -38940,6 +39363,9 @@
                         "last_sync_ack": {
                             "type": "string"
                         },
+                        "license_state": {
+                            "type": "string"
+                        },
                         "loaded_checksum": {
                             "type": "string"
                         },
@@ -38951,7 +39377,6 @@
                             "additionalProperties": true
                         },
                         "namespace": {
-                            "description": "Always \"default\" in CE",
                             "type": "string"
                         },
                         "owner_label": {
@@ -46581,6 +47006,7 @@
                     "type": "boolean"
                 },
                 "client_id": {
+                    "description": "ClientID is the bound value: the client id of a token_client, the\nsubject of a token_subject, the agent object id of an entra_agent,\nthe credential id of a key, the OAuth client id of an oauth_client,\nthe client metadata URL of a cimd, the SPIFFE ID of a spiffe.",
                     "type": "string"
                 },
                 "created_at": {
@@ -46591,6 +47017,9 @@
                 },
                 "issuer_id": {
                     "type": "integer"
+                },
+                "kind": {
+                    "type": "string"
                 },
                 "provisioned_permissions": {
                     "description": "Provisioning record of an auto-provisioned App: the token's\npermissions and the template mappings it matched.",

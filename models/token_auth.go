@@ -379,18 +379,27 @@ const (
 	TokenBindingPending  = "pending"
 )
 
-// AppTokenBinding maps an issuer's client (tenant and client id claims) to
-// an App. The unique index lets a client belong to one App only, and an
-// App has at most one binding. Deleted with its App (App.Delete).
+// AppTokenBinding is one identity binding of an App: something a caller
+// presents that resolves to the App. Kind says what (AppBindingKinds); an
+// issuer's client (tenant and client id claims) is the original kind,
+// token_client. An App may hold several bindings, but at most one
+// token_client binding (idx_app_token_bindings_one_client); the unique
+// index on kind, issuer, tenant and value lets a binding resolve to one App
+// only. Deleted with its App (App.Delete).
 type AppTokenBinding struct {
 	ID        uint      `json:"id" gorm:"primaryKey"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 
-	AppID    uint   `json:"app_id" gorm:"not null;uniqueIndex"`
-	IssuerID uint   `json:"issuer_id" gorm:"not null;uniqueIndex:idx_app_token_bindings_client,priority:1"`
-	TenantID string `json:"tenant_id" gorm:"size:255;not null;default:'';uniqueIndex:idx_app_token_bindings_client,priority:2"`
-	ClientID string `json:"client_id" gorm:"size:255;not null;uniqueIndex:idx_app_token_bindings_client,priority:3"`
+	AppID    uint   `json:"app_id" gorm:"not null;index:idx_app_token_bindings_app"`
+	Kind     string `json:"kind" gorm:"size:32;not null;default:'token_client';uniqueIndex:idx_app_token_bindings_kind_value,priority:1"`
+	IssuerID uint   `json:"issuer_id" gorm:"not null;default:0;uniqueIndex:idx_app_token_bindings_kind_value,priority:2"`
+	TenantID string `json:"tenant_id" gorm:"size:255;not null;default:'';uniqueIndex:idx_app_token_bindings_kind_value,priority:3"`
+	// ClientID is the bound value: the client id of a token_client, the
+	// subject of a token_subject, the agent object id of an entra_agent,
+	// the credential id of a key, the OAuth client id of an oauth_client,
+	// the client metadata URL of a cimd, the SPIFFE ID of a spiffe.
+	ClientID string `json:"client_id" gorm:"size:255;not null;uniqueIndex:idx_app_token_bindings_kind_value,priority:4"`
 
 	// ApprovalStatus is approved or pending (an auto-provisioned App
 	// waiting for an approver).
@@ -405,18 +414,23 @@ type AppTokenBinding struct {
 // TableName is the table's name.
 func (AppTokenBinding) TableName() string { return "app_token_bindings" }
 
-// GetAppTokenBinding loads an App's binding (gorm.ErrRecordNotFound when it
-// has none).
+// GetAppTokenBinding loads an App's token_client binding
+// (gorm.ErrRecordNotFound when it has none).
 func GetAppTokenBinding(db *gorm.DB, appID uint) (*AppTokenBinding, error) {
 	var b AppTokenBinding
-	if err := db.Where("app_id = ?", appID).First(&b).Error; err != nil {
+	if err := db.Where("app_id = ? AND kind = ?", appID, AppBindingTokenClient).First(&b).Error; err != nil {
 		return nil, err
 	}
 	return &b, nil
 }
 
-// DeleteAppTokenBinding deletes an App's binding, if any.
+// DeleteAppTokenBinding deletes an App's token_client binding, if any.
 func DeleteAppTokenBinding(db *gorm.DB, appID uint) error {
+	return db.Where("app_id = ? AND kind = ?", appID, AppBindingTokenClient).Delete(&AppTokenBinding{}).Error
+}
+
+// DeleteAppBindings deletes all of an App's identity bindings.
+func DeleteAppBindings(db *gorm.DB, appID uint) error {
 	return db.Where("app_id = ?", appID).Delete(&AppTokenBinding{}).Error
 }
 

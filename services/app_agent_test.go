@@ -1,0 +1,194 @@
+package services
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func strp(s string) *string { return &s }
+
+// An agent is an App of kind agent (TAS-118): created, updated, suspended
+// and revoked through the App service, with system.app.* events that carry
+// the kind, deletes included.
+func TestAgentApps_LifecycleAndEvents(t *testing.T) {
+	s := setupEmbedderService(t)
+	bus := eventbridge.NewBus()
+	s.SystemEvents = NewSystemEventEmitter(bus, "test")
+	collector := NewTestEventCollector()
+	collector.Expect(6)
+	for _, topic := range []string{TopicAppCreated, TopicAppUpdated, TopicAppDeleted} {
+		sub := bus.Subscribe(topic, collector.Handler())
+		defer bus.Unsubscribe(sub)
+	}
+	user := &models.User{Email: "agent-owner@example.com", Name: "Owner"}
+	require.NoError(t, user.Create(s.DB))
+
+	agent, err := s.CreateApp("coder", "", user.ID, nil, nil, nil, nil, nil, nil,
+		WithAgent(AgentSpec{AgentType: strp("coding"), MinAssurance: strp("jwt")}))
+	require.NoError(t, err)
+	assert.Equal(t, models.AppKindAgent, agent.Kind)
+	assert.Equal(t, models.AgentStatusActive, agent.AgentStatus)
+	assert.Equal(t, "coding", agent.AgentType)
+
+	plain, err := s.CreateApp("plain", "", user.ID, nil, nil, nil, nil, nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, models.AppKindApp, plain.Kind)
+	_, err = s.UpdateApp(plain.ID, "plain", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{AgentType: strp("x")}))
+	assert.ErrorIs(t, err, ErrNotAnAgent)
+
+	agent, err = s.UpdateApp(agent.ID, "coder", "", user.ID, nil, nil, nil, nil, nil, nil,
+		WithAgent(AgentSpec{MinAssurance: strp("delegated")}))
+	require.NoError(t, err)
+	assert.Equal(t, "delegated", agent.MinAssurance)
+	assert.Equal(t, "coding", agent.AgentType, "omitted fields are kept")
+	_, err = s.UpdateApp(agent.ID, "coder", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{MinAssurance: strp("high")}))
+	assert.ErrorIs(t, err, models.ErrInvalidAppKind)
+
+	agent, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
+	require.NoError(t, err)
+	assert.Equal(t, models.AgentStatusSuspended, agent.AgentStatus)
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusRevoked, user.ID)
+	require.NoError(t, err)
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, user.ID)
+	assert.ErrorIs(t, err, models.ErrAgentRevoked)
+
+	require.NoError(t, s.DeleteApp(agent.ID))
+
+	require.True(t, collector.WaitWithTimeout(2*time.Second))
+	kinds := map[string][]string{}
+	for _, ev := range collector.GetEvents() {
+		p := parseEventPayload(t, ev)
+		if p.ObjectID == agent.ID {
+			kinds[p.Action] = append(kinds[p.Action], p.Kind)
+		}
+	}
+	assert.Equal(t, []string{"agent"}, kinds["created"])
+	assert.Equal(t, []string{"agent", "agent", "agent"}, kinds["updated"], "the update and both status changes")
+	assert.Equal(t, []string{"agent"}, kinds["deleted"])
+}
+
+// Bindings through the service: a key binding names the App's own
+// credential, an OAuth client binding an existing client; token, SPIFFE
+// and CIMD kinds are refused without the Enterprise Edition.
+func TestAgentApps_Bindings(t *testing.T) {
+	s := setupEmbedderService(t)
+	user := &models.User{Email: "binder@example.com", Name: "Binder"}
+	require.NoError(t, user.Create(s.DB))
+	app, err := s.CreateApp("binder", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
+	require.NoError(t, err)
+	other, err := s.CreateApp("other", "", user.ID, nil, nil, nil, nil, nil, nil)
+	require.NoError(t, err)
+
+	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingKey, ClientID: fmt.Sprint(other.CredentialID)}, user.ID)
+	assert.ErrorIs(t, err, models.ErrInvalidBinding, "another App's credential")
+	key, err := s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingKey, ClientID: fmt.Sprint(app.CredentialID)}, user.ID)
+	require.NoError(t, err)
+	assert.Equal(t, models.TokenBindingApproved, key.ApprovalStatus)
+
+	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingOAuthClient, ClientID: "nope"}, user.ID)
+	assert.ErrorIs(t, err, models.ErrInvalidBinding)
+	require.NoError(t, s.DB.Create(&models.OAuthClient{ClientID: "mcp-cli", ClientName: "cli", UserID: &user.ID}).Error)
+	stranger := &models.User{Email: "stranger@example.com", Name: "Stranger"}
+	require.NoError(t, stranger.Create(s.DB))
+	_, err = s.CreateAppBinding(other.ID, models.AppTokenBinding{Kind: models.AppBindingOAuthClient, ClientID: "mcp-cli"}, stranger.ID)
+	assert.ErrorIs(t, err, models.ErrBindingNotOwner, "only the client's owner or an admin binds it")
+	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingOAuthClient, ClientID: "mcp-cli"}, user.ID)
+	require.NoError(t, err)
+
+	defer func(prev func() bool) { EnterpriseBindingsAvailable = prev }(EnterpriseBindingsAvailable)
+	EnterpriseBindingsAvailable = func() bool { return false }
+	for _, b := range []models.AppTokenBinding{
+		{Kind: models.AppBindingTokenSubject, IssuerID: 1, ClientID: "s"},
+		{Kind: models.AppBindingEntraAgent, IssuerID: 1, ClientID: "o"},
+		{Kind: models.AppBindingSPIFFE, ClientID: "spiffe://td/agent"},
+		{Kind: models.AppBindingCIMD, ClientID: "https://a.example/c.json"},
+	} {
+		_, err := s.CreateAppBinding(app.ID, b, user.ID)
+		var ee *BindingEditionError
+		assert.ErrorAs(t, err, &ee, b.Kind)
+	}
+	EnterpriseBindingsAvailable = func() bool { return true }
+	// The token client has its own route (PUT token-binding) with the
+	// enterprise checks; this one refuses it in either edition.
+	for _, ent := range []bool{false, true} {
+		EnterpriseBindingsAvailable = func() bool { return ent }
+		_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingTokenClient, IssuerID: 1, ClientID: "c"}, user.ID)
+		assert.ErrorIs(t, err, models.ErrInvalidBinding)
+		assert.Contains(t, err.Error(), "PUT /apps/{id}/token-binding")
+	}
+	EnterpriseBindingsAvailable = func() bool { return true }
+	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingSPIFFE, ClientID: "spiffe://td/agent"}, user.ID)
+	require.NoError(t, err)
+	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingTokenSubject, IssuerID: 999, ClientID: "s"}, user.ID)
+	assert.ErrorIs(t, err, models.ErrBindingNotOwner, "subjects are for admins")
+	admin := &models.User{Email: "binder-admin@example.com", Name: "Admin", IsAdmin: true}
+	require.NoError(t, admin.Create(s.DB))
+	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingTokenSubject, IssuerID: 999, ClientID: "s"}, admin.ID)
+	assert.ErrorIs(t, err, models.ErrInvalidBinding, "unknown issuer")
+
+	bs, err := s.ListAppBindings(app.ID)
+	require.NoError(t, err)
+	require.Len(t, bs, 3)
+	require.NoError(t, s.DeleteAppBinding(app.ID, bs[0].ID, user.ID))
+	assert.Error(t, s.DeleteAppBinding(other.ID, bs[1].ID, user.ID), "another App's binding")
+	bs, err = s.ListAppBindings(app.ID)
+	require.NoError(t, err)
+	assert.Len(t, bs, 2)
+}
+
+// Agent status is enforced through the App's key (#1603 review): suspend
+// switches an active key off (agent_suspended), reactivate switches it back
+// on, a key an admin switched off stays off through reactivate, and revoke
+// is final.
+func TestAgentStatus_EnforcedThroughKey(t *testing.T) {
+	s := setupEmbedderService(t)
+	user := &models.User{Email: "agent-key@example.com", Name: "Owner"}
+	require.NoError(t, user.Create(s.DB))
+	agent, err := s.CreateApp("keyed", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
+	require.NoError(t, err)
+	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	key := func() (bool, string) {
+		var c models.Credential
+		require.NoError(t, s.DB.First(&c, agent.CredentialID).Error)
+		return c.Active, c.SuspendedReason
+	}
+
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
+	require.NoError(t, err)
+	active, reason := key()
+	assert.False(t, active, "suspend stops the key")
+	assert.Equal(t, models.CredentialSuspendedAgent, reason)
+
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, user.ID)
+	require.NoError(t, err)
+	active, reason = key()
+	assert.True(t, active, "reactivate restores the key")
+	assert.Empty(t, reason)
+
+	// An admin switches the key off by hand while the agent is suspended:
+	// reactivating the agent leaves it off.
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
+	require.NoError(t, err)
+	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	require.NoError(t, s.DeactivateAppCredential(agent.ID))
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, user.ID)
+	require.NoError(t, err)
+	active, _ = key()
+	assert.False(t, active, "reactivate does not undo an admin's deactivation")
+
+	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusRevoked, user.ID)
+	require.NoError(t, err)
+	active, _ = key()
+	assert.False(t, active, "revoke stops the key")
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, user.ID)
+	assert.ErrorIs(t, err, models.ErrAgentRevoked, "revoke is final")
+	active, _ = key()
+	assert.False(t, active)
+}

@@ -136,6 +136,11 @@ func (a *API) createAppCore(c *gin.Context, input *AppInput, ref models.External
 	}
 
 	appOpts := []services.AppOption{services.WithAppWorkspace(workspaceID), services.WithAppExternalRef(ref)}
+	if opt, ok := appAgentOption(c, input, nil); !ok {
+		return nil, false
+	} else if opt != nil {
+		appOpts = append(appOpts, opt)
+	}
 	if input.Data.Attributes.TeamID != nil {
 		if !a.authorizeAppTeam(c, input.Data.Attributes.UserID, input.Data.Attributes.TeamID) {
 			return nil, false
@@ -234,7 +239,7 @@ func (a *API) createAppCore(c *gin.Context, input *AppInput, ref models.External
 			})
 			return nil, false
 		}
-		if writeProjectRefusal(c, err) {
+		if writeAgentError(c, err) || writeProjectRefusal(c, err) {
 			return nil, false
 		}
 		if he, ok := asHelperError(err); ok {
@@ -469,6 +474,11 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 	}
 
 	appOpts := []services.AppOption{services.WithAppExternalRef(ref)}
+	if opt, ok := appAgentOption(c, input, stored); !ok {
+		return nil, false
+	} else if opt != nil {
+		appOpts = append(appOpts, opt)
+	}
 	if input.Data.Attributes.TeamID != nil {
 		if !a.authorizeAppTeam(c, input.Data.Attributes.UserID, input.Data.Attributes.TeamID) {
 			return nil, false
@@ -564,7 +574,7 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 			})
 			return nil, false
 		}
-		if writeProjectRefusal(c, err) {
+		if writeAgentError(c, err) || writeProjectRefusal(c, err) {
 			return nil, false
 		}
 		if errors.Is(err, services.ERRPrivacyScoreMismatch) {
@@ -806,6 +816,11 @@ func serializeApp(app *models.App) AppResponse {
 	resp.Attributes.TeamID = app.TeamID
 	resp.Attributes.ProjectID = app.ProjectID
 	resp.Attributes.ManagedByProject = app.ManagedByProject
+	resp.Attributes.Kind = app.Kind
+	resp.Attributes.OwnerType = app.OwnerType
+	resp.Attributes.AgentType = app.AgentType
+	resp.Attributes.AgentStatus = app.AgentStatus
+	resp.Attributes.MinAssurance = app.MinAssurance
 	resp.Attributes.IsActive = app.IsActive
 	resp.Attributes.IsOrphaned = app.IsOrphaned
 	resp.Attributes.Metadata = app.Metadata
@@ -1081,6 +1096,7 @@ func (a *API) resetAppBudget(c *gin.Context) {
 // @Param search query string false "Search term (searches name, description, and user)"
 // @Param external_id query string false "Only the object with this caller-defined external_id (declarative management)"
 // @Param token_approval query string false "pending: only Apps whose token client awaits approval (TAS-51)"
+// @Param kind query string false "app, project_member or agent: only Apps of this kind"
 // @Success 200 {array} AppResponse
 // @Failure 400 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
@@ -1104,12 +1120,20 @@ func (a *API) listApps(c *gin.Context) {
 	if extFilter != nil {
 		scopes = append(scopes, extFilter)
 	}
+	switch kind := c.Query("kind"); kind {
+	case "":
+	case models.AppKindApp, models.AppKindProjectMember, models.AppKindAgent:
+		scopes = append(scopes, func(db *gorm.DB) *gorm.DB { return db.Where("apps.kind = ?", kind) })
+	default:
+		jsonError(c, http.StatusBadRequest, "Bad Request", "kind must be app, project_member or agent")
+		return
+	}
 	switch c.Query("token_approval") {
 	case "":
 	case models.TokenBindingPending:
 		scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
 			return db.Where("apps.id IN (?)", a.service.DB.Model(&models.AppTokenBinding{}).
-				Select("app_id").Where("approval_status = ?", models.TokenBindingPending))
+				Select("app_id").Where("kind = ? AND approval_status = ?", models.AppBindingTokenClient, models.TokenBindingPending))
 		})
 	default:
 		jsonError(c, http.StatusBadRequest, "Bad Request", "token_approval must be pending")
@@ -1159,7 +1183,7 @@ func (a *API) addTokenClientSummaries(out []AppResponse, apps []models.App) erro
 		ids[i] = apps[i].ID
 	}
 	var bindings []models.AppTokenBinding
-	if err := a.service.DB.Where("app_id IN ?", ids).Find(&bindings).Error; err != nil {
+	if err := a.service.DB.Where("app_id IN ? AND kind = ?", ids, models.AppBindingTokenClient).Find(&bindings).Error; err != nil {
 		return err
 	}
 	byApp := make(map[uint]*AppTokenClientSummary, len(bindings))

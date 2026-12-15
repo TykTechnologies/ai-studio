@@ -43,6 +43,22 @@ type App struct {
 	// ManagedByProject marks a member App, created when its owner joined
 	// ProjectID; it changes only through its project (ErrManagedByProject).
 	ManagedByProject bool `json:"managed_by_project" gorm:"not null;default:false"`
+	// Kind is app, project_member (ManagedByProject) or agent; it is set
+	// on insert and never changes (keepProjectOnUpdate). OwnerType says
+	// who owns the App: its user (UserID) or, for an agent App only, its
+	// project (ProjectID). See app_kind.go.
+	Kind      string `json:"kind" gorm:"size:16;not null;default:'app';index:idx_apps_kind"`
+	OwnerType string `json:"owner_type" gorm:"size:16;not null;default:'user'"`
+	// Agent fields, empty unless Kind is agent. AgentStatus is the agent's
+	// lifecycle (active, suspended, revoked), separate from IsActive, which
+	// switches the App's credential on and off; revoked is final. The
+	// request paths that refuse a suspended or revoked agent come with
+	// znqr.12 (edges) and znqr.41 (suspension push). MinAssurance is the
+	// least identity assurance a call made as this agent must carry ("" =
+	// no minimum).
+	AgentType    string `json:"agent_type,omitempty" gorm:"size:64;not null;default:''"`
+	AgentStatus  string `json:"agent_status,omitempty" gorm:"size:16;not null;default:''"`
+	MinAssurance string `json:"min_assurance,omitempty" gorm:"size:32;not null;default:''"`
 	Metadata        map[string]interface{} `json:"metadata,omitempty" gorm:"serializer:json"`
 	// Hub-and-Spoke Configuration
 	Namespace   string       `json:"namespace" gorm:"default:'';index:idx_app_namespace"`
@@ -115,17 +131,19 @@ func (a *App) Get(db *gorm.DB, id uint) error {
 	return db.Preload("Credential").Preload("Datasources").Preload("LLMs").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").First(a, id).Error
 }
 
-// Update an existing app. The guardrail capability columns are left alone
-// (AppGuardedColumns).
+// Update an existing app. The guardrail capability columns
+// (AppGuardedColumns) and the agent status (SetAgentStatus) are left alone.
 func (a *App) Update(db *gorm.DB) error {
-	return db.Omit(AppGuardedColumns...).Save(a).Error
+	omit := make([]string, 0, len(AppGuardedColumns)+1)
+	omit = append(append(omit, AppGuardedColumns...), "agent_status")
+	return db.Omit(omit...).Save(a).Error
 }
 
-// Delete an app, and its token binding (a soft-deleted App must not keep
-// its client).
+// Delete an app, and its identity bindings (a soft-deleted App must not
+// keep its clients).
 func (a *App) Delete(db *gorm.DB) error {
 	return db.Transaction(func(tx *gorm.DB) error {
-		if err := DeleteAppTokenBinding(tx, a.ID); err != nil {
+		if err := DeleteAppBindings(tx, a.ID); err != nil {
 			return err
 		}
 		return tx.Delete(a).Error

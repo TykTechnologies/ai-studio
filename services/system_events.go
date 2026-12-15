@@ -128,6 +128,9 @@ type ObjectEventPayload struct {
 	// (models.ExternalRef), when the event's object carries one, so
 	// watchers can correlate events with their manifests. Additive.
 	ExternalID string `json:"external_id,omitempty"`
+	// Kind is an App's kind (app, project_member, agent) on system.app.*
+	// events, deleted included. Additive.
+	Kind string `json:"kind,omitempty"`
 }
 
 // SystemEventEmitter provides a clean interface for emitting system events
@@ -205,11 +208,18 @@ func (e *SystemEventEmitter) EmitObjectEvent(topic string, objectType string, ac
 	if h, ok := object.(extref.Holder); ok && !isNilPointer(object) {
 		payload.ExternalID = h.GetExternalRef().ExternalID
 	}
+	if app, ok := object.(*models.App); ok && app != nil {
+		payload.Kind = app.Kind
+	}
+	e.publish(topic, payload)
+}
 
+// publish sends a system event on the local bus.
+func (e *SystemEventEmitter) publish(topic string, payload ObjectEventPayload) {
 	if err := eventbridge.PublishLocal(e.bus, e.nodeID, topic, payload); err != nil {
 		logger.Warnf("Failed to emit system event %s: %v", topic, err)
 	} else {
-		logger.Debugf("Emitted system event: topic=%s object_type=%s action=%s object_id=%d", topic, objectType, action, objectID)
+		logger.Debugf("Emitted system event: topic=%s object_type=%s action=%s object_id=%d", topic, payload.ObjectType, payload.Action, payload.ObjectID)
 	}
 }
 
@@ -288,7 +298,17 @@ func (e *SystemEventEmitter) EmitAppUpdated(app interface{}, objectID uint, user
 
 // EmitAppDeleted emits an event when an App is deleted
 func (e *SystemEventEmitter) EmitAppDeleted(objectID uint, userID uint) {
-	e.EmitObjectEvent(TopicAppDeleted, "app", "deleted", objectID, userID, nil)
+	e.EmitAppDeletedOfKind(objectID, userID, "", "")
+}
+
+// EmitAppDeletedOfKind emits system.app.deleted with the deleted App's kind
+// (and external_id, when deleted by it).
+func (e *SystemEventEmitter) EmitAppDeletedOfKind(objectID, userID uint, kind, externalID string) {
+	if e == nil || e.bus == nil {
+		return
+	}
+	e.publish(TopicAppDeleted, ObjectEventPayload{ObjectType: "app", Action: "deleted", ObjectID: objectID,
+		UserID: userID, Timestamp: time.Now().UTC(), Kind: kind, ExternalID: externalID})
 }
 
 // EmitAppApproved emits an event when an App is approved (credential activated)
