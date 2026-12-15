@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import testTheme from "../../utils/testTheme";
@@ -37,14 +37,19 @@ describe("SpanDrawer identity rows", () => {
     renderDrawer();
     expect(await rowValue("On behalf of")).toHaveTextContent("pseudo-7f3a");
     expect(await rowValue("Acting agent")).toHaveTextContent("agent-bot-7");
-    expect(agentTracingService.getSpan).toHaveBeenCalledWith(ids.llm1, 7);
+    expect(agentTracingService.getSpan).toHaveBeenCalledWith(ids.llm1, detail().session.app_id);
   });
 
   it("leaves the rows out for a span without an identity", async () => {
-    agentTracingService.getSpan.mockResolvedValue({ span: spans[0], events: [], resources: [] });
+    const read = Promise.resolve({ span: spans[0], events: [], resources: [] });
+    agentTracingService.getSpan.mockReturnValue(read);
     renderDrawer();
-    await screen.findByText("Kind");
-    await screen.findByText("Span id");
+    // Assert on the span read, not on the skeleton shown before it resolves.
+    await act(async () => {
+      await read;
+    });
+    expect(agentTracingService.getSpan).toHaveBeenCalledWith(ids.llm1, detail().session.app_id);
+    expect(await screen.findByText("Kind")).toBeInTheDocument();
     expect(screen.queryByText("On behalf of")).not.toBeInTheDocument();
     expect(screen.queryByText("Acting agent")).not.toBeInTheDocument();
   });
