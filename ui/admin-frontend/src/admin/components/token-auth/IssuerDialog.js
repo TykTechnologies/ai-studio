@@ -37,7 +37,10 @@ const CLAIM_FIELDS = [
 // How the issuer's tokens map to the identity: the adapter (only generic
 // for now) and, for a token without an act claim, whether its subject is a
 // person (identity contract rule R4).
-const ADAPTERS = [["generic", "Generic (OIDC / OAuth 2.0)"]];
+const ADAPTERS = [
+  ["generic", "Generic (OIDC / OAuth 2.0)"],
+  ["entra", "Microsoft Entra ID (with Agent ID)"],
+];
 const SUBJECT_MODES = [
   ["auto", "Automatic: a person unless the subject is the client itself"],
   ["always", "Always a person"],

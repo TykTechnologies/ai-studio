@@ -105,10 +105,8 @@ func TestTokenIssuerValidate(t *testing.T) {
 		"good header":          {func(i *models.TokenIssuer) { i.RequestHeaders = map[string]string{"Authorization": "Bearer x"} }, ""},
 		"dot path extra claim": {func(i *models.TokenIssuer) { i.AdditionalClaims = map[string]string{"ext.org": "tyk"} }, ""},
 		"generic adapter":      {func(i *models.TokenIssuer) { i.Adapter = "generic" }, ""},
-		// entra arrives with its adapter (midsommar-clean-znqr.23); until
-		// then it is refused, never silently treated as generic.
-		"entra adapter":        {func(i *models.TokenIssuer) { i.Adapter = "entra" }, `adapter "entra" is not supported; use one of: generic`},
-		"unknown adapter":      {func(i *models.TokenIssuer) { i.Adapter = "okta" }, "adapter"},
+		"entra adapter":        {func(i *models.TokenIssuer) { i.Adapter = "entra" }, ""},
+		"unknown adapter":      {func(i *models.TokenIssuer) { i.Adapter = "okta" }, `adapter "okta" is not supported; use one of: generic, entra`},
 		"subject mode always":  {func(i *models.TokenIssuer) { i.SubjectMode = "always" }, ""},
 		"subject mode never":   {func(i *models.TokenIssuer) { i.SubjectMode = "never" }, ""},
 		"unknown subject mode": {func(i *models.TokenIssuer) { i.SubjectMode = "sometimes" }, `subject mode "sometimes" is not supported; use one of: auto, always, never`},

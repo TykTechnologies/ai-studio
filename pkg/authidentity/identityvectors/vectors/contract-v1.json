@@ -7,7 +7,7 @@
    "claims": {"iss": "https://idp.example", "sub": "alice", "azp": "chat-ui", "act": {"sub": "support-bot", "act": {"sub": "orchestrator"}}},
    "expect": {"subject": {"id": "alice", "verification": "verified"}, "actor": {"iss": "https://idp.example", "id": "support-bot"}, "prior_actors": [{"id": "orchestrator"}], "client": {"id": "chat-ui"}, "assurance": "delegated", "delegation_depth": 2}},
   {"name": "entra-agent-obo (confirm against a live tenant)",
-   "claims": {"iss": "https://login.microsoftonline.com/TENANT/v2.0", "oid": "user-oid", "sub": "pairwise", "azp": "agent-app-id", "idtyp": "user", "xms_act_fct": "11", "xms_par_app_azp": "blueprint-id"},
+   "claims": {"iss": "https://login.microsoftonline.com/TENANT/v2.0", "oid": "user-oid", "sub": "pairwise", "azp": "agent-app-id", "idtyp": "user", "scp": "access_as_user", "xms_act_fct": "11", "xms_par_app_azp": "blueprint-id"},
    "issuer_config": {"adapter": "entra"},
    "expect": {"subject": {"id": "user-oid", "verification": "verified"}, "actor": {"id": "agent-app-id", "parent": "blueprint-id"}, "assurance": "delegated"}},
   {"name": "api-key-with-permitted-hint",

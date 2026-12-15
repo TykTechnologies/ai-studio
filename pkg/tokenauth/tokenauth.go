@@ -45,10 +45,16 @@ const (
 	// AdapterGeneric: RFC 8693 act (R2), else the issuer's subject mode
 	// (R4).
 	AdapterGeneric = "generic"
+	// AdapterEntra: Microsoft Entra ID, with Entra Agent ID (contract
+	// R3). The token's facet claims (xms_act_fct, xms_sub_fct) decide
+	// whether an agent acts, for a person or for itself; the subject is
+	// (iss, oid), the actor (iss, azp or appid). The client id defaults to
+	// azp, else appid.
+	AdapterEntra = "entra"
 )
 
 // Adapters are the adapters an issuer may use.
-var Adapters = []string{AdapterGeneric}
+var Adapters = []string{AdapterGeneric, AdapterEntra}
 
 // Subject modes (Issuer.SubjectMode, contract rule R4): whether a token
 // with no act claim names a human subject.
