@@ -7938,6 +7938,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/api.AppListResponse"
                         }
                     },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
@@ -15857,6 +15863,12 @@ const docTemplate = `{
                             "items": {
                                 "$ref": "#/definitions/api.GroupResponse"
                             }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
                     "500": {
@@ -34096,6 +34108,12 @@ const docTemplate = `{
                             "items": {
                                 "$ref": "#/definitions/api.UserResponse"
                             }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
                     "500": {

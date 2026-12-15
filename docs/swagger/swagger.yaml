@@ -16631,6 +16631,10 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/api.AppListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "401":
           description: Unauthorized
           schema:
@@ -21877,6 +21881,10 @@ paths:
             items:
               $ref: '#/definitions/api.GroupResponse'
             type: array
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
@@ -33897,6 +33905,10 @@ paths:
             items:
               $ref: '#/definitions/api.UserResponse'
             type: array
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "500":
           description: Internal Server Error
           schema:
