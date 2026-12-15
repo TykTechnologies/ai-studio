@@ -867,6 +867,52 @@ const docTemplate = `{
                 }
             }
         },
+        "/analytics/app-activity": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The Agents list's per-row figures (TAS-118) in one call: each App's spend this budget period (as /analytics/budget-usage-for-app reports it), its allocation, and its newest proxy log in the last 90 days. Apps the caller may not see are left out; last_seen needs proxy-logs read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "analytics"
+                ],
+                "summary": "Spend, allocation and last seen of a page of Apps",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Comma-separated App ids, at most 500",
+                        "name": "app_ids",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.AppActivityResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/analytics/app-interactions-over-time": {
             "get": {
                 "description": "Get the number of LLM interactions for a specific app over time",
@@ -3221,6 +3267,42 @@ const docTemplate = `{
                         "type": "string",
                         "description": "app, project_member or agent: only Apps of this kind",
                         "name": "kind",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "active, suspended or revoked: only agent Apps in this status",
+                        "name": "agent_status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only agent Apps of this agent type",
+                        "name": "agent_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "key, jwt, delegated or attested: only agent Apps with this minimum assurance",
+                        "name": "min_assurance",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only Apps of this user",
+                        "name": "user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only Apps of this project",
+                        "name": "project_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "id, name, description, user_id, monthly_budget, workspace_id, kind, is_active, created_at, updated_at, project_id, agent_type, agent_status or min_assurance; a leading - sorts descending",
+                        "name": "sort",
                         "in": "query"
                     }
                 ],
@@ -36963,6 +37045,54 @@ const docTemplate = `{
             "properties": {
                 "data": {
                     "$ref": "#/definitions/api.AppResponse"
+                }
+            }
+        },
+        "api.AppActivityResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.AppActivityRow"
+                    }
+                },
+                "last_seen_shown": {
+                    "description": "LastSeenShown is false when the caller may not read proxy logs: no\nrow then carries last_seen.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "api.AppActivityRow": {
+            "type": "object",
+            "properties": {
+                "app_id": {
+                    "type": "integer"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "current_usage": {
+                    "type": "number"
+                },
+                "last_seen": {
+                    "description": "LastSeen is the App's newest proxy log in the last 90 days; null when\nthere is none or the caller may not read proxy logs.",
+                    "type": "string"
+                },
+                "mixed_currency_spend": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "monthly_budget": {
+                    "type": "number"
+                },
+                "percentage": {
+                    "type": "number"
+                },
+                "start_date": {
+                    "type": "string"
                 }
             }
         },
