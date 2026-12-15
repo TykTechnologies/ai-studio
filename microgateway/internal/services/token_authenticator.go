@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -141,6 +143,12 @@ func (a *TokenAuthenticator) Authenticate(ctx context.Context, credential string
 	res, err := a.validator.Validate(ctx, credential, setting.IssuerIDs)
 	if err != nil {
 		return nil, err
+	}
+	// A client bound to a suspended or revoked agent App is refused as the
+	// agent (TAS-84 znqr.135): the hub takes it off the binding table, so
+	// without this it would look like an unknown client.
+	if agent := InstalledAgents().Bound(agentregistry.Key{Kind: models.AppBindingTokenClient, IssuerID: res.IssuerID, TenantID: res.TenantID, Value: res.ClientID}); agent != nil && !agent.Usable() {
+		return nil, agentSuspended(agent.AppID)
 	}
 	store := a.bindings
 	if store == nil {

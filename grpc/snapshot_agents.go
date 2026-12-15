@@ -1,7 +1,10 @@
 package grpc
 
 import (
+	"errors"
+
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -49,4 +52,29 @@ func snapshotAgentApps(db *gorm.DB, apps []models.App) ([]*pb.AgentAppConfig, er
 		cfg.Bindings = append(cfg.Bindings, &pb.AgentBindingConfig{Kind: b.Kind, IssuerId: uint32(b.IssuerID), TenantId: b.TenantID, Value: b.ClientID})
 	}
 	return out, nil
+}
+
+// AgentSuspendedMessage is ValidateToken's ErrorMessage for a key whose App
+// is a suspended or revoked agent (TAS-84 znqr.135): an edge with the agent
+// registry answers it with 403 agent_suspended; an older edge refuses it as
+// an invalid token.
+const AgentSuspendedMessage = authidentity.ErrAgentSuspended
+
+// suspendedAgentKey reports whether hash (the lookup hash of the presented
+// secret, so the secret itself matched) is the key of a suspended or
+// revoked agent App that edgeNamespace's edges serve. Only the key's own
+// match counts: an App of another namespace is answered as an unknown key.
+func (s *ControlServer) suspendedAgentKey(hash, edgeNamespace string) (bool, error) {
+	var app models.App
+	err := s.db.Select("apps.id", "apps.namespace").
+		Joins("JOIN credentials ON credentials.id = apps.credential_id AND credentials.deleted_at IS NULL").
+		Where("credentials.secret_hash = ? AND apps.kind = ? AND apps.agent_status <> ?", hash, models.AppKindAgent, models.AgentStatusActive).
+		First(&app).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return s.shouldIncludeAppInResponse(app.Namespace, edgeNamespace), nil
 }

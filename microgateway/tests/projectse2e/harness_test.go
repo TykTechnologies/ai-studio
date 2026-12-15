@@ -192,12 +192,18 @@ func startHubEdge(t *testing.T, id, controlAddr string) *hubEdge {
 
 	// Start-up, as cmd/microgateway does it.
 	client := edgegrpc.NewSimpleEdgeClient(cfg, "e2e", "e2e", "e2e")
+	tokenBindings, err := services.NewTokenBindingStore(db)
+	require.NoError(t, err)
+	client.SetTokenBindings(tokenBindings)
 	client.RecordControlContactsIn(db)
 	_, err = client.StartWithLastKnownGood(db)
 	require.NoError(t, err)
 	hub, err := services.NewHubSpokeServiceContainer(db, cfg)
 	require.NoError(t, err)
 	sc := hub.ServiceContainer
+	sc.TokenBindings = tokenBindings
+	sc.TokenClients = client
+	sc.AccessTokens = client
 	syncer := services.NewEdgeSyncService(db, "")
 	var srv *server.Server
 	var srvMu sync.Mutex
