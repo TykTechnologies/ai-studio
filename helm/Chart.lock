@@ -2,11 +2,5 @@ dependencies:
 - name: microgateway
   repository: file://charts/microgateway
   version: 0.2.0
-- name: reranker
-  repository: file://charts/reranker
-  version: 0.1.0
-- name: transformer-server
-  repository: file://charts/transformer-server
-  version: 0.1.0
-digest: sha256:92e01c15540ce4d7e2a6b5cf7699fd1455af37810c5eb2ab8e45602f3ba636f2
-generated: "2026-09-02T12:37:02.307399+12:00"
+digest: sha256:7d8441e4ba13e167ff408a03bece5037e22aa8069b64eeca36b237e801d9c4ec
+generated: "2026-12-15T11:09:11.119052616Z"

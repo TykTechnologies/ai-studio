@@ -369,40 +369,6 @@ config:
 
 For detailed NATS setup, see the [NATS Configuration Guide](./nats-configuration.md).
 
-### Optional Components
-
-#### Reranker Service
-
-Improves RAG result relevance:
-
-```yaml
-reranker:
-  enabled: true
-  image:
-    repository: tykio/reranker_cpu
-    tag: latest
-  resources:
-    requests:
-      cpu: 500m
-      memory: 1Gi
-```
-
-#### Transformer Server
-
-Handles embedding generation:
-
-```yaml
-transformer-server:
-  enabled: true
-  image:
-    repository: tykio/transformer_server_cpu
-    tag: latest
-  resources:
-    requests:
-      cpu: 500m
-      memory: 1Gi
-```
-
 ### Scaling Edge Gateways
 
 Two different things are often meant by "scaling", and they are configured differently.

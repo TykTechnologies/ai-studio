@@ -10,11 +10,3 @@ dependencies:
     version: 0.2.0
     condition: microgateway.enabled
     repository: file://charts/microgateway
-  - name: reranker
-    version: 0.1.0
-    condition: reranker.enabled
-    repository: file://charts/reranker
-  - name: transformer-server
-    version: 0.1.0
-    condition: transformer-server.enabled
-    repository: file://charts/transformer-server
