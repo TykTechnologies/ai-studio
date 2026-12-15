@@ -226,10 +226,30 @@ func TestAgentStatus_RevokedKeyStaysOff(t *testing.T) {
 	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
 	assert.Empty(t, cred.SuspendedReason, "switched on by hand, the key is no longer off for the suspension")
 
+	// The credential routes switch a suspended agent's key on too, and
+	// clear its reason.
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
+	require.NoError(t, err)
+	require.NoError(t, s.ActivateCredential(agent.CredentialID))
+	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
+	assert.True(t, cred.Active)
+	assert.Empty(t, cred.SuspendedReason)
+
 	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusRevoked, user.ID)
 	require.NoError(t, err)
 	assert.ErrorIs(t, s.ActivateAppCredential(agent.ID), models.ErrAgentRevoked)
 	assert.False(t, active(), "a revoked agent's key stays off")
+	// znqr.132: nor do the credential routes switch it on.
+	assert.ErrorIs(t, s.ActivateCredential(agent.CredentialID), models.ErrAgentRevoked)
+	assert.False(t, active())
+	cred = models.Credential{}
+	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
+	cred.Active = true
+	assert.ErrorIs(t, s.UpdateCredential(&cred), models.ErrAgentRevoked)
+	assert.False(t, active())
+	// Updating it while it stays off is still allowed.
+	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
+	require.NoError(t, s.UpdateCredential(&cred))
 }
 
 // znqr.121: a reactivation whose key switch is refused keeps the

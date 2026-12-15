@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
@@ -279,8 +280,10 @@ func TestAppBindings_TokenIdentitiesAdminOnly(t *testing.T) {
 	assert.Equal(t, int64(1), n, "the token client binding is still there")
 }
 
-// znqr.121: POST /apps/{id}/activate-credential answers 409 for a revoked
-// agent App.
+// znqr.121, znqr.132: POST /apps/{id}/activate-credential, POST
+// /credentials/{id}/activate and PATCH /credentials/{id} with active=true
+// answer 409 for a revoked agent App; a suspended agent's key may still be
+// switched on.
 func TestActivateCredential_RevokedAgent409(t *testing.T) {
 	api, db := setupTestAPI(t)
 	owner := &models.User{Email: "revoked-api@tyk.io", Name: "Owner", IsAdmin: true}
@@ -297,4 +300,35 @@ func TestActivateCredential_RevokedAgent409(t *testing.T) {
 	c.Set("user", owner)
 	api.activateAppCredential(c)
 	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+
+	// znqr.132: the credential routes refuse it too, and the key stays off.
+	call := func(method string, body string, h func(*gin.Context)) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(method, "/", strings.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(agent.CredentialID)}}
+		c.Set("user", owner)
+		h(c)
+		return w
+	}
+	w = call(http.MethodPost, "", api.activateCredential)
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	w = call(http.MethodPatch, `{"data":{"type":"credentials","attributes":{"active":true}}}`, api.updateCredential)
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	var cred models.Credential
+	require.NoError(t, db.First(&cred, agent.CredentialID).Error)
+	assert.False(t, cred.Active, "the revoked agent's key stays off")
+
+	// A suspended agent's key may still be switched on by an admin.
+	other, err := api.service.CreateApp("suspended", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
+	require.NoError(t, err)
+	_, err = api.service.SetAgentStatus(other.ID, models.AgentStatusSuspended, owner.ID)
+	require.NoError(t, err)
+	agent = other
+	w = call(http.MethodPost, "", api.activateCredential)
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var resumed models.Credential
+	require.NoError(t, db.First(&resumed, other.CredentialID).Error)
+	assert.True(t, resumed.Active)
 }

@@ -884,8 +884,8 @@ func (s *Service) activateApp(app *models.App, projectHost bool) error {
 	if app.ManagedByProject && !projectHost {
 		return errMemberAppKey
 	}
-	if app.IsAgent() && app.AgentStatus == models.AgentStatusRevoked {
-		return models.ErrAgentRevoked
+	if err := s.refuseRevokedAgentKey(app.CredentialID); err != nil {
+		return err
 	}
 	// Approving an unpinned ordinary App needs its pin first while
 	// require_project is on.
