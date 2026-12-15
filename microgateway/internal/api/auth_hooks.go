@@ -311,12 +311,15 @@ func (a *pluginAuthenticator) authenticate(r *http.Request, target proxy.AuthTar
 			continue
 		}
 		return proxy.AuthResult{
-			Outcome:    proxy.AuthAccepted,
-			AppID:      uint(appID),
-			Subject:    resp.UserID,
-			Claims:     resp.Claims,
-			PluginID:   lp.ID,
-			PluginName: lp.Name,
+			Outcome: proxy.AuthAccepted,
+			AppID:   uint(appID),
+			Subject: resp.UserID,
+			Claims:  resp.Claims,
+
+			SubjectPrincipal: resp.Subject,
+			Actor:            resp.Actor,
+			PluginID:         lp.ID,
+			PluginName:       lp.Name,
 		}, nil
 	}
 	if !answered {
@@ -462,6 +465,9 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 			if ident.PluginID != 0 {
 				authClaims["auth_plugin_id"] = strconv.FormatUint(uint64(ident.PluginID), 10)
 			}
+			// The typed identity context (EnrichedRequest.identity and
+			// PluginContext.identity on the wire).
+			pluginCtx.Identity = ident.Context()
 		}
 
 		// Create enriched request matching interfaces.EnrichedRequest structure

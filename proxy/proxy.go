@@ -26,6 +26,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
 	"github.com/TykTechnologies/midsommar/v2/guardrails/templates"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace/declared"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/decisions"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	dataSession "github.com/TykTechnologies/midsommar/v2/data_session"
@@ -1480,7 +1481,12 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 func responsePluginContext(requestID string, r *http.Request, llm *models.LLM, app *models.App) *PluginContext {
 	metadata := make(map[string]string)
 	addExchangeMetadata(r.Context(), metadata)
+	var identity *authidentity.IdentityContext
+	if id := AuthIdentityFromContext(r.Context()); id != nil {
+		identity = id.Context()
+	}
 	return &PluginContext{
+		Identity:    identity,
 		RequestID:   requestID,
 		LLMSlug:     slug.Make(llm.Name),
 		LLMID:       llm.ID,

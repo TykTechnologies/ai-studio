@@ -9,7 +9,9 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
+	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -54,4 +56,34 @@ func TestPostAuthHook_ExchangeMetadata(t *testing.T) {
 			assert.Equal(t, tc.stream, chain.ctx.Metadata["stream"])
 		})
 	}
+}
+
+// The post_auth plugins get the request's identity context.
+func TestPostAuthHook_CarriesTheIdentity(t *testing.T) {
+	chain := &contextChain{}
+	llms := &hookLLMLookup{gateway: slugGateway{llm: &database.LLM{Slug: "m", Vendor: "openai"}}}
+	hook := createPostAuthHook(&services.ServiceContainer{}, chain, llms)
+
+	id := &proxy.AuthIdentity{Method: proxy.AuthMethodPlugin}
+	id.AppID = 3
+	id.Subject = &authidentity.Principal{ID: "alice", Verification: authidentity.VerificationVerified}
+	id.CredentialType = authidentity.CredentialAPIKey
+
+	r := httptest.NewRequest(http.MethodPost, "/llm/call/m/v1/chat/completions", strings.NewReader(`{"model":"gpt-4o"}`))
+	ctx := context.WithValue(r.Context(), "request_id", "req-1")
+	r = r.WithContext(proxy.WithAuthIdentity(ctx, id))
+	require.False(t, hook(httptest.NewRecorder(), r, 3))
+
+	require.NotNil(t, chain.ctx)
+	require.NotNil(t, chain.ctx.Identity)
+	assert.Equal(t, "alice", chain.ctx.Identity.Subject.ID)
+	assert.Equal(t, uint(3), chain.ctx.Identity.AppID)
+
+	// Without an identity on the request there is none on the context.
+	chain = &contextChain{}
+	hook = createPostAuthHook(&services.ServiceContainer{}, chain, llms)
+	r = httptest.NewRequest(http.MethodPost, "/llm/call/m/v1/chat/completions", strings.NewReader(`{"model":"gpt-4o"}`))
+	r = r.WithContext(context.WithValue(r.Context(), "request_id", "req-1"))
+	require.False(t, hook(httptest.NewRecorder(), r, 3))
+	assert.Nil(t, chain.ctx.Identity)
 }
