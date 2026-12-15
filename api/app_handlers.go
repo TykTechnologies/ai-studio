@@ -1133,7 +1133,7 @@ func (a *API) listApps(c *gin.Context) {
 	case models.TokenBindingPending:
 		scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
 			return db.Where("apps.id IN (?)", a.service.DB.Model(&models.AppTokenBinding{}).
-				Select("app_id").Where("approval_status = ?", models.TokenBindingPending))
+				Select("app_id").Where("kind = ? AND approval_status = ?", models.AppBindingTokenClient, models.TokenBindingPending))
 		})
 	default:
 		jsonError(c, http.StatusBadRequest, "Bad Request", "token_approval must be pending")

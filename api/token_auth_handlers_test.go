@@ -220,8 +220,8 @@ func TestGetEndpointTokenAuth_NamesIssuers(t *testing.T) {
 	assert.NotContains(t, out, "issuers", "every enabled issuer: none named")
 }
 
-// GET /apps: token_approval=pending lists only Apps whose client awaits
-// approval, any other value is a 400, and every listed App with a client
+// GET /apps: token_approval=pending lists only Apps whose token client
+// awaits approval (other binding kinds do not count), any other value is a 400, and every listed App with a client
 // carries its token_client summary (none without one).
 func TestListApps_TokenApprovalAndClientSummaries(t *testing.T) {
 	api, db := setupTestAPI(t)
@@ -240,6 +240,12 @@ func TestListApps_TokenApprovalAndClientSummaries(t *testing.T) {
 	app("Pending", "c1", models.TokenBindingPending, true)
 	app("Live", "c2", models.TokenBindingApproved, false)
 	app("Plain", "", "", false)
+	// A pending binding of another kind is not a token client awaiting
+	// approval (and carries no token_client summary).
+	subject := &models.App{Name: "Subject", UserID: user.ID}
+	require.NoError(t, db.Create(subject).Error)
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: subject.ID, Kind: models.AppBindingTokenSubject,
+		IssuerID: iss.ID, ClientID: "s1", ApprovalStatus: models.TokenBindingPending}).Error)
 
 	list := func(query string) map[string]any {
 		w := performRequest(api.router, "GET", "/api/v1/apps?all=true"+query, nil)
@@ -261,6 +267,7 @@ func TestListApps_TokenApprovalAndClientSummaries(t *testing.T) {
 		"Pending": map[string]any{"approval_status": models.TokenBindingPending, "auto_provisioned": true},
 		"Live":    map[string]any{"approval_status": models.TokenBindingApproved, "auto_provisioned": false},
 		"Plain":   nil,
+		"Subject": nil,
 	}, list(""))
 	assert.Equal(t, map[string]any{
 		"Pending": map[string]any{"approval_status": models.TokenBindingPending, "auto_provisioned": true},
