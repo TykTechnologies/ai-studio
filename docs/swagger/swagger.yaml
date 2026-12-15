@@ -2928,6 +2928,14 @@ definitions:
                 type: boolean
               vendor:
                 type: string
+              vendor_end_user_id:
+                description: |-
+                  VendorEndUserID sets the vendor's end-user field (OpenAI
+                  safety_identifier, Anthropic metadata.user_id) to a keyed
+                  hash of the request's subject (default false: the body is
+                  sent as written). On PATCH an absent key keeps the stored
+                  value.
+                type: boolean
               vendor_workspace_id:
                 description: |-
                   VendorWorkspaceID pins the vendor workspace (Anthropic:
@@ -3019,6 +3027,8 @@ definitions:
             type: boolean
           vendor:
             type: string
+          vendor_end_user_id:
+            type: boolean
           vendor_workspace_id:
             type: string
           workspace_id:
