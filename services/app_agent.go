@@ -194,16 +194,18 @@ func (s *Service) CreateAppBinding(appID uint, b models.AppTokenBinding, userID 
 				return nil, models.ErrBindingNotOwner
 			}
 		}
+	case models.AppBindingSPIFFE, models.AppBindingCIMD:
+		// A SPIFFE ID or CIMD URL resolves to one App only and is approved
+		// at once: only an admin may claim one.
+		if err := s.requireAdminBinding(b.Kind, userID); err != nil {
+			return nil, err
+		}
 	case models.AppBindingTokenSubject, models.AppBindingEntraAgent:
 		// A subject or Entra agent binding makes every token of that
 		// identity act as the App, approved at once: only an admin may
 		// claim one.
-		admin, err := s.callerIsAdmin(userID)
-		if err != nil {
+		if err := s.requireAdminBinding(b.Kind, userID); err != nil {
 			return nil, err
-		}
-		if !admin {
-			return nil, fmt.Errorf("%w: only an admin may bind a %s", models.ErrBindingNotOwner, b.Kind)
 		}
 		var n int64
 		if err := s.DB.Model(&models.TokenIssuer{}).Where("id = ?", b.IssuerID).Count(&n).Error; err != nil {
@@ -229,6 +231,19 @@ func (s *Service) CreateAppBinding(appID uint, b models.AppTokenBinding, userID 
 		s.SystemEvents.EmitAppUpdated(app, app.ID, userID)
 	}
 	return &b, nil
+}
+
+// requireAdminBinding refuses a binding kind that only an admin may add
+// (models.ErrBindingNotOwner, 403).
+func (s *Service) requireAdminBinding(kind string, userID uint) error {
+	admin, err := s.callerIsAdmin(userID)
+	if err != nil {
+		return err
+	}
+	if !admin {
+		return fmt.Errorf("%w: only an admin may add %s bindings", models.ErrBindingNotOwner, kind)
+	}
+	return nil
 }
 
 // callerIsAdmin reports whether the user is an admin (an unknown user is

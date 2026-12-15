@@ -123,12 +123,21 @@ func TestAgentApps_Bindings(t *testing.T) {
 		assert.Contains(t, err.Error(), "PUT /apps/{id}/token-binding")
 	}
 	EnterpriseBindingsAvailable = func() bool { return true }
-	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingSPIFFE, ClientID: "spiffe://td/agent"}, user.ID)
+	// SPIFFE IDs and CIMD URLs are approved at once, like subjects: only
+	// an admin may claim one (znqr.121).
+	for _, b := range []models.AppTokenBinding{
+		{Kind: models.AppBindingSPIFFE, ClientID: "spiffe://td/agent"},
+		{Kind: models.AppBindingCIMD, ClientID: "https://a.example/c.json"},
+	} {
+		_, err = s.CreateAppBinding(app.ID, b, user.ID)
+		assert.ErrorIs(t, err, models.ErrBindingNotOwner, "%s is for admins", b.Kind)
+	}
+	admin := &models.User{Email: "binder-admin@example.com", Name: "Admin", IsAdmin: true}
+	require.NoError(t, admin.Create(s.DB))
+	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingSPIFFE, ClientID: "spiffe://td/agent"}, admin.ID)
 	require.NoError(t, err)
 	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingTokenSubject, IssuerID: 999, ClientID: "s"}, user.ID)
 	assert.ErrorIs(t, err, models.ErrBindingNotOwner, "subjects are for admins")
-	admin := &models.User{Email: "binder-admin@example.com", Name: "Admin", IsAdmin: true}
-	require.NoError(t, admin.Create(s.DB))
 	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingTokenSubject, IssuerID: 999, ClientID: "s"}, admin.ID)
 	assert.ErrorIs(t, err, models.ErrInvalidBinding, "unknown issuer")
 
@@ -194,7 +203,8 @@ func TestAgentStatus_EnforcedThroughKey(t *testing.T) {
 }
 
 // znqr.121: revoked is final for the key too (switching it on by hand is
-// refused); a suspended agent's key may be switched on by hand.
+// refused); a suspended agent's key may be switched on by hand, which
+// clears its agent_suspended reason.
 func TestAgentStatus_RevokedKeyStaysOff(t *testing.T) {
 	s := setupEmbedderService(t)
 	user := &models.User{Email: "revoked-key@example.com", Name: "Owner"}
@@ -212,6 +222,9 @@ func TestAgentStatus_RevokedKeyStaysOff(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, s.ActivateAppCredential(agent.ID), "a suspended agent's key may be switched on by hand")
 	assert.True(t, active())
+	var cred models.Credential
+	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
+	assert.Empty(t, cred.SuspendedReason, "switched on by hand, the key is no longer off for the suspension")
 
 	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusRevoked, user.ID)
 	require.NoError(t, err)

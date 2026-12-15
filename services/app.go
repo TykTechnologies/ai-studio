@@ -855,8 +855,19 @@ func (s *Service) GetAppByName(name string, scopes ...func(*gorm.DB) *gorm.DB) (
 // ActivateAppCredential activates the credential associated with an app.
 // A member App's key follows its membership: refused
 // (projects.ErrManagedByProject) outside the projects service.
+// Switched on by hand, the key is no longer off for the agent's
+// suspension, so an agent_suspended reason is cleared.
 func (s *Service) ActivateAppCredential(appID uint) error {
-	return s.activateAppCredential(appID, false)
+	app, err := s.GetAppByID(appID)
+	if err != nil {
+		return err
+	}
+	if err := s.activateApp(app, false); err != nil {
+		return err
+	}
+	return s.DB.Model(&models.Credential{}).
+		Where("id = ? AND suspended_reason = ?", app.CredentialID, models.CredentialSuspendedAgent).
+		Update("suspended_reason", "").Error
 }
 
 func (s *Service) activateAppCredential(appID uint, projectHost bool) error {
