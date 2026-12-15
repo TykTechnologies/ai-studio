@@ -1636,6 +1636,23 @@ definitions:
     - name
     - tool_ids
     type: object
+  api.CreateEdgeTokenInput:
+    properties:
+      name:
+        type: string
+      namespace:
+        description: Namespace the token is for; empty is the default namespace.
+        type: string
+    required:
+    - name
+    type: object
+  api.CreateEdgeTokenResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.EdgeTokenResponse'
+      token:
+        type: string
+    type: object
   api.CredentialDetail:
     description: Credential detail model
     properties:
@@ -1982,8 +1999,6 @@ definitions:
             type: string
           last_sync_ack:
             type: string
-          license_state:
-            type: string
           loaded_checksum:
             type: string
           loaded_version:
@@ -1992,6 +2007,7 @@ definitions:
             additionalProperties: true
             type: object
           namespace:
+            description: Always "default" in CE
             type: string
           owner_label:
             description: |-
@@ -2013,6 +2029,37 @@ definitions:
           updated_at:
             type: string
           version:
+            type: string
+        type: object
+      id:
+        type: string
+      type:
+        type: string
+    type: object
+  api.EdgeTokenListResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.EdgeTokenResponse'
+        type: array
+    type: object
+  api.EdgeTokenResponse:
+    properties:
+      attributes:
+        properties:
+          created_at:
+            type: string
+          created_by:
+            type: integer
+          last_used_at:
+            type: string
+          name:
+            type: string
+          namespace:
+            type: string
+          prefix:
+            type: string
+          revoked_at:
             type: string
         type: object
       id:
@@ -8724,6 +8771,9 @@ definitions:
         type: string
       status:
         type: string
+      submitted_by_user_id:
+        description: Submitter
+        type: integer
       template_body:
         type: string
       template_preset:
@@ -10606,6 +10656,18 @@ definitions:
         items:
           $ref: '#/definitions/mcpintrospect.Tool'
         type: array
+      gateway_overrides:
+        description: |-
+          GatewayOverrides is the wizard's "Advanced: x-tyk-api-gateway
+          overrides": a JSON merge-patch (RFC 7396) applied to the
+          x-tyk-api-gateway object Studio renders, for settings the wizard does
+          not model. It may not change what the wizard owns (identity, listen
+          path, consumer authentication settings, gateway tags, or where
+          requests go: under upstream only rateLimit, certificatePinning,
+          mutualTLS, tlsTransport, preserveHostHeader and preserveTrailingSlash
+          may be set). A Tyk Gateway
+          validates it in the dry run; a Dashboard validates it on create.
+        type: object
       gateway_tags:
         description: Deployment target (segmented gateways)
         items:
@@ -10658,9 +10720,10 @@ definitions:
     properties:
       dashboard_validated:
         description: |-
-          DashboardValidated is always false today: Dashboard 5.14 persists dry
-          runs instead of validating them, so previews are Studio's own render
-          and checks and the Dashboard validates on create or push.
+          DashboardValidated is true only on a Tyk Gateway connection, whose
+          nodes validate dry runs. Dashboard 5.14 persists dry runs instead of
+          validating them, so a Dashboard preview is Studio's own render and
+          checks, and the Dashboard validates on create or push.
         type: boolean
       definition:
         type: object
@@ -11022,6 +11085,13 @@ definitions:
         type: integer
       queue_depth:
         type: integer
+      require_different_approver:
+        description: |-
+          RequireDifferentApprover says the user who submitted a target
+          (WebhookTarget.Submitter) may not approve it, so the UI does not offer
+          them Approve. The API sets it from the configuration the service was
+          built with.
+        type: boolean
       retrying:
         type: integer
       worker_enabled:
@@ -20180,6 +20250,91 @@ paths:
       summary: Search datasources
       tags:
       - datasources
+  /edge-tokens:
+    get:
+      description: 'List the edge tokens of a namespace, or of every namespace (Community
+        Edition: the default namespace only). Token values are never returned.'
+      parameters:
+      - description: Only this namespace
+        in: query
+        name: namespace
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.EdgeTokenListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List edge tokens
+      tags:
+      - edges
+    post:
+      consumes:
+      - application/json
+      description: 'Create a token an edge gateway uses to connect to this hub, bound
+        to one namespace (Community Edition: the default namespace only). The token
+        is in this response only; it cannot be read again.'
+      parameters:
+      - description: Token name and namespace
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.CreateEdgeTokenInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.CreateEdgeTokenResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create an edge token
+      tags:
+      - edges
+  /edge-tokens/{id}:
+    delete:
+      description: Revoke an edge token. An edge connected with it is disconnected
+        at its next heartbeat and cannot reconnect with it. The token stays listed
+        as revoked.
+      parameters:
+      - description: Edge token ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.EdgeTokenResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Revoke an edge token
+      tags:
+      - edges
   /edges:
     get:
       consumes:
