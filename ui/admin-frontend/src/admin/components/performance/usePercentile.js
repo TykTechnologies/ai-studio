@@ -1,13 +1,20 @@
 import { useCallback, useState } from "react";
 import { DEFAULT_PERCENTILE, PERCENTILES } from "./performanceFormat";
+import { getIdentity } from "../../utils/identityStore";
 
 // PERCENTILE_KEY is where the selected percentile is remembered, so it
-// survives reloads and applies on every performance view.
+// survives reloads and applies on every performance view; per signed-in
+// user (performance.percentile.<user id>).
 export const PERCENTILE_KEY = "performance.percentile";
+
+export const percentileKey = () => {
+  const id = getIdentity()?.id;
+  return id ? `${PERCENTILE_KEY}.${id}` : PERCENTILE_KEY;
+};
 
 export const readPercentile = () => {
   try {
-    const v = parseInt(window.localStorage.getItem(PERCENTILE_KEY), 10);
+    const v = parseInt(window.localStorage.getItem(percentileKey()), 10);
     return PERCENTILES.includes(v) ? v : DEFAULT_PERCENTILE;
   } catch (e) {
     return DEFAULT_PERCENTILE;
@@ -22,7 +29,7 @@ const usePercentile = () => {
     if (!PERCENTILES.includes(p)) return;
     setState(p);
     try {
-      window.localStorage.setItem(PERCENTILE_KEY, String(p));
+      window.localStorage.setItem(percentileKey(), String(p));
     } catch (e) {
       // private mode: the choice just is not remembered
     }

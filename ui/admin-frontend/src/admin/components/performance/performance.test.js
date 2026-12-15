@@ -20,7 +20,8 @@ import PerformanceCards from "./PerformanceCards";
 import PerformanceBreakdown, { verdictText } from "./PerformanceBreakdown";
 import PerformanceTrend, { buildTrendData } from "./PerformanceTrend";
 import PerformanceSection from "./PerformanceSection";
-import usePercentile, { PERCENTILE_KEY } from "./usePercentile";
+import usePercentile, { PERCENTILE_KEY, percentileKey } from "./usePercentile";
+import { clearIdentity, setIdentity } from "../../utils/identityStore";
 
 jest.mock("../../utils/apiClient", () => ({
   __esModule: true,
@@ -375,12 +376,29 @@ describe("PerformanceSection", () => {
       });
     }
     expect(window.localStorage.getItem(PERCENTILE_KEY)).toBe("99");
+    expect(percentileKey()).toBe(PERCENTILE_KEY); // no signed-in user here
 
     // A reload reads the remembered percentile.
     unmount();
     wrap(<Harness />);
     await screen.findByTestId("value-ttft");
     expect(screen.getByRole("button", { name: "p99" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("remembers the percentile per signed-in user", async () => {
+    setIdentity({ id: "41", attributes: {} });
+    window.localStorage.setItem(`${PERCENTILE_KEY}.42`, "50");
+    try {
+      wrap(<Harness />);
+      await screen.findByTestId("value-ttft");
+      expect(screen.getByRole("button", { name: "p95" })).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(screen.getByRole("button", { name: "p90" }));
+      expect(window.localStorage.getItem(`${PERCENTILE_KEY}.41`)).toBe("90");
+      expect(window.localStorage.getItem(`${PERCENTILE_KEY}.42`)).toBe("50");
+      await screen.findByText("Time to first token (TTFT) (p90)");
+    } finally {
+      clearIdentity();
+    }
   });
 
   it("caps the date picker at retention and shows the notes", async () => {
