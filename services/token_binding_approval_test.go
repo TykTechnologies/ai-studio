@@ -79,6 +79,38 @@ func TestRejectTokenBinding(t *testing.T) {
 	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
 }
 
+// Approve and reject act on the App's token client only: a pending binding
+// of another kind is neither approved nor a reason to reject the App
+// (znqr.68, from the .90 review).
+func TestTokenBindingApproval_TokenClientOnly(t *testing.T) {
+	svc, db := setupAppTest(t)
+	owner := createTestAppUser(t, svc, "agents@test.com", "Agents")
+	app, err := svc.CreateApp("agent", "", owner.ID, nil, nil, nil, nil, nil, nil)
+	require.NoError(t, err)
+	other := &models.AppTokenBinding{AppID: app.ID, Kind: models.AppBindingSPIFFE, ClientID: "spiffe://example.org/agent",
+		ApprovalStatus: models.TokenBindingPending}
+	require.NoError(t, db.Create(other).Error)
+
+	_, err = svc.ApproveTokenBinding(app.ID, 0)
+	assert.ErrorIs(t, err, ErrTokenBindingNotPending)
+	assert.ErrorIs(t, svc.RejectTokenBinding(app.ID, 0), ErrTokenBindingNotPending)
+	require.NoError(t, db.First(other, other.ID).Error)
+	assert.Equal(t, models.TokenBindingPending, other.ApprovalStatus, "not approved by the token client's approval")
+	_, err = svc.GetAppByID(app.ID)
+	assert.NoError(t, err, "not deleted")
+
+	// With a pending token client too, approval moves only that one.
+	pending := pendingTokenClientApp(t, svc)
+	spiffe := &models.AppTokenBinding{AppID: pending.ID, Kind: models.AppBindingSPIFFE, ClientID: "spiffe://example.org/pending",
+		ApprovalStatus: models.TokenBindingPending}
+	require.NoError(t, db.Create(spiffe).Error)
+	_, err = svc.ApproveTokenBinding(pending.ID, 0)
+	require.NoError(t, err)
+	assertApproved(t, svc, pending.ID)
+	require.NoError(t, db.First(spiffe, spiffe.ID).Error)
+	assert.Equal(t, models.TokenBindingPending, spiffe.ApprovalStatus)
+}
+
 // Activating an App awaiting approval (the Apps UI) approves it.
 func TestSetAppActiveApprovesAPendingTokenClient(t *testing.T) {
 	svc, _ := setupAppTest(t)
