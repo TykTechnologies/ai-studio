@@ -121,6 +121,10 @@ type eventFramer struct {
 	// jsonBody: the Content-Type is JSON, so a body whose first byte has
 	// not arrived is a JSON array (Google without alt=sse).
 	jsonBody bool
+	// scanned: how much of buf the SSE and NDJSON framers searched for an
+	// event's end without finding one, so a large event arriving in many
+	// reads is not searched again from its start each time.
+	scanned int
 }
 
 // newEventFramer frames a body of the given Content-Type; an unknown or
@@ -303,6 +307,7 @@ func (f *eventFramer) flush() *streamEvent {
 		return nil
 	}
 	ev := &streamEvent{raw: f.buf}
+	f.scanned = 0
 	switch f.wire {
 	case wireSSE:
 		ev.name, ev.data = parseSSEFields(f.buf)
@@ -323,14 +328,19 @@ func (f *eventFramer) flush() *streamEvent {
 func (f *eventFramer) sseEvents() []streamEvent {
 	var out []streamEvent
 	for {
-		end := sseEventEnd(f.buf)
+		// A terminator ends at most 3 bytes into what was searched.
+		from := max(f.scanned-3, 0)
+		end := sseEventEnd(f.buf[from:])
 		if end < 0 {
+			f.scanned = len(f.buf)
 			return out
 		}
+		end += from
 		raw := f.buf[:end]
 		name, data := parseSSEFields(raw)
 		out = append(out, streamEvent{raw: raw, name: name, data: data})
 		f.buf = f.buf[end:]
+		f.scanned = 0
 	}
 }
 
@@ -354,10 +364,13 @@ func parseSSEFields(raw []byte) (string, []byte) {
 func (f *eventFramer) lineEvents() []streamEvent {
 	var out []streamEvent
 	for {
-		i := bytes.IndexByte(f.buf, '\n')
+		i := bytes.IndexByte(f.buf[f.scanned:], '\n')
 		if i < 0 {
+			f.scanned = len(f.buf)
 			return out
 		}
+		i += f.scanned
+		f.scanned = 0
 		raw := f.buf[:i+1]
 		out = append(out, streamEvent{raw: raw, data: bytes.TrimSpace(raw)})
 		f.buf = f.buf[i+1:]

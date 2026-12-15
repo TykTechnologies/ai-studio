@@ -2194,6 +2194,8 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	r = r.WithContext(withStreamTiming(r.Context(), timing))
 	// On the gateway's own loopback hop, the caller is the outer hop's.
 	linkOuterTiming(r, timing)
+	// A loopback made on this request's context registers its timing.
+	defer timing.releaseLoopback()
 
 	reqBody, err := helpers.CopyRequestBody(r)
 	if err != nil {
@@ -2353,11 +2355,12 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	stripFailoverHeaders(upstreamReq.Header)
 	// Nor the X-Tyk-* agent tracing headers, in every edition.
 	declared.StripTracingHeaders(upstreamReq.Header)
-	// Response filters read the body too (TAS-94 D2/D3): a compressed one
-	// would be an extraction failure.
-	if chain.rewritesResponse() || p.hasResponseFilters(llm) {
-		upstreamReq.Header.Del("Accept-Encoding") // see the REST director
-	}
+	// The gateway reads every stream: its landmarks (stream_landmarks.go)
+	// and, with them, response filters (TAS-94 D2/D3) and rewrites. Without
+	// the caller's Accept-Encoding the transport asks for gzip itself and
+	// decompresses, so a vendor that compresses streams is read as text
+	// and relayed uncompressed.
+	upstreamReq.Header.Del("Accept-Encoding")
 	upstreamReq.Host = upstreamURL.Host
 	// Continue the trace into the upstream under the call's client span, as
 	// the non-streaming director does.

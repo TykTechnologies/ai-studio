@@ -250,7 +250,6 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
 			readAt := time.Now()
-			timing.markFirstChunk(readAt)
 			chunk := append([]byte(nil), buf[:n]...)
 			if !ttftSeen {
 				ttftSeen = true

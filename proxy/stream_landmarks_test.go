@@ -2,11 +2,13 @@ package proxy
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -68,6 +70,16 @@ func landmarkFixtures(t *testing.T) []landmarkFixture {
 				`data: {"id":"c1","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2}}`,
 				`data: [DONE]`),
 			firstToken: 2, firstAnswer: 2, lastToken: 3,
+		},
+		{
+			// CRLF line ends, whose blank line a read can cut anywhere.
+			name: "openai chat crlf", dialect: "openai", contentType: sse,
+			events: [][]byte{
+				[]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"}}]}\r\n\r\n"),
+				[]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"}}]}\r\n\r\n"),
+				[]byte("data: [DONE]\r\n\r\n"),
+			},
+			firstToken: 1, firstAnswer: 1, lastToken: 1,
 		},
 		{
 			name: "openai chat tool call", dialect: "openai", contentType: sse,
@@ -572,5 +584,86 @@ func BenchmarkStreamLandmarks_OpenAIChat(b *testing.B) {
 			l.observeBody(whole[:min(off+1024, len(whole))], now)
 		}
 		l.finish(whole, now)
+	}
+}
+
+// A caller that accepts gzip, and a vendor that compresses whenever it is
+// asked to: the gateway reads the stream as text (the transport asks for
+// gzip and decompresses), so the landmarks are measured, and the caller gets
+// the stream uncompressed.
+func TestStreamLandmarks_CompressingVendor(t *testing.T) {
+	sawGzip := make(chan bool, 1)
+	serve := func(w http.ResponseWriter, r *http.Request) {
+		gz := strings.Contains(r.Header.Get("Accept-Encoding"), "gzip")
+		sawGzip <- gz
+		w.Header().Set("Content-Type", "text/event-stream")
+		if !gz {
+			slowAnthropic(100*time.Millisecond)(w, r)
+			return
+		}
+		w.Header().Set("Content-Encoding", "gzip")
+		zw := gzip.NewWriter(w)
+		slowAnthropic(100*time.Millisecond)(gzipFlushWriter{w, zw}, r)
+		_ = zw.Close()
+	}
+	h := newFailoverHarness(t, serve, serveOpenAIText("never"), func(primary, _ *models.LLM) {
+		primary.Vendor = models.ANTHROPIC
+		primary.Failover = models.LLMFailover{}
+	})
+	resp, body := h.post("/llm/stream/primary/v1/messages", anthropicStreamReq, "Accept-Encoding", "gzip, deflate, br")
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	assert.True(t, <-sawGzip, "the vendor was asked for gzip (by the transport)")
+	assert.Empty(t, resp.Header.Get("Content-Encoding"))
+	assert.Contains(t, string(body), "Hello", "relayed uncompressed")
+
+	got := h.timingFor("/llm/stream/").landmarks()
+	require.False(t, got.ProviderFirstToken.IsZero(), "provider first token measured")
+	require.False(t, got.CallerFirstToken.IsZero(), "caller first token measured")
+	assertNear(t, 100*time.Millisecond, got.ProviderFirstToken.Sub(got.UpstreamSentAt), 50*time.Millisecond, "provider first token")
+}
+
+// gzipFlushWriter compresses a handler's writes and flushes each through.
+type gzipFlushWriter struct {
+	http.ResponseWriter
+	zw *gzip.Writer
+}
+
+func (g gzipFlushWriter) Write(b []byte) (int, error) { return g.zw.Write(b) }
+
+func (g gzipFlushWriter) Flush() {
+	_ = g.zw.Flush()
+	g.ResponseWriter.(http.Flusher).Flush()
+}
+
+// The native Bedrock stream takes no first-chunk landmark in this change,
+// so its OTel output (time per output token) is as before.
+func TestStreamLandmarks_BedrockNativeKeepsOTel(t *testing.T) {
+	h := bedrockHarness(t, &bedrockRecorder{reply: bedrockStream(t, "Sure. ", `{"to":"x"}`)})
+	resp, body := h.postBedrock("/llm/stream/primary/model/anthropic.claude-3/converse-stream", richConverse)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	got := h.timingFor("/llm/stream/").landmarks()
+	assert.True(t, got.ProviderFirstByte.IsZero(), "no first-chunk landmark on the native Bedrock stream")
+	assert.False(t, got.ProviderFirstToken.IsZero())
+	assert.False(t, got.CallerFirstToken.IsZero())
+}
+
+// A large first event (a partial image) arriving in 1 KB reads is not
+// searched again from its start on every read.
+func BenchmarkStreamLandmarks_LargeEvent(b *testing.B) {
+	event := []byte("event: response.image_generation_call.partial_image\ndata: {\"type\":\"response.image_generation_call.partial_image\",\"partial_image_b64\":\"" +
+		strings.Repeat("A", 1<<20) + "\"}\n\n")
+	b.SetBytes(int64(len(event)))
+	for i := 0; i < b.N; i++ {
+		l := newStreamLandmarks(newStreamTiming(time.Now()), "text/event-stream", "", "openai_responses")
+		now := time.Now()
+		for off := 1024; ; off += 1024 {
+			l.observeBody(event[:min(off, len(event))], now)
+			if off >= len(event) {
+				break
+			}
+		}
+		if l.timing.providerFirstAnswerToken.Load() == 0 {
+			b.Fatal("the image was not read")
+		}
 	}
 }
