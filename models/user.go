@@ -598,7 +598,7 @@ func (u *Users) GetGroupUsersPaginated(db *gorm.DB, groupID uint, pageSize, page
 		Joins("JOIN user_groups ON user_groups.user_id = users.id").
 		Where("user_groups.group_id = ?", groupID)
 
-	query, totalCount, totalPages, err := PaginateAndSort(query, pageSize, pageNumber, all, "id")
+	query, totalCount, totalPages, err := PaginateAndSort(query, pageSize, pageNumber, all, "id", UserSortable)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -657,7 +657,7 @@ func (u *Users) QueryUsers(db *gorm.DB, params UserQueryParams) (int64, int, err
 			Where("user_groups.group_id IS NULL")
 	}
 
-	query, totalCount, totalPages, err := PaginateAndSort(query, params.PageSize, params.PageNumber, params.All, params.Sort)
+	query, totalCount, totalPages, err := PaginateAndSort(query, params.PageSize, params.PageNumber, params.All, params.Sort, UserSortable)
 	if err != nil {
 		return 0, 0, err
 	}

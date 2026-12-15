@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -444,6 +445,7 @@ func (a *API) deleteUser(c *gin.Context) {
 // @Param search query string false "Search term for filtering users by email or name"
 // @Param account_type query string false "service: service accounts only; user: people only"
 // @Success 200 {array} UserResponse
+// @Failure 400 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /users [get]
 // @Security BearerAuth
@@ -484,7 +486,10 @@ func (a *API) listUsers(c *gin.Context) {
 	}
 
 	users, totalCount, totalPages, err := a.service.ListUsers(params)
-
+	if errors.Is(err, models.ErrInvalidSort) {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {

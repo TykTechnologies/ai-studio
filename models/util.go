@@ -3,7 +3,10 @@ package models
 import (
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/pwhash"
@@ -124,18 +127,79 @@ func SameIDs(a, b []uint) bool {
 	return true
 }
 
-func PaginateAndSort(query *gorm.DB, pageSize int, pageNumber int, skipPagination bool, sort string) (*gorm.DB, int64, int, error) {
+// ErrInvalidSort is returned by a list for a sort its Sortable does not
+// name; the API answers it with 400.
+var ErrInvalidSort = errors.New("invalid sort")
+
+// Sortable is a list's sort whitelist: the sort names it accepts and the
+// column of Table each orders by. The sort value reaches ORDER BY, which
+// gorm does not parameterise, so nothing outside the list gets there.
+type Sortable struct {
+	Table   string
+	Columns map[string]string
+}
+
+// sortableColumns builds a Sortable whose names are its columns.
+func sortableColumns(table string, columns ...string) Sortable {
+	s := Sortable{Table: table, Columns: make(map[string]string, len(columns))}
+	for _, c := range columns {
+		s.Columns[c] = c
+	}
+	return s
+}
+
+// The sorts of the group, user and SSO profile lists. profile_type and
+// provider_type are the SSO list's names for action_type and
+// selected_provider_type.
+var (
+	GroupSortable   = sortableColumns("groups", "id", "name", "created_at", "updated_at")
+	UserSortable    = sortableColumns("users", "id", "name", "email", "email_verified", "auth_source", "disabled", "is_admin", "account_type", "created_at", "updated_at")
+	ProfileSortable = func() Sortable {
+		s := sortableColumns("profiles", "id", "name", "profile_id", "org_id", "created_at", "updated_at")
+		s.Columns["profile_type"] = "action_type"
+		s.Columns["provider_type"] = "selected_provider_type"
+		return s
+	}()
+)
+
+// Order returns the ORDER BY clause for sort: one of the Sortable's names,
+// with an optional leading '-' for descending, qualified with its table,
+// then id so tied rows page stably. Empty sorts by id; any other value is
+// ErrInvalidSort.
+func (s Sortable) Order(sortParam string) (string, error) {
+	id := s.Table + ".id"
+	if sortParam == "" {
+		return id + " ASC", nil
+	}
+	name, direction := sortParam, "ASC"
+	if name[0] == '-' {
+		name, direction = name[1:], "DESC"
+	}
+	column, ok := s.Columns[name]
+	if !ok {
+		names := make([]string, 0, len(s.Columns))
+		for n := range s.Columns {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		return "", fmt.Errorf("%w: sort must be one of %s, with an optional leading - for descending", ErrInvalidSort, strings.Join(names, ", "))
+	}
+	if column == "id" {
+		return id + " " + direction, nil
+	}
+	return s.Table + "." + column + " " + direction + ", " + id + " ASC", nil
+}
+
+// PaginateAndSort orders query by sort (checked against sortable) and
+// pages it.
+func PaginateAndSort(query *gorm.DB, pageSize int, pageNumber int, skipPagination bool, sort string, sortable Sortable) (*gorm.DB, int64, int, error) {
 	var totalCount int64
 
-	if sort != "" {
-		if sort[0] == '-' {
-			query = query.Order(sort[1:] + " DESC")
-		} else {
-			query = query.Order(sort + " ASC")
-		}
-	} else {
-		query = query.Order("id ASC")
+	order, err := sortable.Order(sort)
+	if err != nil {
+		return nil, 0, 0, err
 	}
+	query = query.Order(order)
 
 	if err := query.Count(&totalCount).Error; err != nil {
 		return nil, 0, 0, err

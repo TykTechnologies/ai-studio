@@ -115,16 +115,11 @@ func (p *Profiles) GetAll(db *gorm.DB, pageSize int, pageNumber int, all bool, s
 	var totalCount int64
 	query := db.Model(&Profile{})
 
-	// Handle sorting
-	if sort != "" {
-		if sort[0] == '-' {
-			query = query.Order(sort[1:] + " DESC")
-		} else {
-			query = query.Order(sort + " ASC")
-		}
-	} else {
-		query = query.Order("id ASC") // Default sort by ID ascending
+	order, err := ProfileSortable.Order(sort)
+	if err != nil {
+		return 0, 0, err
 	}
+	query = query.Order(order)
 
 	if err := query.Count(&totalCount).Error; err != nil {
 		return 0, 0, err
@@ -140,7 +135,7 @@ func (p *Profiles) GetAll(db *gorm.DB, pageSize int, pageNumber int, all bool, s
 		query = query.Offset(offset).Limit(pageSize)
 	}
 
-	err := query.Preload("User").Find(p).Error
+	err = query.Preload("User").Find(p).Error
 	return totalCount, totalPages, err
 }
 
