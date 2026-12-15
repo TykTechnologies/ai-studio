@@ -330,6 +330,9 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 		if cv.requireProject(w, r) {
 			return
 		}
+		if cv.resolveAgent(w, r) {
+			return
+		}
 		next.ServeHTTP(leaveAuthPhase(w, r))
 	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

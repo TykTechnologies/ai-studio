@@ -40,6 +40,8 @@ func CreateAuthHooks(serviceContainer *services.ServiceContainer, pluginManager 
 		TokenAuth:  newTokenAuthHook(tokens),
 		CustomAuth: createCustomAuthHook(serviceContainer, pluginManager, llms),
 		PostAuth:   createPostAuthHook(serviceContainer, pluginManager, llms),
+		// Agent Apps (TAS-84 znqr.12): the snapshot's agent registry.
+		ResolveAgent: newResolveAgentHook(services.InstalledAgents, services.TokenIssuerID),
 	}
 }
 

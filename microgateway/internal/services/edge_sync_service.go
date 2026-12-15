@@ -188,6 +188,7 @@ func (s *EdgeSyncService) SyncConfigurationReport(raw *pb.ConfigurationSnapshot)
 	s.recordSyncAttempt()
 
 	config, left := snapshotguard.Sanitize(raw)
+	config = storeAgentAppsActive(config)
 	skipped := append(append([]string(nil), raw.OmittedEntries...), snapshotguard.Strings(left)...)
 
 	// The configuration and its stored snapshot are one transaction: on a
@@ -206,6 +207,7 @@ func (s *EdgeSyncService) SyncConfigurationReport(raw *pb.ConfigurationSnapshot)
 	installRateLimitSettings(config.RateLimitSettings)
 	installTokenAuth(config.TokenIssuers, config.TokenAuthSettings)
 	installProjectSettings(config.ProjectSettings)
+	installAgentApps(config.AgentApps)
 	for _, line := range skipped {
 		log.Error().Str("version", config.Version).Str("namespace", s.namespace).
 			Msg("Configuration entry not applied: " + line)

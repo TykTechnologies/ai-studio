@@ -42,6 +42,14 @@ type AuthHooks struct {
 	// Receives the authenticated app ID.
 	// Return true to block the request.
 	PostAuth func(w http.ResponseWriter, r *http.Request, appID uint) bool
+
+	// ResolveAgent resolves the Agent of an authenticated request (TAS-84
+	// znqr.12): it records agent_id and agent_type on id, or returns the
+	// refusal to answer with (an *authidentity.Error; any other error is a
+	// 503). It runs on every way in, once the App, the identity and the
+	// project are on the request. Only the Microgateway sets it: its agent
+	// registry comes with the snapshot.
+	ResolveAgent func(r *http.Request, id *AuthIdentity) error
 }
 
 // Kinds of endpoint an auth plugin can be attached to (AuthTarget.Kind).

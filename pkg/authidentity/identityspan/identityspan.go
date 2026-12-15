@@ -199,7 +199,7 @@ func RecordDeny(span trace.Span, id *authidentity.Identity, ie *authidentity.Err
 		return
 	}
 	if id != nil {
-		span.SetAttributes(Attributes(id, "")...)
+		span.SetAttributes(Attributes(id, id.AgentName)...)
 	}
 	span.SetAttributes(attribute.String(AttrDecision, DecisionDeny), attribute.String(AttrDenyReason, ie.Code))
 }

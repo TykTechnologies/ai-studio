@@ -2206,7 +2206,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			Name:                app.Name,
 			Description:         app.Description,
 			OwnerEmail:          "", // AI Studio doesn't have owner email field yet
-			IsActive:            app.IsActive,
+			IsActive:            edgeAppActive(&app),
 			MonthlyBudget:       monthlyBudget,
 			BudgetStartDate:     budgetStartDate,
 			BudgetPeriod:        app.BudgetPeriod,
@@ -2268,6 +2268,9 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	snapshot.PromptTemplates = snapshotPromptTemplates(s.db, apps, takenAt)
 	snapshot.GuardrailExceptions = snapshotGuardrailExceptions(s.db, apps, takenAt)
 	snapshot.GuardrailCapabilities = snapshotGuardrailCapabilities(apps)
+	if snapshot.AgentApps, err = snapshotAgentApps(s.db, apps); err != nil {
+		return nil, fmt.Errorf("failed to read agent Apps: %w", err)
+	}
 	snapshot.RateLimitSettings = s.snapshotRateLimitSettings(namespace)
 	if snapshot.TokenIssuers, err = s.snapshotTokenIssuers(); err != nil {
 		return nil, fmt.Errorf("failed to read token issuers: %w", err)
@@ -3711,7 +3714,7 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		Name:               app.Name,
 		Description:        app.Description,
 		OwnerEmail:         "", // AI Studio doesn't have owner email field yet
-		IsActive:           app.IsActive,
+		IsActive:           edgeAppActive(app),
 		MonthlyBudget:      monthlyBudget,
 		BudgetStartDate:    budgetStartDate,
 		BudgetPeriod:       app.BudgetPeriod,

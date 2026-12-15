@@ -514,6 +514,36 @@ message ConfigurationSnapshot {
   // Projects settings (TAS-78/79), set only when one is on, so the
   // default leaves the checksum as it was.
   ProjectSettingsConfig project_settings = 25;
+
+  // Agent Apps (TAS-84 D1 option D): every agent App the snapshot's
+  // namespace may serve, whatever its status, with its approved identity
+  // bindings. Apps are outside the checksum, so an agent's status and
+  // bindings travel here, where they count: suspending, reactivating or
+  // revoking an agent, or changing its bindings, marks edges pending. An
+  // edge resolves a request's Agent from these and refuses a suspended or
+  // revoked one (agent_suspended). Edges released before it ignore it.
+  repeated AgentAppConfig agent_apps = 26;
+}
+
+// AgentAppConfig is an agent App as edges resolve and enforce it.
+message AgentAppConfig {
+  uint32 app_id = 1;
+  string agent_type = 2;    // the registry's agent type ("" = none)
+  string status = 3;        // active | suspended | revoked
+  // key | jwt | delegated | attested ("" = none). Carried, not yet
+  // enforced: the assurance check is midsommar-clean-znqr.37.
+  string min_assurance = 4;
+  repeated AgentBindingConfig bindings = 5;
+  string name = 6;          // the App's name (tyk.identity.agent.name)
+}
+
+// AgentBindingConfig is one identity binding of an agent App
+// (models.AppTokenBinding): what a caller presents that resolves to it.
+message AgentBindingConfig {
+  string kind = 1;      // key | token_client | token_subject | entra_agent | oauth_client | cimd | spiffe
+  uint32 issuer_id = 2; // the token issuer, for the token kinds; else 0
+  string tenant_id = 3;
+  string value = 4;     // the client id, subject, object id, credential id, OAuth client id, metadata URL or SPIFFE ID
 }
 
 // ProjectSettingsConfig is the projects settings edges enforce.

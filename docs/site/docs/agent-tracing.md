@@ -687,6 +687,7 @@ From the Tyk Weaver registry the exporter is checked against:
 | `tyk.identity.actor.id` | string | Raw identifier of the actor (the agent acting for the subject), not the registry id; set only for a real actor, never the client. |
 | `tyk.identity.actor.issuer` | string | Issuer of the actor. |
 | `tyk.identity.agent.id` | string | Resolved Agent: the id of the App of kind agent, set only when resolved from a verified credential. |
+| `tyk.identity.agent.name` | string | Name of the resolved Agent (the App of kind agent), set with tyk.identity.agent.id. |
 | `tyk.identity.agent_type.id` | string | Software class of the caller, such as claude_code. |
 | `tyk.identity.agent_type.source` | string | Where the agent type came from: registry, token, declared or detected; only registry and token are verified. |
 | `tyk.identity.agent_type.version` | string | Version of that agent type. |

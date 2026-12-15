@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/overload"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/aigateway"
 	"github.com/TykTechnologies/midsommar/v2/pkg/middleware"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
@@ -162,6 +163,10 @@ type RouterConfig struct {
 	// native token auth on (the gateway's TokenAuth hook), before auth
 	// plugins and app tokens (TAS-51).
 	TokenAuth func(r *http.Request, target proxy.AuthTarget, authorization string) proxy.TokenAuthResult
+	// Agents is the agent registry custom endpoints refuse suspended agent
+	// Apps from (TAS-84 znqr.12); nil is the snapshot's
+	// (services.InstalledAgents).
+	Agents func() *agentregistry.Registry
 }
 
 // SetupRouter configures and returns the main application router
@@ -589,6 +594,19 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 
 			endpointReq.Authenticated = true
 			capture.SetApp(appID)
+
+			// A suspended or revoked agent App is refused here too
+			// (TAS-84 znqr.12), however it authenticated, before its App
+			// is read: whether or not that read succeeds.
+			agents := config.Agents
+			if agents == nil {
+				agents = services.InstalledAgents
+			}
+			if ie := agentAppRefusal(agents(), appID); ie != nil {
+				log.Warn().Str("code", ie.Code).Uint("app_id", appID).Msg("identity refusal")
+				c.JSON(ie.Status(), gin.H{"error": ie.Code})
+				return
+			}
 
 			// Fetch the full App object for the plugin (cached, 30s TTL)
 			var appLoadErr error // set when the App could not be read (not when it does not exist)
