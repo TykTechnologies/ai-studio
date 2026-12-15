@@ -353,6 +353,10 @@ func (a *API) listGroups(c *gin.Context) {
 	}
 
 	groups, memberCounts, totalCount, totalPages, err := a.service.GetGroupsWithMemberCounts(searchTerm, pageSize, pageNumber, all, sort, scopes...)
+	if errors.Is(err, models.ErrInvalidSort) {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -484,7 +485,10 @@ func (a *API) listUsers(c *gin.Context) {
 	}
 
 	users, totalCount, totalPages, err := a.service.ListUsers(params)
-
+	if errors.Is(err, models.ErrInvalidSort) {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {
