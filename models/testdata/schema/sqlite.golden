@@ -2773,6 +2773,7 @@ TABLE user_external_identities
   column `issuer_id` integer NOT NULL
   column `subject` text NOT NULL
   column `source` text NOT NULL
+  column `issuer_key` text NOT NULL DEFAULT ""
   index CREATE INDEX `idx_user_external_identities_user_id` ON `user_external_identities`(`user_id`)
   index CREATE UNIQUE INDEX `idx_user_external_identities_subject` ON `user_external_identities`(`issuer_id`,`subject`)
 TABLE user_groups

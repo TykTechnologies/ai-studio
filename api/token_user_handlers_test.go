@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -44,6 +46,14 @@ func (s storedIssuers) CreateIssuer(i *models.TokenIssuer, _ uint) error {
 		return tokenauth.Invalidf("%v", err)
 	}
 	return s.api.service.DB.Create(i).Error
+}
+
+func (s storedIssuers) UpdateIssuer(i *models.TokenIssuer, _ uint) error {
+	i.ApplyDefaults()
+	if err := i.Validate(); err != nil {
+		return tokenauth.Invalidf("%v", err)
+	}
+	return s.api.service.DB.Save(i).Error
 }
 
 func (s storedIssuers) IssuerStatuses(issuers []models.TokenIssuer) ([]tokenauth.IssuerStatus, error) {
@@ -182,4 +192,50 @@ func TestUserExternalIdentitiesRoutes(t *testing.T) {
 	res, err := api.service.ResolveTokenUser(t.Context(), services.TokenUserRequest{IssuerID: issuer.ID, Subject: "00u-member"})
 	require.NoError(t, err)
 	assert.Equal(t, services.TokenUserNotProvisioned, res.Status)
+}
+
+// keptAudit keeps the audit records it is given.
+type keptAudit struct {
+	audit.Service
+	recs []*models.AuditRecord
+}
+
+func (k *keptAudit) Record(_ context.Context, rec *models.AuditRecord) error {
+	k.recs = append(k.recs, rec)
+	return nil
+}
+
+// Changing an issuer's URL through the API drops the links of its
+// subjects and records it in the audit trail; an edit that keeps the URL,
+// subject claim and adapter keeps them and records nothing.
+func TestUpdateTokenIssuerDropsUserLinks(t *testing.T) {
+	api, admin, member := withStoredIssuers(t)
+	trail := &keptAudit{}
+	api.service.SetAuditService(trail)
+	issuer := &models.TokenIssuer{Name: "Okta", Slug: "okta", IssuerURL: "https://acme.okta.com", Audience: "api://ai", Enabled: true}
+	require.NoError(t, api.service.DB.Create(issuer).Error)
+	_, err := api.service.LinkUserExternalIdentity(member.ID, issuer.ID, "00u-member")
+	require.NoError(t, err)
+	path := "/api/v1/token-auth/issuers/" + uintStr(issuer.ID)
+	body := map[string]any{"name": "Okta (prod)", "slug": "okta", "issuer_url": "https://acme.okta.com", "audience": "api://ai", "enabled": true}
+
+	w := apitest.PerformAuthRequest(api.router, "PUT", path, body, admin.APIKey)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	links, err := api.service.ListUserExternalIdentities(member.ID)
+	require.NoError(t, err)
+	assert.Len(t, links, 1, "the name changed, not what a subject id means")
+	assert.Empty(t, trail.recs)
+
+	body["issuer_url"] = "https://other.okta.com"
+	w = apitest.PerformAuthRequest(api.router, "PUT", path, body, admin.APIKey)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	links, err = api.service.ListUserExternalIdentities(member.ID)
+	require.NoError(t, err)
+	assert.Empty(t, links)
+	require.Len(t, trail.recs, 1)
+	rec := trail.recs[0]
+	assert.Equal(t, "token_issuer", rec.ResourceType)
+	assert.Equal(t, uintStr(issuer.ID), rec.ResourceID)
+	assert.Equal(t, admin.ID, rec.UserID)
+	assert.Contains(t, string(rec.Diff), `"links_dropped":1`)
 }

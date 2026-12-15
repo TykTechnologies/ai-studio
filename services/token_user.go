@@ -103,9 +103,16 @@ func (s *Service) ResolveTokenUser(ctx context.Context, req TokenUserRequest) (*
 	lock.Lock()
 	defer lock.Unlock()
 
-	user, err := s.linkedTokenUser(issuer.ID, req.Subject)
+	user, stale, err := s.linkedTokenUser(&issuer, req.Subject)
 	if err != nil {
 		return nil, err
+	}
+	if stale {
+		// Linked under another value of the issuer (a $SECRET/ issuer URL
+		// whose value changed): the subject id may name someone else.
+		// Neither the linked user nor a new one: an administrator relinks.
+		logger.Warnf("Token user resolution: a subject of token issuer %q is linked under another issuer value; refused until an administrator relinks it", issuer.Slug)
+		return &TokenUserResult{Status: TokenUserNotProvisioned, Reason: fmt.Sprintf("the subject was linked under another value of issuer %q's URL, subject claim or adapter; an administrator relinks it", issuer.Slug)}, nil
 	}
 	created := false
 	if user == nil {
@@ -134,35 +141,44 @@ func (s *Service) ResolveTokenUser(ctx context.Context, req TokenUserRequest) (*
 }
 
 // linkedTokenUser loads the user linked to an issuer's subject, with its
-// groups; nil when there is none.
-func (s *Service) linkedTokenUser(issuerID uint, subject string) (*models.User, error) {
-	link, err := models.FindExternalIdentity(s.DB, issuerID, subject)
+// groups; nil when there is none. stale reports a link made under another
+// key of the issuer (models.UserExternalIdentity.MatchesLinkKey): it
+// resolves to no user, and its user is not returned.
+func (s *Service) linkedTokenUser(issuer *models.TokenIssuer, subject string) (user *models.User, stale bool, err error) {
+	link, err := models.FindExternalIdentity(s.DB, issuer.ID, subject)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	var user models.User
-	err = s.DB.Preload("Groups").First(&user, link.UserID).Error
+	if !link.MatchesLinkKey(issuer) {
+		return nil, true, nil
+	}
+	var u models.User
+	err = s.DB.Preload("Groups").First(&u, link.UserID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		// The user is gone but its link was left (a delete outside
 		// DeleteUser): drop it, so the subject is unlinked.
 		if err := s.DB.Delete(link).Error; err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return &user, nil
+	return &u, false, nil
 }
 
 // provisionTokenUser creates and links the user of an unlinked subject
 // (just-in-time provisioning). It returns a nil user and the reason when
 // the token cannot make one.
 func (s *Service) provisionTokenUser(ctx context.Context, issuer *models.TokenIssuer, req TokenUserRequest) (*models.User, string, error) {
+	key := issuer.LinkKey()
+	if key == "" {
+		return nil, fmt.Sprintf("the URL of issuer %q does not resolve", issuer.Slug), nil
+	}
 	email := strings.TrimSpace(req.Email)
 	if email == "" || !strings.Contains(email, "@") {
 		return nil, fmt.Sprintf("just-in-time provisioning needs an email in the %q claim", issuer.EmailClaim), nil
@@ -201,7 +217,7 @@ func (s *Service) provisionTokenUser(ctx context.Context, issuer *models.TokenIs
 		}
 		return nil, "", fmt.Errorf("provision token user: %w", err)
 	}
-	link := models.UserExternalIdentity{UserID: user.ID, IssuerID: issuer.ID, Subject: req.Subject, Source: models.ExternalIdentityLinkedByJIT}
+	link := models.UserExternalIdentity{UserID: user.ID, IssuerID: issuer.ID, Subject: req.Subject, Source: models.ExternalIdentityLinkedByJIT, IssuerKey: key}
 	if err := s.DB.Model(user).Update("auth_source", models.AuthSourceToken).Error; err != nil {
 		return nil, "", fmt.Errorf("provision token user: %w", err)
 	}
@@ -212,8 +228,8 @@ func (s *Service) provisionTokenUser(ctx context.Context, issuer *models.TokenIs
 		if derr := s.discardTokenUser(user); derr != nil {
 			logger.Errorf("Token user provisioning: could not remove user %d after a lost race: %v", user.ID, derr)
 		}
-		existing, lerr := s.linkedTokenUser(issuer.ID, req.Subject)
-		if lerr != nil || existing == nil {
+		existing, stale, lerr := s.linkedTokenUser(issuer, req.Subject)
+		if lerr != nil || existing == nil || stale {
 			return nil, "", fmt.Errorf("provision token user: %w", err)
 		}
 		return existing, "", nil
@@ -264,6 +280,41 @@ func (s *Service) auditTokenUserCreated(ctx context.Context, issuer *models.Toke
 	}
 	if err := a.Record(ctx, rec); err != nil {
 		logger.Warnf("Token user provisioning: audit record for user %d dropped: %v", user.ID, err)
+	}
+}
+
+// AuditIssuerUserLinksDropped records in the audit trail (a no-op in
+// Community Edition) that an edit of the issuer's URL, subject claim or
+// adapter dropped the user links of its subjects
+// (models.TokenIssuer.AfterUpdate); n is how many went. Nothing is
+// recorded when none did.
+func (s *Service) AuditIssuerUserLinksDropped(ctx context.Context, issuer *models.TokenIssuer, n int64, by uint) {
+	a := s.Audit()
+	if a == nil || n <= 0 {
+		return
+	}
+	id := strconv.FormatUint(uint64(issuer.ID), 10)
+	rec := &models.AuditRecord{
+		RequestID:    fmt.Sprintf("token-issuer-links-%d-%d", issuer.ID, time.Now().UnixNano()),
+		Timestamp:    time.Now().UTC(),
+		UserID:       by,
+		UserEmail:    "system",
+		UserName:     "Token authentication",
+		UserAgent:    "tyk-ai-studio-token-auth",
+		Action:       "User links dropped after an issuer change",
+		Method:       "SYSTEM",
+		URL:          "token-auth://issuers/" + issuer.Slug + "/user-links",
+		Route:        "token-auth/issuer-user-links",
+		Status:       200,
+		ResourceType: "token_issuer",
+		ResourceID:   id,
+		ResourceName: issuer.Name,
+	}
+	if b, err := json.Marshal(map[string]any{"issuer_id": issuer.ID, "issuer": issuer.Slug, "links_dropped": n, "changed_by": by}); err == nil {
+		rec.Diff = models.RawJSON(b)
+	}
+	if err := a.Record(ctx, rec); err != nil {
+		logger.Warnf("Token issuer %d: audit record of %d dropped user link(s) lost: %v", issuer.ID, n, err)
 	}
 }
 
@@ -330,10 +381,15 @@ func (s *Service) LinkUserExternalIdentity(userID, issuerID uint, subject string
 	if user.IsServiceAccount() {
 		return nil, helpers.NewBadRequestError("a service account cannot be linked to a token subject")
 	}
-	if err := s.DB.First(&models.TokenIssuer{}, issuerID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+	var issuer models.TokenIssuer
+	if err := s.DB.First(&issuer, issuerID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, helpers.NewBadRequestError("issuer not found")
 	} else if err != nil {
 		return nil, err
+	}
+	key := issuer.LinkKey()
+	if key == "" {
+		return nil, helpers.NewBadRequestError("the issuer URL does not resolve")
 	}
 	lock := tokenUserLock(issuerID, subject)
 	lock.Lock()
@@ -343,7 +399,7 @@ func (s *Service) LinkUserExternalIdentity(userID, issuerID uint, subject string
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
-	link := &models.UserExternalIdentity{UserID: userID, IssuerID: issuerID, Subject: subject, Source: models.ExternalIdentityLinkedByAdmin}
+	link := &models.UserExternalIdentity{UserID: userID, IssuerID: issuerID, Subject: subject, Source: models.ExternalIdentityLinkedByAdmin, IssuerKey: key}
 	if err := s.DB.Create(link).Error; err != nil {
 		// Linked by another replica since the check.
 		if _, ferr := models.FindExternalIdentity(s.DB, issuerID, subject); ferr == nil {

@@ -2997,6 +2997,7 @@ TABLE user_external_identities
   column issuer_id bigint(int8) nullable=NO precision=64 scale=0
   column subject character varying(varchar) nullable=NO len=255
   column source character varying(varchar) nullable=NO len=16
+  column issuer_key character varying(varchar) nullable=NO len=64 default=''::character varying
 TABLE user_groups
   constraint fk_user_groups_group FOREIGN KEY (group_id) REFERENCES groups(id)
   constraint fk_user_groups_user FOREIGN KEY (user_id) REFERENCES users(id)

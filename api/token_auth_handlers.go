@@ -377,6 +377,9 @@ func (a *API) updateTokenIssuer(c *gin.Context) {
 		respondTokenAuthError(c, err)
 		return
 	}
+	// A changed issuer URL, subject claim or adapter dropped the links of
+	// its subjects (models.TokenIssuer.AfterUpdate).
+	a.service.AuditIssuerUserLinksDropped(c.Request.Context(), issuer, issuer.UserLinksDropped, currentUserID(c))
 	c.JSON(http.StatusOK, gin.H{"data": serializeTokenIssuer(*issuer)})
 }
 

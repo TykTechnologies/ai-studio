@@ -291,3 +291,127 @@ func TestDeleteUserDropsExternalIdentities(t *testing.T) {
 	res := resolve(t, svc, services.TokenUserRequest{IssuerID: issuer.ID, Subject: "00u-jo"})
 	assert.Equal(t, services.TokenUserNotProvisioned, res.Status)
 }
+
+// A disabled issuer is refused whatever its subject's user (here an
+// enabled one).
+func TestResolveTokenUserDisabledIssuer(t *testing.T) {
+	svc, issuer, _ := newTokenUserService(t, nil)
+	erin := newTokenUser(t, svc, "erin@example.com")
+	_, err := svc.LinkUserExternalIdentity(erin.ID, issuer.ID, "00u-erin")
+	require.NoError(t, err)
+	require.Equal(t, services.TokenUserResolved, resolve(t, svc, services.TokenUserRequest{IssuerID: issuer.ID, Subject: "00u-erin"}).Status)
+
+	require.NoError(t, svc.DB.Model(issuer).Update("enabled", false).Error)
+	res := resolve(t, svc, services.TokenUserRequest{IssuerID: issuer.ID, Subject: "00u-erin"})
+	assert.Equal(t, services.TokenUserRefused, res.Status)
+	assert.Equal(t, `issuer "okta" is disabled`, res.Reason)
+}
+
+// A subject linked to a service account (a link made outside
+// LinkUserExternalIdentity, which refuses one) is refused.
+func TestResolveTokenUserServiceAccount(t *testing.T) {
+	svc, issuer, _ := newTokenUserService(t, nil)
+	bot := newTokenUser(t, svc, "bot@example.com")
+	require.NoError(t, svc.DB.Model(bot).Update("account_type", models.AccountTypeService).Error)
+	require.NoError(t, svc.DB.Create(&models.UserExternalIdentity{UserID: bot.ID, IssuerID: issuer.ID, Subject: "00u-bot",
+		Source: models.ExternalIdentityLinkedByAdmin, IssuerKey: issuer.LinkKey()}).Error)
+
+	res := resolve(t, svc, services.TokenUserRequest{IssuerID: issuer.ID, Subject: "00u-bot"})
+	assert.Equal(t, services.TokenUserRefused, res.Status)
+	assert.Equal(t, "the subject is linked to a service account", res.Reason)
+}
+
+// An edit of the issuer URL (literal or reference as written), the subject
+// claim or the adapter drops the links of its subjects in the update: the
+// same subject id may now name someone else. Other edits keep them.
+func TestIssuerEditDropsUserLinks(t *testing.T) {
+	t.Setenv("AI_STUDIO_ENV_REF_ALLOWLIST", "IDP_URL_A,IDP_URL_B")
+	t.Setenv("IDP_URL_A", "https://acme.okta.com")
+	t.Setenv("IDP_URL_B", "https://acme.okta.com")
+	for name, tc := range map[string]struct {
+		from string // issuer URL before the edit ("" keeps the default)
+		edit func(*models.TokenIssuer)
+		drop bool
+	}{
+		"issuer URL":           {edit: func(i *models.TokenIssuer) { i.IssuerURL = "https://other.okta.com" }, drop: true},
+		"issuer URL reference": {from: "$ENV/IDP_URL_A", edit: func(i *models.TokenIssuer) { i.IssuerURL = "$ENV/IDP_URL_B" }, drop: true},
+		"subject claim":        {edit: func(i *models.TokenIssuer) { i.SubjectClaim = "oid" }, drop: true},
+		"adapter":              {edit: func(i *models.TokenIssuer) { i.Adapter = "entra" }, drop: true},
+		"name and provisioning": {edit: func(i *models.TokenIssuer) {
+			i.Name = "Okta (prod)"
+			i.JITProvisioning = true
+			i.Audience = "api://other"
+		}},
+		"enabled": {edit: func(i *models.TokenIssuer) { i.Enabled = false }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, issuer, _ := newTokenUserService(t, func(i *models.TokenIssuer) {
+				if tc.from != "" {
+					i.IssuerURL = tc.from
+				}
+			})
+			frank := newTokenUser(t, svc, "frank@example.com")
+			_, err := svc.LinkUserExternalIdentity(frank.ID, issuer.ID, "00u-frank")
+			require.NoError(t, err)
+
+			var stored models.TokenIssuer
+			require.NoError(t, svc.DB.First(&stored, issuer.ID).Error)
+			tc.edit(&stored)
+			require.NoError(t, svc.DB.Save(&stored).Error)
+
+			links, err := svc.ListUserExternalIdentities(frank.ID)
+			require.NoError(t, err)
+			if !tc.drop {
+				assert.Len(t, links, 1)
+				assert.Zero(t, stored.UserLinksDropped)
+				return
+			}
+			assert.Empty(t, links)
+			assert.EqualValues(t, 1, stored.UserLinksDropped)
+			res := resolve(t, svc, services.TokenUserRequest{IssuerID: issuer.ID, Subject: "00u-frank"})
+			assert.Equal(t, services.TokenUserNotProvisioned, res.Status)
+		})
+	}
+}
+
+// A link remembers the issuer it was made under: when a referenced issuer
+// URL resolves to another value (no edit to catch), the link resolves to
+// no user, and just-in-time provisioning does not replace it. Relinked by
+// an administrator, the subject resolves again.
+func TestResolveTokenUserStaleLink(t *testing.T) {
+	t.Setenv("AI_STUDIO_ENV_REF_ALLOWLIST", "IDP_URL")
+	t.Setenv("IDP_URL", "https://acme.okta.com")
+	svc, issuer, trail := newTokenUserService(t, func(i *models.TokenIssuer) {
+		i.IssuerURL = "$ENV/IDP_URL"
+		i.JITProvisioning = true
+	})
+	gina := newTokenUser(t, svc, "gina@example.com")
+	link, err := svc.LinkUserExternalIdentity(gina.ID, issuer.ID, "00u-gina")
+	require.NoError(t, err)
+	req := services.TokenUserRequest{IssuerID: issuer.ID, Subject: "00u-gina", Email: "new-gina@example.com"}
+	require.Equal(t, services.TokenUserResolved, resolve(t, svc, req).Status)
+
+	t.Setenv("IDP_URL", "https://evil.example.com")
+	res := resolve(t, svc, req)
+	assert.Equal(t, services.TokenUserNotProvisioned, res.Status)
+	assert.Contains(t, res.Reason, "linked under another value")
+	var n int64
+	svc.DB.Model(&models.User{}).Count(&n)
+	assert.EqualValues(t, 1, n, "no user was provisioned in its place")
+	assert.Empty(t, trail.recs)
+
+	require.NoError(t, svc.UnlinkUserExternalIdentity(gina.ID, link.ID))
+	_, err = svc.LinkUserExternalIdentity(gina.ID, issuer.ID, "00u-gina")
+	require.NoError(t, err)
+	res = resolve(t, svc, req)
+	require.Equal(t, services.TokenUserResolved, res.Status)
+	assert.Equal(t, gina.ID, res.User.ID)
+}
+
+// An issuer whose URL does not resolve cannot be linked to.
+func TestLinkUserExternalIdentityUnresolvedIssuer(t *testing.T) {
+	svc, issuer, _ := newTokenUserService(t, func(i *models.TokenIssuer) { i.IssuerURL = "$ENV/NOT_ALLOWED_IDP_URL" })
+	hank := newTokenUser(t, svc, "hank@example.com")
+	_, err := svc.LinkUserExternalIdentity(hank.ID, issuer.ID, "00u-hank")
+	assert.ErrorContains(t, err, "does not resolve")
+}

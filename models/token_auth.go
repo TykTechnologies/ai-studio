@@ -98,6 +98,14 @@ type TokenIssuer struct {
 	GroupsClaim    string          `json:"groups_claim" gorm:"size:255;not null;default:''"`
 	GroupMapping   map[string]uint `json:"group_mapping" gorm:"serializer:json"`
 	DefaultGroupID *uint           `json:"default_group_id"`
+
+	// UserLinksDropped is how many user links the last update of this
+	// value dropped (AfterUpdate), for the caller's audit record. Not
+	// stored.
+	UserLinksDropped int64 `json:"-" gorm:"-"`
+	// linkFieldsBefore holds the stored issuer URL, subject claim and
+	// adapter between BeforeUpdate and AfterUpdate.
+	linkFieldsBefore *[3]string
 }
 
 // Claim name defaults of a new user's email and name (TokenIssuer
@@ -314,6 +322,66 @@ func (i *TokenIssuer) AfterSave(tx *gorm.DB) error {
 		return err
 	}
 	return syncSecretReferences(tx, SecretRefObjectTokenIssuer, fresh.ID, fresh.Name, tokenIssuerSecretValues(&fresh))
+}
+
+// BeforeUpdate notes the stored issuer URL, subject claim and adapter, so
+// AfterUpdate sees whether the update changed what the issuer's subject
+// ids mean.
+func (i *TokenIssuer) BeforeUpdate(tx *gorm.DB) error {
+	i.UserLinksDropped, i.linkFieldsBefore = 0, nil
+	if i.ID == 0 {
+		return nil
+	}
+	f, err := issuerLinkFields(tx, i.ID)
+	if err != nil {
+		return err
+	}
+	i.linkFieldsBefore = f
+	return nil
+}
+
+// AfterUpdate drops the user links of the issuer's subjects, in the
+// update's transaction, when the update changed the issuer URL (the
+// literal or the $SECRET/ reference as written), the subject claim or the
+// adapter: a subject id then names someone else, so an old link would hand
+// that person the linked user. UserLinksDropped says how many went. A
+// referenced value that changes behind an unchanged reference is caught at
+// lookup instead (UserExternalIdentity.MatchesLinkKey).
+func (i *TokenIssuer) AfterUpdate(tx *gorm.DB) error {
+	before := i.linkFieldsBefore
+	i.linkFieldsBefore = nil
+	if before == nil {
+		return nil
+	}
+	after, err := issuerLinkFields(tx, i.ID)
+	if err != nil || after == nil || *after == *before {
+		return err
+	}
+	n, err := dropIssuerExternalIdentities(tx.Session(&gorm.Session{NewDB: true}), i.ID)
+	if err != nil {
+		return err
+	}
+	i.UserLinksDropped = n
+	if n > 0 {
+		logger.Warnf("Token issuer %d: its issuer URL, subject claim or adapter changed; dropped %d user link(s) of its subjects", i.ID, n)
+	}
+	return nil
+}
+
+// issuerLinkFields reads an issuer's stored issuer URL, subject claim and
+// adapter (nil when there is no such row).
+func issuerLinkFields(tx *gorm.DB, id uint) (*[3]string, error) {
+	var stored TokenIssuer
+	err := tx.Session(&gorm.Session{NewDB: true}).
+		Select("id", "issuer_url", "subject_claim", "adapter").
+		Take(&stored, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &[3]string{stored.IssuerURL, stored.SubjectClaim, stored.Adapter}, nil
 }
 
 // AfterDelete drops the issuer's secret references and the user links of

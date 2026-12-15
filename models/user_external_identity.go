@@ -1,7 +1,12 @@
 package models
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"strings"
 	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/secrets"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -21,7 +26,11 @@ const (
 // one user (the unique index on issuer and subject); a user may hold
 // subjects of several issuers. The email is never the key, and a client id
 // is never linked. Rows go with their user (DeleteUser) and their issuer
-// (TokenIssuer.AfterDelete).
+// (TokenIssuer.AfterDelete), and an edit of the issuer's URL, subject claim
+// or adapter drops them (TokenIssuer.AfterUpdate). IssuerKey pins the link
+// to the issuer as it was when linked (TokenIssuer.LinkKey): a link whose
+// key no longer matches the issuer's (a $SECRET/ issuer URL whose value
+// changed) resolves to no user.
 type UserExternalIdentity struct {
 	ID        uint      `json:"id" gorm:"primaryKey"`
 	CreatedAt time.Time `json:"created_at"`
@@ -32,6 +41,8 @@ type UserExternalIdentity struct {
 	Subject  string `json:"subject" gorm:"size:255;not null;uniqueIndex:idx_user_external_identities_subject,priority:2"`
 	// Source is ExternalIdentityLinkedByAdmin or ExternalIdentityLinkedByJIT.
 	Source string `json:"source" gorm:"size:16;not null"`
+	// IssuerKey is the issuer's LinkKey when the link was made.
+	IssuerKey string `json:"-" gorm:"size:64;not null;default:''"`
 }
 
 // TableName is the table's name.
@@ -62,5 +73,34 @@ func DeleteUserExternalIdentities(db *gorm.DB, userID uint) error {
 // DeleteIssuerExternalIdentities deletes all the links of an issuer's
 // subjects.
 func DeleteIssuerExternalIdentities(db *gorm.DB, issuerID uint) error {
-	return db.Where("issuer_id = ?", issuerID).Delete(&UserExternalIdentity{}).Error
+	_, err := dropIssuerExternalIdentities(db, issuerID)
+	return err
+}
+
+func dropIssuerExternalIdentities(db *gorm.DB, issuerID uint) (int64, error) {
+	res := db.Where("issuer_id = ?", issuerID).Delete(&UserExternalIdentity{})
+	return res.RowsAffected, res.Error
+}
+
+// LinkKey identifies what the issuer's subject ids mean: a SHA-256 of the
+// resolved issuer URL (the iss its tokens are verified against), the
+// subject claim and the adapter. A link made under another key names a
+// subject of another issuer and resolves to no user. It is empty when the
+// issuer URL does not resolve; such an issuer cannot be linked to.
+func (i *TokenIssuer) LinkKey() string {
+	iss := strings.TrimSpace(secrets.ResolveRef(i.IssuerURL))
+	if iss == "" || secrets.IsReference(iss) {
+		return ""
+	}
+	c := *i
+	c.ApplyDefaults()
+	sum := sha256.Sum256([]byte(iss + "\x00" + c.SubjectClaim + "\x00" + c.Adapter))
+	return hex.EncodeToString(sum[:])
+}
+
+// MatchesLinkKey reports whether the link was made under the issuer's
+// current key (TokenIssuer.LinkKey). An empty key never matches.
+func (e *UserExternalIdentity) MatchesLinkKey(issuer *TokenIssuer) bool {
+	key := issuer.LinkKey()
+	return key != "" && e.IssuerKey == key
 }
