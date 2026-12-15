@@ -9,6 +9,7 @@ import { generateSlug } from "../../components/wizards/quick-start/utils";
 import {
   TextField,
   Box,
+  CircularProgress,
   FormControl,
   FormHelperText,
   InputLabel,
@@ -653,6 +654,16 @@ const LLMForm = () => {
     }
     setSnackbar({ ...snackbar, open: false });
   };
+
+  // Editing: show the form once the model provider has loaded. Fields shown
+  // earlier would take input that the load then overwrites.
+  if (id && !loaded) {
+    return (
+      <Box sx={{ display: "flex", justifyContent: "center", p: 4 }}>
+        <CircularProgress aria-label="Loading model provider" />
+      </Box>
+    );
+  }
 
   if (managedLocked) {
     return <ManagedReadOnlyNotice managedBy={managedBy} backTo={`/admin/llms/${id}`} />;
