@@ -172,6 +172,8 @@ describe("LLMDetails performance", () => {
 
     const o3 = within(table).getAllByRole("row").find((r) => r.textContent.startsWith("o3"));
     expect(within(o3).getByTestId("model-ttft")).toHaveTextContent("Not enough data");
+    // n on hover: the tooltip's title.
+    expect(within(within(o3).getByTestId("model-ttft")).getByText("Not enough data")).toHaveAttribute("aria-label", "n = 300");
     expect(within(o3).getByTestId("model-error-rate")).toHaveTextContent("0.0%");
   });
 
