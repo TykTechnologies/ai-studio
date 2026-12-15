@@ -316,7 +316,12 @@ const (
 	//     performance_rollup_hours, performance_router_hours and
 	//     performance_rollup_state (new tables; additive). Older code
 	//     ignores them.
-	SchemaVersion          = 70
+	// 71: user resolution of token subjects (contract R12,
+	//     midsommar-clean-znqr.26): user_external_identities (new table)
+	//     and token_issuers jit_provisioning, email_claim, name_claim,
+	//     groups_claim (defaulted), group_mapping and default_group_id
+	//     (nullable); additive. Older code ignores them.
+	SchemaVersion          = 71
 	MinReaderSchemaVersion = 66
 )
 

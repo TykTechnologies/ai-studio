@@ -45,6 +45,7 @@ import CustomSelectBadge from "../common/CustomSelectBadge";
 import { roleBadgeConfigs } from "../groups/utils/roleBadgeConfig";
 import WorkspaceEffectivePermissions from "./WorkspaceEffectivePermissions";
 import UserProjectsSection from "./UserProjectsSection";
+import UserExternalIdentitiesSection from "./UserExternalIdentitiesSection";
 import CollapsibleSection from "../common/CollapsibleSection";
 import Can from "../rbac/Can";
 import { P } from "../../rbac/permissions";
@@ -513,6 +514,7 @@ const UserDetails = () => {
         )}
 
         {isEnterprise && <UserProjectsSection userId={id} />}
+        {isEnterprise && <UserExternalIdentitiesSection userId={id} />}
 
         <Box mt={4} mb={2} display="flex" justifyContent="space-between" alignItems="center">
           <Typography variant="h5" sx={{ color: "black" }}>

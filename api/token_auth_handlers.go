@@ -93,6 +93,23 @@ type TokenIssuerInput struct {
 	// endpoints.
 	CABundle string `json:"ca_bundle"`
 	Enabled  bool   `json:"enabled"`
+	// User resolution (contract R12): a verified subject is the Studio
+	// user linked to it (see /users/{id}/external-identities).
+	// JITProvisioning (off by default) creates a user for an unlinked
+	// subject on its first request, from the EmailClaim and NameClaim
+	// values (empty means email and name); off, the subject is refused
+	// with subject_not_provisioned.
+	JITProvisioning bool   `json:"jit_provisioning"`
+	EmailClaim      string `json:"email_claim"`
+	NameClaim       string `json:"name_claim"`
+	// GroupsClaim, when set, decides the user's teams on every request
+	// as at SSO login: each claim value in GroupMapping gives its team
+	// (group id); with none matched, DefaultGroupID if set; every user
+	// keeps the Default team. Empty leaves teams to Studio's
+	// administration; a mapping or default team needs it.
+	GroupsClaim    string          `json:"groups_claim"`
+	GroupMapping   map[string]uint `json:"group_mapping"`
+	DefaultGroupID *uint           `json:"default_group_id"`
 }
 
 // TokenIssuerResponse is a token issuer. Literal request header values
@@ -184,9 +201,23 @@ func (a *API) bindTokenIssuer(c *gin.Context, stored *models.TokenIssuer) (*mode
 		TenantClaim: in.TenantClaim, ClientIDClaim: in.ClientIDClaim, SubjectClaim: in.SubjectClaim,
 		PermissionsClaim: in.PermissionsClaim, Adapter: in.Adapter, SubjectMode: in.SubjectMode, AdditionalClaims: in.AdditionalClaims,
 		RequestHeaders: headers, CABundle: in.CABundle, Enabled: in.Enabled,
+		JITProvisioning: in.JITProvisioning, EmailClaim: in.EmailClaim, NameClaim: in.NameClaim,
+		GroupsClaim: in.GroupsClaim, GroupMapping: in.GroupMapping, DefaultGroupID: in.DefaultGroupID,
 	}
 	if !requireSecretReadForCredentials(c, tokenIssuerCredentials(stored), tokenIssuerCredentials(issuer)) {
 		return nil, false
+	}
+	// A 0 (no team) is the service's to refuse or clear.
+	if ids := slices.DeleteFunc(issuer.TokenUserGroupIDs(), func(id uint) bool { return id == 0 }); len(ids) > 0 {
+		exist, err := models.ValidateGroupsExist(a.service.DB.WithContext(c.Request.Context()), ids)
+		if err != nil {
+			jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Could not check the groups")
+			return nil, false
+		}
+		if !exist {
+			jsonError(c, http.StatusBadRequest, "Bad Request", "the group mapping or default group names a team that does not exist")
+			return nil, false
+		}
 	}
 	return issuer, true
 }

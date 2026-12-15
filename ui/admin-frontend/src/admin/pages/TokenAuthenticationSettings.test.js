@@ -55,6 +55,7 @@ beforeEach(() => {
     if (url === "/users") return ok([{ id: "3", attributes: { name: "Provisioner", email: "probe-sys@tyk.io" } }]);
     if (url === "/apps") return ok([{ id: "2", attributes: { name: "Billing template" } }, { id: "6", attributes: { name: "Reports template" } }]);
     if (url === "/secrets") return ok([{ id: 1, attributes: { var_name: "IDP_KEY" } }]);
+    if (url === "/groups") return ok([{ id: 7, attributes: { name: "Engineering" } }, { id: 8, attributes: { name: "Everyone" } }]);
     return ok([]);
   });
   apiClient.put.mockImplementation((url, body) => ok(body));
@@ -113,6 +114,36 @@ describe("issuer helpers", () => {
     expect(issuerBody(d).additional_claims).toEqual({ ver: "1", app: "x" });
   });
 
+  it("round-trips the user resolution settings, off by default", () => {
+    const fresh = issuerBody(issuerDraft(null));
+    expect(fresh).toMatchObject({ jit_provisioning: false, groups_claim: "", group_mapping: {}, default_group_id: null });
+    const stored = { ...storedIssuer, jit_provisioning: true, email_claim: "upn", groups_claim: "groups", group_mapping: { "idp-eng": 7 }, default_group_id: 8 };
+    expect(issuerBody(issuerDraft(stored))).toMatchObject({
+      jit_provisioning: true,
+      email_claim: "upn",
+      groups_claim: "groups",
+      group_mapping: { "idp-eng": 7 },
+      default_group_id: 8,
+    });
+  });
+
+  it("validates the group mapping", () => {
+    const base = { ...issuerDraft(null), name: "x", slug: "x", issuer_url: "https://i", audience: "api://gw" };
+    const rows = [
+      { key: "a", name: "eng", value: "7" },
+      { key: "b", name: " eng ", value: "8" },
+      { key: "c", name: "", value: "7" },
+      { key: "d", name: "ops", value: "" },
+    ];
+    expect(validateIssuer({ ...base, groups_claim: "groups", group_mapping: rows })).toEqual({
+      group_1: "This value is already mapped",
+      group_2: "A claim value is required",
+      group_3: "Choose a team",
+    });
+    expect(validateIssuer({ ...base, default_group_id: "8" })).toHaveProperty("groups_claim");
+    expect(validateIssuer({ ...base, groups_claim: "groups", default_group_id: "8" })).toEqual({});
+  });
+
   it("reports an issuer edges cannot use", () => {
     expect(issuerStatus(brokenIssuer)).toMatchObject({ label: "Unusable", color: "error" });
     expect(issuerStatus({ ...storedIssuer, enabled: false })).toMatchObject({ label: "Disabled" });
@@ -154,6 +185,29 @@ describe("Issuers", () => {
       expect.objectContaining({ name: "My IdP", slug: "my-idp", issuer_url: "https://idp.example.com", audience: "api://gw", allow_any_audience: false, adapter: "generic", subject_mode: "auto", request_headers: { "X-Api-Key": "$SECRET/IDP_KEY" }, enabled: true }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("creates an issuer that provisions users and maps their groups to teams", async () => {
+    renderPage();
+    fireEvent.click(within(await issuersSection()).getByRole("button", { name: "Add issuer" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Okta" } });
+    fireEvent.change(within(dialog).getByLabelText("Issuer URL"), { target: { value: "https://acme.okta.com" } });
+    fireEvent.change(within(dialog).getByLabelText("Audience"), { target: { value: "api://gw" } });
+    const users = within(dialog).getByTestId("issuer-user-resolution");
+    fireEvent.click(within(users).getByLabelText("Create a user on first request (just-in-time provisioning)"));
+    fireEvent.change(within(users).getByLabelText("Groups claim"), { target: { value: "groups" } });
+    fireEvent.click(within(users).getByRole("button", { name: "Add mapping" }));
+    fireEvent.change(within(users).getByLabelText("Claim value"), { target: { value: "idp-eng" } });
+    fireEvent.mouseDown(within(users).getByRole("combobox", { name: "Team" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Engineering" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalled());
+    expect(apiClient.post).toHaveBeenCalledWith(
+      "/token-auth/issuers",
+      expect.objectContaining({ slug: "okta", jit_provisioning: true, groups_claim: "groups", group_mapping: { "idp-eng": 7 }, default_group_id: null }),
+    );
   });
 
   it("does not send an issuer with an additional claim named twice", async () => {

@@ -77,13 +77,86 @@ type TokenIssuer struct {
 	CABundle string `json:"ca_bundle" gorm:"type:text"`
 
 	Enabled bool `json:"enabled" gorm:"not null"`
+
+	// User resolution (contract R12). A verified subject of this issuer is
+	// the Studio user linked to it in user_external_identities (its subject
+	// id: sub, or oid for Entra; never the email or the client id).
+	// JITProvisioning creates a user for a subject that has none on its
+	// first request; off, such a subject is refused
+	// (subject_not_provisioned). EmailClaim and NameClaim name the claims a
+	// new user's email and name come from (email and name when empty);
+	// the email is for display only.
+	JITProvisioning bool   `json:"jit_provisioning" gorm:"not null;default:false"`
+	EmailClaim      string `json:"email_claim" gorm:"size:255;not null;default:''"`
+	NameClaim       string `json:"name_claim" gorm:"size:255;not null;default:''"`
+	// GroupsClaim names the claim (dot path) listing the user's groups at
+	// the identity provider. Set, the user's Studio groups (teams) follow
+	// it on every request, as at SSO login (TokenUserGroups): each value
+	// in GroupMapping gives its group; with none matched the user gets
+	// DefaultGroupID, if set; every user keeps the Default group. Empty,
+	// the user's groups are left to Studio's administration.
+	GroupsClaim    string          `json:"groups_claim" gorm:"size:255;not null;default:''"`
+	GroupMapping   map[string]uint `json:"group_mapping" gorm:"serializer:json"`
+	DefaultGroupID *uint           `json:"default_group_id"`
+}
+
+// Claim name defaults of a new user's email and name (TokenIssuer
+// EmailClaim, NameClaim).
+const (
+	DefaultTokenEmailClaim = "email"
+	DefaultTokenNameClaim  = "name"
+)
+
+// ManagesGroups reports whether the issuer's tokens decide its users'
+// groups (a groups claim is set).
+func (i *TokenIssuer) ManagesGroups() bool { return strings.TrimSpace(i.GroupsClaim) != "" }
+
+// TokenUserGroups maps the values of a token's groups claim to Studio
+// group ids, as SSO login maps a profile's group field: each value found
+// in GroupMapping gives its group; when none is found, DefaultGroupID (if
+// set). The caller adds the Default group every user keeps. The result is
+// sorted, without repeats; nil when the issuer does not manage groups.
+func (i *TokenIssuer) TokenUserGroups(values []string) []uint {
+	if !i.ManagesGroups() {
+		return nil
+	}
+	ids := []uint{}
+	for _, v := range values {
+		if id, ok := i.GroupMapping[strings.TrimSpace(v)]; ok {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 && i.DefaultGroupID != nil {
+		ids = append(ids, *i.DefaultGroupID)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
+// TokenUserGroupIDs lists every group id the issuer's group settings name
+// (mapping and default), for the existence and grant checks of a write.
+func (i *TokenIssuer) TokenUserGroupIDs() []uint {
+	var ids []uint
+	for _, id := range i.GroupMapping {
+		ids = append(ids, id)
+	}
+	if i.DefaultGroupID != nil {
+		ids = append(ids, *i.DefaultGroupID)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }
 
 // TableName is the table's name.
 func (TokenIssuer) TableName() string { return "token_issuers" }
 
-// ApplyDefaults fills empty claim names with their defaults.
+// ApplyDefaults fills empty claim names with their defaults, trims the
+// groups claim and clears a default group of 0.
 func (i *TokenIssuer) ApplyDefaults() {
+	i.GroupsClaim = strings.TrimSpace(i.GroupsClaim)
+	if i.DefaultGroupID != nil && *i.DefaultGroupID == 0 {
+		i.DefaultGroupID = nil
+	}
 	for _, f := range []struct {
 		v   *string
 		def string
@@ -94,6 +167,8 @@ func (i *TokenIssuer) ApplyDefaults() {
 		{&i.PermissionsClaim, DefaultTokenPermissionsClaim},
 		{&i.Adapter, tokenauth.AdapterGeneric},
 		{&i.SubjectMode, tokenauth.SubjectModeAuto},
+		{&i.EmailClaim, DefaultTokenEmailClaim},
+		{&i.NameClaim, DefaultTokenNameClaim},
 	} {
 		if strings.TrimSpace(*f.v) == "" {
 			*f.v = f.def
@@ -148,6 +223,9 @@ func (i *TokenIssuer) Validate() error {
 			return errors.New("additional claim names must not be blank")
 		}
 	}
+	if err := i.validateUserResolution(); err != nil {
+		return err
+	}
 	seen := make(map[string]bool, len(i.RequestHeaders))
 	for k := range i.RequestHeaders {
 		if !httpguts.ValidHeaderFieldName(k) {
@@ -158,6 +236,30 @@ func (i *TokenIssuer) Validate() error {
 			return fmt.Errorf("request header %q is given twice (names are case-insensitive)", canon)
 		}
 		seen[canon] = true
+	}
+	return nil
+}
+
+// validateUserResolution checks the user resolution settings as written:
+// claim names not blank, and a group mapping or default group only with a
+// groups claim, mapping values and ids set. (That the groups exist is
+// checked by the API, which reads them.)
+func (i *TokenIssuer) validateUserResolution() error {
+	for name, v := range map[string]string{"email claim": i.EmailClaim, "name claim": i.NameClaim} {
+		if strings.TrimSpace(v) == "" {
+			return fmt.Errorf("%s must not be blank", name)
+		}
+	}
+	if !i.ManagesGroups() && (len(i.GroupMapping) > 0 || i.DefaultGroupID != nil) {
+		return errors.New("a group mapping or default group needs a groups claim")
+	}
+	for v, id := range i.GroupMapping {
+		if strings.TrimSpace(v) == "" || v != strings.TrimSpace(v) {
+			return fmt.Errorf("group mapping value %q must not be blank or start or end with spaces", v)
+		}
+		if id == 0 {
+			return fmt.Errorf("group mapping value %q names no group", v)
+		}
 	}
 	return nil
 }
@@ -214,10 +316,14 @@ func (i *TokenIssuer) AfterSave(tx *gorm.DB) error {
 	return syncSecretReferences(tx, SecretRefObjectTokenIssuer, fresh.ID, fresh.Name, tokenIssuerSecretValues(&fresh))
 }
 
-// AfterDelete drops the issuer's secret references.
+// AfterDelete drops the issuer's secret references and the user links of
+// its subjects (an issuer created later never inherits them).
 func (i *TokenIssuer) AfterDelete(tx *gorm.DB) error {
 	if i.ID == 0 {
 		return nil
+	}
+	if err := DeleteIssuerExternalIdentities(tx, i.ID); err != nil {
+		return err
 	}
 	return clearSecretReferences(tx, SecretRefObjectTokenIssuer, i.ID)
 }

@@ -50,6 +50,7 @@ const (
 	AuthSourceAdmin = "admin" // created by an administrator through the console or API
 	AuthSourceSSO   = "sso"   // provisioned on first login through an identity provider
 	AuthSourceHost  = "host"  // provisioned on first request from a host application Studio is embedded in
+	AuthSourceToken = "token" // provisioned on first request with a verified token (issuer just-in-time provisioning)
 )
 
 // LoginMethod values recorded in LastLoginMethod.
