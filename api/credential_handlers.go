@@ -105,7 +105,7 @@ func (a *API) getCredentialByKeyID(c *gin.Context) {
 }
 
 // @Summary Update a credential
-// @Description Update an existing credential's information
+// @Description Update an existing credential's information. 409 when active is true for a revoked agent App's key (revoked is final).
 // @Tags credentials
 // @Accept json
 // @Produce json
@@ -113,6 +113,7 @@ func (a *API) getCredentialByKeyID(c *gin.Context) {
 // @Param credential body CredentialInput true "Updated credential information"
 // @Success 200 {object} CredentialResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /credentials/{id} [patch]
 // @Security BearerAuth
@@ -168,7 +169,7 @@ func (a *API) updateCredential(c *gin.Context) {
 
 	err = a.service.UpdateCredential(credential)
 	if err != nil {
-		if writeProjectRefusal(c, err) {
+		if writeProjectRefusal(c, err) || writeAgentError(c, err) {
 			return
 		}
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
@@ -321,13 +322,14 @@ func (a *API) deleteCredential(c *gin.Context) {
 }
 
 // @Summary Activate a credential
-// @Description Activate a credential by its ID
+// @Description Activate a credential by its ID. 409 for a revoked agent App's key (revoked is final).
 // @Tags credentials
 // @Accept json
 // @Produce json
 // @Param id path int true "Credential ID"
 // @Success 200 {object} CredentialResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /credentials/{id}/activate [post]
 // @Security BearerAuth
@@ -345,7 +347,7 @@ func (a *API) activateCredential(c *gin.Context) {
 
 	err = a.service.ActivateCredential(uint(id))
 	if err != nil {
-		if writeProjectRefusal(c, err) {
+		if writeProjectRefusal(c, err) || writeAgentError(c, err) {
 			return
 		}
 		c.JSON(http.StatusInternalServerError, ErrorResponse{

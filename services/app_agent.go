@@ -95,25 +95,26 @@ func (s *Service) SetAgentStatus(appID uint, status string, userID uint) (*model
 	if err != nil {
 		return nil, err
 	}
-	var cred models.Credential
-	if app.CredentialID != 0 {
-		if err := s.DB.Select("id", "active", "suspended_reason").First(&cred, app.CredentialID).Error; err != nil {
-			return nil, err
-		}
-	}
+	cred := app.Credential
+	switched := false
 	switch {
-	case cred.ID == 0:
+	case app.CredentialID == 0 || cred.ID == 0:
 	case status != models.AgentStatusActive && cred.Active:
 		if err := s.suspendAppCredential(app, models.CredentialSuspendedAgent, false); err != nil {
 			return nil, err
 		}
+		switched = true
 	case status == models.AgentStatusActive && !cred.Active && cred.SuspendedReason == models.CredentialSuspendedAgent:
 		if err := s.resumeAppCredential(app, false); err != nil {
 			return nil, err
 		}
+		switched = true
 	}
-	if app, err = s.GetAppByID(appID); err != nil {
-		return nil, err
+	if switched {
+		// The event carries the key's new state.
+		if err := s.DB.First(&app.Credential, app.CredentialID).Error; err != nil {
+			return nil, err
+		}
 	}
 	if s.SystemEvents != nil {
 		s.SystemEvents.EmitAppUpdated(app, app.ID, userID)
@@ -139,7 +140,7 @@ var EnterpriseBindingsAvailable = func() bool { return false }
 
 // ListAppBindings returns an App's identity bindings.
 func (s *Service) ListAppBindings(appID uint) ([]models.AppTokenBinding, error) {
-	if _, err := s.GetAppByID(appID); err != nil {
+	if err := s.DB.Select("id").First(&models.App{}, appID).Error; err != nil {
 		return nil, err
 	}
 	return models.ListAppBindings(s.DB, appID)
@@ -193,16 +194,18 @@ func (s *Service) CreateAppBinding(appID uint, b models.AppTokenBinding, userID 
 				return nil, models.ErrBindingNotOwner
 			}
 		}
+	case models.AppBindingSPIFFE, models.AppBindingCIMD:
+		// A SPIFFE ID or CIMD URL resolves to one App only and is approved
+		// at once: only an admin may claim one.
+		if err := s.requireAdminBinding(b.Kind, userID); err != nil {
+			return nil, err
+		}
 	case models.AppBindingTokenSubject, models.AppBindingEntraAgent:
 		// A subject or Entra agent binding makes every token of that
 		// identity act as the App, approved at once: only an admin may
 		// claim one.
-		admin, err := s.callerIsAdmin(userID)
-		if err != nil {
+		if err := s.requireAdminBinding(b.Kind, userID); err != nil {
 			return nil, err
-		}
-		if !admin {
-			return nil, fmt.Errorf("%w: only an admin may bind a %s", models.ErrBindingNotOwner, b.Kind)
 		}
 		var n int64
 		if err := s.DB.Model(&models.TokenIssuer{}).Where("id = ?", b.IssuerID).Count(&n).Error; err != nil {
@@ -228,6 +231,19 @@ func (s *Service) CreateAppBinding(appID uint, b models.AppTokenBinding, userID 
 		s.SystemEvents.EmitAppUpdated(app, app.ID, userID)
 	}
 	return &b, nil
+}
+
+// requireAdminBinding refuses a binding kind that only an admin may add
+// (models.ErrBindingNotOwner, 403).
+func (s *Service) requireAdminBinding(kind string, userID uint) error {
+	admin, err := s.callerIsAdmin(userID)
+	if err != nil {
+		return err
+	}
+	if !admin {
+		return fmt.Errorf("%w: only an admin may add %s bindings", models.ErrBindingNotOwner, kind)
+	}
+	return nil
 }
 
 // callerIsAdmin reports whether the user is an admin (an unknown user is

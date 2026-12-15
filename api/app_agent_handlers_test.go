@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
@@ -201,8 +202,9 @@ func TestCreateAppBinding_OAuthClientOwnership(t *testing.T) {
 }
 
 // POST and DELETE /apps/{id}/bindings for token identities (znqr.11,
-// #1603 review): a token_subject or entra_agent binding is approved at once,
-// so only an admin may add one; the same identity under another tenant of
+// #1603 review; spiffe and cimd znqr.121): a token_subject, entra_agent,
+// spiffe or cimd binding is approved at once, so only an admin may add
+// one; the same token identity under another tenant of
 // the issuer is taken; and the token_client binding is only removed on its
 // own route (its approval flow), never through the bindings sub-resource.
 func TestAppBindings_TokenIdentitiesAdminOnly(t *testing.T) {
@@ -247,10 +249,20 @@ func TestAppBindings_TokenIdentitiesAdminOnly(t *testing.T) {
 	for _, kind := range []string{models.AppBindingTokenSubject, models.AppBindingEntraAgent} {
 		w := bind(writer, writerApp, kind, "t1", "id-"+kind)
 		assert.Equal(t, http.StatusForbidden, w.Code, "%s by a non-admin: %s", kind, w.Body.String())
+		assert.Contains(t, w.Body.String(), "only an admin may add "+kind+" bindings")
+		assert.NotContains(t, w.Body.String(), "a "+kind, "no article before the kind")
 		w = bind(admin, adminApp, kind, "t1", "id-"+kind)
 		assert.Equal(t, http.StatusCreated, w.Code, "%s by an admin: %s", kind, w.Body.String())
 		w = bind(admin, otherApp, kind, "t2", "id-"+kind)
 		assert.Equal(t, http.StatusConflict, w.Code, "%s already bound under another tenant: %s", kind, w.Body.String())
+	}
+	// SPIFFE IDs and CIMD URLs are approved at once too (znqr.121).
+	for kind, value := range map[string]string{models.AppBindingSPIFFE: "spiffe://td/writer", models.AppBindingCIMD: "https://writer.example/c.json"} {
+		w := call(writer, http.MethodPost, writerApp, "", map[string]any{"kind": kind, "value": value})
+		assert.Equal(t, http.StatusForbidden, w.Code, "%s by a non-admin: %s", kind, w.Body.String())
+		assert.Contains(t, w.Body.String(), "only an admin may add "+kind+" bindings")
+		w = call(admin, http.MethodPost, adminApp, "", map[string]any{"kind": kind, "value": value})
+		assert.Equal(t, http.StatusCreated, w.Code, "%s by an admin: %s", kind, w.Body.String())
 	}
 	bs, err := api.service.ListAppBindings(writerApp)
 	require.NoError(t, err)
@@ -266,4 +278,57 @@ func TestAppBindings_TokenIdentitiesAdminOnly(t *testing.T) {
 	var n int64
 	require.NoError(t, db.Model(&models.AppTokenBinding{}).Where("id = ?", tc.ID).Count(&n).Error)
 	assert.Equal(t, int64(1), n, "the token client binding is still there")
+}
+
+// znqr.121, znqr.132: POST /apps/{id}/activate-credential, POST
+// /credentials/{id}/activate and PATCH /credentials/{id} with active=true
+// answer 409 for a revoked agent App; a suspended agent's key may still be
+// switched on.
+func TestActivateCredential_RevokedAgent409(t *testing.T) {
+	api, db := setupTestAPI(t)
+	owner := &models.User{Email: "revoked-api@tyk.io", Name: "Owner", IsAdmin: true}
+	require.NoError(t, db.Create(owner).Error)
+	agent, err := api.service.CreateApp("revoked", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
+	require.NoError(t, err)
+	_, err = api.service.SetAgentStatus(agent.ID, models.AgentStatusRevoked, owner.ID)
+	require.NoError(t, err)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+	c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(agent.ID)}}
+	c.Set("user", owner)
+	api.activateAppCredential(c)
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+
+	// znqr.132: the credential routes refuse it too, and the key stays off.
+	call := func(method string, body string, h func(*gin.Context)) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(method, "/", strings.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(agent.CredentialID)}}
+		c.Set("user", owner)
+		h(c)
+		return w
+	}
+	w = call(http.MethodPost, "", api.activateCredential)
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	w = call(http.MethodPatch, `{"data":{"type":"credentials","attributes":{"active":true}}}`, api.updateCredential)
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	var cred models.Credential
+	require.NoError(t, db.First(&cred, agent.CredentialID).Error)
+	assert.False(t, cred.Active, "the revoked agent's key stays off")
+
+	// A suspended agent's key may still be switched on by an admin.
+	other, err := api.service.CreateApp("suspended", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
+	require.NoError(t, err)
+	_, err = api.service.SetAgentStatus(other.ID, models.AgentStatusSuspended, owner.ID)
+	require.NoError(t, err)
+	agent = other
+	w = call(http.MethodPost, "", api.activateCredential)
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var resumed models.Credential
+	require.NoError(t, db.First(&resumed, other.CredentialID).Error)
+	assert.True(t, resumed.Active)
 }

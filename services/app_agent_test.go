@@ -123,12 +123,21 @@ func TestAgentApps_Bindings(t *testing.T) {
 		assert.Contains(t, err.Error(), "PUT /apps/{id}/token-binding")
 	}
 	EnterpriseBindingsAvailable = func() bool { return true }
-	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingSPIFFE, ClientID: "spiffe://td/agent"}, user.ID)
+	// SPIFFE IDs and CIMD URLs are approved at once, like subjects: only
+	// an admin may claim one (znqr.121).
+	for _, b := range []models.AppTokenBinding{
+		{Kind: models.AppBindingSPIFFE, ClientID: "spiffe://td/agent"},
+		{Kind: models.AppBindingCIMD, ClientID: "https://a.example/c.json"},
+	} {
+		_, err = s.CreateAppBinding(app.ID, b, user.ID)
+		assert.ErrorIs(t, err, models.ErrBindingNotOwner, "%s is for admins", b.Kind)
+	}
+	admin := &models.User{Email: "binder-admin@example.com", Name: "Admin", IsAdmin: true}
+	require.NoError(t, admin.Create(s.DB))
+	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingSPIFFE, ClientID: "spiffe://td/agent"}, admin.ID)
 	require.NoError(t, err)
 	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingTokenSubject, IssuerID: 999, ClientID: "s"}, user.ID)
 	assert.ErrorIs(t, err, models.ErrBindingNotOwner, "subjects are for admins")
-	admin := &models.User{Email: "binder-admin@example.com", Name: "Admin", IsAdmin: true}
-	require.NoError(t, admin.Create(s.DB))
 	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingTokenSubject, IssuerID: 999, ClientID: "s"}, admin.ID)
 	assert.ErrorIs(t, err, models.ErrInvalidBinding, "unknown issuer")
 
@@ -191,4 +200,88 @@ func TestAgentStatus_EnforcedThroughKey(t *testing.T) {
 	assert.ErrorIs(t, err, models.ErrAgentRevoked, "revoke is final")
 	active, _ = key()
 	assert.False(t, active)
+}
+
+// znqr.121: revoked is final for the key too (switching it on by hand is
+// refused); a suspended agent's key may be switched on by hand, which
+// clears its agent_suspended reason.
+func TestAgentStatus_RevokedKeyStaysOff(t *testing.T) {
+	s := setupEmbedderService(t)
+	user := &models.User{Email: "revoked-key@example.com", Name: "Owner"}
+	require.NoError(t, user.Create(s.DB))
+	agent, err := s.CreateApp("revoked", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
+	require.NoError(t, err)
+	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	active := func() bool {
+		var c models.Credential
+		require.NoError(t, s.DB.First(&c, agent.CredentialID).Error)
+		return c.Active
+	}
+
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
+	require.NoError(t, err)
+	require.NoError(t, s.ActivateAppCredential(agent.ID), "a suspended agent's key may be switched on by hand")
+	assert.True(t, active())
+	var cred models.Credential
+	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
+	assert.Empty(t, cred.SuspendedReason, "switched on by hand, the key is no longer off for the suspension")
+
+	// The credential routes switch a suspended agent's key on too, and
+	// clear its reason.
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
+	require.NoError(t, err)
+	require.NoError(t, s.ActivateCredential(agent.CredentialID))
+	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
+	assert.True(t, cred.Active)
+	assert.Empty(t, cred.SuspendedReason)
+
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusRevoked, user.ID)
+	require.NoError(t, err)
+	assert.ErrorIs(t, s.ActivateAppCredential(agent.ID), models.ErrAgentRevoked)
+	assert.False(t, active(), "a revoked agent's key stays off")
+	// znqr.132: nor do the credential routes switch it on.
+	assert.ErrorIs(t, s.ActivateCredential(agent.CredentialID), models.ErrAgentRevoked)
+	assert.False(t, active())
+	cred = models.Credential{}
+	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
+	cred.Active = true
+	assert.ErrorIs(t, s.UpdateCredential(&cred), models.ErrAgentRevoked)
+	assert.False(t, active())
+	// Updating it while it stays off is still allowed.
+	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
+	require.NoError(t, s.UpdateCredential(&cred))
+}
+
+// znqr.121: a reactivation whose key switch is refused keeps the
+// agent_suspended reason, so reactivating again once the cause is gone
+// switches the key back on.
+func TestAgentStatus_ResumeKeepsReasonOnFailure(t *testing.T) {
+	s := setupEmbedderService(t)
+	user := &models.User{Email: "resume-retry@example.com", Name: "Owner"}
+	require.NoError(t, user.Create(s.DB))
+	agent, err := s.CreateApp("retry", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
+	require.NoError(t, err)
+	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
+	require.NoError(t, err)
+
+	// The key switch is refused (require_project is on and the agent is
+	// unpinned): the status is active, the key stays off and keeps its
+	// reason.
+	fp := &fakeProjects{enabled: true, require: true}
+	s.Projects = fp
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, user.ID)
+	require.Error(t, err)
+	var cred models.Credential
+	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
+	assert.False(t, cred.Active)
+	assert.Equal(t, models.CredentialSuspendedAgent, cred.SuspendedReason)
+
+	// Once the cause is gone, reactivating again switches the key on.
+	fp.require = false
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, user.ID)
+	require.NoError(t, err)
+	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
+	assert.True(t, cred.Active, "the retried reactivation resumes the key")
+	assert.Empty(t, cred.SuspendedReason)
 }

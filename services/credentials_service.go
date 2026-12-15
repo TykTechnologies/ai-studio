@@ -55,10 +55,20 @@ func (s *Service) GetCredentialBySecret(secret string) (*models.Credential, erro
 // event names is the one this write replaced.
 //
 // A member App's key follows its membership and is rotated by its member:
-// refused (projects.ErrManagedByProject) here.
+// refused (projects.ErrManagedByProject) here. A revoked agent's key is
+// not switched on (models.ErrAgentRevoked); switching a suspended agent's
+// key on by hand clears its agent_suspended reason.
 func (s *Service) UpdateCredential(credential *models.Credential) error {
 	if err := s.refuseMemberCredential(credential.ID); err != nil {
 		return err
+	}
+	if credential.Active {
+		if err := s.refuseRevokedAgentKey(credential.ID); err != nil {
+			return err
+		}
+		if credential.SuspendedReason == models.CredentialSuspendedAgent {
+			credential.SuspendedReason = ""
+		}
 	}
 	return s.updateCredential(credential)
 }
@@ -122,19 +132,45 @@ func (s *Service) deleteCredential(id uint) error {
 }
 
 // ActivateCredential activates a credential (not a member App's: its key
-// follows its membership).
+// follows its membership; nor a revoked agent's, models.ErrAgentRevoked).
+// Switched on by hand, a suspended agent's key loses its agent_suspended
+// reason.
 func (s *Service) ActivateCredential(id uint) error {
 	if err := s.refuseMemberCredential(id); err != nil {
+		return err
+	}
+	if err := s.refuseRevokedAgentKey(id); err != nil {
 		return err
 	}
 	credential, err := s.GetCredentialByID(id)
 	if err != nil {
 		return err
 	}
+	if credential.SuspendedReason == models.CredentialSuspendedAgent {
+		credential.SuspendedReason = ""
+	}
 	if err := credential.Activate(s.DB); err != nil {
 		return err
 	}
 	s.credentialChanged(credential)
+	return nil
+}
+
+// refuseRevokedAgentKey refuses switching on the key of a revoked agent
+// App (models.ErrAgentRevoked, 409): revoked is final. Every path that
+// switches a credential on goes through it: ActivateCredential,
+// UpdateCredential and activateApp (the App routes, reactivation, the
+// project host and token-client approval).
+func (s *Service) refuseRevokedAgentKey(credentialID uint) error {
+	var n int64
+	if err := s.DB.Model(&models.App{}).
+		Where("credential_id = ? AND kind = ? AND agent_status = ?", credentialID, models.AppKindAgent, models.AgentStatusRevoked).
+		Count(&n).Error; err != nil {
+		return err
+	}
+	if n > 0 {
+		return models.ErrAgentRevoked
+	}
 	return nil
 }
 

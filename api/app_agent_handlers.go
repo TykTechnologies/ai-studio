@@ -202,7 +202,7 @@ func (a *API) listAppBindings(c *gin.Context) {
 // createAppBinding adds an identity binding to an App.
 //
 // @Summary Add an identity binding to an App
-// @Description 409 when the identity is already bound (to this App or another), or the App already has a token_client binding (change that one with PUT /apps/{id}/token-binding). 402 for a token, SPIFFE or CIMD binding in the Community Edition. 403 for an oauth_client binding of a client the caller does not own (admins may bind any client), and for a token_subject or entra_agent binding by anyone but an admin; a subject or Entra agent already bound under another tenant of the issuer is 409.
+// @Description 409 when the identity is already bound (to this App or another), or the App already has a token_client binding (change that one with PUT /apps/{id}/token-binding). 402 for a token, SPIFFE or CIMD binding in the Community Edition. 403 for an oauth_client binding of a client the caller does not own (admins may bind any client), and for a token_subject, entra_agent, spiffe or cimd binding by anyone but an admin; a subject or Entra agent already bound under another tenant of the issuer is 409.
 // @Tags apps
 // @Accept json
 // @Produce json

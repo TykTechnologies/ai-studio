@@ -3892,7 +3892,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Activate the credential associated with an app",
+                "description": "Activate the credential associated with an app. 409 for a revoked agent App (revoked is final).",
                 "consumes": [
                     "application/json"
                 ],
@@ -3918,6 +3918,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -3976,7 +3982,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "409 when the identity is already bound (to this App or another), or the App already has a token_client binding (change that one with PUT /apps/{id}/token-binding). 402 for a token, SPIFFE or CIMD binding in the Community Edition. 403 for an oauth_client binding of a client the caller does not own (admins may bind any client), and for a token_subject or entra_agent binding by anyone but an admin; a subject or Entra agent already bound under another tenant of the issuer is 409.",
+                "description": "409 when the identity is already bound (to this App or another), or the App already has a token_client binding (change that one with PUT /apps/{id}/token-binding). 402 for a token, SPIFFE or CIMD binding in the Community Edition. 403 for an oauth_client binding of a client the caller does not own (admins may bind any client), and for a token_subject, entra_agent, spiffe or cimd binding by anyone but an admin; a subject or Entra agent already bound under another tenant of the issuer is 409.",
                 "consumes": [
                     "application/json"
                 ],
@@ -11651,7 +11657,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Update an existing credential's information",
+                "description": "Update an existing credential's information. 409 when active is true for a revoked agent App's key (revoked is final).",
                 "consumes": [
                     "application/json"
                 ],
@@ -11693,6 +11699,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -11709,7 +11721,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Activate a credential by its ID",
+                "description": "Activate a credential by its ID. 409 for a revoked agent App's key (revoked is final).",
                 "consumes": [
                     "application/json"
                 ],
@@ -11738,6 +11750,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
