@@ -141,6 +141,9 @@ describe("MCPServerRegister", () => {
     fireEvent.click(screen.getByTestId("next"));
     await selectOption("consumer-auth", /OAuth 2.1/);
     fireEvent.change(screen.getByTestId("authorization-servers"), { target: { value: "https://auth.example.com" } });
+    expect(screen.getByTestId("oauth21-validation-note")).toHaveTextContent("opaque tokens is refused");
+    fireEvent.change(screen.getByTestId("token-audience"), { target: { value: " api://orders " } });
+    fireEvent.change(screen.getByTestId("jwt-policy-id"), { target: { value: "pol-1" } });
     fireEvent.click(screen.getByTestId("confirm-no-tags"));
     fireEvent.click(screen.getByTestId("next"));
     await screen.findByTestId("preview");
@@ -149,6 +152,8 @@ describe("MCPServerRegister", () => {
     expect(body.source_api_id).toBe("api-orders");
     expect(body.primitives).toEqual([{ operation_id: "getOrder", method: "GET", path: "/orders/{id}", name: "get_order", description: "Get order" }]);
     expect(body.authorization_servers).toEqual(["https://auth.example.com"]);
+    expect(body.token_audience).toBe("api://orders");
+    expect(body.jwt_policy_id).toBe("pol-1");
     expect(body.upstream_auth_token).toBeUndefined();
   });
 
