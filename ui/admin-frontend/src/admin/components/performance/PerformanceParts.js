@@ -20,6 +20,7 @@ export const PercentileSelector = ({ value, onChange, size = "small" }) => (
     onChange={(_, v) => v != null && onChange(v)}
     aria-label="Percentile"
     data-testid="percentile-selector"
+    sx={{ "& .MuiToggleButton-root": { textTransform: "none", px: 1.5 } }}
   >
     {PERCENTILES.map((p) => (
       <ToggleButton key={p} value={p} aria-label={`p${p}`}>
@@ -45,10 +46,20 @@ export const MetricLabel = ({ label, tooltip, variant = "body2", ...rest }) => (
 
 // MetricValue shows a {value, n} at a percentile: the formatted value
 // with n on hover, or "Not enough data (n = …)" when the value is null
-// below the sample-size rule. It never shows a zero-looking value.
-export const MetricValue = ({ metric, kind, variant = "body2", testId }) => {
+// below the sample-size rule. It never shows a zero-looking value. compact
+// (table cells) says "Not enough data" with n on hover.
+export const MetricValue = ({ metric, kind, variant = "body2", testId, compact = false }) => {
   const n = metric?.n ?? 0;
   const v = metric?.value;
+  if ((v === null || v === undefined) && compact) {
+    return (
+      <Tooltip title={`n = ${formatCount(n)}`}>
+        <Typography component="span" variant="body2" color="text.secondary" data-testid={testId}>
+          Not enough data
+        </Typography>
+      </Tooltip>
+    );
+  }
   if (v === null || v === undefined) {
     return (
       <Typography component="span" variant="body2" color="text.secondary" data-testid={testId}>

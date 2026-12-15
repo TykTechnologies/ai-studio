@@ -667,13 +667,13 @@ const LLMDetails = () => {
                             </StyledTableCell>
                             <StyledTableCell align="right">{formatTokens(row.responseTokens)}</StyledTableCell>
                             <StyledTableCell align="right" data-testid="model-ttft">
-                              {row.perf ? <MetricValue metric={row.perf.metrics?.ttft} kind="latency" /> : "–"}
+                              {row.perf ? <MetricValue metric={row.perf.metrics?.ttft} kind="latency" compact /> : "–"}
                             </StyledTableCell>
                             <StyledTableCell align="right" data-testid="model-output-speed">
-                              {row.perf ? <MetricValue metric={row.perf.metrics?.output_speed} kind="speed" /> : "–"}
+                              {row.perf ? <MetricValue metric={row.perf.metrics?.output_speed} kind="speed" compact /> : "–"}
                             </StyledTableCell>
                             <StyledTableCell align="right" data-testid="model-end-to-end">
-                              {row.perf ? <MetricValue metric={row.perf.metrics?.end_to_end} kind="latency" /> : "–"}
+                              {row.perf ? <MetricValue metric={row.perf.metrics?.end_to_end} kind="latency" compact /> : "–"}
                             </StyledTableCell>
                             <StyledTableCell align="right" data-testid="model-error-rate">
                               {formatRate(row.errorRate)}

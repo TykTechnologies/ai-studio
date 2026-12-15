@@ -112,6 +112,7 @@ const PerformanceTrend = ({ series, metric, onMetricChange, percentile, streamin
           onChange={(_, v) => v && onMetricChange(v)}
           aria-label="Trend metric"
           data-testid="trend-metric"
+          sx={{ "& .MuiToggleButton-root": { textTransform: "none" } }}
         >
           {TREND_METRICS.map((m) => (
             <ToggleButton key={m} value={m} title={tooltipFor(m, series?.window)}>

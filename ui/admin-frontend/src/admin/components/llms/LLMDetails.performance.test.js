@@ -171,7 +171,7 @@ describe("LLMDetails performance", () => {
     expect(modelOrder()).toEqual(["gpt-4o-mini", "gpt-4o", "o3"]);
 
     const o3 = within(table).getAllByRole("row").find((r) => r.textContent.startsWith("o3"));
-    expect(within(o3).getByTestId("model-ttft")).toHaveTextContent("Not enough data (n = 300)");
+    expect(within(o3).getByTestId("model-ttft")).toHaveTextContent("Not enough data");
     expect(within(o3).getByTestId("model-error-rate")).toHaveTextContent("0.0%");
   });
 
