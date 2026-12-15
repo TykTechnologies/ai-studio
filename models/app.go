@@ -301,21 +301,45 @@ func (a *App) List(db *gorm.DB) (Apps, error) {
 	return apps, err
 }
 
+// ErrInvalidAppSort is returned by the App lists for a sort that is not
+// one of AppSortColumns; the API answers it with 400.
+var ErrInvalidAppSort = errors.New("sort must be one of id, name, description, user_id, monthly_budget, workspace_id, kind, is_active, created_at, updated_at, with an optional leading - for descending")
+
+// appSortColumns are the App columns a list may sort by. The sort value
+// reaches ORDER BY, which gorm does not parameterise, so anything else is
+// refused rather than passed through.
+var appSortColumns = map[string]bool{
+	"id": true, "name": true, "description": true, "user_id": true, "monthly_budget": true,
+	"workspace_id": true, "kind": true, "is_active": true, "created_at": true, "updated_at": true,
+}
+
+// AppSortOrder returns the ORDER BY clause for an App list's sort value: a
+// column of appSortColumns with an optional leading '-' for descending,
+// qualified with the apps table so joins stay unambiguous. Empty sorts by id.
+func AppSortOrder(sort string) (string, error) {
+	if sort == "" {
+		return "apps.id ASC", nil
+	}
+	column, direction := sort, "ASC"
+	if column[0] == '-' {
+		column, direction = column[1:], "DESC"
+	}
+	if !appSortColumns[column] {
+		return "", ErrInvalidAppSort
+	}
+	return "apps." + column + " " + direction, nil
+}
+
 // ListWithPagination returns a paginated list of apps
 func (a *Apps) ListWithPagination(db *gorm.DB, pageSize int, pageNumber int, all bool, sort string) (int64, int, error) {
 	var totalCount int64
 	query := db.Model(&App{})
 
-	// Handle sorting
-	if sort != "" {
-		if sort[0] == '-' {
-			query = query.Order(sort[1:] + " DESC")
-		} else {
-			query = query.Order(sort + " ASC")
-		}
-	} else {
-		query = query.Order("id ASC") // Default sort by ID ascending
+	order, err := AppSortOrder(sort)
+	if err != nil {
+		return 0, 0, err
 	}
+	query = query.Order(order)
 
 	if err := query.Count(&totalCount).Error; err != nil {
 		return 0, 0, err
@@ -338,7 +362,7 @@ func (a *Apps) ListWithPagination(db *gorm.DB, pageSize int, pageNumber int, all
 		query = query.Offset(offset).Limit(pageSize)
 	}
 
-	err := query.Preload("Credential").Preload("Datasources").Preload("LLMs").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(a).Error
+	err = query.Preload("Credential").Preload("Datasources").Preload("LLMs").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(a).Error
 	return totalCount, totalPages, err
 }
 
@@ -366,16 +390,11 @@ func (a *Apps) ListWithFilters(db *gorm.DB, pageSize int, pageNumber int, all bo
 		query = query.Where("user_id = ?", *userID)
 	}
 
-	// Handle sorting
-	if sort != "" {
-		if sort[0] == '-' {
-			query = query.Order(sort[1:] + " DESC")
-		} else {
-			query = query.Order(sort + " ASC")
-		}
-	} else {
-		query = query.Order("id ASC") // Default sort by ID ascending
+	order, err := AppSortOrder(sort)
+	if err != nil {
+		return 0, 0, err
 	}
+	query = query.Order(order)
 
 	if err := query.Count(&totalCount).Error; err != nil {
 		return 0, 0, err
@@ -398,7 +417,7 @@ func (a *Apps) ListWithFilters(db *gorm.DB, pageSize int, pageNumber int, all bo
 		query = query.Offset(offset).Limit(pageSize)
 	}
 
-	err := query.Preload("Credential").Preload("Datasources").Preload("LLMs").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(a).Error
+	err = query.Preload("Credential").Preload("Datasources").Preload("LLMs").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(a).Error
 	return totalCount, totalPages, err
 }
 
@@ -407,16 +426,11 @@ func (a *Apps) ListByUserID(db *gorm.DB, userID uint, pageSize int, pageNumber i
 	var totalCount int64
 	query := db.Model(&App{}).Where("user_id = ?", userID)
 
-	// Handle sorting
-	if sort != "" {
-		if sort[0] == '-' {
-			query = query.Order(sort[1:] + " DESC")
-		} else {
-			query = query.Order(sort + " ASC")
-		}
-	} else {
-		query = query.Order("id ASC") // Default sort by ID ascending
+	order, err := AppSortOrder(sort)
+	if err != nil {
+		return 0, 0, err
 	}
+	query = query.Order(order)
 
 	if err := query.Count(&totalCount).Error; err != nil {
 		return 0, 0, err
@@ -435,7 +449,7 @@ func (a *Apps) ListByUserID(db *gorm.DB, userID uint, pageSize int, pageNumber i
 		query = query.Offset(offset).Limit(pageSize)
 	}
 
-	err := query.Preload("Credential").Preload("Datasources").Preload("LLMs").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(a).Error
+	err = query.Preload("Credential").Preload("Datasources").Preload("LLMs").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(a).Error
 	return totalCount, totalPages, err
 }
 
@@ -450,22 +464,11 @@ func (a *Apps) Search(db *gorm.DB, searchTerm string, pageSize int, pageNumber i
 		Where("apps.name LIKE ? OR apps.description LIKE ? OR users.name LIKE ? OR users.email LIKE ?",
 			searchPattern, searchPattern, searchPattern, searchPattern)
 
-	// Handle sorting - prefix with apps. to avoid ambiguity with joined tables
-	if sort != "" {
-		sortField := sort
-		direction := "ASC"
-		if sort[0] == '-' {
-			sortField = sort[1:]
-			direction = "DESC"
-		}
-		// Prefix with apps. for common columns that might exist in joined tables
-		if sortField == "name" || sortField == "id" || sortField == "created_at" || sortField == "updated_at" {
-			sortField = "apps." + sortField
-		}
-		query = query.Order(sortField + " " + direction)
-	} else {
-		query = query.Order("apps.id ASC") // Default sort by ID ascending
+	order, err := AppSortOrder(sort)
+	if err != nil {
+		return 0, 0, err
 	}
+	query = query.Order(order)
 
 	if err := query.Count(&totalCount).Error; err != nil {
 		return 0, 0, err
@@ -484,7 +487,7 @@ func (a *Apps) Search(db *gorm.DB, searchTerm string, pageSize int, pageNumber i
 		query = query.Offset(offset).Limit(pageSize)
 	}
 
-	err := query.Preload("Credential").Preload("Datasources").Preload("LLMs").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(a).Error
+	err = query.Preload("Credential").Preload("Datasources").Preload("LLMs").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(a).Error
 	return totalCount, totalPages, err
 }
 
