@@ -79,13 +79,40 @@ func applyAgentUpdate(app *models.App, o appOptions) error {
 }
 
 // SetAgentStatus suspends, reactivates or revokes an agent App
-// (models.SetAgentStatus) and emits system.app.updated.
+// (models.SetAgentStatus) and emits system.app.updated. It is enforced
+// through the App's key: suspend and revoke switch an active key off
+// (suspended_reason agent_suspended), and reactivate switches it back on
+// only when that is why it is off, so a key an admin switched off stays
+// off. The token client leaves the edges' binding table with the status
+// (liveTokenBindings).
 func (s *Service) SetAgentStatus(appID uint, status string, userID uint) (*models.App, error) {
+	// The status goes first (fail closed: if the key switch fails, the
+	// token client is already refused).
 	if err := models.SetAgentStatus(s.DB, appID, status); err != nil {
 		return nil, err
 	}
 	app, err := s.GetAppByID(appID)
 	if err != nil {
+		return nil, err
+	}
+	var cred models.Credential
+	if app.CredentialID != 0 {
+		if err := s.DB.Select("id", "active", "suspended_reason").First(&cred, app.CredentialID).Error; err != nil {
+			return nil, err
+		}
+	}
+	switch {
+	case cred.ID == 0:
+	case status != models.AgentStatusActive && cred.Active:
+		if err := s.suspendAppCredential(app, models.CredentialSuspendedAgent, false); err != nil {
+			return nil, err
+		}
+	case status == models.AgentStatusActive && !cred.Active && cred.SuspendedReason == models.CredentialSuspendedAgent:
+		if err := s.resumeAppCredential(app, false); err != nil {
+			return nil, err
+		}
+	}
+	if app, err = s.GetAppByID(appID); err != nil {
 		return nil, err
 	}
 	if s.SystemEvents != nil {

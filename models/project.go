@@ -424,6 +424,9 @@ const (
 	CredentialSuspendedMembership        = "membership_suspended"
 	CredentialSuspendedMembershipRemoved = "membership_removed"
 	CredentialSuspendedProjectArchived   = "project_archived"
+	// CredentialSuspendedAgent: the agent App is suspended or revoked
+	// (services.SetAgentStatus); reactivating it switches the key back on.
+	CredentialSuspendedAgent = "agent_suspended"
 )
 
 // ErrManagedByProject refuses a change to a member App outside its

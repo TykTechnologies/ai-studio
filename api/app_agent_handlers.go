@@ -97,7 +97,7 @@ type AgentStatusResponse struct {
 // setAgentStatus returns a handler moving an agent App to status.
 //
 // @Summary Suspend, reactivate or revoke an agent App
-// @Description Records an agent App's status (active, suspended, revoked). NOT ENFORCED YET: the status is stored only. Requests with the App's key or token client are still served after suspend or revoke, because the App's is_active and its credential are unchanged; to stop an agent now, deactivate the App or its credential. Revoked is final (409 afterwards). 400 for an App that is not an agent.
+// @Description Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). 400 for an App that is not an agent.
 // @Tags apps
 // @Produce json
 // @Param id path int true "App ID"

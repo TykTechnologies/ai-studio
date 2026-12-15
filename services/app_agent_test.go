@@ -141,3 +141,54 @@ func TestAgentApps_Bindings(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, bs, 2)
 }
+
+// Agent status is enforced through the App's key (#1603 review): suspend
+// switches an active key off (agent_suspended), reactivate switches it back
+// on, a key an admin switched off stays off through reactivate, and revoke
+// is final.
+func TestAgentStatus_EnforcedThroughKey(t *testing.T) {
+	s := setupEmbedderService(t)
+	user := &models.User{Email: "agent-key@example.com", Name: "Owner"}
+	require.NoError(t, user.Create(s.DB))
+	agent, err := s.CreateApp("keyed", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
+	require.NoError(t, err)
+	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	key := func() (bool, string) {
+		var c models.Credential
+		require.NoError(t, s.DB.First(&c, agent.CredentialID).Error)
+		return c.Active, c.SuspendedReason
+	}
+
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
+	require.NoError(t, err)
+	active, reason := key()
+	assert.False(t, active, "suspend stops the key")
+	assert.Equal(t, models.CredentialSuspendedAgent, reason)
+
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, user.ID)
+	require.NoError(t, err)
+	active, reason = key()
+	assert.True(t, active, "reactivate restores the key")
+	assert.Empty(t, reason)
+
+	// An admin switches the key off by hand while the agent is suspended:
+	// reactivating the agent leaves it off.
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
+	require.NoError(t, err)
+	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	require.NoError(t, s.DeactivateAppCredential(agent.ID))
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, user.ID)
+	require.NoError(t, err)
+	active, _ = key()
+	assert.False(t, active, "reactivate does not undo an admin's deactivation")
+
+	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusRevoked, user.ID)
+	require.NoError(t, err)
+	active, _ = key()
+	assert.False(t, active, "revoke stops the key")
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, user.ID)
+	assert.ErrorIs(t, err, models.ErrAgentRevoked, "revoke is final")
+	active, _ = key()
+	assert.False(t, active)
+}

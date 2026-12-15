@@ -891,6 +891,13 @@ func (s *Service) activateAppCredential(appID uint, projectHost bool) error {
 // app. A member App's key follows its membership: refused
 // (projects.ErrManagedByProject) outside the projects service.
 func (s *Service) DeactivateAppCredential(appID uint) error {
+	// Switched off by hand: reactivating a suspended agent must not switch
+	// it back on (SetAgentStatus resumes only an agent_suspended key).
+	if err := s.DB.Model(&models.Credential{}).
+		Where("id = (?) AND suspended_reason = ?", s.DB.Model(&models.App{}).Select("credential_id").Where("id = ?", appID), models.CredentialSuspendedAgent).
+		Update("suspended_reason", "").Error; err != nil {
+		return err
+	}
 	return s.deactivateAppCredential(appID, false)
 }
 
@@ -909,6 +916,26 @@ func (s *Service) deactivateAppCredential(appID uint, projectHost bool) error {
 	s.syncAppMCPGrants(app.ID)
 	s.appCredentialChanged(app)
 	return s.revokeCredentialOAuthGrants(app.CredentialID)
+}
+
+// suspendAppCredential switches an App's key off for a reason
+// (Credential.SuspendedReason), which resumeAppCredential clears.
+func (s *Service) suspendAppCredential(app *models.App, reason string, projectHost bool) error {
+	if err := s.DB.Model(&models.Credential{}).Where("id = ?", app.CredentialID).
+		Update("suspended_reason", reason).Error; err != nil {
+		return err
+	}
+	return s.deactivateAppCredential(app.ID, projectHost)
+}
+
+// resumeAppCredential clears an App key's suspension reason and switches
+// it back on.
+func (s *Service) resumeAppCredential(app *models.App, projectHost bool) error {
+	if err := s.DB.Model(&models.Credential{}).Where("id = ?", app.CredentialID).
+		Update("suspended_reason", "").Error; err != nil {
+		return err
+	}
+	return s.activateAppCredential(app.ID, projectHost)
 }
 
 // ResetAppBudget resets the budget period for an app by setting the start date to today

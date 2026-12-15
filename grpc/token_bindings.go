@@ -168,7 +168,9 @@ func liveTokenBindings(db *gorm.DB, namespace string, only ...tokenbinding.Key) 
 		Joins("JOIN token_issuers ON token_issuers.id = app_token_bindings.issuer_id").
 		Joins("LEFT JOIN users ON users.id = apps.user_id AND users.deleted_at IS NULL").
 		Where("app_token_bindings.kind = ? AND app_token_bindings.approval_status = ? AND apps.is_active = ? AND token_issuers.enabled = ?", models.AppBindingTokenClient, models.TokenBindingApproved, true, true).
-		Where("(users.id IS NULL OR users.disabled = ?)", false)
+		Where("(users.id IS NULL OR users.disabled = ?)", false).
+		// A suspended or revoked agent App is not served (models.App.AgentUsable).
+		Where("(apps.kind <> ? OR apps.agent_status = ?)", models.AppKindAgent, models.AgentStatusActive)
 	q = q.Where("(apps.namespace = '' OR apps.namespace = ?)", namespace)
 	if len(only) > 0 {
 		const byKey = "app_token_bindings.issuer_id = ? AND app_token_bindings.tenant_id = ? AND app_token_bindings.client_id = ?"
