@@ -2503,6 +2503,12 @@ TABLE token_issuers
   column `request_headers` text
   column `ca_bundle` text
   column `enabled` numeric NOT NULL
+  column `jit_provisioning` numeric NOT NULL DEFAULT false
+  column `email_claim` text NOT NULL DEFAULT ""
+  column `name_claim` text NOT NULL DEFAULT ""
+  column `groups_claim` text NOT NULL DEFAULT ""
+  column `group_mapping` text
+  column `default_group_id` integer
   index CREATE UNIQUE INDEX `idx_token_issuers_slug` ON `token_issuers`(`slug`)
 TABLE tool_call_records
   column `id` integer PRIMARY KEY AUTOINCREMENT
@@ -2759,6 +2765,16 @@ TABLE ui_registry
   constraint CONSTRAINT `fk_ui_registry_plugin` FOREIGN KEY (`plugin_id`) REFERENCES `plugins`(`id`)
   index CREATE INDEX `idx_ui_registry_deleted_at` ON `ui_registry`(`deleted_at`)
   index CREATE INDEX `idx_ui_registry_plugin_id` ON `ui_registry`(`plugin_id`)
+TABLE user_external_identities
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `created_at` datetime
+  column `updated_at` datetime
+  column `user_id` integer NOT NULL
+  column `issuer_id` integer NOT NULL
+  column `subject` text NOT NULL
+  column `source` text NOT NULL
+  index CREATE INDEX `idx_user_external_identities_user_id` ON `user_external_identities`(`user_id`)
+  index CREATE UNIQUE INDEX `idx_user_external_identities_subject` ON `user_external_identities`(`issuer_id`,`subject`)
 TABLE user_groups
   column `group_id` integer
   column `user_id` integer
