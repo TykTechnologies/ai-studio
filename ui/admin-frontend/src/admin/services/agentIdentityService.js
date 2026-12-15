@@ -1,0 +1,77 @@
+import apiClient from "../utils/apiClient";
+
+// Agent identities (TAS-118): agent Apps (GET /apps?kind=agent), their
+// status and identity bindings, and the per-App analytics the detail page
+// shows. Not the Managed Agents plugin feature (agentService.js).
+
+export const AGENT_STATUSES = ["active", "suspended", "revoked"];
+export const ASSURANCE_LEVELS = ["key", "jwt", "delegated", "attested"];
+
+// The status actions and the status each one leads to (POST /apps/:id/<action>).
+export const STATUS_ACTIONS = {
+  suspend: "suspended",
+  reactivate: "active",
+  revoke: "revoked",
+};
+
+// Binding kinds the editor can add. The Community Edition binds the App's
+// key only; token_client has its own panel on the App page.
+export const CE_BINDING_KINDS = ["key"];
+export const ENTERPRISE_BINDING_KINDS = ["key", "oauth_client", "token_subject", "entra_agent", "cimd", "spiffe"];
+export const ISSUER_BINDING_KINDS = ["token_subject", "entra_agent"];
+
+export const BINDING_KIND_LABELS = {
+  key: "API key",
+  token_client: "Token client",
+  token_subject: "Token subject",
+  entra_agent: "Entra agent ID",
+  oauth_client: "OAuth client",
+  cimd: "Client metadata URL",
+  spiffe: "SPIFFE ID",
+};
+
+/** One page of agent Apps: { data, totalCount, totalPages }. */
+export const listAgentApps = async (params) => {
+  const response = await apiClient.get("/apps", { params: { ...params, kind: "agent" } });
+  return {
+    data: response.data?.data || [],
+    totalCount: parseInt(response.headers?.["x-total-count"] || "0", 10),
+    totalPages: parseInt(response.headers?.["x-total-pages"] || "0", 10),
+  };
+};
+
+export const getAgentApp = async (id) => (await apiClient.get(`/apps/${id}`)).data.data;
+
+/** Suspend, reactivate or revoke an agent App; returns the updated App. */
+export const setAgentStatus = async (id, action) => {
+  if (!STATUS_ACTIONS[action]) throw new Error(`unknown agent action ${action}`);
+  return (await apiClient.post(`/apps/${id}/${action}`)).data.data;
+};
+
+export const listBindings = async (id) => (await apiClient.get(`/apps/${id}/bindings`)).data?.data || [];
+
+export const createBinding = async (id, binding) => (await apiClient.post(`/apps/${id}/bindings`, binding)).data;
+
+export const deleteBinding = (id, bindingId) => apiClient.delete(`/apps/${id}/bindings/${bindingId}`);
+
+/** The App's spend this budget period and its allocation (budget). */
+export const getBudgetUsage = async (id) =>
+  (await apiClient.get("/analytics/budget-usage-for-app", { params: { app_id: id } })).data;
+
+const day = (d) => d.toISOString().slice(0, 10);
+
+// How far back "last seen" looks for the App's newest proxy log.
+export const LAST_SEEN_DAYS = 90;
+
+/** The time of the App's newest proxy log in the last LAST_SEEN_DAYS days, or null. */
+export const getLastSeen = async (id, now = new Date()) => {
+  const start = new Date(now.getTime() - LAST_SEEN_DAYS * 24 * 3600 * 1000);
+  const response = await apiClient.get("/analytics/proxy-logs-for-app", {
+    params: { app_id: id, start_date: day(start), end_date: day(now), page: 1, page_size: 1 },
+  });
+  return response.data?.data?.[0]?.attributes?.time_stamp || null;
+};
+
+/** The API's error detail, else the fallback. */
+export const errorDetail = (error, fallback) =>
+  error?.response?.data?.errors?.[0]?.detail || fallback;

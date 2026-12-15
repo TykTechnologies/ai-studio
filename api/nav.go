@@ -149,13 +149,17 @@ func adminNav(in navInputs) []NavItem {
 	// under "Apps & credentials" in gateway-only mode (no portal, no chat).
 	if f("feature_gateway") && !f("feature_portal") && !f("feature_chat") {
 		out = append(out, group("apps-credentials", "Apps & credentials", "grid-2-plus",
-			[]NavItem{page("apps", "Apps", "/admin/apps", r("apps"))}))
+			[]NavItem{
+				page("apps", "Apps", "/admin/apps", r("apps")),
+				page("agent-identities", "Agents", "/admin/agent-identities", r("apps")),
+			}))
 	}
 	if f("feature_portal") {
 		out = append(out,
 			group("ai-portal", "Portal administration", "display",
 				[]NavItem{
 					page("portal-apps", "Apps", "/admin/apps", r("apps")),
+					page("agent-identities", "Agents", "/admin/agent-identities", r("apps")),
 					page("edge-gateways", "Edge Gateways", "/admin/edge-gateways", r("edges")),
 				},
 				when(f("feature_tyk_mcp"), page("mcp-credentials", "MCP credentials", "/admin/mcp-credentials", r("mcp-credentials"))),

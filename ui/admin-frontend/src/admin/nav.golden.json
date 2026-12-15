@@ -177,6 +177,12 @@
           "permission": "apps:read"
         },
         {
+          "id": "agent-identities",
+          "text": "Agents",
+          "path": "/admin/agent-identities",
+          "permission": "apps:read"
+        },
+        {
           "id": "edge-gateways",
           "text": "Edge Gateways",
           "path": "/admin/edge-gateways",
