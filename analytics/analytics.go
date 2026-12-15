@@ -27,13 +27,17 @@ var (
 )
 
 // stampIdentity records on a proxy log and chat record who the request was
-// for and the agent that made it, when an auth plugin said
+// for and the agent that made it, and on the proxy log the identity context
 // (authidentity.Identity, put on the context by the credential validator).
 // Values a writer already set are kept.
 func stampIdentity(ctx context.Context, log *models.ProxyLog, rec *models.LLMChatRecord) {
 	id := authidentity.From(ctx)
 	if id == nil {
 		return
+	}
+	if log != nil && log.Identity == nil {
+		ic := id.IdentityContext
+		log.Identity = &ic
 	}
 	onBehalfOf, actingAgent := id.OnBehalfOf(), id.ActingAgent()
 	if onBehalfOf == "" && actingAgent == "" {

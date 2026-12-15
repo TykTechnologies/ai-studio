@@ -240,7 +240,7 @@ func TestChatNav(t *testing.T) {
 		history: []models.ChatHistoryRecord{{ID: 8, ChatID: 1, SessionID: "a b&c", Name: "Earlier"}},
 		agents:  []models.AgentConfig{{ID: 2, Name: "Zed"}, {ID: 1, Name: "Ada"}},
 	})
-	assert.Equal(t, []string{"Overview", "Chats", "Past Conversations", "Agents"}, labels(nav))
+	assert.Equal(t, []string{"Overview", "Chats", "Past Conversations", "Managed Agents"}, labels(nav))
 	assert.Equal(t, "/chat/1", find(nav, "chat-1").Path)
 	assert.Equal(t, "/chat/1?continue_id=a+b%26c", find(nav, "history-8").Path)
 	assert.Equal(t, []string{"Earlier", "View all conversations"}, labels(find(nav, "past-conversations").Items))

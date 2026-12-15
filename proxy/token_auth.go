@@ -48,6 +48,9 @@ type TokenAuthResult struct {
 	ClientID   string
 	Subject    string // -> on_behalf_of
 	Actor      string // -> acting_agent
+	// Identity is the token's identity context, built by the issuer's
+	// adapter (tokenauth.Result.Identity).
+	Identity *authidentity.IdentityContext
 
 	// Reason is a tokenauth.Reason* for a refusal, for the log, the auth
 	// span and the refusal metric; never sent to the caller.
@@ -137,12 +140,7 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 	tokenAuthSpan(r, res.IssuerSlug, "")
 	log.Debug().Ctx(r.Context()).Uint("app_id", app.ID).Str("issuer", res.IssuerSlug).Str("client_id", res.ClientID).
 		Msg("Token auth: authenticated")
-	cv.completeAuth(w, r, next, app, &AuthIdentity{
-		AppID:   app.ID,
-		Method:  AuthMethodToken,
-		Subject: res.Subject,
-		Claims:  claims,
-	})
+	cv.completeAuth(w, r, next, app, tokenIdentity(app.ID, res, claims))
 	return true
 }
 

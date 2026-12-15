@@ -537,6 +537,8 @@ message TokenIssuerConfig {
   map<string, string> request_headers_encrypted = 12;
   string ca_bundle = 13;       // PEM
   bool enabled = 14;
+  string adapter = 15;         // identity adapter; empty (older hubs): generic
+  string subject_mode = 16;    // auto | always | never; empty (older hubs): auto
 }
 
 // TokenAuthSettingsConfig is the validation and provisioning settings

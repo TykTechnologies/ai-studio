@@ -54,6 +54,15 @@ func TestBindTokenIssuer(t *testing.T) {
 		assert.Equal(t, "s3cret", issuer.RequestHeaders["X-Lit"])
 	})
 
+	t.Run("identity adapter and subject mode", func(t *testing.T) {
+		in := input(nil, "https://idp.example.com")
+		in["adapter"], in["subject_mode"] = "generic", "never"
+		issuer, code := run(noSecrets, nil, in)
+		require.NotNil(t, issuer, code)
+		assert.Equal(t, "generic", issuer.Adapter)
+		assert.Equal(t, "never", issuer.SubjectMode)
+	})
+
 	t.Run("redacted without a stored value is refused", func(t *testing.T) {
 		issuer, code := run(secretReader, nil, input(map[string]string{"X-Key": models.CredentialRedacted}, "https://idp.example.com"))
 		assert.Nil(t, issuer)

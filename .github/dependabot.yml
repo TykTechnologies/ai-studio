@@ -121,6 +121,11 @@ updates:
       time: "05:00"
       timezone: Europe/London
     open-pull-requests-limit: 5
+    ignore:
+      # networkx 3.7 needs Python 3.12; the images are on python:3.11
+      # (TAS-131). Drop this when they move to 3.12.
+      - dependency-name: networkx
+        versions: [">=3.7"]
     groups:
       python-packages:
         applies-to: version-updates

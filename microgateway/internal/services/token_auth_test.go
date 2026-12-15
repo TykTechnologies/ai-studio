@@ -45,6 +45,7 @@ func TestInstalledTokenAuth(t *testing.T) {
 
 	good := &pb.TokenIssuerConfig{Id: 1, Slug: "good", IssuerUrl: "https://idp.example", JwksUri: "https://idp.example/jwks",
 		TenantClaim: "tid", ClientIdClaim: "azp", SubjectClaim: "sub", PermissionsClaim: "permissions", Enabled: true,
+		Adapter: "generic", SubjectMode: "never",
 		RequestHeadersEncrypted: map[string]string{"X-Key": "enc:secret"}}
 	cases := map[string]*pb.TokenIssuerConfig{
 		"unresolved-url":  {Id: 2, Slug: "unresolved-url", IssuerUrl: "$ENV/", JwksUri: "https://idp.example/jwks", Enabled: true},
@@ -70,6 +71,8 @@ func TestInstalledTokenAuth(t *testing.T) {
 			assert.False(t, is.Unusable)
 			assert.Equal(t, "secret", is.RequestHeaders["X-Key"], "decrypted in memory")
 			assert.Equal(t, "azp", is.ClientIDClaim)
+			assert.Equal(t, "generic", is.Adapter)
+			assert.Equal(t, "never", is.SubjectMode)
 			continue
 		}
 		assert.True(t, is.Unusable, is.Slug)

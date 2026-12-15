@@ -43,6 +43,11 @@ type AgentTraceSession struct {
 	// EndUser is the end user the client declared (header or IdP subject).
 	UserID         uint   `gorm:"index:idx_agent_trace_sessions_app_user_started,priority:2" json:"user_id"`
 	EndUser        string `gorm:"size:255" json:"end_user,omitempty"`
+	// OnBehalfOf and ActingAgent are the session's first RFC 8693 subject
+	// and actor from the gateway's identity (contract section 9), as on
+	// proxy_logs: who the calls were for and the agent that made them.
+	OnBehalfOf     string `gorm:"size:255" json:"on_behalf_of,omitempty"`
+	ActingAgent    string `gorm:"size:255" json:"acting_agent,omitempty"`
 	ExternalID     string `gorm:"size:255;index:idx_agent_trace_sessions_app_external,priority:2" json:"external_id,omitempty"` // client-supplied session id
 	ExternalSource string `gorm:"size:64" json:"external_source,omitempty"`                                                     // x-tyk-session-id, helicone, ...
 	Source         string `gorm:"size:16;not null" json:"source"`                                                               // declared | inferred
@@ -165,6 +170,8 @@ type AgentTraceSpan struct {
 
 	CredentialID  string `gorm:"size:128" json:"credential_id,omitempty"` // key/client id, never a secret
 	UserID        uint   `json:"user_id,omitempty"`
+	OnBehalfOf    string `gorm:"size:255" json:"on_behalf_of,omitempty"`  // RFC 8693 subject: who the call was for
+	ActingAgent   string `gorm:"size:255" json:"acting_agent,omitempty"`  // RFC 8693 actor: the agent that made it
 	ResourceType  string `gorm:"size:16" json:"resource_type,omitempty"` // llm | tool | datasource | plugin
 	ResourceID    string `gorm:"size:64" json:"resource_id,omitempty"`   // Studio catalogue id
 	Provider      string `gorm:"size:64" json:"provider,omitempty"`      // gen_ai.provider.name

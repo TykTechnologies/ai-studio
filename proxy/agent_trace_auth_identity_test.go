@@ -67,7 +67,12 @@ func TestAgentTraceAuthIdentity_EveryEventKind(t *testing.T) {
 			require.NotNil(t, rec)
 			ctx = context.WithValue(ctx, "app", app)
 			ctx = authidentity.With(ctx, &authidentity.Identity{
-				AppID: app.ID, Method: authidentity.MethodToken, Subject: "dana@example.test",
+				IdentityContext: authidentity.IdentityContext{
+					AppID:   app.ID,
+					Subject: &authidentity.Principal{ID: "dana@example.test", Verification: authidentity.VerificationVerified},
+					Actor:   &authidentity.Principal{ID: "agent-y", Verification: authidentity.VerificationVerified},
+				},
+				Method: authidentity.MethodToken,
 				Claims: map[string]string{authidentity.ClaimActor: "agent-y"},
 			})
 			r := httptest.NewRequest(http.MethodPost, tc.path, nil).WithContext(ctx)
@@ -82,6 +87,9 @@ func TestAgentTraceAuthIdentity_EveryEventKind(t *testing.T) {
 			assert.Equal(t, app.ID, got.Identity.AppID)
 			assert.Equal(t, "dana@example.test", got.Identity.OnBehalfOf)
 			assert.Equal(t, "agent-y", got.Identity.ActingAgent)
+			require.NotNil(t, got.Identity.Context, "the identity context rides on the event")
+			assert.Equal(t, "dana@example.test", got.Identity.Context.Subject.ID)
+			assert.Equal(t, app.ID, got.Identity.Context.AppID)
 		})
 	}
 }

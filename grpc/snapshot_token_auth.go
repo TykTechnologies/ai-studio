@@ -53,6 +53,8 @@ func (s *ControlServer) snapshotTokenIssuers() ([]*pb.TokenIssuerConfig, error) 
 			TenantClaim:             i.TenantClaim,
 			ClientIdClaim:           i.ClientIDClaim,
 			SubjectClaim:            i.SubjectClaim,
+			Adapter:                 i.Adapter,
+			SubjectMode:             i.SubjectMode,
 			PermissionsClaim:        i.PermissionsClaim,
 			AdditionalClaims:        i.AdditionalClaims,
 			RequestHeadersEncrypted: headers,

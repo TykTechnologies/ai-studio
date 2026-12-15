@@ -22,6 +22,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/dbhold"
 	"github.com/TykTechnologies/midsommar/v2/pkg/fipsinfo"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/authidentitypb"
 	"github.com/TykTechnologies/midsommar/v2/pkg/config"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
@@ -1425,6 +1426,8 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 			// auth plugin said.
 			proxyLogs[i].OnBehalfOf = event.OnBehalfOf
 			proxyLogs[i].ActingAgent = event.ActingAgent
+			// The identity context, bounded (edge values are untrusted).
+			proxyLogs[i].Identity = authidentitypb.FromProto(event.Identity)
 			// The agent tracing link, kept only when well-formed (edge
 			// values are untrusted).
 			proxyLogs[i].TraceSpanID = edgeTraceSpanID(event.TraceSpanId)

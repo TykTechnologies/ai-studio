@@ -9,6 +9,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
@@ -49,7 +50,8 @@ func (f *fakeAuthenticator) Authenticate(_ context.Context, credential string, s
 func TestTokenAuthHook(t *testing.T) {
 	llm := proxy.AuthTarget{Kind: proxy.AuthTargetLLM, ID: 3, Slug: "gpt"}
 	req := httptest.NewRequest(http.MethodPost, "/llm/rest/gpt/v1/chat/completions", nil)
-	accepted := &services.TokenAuthentication{AppID: 9, Result: &tokenauth.Result{IssuerSlug: "idp", TenantID: "t", ClientID: "c", Subject: "s", Actor: "a"}}
+	ident := &authidentity.IdentityContext{Subject: &authidentity.Principal{ID: "s", Verification: authidentity.VerificationVerified}}
+	accepted := &services.TokenAuthentication{AppID: 9, Result: &tokenauth.Result{IssuerSlug: "idp", TenantID: "t", ClientID: "c", Subject: "s", Actor: "a", Identity: ident}}
 
 	t.Run("off", func(t *testing.T) {
 		f := &fakeAuthenticator{}
@@ -59,7 +61,7 @@ func TestTokenAuthHook(t *testing.T) {
 	t.Run("accepted", func(t *testing.T) {
 		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": {IssuerIDs: []uint{4}}}, auth: accepted}
 		res := newTokenAuthHook(f)(req, llm, testJWT)
-		assert.Equal(t, proxy.TokenAuthResult{Outcome: proxy.TokenAuthAccepted, AppID: 9, IssuerSlug: "idp", TenantID: "t", ClientID: "c", Subject: "s", Actor: "a"}, res)
+		assert.Equal(t, proxy.TokenAuthResult{Outcome: proxy.TokenAuthAccepted, AppID: 9, IssuerSlug: "idp", TenantID: "t", ClientID: "c", Subject: "s", Actor: "a", Identity: ident}, res)
 		assert.Equal(t, []string{testJWT}, f.asked)
 		assert.Equal(t, []uint{4}, f.issuersSeen, "the endpoint's accepted issuers")
 	})

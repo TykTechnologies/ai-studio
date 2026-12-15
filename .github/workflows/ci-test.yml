@@ -50,7 +50,13 @@ env:
   # checks only; a maintainer runs the rest by pushing the branch into this
   # repository (see CONTRIBUTING.md). The go-unit-tests matrix repeats this
   # expression, because env is not available there.
-  FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+  # Runs that Dependabot triggers get only Dependabot secrets, so they take
+  # the same CE-only path (TAS-131). The Enterprise and Microgateway EE
+  # builds of a dependency bump are checked once it reaches main, where
+  # govulncheck runs on every build and blocks. A run that a person
+  # triggers on a Dependabot PR (adding the deps-reviewed label, a re-run)
+  # has the secrets and runs everything.
+  FORK_PR: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]') }}
   # pr: pull requests and pushes to main. Go reuses cached test results for
   # packages whose code and test inputs are unchanged (see
   # scripts/stamp-mtimes.sh), and no coverage is collected.
@@ -278,8 +284,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Fork pull requests run CE only (see FORK_PR above).
-        edition: ${{ fromJSON((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && '["ce"]' || '["ce", "ent"]') }}
+        # Fork and Dependabot pull requests run CE only (see FORK_PR above).
+        edition: ${{ fromJSON((github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]')) && '["ce"]' || '["ce", "ent"]') }}
     steps:
       # For the cache trim before "Save Go build cache".
       - name: Record the job start time
@@ -916,7 +922,7 @@ jobs:
             done <<< "$RESULTS"
             echo ""
             if [ "$FORK_PR" = true ]; then
-              echo "Pull request from a fork: the enterprise checks did not run. A maintainer runs them before merging (see CONTRIBUTING.md)."
+              echo "Pull request from a fork, or a run Dependabot triggered: the enterprise checks did not run. For a fork, a maintainer runs them before merging (see CONTRIBUTING.md); a Dependabot bump gets them on main."
               echo ""
             fi
           } >> "$GITHUB_STEP_SUMMARY"

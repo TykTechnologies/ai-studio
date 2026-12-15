@@ -18,7 +18,7 @@ var loopbackMarkers = []string{
 	"X-Tyk-Internal-Hop",
 	"X-Tyk-Failover-Token", "X-Tyk-Failover-Origin", "X-Tyk-Failover-Attempt",
 	"X-Tyk-Router-Origin", "X-Tyk-Router-Kind",
-	"X-Tyk-Auth-App", "X-Tyk-Auth-Method", "X-Tyk-Auth-Plugin", "X-Tyk-Auth-Subject", "X-Tyk-Auth-Claims",
+	"X-Tyk-Auth-App", "X-Tyk-Auth-Method", "X-Tyk-Auth-Plugin", "X-Tyk-Auth-Identity", "X-Tyk-Auth-Subject", "X-Tyk-Auth-Claims",
 }
 
 func innerHopRequest() *http.Request {

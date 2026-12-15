@@ -322,6 +322,7 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 	authenticate := cv.authenticate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Every way in (App key, personal key, token client, auth plugin,
 		// the loopback hand-off) has put the App in the context by now.
+		applyIdentitySources(r)
 		r, refused := cv.resolveProject(w, r)
 		if refused {
 			return
@@ -484,7 +485,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				// The app is what budget, analytics, filters and the plugin hooks read.
 				ctx = context.WithValue(ctx, "app", app)
 				captureApp(ctx, app)
-				ctx = WithAuthIdentity(ctx, &AuthIdentity{AppID: app.ID, Method: AuthMethodOAuth, OAuthUserID: user.ID})
+				ctx = WithAuthIdentity(ctx, oauthIdentity(app, user.ID, oauthClient.ClientID))
 
 				// Tool requests do not fire the post-auth hook, matching the app-secret
 				// branch below, which returns before reaching it.
@@ -527,7 +528,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					// Valid app secret - add app to context like API key flow
 					ctx := context.WithValue(r.Context(), "app", app)
 					captureApp(ctx, app)
-					ctx = WithAuthIdentity(ctx, &AuthIdentity{AppID: app.ID, Method: AuthMethodAppKey})
+					ctx = WithAuthIdentity(ctx, appKeyIdentity(app, cred))
 
 					// For tool requests, validate the app has access to the tool
 					if toolSlug := toolSlugFromPath(r.URL.Path); toolSlug != "" {
@@ -862,7 +863,7 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 	ctx := context.WithValue(r.Context(), "app", app)
 
 	captureApp(ctx, app)
-	ctx = WithAuthIdentity(ctx, &AuthIdentity{AppID: app.ID, Method: AuthMethodAppKey})
+	ctx = WithAuthIdentity(ctx, appKeyIdentity(app, cred))
 	// Note: toolSlug might be already in r.Context() if set before calling this func
 	// but setting it again here from param ensures it's the one CheckAPICredential is using.
 	if toolSlug != "" {

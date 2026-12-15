@@ -274,7 +274,16 @@ const (
 	//     unless it waives it (midsommar-clean-vhgj.37, E-L1; additive).
 	//     Older code ignores it: it accepts any audience from an issuer
 	//     without one, as before.
-	SchemaVersion          = 63
+	// 64: agent_trace_sessions and agent_trace_spans on_behalf_of and
+	//     acting_agent (nullable, additive): agent traces keep the
+	//     gateway's RFC 8693 subject and actor (midsommar-clean-znqr.5,
+	//     TAS-126). Older code ignores them; their end-user purge does not
+	//     match on_behalf_of.
+	// 65: token_issuers.adapter (defaulted 'generic') and subject_mode
+	//     (defaulted 'auto'): the issuer's identity adapter and contract R4
+	//     subject mode (midsommar-clean-znqr.22; additive). Older code
+	//     ignores them and reads the subject and actor as before.
+	SchemaVersion          = 65
 	MinReaderSchemaVersion = 60
 )
 

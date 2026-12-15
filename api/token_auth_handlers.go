@@ -74,10 +74,16 @@ type TokenIssuerInput struct {
 	AllowAnyAudience bool   `json:"allow_any_audience"`
 	// Claim names (dot paths allowed); empty means tid, azp, sub and
 	// permissions.
-	TenantClaim      string            `json:"tenant_claim"`
-	ClientIDClaim    string            `json:"client_id_claim"`
-	SubjectClaim     string            `json:"subject_claim"`
-	PermissionsClaim string            `json:"permissions_claim"`
+	TenantClaim      string `json:"tenant_claim"`
+	ClientIDClaim    string `json:"client_id_claim"`
+	SubjectClaim     string `json:"subject_claim"`
+	PermissionsClaim string `json:"permissions_claim"`
+	// Adapter maps the tokens to the identity context: generic (the
+	// default). SubjectMode says whether a token without an act claim
+	// names a human: auto (the default: when its subject is not the
+	// client), always or never.
+	Adapter          string            `json:"adapter"`
+	SubjectMode      string            `json:"subject_mode"`
 	AdditionalClaims map[string]string `json:"additional_claims"`
 	// RequestHeaders are sent with discovery and JWKS fetches. A value is a
 	// literal (stored encrypted), a reference (needs secrets read), or
@@ -176,7 +182,7 @@ func (a *API) bindTokenIssuer(c *gin.Context, stored *models.TokenIssuer) (*mode
 	issuer := &models.TokenIssuer{
 		Name: in.Name, Slug: in.Slug, IssuerURL: in.IssuerURL, JWKSURI: in.JWKSURI, Audience: in.Audience, AllowAnyAudience: in.AllowAnyAudience,
 		TenantClaim: in.TenantClaim, ClientIDClaim: in.ClientIDClaim, SubjectClaim: in.SubjectClaim,
-		PermissionsClaim: in.PermissionsClaim, AdditionalClaims: in.AdditionalClaims,
+		PermissionsClaim: in.PermissionsClaim, Adapter: in.Adapter, SubjectMode: in.SubjectMode, AdditionalClaims: in.AdditionalClaims,
 		RequestHeaders: headers, CABundle: in.CABundle, Enabled: in.Enabled,
 	}
 	if !requireSecretReadForCredentials(c, tokenIssuerCredentials(stored), tokenIssuerCredentials(issuer)) {

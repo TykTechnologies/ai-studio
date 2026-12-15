@@ -13589,6 +13589,134 @@ const docTemplate = `{
                 }
             }
         },
+        "/edge-tokens": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "List the edge tokens of a namespace, or of every namespace (Community Edition: the default namespace only). Token values are never returned.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "edges"
+                ],
+                "summary": "List edge tokens",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Only this namespace",
+                        "name": "namespace",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.EdgeTokenListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Create a token an edge gateway uses to connect to this hub, bound to one namespace (Community Edition: the default namespace only). The token is in this response only; it cannot be read again.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "edges"
+                ],
+                "summary": "Create an edge token",
+                "parameters": [
+                    {
+                        "description": "Token name and namespace",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.CreateEdgeTokenInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.CreateEdgeTokenResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/edge-tokens/{id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Revoke an edge token. An edge connected with it is disconnected at its next heartbeat and cannot reconnect with it. The token stays listed as revoked.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "edges"
+                ],
+                "summary": "Revoke an edge token",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Edge token ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.EdgeTokenResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/edges": {
             "get": {
                 "security": [
@@ -38294,6 +38422,32 @@ const docTemplate = `{
                 }
             }
         },
+        "api.CreateEdgeTokenInput": {
+            "type": "object",
+            "required": [
+                "name"
+            ],
+            "properties": {
+                "name": {
+                    "type": "string"
+                },
+                "namespace": {
+                    "description": "Namespace the token is for; empty is the default namespace.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.CreateEdgeTokenResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.EdgeTokenResponse"
+                },
+                "token": {
+                    "type": "string"
+                }
+            }
+        },
         "api.CredentialDetail": {
             "description": "Credential detail model",
             "type": "object",
@@ -38792,9 +38946,6 @@ const docTemplate = `{
                         "last_sync_ack": {
                             "type": "string"
                         },
-                        "license_state": {
-                            "type": "string"
-                        },
                         "loaded_checksum": {
                             "type": "string"
                         },
@@ -38806,6 +38957,7 @@ const docTemplate = `{
                             "additionalProperties": true
                         },
                         "namespace": {
+                            "description": "Always \"default\" in CE",
                             "type": "string"
                         },
                         "owner_label": {
@@ -38833,6 +38985,54 @@ const docTemplate = `{
                             "type": "string"
                         },
                         "version": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.EdgeTokenListResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.EdgeTokenResponse"
+                    }
+                }
+            }
+        },
+        "api.EdgeTokenResponse": {
+            "type": "object",
+            "properties": {
+                "attributes": {
+                    "type": "object",
+                    "properties": {
+                        "created_at": {
+                            "type": "string"
+                        },
+                        "created_by": {
+                            "type": "integer"
+                        },
+                        "last_used_at": {
+                            "type": "string"
+                        },
+                        "name": {
+                            "type": "string"
+                        },
+                        "namespace": {
+                            "type": "string"
+                        },
+                        "prefix": {
+                            "type": "string"
+                        },
+                        "revoked_at": {
                             "type": "string"
                         }
                     }
@@ -43688,6 +43888,10 @@ const docTemplate = `{
         "api.TokenIssuerInput": {
             "type": "object",
             "properties": {
+                "adapter": {
+                    "description": "Adapter maps the tokens to the identity context: generic (the\ndefault). SubjectMode says whether a token without an act claim\nnames a human: auto (the default: when its subject is not the\nclient), always or never.",
+                    "type": "string"
+                },
                 "additional_claims": {
                     "type": "object",
                     "additionalProperties": {
@@ -43739,6 +43943,9 @@ const docTemplate = `{
                 "subject_claim": {
                     "type": "string"
                 },
+                "subject_mode": {
+                    "type": "string"
+                },
                 "tenant_claim": {
                     "description": "Claim names (dot paths allowed); empty means tid, azp, sub and\npermissions.",
                     "type": "string"
@@ -43765,6 +43972,10 @@ const docTemplate = `{
         "api.TokenIssuerResponse": {
             "type": "object",
             "properties": {
+                "adapter": {
+                    "description": "Adapter is how the issuer's tokens map to the identity context\n(tokenauth.Adapters); SubjectMode whether a token without an act\nclaim names a human (tokenauth.SubjectModes, contract rule R4).",
+                    "type": "string"
+                },
                 "additional_claims": {
                     "description": "AdditionalClaims must match exactly; names may be dot paths.",
                     "type": "object",
@@ -43829,6 +44040,9 @@ const docTemplate = `{
                     ]
                 },
                 "subject_claim": {
+                    "type": "string"
+                },
+                "subject_mode": {
                     "type": "string"
                 },
                 "tenant_claim": {
@@ -48249,6 +48463,10 @@ const docTemplate = `{
                 "status": {
                     "type": "string"
                 },
+                "submitted_by_user_id": {
+                    "description": "Submitter",
+                    "type": "integer"
+                },
                 "template_body": {
                     "type": "string"
                 },
@@ -50889,6 +51107,10 @@ const docTemplate = `{
                         "$ref": "#/definitions/mcpintrospect.Tool"
                     }
                 },
+                "gateway_overrides": {
+                    "description": "GatewayOverrides is the wizard's \"Advanced: x-tyk-api-gateway\noverrides\": a JSON merge-patch (RFC 7396) applied to the\nx-tyk-api-gateway object Studio renders, for settings the wizard does\nnot model. It may not change what the wizard owns (identity, listen\npath, consumer authentication settings, gateway tags, or where\nrequests go: under upstream only rateLimit, certificatePinning,\nmutualTLS, tlsTransport, preserveHostHeader and preserveTrailingSlash\nmay be set). A Tyk Gateway\nvalidates it in the dry run; a Dashboard validates it on create.",
+                    "type": "object"
+                },
                 "gateway_tags": {
                     "description": "Deployment target (segmented gateways)",
                     "type": "array",
@@ -50963,7 +51185,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "dashboard_validated": {
-                    "description": "DashboardValidated is always false today: Dashboard 5.14 persists dry\nruns instead of validating them, so previews are Studio's own render\nand checks and the Dashboard validates on create or push.",
+                    "description": "DashboardValidated is true only on a Tyk Gateway connection, whose\nnodes validate dry runs. Dashboard 5.14 persists dry runs instead of\nvalidating them, so a Dashboard preview is Studio's own render and\nchecks, and the Dashboard validates on create or push.",
                     "type": "boolean"
                 },
                 "definition": {
@@ -51497,6 +51719,10 @@ const docTemplate = `{
                 },
                 "queue_depth": {
                     "type": "integer"
+                },
+                "require_different_approver": {
+                    "description": "RequireDifferentApprover says the user who submitted a target\n(WebhookTarget.Submitter) may not approve it, so the UI does not offer\nthem Approve. The API sets it from the configuration the service was\nbuilt with.",
+                    "type": "boolean"
                 },
                 "retrying": {
                     "type": "integer"

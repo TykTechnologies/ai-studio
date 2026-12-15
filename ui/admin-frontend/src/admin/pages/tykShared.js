@@ -62,7 +62,20 @@ export const CAPABILITY_LABELS = {
   mcp_dry_run: "Dry-run validation",
   gateway_nodes: "Gateway nodes",
   cluster_shared_redis: "Shared Redis",
+  token_exchange_actor: "Token exchange with actor tokens",
+  mcp_aggregator: "MCP aggregators",
+  remote_tool_overrides: "Remote tool overrides",
+  mcp_2026_07_28: "MCP 2026-07-28",
 };
+
+// TYK_517_FEATURES are the Tyk 5.17 MCP features the connection probe
+// reports. Settings for one are shown only when tykSupports says the
+// connection offers it.
+export const TYK_517_FEATURES = ["token_exchange_actor", "mcp_aggregator", "remote_tool_overrides", "mcp_2026_07_28"];
+
+// tykSupports reports whether a connection's last probe found a capability.
+// Anything but "ok" (no, denied, unverified, not probed) hides the option.
+export const tykSupports = (connection, capability) => connection?.capabilities?.[capability]?.state === "ok";
 
 export const connectionStatusColor = (status, degraded) => {
   if (degraded) return "error";
