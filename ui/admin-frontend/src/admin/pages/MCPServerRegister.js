@@ -31,7 +31,7 @@ import Section from "../components/common/Section";
 import RelationshipPicker from "../components/common/relationship-picker";
 import { TitleBox, ContentBox, PrimaryButton, SecondaryLinkButton, SecondaryOutlineButton } from "../styles/sharedStyles";
 import { apiErrorDetail, preStyle } from "./webhookShared";
-import { TykUpsell, TykDisabledNotice, productName } from "./tykShared";
+import { TykUpsell, TykDisabledNotice, productName, tykSupports } from "./tykShared";
 import { TOOL_VS_MCP_SERVER } from "../components/tools/toolsVsMcpServers";
 import AllowInternalHostSwitch from "../components/common/AllowInternalHostSwitch";
 import WorkspaceSelect from "../components/workspaces/WorkspaceSelect";
@@ -315,7 +315,7 @@ const MCPServerRegister = () => {
   }, []);
 
   const connection = useMemo(() => connections.find((c) => String(c.id) === String(form.connection_id)), [connections, form.connection_id]);
-  const restSupported = connection?.capabilities?.rest_to_mcp_supported?.state === "ok";
+  const restSupported = tykSupports(connection, "rest_to_mcp_supported");
   // "Dashboard" or "Gateway": what the chosen connection talks to. A Tyk
   // OSS Gateway connection has no Dashboard.
   const product = productName(connection?.kind);
