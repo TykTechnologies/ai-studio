@@ -171,18 +171,6 @@ func recorder(t *testing.T) (*tracetest.SpanRecorder, *sdktrace.TracerProvider) 
 	return rec, sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
 }
 
-func TestRecord_Allow(t *testing.T) {
-	rec, tp := recorder(t)
-	_, span := tp.Tracer("t").Start(context.Background(), "hop")
-	Record(span, delegated(), "")
-	span.End()
-
-	got := attrMap(rec.Ended()[0].Attributes())
-	assert.Equal(t, DecisionAllow, got[AttrDecision].AsString())
-	assert.NotContains(t, got, AttrDenyReason)
-	assert.Equal(t, "support-bot", got[AttrActorID].AsString())
-}
-
 func TestRecordDeny(t *testing.T) {
 	rec, tp := recorder(t)
 	_, span := tp.Tracer("t").Start(context.Background(), "hop")
@@ -212,11 +200,9 @@ func TestRecordDeny_NoIdentity(t *testing.T) {
 
 // A span that is not recording (tracing off) gets nothing, and nothing
 // panics on nil inputs.
-func TestRecord_NotRecording(t *testing.T) {
+func TestRecordDeny_NotRecording(t *testing.T) {
 	_, span := sdktrace.NewTracerProvider(sdktrace.WithSampler(sdktrace.NeverSample())).Tracer("t").Start(context.Background(), "hop")
-	Record(span, delegated(), "")
 	RecordDeny(span, delegated(), authidentity.NewError(authidentity.ErrSubjectRequired, ""))
-	Record(nil, delegated(), "")
 	RecordDeny(nil, nil, nil)
 	span.End()
 }

@@ -191,16 +191,6 @@ func KeyValue(name, value string) attribute.KeyValue {
 	return attribute.String(name, value)
 }
 
-// Record puts id's attributes and the allow decision on span, when it is
-// recording.
-func Record(span trace.Span, id *authidentity.Identity, agentName string) {
-	if span == nil || id == nil || !span.IsRecording() {
-		return
-	}
-	span.SetAttributes(Attributes(id, agentName)...)
-	span.SetAttributes(attribute.String(AttrDecision, DecisionAllow))
-}
-
 // RecordDeny marks span with an identity refusal: decision deny and the
 // contract error code as deny_reason (never the detail), plus whatever
 // identity the request had established (id may be nil).
