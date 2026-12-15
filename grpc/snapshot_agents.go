@@ -66,9 +66,10 @@ const AgentSuspendedMessage = authidentity.ErrAgentSuspended
 // match counts: an App of another namespace is answered as an unknown key.
 func (s *ControlServer) suspendedAgentKey(hash, edgeNamespace string) (bool, error) {
 	// Two reads, no join: a credential is only read through its hooks
-	// (models TestCredentialIsOnlyReadThroughItsHooks).
+	// (models TestCredentialIsOnlyReadThroughItsHooks). The secret column
+	// is not read, so nothing is decrypted to answer (as in ValidateToken).
 	var cred models.Credential
-	err := s.db.Where("secret_hash = ?", hash).First(&cred).Error
+	err := s.db.Omit("secret").Where("secret_hash = ?", hash).First(&cred).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
 	}

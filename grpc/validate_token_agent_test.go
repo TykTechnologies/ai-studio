@@ -1,6 +1,8 @@
 package grpc
 
 import (
+	"regexp"
+
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -8,6 +10,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // ValidateToken answers agent_suspended for the key of a suspended or
@@ -48,4 +51,52 @@ func TestControlServer_ValidateToken_SuspendedAgentKey(t *testing.T) {
 	for _, token := range []string{"active-key-off", "other-namespace", "suspended-key-of", "no-such-key"} {
 		assert.Equal(t, "Invalid token", validate(token).ErrorMessage, token)
 	}
+}
+
+// The suspended-key answer reads the credential without its secret column,
+// so nothing is decrypted to give it (TAS-84 znqr.154), and a soft-deleted
+// credential or agent App is answered as an unknown key.
+func TestControlServer_ValidateToken_SuspendedAgentKeyReadsNoSecret(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+
+	agent := func(secret string) (*models.Credential, *models.App) {
+		t.Helper()
+		cred := &models.Credential{KeyID: "kid-" + secret, Secret: secret, Active: true}
+		require.NoError(t, db.Create(cred).Error)
+		app := &models.App{Name: "agent " + secret, IsActive: true, CredentialID: cred.ID, Kind: models.AppKindAgent}
+		require.NoError(t, db.Create(app).Error)
+		require.NoError(t, db.Model(app).UpdateColumn("agent_status", models.AgentStatusSuspended).Error)
+		require.NoError(t, db.Model(cred).UpdateColumn("active", false).Error)
+		return cred, app
+	}
+	agent("suspended-agent-key")
+	goneCred, _ := agent("deleted-credential-key")
+	_, goneApp := agent("deleted-app-key")
+	require.NoError(t, db.Delete(goneCred).Error)
+	require.NoError(t, db.Delete(goneApp).Error)
+
+	var credentialReads []string
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:credential_reads", func(tx *gorm.DB) {
+		if tx.Statement.Table == "credentials" {
+			credentialReads = append(credentialReads, tx.Statement.SQL.String())
+		}
+	}))
+	t.Cleanup(func() { _ = db.Callback().Query().Remove("test:credential_reads") })
+
+	validate := func(token string) string {
+		t.Helper()
+		resp, err := server.ValidateToken(requestCtx("test"), &pb.TokenValidationRequest{Token: token, EdgeId: "edge-001", EdgeNamespace: "test"})
+		require.NoError(t, err)
+		require.False(t, resp.Valid, token)
+		return resp.ErrorMessage
+	}
+	assert.Equal(t, AgentSuspendedMessage, validate("suspended-agent-key"))
+	require.NotEmpty(t, credentialReads)
+	secretColumn := regexp.MustCompile("(?i)[`\"\\s.,(]secret[`\"\\s,)]|\\*")
+	for _, q := range credentialReads {
+		assert.NotRegexp(t, secretColumn, q+" ", "the secret column is not read: %s", q)
+	}
+
+	assert.Equal(t, "Invalid token", validate("deleted-credential-key"), "a soft-deleted credential")
+	assert.Equal(t, "Invalid token", validate("deleted-app-key"), "a soft-deleted agent App")
 }
