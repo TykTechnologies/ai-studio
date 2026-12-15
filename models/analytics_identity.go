@@ -1,0 +1,183 @@
+package models
+
+import (
+	"strconv"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+)
+
+// AnalyticsIdentity holds the identity contract's section 9 fields on an
+// analytics record (ProxyLog, LLMChatRecord, ToolCallRecord, and the edge's
+// analytics event), next to the record's on_behalf_of and acting_agent,
+// which keep their meaning (TAS-84 D2). It is embedded, so its columns sit
+// on each table. Every column is nullable: older rows, and rows written
+// without an identity context, read as having none.
+//
+// IdentityUserID is the contract's user_id: the Studio user the subject
+// resolved to (R12), or the owner of a personal key or OAuth token. The
+// record's own user_id column stays the App owner; the two differ when an
+// agent App or a project App carries a resolved human subject. Exports and
+// the analytics filters name it user_id (IdentityExport).
+//
+// It never holds a token, a key or a raw jti.
+type AnalyticsIdentity struct {
+	OnBehalfOfIssuer    string `gorm:"size:255"`
+	SubjectVerification string `gorm:"size:16"`
+	ActingAgentIssuer   string `gorm:"size:255"`
+	ClientID            string `gorm:"size:255"`
+	// AgentID is the resolved Agent: the id of the App of kind agent; NULL
+	// for any other App.
+	AgentID        *uint `gorm:"index"`
+	IdentityUserID *uint `gorm:"index"`
+	// DelegationMode, Assurance and DelegationDepth are derived from the
+	// identity context (never read from a claim).
+	DelegationMode            string `gorm:"size:16"`
+	Assurance                 string `gorm:"size:16"`
+	CredentialType            string `gorm:"size:16"`
+	DelegationDepth           *int
+	AgentTypeID               string `gorm:"size:255;index"`
+	AgentTypeVersion          string `gorm:"size:255"`
+	AgentTypeSource           string `gorm:"size:16"`
+	ManagedPolicyID           string `gorm:"size:255"`
+	ManagedPolicyVersion      string `gorm:"size:255"`
+	ManagedPolicyVerification string `gorm:"size:16"`
+	SessionID                 string `gorm:"size:255"`
+	IdentityContractVersion   string `gorm:"size:8"`
+}
+
+// identityEnumSize is the width of the short identity columns (verification,
+// assurance, credential type, delegation mode, agent type source).
+const identityEnumSize = 16
+
+// NewAnalyticsIdentity is the section 9 fields of ic, each cut to its column
+// (an issuer, id or session id by BoundTraceIdentity; edge values are
+// untrusted). It is empty for nil. An agent id that is not an App id is
+// dropped rather than stored as something it is not.
+func NewAnalyticsIdentity(ic *authidentity.IdentityContext) AnalyticsIdentity {
+	if ic == nil {
+		return AnalyticsIdentity{}
+	}
+	depth := ic.DelegationDepth()
+	f := AnalyticsIdentity{
+		SubjectVerification:     clampString(string(authidentity.VerificationNone), identityEnumSize),
+		DelegationMode:          clampString(string(ic.DelegationMode()), identityEnumSize),
+		Assurance:               clampString(string(ic.Assurance()), identityEnumSize),
+		CredentialType:          clampString(string(ic.CredentialType), identityEnumSize),
+		DelegationDepth:         &depth,
+		SessionID:               BoundTraceIdentity(ic.SessionID),
+		IdentityContractVersion: authidentity.ContractVersion,
+	}
+	if s := ic.Subject; s != nil && s.ID != "" {
+		f.OnBehalfOfIssuer = BoundTraceIdentity(s.Issuer)
+		f.SubjectVerification = clampString(string(s.Verification), identityEnumSize)
+		if f.SubjectVerification == "" {
+			f.SubjectVerification = string(authidentity.VerificationNone)
+		}
+	}
+	// acting_agent is the actor, else the client (R4): its issuer follows
+	// the same choice; a client carries none.
+	if a := ic.Actor; a != nil && a.ID != "" {
+		f.ActingAgentIssuer = BoundTraceIdentity(a.Issuer)
+	}
+	if c := ic.Client; c != nil {
+		f.ClientID = BoundTraceIdentity(c.ID)
+	}
+	if n, err := strconv.ParseUint(ic.AgentID, 10, 32); err == nil && n != 0 {
+		id := uint(n)
+		f.AgentID = &id
+	}
+	if ic.UserID != 0 {
+		uid := ic.UserID
+		f.IdentityUserID = &uid
+	}
+	if t := ic.AgentType; t != nil && t.ID != "" {
+		f.AgentTypeID = BoundTraceIdentity(t.ID)
+		f.AgentTypeVersion = BoundTraceIdentity(t.Version)
+		f.AgentTypeSource = clampString(string(t.Source), identityEnumSize)
+	}
+	if m := ic.ManagedPolicy; m != nil && m.ID != "" {
+		f.ManagedPolicyID = BoundTraceIdentity(m.ID)
+		f.ManagedPolicyVersion = BoundTraceIdentity(m.Version)
+		f.ManagedPolicyVerification = clampString(string(m.Verification), identityEnumSize)
+	}
+	return f
+}
+
+// Recorded reports whether the fields were written from an identity
+// context (identity_contract_version is set on every such row).
+func (f *AnalyticsIdentity) Recorded() bool {
+	return f != nil && f.IdentityContractVersion != ""
+}
+
+// IdentityExport is a record's section 9 identity in the contract's field
+// names, for API responses: the identity object. UserID is
+// identity_user_id (the record's own user_id is the App owner).
+type IdentityExport struct {
+	OnBehalfOf                string `json:"on_behalf_of,omitempty"`
+	OnBehalfOfIssuer          string `json:"on_behalf_of_issuer,omitempty"`
+	SubjectVerification       string `json:"subject_verification,omitempty"`
+	ActingAgent               string `json:"acting_agent,omitempty"`
+	ActingAgentIssuer         string `json:"acting_agent_issuer,omitempty"`
+	ClientID                  string `json:"client_id,omitempty"`
+	AgentID                   string `json:"agent_id,omitempty"`
+	AppID                     string `json:"app_id,omitempty"`
+	UserID                    string `json:"user_id,omitempty"`
+	DelegationMode            string `json:"delegation_mode,omitempty"`
+	Assurance                 string `json:"assurance,omitempty"`
+	CredentialType            string `json:"credential_type,omitempty"`
+	DelegationDepth           *int   `json:"delegation_depth,omitempty"`
+	AgentTypeID               string `json:"agent_type_id,omitempty"`
+	AgentTypeVersion          string `json:"agent_type_version,omitempty"`
+	AgentTypeSource           string `json:"agent_type_source,omitempty"`
+	ManagedPolicyID           string `json:"managed_policy_id,omitempty"`
+	ManagedPolicyVersion      string `json:"managed_policy_version,omitempty"`
+	ManagedPolicyVerification string `json:"managed_policy_verification,omitempty"`
+	SessionID                 string `json:"session_id,omitempty"`
+	IdentityContractVersion   string `json:"identity_contract_version"`
+}
+
+// Export is the identity object of a record with these fields and its
+// on_behalf_of, acting_agent and App; nil for a record written without an
+// identity context.
+func (f *AnalyticsIdentity) Export(onBehalfOf, actingAgent string, appID uint) *IdentityExport {
+	if !f.Recorded() {
+		return nil
+	}
+	return &IdentityExport{
+		OnBehalfOf:                onBehalfOf,
+		OnBehalfOfIssuer:          f.OnBehalfOfIssuer,
+		SubjectVerification:       f.SubjectVerification,
+		ActingAgent:               actingAgent,
+		ActingAgentIssuer:         f.ActingAgentIssuer,
+		ClientID:                  f.ClientID,
+		AgentID:                   uintPtrString(f.AgentID),
+		AppID:                     uintString(appID),
+		UserID:                    uintPtrString(f.IdentityUserID),
+		DelegationMode:            f.DelegationMode,
+		Assurance:                 f.Assurance,
+		CredentialType:            f.CredentialType,
+		DelegationDepth:           f.DelegationDepth,
+		AgentTypeID:               f.AgentTypeID,
+		AgentTypeVersion:          f.AgentTypeVersion,
+		AgentTypeSource:           f.AgentTypeSource,
+		ManagedPolicyID:           f.ManagedPolicyID,
+		ManagedPolicyVersion:      f.ManagedPolicyVersion,
+		ManagedPolicyVerification: f.ManagedPolicyVerification,
+		SessionID:                 f.SessionID,
+		IdentityContractVersion:   f.IdentityContractVersion,
+	}
+}
+
+func uintPtrString(p *uint) string {
+	if p == nil {
+		return ""
+	}
+	return uintString(*p)
+}
+
+func uintString(n uint) string {
+	if n == 0 {
+		return ""
+	}
+	return strconv.FormatUint(uint64(n), 10)
+}

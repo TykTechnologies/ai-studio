@@ -188,7 +188,7 @@ func TestAnalyticsWriterRetentionDeletesInChunks(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		rows = append(rows, &database.AnalyticsEvent{RequestID: fmt.Sprintf("new-%d", i), AppID: 1, TimeStamp: time.Now(), CreatedAt: time.Now()})
 	}
-	require.NoError(t, db.CreateInBatches(rows, 500).Error)
+	require.NoError(t, db.CreateInBatches(rows, 100).Error)
 
 	w := NewAnalyticsWriter(wdb, 10, 500, time.Hour)
 	w.SetRetention(func() int { return 7 })

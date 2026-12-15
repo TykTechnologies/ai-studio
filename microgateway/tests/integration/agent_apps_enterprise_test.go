@@ -18,6 +18,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -78,6 +79,18 @@ func TestAgentApps_EndToEnd(t *testing.T) {
 	status, body, _ = send(token)
 	require.Equal(t, http.StatusOK, status, "a token client bound to an agent App: %s", body)
 
+	// The analytics rows name the agent App each request was resolved to
+	// (contract section 9 agent_id): the agent App's own key, and the token
+	// client bound to agent App 7.
+	keyEv := waitForAgentEvent(t, edge.db, 9)
+	assert.Equal(t, "key", keyEv.Assurance)
+	assert.Equal(t, "app_secret", keyEv.CredentialType)
+	assert.Equal(t, "1", keyEv.IdentityContractVersion)
+	tokEv := waitForAgentEvent(t, edge.db, 7)
+	assert.Equal(t, "client-a", tokEv.ClientID)
+	assert.Equal(t, "jwt", tokEv.CredentialType)
+	assert.Equal(t, "alice@example.test", tokEv.OnBehalfOf)
+
 	// Suspending App 9 reaches the edge with the next sync; App 7 is
 	// unaffected.
 	resync(models.AgentStatusActive, models.AgentStatusSuspended, false)
@@ -106,4 +119,18 @@ func TestAgentApps_EndToEnd(t *testing.T) {
 	assert.Contains(t, body, "invalid_token")
 	assert.NotContains(t, body, "subject_is_agent", "the reason stays in the log")
 	assert.Zero(t, upstream)
+}
+
+// waitForAgentEvent polls the edge analytics for an event recorded for the
+// agent App agentID.
+func waitForAgentEvent(t *testing.T, db *gorm.DB, agentID uint) mgwdb.AnalyticsEvent {
+	t.Helper()
+	var ev mgwdb.AnalyticsEvent
+	require.Eventually(t, func() bool {
+		return db.Where("agent_id = ?", agentID).First(&ev).Error == nil
+	}, 15*time.Second, 100*time.Millisecond, "no analytics event for agent App %d", agentID)
+	require.NotNil(t, ev.AgentID)
+	assert.Equal(t, agentID, *ev.AgentID)
+	assert.Equal(t, agentID, ev.AppID)
+	return ev
 }

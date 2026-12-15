@@ -1157,8 +1157,11 @@ TABLE llm_chat_log_entries
   column session_id text(text) nullable=YES
 TABLE llm_chat_records
   constraint llm_chat_records_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_llm_chat_records_agent_id ON llm_chat_records USING btree (agent_id)
+  index CREATE INDEX idx_llm_chat_records_agent_type_id ON llm_chat_records USING btree (agent_type_id)
   index CREATE INDEX idx_llm_chat_records_app_time ON llm_chat_records USING btree (app_id, time_stamp)
   index CREATE INDEX idx_llm_chat_records_deleted_at ON llm_chat_records USING btree (deleted_at)
+  index CREATE INDEX idx_llm_chat_records_identity_user_id ON llm_chat_records USING btree (identity_user_id)
   index CREATE INDEX idx_llm_chat_records_kind_time ON llm_chat_records USING btree (request_kind, time_stamp)
   index CREATE INDEX idx_llm_chat_records_llm_time ON llm_chat_records USING btree (llm_id, time_stamp)
   index CREATE INDEX idx_llm_chat_records_project_time ON llm_chat_records USING btree (project_id, time_stamp)
@@ -1195,6 +1198,24 @@ TABLE llm_chat_records
   column budget_code character varying(varchar) nullable=YES len=64
   column on_behalf_of character varying(varchar) nullable=YES len=255
   column acting_agent character varying(varchar) nullable=YES len=255
+  column on_behalf_of_issuer character varying(varchar) nullable=YES len=255
+  column subject_verification character varying(varchar) nullable=YES len=16
+  column acting_agent_issuer character varying(varchar) nullable=YES len=255
+  column client_id character varying(varchar) nullable=YES len=255
+  column agent_id bigint(int8) nullable=YES precision=64 scale=0
+  column identity_user_id bigint(int8) nullable=YES precision=64 scale=0
+  column delegation_mode character varying(varchar) nullable=YES len=16
+  column assurance character varying(varchar) nullable=YES len=16
+  column credential_type character varying(varchar) nullable=YES len=16
+  column delegation_depth bigint(int8) nullable=YES precision=64 scale=0
+  column agent_type_id character varying(varchar) nullable=YES len=255
+  column agent_type_version character varying(varchar) nullable=YES len=255
+  column agent_type_source character varying(varchar) nullable=YES len=16
+  column managed_policy_id character varying(varchar) nullable=YES len=255
+  column managed_policy_version character varying(varchar) nullable=YES len=255
+  column managed_policy_verification character varying(varchar) nullable=YES len=16
+  column session_id character varying(varchar) nullable=YES len=255
+  column identity_contract_version character varying(varchar) nullable=YES len=8
   column request_kind character varying(varchar) nullable=YES len=16 default=''::character varying
   column decision_questions bigint(int8) nullable=YES precision=64 scale=0
   column decision_refusals bigint(int8) nullable=YES precision=64 scale=0
@@ -2220,11 +2241,14 @@ TABLE proxy_log_exports
   column error_message text(text) nullable=YES
 TABLE proxy_logs
   constraint proxy_logs_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_proxy_logs_agent_id ON proxy_logs USING btree (agent_id)
+  index CREATE INDEX idx_proxy_logs_agent_type_id ON proxy_logs USING btree (agent_type_id)
   index CREATE INDEX idx_proxy_logs_app_code_time ON proxy_logs USING btree (app_id, response_code, time_stamp)
   index CREATE INDEX idx_proxy_logs_app_time ON proxy_logs USING btree (app_id, time_stamp)
   index CREATE INDEX idx_proxy_logs_code ON proxy_logs USING btree (response_code)
   index CREATE INDEX idx_proxy_logs_deleted_at ON proxy_logs USING btree (deleted_at)
   index CREATE INDEX idx_proxy_logs_failover_from ON proxy_logs USING btree (failover_from_llm_id)
+  index CREATE INDEX idx_proxy_logs_identity_user_id ON proxy_logs USING btree (identity_user_id)
   index CREATE INDEX idx_proxy_logs_llm_time ON proxy_logs USING btree (llm_id, time_stamp)
   index CREATE INDEX idx_proxy_logs_request_id ON proxy_logs USING btree (request_id)
   index CREATE INDEX idx_proxy_logs_request_kind ON proxy_logs USING btree (request_kind)
@@ -2262,6 +2286,24 @@ TABLE proxy_logs
   column shadow_route text(text) nullable=YES
   column on_behalf_of character varying(varchar) nullable=YES len=255
   column acting_agent character varying(varchar) nullable=YES len=255
+  column on_behalf_of_issuer character varying(varchar) nullable=YES len=255
+  column subject_verification character varying(varchar) nullable=YES len=16
+  column acting_agent_issuer character varying(varchar) nullable=YES len=255
+  column client_id character varying(varchar) nullable=YES len=255
+  column agent_id bigint(int8) nullable=YES precision=64 scale=0
+  column identity_user_id bigint(int8) nullable=YES precision=64 scale=0
+  column delegation_mode character varying(varchar) nullable=YES len=16
+  column assurance character varying(varchar) nullable=YES len=16
+  column credential_type character varying(varchar) nullable=YES len=16
+  column delegation_depth bigint(int8) nullable=YES precision=64 scale=0
+  column agent_type_id character varying(varchar) nullable=YES len=255
+  column agent_type_version character varying(varchar) nullable=YES len=255
+  column agent_type_source character varying(varchar) nullable=YES len=16
+  column managed_policy_id character varying(varchar) nullable=YES len=255
+  column managed_policy_version character varying(varchar) nullable=YES len=255
+  column managed_policy_verification character varying(varchar) nullable=YES len=16
+  column session_id character varying(varchar) nullable=YES len=255
+  column identity_contract_version character varying(varchar) nullable=YES len=8
   column request_kind character varying(varchar) nullable=YES len=16 default=''::character varying
   column service_tier character varying(varchar) nullable=YES len=32
   column trace_span_id character varying(varchar) nullable=YES len=16
@@ -2772,7 +2814,11 @@ TABLE token_issuers
   column default_group_id bigint(int8) nullable=YES precision=64 scale=0
 TABLE tool_call_records
   constraint tool_call_records_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_tool_call_records_agent_id ON tool_call_records USING btree (agent_id)
+  index CREATE INDEX idx_tool_call_records_agent_type_id ON tool_call_records USING btree (agent_type_id)
+  index CREATE INDEX idx_tool_call_records_app_id ON tool_call_records USING btree (app_id)
   index CREATE INDEX idx_tool_call_records_deleted_at ON tool_call_records USING btree (deleted_at)
+  index CREATE INDEX idx_tool_call_records_identity_user_id ON tool_call_records USING btree (identity_user_id)
   index CREATE UNIQUE INDEX tool_call_records_pkey ON tool_call_records USING btree (id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('tool_call_records_id_seq'::regclass)
   column created_at timestamp with time zone(timestamptz) nullable=YES
@@ -2782,6 +2828,27 @@ TABLE tool_call_records
   column name text(text) nullable=YES
   column exec_time bigint(int8) nullable=YES precision=64 scale=0
   column time_stamp timestamp with time zone(timestamptz) nullable=YES
+  column app_id bigint(int8) nullable=YES precision=64 scale=0
+  column on_behalf_of character varying(varchar) nullable=YES len=255
+  column acting_agent character varying(varchar) nullable=YES len=255
+  column on_behalf_of_issuer character varying(varchar) nullable=YES len=255
+  column subject_verification character varying(varchar) nullable=YES len=16
+  column acting_agent_issuer character varying(varchar) nullable=YES len=255
+  column client_id character varying(varchar) nullable=YES len=255
+  column agent_id bigint(int8) nullable=YES precision=64 scale=0
+  column identity_user_id bigint(int8) nullable=YES precision=64 scale=0
+  column delegation_mode character varying(varchar) nullable=YES len=16
+  column assurance character varying(varchar) nullable=YES len=16
+  column credential_type character varying(varchar) nullable=YES len=16
+  column delegation_depth bigint(int8) nullable=YES precision=64 scale=0
+  column agent_type_id character varying(varchar) nullable=YES len=255
+  column agent_type_version character varying(varchar) nullable=YES len=255
+  column agent_type_source character varying(varchar) nullable=YES len=16
+  column managed_policy_id character varying(varchar) nullable=YES len=255
+  column managed_policy_version character varying(varchar) nullable=YES len=255
+  column managed_policy_verification character varying(varchar) nullable=YES len=16
+  column session_id character varying(varchar) nullable=YES len=255
+  column identity_contract_version character varying(varchar) nullable=YES len=8
 TABLE tool_catalogue_mcp_servers
   constraint fk_tool_catalogue_mcp_servers_mcp_server FOREIGN KEY (mcp_server_id) REFERENCES mcp_servers(id)
   constraint fk_tool_catalogue_mcp_servers_tool_catalogue FOREIGN KEY (tool_catalogue_id) REFERENCES tool_catalogues(id)

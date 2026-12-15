@@ -512,6 +512,7 @@ func (h *MicrogatewaAnalyticsHandler) eventFromProxyLog(proxyLog *models.ProxyLo
 	event.ShadowRoute = proxyLog.ShadowRoute
 	event.OnBehalfOf = proxyLog.OnBehalfOf
 	event.ActingAgent = proxyLog.ActingAgent
+	event.AnalyticsIdentity = proxyLog.AnalyticsIdentity
 	event.RequestKind = string(proxyLog.RequestKind)
 	event.ServiceTier = proxyLog.ServiceTier
 	event.GatewayRequestID = proxyLog.RequestID

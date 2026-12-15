@@ -56,6 +56,24 @@ TABLE analytics_events
   column `shadow_route` text
   column `on_behalf_of` text
   column `acting_agent` text
+  column `on_behalf_of_issuer` text
+  column `subject_verification` text
+  column `acting_agent_issuer` text
+  column `client_id` text
+  column `agent_id` integer
+  column `identity_user_id` integer
+  column `delegation_mode` text
+  column `assurance` text
+  column `credential_type` text
+  column `delegation_depth` integer
+  column `agent_type_id` text
+  column `agent_type_version` text
+  column `agent_type_source` text
+  column `managed_policy_id` text
+  column `managed_policy_version` text
+  column `managed_policy_verification` text
+  column `session_id` text
+  column `identity_contract_version` text
   column `failover_from_llm_id` integer
   column `failover_attempt` integer DEFAULT 0
   column `request_kind` text DEFAULT ""
@@ -70,6 +88,9 @@ TABLE analytics_events
   constraint CONSTRAINT `fk_apps_events` FOREIGN KEY (`app_id`) REFERENCES `apps`(`id`)
   constraint CONSTRAINT `fk_llms_events` FOREIGN KEY (`llm_id`) REFERENCES `llms`(`id`)
   index CREATE INDEX `idx_analytics_app` ON `analytics_events`(`app_id`,`created_at`)
+  index CREATE INDEX `idx_analytics_events_agent_id` ON `analytics_events`(`agent_id`)
+  index CREATE INDEX `idx_analytics_events_agent_type_id` ON `analytics_events`(`agent_type_id`)
+  index CREATE INDEX `idx_analytics_events_identity_user_id` ON `analytics_events`(`identity_user_id`)
   index CREATE INDEX `idx_analytics_failover_from` ON `analytics_events`(`failover_from_llm_id`)
   index CREATE INDEX `idx_analytics_gateway_request` ON `analytics_events`(`gateway_request_id`)
   index CREATE INDEX `idx_analytics_request_kind` ON `analytics_events`(`request_kind`)
