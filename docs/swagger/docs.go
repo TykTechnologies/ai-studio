@@ -47340,6 +47340,43 @@ const docTemplate = `{
                 "type": "number"
             }
         },
+        "models.MCPActorToken": {
+            "type": "object",
+            "properties": {
+                "actor_token_type": {
+                    "type": "string"
+                },
+                "client_id": {
+                    "type": "string"
+                },
+                "header_name": {
+                    "description": "header",
+                    "type": "string"
+                },
+                "require_may_act": {
+                    "type": "boolean"
+                },
+                "required": {
+                    "type": "boolean"
+                },
+                "scopes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "source": {
+                    "type": "string"
+                },
+                "strip": {
+                    "type": "boolean"
+                },
+                "token_endpoint": {
+                    "description": "client_credentials",
+                    "type": "string"
+                }
+            }
+        },
         "models.MCPAuthDetails": {
             "type": "object",
             "properties": {
@@ -47785,6 +47822,14 @@ const docTemplate = `{
                 "updated_at": {
                     "type": "string"
                 },
+                "upstream_identity": {
+                    "description": "UpstreamIdentity is how the proxy authenticates to the upstream MCP\nserver (admin-only, like UpstreamURL; never a credential).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.MCPUpstreamIdentity"
+                        }
+                    ]
+                },
                 "upstream_url": {
                     "type": "string"
                 },
@@ -47850,6 +47895,73 @@ const docTemplate = `{
                 },
                 "trigger": {
                     "description": "schedule | manual",
+                    "type": "string"
+                }
+            }
+        },
+        "models.MCPTokenExchangeProvider": {
+            "type": "object",
+            "properties": {
+                "actor": {
+                    "$ref": "#/definitions/models.MCPActorToken"
+                },
+                "audience": {
+                    "type": "string"
+                },
+                "client_auth_method": {
+                    "type": "string"
+                },
+                "client_id": {
+                    "type": "string"
+                },
+                "delegation": {
+                    "description": "Delegation is set when an actor token is configured: the upstream\nreceives a token naming both the user and the agent.",
+                    "type": "boolean"
+                },
+                "grant_type": {
+                    "type": "string"
+                },
+                "issuers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "scopes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "timeout": {
+                    "type": "string"
+                },
+                "token_endpoint": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.MCPUpstreamIdentity": {
+            "type": "object",
+            "properties": {
+                "header_name": {
+                    "description": "HeaderName is the static header's name (static_header).",
+                    "type": "string"
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "providers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.MCPTokenExchangeProvider"
+                    }
+                },
+                "scheme": {
+                    "description": "Scheme is the security scheme carrying the token exchange.",
                     "type": "string"
                 }
             }
@@ -50895,6 +51007,48 @@ const docTemplate = `{
                 }
             }
         },
+        "tykmcp.ActorTokenInput": {
+            "type": "object",
+            "properties": {
+                "actor_token_type": {
+                    "description": "access_token (default) | jwt URN",
+                    "type": "string"
+                },
+                "client_id": {
+                    "type": "string"
+                },
+                "client_secret": {
+                    "type": "string"
+                },
+                "header_name": {
+                    "type": "string"
+                },
+                "require_may_act": {
+                    "type": "boolean"
+                },
+                "required": {
+                    "type": "boolean"
+                },
+                "scopes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "source": {
+                    "type": "string"
+                },
+                "static_token": {
+                    "type": "string"
+                },
+                "strip": {
+                    "type": "boolean"
+                },
+                "token_endpoint": {
+                    "type": "string"
+                }
+            }
+        },
         "tykmcp.AppMCPConnectionState": {
             "type": "object",
             "properties": {
@@ -51605,11 +51759,26 @@ const docTemplate = `{
                         "type": "integer"
                     }
                 },
+                "tool_overrides": {
+                    "description": "ToolOverrides rename or describe a remote server's tools (Tyk 5.17\nx-tyk-mcp-server primitives with source.toolName); the connection must\nsupport remote_tool_overrides.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/tykmcp.RemoteToolOverride"
+                    }
+                },
                 "upstream_auth_header_name": {
                     "type": "string"
                 },
                 "upstream_auth_token": {
                     "type": "string"
+                },
+                "upstream_identity": {
+                    "description": "UpstreamIdentity is how a remote proxy authenticates to its upstream\nMCP server. Nil keeps the plain form: a static header when\nUpstreamAuthToken is set, else none.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/tykmcp.UpstreamIdentityInput"
+                        }
+                    ]
                 },
                 "upstream_url": {
                     "description": "Remote MCP server",
@@ -51661,6 +51830,20 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "path": {
+                    "type": "string"
+                }
+            }
+        },
+        "tykmcp.RemoteToolOverride": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "tool_name": {
                     "type": "string"
                 }
             }
@@ -51860,6 +52043,61 @@ const docTemplate = `{
                 }
             }
         },
+        "tykmcp.TokenExchangeInput": {
+            "type": "object",
+            "properties": {
+                "actor": {
+                    "description": "Actor turns impersonation into delegation (Tyk 5.17,\ntoken_exchange_actor).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/tykmcp.ActorTokenInput"
+                        }
+                    ]
+                },
+                "audience": {
+                    "type": "string"
+                },
+                "cert_id": {
+                    "description": "private_key_jwt",
+                    "type": "string"
+                },
+                "client_auth_method": {
+                    "description": "client_secret_basic (default) | client_secret_post | private_key_jwt",
+                    "type": "string"
+                },
+                "client_id": {
+                    "type": "string"
+                },
+                "client_secret": {
+                    "type": "string"
+                },
+                "grant_type": {
+                    "description": "token-exchange (default) | jwt-bearer",
+                    "type": "string"
+                },
+                "issuers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "provider_name": {
+                    "type": "string"
+                },
+                "scopes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "timeout": {
+                    "type": "string"
+                },
+                "token_endpoint": {
+                    "type": "string"
+                }
+            }
+        },
         "tykmcp.TykAnalyticsRecord": {
             "type": "object",
             "properties": {
@@ -51965,6 +52203,17 @@ const docTemplate = `{
                 },
                 "open_connections": {
                     "type": "integer"
+                }
+            }
+        },
+        "tykmcp.UpstreamIdentityInput": {
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "type": "string"
+                },
+                "token_exchange": {
+                    "$ref": "#/definitions/tykmcp.TokenExchangeInput"
                 }
             }
         },
