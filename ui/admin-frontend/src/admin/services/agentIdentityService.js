@@ -72,6 +72,21 @@ export const getLastSeen = async (id, now = new Date()) => {
   return response.data?.data?.[0]?.attributes?.time_stamp || null;
 };
 
+/**
+ * One page of agents' spend this period, allocation and last seen, in one
+ * call: { byId: { [appId]: row }, lastSeenShown }. Apps the caller may not
+ * see are absent.
+ */
+export const getAppActivity = async (ids) => {
+  if (!ids.length) return { byId: {}, lastSeenShown: false };
+  const response = await apiClient.get("/analytics/app-activity", { params: { app_ids: ids.join(",") } });
+  const rows = response.data?.data || [];
+  return {
+    byId: Object.fromEntries(rows.map((r) => [String(r.app_id), r])),
+    lastSeenShown: !!response.data?.last_seen_shown,
+  };
+};
+
 /** The API's error detail, else the fallback. */
 export const errorDetail = (error, fallback) =>
   error?.response?.data?.errors?.[0]?.detail || fallback;

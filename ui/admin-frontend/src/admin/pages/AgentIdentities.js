@@ -8,7 +8,10 @@ import useListQuery from "../hooks/useListQuery";
 import { useIsEnterprise } from "../context/EditionContext";
 import { TitleBox, ContentBox } from "../styles/sharedStyles";
 import { listProjects } from "../services/projectsService";
-import { AGENT_STATUSES, ASSURANCE_LEVELS, listAgentApps } from "../services/agentIdentityService";
+import { AGENT_STATUSES, ASSURANCE_LEVELS, LAST_SEEN_DAYS, getAppActivity, listAgentApps } from "../services/agentIdentityService";
+import { lastSeenText, money, spendPercent } from "../components/agent-identities/agentFormat";
+import { usePermissions } from "../context/PermissionsContext";
+import { P } from "../rbac/permissions";
 import { GROUP_BY, groupLabel, groupStarts, listSort } from "../components/agent-identities/agentGroups";
 import { useWorkspaceFilter, WorkspaceFilter } from "../components/workspaces/workspaceFields";
 
@@ -49,6 +52,10 @@ const AgentIdentities = () => {
   const [projects, setProjects] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // Spend and last seen of the agents on this page, from one call per page.
+  const [activity, setActivity] = useState({ byId: {}, lastSeenShown: false });
+  const { can } = usePermissions();
+  const canAnalytics = can(P.ANALYTICS_READ);
 
   const setFilter = (name) => (value) => {
     setFilters((f) => ({ ...f, [name]: value }));
@@ -93,6 +100,20 @@ const AgentIdentities = () => {
     }
   }, [isEnterprise]);
 
+  useEffect(() => {
+    setActivity({ byId: {}, lastSeenShown: false });
+    if (!canAnalytics || agents.length === 0) return;
+    let live = true;
+    getAppActivity(agents.map((a) => a.id))
+      .then((r) => live && setActivity(r))
+      .catch(() => live && setActivity({ byId: {}, lastSeenShown: false }));
+    return () => {
+      live = false;
+    };
+  }, [agents, canAnalytics]);
+
+  const activityOf = (a) => activity.byId[String(a.id)];
+
   const starts = useMemo(() => groupStarts(agents, groupBy), [agents, groupBy]);
 
   const columns = [
@@ -125,6 +146,41 @@ const AgentIdentities = () => {
       : []),
     { field: "agent_status", headerName: "Status", sortable: !groupBy, renderCell: (a) => <AgentStatusChip status={a.attributes.agent_status} /> },
     { field: "min_assurance", headerName: "Min assurance", sortable: !groupBy, renderCell: (a) => a.attributes.min_assurance || "None" },
+    {
+      field: "monthly_budget",
+      headerName: "Allocation",
+      sortable: !groupBy,
+      renderCell: (a) => <span data-testid={`agent-allocation-${a.id}`}>{money(a.attributes.monthly_budget)}</span>,
+    },
+    ...(canAnalytics
+      ? [
+          {
+            field: "spend",
+            headerName: "Spend this period",
+            sortable: false,
+            renderCell: (a) => {
+              const u = activityOf(a);
+              return (
+                <span data-testid={`agent-spend-${a.id}`}>{u ? `${money(u.current_usage)}${spendPercent(u)}` : "-"}</span>
+              );
+            },
+          },
+        ]
+      : []),
+    ...(canAnalytics && activity.lastSeenShown
+      ? [
+          {
+            field: "last_seen",
+            headerName: "Last seen",
+            sortable: false,
+            renderCell: (a) => (
+              <span data-testid={`agent-last-seen-${a.id}`}>
+                {lastSeenText(activityOf(a) ? activityOf(a).last_seen : undefined, LAST_SEEN_DAYS)}
+              </span>
+            ),
+          },
+        ]
+      : []),
   ];
 
   const anyFilter = Object.values(filters).some((v) => v !== "");

@@ -13,7 +13,10 @@ jest.mock("../utils/apiClient", () => ({ __esModule: true, default: { get: jest.
 jest.mock("../services/agentIdentityService", () => ({
   ...jest.requireActual("../services/agentIdentityService"),
   listAgentApps: jest.fn(),
+  getAppActivity: jest.fn(),
 }));
+let mockGranted = () => true;
+jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => mockGranted(p) }) }));
 jest.mock("../services/projectsService", () => ({ listProjects: jest.fn() }));
 let mockEnterprise = false;
 jest.mock("../context/EditionContext", () => ({ useIsEnterprise: () => mockEnterprise }));
@@ -25,7 +28,8 @@ const mockNavigate = jest.fn();
 jest.mock("react-router-dom", () => ({ ...jest.requireActual("react-router-dom"), useNavigate: () => mockNavigate }));
 
 const apiClient = require("../utils/apiClient").default;
-const { listAgentApps } = require("../services/agentIdentityService");
+const { listAgentApps, getAppActivity } = require("../services/agentIdentityService");
+const { P } = require("../rbac/permissions");
 const { listProjects } = require("../services/projectsService");
 
 const agent = (id, attributes) => ({
@@ -54,6 +58,8 @@ const choose = async (label, option) => {
 beforeEach(() => {
   jest.clearAllMocks();
   mockEnterprise = false;
+  mockGranted = () => true;
+  getAppActivity.mockResolvedValue({ byId: {}, lastSeenShown: true });
   apiClient.get.mockResolvedValue({ data: { data: [{ id: 2, attributes: { name: "Alice" } }] } });
   listProjects.mockResolvedValue({ data: [{ id: 4, attributes: { name: "Payments" } }], meta: {} });
 });
@@ -119,6 +125,9 @@ describe("AgentIdentities", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Go to page 2" }));
     await waitFor(() => expect(lastParams()).toMatchObject({ sort: "project_id", page: 2, page_size: 25 }));
+    // Spend and last seen: one call per page with that page's ids, never one per row.
+    for (const [ids] of getAppActivity.mock.calls) expect(ids).toHaveLength(25);
+    expect(getAppActivity.mock.calls.length).toBeLessThanOrEqual(listAgentApps.mock.calls.length);
     fireEvent.click(screen.getByRole("button", { name: "Go to page 8" }));
     await waitFor(() => expect(lastParams()).toMatchObject({ page: 8 }));
   });
@@ -127,5 +136,49 @@ describe("AgentIdentities", () => {
     listAgentApps.mockRejectedValue({ response: { data: { errors: [{ detail: "agent_status must be active, suspended or revoked" }] } } });
     renderList();
     expect(await screen.findByRole("alert")).toHaveTextContent("agent_status must be active");
+  });
+
+  it("shows allocation, spend and last seen from one call for the page", async () => {
+    listAgentApps.mockReturnValue(page([agent(1, { monthly_budget: 50 }), agent(2, {}), agent(3, { monthly_budget: 10 })]));
+    getAppActivity.mockResolvedValue({
+      byId: {
+        1: { app_id: 1, current_usage: 12.5, percentage: 25, last_seen: "2026-12-14T09:30:00Z" },
+        2: { app_id: 2, current_usage: 0, percentage: null, last_seen: null },
+      },
+      lastSeenShown: true,
+    });
+    renderList();
+    await screen.findByText("agent-1");
+
+    await waitFor(() => expect(screen.getByTestId("agent-spend-1")).toHaveTextContent("$12.50 (25%)"));
+    expect(getAppActivity).toHaveBeenCalledTimes(1);
+    expect(getAppActivity).toHaveBeenCalledWith(["1", "2", "3"]);
+    expect(screen.getByTestId("agent-allocation-1")).toHaveTextContent("$50.00");
+    expect(screen.getByTestId("agent-allocation-2")).toHaveTextContent("No limit");
+    expect(screen.getByTestId("agent-spend-2")).toHaveTextContent("$0.00");
+    expect(screen.getByTestId("agent-spend-2")).not.toHaveTextContent("%");
+    expect(screen.getByTestId("agent-last-seen-1")).toHaveTextContent(new Date("2026-12-14T09:30:00Z").toLocaleString());
+    expect(screen.getByTestId("agent-last-seen-2")).toHaveTextContent("Not in the last 90 days");
+    // An App the server left out (not visible to the caller) shows no figures.
+    expect(screen.getByTestId("agent-spend-3")).toHaveTextContent("-");
+    expect(screen.getByTestId("agent-last-seen-3")).toHaveTextContent("-");
+  });
+
+  it("hides last seen without proxy-logs read, and spend without analytics read", async () => {
+    listAgentApps.mockReturnValue(page([agent(1, { monthly_budget: 50 })]));
+    getAppActivity.mockResolvedValue({ byId: { 1: { app_id: 1, current_usage: 3, percentage: 6, last_seen: null } }, lastSeenShown: false });
+    const { unmount } = renderList();
+    await waitFor(() => expect(screen.getByTestId("agent-spend-1")).toHaveTextContent("$3.00 (6%)"));
+    expect(screen.queryByText("Last seen")).not.toBeInTheDocument();
+    unmount();
+
+    mockGranted = (p) => p !== P.ANALYTICS_READ;
+    getAppActivity.mockClear();
+    renderList();
+    await screen.findByText("agent-1");
+    expect(screen.getByTestId("agent-allocation-1")).toHaveTextContent("$50.00");
+    expect(screen.queryByText("Spend this period")).not.toBeInTheDocument();
+    expect(screen.queryByText("Last seen")).not.toBeInTheDocument();
+    expect(getAppActivity).not.toHaveBeenCalled();
   });
 });

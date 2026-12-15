@@ -5,6 +5,7 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import apiClient from "../utils/apiClient";
 import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import AgentBindings from "../components/agent-identities/AgentBindings";
+import { lastSeenText, money, spendPercent } from "../components/agent-identities/agentFormat";
 import { AgentStatusChip } from "./AgentIdentities";
 import { useIsEnterprise } from "../context/EditionContext";
 import { usePermissions } from "../context/PermissionsContext";
@@ -59,8 +60,6 @@ const Field = ({ label, children }) => (
     </Typography>
   </Grid>
 );
-
-export const money = (v) => (v === null || v === undefined ? "No limit" : `$${Number(v).toFixed(2)}`);
 
 const AgentIdentityDetail = () => {
   const { id } = useParams();
@@ -183,14 +182,14 @@ const AgentIdentityDetail = () => {
             <Field label="Spend this period">
               <span data-testid="agent-spend">
                 {usage ? `${money(usage.current_usage)} of ${money(usage.monthly_budget)}` : "-"}
-                {usage?.percentage !== null && usage?.percentage !== undefined ? ` (${Math.round(usage.percentage)}%)` : ""}
+                {spendPercent(usage)}
               </span>
             </Field>
           )}
           {canLogs && (
             <Field label="Last seen">
               <span data-testid="agent-last-seen">
-                {lastSeen === undefined ? "-" : lastSeen ? new Date(lastSeen).toLocaleString() : `Not in the last ${LAST_SEEN_DAYS} days`}
+                {lastSeenText(lastSeen, LAST_SEEN_DAYS)}
               </span>
             </Field>
           )}

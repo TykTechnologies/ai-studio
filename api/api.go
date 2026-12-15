@@ -1317,6 +1317,7 @@ func (a *API) setupRoutes() error {
 	// Governance reads (DESIGN section 13), scoped the same way.
 	a.registerProjectGovernanceRoutes(v1)
 	v1.GET("/analytics/budget-usage-for-app", authz.Read("analytics"), a.getBudgetUsageForApp)
+	v1.GET("/analytics/app-activity", authz.Read("analytics"), a.getAppActivity)
 	v1.GET("/analytics/app-interactions-over-time", authz.Read("analytics"), a.getAppInteractionsOverTime)
 	v1.GET("/analytics/apps-for-model", authz.Read("analytics"), a.getAppsForModel)
 	v1.GET("/analytics/decisions", authz.Read("analytics"), a.getDecisionUsage)
