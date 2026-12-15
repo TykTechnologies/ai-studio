@@ -2,7 +2,6 @@ package grpc
 
 import (
 	"regexp"
-
 	"testing"
 
 	"github.com/stretchr/testify/assert"
