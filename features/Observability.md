@@ -109,7 +109,7 @@ written to the caller.
 The `/ai/` and `/anthropic/` endpoints and the Bedrock bridge reach the
 vendor through the gateway's own `/llm/call/` loopback. The outer handler
 registers its timing in the process-local `loopbackTimings` map and
-`internalTransport` sends its key in `X-Tyk-Internal-Stream-Timing`; the
+`InternalRoutingTransport` sends its key (`setLoopbackStreamTiming`) in `X-Tyk-Internal-Stream-Timing`; the
 inner hop links it as `outer` only when `IsInternalHop(r)`, and
 `stripLoopbackMarkers` removes the header before the vendor call. The key
 is released when the outer handler returns.
@@ -122,7 +122,9 @@ owns the caller, the caller metrics. The outer hop of the loopback records
 the caller metrics itself (`observeCallerMetrics`), so a bridged request
 records them once. A landmark that was not taken records nothing, never
 zero. All of them carry `gen_ai.request.model` from `requestModelName`, the
-model the caller asked for.
+model asked of the LLM after any router mapping. Time per output token
+carries the vendor-reported model (`rec.Name`) and the request duration the
+LLM's configured name (`llm.Name`).
 
 Time per output token needs the completion token count, which only exists
 once the analytics path has parsed the response, so `afterChatRecord`

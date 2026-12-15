@@ -108,7 +108,14 @@ Time per output token follows the conventions:
 (request duration − time to first token) / (output tokens − 1). It is not
 recorded for a stream with fewer than two output tokens.
 
-`gen_ai_request_model` on these metrics is the model the caller asked for.
+`gen_ai_request_model` on `gen_ai_server_time_to_first_token_seconds`,
+`aistudio_llm_time_to_first_answer_token_seconds`,
+`gen_ai_client_inference_time_to_first_chunk_seconds` and
+`gen_ai_client_inference_duration_seconds` is the model the gateway asked
+the LLM for, after any model router mapping. On
+`gen_ai_server_time_per_output_token_seconds` it is the model the vendor
+reported, and on `gen_ai_server_request_duration_seconds` it is the LLM's
+configured name.
 
 Streaming requests to the vendor do not carry the caller's
 `Accept-Encoding`, so the gateway can read the stream as it arrives. A
@@ -205,8 +212,11 @@ read of the vendor's stream, which was often a start or role event. It is
 now taken at the first chunk that carries output, as
 [described above](#what-counts-as-the-first-token), so its values read
 higher than before for the same traffic. Its `gen_ai_request_model` is now
-the model the caller asked for. Check alert thresholds on it after the
-upgrade. For the old first-byte view, use
+the model the gateway asked the LLM for (after any model router mapping),
+not the LLM's configured name. `gen_ai_server_time_per_output_token_seconds`
+values change too: they are now measured from the caller's first output
+chunk, and divided by output tokens − 1 as the conventions define. Check
+alert thresholds on both after the upgrade. For the old first-byte view, use
 `aistudio.upstream.time_to_first_byte` on the vendor call span.
 
 > The GenAI conventions are still marked *Development* upstream, not Stable.
