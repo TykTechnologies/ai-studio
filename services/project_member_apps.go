@@ -264,9 +264,17 @@ func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool,
 		return err
 	}
 	if active {
-		return s.activateAppCredential(appID, true)
+		err = s.activateAppCredential(appID, true)
+	} else {
+		err = s.deactivateAppCredential(appID, true)
 	}
-	return s.deactivateAppCredential(appID, true)
+	if err != nil {
+		return err
+	}
+	if app.IsAgent() && app.AgentStatus != models.AgentStatusRevoked {
+		s.agentStatusChanged(appID)
+	}
+	return nil
 }
 
 // RevokeMemberAgent revokes an agent member's App (agent_status revoked,
@@ -286,7 +294,26 @@ func (s *Service) RevokeMemberAgent(_ context.Context, appID uint) error {
 		Update("suspended_reason", models.CredentialSuspendedMembershipRemoved).Error; err != nil {
 		return err
 	}
-	return s.deactivateAppCredential(appID, true)
+	if err := s.deactivateAppCredential(appID, true); err != nil {
+		return err
+	}
+	s.agentStatusChanged(appID)
+	return nil
+}
+
+// agentStatusChanged emits system.app.updated after an agent member App's
+// agent_status changed, as SetAgentStatus does: the snapshot's agent
+// registry is recomputed on it, so edges see the new status (and are
+// marked pending) at once.
+func (s *Service) agentStatusChanged(appID uint) {
+	if s.SystemEvents == nil {
+		return
+	}
+	app, err := s.GetAppByID(appID)
+	if err != nil {
+		return
+	}
+	s.SystemEvents.EmitAppUpdated(app, app.ID, 0)
 }
 
 // RotateMemberAppKey gives a member App's credential a new secret; the old
