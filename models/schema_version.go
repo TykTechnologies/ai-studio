@@ -274,7 +274,12 @@ const (
 	//     unless it waives it (midsommar-clean-vhgj.37, E-L1; additive).
 	//     Older code ignores it: it accepts any audience from an issuer
 	//     without one, as before.
-	SchemaVersion          = 63
+	// 64: agent_trace_sessions and agent_trace_spans on_behalf_of and
+	//     acting_agent (nullable, additive): agent traces keep the
+	//     gateway's RFC 8693 subject and actor (midsommar-clean-znqr.5,
+	//     TAS-126). Older code ignores them; their end-user purge does not
+	//     match on_behalf_of.
+	SchemaVersion          = 64
 	MinReaderSchemaVersion = 60
 )
 

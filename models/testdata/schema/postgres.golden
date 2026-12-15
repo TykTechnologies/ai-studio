@@ -156,6 +156,8 @@ TABLE agent_trace_sessions
   column team_id bigint(int8) nullable=YES precision=64 scale=0
   column user_id bigint(int8) nullable=YES precision=64 scale=0
   column end_user character varying(varchar) nullable=YES len=255
+  column on_behalf_of character varying(varchar) nullable=YES len=255
+  column acting_agent character varying(varchar) nullable=YES len=255
   column external_id character varying(varchar) nullable=YES len=255
   column external_source character varying(varchar) nullable=YES len=64
   column source character varying(varchar) nullable=NO len=16
@@ -222,6 +224,8 @@ TABLE agent_trace_spans
   column error_message text(text) nullable=YES
   column credential_id character varying(varchar) nullable=YES len=128
   column user_id bigint(int8) nullable=YES precision=64 scale=0
+  column on_behalf_of character varying(varchar) nullable=YES len=255
+  column acting_agent character varying(varchar) nullable=YES len=255
   column resource_type character varying(varchar) nullable=YES len=16
   column resource_id character varying(varchar) nullable=YES len=64
   column provider character varying(varchar) nullable=YES len=64
