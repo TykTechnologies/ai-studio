@@ -60,6 +60,7 @@ import (
 	_ "github.com/TykTechnologies/midsommar/v2/services/grpc" // Registers the AIStudioManagementServer factory
 	"github.com/TykTechnologies/midsommar/v2/services/licensing"
 	"github.com/TykTechnologies/midsommar/v2/services/log_export"
+	"github.com/TykTechnologies/midsommar/v2/services/performance"
 	"github.com/TykTechnologies/midsommar/v2/services/pushes"
 	"github.com/TykTechnologies/midsommar/v2/services/scheduler"
 	"github.com/TykTechnologies/midsommar/v2/services/sso"
@@ -233,6 +234,9 @@ type Studio struct {
 	nodeID string
 	// spendAnomalies runs spend anomaly detection (nil when it is off).
 	spendAnomalies *spendAnomalies
+	// performance keeps the hourly LLM performance rollups (TAS-135): the
+	// leader rolls chat records and proxy logs up; every replica prunes.
+	performance *performance.Roller
 	// notifications is the SMTP-configured notification service.
 	notifications *services.NotificationService
 	// relayed applies other replicas' changes to this replica's caches.
@@ -1000,6 +1004,8 @@ func (s *Studio) wireEventBus(bus eventbridge.Bus) {
 		email:    s.conf.SMTPServer != "",
 		audit:    service.Audit,
 	})
+	s.performance = performance.NewRoller(s.db, s.conf.Performance)
+	s.performance.Start()
 }
 
 // controlServerConfig is the gRPC control server's configuration, for a full
@@ -1123,6 +1129,8 @@ func (s *Studio) stop(ctx context.Context) error {
 	}
 	s.edgePayloads.stop()
 	s.spendAnomalies.stop()
+	// Before the cluster: the leader lease gates the roller's writes.
+	s.performance.Stop()
 	s.relayed.stop()
 	s.stopCluster(ctx)
 	if s.analyticsTee != nil {

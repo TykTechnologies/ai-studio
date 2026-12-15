@@ -138,6 +138,8 @@ ent-webhooks|enterprise|enterprise|_Postgres||./features/webhooks/
 # Spend anomaly detection (TAS-64): the traffic generator's database and
 # edge paths, and the roll-up, evaluation and lifecycle on Postgres.
 spend-anomalies|.||_Postgres||./services/spendanomaly/...
+# LLM performance analytics (TAS-135): the hourly performance rollups.
+performance|.||_Postgres||./services/performance/
 # The pricing regression suite's budget side (spend read through the budget
 # service after price and period edge cases).
 ent-budget|enterprise|enterprise|TestPricingRegression||./features/budget/
