@@ -556,6 +556,7 @@ func TestStreamLandmarks_TranslatedPaths(t *testing.T) {
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		require.Contains(t, string(body), "Hello")
 		check(t, h, "/ai/")
+		waitForBedrockAnalytics(t, h)
 	})
 
 	t.Run("/anthropic/ bedrock bridge", func(t *testing.T) {
@@ -564,7 +565,18 @@ func TestStreamLandmarks_TranslatedPaths(t *testing.T) {
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		require.Contains(t, string(body), "Hello")
 		check(t, h, "/anthropic/")
+		waitForBedrockAnalytics(t, h)
 	})
+}
+
+// waitForBedrockAnalytics waits for a native Bedrock stream's analytics. They
+// run on a goroutine goAnalyze does not track, so wait for the chat record
+// (written after the token metrics) first: a test that returns earlier races
+// the next test's metrics.Init.
+func waitForBedrockAnalytics(t *testing.T, h *failoverHarness) {
+	t.Helper()
+	waitForAnalytics(t, h.db, 1)
+	h.proxy.waitForAnalyzers()
 }
 
 // The classifier reads every event of every stream; it must stay cheap.
@@ -645,6 +657,7 @@ func TestStreamLandmarks_BedrockNativeKeepsOTel(t *testing.T) {
 	assert.True(t, got.ProviderFirstByte.IsZero(), "no first-chunk landmark on the native Bedrock stream")
 	assert.False(t, got.ProviderFirstToken.IsZero())
 	assert.False(t, got.CallerFirstToken.IsZero())
+	waitForBedrockAnalytics(t, h)
 }
 
 // A large first event (a partial image) arriving in 1 KB reads is not
