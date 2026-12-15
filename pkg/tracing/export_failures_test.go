@@ -23,7 +23,10 @@ import (
 // log, and the endpoint's query string is not logged.
 func TestSpanExportFailuresAreRateLimitedWarnings(t *testing.T) {
 	isolate(t)
-	const interval = 400 * time.Millisecond
+	// The OTLP HTTP exporter retries a refused connection until the export
+	// timeout (200ms below), so each failed export takes that long. The
+	// interval must hold three of them with room to spare.
+	const interval = 1500 * time.Millisecond
 	prevInterval := exportReportInterval
 	exportReportInterval = interval
 	t.Cleanup(func() { exportReportInterval = prevInterval })
