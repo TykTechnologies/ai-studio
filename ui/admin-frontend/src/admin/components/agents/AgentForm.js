@@ -221,7 +221,7 @@ const AgentForm = () => {
     <>
       <TitleBox>
         <Typography variant="headingXLarge">
-          {isEditMode ? 'Edit Agent' : 'Create Agent'}
+          {isEditMode ? 'Edit Managed Agent' : 'Create Managed Agent'}
         </Typography>
       </TitleBox>
 

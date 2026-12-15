@@ -554,7 +554,7 @@ func init() {
 
 	// Chat
 	Register(Resource{Key: "chats", Label: "Chats", Group: "Chat", Actions: crud})
-	Register(Resource{Key: "agents", Scope: ScopeWorkspaceFull, Label: "Agents", Group: "Chat", Actions: crudxp,
+	Register(Resource{Key: "agents", Scope: ScopeWorkspaceFull, Label: "Managed Agents", Group: "Chat", Actions: crudxp,
 		Description: "Publish sets an agent active so it can be used in chat."})
 	Register(Resource{Key: "llm-settings", Label: "Model call settings", Group: "Chat", Actions: crud})
 	Register(Resource{Key: "chat-history", Label: "Chat history", Group: "Chat", Actions: crud, Sensitive: true,

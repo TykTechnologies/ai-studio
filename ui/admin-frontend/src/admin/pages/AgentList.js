@@ -163,7 +163,7 @@ const AgentList = () => {
           await agentService.deleteAgent(agentId);
           setSnackbar({
             open: true,
-            message: 'Agent deleted successfully',
+            message: 'Managed agent deleted successfully',
             severity: 'success',
           });
           break;
@@ -171,7 +171,7 @@ const AgentList = () => {
           await agentService.activateAgent(agentId);
           setSnackbar({
             open: true,
-            message: 'Agent activated successfully',
+            message: 'Managed agent activated successfully',
             severity: 'success',
           });
           break;
@@ -179,7 +179,7 @@ const AgentList = () => {
           await agentService.deactivateAgent(agentId);
           setSnackbar({
             open: true,
-            message: 'Agent deactivated successfully',
+            message: 'Managed agent deactivated successfully',
             severity: 'success',
           });
           break;
@@ -217,7 +217,7 @@ const AgentList = () => {
   return (
     <>
       <TitleBox>
-        <Typography variant="headingXLarge">Agents</Typography>
+        <Typography variant="headingXLarge">Managed Agents</Typography>
         <Box sx={{ display: 'flex', gap: 2, alignItems: 'center' }}>
           <FormControl size="small" sx={{ minWidth: 150 }}>
             <InputLabel id="agentlist-status-label">Status</InputLabel>
@@ -235,7 +235,7 @@ const AgentList = () => {
           <WorkspaceFilter value={workspaceId} onChange={setWorkspaceId} />
           <Can permission={P.AGENTS_WRITE} anywhere>
             <PrimaryButton startIcon={<AddIcon />} onClick={handleCreate}>
-              Create Agent
+              Create Managed Agent
             </PrimaryButton>
           </Can>
         </Box>
@@ -251,9 +251,9 @@ const AgentList = () => {
         {agents.length === 0 && !loading ? (
           <EmptyStateWidget
             icon={SmartToyIcon}
-            title="No agents found"
-            description="Create your first agent to enable agentic workflows"
-            actionLabel="Create Agent"
+            title="No managed agents found"
+            description="Create your first managed agent to enable agentic workflows"
+            actionLabel="Create Managed Agent"
             onAction={handleCreate}
           />
         ) : (
@@ -380,8 +380,8 @@ const AgentList = () => {
 
       <ConfirmationDialog
         open={confirmDialog.open}
-        title={`${confirmDialog.action === 'delete' ? 'Delete' : confirmDialog.action === 'activate' ? 'Activate' : 'Deactivate'} Agent`}
-        message={`Are you sure you want to ${confirmDialog.action} the agent "${confirmDialog.agentName}"?`}
+        title={`${confirmDialog.action === 'delete' ? 'Delete' : confirmDialog.action === 'activate' ? 'Activate' : 'Deactivate'} Managed Agent`}
+        message={`Are you sure you want to ${confirmDialog.action} the managed agent "${confirmDialog.agentName}"?`}
         buttonLabel={confirmDialog.action === 'delete' ? 'Delete' : confirmDialog.action === 'activate' ? 'Activate' : 'Deactivate'}
         primaryButtonComponent={confirmDialog.action === 'delete' ? 'danger' : 'primary'}
         onConfirm={handleConfirmAction}

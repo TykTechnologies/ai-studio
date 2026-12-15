@@ -206,7 +206,7 @@ const ChatDashboard = () => {
       {agents.length > 0 && (
         <Box sx={{ p: 7, pt: 0 }}>
           <Typography variant="headingLarge">
-            Explore agents
+            Explore managed agents
           </Typography>
           <Grid container spacing={2} sx={{ mt: 1 }}>
             {agents
@@ -264,7 +264,7 @@ const ChatDashboard = () => {
                       <Button
                         onClick={() => handleStartAgent(agent.id)}
                       >
-                        Start agent
+                        Start managed agent
                       </Button>
                     </CardActions>
                   </Card>

@@ -6,7 +6,7 @@
 export const WORKSPACE_OBJECT_TYPES = [
   { key: 'llms', label: 'Model providers', path: '/admin/llms' },
   { key: 'apps', label: 'Apps', path: '/admin/apps' },
-  { key: 'agents', label: 'Agents', path: '/admin/agents' },
+  { key: 'agents', label: 'Managed Agents', path: '/admin/agents' },
   { key: 'tools', label: 'Tools', path: '/admin/tools' },
   { key: 'datasources', label: 'Data sources', path: '/admin/datasources' },
   { key: 'embedders', label: 'Embedders', path: '/admin/embedders' },
