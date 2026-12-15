@@ -38,6 +38,7 @@ import AllowInternalHostSwitch from "../components/common/AllowInternalHostSwitc
 import WorkspaceSelect from "../components/workspaces/WorkspaceSelect";
 import { workspaceFieldError } from "../components/workspaces/workspaceFields";
 import { P } from "../rbac/permissions";
+import { usePermissions } from "../context/PermissionsContext";
 
 const STEPS = ["Connection and kind", "Proxy details", "Access and governance", "Review and create"];
 
@@ -297,6 +298,7 @@ const MCPServerRegister = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [step, setStep] = useState(0);
+  const { isFullAdmin } = usePermissions();
   const [form, setForm] = useState(initialForm);
   const [tagOptions, setTagOptions] = useState([]);
   const [sourceAPIs, setSourceAPIs] = useState([]);
@@ -727,9 +729,12 @@ const MCPServerRegister = () => {
                     <Grid item xs={12} md={4}>
                       <TextField fullWidth label="Token audience (optional)" value={form.token_audience} onChange={set("token_audience")} inputProps={{ "data-testid": "token-audience" }} helperText="The audience Tyk requires in each token. Defaults to the proxy's endpoint URL, which is also published as the protected resource." />
                     </Grid>
-                    <Grid item xs={12} md={4}>
-                      <TextField fullWidth label="Access policy ID (optional)" value={form.jwt_policy_id} onChange={set("jwt_policy_id")} inputProps={{ "data-testid": "jwt-policy-id" }} helperText="The Tyk policy validated tokens get. Leave empty and AI Studio creates one that grants only this proxy (and deletes it with the proxy)." />
-                    </Grid>
+                    {/* Administrators only: the API answers anyone else 403. */}
+                    {isFullAdmin && (
+                      <Grid item xs={12} md={4}>
+                        <TextField fullWidth label="Access policy ID (optional)" value={form.jwt_policy_id} onChange={set("jwt_policy_id")} inputProps={{ "data-testid": "jwt-policy-id" }} helperText="The Tyk policy validated tokens get. Leave empty and AI Studio creates one that grants only this proxy (and deletes it with the proxy)." />
+                      </Grid>
+                    )}
                     <Grid item xs={12} md={8}>
                       <Alert severity="info" data-testid="oauth21-validation-note">
                         Tyk validates the tokens as signed JWTs, using each authorization server's published metadata and JWKS. An authorization server that issues opaque tokens is refused.
