@@ -43888,6 +43888,10 @@ const docTemplate = `{
         "api.TokenIssuerInput": {
             "type": "object",
             "properties": {
+                "adapter": {
+                    "description": "Adapter maps the tokens to the identity context: generic (the\ndefault). SubjectMode says whether a token without an act claim\nnames a human: auto (the default: when its subject is not the\nclient), always or never.",
+                    "type": "string"
+                },
                 "additional_claims": {
                     "type": "object",
                     "additionalProperties": {
@@ -43939,6 +43943,9 @@ const docTemplate = `{
                 "subject_claim": {
                     "type": "string"
                 },
+                "subject_mode": {
+                    "type": "string"
+                },
                 "tenant_claim": {
                     "description": "Claim names (dot paths allowed); empty means tid, azp, sub and\npermissions.",
                     "type": "string"
@@ -43965,6 +43972,10 @@ const docTemplate = `{
         "api.TokenIssuerResponse": {
             "type": "object",
             "properties": {
+                "adapter": {
+                    "description": "Adapter is how the issuer's tokens map to the identity context\n(tokenauth.Adapters); SubjectMode whether a token without an act\nclaim names a human (tokenauth.SubjectModes, contract rule R4).",
+                    "type": "string"
+                },
                 "additional_claims": {
                     "description": "AdditionalClaims must match exactly; names may be dot paths.",
                     "type": "object",
@@ -44029,6 +44040,9 @@ const docTemplate = `{
                     ]
                 },
                 "subject_claim": {
+                    "type": "string"
+                },
+                "subject_mode": {
                     "type": "string"
                 },
                 "tenant_claim": {
