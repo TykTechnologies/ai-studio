@@ -7,14 +7,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace/declared"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/credhash"
 )
@@ -38,6 +41,21 @@ func readBody(t *testing.T, r *http.Request) []byte {
 	require.NoError(t, err)
 	assert.Equal(t, int64(len(b)), r.ContentLength)
 	return b
+}
+
+// setEndUser runs setVendorEndUser and checks the body it returns is the one
+// r now carries, the vendor's.
+func setEndUser(t *testing.T, p *Proxy, r *http.Request, llm *models.LLM) {
+	t.Helper()
+	sent, err := p.setVendorEndUser(r, llm)
+	require.NoError(t, err)
+	if sent == nil {
+		return
+	}
+	body, err := io.ReadAll(r.Body)
+	require.NoError(t, err)
+	assert.Equal(t, string(sent), string(body), "the returned body is the one the vendor gets")
+	r.Body = io.NopCloser(bytes.NewReader(body))
 }
 
 func subjectIdentity(iss, id string) *authidentity.Identity {
@@ -103,7 +121,7 @@ func TestVendorEndUser_Body(t *testing.T) {
 			if llm.Vendor == models.ANTHROPIC {
 				r = endUserRequest("/llm/rest/x/v1/messages", body, alice)
 			}
-			require.NoError(t, p.setVendorEndUser(r, llm))
+			setEndUser(t, p, r, llm)
 			assert.Equal(t, body, string(readBody(t, r)))
 		}
 	})
@@ -111,7 +129,7 @@ func TestVendorEndUser_Body(t *testing.T) {
 	t.Run("on: OpenAI chat and responses get safety_identifier", func(t *testing.T) {
 		for _, path := range []string{"/llm/rest/x/v1/chat/completions", "/llm/stream/x/chat/completions", "/llm/rest/x/v1/responses"} {
 			r := endUserRequest(path, `{"model":"gpt-4o","safety_identifier":"client-value","messages":[{"role":"user","content":"a <b> & c"}]}`, alice)
-			require.NoError(t, p.setVendorEndUser(r, openAI))
+			setEndUser(t, p, r, openAI)
 			out := readBody(t, r)
 			var sent map[string]any
 			require.NoError(t, json.Unmarshal(out, &sent))
@@ -124,7 +142,7 @@ func TestVendorEndUser_Body(t *testing.T) {
 
 	t.Run("on: Anthropic messages get metadata.user_id", func(t *testing.T) {
 		r := endUserRequest("/llm/rest/x/v1/messages", `{"model":"claude","metadata":{"user_id":"client-value","other":1},"messages":[]}`, alice)
-		require.NoError(t, p.setVendorEndUser(r, anthropic))
+		setEndUser(t, p, r, anthropic)
 		out := readBody(t, r)
 		var sent struct {
 			Metadata map[string]any `json:"metadata"`
@@ -136,7 +154,7 @@ func TestVendorEndUser_Body(t *testing.T) {
 		assert.NotContains(t, string(out), "client-value")
 
 		r = endUserRequest("/llm/rest/x/v1/messages", `{"model":"claude","messages":[]}`, alice)
-		require.NoError(t, p.setVendorEndUser(r, anthropic))
+		setEndUser(t, p, r, anthropic)
 		require.NoError(t, json.Unmarshal(readBody(t, r), &sent))
 		assert.Equal(t, want, sent.Metadata["user_id"], "metadata is added when absent")
 	})
@@ -151,11 +169,11 @@ func TestVendorEndUser_Body(t *testing.T) {
 			"no key":      {noKey, alice},
 		} {
 			r := endUserRequest("/llm/rest/x/v1/chat/completions", `{"model":"gpt-4o","safety_identifier":"client-value"}`, tc.id)
-			require.NoError(t, tc.p.setVendorEndUser(r, openAI))
+			setEndUser(t, tc.p, r, openAI)
 			assert.JSONEq(t, `{"model":"gpt-4o"}`, string(readBody(t, r)), name)
 
 			r = endUserRequest("/llm/rest/x/v1/messages", `{"model":"claude","metadata":{"user_id":"client-value"}}`, tc.id)
-			require.NoError(t, tc.p.setVendorEndUser(r, anthropic))
+			setEndUser(t, tc.p, r, anthropic)
 			assert.JSONEq(t, `{"model":"claude"}`, string(readBody(t, r)), name)
 		}
 	})
@@ -176,7 +194,7 @@ func TestVendorEndUser_Body(t *testing.T) {
 		}
 		for _, tc := range cases {
 			r := endUserRequest(tc.path, tc.body, alice)
-			require.NoError(t, p.setVendorEndUser(r, tc.llm))
+			setEndUser(t, p, r, tc.llm)
 			b, err := io.ReadAll(r.Body)
 			require.NoError(t, err)
 			assert.Equal(t, tc.body, string(b), "%s %s", tc.llm.Vendor, tc.path)
@@ -184,7 +202,7 @@ func TestVendorEndUser_Body(t *testing.T) {
 
 		get := endUserRequest("/llm/rest/x/v1/responses/resp_1", "", alice)
 		get.Method = http.MethodGet
-		require.NoError(t, p.setVendorEndUser(get, openAI))
+		setEndUser(t, p, get, openAI)
 	})
 }
 
@@ -235,5 +253,61 @@ func TestVendorEndUser_Gateway(t *testing.T) {
 				assert.NotContains(t, sent, "safety_identifier", "off: the bridge sends none")
 			}
 		}
+
+		// The proxy log (and agent tracing, which reads the same body) keeps
+		// the caller's field, whatever the vendor was sent.
+		var logs []models.ProxyLog
+		require.Eventually(t, func() bool { logs = h.proxyLogs(); return len(logs) >= 3 }, 5*time.Second, 20*time.Millisecond)
+		logged := 0
+		for _, l := range logs {
+			if strings.Contains(l.RequestBody, "safety_identifier") {
+				logged++
+				assert.Contains(t, l.RequestBody, `"client-value"`, "on=%v", on)
+				assert.NotContains(t, l.RequestBody, want, "on=%v", on)
+			}
+		}
+		assert.Equal(t, 2, logged, "on=%v: the two calls that sent the field are logged with it", on)
+	}
+}
+
+// Claude Code's session id rides in metadata.user_id (a JSON string), the
+// field an Anthropic LLM with the setting on replaces. The vendor gets the
+// gateway's value (here none: no key, so the field is removed), while agent
+// tracing and the proxy log read the body the caller sent, so the trace
+// keeps the session; buffered and streamed.
+func TestVendorEndUser_KeepsClaudeCodeSession(t *testing.T) {
+	userID := `{\"device_id\":\"d1\",\"account_uuid\":\"\",\"session_id\":\"` + ccSession + `\"}`
+	for _, stream := range []bool{false, true} {
+		t.Run(map[bool]string{false: "buffered", true: "streamed"}[stream], func(t *testing.T) {
+			sink := withCapture(t)
+			withDeclaredExtractor(t)
+			h := newFailoverHarness(t, serveAnthropic(t), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Vendor = models.ANTHROPIC
+				primary.DefaultModel = "claude-sonnet-5"
+				primary.VendorEndUserID = true
+			})
+			path := "/llm/rest/primary/v1/messages"
+			if stream {
+				path = "/llm/stream/primary/v1/messages"
+			}
+			body := `{"model":"claude-sonnet-5","max_tokens":16,"stream":` + strconv.FormatBool(stream) +
+				`,"metadata":{"user_id":"` + userID + `"},"messages":[{"role":"user","content":"hi"}]}`
+
+			resp, out := h.post(path, body, "User-Agent", "claude-cli/2.1.304 (external, cli)")
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(out))
+
+			calls := h.primaryVendor.calls()
+			require.Len(t, calls, 1)
+			assert.NotContains(t, string(calls[0].Body), ccSession, "the vendor gets the gateway's value, not the caller's")
+			assert.NotContains(t, string(calls[0].Body), "user_id")
+
+			ev := waitLLMEvent(t, sink)
+			assert.Equal(t, declared.HarnessClaudeCode, ev.Declared.Harness)
+			assert.Equal(t, ccSession, ev.Declared.SessionID, "the trace keeps the session the caller declared")
+
+			var logs []models.ProxyLog
+			require.Eventually(t, func() bool { logs = h.proxyLogs(); return len(logs) == 1 }, 5*time.Second, 20*time.Millisecond)
+			assert.Contains(t, logs[0].RequestBody, ccSession, "the proxy log keeps the caller's body")
+		})
 	}
 }
