@@ -3,9 +3,12 @@ package services
 import (
 	"context"
 	"strconv"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -160,4 +163,45 @@ func TestMemberAppGuard(t *testing.T) {
 	_, err = svc.UpdateApp(plain.ID, "plain renamed", "", other.ID, nil, nil, nil, nil, nil, nil)
 	require.NoError(t, err)
 	require.NoError(t, svc.DeleteApp(plain.ID))
+}
+
+// znqr.117: suspending, reactivating and revoking an agent member emit
+// system.app.updated, which recomputes the snapshot's agent registry and
+// marks edges pending (as SetAgentStatus does for other agent Apps).
+func TestAgentMemberStatusEmitsAppUpdated(t *testing.T) {
+	svc, db := setupAppTest(t)
+	bus := eventbridge.NewBus()
+	svc.SetEventBus(bus)
+	svc.SystemEvents = NewSystemEventEmitter(bus, "test")
+	var mu sync.Mutex
+	updated := 0
+	bus.Subscribe(TopicAppUpdated, func(eventbridge.Event) {
+		mu.Lock()
+		updated++
+		mu.Unlock()
+	})
+	count := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return updated
+	}
+
+	owner := createTestAppUser(t, svc, "agent-lead@example.test", "Lead")
+	p := &models.Project{Name: "Fleet", BudgetCode: "FLT-117", Status: models.ProjectStatusActive}
+	require.NoError(t, db.Create(p).Error)
+	ctx := context.Background()
+	app, err := svc.CreateMemberApp(ctx, projects.MemberAppSpec{
+		ProjectID: p.ID, OwnerID: owner.ID, Name: "Fleet: bot",
+		Agent: &projects.MemberAgent{AgentType: "coding"},
+	})
+	require.NoError(t, err)
+	time.Sleep(50 * time.Millisecond) // creation events, if any, have landed
+	base := count()
+
+	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, false, models.CredentialSuspendedMembership))
+	assert.Eventually(t, func() bool { return count() == base+1 }, 2*time.Second, 10*time.Millisecond, "suspend")
+	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, true, ""))
+	assert.Eventually(t, func() bool { return count() == base+2 }, 2*time.Second, 10*time.Millisecond, "reactivate")
+	require.NoError(t, svc.RevokeMemberAgent(ctx, app.ID))
+	assert.Eventually(t, func() bool { return count() == base+3 }, 2*time.Second, 10*time.Millisecond, "revoke")
 }
