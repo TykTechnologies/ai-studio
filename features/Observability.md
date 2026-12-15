@@ -53,7 +53,8 @@ graph TD
     Proxy --> Inflight[IncrementInflight]
     Proxy --> Timing[streamTiming on request context]
 
-    Timing --> TTFT[ObserveTimeToFirstToken]
+    Timing --> Landmarks[streamLandmarks / callerMarkWriter]
+    Landmarks --> TTFT[observeLandmarkMetrics]
     Proxy --> Upstream[LLM provider / in-cluster model server]
     Upstream --> Analytics[analyzeResponse / analyzeStreamingResponse]
 
@@ -69,13 +70,64 @@ graph TD
     Registry --> Scrape[GET /metrics]
 ```
 
-The two streaming latency metrics are recorded in different places because their
-inputs become available at different times. Time-to-first-token is known in the
-SSE read loop; time-per-output-token additionally needs the completion token
-count, which only exists once the analytics path has parsed the response. A
-`streamTiming` struct carried on the request context bridges the two. It stores
-the first-chunk timestamp in an atomic, because the analytics goroutine may read
-it while the stream is still draining.
+### Latency landmarks
+
+A `streamTiming` (`proxy/stream_timing.go`) carried on the request context
+holds the request's latency landmarks, each an atomic nanosecond timestamp
+because the analytics goroutine may read them while the stream is still
+draining. `streamTimingOn(ctx, start)` reuses a timing already on the
+context, so the clock starts once, when the handler receives the request.
+
+| Landmark | Taken |
+|---|---|
+| `start` | the handler received the request |
+| `upstreamSentAt`, `upstreamDoneAt` | `timedTransport` (`proxy/server_timing.go`) sent the upstream request, and read the end of its body (a new send resets done) |
+| `firstChunkAt` | first read of the upstream body (Server-Timing, the vendor span's `aistudio.upstream.time_to_first_byte`) |
+| `providerFirstToken`, `providerFirstAnswerToken` | first upstream event carrying output, and the first that is not reasoning |
+| `callerFirstToken`, `callerFirstAnswerToken` | the same, on the bytes written to the caller |
+| `lastTokenAt` | the last upstream read that carried output |
+
+A token follows the GenAI chunk definition: a decoded event carrying new,
+non-empty output (text, refusal, reasoning including opaque, audio, images,
+tool-call name or arguments). Start, role-only, usage-only, signature-only,
+keep-alive and end events do not count. `proxy/stream_landmarks.go` decodes
+the events per dialect (`streamDialect.tokens`, Bedrock in
+`bedrockTokens`) over an `eventFramer` that frames SSE, NDJSON, JSON arrays
+and the AWS eventstream in place (`feedView`, no copy). It decodes only
+until the first answer token; after that it notes read times, and
+`finish` finds the last token by scanning the tail backward. A compressed
+body is not read (`newStreamLandmarks` returns nil), so the streaming
+handler always drops `Accept-Encoding` from the upstream request; Go's
+transport then asks for gzip and decompresses, and the caller gets an
+uncompressed stream. Non-streaming requests keep the caller's header.
+
+The provider side is read on upstream events. The caller side is the same
+read on a pass-through stream; behind response filters, a tool-call hold,
+or a translating bridge, `callerMarkWriter` reads the bytes actually
+written to the caller.
+
+The `/ai/` and `/anthropic/` endpoints and the Bedrock bridge reach the
+vendor through the gateway's own `/llm/call/` loopback. The outer handler
+registers its timing in the process-local `loopbackTimings` map and
+`internalTransport` sends its key in `X-Tyk-Internal-Stream-Timing`; the
+inner hop links it as `outer` only when `IsInternalHop(r)`, and
+`stripLoopbackMarkers` removes the header before the vendor call. The key
+is released when the outer handler returns.
+
+`observeLandmarkMetrics` records, when the handler returns, the provider
+duration (`gen_ai.client.inference.duration`, every request that reached
+`timedTransport`, with `error.type`), the provider time to first chunk
+(`gen_ai.client.inference.time_to_first_chunk`) and, unless an outer hop
+owns the caller, the caller metrics. The outer hop of the loopback records
+the caller metrics itself (`observeCallerMetrics`), so a bridged request
+records them once. A landmark that was not taken records nothing, never
+zero. All of them carry `gen_ai.request.model` from `requestModelName`, the
+model the caller asked for.
+
+Time per output token needs the completion token count, which only exists
+once the analytics path has parsed the response, so `afterChatRecord`
+records it from the caller's first token:
+(duration − TTFT) / (output tokens − 1), dropped below two tokens.
 
 ## Metrics
 
@@ -87,8 +139,10 @@ Attributes: `gen_ai_provider_name`, `gen_ai_request_model`,
 | Metric | Type | Notes |
 |---|---|---|
 | `gen_ai_server_request_duration_seconds` | histogram | Every proxied request |
-| `gen_ai_server_time_to_first_token_seconds` | histogram | Streaming only |
-| `gen_ai_server_time_per_output_token_seconds` | histogram | Streaming only; dropped when the stream produced no output tokens |
+| `gen_ai_server_time_to_first_token_seconds` | histogram | Streaming only; request received to the caller's first output chunk |
+| `gen_ai_server_time_per_output_token_seconds` | histogram | Streaming only; (duration − TTFT) / (output tokens − 1), dropped below two output tokens |
+| `gen_ai_client_inference_time_to_first_chunk_seconds` | histogram | Streaming only; upstream request sent to the provider's first output chunk |
+| `gen_ai_client_inference_duration_seconds` | histogram | Upstream request sent to the end of the response; `error_type` on failures |
 | `gen_ai_client_token_usage` | histogram | Split by `gen_ai_token_type` |
 | `gen_ai_client_operation_duration_seconds` | histogram | Tool execution, `gen_ai_operation_name=execute_tool` |
 
@@ -116,6 +170,7 @@ conventions, so they keep their own names:
 | `aistudio_llm_requests_total` | counter | `app_id`, `vendor`, `model`, `status_code` |
 | `aistudio_llm_cost_total` | counter | `vendor`, `model`, `app_id` |
 | `aistudio_llm_inflight_requests` | gauge | `vendor` |
+| `aistudio_llm_time_to_first_answer_token_seconds` | histogram | `gen_ai_provider_name`, `gen_ai_request_model`, `gen_ai_operation_name`; streaming only, request received to the caller's first non-reasoning output chunk |
 | `aistudio_policy_blocks_total` | counter | `rule_name`, `block_type` |
 | `aistudio_compliance_events_total` | counter | `event_type`, `severity`, `filter_name` |
 | `aistudio_tool_calls_total` | counter | `tool_name`, `app_id` |
