@@ -44,7 +44,7 @@ func TestAdapterAndPending(t *testing.T) {
 	assert.Equal(t, map[string]string{
 		"okta-client-credentials":                           AdapterGeneric,
 		"rfc8693-delegated-nested":                          AdapterGeneric,
-		"entra-agent-obo (confirm against a live tenant)":   AdapterEntra,
+		"entra-agent-obo":                                   AdapterEntra,
 		"api-key-with-permitted-hint":                       AdapterRequest,
 		"act-without-sub":                                   AdapterGeneric,
 		"entra-live-app-only-nonagent-v2-custom-api":        AdapterEntra,
