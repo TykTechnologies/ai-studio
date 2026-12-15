@@ -1151,6 +1151,10 @@ func (a *API) listApps(c *gin.Context) {
 		apps, totalCount, totalPages, err = a.service.ListAppsWithPagination(pageSize, pageNumber, all, sort, scopes...)
 	}
 
+	if errors.Is(err, models.ErrInvalidAppSort) {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {
@@ -1229,6 +1233,10 @@ func (a *API) searchApps(c *gin.Context) {
 		return
 	}
 	apps, totalCount, totalPages, err := a.service.SearchApps(searchTerm, pageSize, pageNumber, all, sort, scopes...)
+	if errors.Is(err, models.ErrInvalidAppSort) {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {
