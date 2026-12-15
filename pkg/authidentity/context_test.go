@@ -138,6 +138,8 @@ func TestMarshalContractShape(t *testing.T) {
 		CredentialType: CredentialJWT,
 		TokenJTIHash:   "hmac-sha256:9b1f",
 		SessionID:      "optional",
+
+		ManagedPolicyConflict: true,
 	}
 	b, err := json.Marshal(c)
 	require.NoError(t, err)
@@ -156,7 +158,7 @@ func TestMarshalContractShape(t *testing.T) {
 	  "app_id": "42",
 	  "credential_type": "jwt",
 	  "assurance": "delegated",
-	  "flags": {"sender_constrained": false, "subject_asserted": false},
+	  "flags": {"sender_constrained": false, "subject_asserted": false, "agent_type_conflict": false, "managed_policy_conflict": true},
 	  "token_jti_hash": "hmac-sha256:9b1f",
 	  "session_id": "optional"
 	}`, string(b))
@@ -166,7 +168,7 @@ func TestMarshalContractShape(t *testing.T) {
 	b, err = json.Marshal(&IdentityContext{})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"contract_version":"1","prior_actors":[],"delegation_depth":0,"delegation_mode":"as_self",
-	  "credential_type":"","flags":{"sender_constrained":false,"subject_asserted":false}}`, string(b))
+	  "credential_type":"","flags":{"sender_constrained":false,"subject_asserted":false,"agent_type_conflict":false,"managed_policy_conflict":false}}`, string(b))
 
 	var back IdentityContext
 	require.NoError(t, json.Unmarshal(mustJSON(t, c), &back))

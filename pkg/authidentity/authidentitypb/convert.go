@@ -39,6 +39,9 @@ func ToProto(c *authidentity.IdentityContext) *pb.IdentityContextProto {
 		SubjectAsserted:   c.SubjectAsserted(),
 		TokenJtiHash:      c.TokenJTIHash,
 		SessionId:         c.SessionID,
+
+		AgentTypeConflict:     c.AgentTypeConflict,
+		ManagedPolicyConflict: c.ManagedPolicyConflict,
 	}
 	for i := range c.PriorActors {
 		p.PriorActors = append(p.PriorActors, principalToProto(&c.PriorActors[i]))
@@ -76,6 +79,9 @@ func FromProto(p *pb.IdentityContextProto) *authidentity.IdentityContext {
 		SenderConstrained: p.SenderConstrained,
 		TokenJTIHash:      bound(p.TokenJtiHash),
 		SessionID:         bound(p.SessionId),
+
+		AgentTypeConflict:     p.AgentTypeConflict,
+		ManagedPolicyConflict: p.ManagedPolicyConflict,
 	}
 	for i, a := range p.PriorActors {
 		if i == maxPriorActors {
