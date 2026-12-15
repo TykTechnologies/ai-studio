@@ -1,14 +1,17 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -145,4 +148,54 @@ func TestAgentAppsAPI(t *testing.T) {
 		code, _ := as(member, r.method, r.path, map[string]any{"kind": "key", "value": "1"})
 		assert.Equal(t, http.StatusForbidden, code, "%s %s", r.method, r.path)
 	}
+}
+
+// POST /apps/{id}/bindings, kind oauth_client (znqr.11, x0wu): a binding
+// resolves the client to one App only, so only the client's owner or an
+// admin may bind it; anyone else with apps:write gets 403 and the client
+// stays free for its owner.
+func TestCreateAppBinding_OAuthClientOwnership(t *testing.T) {
+	api, db := setupTestAPI(t)
+	user := func(email string, admin bool) *models.User {
+		u := &models.User{Email: email, Name: email, IsAdmin: admin}
+		require.NoError(t, db.Create(u).Error)
+		return u
+	}
+	owner, writer, admin := user("client-owner@tyk.io", false), user("app-writer@tyk.io", false), user("admin@tyk.io", true)
+	app := func(u *models.User) uint {
+		a, err := api.service.CreateApp("app of "+u.Email, "", u.ID, nil, nil, nil, nil, nil, nil)
+		require.NoError(t, err)
+		return a.ID
+	}
+	ownerApp, writerApp, adminApp := app(owner), app(writer), app(admin)
+	for _, id := range []string{"owned-1", "owned-2"} {
+		require.NoError(t, db.Create(&models.OAuthClient{ClientID: id, ClientName: id, UserID: &owner.ID}).Error)
+	}
+	require.NoError(t, db.Create(&models.OAuthClient{ClientID: "system", ClientName: "system"}).Error)
+
+	bind := func(u *models.User, appID uint, client string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		body, _ := json.Marshal(map[string]any{"kind": models.AppBindingOAuthClient, "value": client})
+		c.Request = httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(appID)}}
+		c.Set("user", u)
+		api.createAppBinding(c)
+		return w
+	}
+
+	w := bind(owner, ownerApp, "owned-1")
+	assert.Equal(t, http.StatusCreated, w.Code, "the owner binds its client: %s", w.Body.String())
+
+	w = bind(writer, writerApp, "owned-2")
+	assert.Equal(t, http.StatusForbidden, w.Code, "another owner's client: %s", w.Body.String())
+	w = bind(writer, writerApp, "system")
+	assert.Equal(t, http.StatusForbidden, w.Code, "a client without an owner is for admins: %s", w.Body.String())
+	bs, err := api.service.ListAppBindings(writerApp)
+	require.NoError(t, err)
+	assert.Empty(t, bs, "nothing was bound")
+
+	w = bind(admin, adminApp, "owned-2")
+	assert.Equal(t, http.StatusCreated, w.Code, "an admin binds any client: %s", w.Body.String())
 }

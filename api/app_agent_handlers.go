@@ -78,6 +78,8 @@ func writeAgentError(c *gin.Context, err error) bool {
 		jsonError(c, ee.Status(), "Enterprise Feature", ee.Error())
 	case errors.Is(err, models.ErrAgentRevoked), errors.Is(err, models.ErrProjectOwnedAgent), errors.Is(err, models.ErrBindingTaken):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
+	case errors.Is(err, models.ErrBindingNotOwner):
+		jsonError(c, http.StatusForbidden, "Forbidden", err.Error())
 	case errors.Is(err, models.ErrInvalidAppKind), errors.Is(err, models.ErrInvalidBinding):
 		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
 	default:
@@ -199,7 +201,7 @@ func (a *API) listAppBindings(c *gin.Context) {
 // createAppBinding adds an identity binding to an App.
 //
 // @Summary Add an identity binding to an App
-// @Description 409 when the identity is already bound (to this App or another), or the App already has a token_client binding (change that one with PUT /apps/{id}/token-binding). 402 for a token, SPIFFE or CIMD binding in the Community Edition.
+// @Description 409 when the identity is already bound (to this App or another), or the App already has a token_client binding (change that one with PUT /apps/{id}/token-binding). 402 for a token, SPIFFE or CIMD binding in the Community Edition. 403 for an oauth_client binding of a client the caller does not own (admins may bind any client).
 // @Tags apps
 // @Accept json
 // @Produce json
@@ -208,6 +210,7 @@ func (a *API) listAppBindings(c *gin.Context) {
 // @Success 201 {object} AppBindingOutput
 // @Failure 400 {object} ErrorResponse
 // @Failure 402 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
 // @Failure 409 {object} ErrorResponse
 // @Router /apps/{id}/bindings [post]

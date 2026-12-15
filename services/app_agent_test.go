@@ -94,6 +94,10 @@ func TestAgentApps_Bindings(t *testing.T) {
 	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingOAuthClient, ClientID: "nope"}, user.ID)
 	assert.ErrorIs(t, err, models.ErrInvalidBinding)
 	require.NoError(t, s.DB.Create(&models.OAuthClient{ClientID: "mcp-cli", ClientName: "cli", UserID: &user.ID}).Error)
+	stranger := &models.User{Email: "stranger@example.com", Name: "Stranger"}
+	require.NoError(t, stranger.Create(s.DB))
+	_, err = s.CreateAppBinding(other.ID, models.AppTokenBinding{Kind: models.AppBindingOAuthClient, ClientID: "mcp-cli"}, stranger.ID)
+	assert.ErrorIs(t, err, models.ErrBindingNotOwner, "only the client's owner or an admin binds it")
 	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingOAuthClient, ClientID: "mcp-cli"}, user.ID)
 	require.NoError(t, err)
 

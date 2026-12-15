@@ -49,6 +49,10 @@ var ErrInvalidBinding = errors.New("invalid identity binding")
 // ErrBindingTaken is returned when the identity is already bound to an App.
 var ErrBindingTaken = errors.New("this identity is already bound to an App")
 
+// ErrBindingNotOwner is returned when a caller binds an OAuth client they
+// do not own (only its owner or an admin may bind it).
+var ErrBindingNotOwner = errors.New("only the OAuth client's owner or an admin may bind it")
+
 // NormalizeAppBinding trims a binding and checks its fields against its
 // kind. It does not check that the issuer, credential or OAuth client exist.
 func NormalizeAppBinding(b *AppTokenBinding) error {

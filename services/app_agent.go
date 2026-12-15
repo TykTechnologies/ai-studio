@@ -1,10 +1,12 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // AgentSpec makes a new App an agent App (D1 option D) or, on an update,
@@ -145,12 +147,24 @@ func (s *Service) CreateAppBinding(appID uint, b models.AppTokenBinding, userID 
 			return nil, fmt.Errorf("%w: a key binding names the App's own credential (%d)", models.ErrInvalidBinding, app.CredentialID)
 		}
 	case models.AppBindingOAuthClient:
-		var n int64
-		if err := s.DB.Model(&models.OAuthClient{}).Where("client_id = ?", b.ClientID).Count(&n).Error; err != nil {
+		// A binding resolves the client to one App only, so binding a
+		// client takes it: only its owner or an admin may.
+		var client models.OAuthClient
+		err := s.DB.Select("id", "user_id").Where("client_id = ?", b.ClientID).First(&client).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("%w: no OAuth client %q", models.ErrInvalidBinding, b.ClientID)
+		}
+		if err != nil {
 			return nil, err
 		}
-		if n == 0 {
-			return nil, fmt.Errorf("%w: no OAuth client %q", models.ErrInvalidBinding, b.ClientID)
+		if client.UserID == nil || *client.UserID != userID {
+			var caller models.User
+			if err := s.DB.Select("id", "is_admin").First(&caller, userID).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, err
+			}
+			if caller.ID == 0 || !caller.IsAdmin {
+				return nil, models.ErrBindingNotOwner
+			}
 		}
 	case models.AppBindingTokenClient, models.AppBindingTokenSubject, models.AppBindingEntraAgent:
 		var n int64
