@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/stretchr/testify/assert"
@@ -104,6 +105,25 @@ func TestPluginAuthenticator_FirstAcceptWins(t *testing.T) {
 	assert.Equal(t, "tok", pm.gotReq.Credential)
 	assert.Equal(t, proxy.CredTypeAPIKey, pm.gotReq.AuthType)
 	assert.Equal(t, "docs", pm.gotReq.Request.Context.Metadata["endpoint_slug"])
+}
+
+// A plugin's typed subject and actor reach the result as the plugin sent
+// them; the proxy decides what they count as (pluginIdentity).
+func TestPluginAuthenticator_TypedSubjectAndActor(t *testing.T) {
+	subject := &authidentity.Principal{Issuer: "https://idp", ID: "alice", Verification: authidentity.VerificationVerified}
+	actor := &authidentity.Principal{ID: "bot", Verification: authidentity.VerificationDeclared}
+	pm := &fakeAuthPluginManager{
+		attached: map[string]int{"datasource": 1},
+		loaded:   map[string][]*plugins.LoadedPlugin{"datasource": {{ID: 1, Name: "idp"}}},
+		answers: map[uint]func(*interfaces.AuthRequest) (*interfaces.AuthResponse, error){1: func(*interfaces.AuthRequest) (*interfaces.AuthResponse, error) {
+			return &interfaces.AuthResponse{Authenticated: true, AppID: "7", Subject: subject, Actor: actor}, nil
+		}},
+	}
+	res, err := newPluginAuthenticator(nil, pm, nil).authenticate(authRequest(), docsTarget, "tok", proxy.CredTypeBearer)
+	require.NoError(t, err)
+	assert.Equal(t, proxy.AuthAccepted, res.Outcome)
+	assert.Equal(t, subject, res.SubjectPrincipal)
+	assert.Equal(t, actor, res.Actor)
 }
 
 func TestPluginAuthenticator_AllRefuse(t *testing.T) {

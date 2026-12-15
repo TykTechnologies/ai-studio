@@ -183,3 +183,14 @@ func bound(s string) string {
 	}
 	return s
 }
+
+// PrincipalToProto converts a subject or actor (an auth plugin's answer).
+func PrincipalToProto(p *authidentity.Principal) *pb.IdentityPrincipalProto {
+	return principalToProto(p)
+}
+
+// PrincipalFromProto reads a subject or actor from a peer, with the same
+// bounds as FromProto. Nil when it names no one.
+func PrincipalFromProto(p *pb.IdentityPrincipalProto) *authidentity.Principal {
+	return principalFromProto(p, true)
+}

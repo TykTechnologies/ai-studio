@@ -1,6 +1,10 @@
 package proxy
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+)
 
 // AuthHooks provides extension points in the authentication lifecycle.
 // These hooks are for LLM proxy requests, NOT for OAuth/MCP flows.
@@ -82,6 +86,13 @@ type AuthResult struct {
 	// Subject is who the call is for, when the credential says (the auth
 	// response's user id: a delegated token's sub, say). For audit only.
 	Subject string
+	// SubjectPrincipal and Actor are the subject and acting agent the
+	// plugin returned as typed values, with the verification it claims.
+	// The identity keeps "verified" only when the plugin was given a
+	// credential to validate (authidentity.FromPlugin); a typed subject
+	// takes precedence over Subject.
+	SubjectPrincipal *authidentity.Principal
+	Actor            *authidentity.Principal
 	// Claims the plugin returned alongside, for audit and post-auth plugins.
 	Claims     map[string]string
 	PluginID   uint

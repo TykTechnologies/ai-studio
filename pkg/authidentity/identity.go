@@ -83,3 +83,19 @@ func From(ctx context.Context) *Identity {
 	id, _ := ctx.Value(key{}).(*Identity)
 	return id
 }
+
+// FromPlugin is a subject or actor an auth plugin returned, as the identity
+// records it. "verified" is kept only when the plugin was given a
+// credential to validate; "asserted" counts as "declared", since a plugin
+// is not an Agent allowed to assert subjects (R9); anything else is
+// "declared". Nil when p names no one. p is not changed.
+func FromPlugin(p *Principal, credential bool) *Principal {
+	if p == nil || p.ID == "" {
+		return nil
+	}
+	out := *p
+	if out.Verification != VerificationVerified || !credential {
+		out.Verification = VerificationDeclared
+	}
+	return &out
+}

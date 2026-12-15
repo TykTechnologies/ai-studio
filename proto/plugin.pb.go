@@ -475,7 +475,11 @@ type PluginContext struct {
 	TraceContext map[string]string      `protobuf:"bytes,8,rep,name=trace_context,json=traceContext,proto3" json:"trace_context,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// Model class of the request: "" for generative (chat, completions,
 	// embeddings), "decision" for decision models (/v1/decisions, /v1/systemone).
-	RequestKind   string `protobuf:"bytes,9,opt,name=request_kind,json=requestKind,proto3" json:"request_kind,omitempty"`
+	RequestKind string `protobuf:"bytes,9,opt,name=request_kind,json=requestKind,proto3" json:"request_kind,omitempty"`
+	// The request's identity context (identity contract section 3), once
+	// authenticated: who it is for, the acting agent, the client and how
+	// they were established. Unset before authentication.
+	Identity      *IdentityContextProto `protobuf:"bytes,10,opt,name=identity,proto3" json:"identity,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -571,6 +575,13 @@ func (x *PluginContext) GetRequestKind() string {
 		return x.RequestKind
 	}
 	return ""
+}
+
+func (x *PluginContext) GetIdentity() *IdentityContextProto {
+	if x != nil {
+		return x.Identity
+	}
+	return nil
 }
 
 type PluginRequest struct {
@@ -824,6 +835,13 @@ type AuthResponse struct {
 	AppId         string                 `protobuf:"bytes,3,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
 	Claims        map[string]string      `protobuf:"bytes,4,rep,name=claims,proto3" json:"claims,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	ErrorMessage  string                 `protobuf:"bytes,5,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	// Who the request is for and the agent acting for them, as the plugin
+	// established them (iss, id, verification). "verified" is kept only
+	// when the plugin was given a credential to validate; "asserted" counts
+	// as "declared" (plugins cannot assert subjects). When unset, user_id
+	// is recorded as a declared subject.
+	Subject       *IdentityPrincipalProto `protobuf:"bytes,6,opt,name=subject,proto3" json:"subject,omitempty"`
+	Actor         *IdentityPrincipalProto `protobuf:"bytes,7,opt,name=actor,proto3" json:"actor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -893,6 +911,20 @@ func (x *AuthResponse) GetErrorMessage() string {
 	return ""
 }
 
+func (x *AuthResponse) GetSubject() *IdentityPrincipalProto {
+	if x != nil {
+		return x.Subject
+	}
+	return nil
+}
+
+func (x *AuthResponse) GetActor() *IdentityPrincipalProto {
+	if x != nil {
+		return x.Actor
+	}
+	return nil
+}
+
 type EnrichedRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Request       *PluginRequest         `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`
@@ -900,6 +932,8 @@ type EnrichedRequest struct {
 	AppId         string                 `protobuf:"bytes,3,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
 	AuthClaims    map[string]string      `protobuf:"bytes,4,rep,name=auth_claims,json=authClaims,proto3" json:"auth_claims,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Authenticated bool                   `protobuf:"varint,5,opt,name=authenticated,proto3" json:"authenticated,omitempty"`
+	// The request's identity context; the same as request.context.identity.
+	Identity      *IdentityContextProto `protobuf:"bytes,6,opt,name=identity,proto3" json:"identity,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -967,6 +1001,13 @@ func (x *EnrichedRequest) GetAuthenticated() bool {
 		return x.Authenticated
 	}
 	return false
+}
+
+func (x *EnrichedRequest) GetIdentity() *IdentityContextProto {
+	if x != nil {
+		return x.Identity
+	}
+	return nil
 }
 
 type HeadersRequest struct {
@@ -6041,7 +6082,7 @@ var File_proto_plugin_proto protoreflect.FileDescriptor
 
 const file_proto_plugin_proto_rawDesc = "" +
 	"\n" +
-	"\x12proto/plugin.proto\x12\x06plugin\"\x81\x01\n" +
+	"\x12proto/plugin.proto\x12\x06plugin\x1a\x17proto/config_sync.proto\"\x81\x01\n" +
 	"\vInitRequest\x127\n" +
 	"\x06config\x18\x01 \x03(\v2\x1f.plugin.InitRequest.ConfigEntryR\x06config\x1a9\n" +
 	"\vConfigEntry\x12\x10\n" +
@@ -6058,7 +6099,7 @@ const file_proto_plugin_proto_rawDesc = "" +
 	"\x0fShutdownRequest\x12'\n" +
 	"\x0ftimeout_seconds\x18\x01 \x01(\x03R\x0etimeoutSeconds\",\n" +
 	"\x10ShutdownResponse\x12\x18\n" +
-	"\asuccess\x18\x01 \x01(\bR\asuccess\"\xd8\x03\n" +
+	"\asuccess\x18\x01 \x01(\bR\asuccess\"\x98\x04\n" +
 	"\rPluginContext\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x16\n" +
@@ -6069,7 +6110,9 @@ const file_proto_plugin_proto_rawDesc = "" +
 	"\auser_id\x18\x06 \x01(\rR\x06userId\x12?\n" +
 	"\bmetadata\x18\a \x03(\v2#.plugin.PluginContext.MetadataEntryR\bmetadata\x12L\n" +
 	"\rtrace_context\x18\b \x03(\v2'.plugin.PluginContext.TraceContextEntryR\ftraceContext\x12!\n" +
-	"\frequest_kind\x18\t \x01(\tR\vrequestKind\x1a;\n" +
+	"\frequest_kind\x18\t \x01(\tR\vrequestKind\x12>\n" +
+	"\bidentity\x18\n" +
+	" \x01(\v2\".microgateway.IdentityContextProtoR\bidentity\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a?\n" +
@@ -6108,23 +6151,26 @@ const file_proto_plugin_proto_rawDesc = "" +
 	"credential\x12\x1b\n" +
 	"\tauth_type\x18\x02 \x01(\tR\bauthType\x12/\n" +
 	"\arequest\x18\x03 \x01(\v2\x15.plugin.PluginRequestR\arequest\x12/\n" +
-	"\acontext\x18\x04 \x01(\v2\x15.plugin.PluginContextR\acontext\"\xfe\x01\n" +
+	"\acontext\x18\x04 \x01(\v2\x15.plugin.PluginContextR\acontext\"\xfa\x02\n" +
 	"\fAuthResponse\x12$\n" +
 	"\rauthenticated\x18\x01 \x01(\bR\rauthenticated\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x15\n" +
 	"\x06app_id\x18\x03 \x01(\tR\x05appId\x128\n" +
 	"\x06claims\x18\x04 \x03(\v2 .plugin.AuthResponse.ClaimsEntryR\x06claims\x12#\n" +
-	"\rerror_message\x18\x05 \x01(\tR\ferrorMessage\x1a9\n" +
+	"\rerror_message\x18\x05 \x01(\tR\ferrorMessage\x12>\n" +
+	"\asubject\x18\x06 \x01(\v2$.microgateway.IdentityPrincipalProtoR\asubject\x12:\n" +
+	"\x05actor\x18\a \x01(\v2$.microgateway.IdentityPrincipalProtoR\x05actor\x1a9\n" +
 	"\vClaimsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa1\x02\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xe1\x02\n" +
 	"\x0fEnrichedRequest\x12/\n" +
 	"\arequest\x18\x01 \x01(\v2\x15.plugin.PluginRequestR\arequest\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x15\n" +
 	"\x06app_id\x18\x03 \x01(\tR\x05appId\x12H\n" +
 	"\vauth_claims\x18\x04 \x03(\v2'.plugin.EnrichedRequest.AuthClaimsEntryR\n" +
 	"authClaims\x12$\n" +
-	"\rauthenticated\x18\x05 \x01(\bR\rauthenticated\x1a=\n" +
+	"\rauthenticated\x18\x05 \x01(\bR\rauthenticated\x12>\n" +
+	"\bidentity\x18\x06 \x01(\v2\".microgateway.IdentityContextProtoR\bidentity\x1a=\n" +
 	"\x0fAuthClaimsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xbc\x01\n" +
@@ -6793,154 +6839,160 @@ var file_proto_plugin_proto_goTypes = []any{
 	nil,                                          // 110: plugin.EndpointRequest.ClaimsEntry
 	nil,                                          // 111: plugin.EndpointResponse.HeadersEntry
 	nil,                                          // 112: plugin.EndpointResponseChunk.HeadersEntry
+	(*IdentityContextProto)(nil),                 // 113: microgateway.IdentityContextProto
+	(*IdentityPrincipalProto)(nil),               // 114: microgateway.IdentityPrincipalProto
 }
 var file_proto_plugin_proto_depIdxs = []int32{
 	86,  // 0: plugin.InitRequest.config:type_name -> plugin.InitRequest.ConfigEntry
 	87,  // 1: plugin.PluginContext.metadata:type_name -> plugin.PluginContext.MetadataEntry
 	88,  // 2: plugin.PluginContext.trace_context:type_name -> plugin.PluginContext.TraceContextEntry
-	89,  // 3: plugin.PluginRequest.headers:type_name -> plugin.PluginRequest.HeadersEntry
-	9,   // 4: plugin.PluginRequest.context:type_name -> plugin.PluginContext
-	90,  // 5: plugin.PluginResponse.headers:type_name -> plugin.PluginResponse.HeadersEntry
-	91,  // 6: plugin.PluginResponse.context_updates:type_name -> plugin.PluginResponse.ContextUpdatesEntry
-	10,  // 7: plugin.AuthRequest.request:type_name -> plugin.PluginRequest
-	9,   // 8: plugin.AuthRequest.context:type_name -> plugin.PluginContext
-	92,  // 9: plugin.AuthResponse.claims:type_name -> plugin.AuthResponse.ClaimsEntry
-	10,  // 10: plugin.EnrichedRequest.request:type_name -> plugin.PluginRequest
-	93,  // 11: plugin.EnrichedRequest.auth_claims:type_name -> plugin.EnrichedRequest.AuthClaimsEntry
-	94,  // 12: plugin.HeadersRequest.headers:type_name -> plugin.HeadersRequest.HeadersEntry
-	9,   // 13: plugin.HeadersRequest.context:type_name -> plugin.PluginContext
-	95,  // 14: plugin.HeadersResponse.headers:type_name -> plugin.HeadersResponse.HeadersEntry
-	96,  // 15: plugin.ResponseWriteRequest.headers:type_name -> plugin.ResponseWriteRequest.HeadersEntry
-	9,   // 16: plugin.ResponseWriteRequest.context:type_name -> plugin.PluginContext
-	97,  // 17: plugin.ResponseWriteResponse.headers:type_name -> plugin.ResponseWriteResponse.HeadersEntry
-	98,  // 18: plugin.StreamCompleteRequest.headers:type_name -> plugin.StreamCompleteRequest.HeadersEntry
-	9,   // 19: plugin.StreamCompleteRequest.context:type_name -> plugin.PluginContext
-	9,   // 20: plugin.GetAppRequest.context:type_name -> plugin.PluginContext
-	25,  // 21: plugin.GetAppResponse.app:type_name -> plugin.App
-	9,   // 22: plugin.GetUserRequest.context:type_name -> plugin.PluginContext
-	28,  // 23: plugin.GetUserResponse.user:type_name -> plugin.User
-	99,  // 24: plugin.App.metadata:type_name -> plugin.App.MetadataEntry
-	26,  // 25: plugin.App.plugin_resources:type_name -> plugin.AppPluginResourceAssociation
-	27,  // 26: plugin.AppPluginResourceAssociation.instances:type_name -> plugin.AppPluginResourceInstance
-	100, // 27: plugin.User.metadata:type_name -> plugin.User.MetadataEntry
-	9,   // 28: plugin.ProxyLogRequest.context:type_name -> plugin.PluginContext
-	9,   // 29: plugin.AnalyticsRequest.context:type_name -> plugin.PluginContext
-	9,   // 30: plugin.BudgetUsageRequest.context:type_name -> plugin.PluginContext
-	101, // 31: plugin.DataCollectionResponse.metadata:type_name -> plugin.DataCollectionResponse.MetadataEntry
-	37,  // 32: plugin.ListAssetsResponse.assets:type_name -> plugin.AssetInfo
-	44,  // 33: plugin.CallRequest.user_context:type_name -> plugin.PortalUserContext
-	44,  // 34: plugin.PortalCallRequest.user_context:type_name -> plugin.PortalUserContext
-	102, // 35: plugin.PortalUserContext.metadata:type_name -> plugin.PortalUserContext.MetadataEntry
-	49,  // 36: plugin.AgentMessageRequest.available_tools:type_name -> plugin.AgentToolInfo
-	50,  // 37: plugin.AgentMessageRequest.available_datasources:type_name -> plugin.AgentDatasourceInfo
-	51,  // 38: plugin.AgentMessageRequest.available_llms:type_name -> plugin.AgentLLMInfo
-	52,  // 39: plugin.AgentMessageRequest.history:type_name -> plugin.AgentConversationMessage
-	9,   // 40: plugin.AgentMessageRequest.context:type_name -> plugin.PluginContext
-	0,   // 41: plugin.AgentMessageChunk.type:type_name -> plugin.AgentMessageChunk.ChunkType
-	55,  // 42: plugin.GetObjectHookRegistrationsResponse.registrations:type_name -> plugin.ObjectHookRegistration
-	9,   // 43: plugin.ObjectHookRequest.context:type_name -> plugin.PluginContext
-	103, // 44: plugin.ObjectHookRequest.metadata:type_name -> plugin.ObjectHookRequest.MetadataEntry
-	104, // 45: plugin.ObjectHookResponse.plugin_metadata:type_name -> plugin.ObjectHookResponse.PluginMetadataEntry
-	9,   // 46: plugin.ExecuteScheduledTaskRequest.context:type_name -> plugin.PluginContext
-	60,  // 47: plugin.ExecuteScheduledTaskRequest.schedule:type_name -> plugin.ScheduleDefinition
-	105, // 48: plugin.EdgePayloadRequest.metadata:type_name -> plugin.EdgePayloadRequest.MetadataEntry
-	9,   // 49: plugin.EdgePayloadRequest.context:type_name -> plugin.PluginContext
-	106, // 50: plugin.EdgePayloadResponse.metadata:type_name -> plugin.EdgePayloadResponse.MetadataEntry
-	107, // 51: plugin.OpenSessionRequest.metadata:type_name -> plugin.OpenSessionRequest.MetadataEntry
-	1,   // 52: plugin.OpenSessionResponse.close_reason:type_name -> plugin.OpenSessionResponse.CloseReason
-	69,  // 53: plugin.GetEndpointRegistrationsResponse.registrations:type_name -> plugin.EndpointRegistration
-	108, // 54: plugin.EndpointRegistration.metadata:type_name -> plugin.EndpointRegistration.MetadataEntry
-	109, // 55: plugin.EndpointRequest.headers:type_name -> plugin.EndpointRequest.HeadersEntry
-	9,   // 56: plugin.EndpointRequest.context:type_name -> plugin.PluginContext
-	25,  // 57: plugin.EndpointRequest.app:type_name -> plugin.App
-	110, // 58: plugin.EndpointRequest.claims:type_name -> plugin.EndpointRequest.ClaimsEntry
-	111, // 59: plugin.EndpointResponse.headers:type_name -> plugin.EndpointResponse.HeadersEntry
-	2,   // 60: plugin.EndpointResponseChunk.type:type_name -> plugin.EndpointResponseChunk.ChunkType
-	112, // 61: plugin.EndpointResponseChunk.headers:type_name -> plugin.EndpointResponseChunk.HeadersEntry
-	75,  // 62: plugin.GetResourceTypeRegistrationsResponse.registrations:type_name -> plugin.ResourceTypeRegistrationProto
-	76,  // 63: plugin.ResourceTypeRegistrationProto.form_component:type_name -> plugin.ResourceFormComponentProto
-	9,   // 64: plugin.ListResourceInstancesRequest.context:type_name -> plugin.PluginContext
-	79,  // 65: plugin.ListResourceInstancesResponse.instances:type_name -> plugin.ResourceInstanceProto
-	9,   // 66: plugin.GetResourceInstanceRequest.context:type_name -> plugin.PluginContext
-	79,  // 67: plugin.GetResourceInstanceResponse.instance:type_name -> plugin.ResourceInstanceProto
-	9,   // 68: plugin.ValidateResourceSelectionRequest.context:type_name -> plugin.PluginContext
-	9,   // 69: plugin.CreateResourceInstanceRequest.context:type_name -> plugin.PluginContext
-	79,  // 70: plugin.CreateResourceInstanceResponse.instance:type_name -> plugin.ResourceInstanceProto
-	3,   // 71: plugin.PluginService.Initialize:input_type -> plugin.InitRequest
-	5,   // 72: plugin.PluginService.Ping:input_type -> plugin.PingRequest
-	7,   // 73: plugin.PluginService.Shutdown:input_type -> plugin.ShutdownRequest
-	10,  // 74: plugin.PluginService.ProcessPreAuth:input_type -> plugin.PluginRequest
-	12,  // 75: plugin.PluginService.Authenticate:input_type -> plugin.AuthRequest
-	21,  // 76: plugin.PluginService.GetAppByCredential:input_type -> plugin.GetAppRequest
-	23,  // 77: plugin.PluginService.GetUserByCredential:input_type -> plugin.GetUserRequest
-	14,  // 78: plugin.PluginService.ProcessPostAuth:input_type -> plugin.EnrichedRequest
-	15,  // 79: plugin.PluginService.OnBeforeWriteHeaders:input_type -> plugin.HeadersRequest
-	17,  // 80: plugin.PluginService.OnBeforeWrite:input_type -> plugin.ResponseWriteRequest
-	19,  // 81: plugin.PluginService.OnStreamComplete:input_type -> plugin.StreamCompleteRequest
-	29,  // 82: plugin.PluginService.HandleProxyLog:input_type -> plugin.ProxyLogRequest
-	30,  // 83: plugin.PluginService.HandleAnalytics:input_type -> plugin.AnalyticsRequest
-	31,  // 84: plugin.PluginService.HandleBudgetUsage:input_type -> plugin.BudgetUsageRequest
-	33,  // 85: plugin.PluginService.GetAsset:input_type -> plugin.GetAssetRequest
-	35,  // 86: plugin.PluginService.ListAssets:input_type -> plugin.ListAssetsRequest
-	38,  // 87: plugin.PluginService.GetManifest:input_type -> plugin.GetManifestRequest
-	40,  // 88: plugin.PluginService.Call:input_type -> plugin.CallRequest
-	42,  // 89: plugin.PluginService.PortalCall:input_type -> plugin.PortalCallRequest
-	45,  // 90: plugin.PluginService.GetConfigSchema:input_type -> plugin.GetConfigSchemaRequest
-	47,  // 91: plugin.PluginService.HandleAgentMessage:input_type -> plugin.AgentMessageRequest
-	53,  // 92: plugin.PluginService.GetObjectHookRegistrations:input_type -> plugin.GetObjectHookRegistrationsRequest
-	56,  // 93: plugin.PluginService.HandleObjectHook:input_type -> plugin.ObjectHookRequest
-	58,  // 94: plugin.PluginService.ExecuteScheduledTask:input_type -> plugin.ExecuteScheduledTaskRequest
-	61,  // 95: plugin.PluginService.AcceptEdgePayload:input_type -> plugin.EdgePayloadRequest
-	67,  // 96: plugin.PluginService.GetEndpointRegistrations:input_type -> plugin.GetEndpointRegistrationsRequest
-	70,  // 97: plugin.PluginService.HandleEndpointRequest:input_type -> plugin.EndpointRequest
-	70,  // 98: plugin.PluginService.HandleEndpointRequestStream:input_type -> plugin.EndpointRequest
-	73,  // 99: plugin.PluginService.GetResourceTypeRegistrations:input_type -> plugin.GetResourceTypeRegistrationsRequest
-	77,  // 100: plugin.PluginService.ListResourceInstances:input_type -> plugin.ListResourceInstancesRequest
-	80,  // 101: plugin.PluginService.GetResourceInstance:input_type -> plugin.GetResourceInstanceRequest
-	82,  // 102: plugin.PluginService.ValidateResourceSelection:input_type -> plugin.ValidateResourceSelectionRequest
-	84,  // 103: plugin.PluginService.CreateResourceInstance:input_type -> plugin.CreateResourceInstanceRequest
-	63,  // 104: plugin.PluginService.OpenSession:input_type -> plugin.OpenSessionRequest
-	65,  // 105: plugin.PluginService.CloseSession:input_type -> plugin.CloseSessionRequest
-	4,   // 106: plugin.PluginService.Initialize:output_type -> plugin.InitResponse
-	6,   // 107: plugin.PluginService.Ping:output_type -> plugin.PingResponse
-	8,   // 108: plugin.PluginService.Shutdown:output_type -> plugin.ShutdownResponse
-	11,  // 109: plugin.PluginService.ProcessPreAuth:output_type -> plugin.PluginResponse
-	13,  // 110: plugin.PluginService.Authenticate:output_type -> plugin.AuthResponse
-	22,  // 111: plugin.PluginService.GetAppByCredential:output_type -> plugin.GetAppResponse
-	24,  // 112: plugin.PluginService.GetUserByCredential:output_type -> plugin.GetUserResponse
-	11,  // 113: plugin.PluginService.ProcessPostAuth:output_type -> plugin.PluginResponse
-	16,  // 114: plugin.PluginService.OnBeforeWriteHeaders:output_type -> plugin.HeadersResponse
-	18,  // 115: plugin.PluginService.OnBeforeWrite:output_type -> plugin.ResponseWriteResponse
-	20,  // 116: plugin.PluginService.OnStreamComplete:output_type -> plugin.StreamCompleteResponse
-	32,  // 117: plugin.PluginService.HandleProxyLog:output_type -> plugin.DataCollectionResponse
-	32,  // 118: plugin.PluginService.HandleAnalytics:output_type -> plugin.DataCollectionResponse
-	32,  // 119: plugin.PluginService.HandleBudgetUsage:output_type -> plugin.DataCollectionResponse
-	34,  // 120: plugin.PluginService.GetAsset:output_type -> plugin.GetAssetResponse
-	36,  // 121: plugin.PluginService.ListAssets:output_type -> plugin.ListAssetsResponse
-	39,  // 122: plugin.PluginService.GetManifest:output_type -> plugin.GetManifestResponse
-	41,  // 123: plugin.PluginService.Call:output_type -> plugin.CallResponse
-	43,  // 124: plugin.PluginService.PortalCall:output_type -> plugin.PortalCallResponse
-	46,  // 125: plugin.PluginService.GetConfigSchema:output_type -> plugin.GetConfigSchemaResponse
-	48,  // 126: plugin.PluginService.HandleAgentMessage:output_type -> plugin.AgentMessageChunk
-	54,  // 127: plugin.PluginService.GetObjectHookRegistrations:output_type -> plugin.GetObjectHookRegistrationsResponse
-	57,  // 128: plugin.PluginService.HandleObjectHook:output_type -> plugin.ObjectHookResponse
-	59,  // 129: plugin.PluginService.ExecuteScheduledTask:output_type -> plugin.ExecuteScheduledTaskResponse
-	62,  // 130: plugin.PluginService.AcceptEdgePayload:output_type -> plugin.EdgePayloadResponse
-	68,  // 131: plugin.PluginService.GetEndpointRegistrations:output_type -> plugin.GetEndpointRegistrationsResponse
-	71,  // 132: plugin.PluginService.HandleEndpointRequest:output_type -> plugin.EndpointResponse
-	72,  // 133: plugin.PluginService.HandleEndpointRequestStream:output_type -> plugin.EndpointResponseChunk
-	74,  // 134: plugin.PluginService.GetResourceTypeRegistrations:output_type -> plugin.GetResourceTypeRegistrationsResponse
-	78,  // 135: plugin.PluginService.ListResourceInstances:output_type -> plugin.ListResourceInstancesResponse
-	81,  // 136: plugin.PluginService.GetResourceInstance:output_type -> plugin.GetResourceInstanceResponse
-	83,  // 137: plugin.PluginService.ValidateResourceSelection:output_type -> plugin.ValidateResourceSelectionResponse
-	85,  // 138: plugin.PluginService.CreateResourceInstance:output_type -> plugin.CreateResourceInstanceResponse
-	64,  // 139: plugin.PluginService.OpenSession:output_type -> plugin.OpenSessionResponse
-	66,  // 140: plugin.PluginService.CloseSession:output_type -> plugin.CloseSessionResponse
-	106, // [106:141] is the sub-list for method output_type
-	71,  // [71:106] is the sub-list for method input_type
-	71,  // [71:71] is the sub-list for extension type_name
-	71,  // [71:71] is the sub-list for extension extendee
-	0,   // [0:71] is the sub-list for field type_name
+	113, // 3: plugin.PluginContext.identity:type_name -> microgateway.IdentityContextProto
+	89,  // 4: plugin.PluginRequest.headers:type_name -> plugin.PluginRequest.HeadersEntry
+	9,   // 5: plugin.PluginRequest.context:type_name -> plugin.PluginContext
+	90,  // 6: plugin.PluginResponse.headers:type_name -> plugin.PluginResponse.HeadersEntry
+	91,  // 7: plugin.PluginResponse.context_updates:type_name -> plugin.PluginResponse.ContextUpdatesEntry
+	10,  // 8: plugin.AuthRequest.request:type_name -> plugin.PluginRequest
+	9,   // 9: plugin.AuthRequest.context:type_name -> plugin.PluginContext
+	92,  // 10: plugin.AuthResponse.claims:type_name -> plugin.AuthResponse.ClaimsEntry
+	114, // 11: plugin.AuthResponse.subject:type_name -> microgateway.IdentityPrincipalProto
+	114, // 12: plugin.AuthResponse.actor:type_name -> microgateway.IdentityPrincipalProto
+	10,  // 13: plugin.EnrichedRequest.request:type_name -> plugin.PluginRequest
+	93,  // 14: plugin.EnrichedRequest.auth_claims:type_name -> plugin.EnrichedRequest.AuthClaimsEntry
+	113, // 15: plugin.EnrichedRequest.identity:type_name -> microgateway.IdentityContextProto
+	94,  // 16: plugin.HeadersRequest.headers:type_name -> plugin.HeadersRequest.HeadersEntry
+	9,   // 17: plugin.HeadersRequest.context:type_name -> plugin.PluginContext
+	95,  // 18: plugin.HeadersResponse.headers:type_name -> plugin.HeadersResponse.HeadersEntry
+	96,  // 19: plugin.ResponseWriteRequest.headers:type_name -> plugin.ResponseWriteRequest.HeadersEntry
+	9,   // 20: plugin.ResponseWriteRequest.context:type_name -> plugin.PluginContext
+	97,  // 21: plugin.ResponseWriteResponse.headers:type_name -> plugin.ResponseWriteResponse.HeadersEntry
+	98,  // 22: plugin.StreamCompleteRequest.headers:type_name -> plugin.StreamCompleteRequest.HeadersEntry
+	9,   // 23: plugin.StreamCompleteRequest.context:type_name -> plugin.PluginContext
+	9,   // 24: plugin.GetAppRequest.context:type_name -> plugin.PluginContext
+	25,  // 25: plugin.GetAppResponse.app:type_name -> plugin.App
+	9,   // 26: plugin.GetUserRequest.context:type_name -> plugin.PluginContext
+	28,  // 27: plugin.GetUserResponse.user:type_name -> plugin.User
+	99,  // 28: plugin.App.metadata:type_name -> plugin.App.MetadataEntry
+	26,  // 29: plugin.App.plugin_resources:type_name -> plugin.AppPluginResourceAssociation
+	27,  // 30: plugin.AppPluginResourceAssociation.instances:type_name -> plugin.AppPluginResourceInstance
+	100, // 31: plugin.User.metadata:type_name -> plugin.User.MetadataEntry
+	9,   // 32: plugin.ProxyLogRequest.context:type_name -> plugin.PluginContext
+	9,   // 33: plugin.AnalyticsRequest.context:type_name -> plugin.PluginContext
+	9,   // 34: plugin.BudgetUsageRequest.context:type_name -> plugin.PluginContext
+	101, // 35: plugin.DataCollectionResponse.metadata:type_name -> plugin.DataCollectionResponse.MetadataEntry
+	37,  // 36: plugin.ListAssetsResponse.assets:type_name -> plugin.AssetInfo
+	44,  // 37: plugin.CallRequest.user_context:type_name -> plugin.PortalUserContext
+	44,  // 38: plugin.PortalCallRequest.user_context:type_name -> plugin.PortalUserContext
+	102, // 39: plugin.PortalUserContext.metadata:type_name -> plugin.PortalUserContext.MetadataEntry
+	49,  // 40: plugin.AgentMessageRequest.available_tools:type_name -> plugin.AgentToolInfo
+	50,  // 41: plugin.AgentMessageRequest.available_datasources:type_name -> plugin.AgentDatasourceInfo
+	51,  // 42: plugin.AgentMessageRequest.available_llms:type_name -> plugin.AgentLLMInfo
+	52,  // 43: plugin.AgentMessageRequest.history:type_name -> plugin.AgentConversationMessage
+	9,   // 44: plugin.AgentMessageRequest.context:type_name -> plugin.PluginContext
+	0,   // 45: plugin.AgentMessageChunk.type:type_name -> plugin.AgentMessageChunk.ChunkType
+	55,  // 46: plugin.GetObjectHookRegistrationsResponse.registrations:type_name -> plugin.ObjectHookRegistration
+	9,   // 47: plugin.ObjectHookRequest.context:type_name -> plugin.PluginContext
+	103, // 48: plugin.ObjectHookRequest.metadata:type_name -> plugin.ObjectHookRequest.MetadataEntry
+	104, // 49: plugin.ObjectHookResponse.plugin_metadata:type_name -> plugin.ObjectHookResponse.PluginMetadataEntry
+	9,   // 50: plugin.ExecuteScheduledTaskRequest.context:type_name -> plugin.PluginContext
+	60,  // 51: plugin.ExecuteScheduledTaskRequest.schedule:type_name -> plugin.ScheduleDefinition
+	105, // 52: plugin.EdgePayloadRequest.metadata:type_name -> plugin.EdgePayloadRequest.MetadataEntry
+	9,   // 53: plugin.EdgePayloadRequest.context:type_name -> plugin.PluginContext
+	106, // 54: plugin.EdgePayloadResponse.metadata:type_name -> plugin.EdgePayloadResponse.MetadataEntry
+	107, // 55: plugin.OpenSessionRequest.metadata:type_name -> plugin.OpenSessionRequest.MetadataEntry
+	1,   // 56: plugin.OpenSessionResponse.close_reason:type_name -> plugin.OpenSessionResponse.CloseReason
+	69,  // 57: plugin.GetEndpointRegistrationsResponse.registrations:type_name -> plugin.EndpointRegistration
+	108, // 58: plugin.EndpointRegistration.metadata:type_name -> plugin.EndpointRegistration.MetadataEntry
+	109, // 59: plugin.EndpointRequest.headers:type_name -> plugin.EndpointRequest.HeadersEntry
+	9,   // 60: plugin.EndpointRequest.context:type_name -> plugin.PluginContext
+	25,  // 61: plugin.EndpointRequest.app:type_name -> plugin.App
+	110, // 62: plugin.EndpointRequest.claims:type_name -> plugin.EndpointRequest.ClaimsEntry
+	111, // 63: plugin.EndpointResponse.headers:type_name -> plugin.EndpointResponse.HeadersEntry
+	2,   // 64: plugin.EndpointResponseChunk.type:type_name -> plugin.EndpointResponseChunk.ChunkType
+	112, // 65: plugin.EndpointResponseChunk.headers:type_name -> plugin.EndpointResponseChunk.HeadersEntry
+	75,  // 66: plugin.GetResourceTypeRegistrationsResponse.registrations:type_name -> plugin.ResourceTypeRegistrationProto
+	76,  // 67: plugin.ResourceTypeRegistrationProto.form_component:type_name -> plugin.ResourceFormComponentProto
+	9,   // 68: plugin.ListResourceInstancesRequest.context:type_name -> plugin.PluginContext
+	79,  // 69: plugin.ListResourceInstancesResponse.instances:type_name -> plugin.ResourceInstanceProto
+	9,   // 70: plugin.GetResourceInstanceRequest.context:type_name -> plugin.PluginContext
+	79,  // 71: plugin.GetResourceInstanceResponse.instance:type_name -> plugin.ResourceInstanceProto
+	9,   // 72: plugin.ValidateResourceSelectionRequest.context:type_name -> plugin.PluginContext
+	9,   // 73: plugin.CreateResourceInstanceRequest.context:type_name -> plugin.PluginContext
+	79,  // 74: plugin.CreateResourceInstanceResponse.instance:type_name -> plugin.ResourceInstanceProto
+	3,   // 75: plugin.PluginService.Initialize:input_type -> plugin.InitRequest
+	5,   // 76: plugin.PluginService.Ping:input_type -> plugin.PingRequest
+	7,   // 77: plugin.PluginService.Shutdown:input_type -> plugin.ShutdownRequest
+	10,  // 78: plugin.PluginService.ProcessPreAuth:input_type -> plugin.PluginRequest
+	12,  // 79: plugin.PluginService.Authenticate:input_type -> plugin.AuthRequest
+	21,  // 80: plugin.PluginService.GetAppByCredential:input_type -> plugin.GetAppRequest
+	23,  // 81: plugin.PluginService.GetUserByCredential:input_type -> plugin.GetUserRequest
+	14,  // 82: plugin.PluginService.ProcessPostAuth:input_type -> plugin.EnrichedRequest
+	15,  // 83: plugin.PluginService.OnBeforeWriteHeaders:input_type -> plugin.HeadersRequest
+	17,  // 84: plugin.PluginService.OnBeforeWrite:input_type -> plugin.ResponseWriteRequest
+	19,  // 85: plugin.PluginService.OnStreamComplete:input_type -> plugin.StreamCompleteRequest
+	29,  // 86: plugin.PluginService.HandleProxyLog:input_type -> plugin.ProxyLogRequest
+	30,  // 87: plugin.PluginService.HandleAnalytics:input_type -> plugin.AnalyticsRequest
+	31,  // 88: plugin.PluginService.HandleBudgetUsage:input_type -> plugin.BudgetUsageRequest
+	33,  // 89: plugin.PluginService.GetAsset:input_type -> plugin.GetAssetRequest
+	35,  // 90: plugin.PluginService.ListAssets:input_type -> plugin.ListAssetsRequest
+	38,  // 91: plugin.PluginService.GetManifest:input_type -> plugin.GetManifestRequest
+	40,  // 92: plugin.PluginService.Call:input_type -> plugin.CallRequest
+	42,  // 93: plugin.PluginService.PortalCall:input_type -> plugin.PortalCallRequest
+	45,  // 94: plugin.PluginService.GetConfigSchema:input_type -> plugin.GetConfigSchemaRequest
+	47,  // 95: plugin.PluginService.HandleAgentMessage:input_type -> plugin.AgentMessageRequest
+	53,  // 96: plugin.PluginService.GetObjectHookRegistrations:input_type -> plugin.GetObjectHookRegistrationsRequest
+	56,  // 97: plugin.PluginService.HandleObjectHook:input_type -> plugin.ObjectHookRequest
+	58,  // 98: plugin.PluginService.ExecuteScheduledTask:input_type -> plugin.ExecuteScheduledTaskRequest
+	61,  // 99: plugin.PluginService.AcceptEdgePayload:input_type -> plugin.EdgePayloadRequest
+	67,  // 100: plugin.PluginService.GetEndpointRegistrations:input_type -> plugin.GetEndpointRegistrationsRequest
+	70,  // 101: plugin.PluginService.HandleEndpointRequest:input_type -> plugin.EndpointRequest
+	70,  // 102: plugin.PluginService.HandleEndpointRequestStream:input_type -> plugin.EndpointRequest
+	73,  // 103: plugin.PluginService.GetResourceTypeRegistrations:input_type -> plugin.GetResourceTypeRegistrationsRequest
+	77,  // 104: plugin.PluginService.ListResourceInstances:input_type -> plugin.ListResourceInstancesRequest
+	80,  // 105: plugin.PluginService.GetResourceInstance:input_type -> plugin.GetResourceInstanceRequest
+	82,  // 106: plugin.PluginService.ValidateResourceSelection:input_type -> plugin.ValidateResourceSelectionRequest
+	84,  // 107: plugin.PluginService.CreateResourceInstance:input_type -> plugin.CreateResourceInstanceRequest
+	63,  // 108: plugin.PluginService.OpenSession:input_type -> plugin.OpenSessionRequest
+	65,  // 109: plugin.PluginService.CloseSession:input_type -> plugin.CloseSessionRequest
+	4,   // 110: plugin.PluginService.Initialize:output_type -> plugin.InitResponse
+	6,   // 111: plugin.PluginService.Ping:output_type -> plugin.PingResponse
+	8,   // 112: plugin.PluginService.Shutdown:output_type -> plugin.ShutdownResponse
+	11,  // 113: plugin.PluginService.ProcessPreAuth:output_type -> plugin.PluginResponse
+	13,  // 114: plugin.PluginService.Authenticate:output_type -> plugin.AuthResponse
+	22,  // 115: plugin.PluginService.GetAppByCredential:output_type -> plugin.GetAppResponse
+	24,  // 116: plugin.PluginService.GetUserByCredential:output_type -> plugin.GetUserResponse
+	11,  // 117: plugin.PluginService.ProcessPostAuth:output_type -> plugin.PluginResponse
+	16,  // 118: plugin.PluginService.OnBeforeWriteHeaders:output_type -> plugin.HeadersResponse
+	18,  // 119: plugin.PluginService.OnBeforeWrite:output_type -> plugin.ResponseWriteResponse
+	20,  // 120: plugin.PluginService.OnStreamComplete:output_type -> plugin.StreamCompleteResponse
+	32,  // 121: plugin.PluginService.HandleProxyLog:output_type -> plugin.DataCollectionResponse
+	32,  // 122: plugin.PluginService.HandleAnalytics:output_type -> plugin.DataCollectionResponse
+	32,  // 123: plugin.PluginService.HandleBudgetUsage:output_type -> plugin.DataCollectionResponse
+	34,  // 124: plugin.PluginService.GetAsset:output_type -> plugin.GetAssetResponse
+	36,  // 125: plugin.PluginService.ListAssets:output_type -> plugin.ListAssetsResponse
+	39,  // 126: plugin.PluginService.GetManifest:output_type -> plugin.GetManifestResponse
+	41,  // 127: plugin.PluginService.Call:output_type -> plugin.CallResponse
+	43,  // 128: plugin.PluginService.PortalCall:output_type -> plugin.PortalCallResponse
+	46,  // 129: plugin.PluginService.GetConfigSchema:output_type -> plugin.GetConfigSchemaResponse
+	48,  // 130: plugin.PluginService.HandleAgentMessage:output_type -> plugin.AgentMessageChunk
+	54,  // 131: plugin.PluginService.GetObjectHookRegistrations:output_type -> plugin.GetObjectHookRegistrationsResponse
+	57,  // 132: plugin.PluginService.HandleObjectHook:output_type -> plugin.ObjectHookResponse
+	59,  // 133: plugin.PluginService.ExecuteScheduledTask:output_type -> plugin.ExecuteScheduledTaskResponse
+	62,  // 134: plugin.PluginService.AcceptEdgePayload:output_type -> plugin.EdgePayloadResponse
+	68,  // 135: plugin.PluginService.GetEndpointRegistrations:output_type -> plugin.GetEndpointRegistrationsResponse
+	71,  // 136: plugin.PluginService.HandleEndpointRequest:output_type -> plugin.EndpointResponse
+	72,  // 137: plugin.PluginService.HandleEndpointRequestStream:output_type -> plugin.EndpointResponseChunk
+	74,  // 138: plugin.PluginService.GetResourceTypeRegistrations:output_type -> plugin.GetResourceTypeRegistrationsResponse
+	78,  // 139: plugin.PluginService.ListResourceInstances:output_type -> plugin.ListResourceInstancesResponse
+	81,  // 140: plugin.PluginService.GetResourceInstance:output_type -> plugin.GetResourceInstanceResponse
+	83,  // 141: plugin.PluginService.ValidateResourceSelection:output_type -> plugin.ValidateResourceSelectionResponse
+	85,  // 142: plugin.PluginService.CreateResourceInstance:output_type -> plugin.CreateResourceInstanceResponse
+	64,  // 143: plugin.PluginService.OpenSession:output_type -> plugin.OpenSessionResponse
+	66,  // 144: plugin.PluginService.CloseSession:output_type -> plugin.CloseSessionResponse
+	110, // [110:145] is the sub-list for method output_type
+	75,  // [75:110] is the sub-list for method input_type
+	75,  // [75:75] is the sub-list for extension type_name
+	75,  // [75:75] is the sub-list for extension extendee
+	0,   // [0:75] is the sub-list for field type_name
 }
 
 func init() { file_proto_plugin_proto_init() }
@@ -6948,6 +7000,7 @@ func file_proto_plugin_proto_init() {
 	if File_proto_plugin_proto != nil {
 		return
 	}
+	file_proto_config_sync_proto_init()
 	file_proto_plugin_proto_msgTypes[72].OneofWrappers = []any{}
 	file_proto_plugin_proto_msgTypes[76].OneofWrappers = []any{}
 	type x struct{}

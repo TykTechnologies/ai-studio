@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/rs/zerolog/log"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 )
 
 // ResponseHookManager defines the interface for managing response hooks
@@ -74,6 +76,9 @@ type PluginContext struct {
 	// "decision" for decision models).
 	Vendor      string `json:"vendor,omitempty"`
 	RequestKind string `json:"request_kind,omitempty"`
+	// Identity is the request's identity context (identity contract
+	// section 3).
+	Identity *authidentity.IdentityContext `json:"identity,omitempty"`
 }
 
 // ResponseHook defines the interface that response hook implementations must satisfy
