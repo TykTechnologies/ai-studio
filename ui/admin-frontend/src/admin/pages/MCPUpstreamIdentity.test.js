@@ -76,8 +76,20 @@ describe("MCPUpstreamIdentity", () => {
     expect(upstreamIdentityProblem({ ...exchangeForm(), upstream_auth_token: "x" })).toMatch(/clear it/);
     expect(upstreamIdentityProblem(exchangeForm({ token_endpoint: "" }))).toMatch(/token endpoint/);
     expect(upstreamIdentityProblem(exchangeForm({ client_secret: "" }))).toMatch(/client secret/);
-    expect(upstreamIdentityProblem(exchangeForm({ delegation: true, actor_source: "static" }))).toMatch(/static actor token/);
+    expect(upstreamIdentityProblem(exchangeForm({ delegation: true, actor_source: "static" }), tyk517)).toMatch(/static actor token/);
+    expect(upstreamIdentityProblem(exchangeForm({ delegation: true, actor_source: "client_credentials" }), tyk517)).toMatch(/actor token endpoint/);
+    expect(upstreamIdentityProblem(exchangeForm({ delegation: true, actor_source: "header", actor_header_name: " " }), tyk517)).toMatch(/header the caller sends/);
+    expect(upstreamIdentityProblem(exchangeForm({ client_auth_method: "private_key_jwt", cert_id: "" }))).toMatch(/certificate in Tyk/);
     expect(upstreamIdentityProblem({ ...exchangeForm(), consumer_auth: "keyless" })).toBeNull();
+  });
+
+  it("does not check what the connection cannot take", () => {
+    // Delegation switched on, then a 5.15 connection chosen: the actor is
+    // not sent, so its hidden fields do not block the wizard.
+    expect(upstreamIdentityProblem(exchangeForm({ delegation: true, actor_source: "static" }), tyk515)).toBeNull();
+    const dup = { ...exchangeForm(), tool_overrides: [{ tool_name: "get_order", name: "a", description: "" }, { tool_name: " get_order ", name: "b", description: "" }] };
+    expect(upstreamIdentityProblem(dup, tyk517)).toMatch(/get_order has more than one override/);
+    expect(upstreamIdentityProblem(dup, tyk515)).toBeNull();
   });
 
   it("hides the 5.17 options on a Tyk 5.15 connection", () => {
@@ -125,5 +137,10 @@ describe("MCPUpstreamIdentity", () => {
     expect(screen.getByTestId("upstream-identity")).toHaveTextContent("a token for the user (impersonation)");
     rerender(<UpstreamIdentitySummary identity={{ mode: "static_header", header_name: "X-Api-Key" }} />);
     expect(screen.getByTestId("upstream-identity")).toHaveTextContent("X-Api-Key");
+    rerender(<UpstreamIdentitySummary identity={{ mode: "none" }} />);
+    expect(screen.getByTestId("upstream-identity")).toHaveTextContent("no credential");
+    // An unknown or empty mode shows nothing rather than an empty box.
+    rerender(<UpstreamIdentitySummary identity={{ mode: "" }} />);
+    expect(screen.queryByTestId("upstream-identity")).not.toBeInTheDocument();
   });
 });

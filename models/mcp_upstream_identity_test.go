@@ -53,4 +53,13 @@ func TestMCPServer_UpstreamIdentityRoundTrip(t *testing.T) {
 	assert.Equal(t, in, m.ToResponse(false).UpstreamIdentity)
 	m.SetUpstreamIdentity(nil)
 	assert.Empty(t, m.UpstreamIdentityJSON)
+
+	// Without a mode there is nothing to show: stored as none, read as nil.
+	m.SetUpstreamIdentity(&MCPUpstreamIdentity{})
+	assert.Empty(t, m.UpstreamIdentityJSON)
+	for _, raw := range []string{"null", "{}", `{"mode":""}`} {
+		m.UpstreamIdentityJSON = raw
+		assert.Nil(t, m.UpstreamIdentity(), raw)
+		assert.Nil(t, m.ToResponse(false).UpstreamIdentity, raw)
+	}
 }

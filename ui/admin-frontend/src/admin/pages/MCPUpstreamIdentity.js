@@ -91,16 +91,30 @@ export const buildUpstreamIdentity = (f, connection) => {
   return out;
 };
 
-// upstreamIdentityProblem returns the first thing the wizard must fix.
-export const upstreamIdentityProblem = (f) => {
+// upstreamIdentityProblem returns the first thing the wizard must fix. What
+// the connection cannot take (delegation, tool overrides) is not sent
+// (buildUpstreamIdentity), so it is not checked either.
+export const upstreamIdentityProblem = (f, connection) => {
+  const overrides = (f.tool_overrides || []).filter((o) => o.tool_name.trim());
+  if (f.kind === "remote" && tykSupports(connection, "remote_tool_overrides")) {
+    const seen = new Set();
+    for (const o of overrides) {
+      const name = o.tool_name.trim();
+      if (seen.has(name)) return `The tool ${name} has more than one override.`;
+      seen.add(name);
+    }
+  }
   const u = f.upstream || initialUpstream;
   if (!tokenExchangeOffered(f) || !u.token_exchange) return null;
   if (f.upstream_auth_token) return "Token exchange replaces the static upstream auth value: clear it on the previous step.";
   if (!u.token_endpoint.trim()) return "Enter the identity provider's token endpoint for the token exchange.";
   if (!u.client_id.trim()) return "Enter the client id the gateway uses at the identity provider.";
-  if (u.client_auth_method === "private_key_jwt" ? !u.cert_id.trim() : !u.client_secret) return "Enter the client secret (or a reference such as vault://path) for the token exchange.";
-  if (u.delegation) {
+  if (u.client_auth_method === "private_key_jwt") {
+    if (!u.cert_id.trim()) return "Enter the id of the certificate in Tyk that signs the client assertion.";
+  } else if (!u.client_secret) return "Enter the client secret (or a reference such as vault://path) for the token exchange.";
+  if (u.delegation && tykSupports(connection, "token_exchange_actor")) {
     if (u.actor_source === "client_credentials" && (!u.actor_token_endpoint.trim() || !u.actor_client_id.trim() || !u.actor_client_secret)) return "Enter the actor token endpoint, client id and client secret.";
+    if (u.actor_source === "header" && !u.actor_header_name.trim()) return "Enter the header the caller sends the actor token in.";
     if (u.actor_source === "static" && !u.actor_static_token) return "Enter the static actor token.";
   }
   return null;
@@ -290,7 +304,7 @@ const ACTOR_LABELS = { client_credentials: "fetched by the gateway (client crede
 
 /** UpstreamIdentitySummary describes a server's upstream identity (detail page). */
 export const UpstreamIdentitySummary = ({ identity }) => {
-  if (!identity) return null;
+  if (!identity || !["none", "static_header", "token_exchange"].includes(identity.mode)) return null;
   if (identity.mode === "none") return <Typography variant="body2" data-testid="upstream-identity">The gateway sends no credential to the upstream MCP server.</Typography>;
   if (identity.mode === "static_header")
     return (
@@ -300,8 +314,8 @@ export const UpstreamIdentitySummary = ({ identity }) => {
     );
   return (
     <Box data-testid="upstream-identity">
-      {(identity.providers || []).map((p) => (
-        <Alert key={p.name} severity="info" sx={{ mb: 1 }}>
+      {(identity.providers || []).map((p, i) => (
+        <Alert key={i} severity="info" sx={{ mb: 1 }}>
           {p.delegation ? "This server receives a delegated user + agent token" : "This server receives a token for the user (impersonation)"}, exchanged at <code>{p.token_endpoint}</code> by {GRANT_LABELS[p.grant_type] || p.grant_type}
           {p.audience ? (
             <>

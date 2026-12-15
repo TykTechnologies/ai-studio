@@ -467,7 +467,7 @@ const MCPServerRegister = () => {
         if (form.consumer_auth === "oauth21" && parseList(form.authorization_servers).length === 0) return "Enter at least one authorization server.";
         if (tagOptions.length > 0 && form.gateway_tags.length === 0 && !form.confirm_no_gateway_tags) return "Choose a deployment target or confirm that none is wanted.";
         if (form.publish && form.privacy_score === "") return "Publishing needs a privacy score.";
-        if (upstreamIdentityProblem(form)) return upstreamIdentityProblem(form);
+        if (upstreamIdentityProblem(form, connection)) return upstreamIdentityProblem(form, connection);
         return parseOverrides(form.gateway_overrides).error;
       default:
         return null;

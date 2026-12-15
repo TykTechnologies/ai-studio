@@ -85,21 +85,23 @@ type MCPActorToken struct {
 	Required   *bool  `json:"required,omitempty"`
 }
 
-// UpstreamIdentity decodes the upstream identity; nil when none was parsed.
+// UpstreamIdentity decodes the upstream identity; nil when none was parsed
+// (or it has no mode).
 func (m *MCPServer) UpstreamIdentity() *MCPUpstreamIdentity {
 	if strings.TrimSpace(m.UpstreamIdentityJSON) == "" {
 		return nil
 	}
 	var out MCPUpstreamIdentity
-	if json.Unmarshal([]byte(m.UpstreamIdentityJSON), &out) != nil {
+	if json.Unmarshal([]byte(m.UpstreamIdentityJSON), &out) != nil || out.Mode == "" {
 		return nil
 	}
 	return &out
 }
 
-// SetUpstreamIdentity encodes the upstream identity.
+// SetUpstreamIdentity encodes the upstream identity; nil or one without a
+// mode clears it.
 func (m *MCPServer) SetUpstreamIdentity(u *MCPUpstreamIdentity) {
-	if u == nil {
+	if u == nil || u.Mode == "" {
 		m.UpstreamIdentityJSON = ""
 		return
 	}
