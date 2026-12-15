@@ -76,6 +76,7 @@ func tokenIssuerFromSnapshot(is *pb.TokenIssuerConfig, decrypt func(string) (str
 		IssuerURL: is.IssuerUrl, JWKSURI: is.JwksUri, Audience: is.Audience,
 		TenantClaim: is.TenantClaim, ClientIDClaim: is.ClientIdClaim,
 		SubjectClaim: is.SubjectClaim, PermissionsClaim: is.PermissionsClaim,
+		Adapter: is.Adapter, SubjectMode: is.SubjectMode,
 		AdditionalClaims: is.AdditionalClaims, CABundle: is.CaBundle, Enabled: is.Enabled,
 	}
 	unusable := func(what string) {

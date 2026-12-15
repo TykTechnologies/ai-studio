@@ -2622,6 +2622,8 @@ TABLE token_issuers
   column client_id_claim character varying(varchar) nullable=NO len=255
   column subject_claim character varying(varchar) nullable=NO len=255
   column permissions_claim character varying(varchar) nullable=NO len=255
+  column adapter character varying(varchar) nullable=NO len=16 default='generic'::character varying
+  column subject_mode character varying(varchar) nullable=NO len=16 default='auto'::character varying
   column additional_claims text(text) nullable=YES
   column request_headers text(text) nullable=YES
   column ca_bundle text(text) nullable=YES

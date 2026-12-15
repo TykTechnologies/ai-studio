@@ -2421,6 +2421,8 @@ TABLE token_issuers
   column `client_id_claim` text NOT NULL
   column `subject_claim` text NOT NULL
   column `permissions_claim` text NOT NULL
+  column `adapter` text NOT NULL DEFAULT "generic"
+  column `subject_mode` text NOT NULL DEFAULT "auto"
   column `additional_claims` text
   column `request_headers` text
   column `ca_bundle` text

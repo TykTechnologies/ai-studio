@@ -48,6 +48,9 @@ type TokenAuthResult struct {
 	ClientID   string
 	Subject    string // -> on_behalf_of
 	Actor      string // -> acting_agent
+	// Identity is the token's identity context, built by the issuer's
+	// adapter (tokenauth.Result.Identity).
+	Identity *authidentity.IdentityContext
 
 	// Reason is a tokenauth.Reason* for a refusal, for the log, the auth
 	// span and the refusal metric; never sent to the caller.

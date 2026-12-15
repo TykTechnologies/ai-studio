@@ -3244,6 +3244,8 @@ type TokenIssuerConfig struct {
 	RequestHeadersEncrypted map[string]string      `protobuf:"bytes,12,rep,name=request_headers_encrypted,json=requestHeadersEncrypted,proto3" json:"request_headers_encrypted,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	CaBundle                string                 `protobuf:"bytes,13,opt,name=ca_bundle,json=caBundle,proto3" json:"ca_bundle,omitempty"` // PEM
 	Enabled                 bool                   `protobuf:"varint,14,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Adapter                 string                 `protobuf:"bytes,15,opt,name=adapter,proto3" json:"adapter,omitempty"`                            // identity adapter; empty (older hubs): generic
+	SubjectMode             string                 `protobuf:"bytes,16,opt,name=subject_mode,json=subjectMode,proto3" json:"subject_mode,omitempty"` // auto | always | never; empty (older hubs): auto
 	unknownFields           protoimpl.UnknownFields
 	sizeCache               protoimpl.SizeCache
 }
@@ -3374,6 +3376,20 @@ func (x *TokenIssuerConfig) GetEnabled() bool {
 		return x.Enabled
 	}
 	return false
+}
+
+func (x *TokenIssuerConfig) GetAdapter() string {
+	if x != nil {
+		return x.Adapter
+	}
+	return ""
+}
+
+func (x *TokenIssuerConfig) GetSubjectMode() string {
+	if x != nil {
+		return x.SubjectMode
+	}
+	return ""
 }
 
 // TokenAuthSettingsConfig is the validation and provisioning settings
@@ -4687,7 +4703,7 @@ const file_proto_common_proto_rawDesc = "" +
 	"\x10project_settings\x18\x19 \x01(\v2#.microgateway.ProjectSettingsConfigR\x0fprojectSettings\"t\n" +
 	"\x15ProjectSettingsConfig\x12'\n" +
 	"\x0frequire_project\x18\x01 \x01(\bR\x0erequireProject\x122\n" +
-	"\x15personal_keys_enabled\x18\x02 \x01(\bR\x13personalKeysEnabled\"\xe4\x05\n" +
+	"\x15personal_keys_enabled\x18\x02 \x01(\bR\x13personalKeysEnabled\"\xa1\x06\n" +
 	"\x11TokenIssuerConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x12\n" +
@@ -4704,7 +4720,9 @@ const file_proto_common_proto_rawDesc = "" +
 	"\x11additional_claims\x18\v \x03(\v25.microgateway.TokenIssuerConfig.AdditionalClaimsEntryR\x10additionalClaims\x12x\n" +
 	"\x19request_headers_encrypted\x18\f \x03(\v2<.microgateway.TokenIssuerConfig.RequestHeadersEncryptedEntryR\x17requestHeadersEncrypted\x12\x1b\n" +
 	"\tca_bundle\x18\r \x01(\tR\bcaBundle\x12\x18\n" +
-	"\aenabled\x18\x0e \x01(\bR\aenabled\x1aC\n" +
+	"\aenabled\x18\x0e \x01(\bR\aenabled\x12\x18\n" +
+	"\aadapter\x18\x0f \x01(\tR\aadapter\x12!\n" +
+	"\fsubject_mode\x18\x10 \x01(\tR\vsubjectMode\x1aC\n" +
 	"\x15AdditionalClaimsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aJ\n" +

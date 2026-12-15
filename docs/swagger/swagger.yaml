@@ -5489,6 +5489,13 @@ definitions:
     type: object
   api.TokenIssuerInput:
     properties:
+      adapter:
+        description: |-
+          Adapter maps the tokens to the identity context: generic (the
+          default). SubjectMode says whether a token without an act claim
+          names a human: auto (the default: when its subject is not the
+          client), always or never.
+        type: string
       additional_claims:
         additionalProperties:
           type: string
@@ -5534,6 +5541,8 @@ definitions:
         type: string
       subject_claim:
         type: string
+      subject_mode:
+        type: string
       tenant_claim:
         description: |-
           Claim names (dot paths allowed); empty means tid, azp, sub and
@@ -5553,6 +5562,12 @@ definitions:
     type: object
   api.TokenIssuerResponse:
     properties:
+      adapter:
+        description: |-
+          Adapter is how the issuer's tokens map to the identity context
+          (tokenauth.Adapters); SubjectMode whether a token without an act
+          claim names a human (tokenauth.SubjectModes, contract rule R4).
+        type: string
       additional_claims:
         additionalProperties:
           type: string
@@ -5613,6 +5628,8 @@ definitions:
           Status (list and get) names what uses the issuer and says why edges
           cannot use it, if they cannot.
       subject_claim:
+        type: string
+      subject_mode:
         type: string
       tenant_claim:
         type: string
