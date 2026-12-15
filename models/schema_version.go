@@ -294,7 +294,11 @@ const (
 	//     App. Raises the minimum reader to 66: older code would recreate
 	//     its unique app_id index at start, which fails once an App holds
 	//     two bindings, and it would take any binding as a token client.
-	SchemaVersion          = 66
+	// 67: llms.vendor_end_user_id (defaulted false): the gateway sets the
+	//     vendor's end-user field to a keyed hash of the subject
+	//     (midsommar-clean-znqr.21; additive). Older code ignores it and
+	//     sends request bodies as written.
+	SchemaVersion          = 67
 	MinReaderSchemaVersion = 66
 )
 

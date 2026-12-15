@@ -868,6 +868,8 @@ func New(opts Options) (_ *Studio, err error) {
 		NativeReconcileWorkers:  conf.NativeReconcileWorkers,
 		NativePollInterval:      conf.NativePollInterval,
 		NativePollMaxBackoff:    conf.NativePollMaxBackoff,
+
+		VendorEndUserKey: conf.MicrogatewayEncryptionKey,
 	}, service.Budget)
 	// Account native batches whose results nobody downloads. The ledger is
 	// shared by the replicas; only the leader polls the vendor.

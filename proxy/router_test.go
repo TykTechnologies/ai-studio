@@ -109,6 +109,8 @@ type routerHarnessOpts struct {
 	mutate      func(h *routerHarness)
 	// authHooks are set on the proxy before it serves.
 	authHooks *AuthHooks
+	// config changes the proxy's configuration before it is built.
+	config func(*Config)
 	// semantic makes "smart" a Semantic Router: "auto" classifies to the big
 	// route (score 0.87, shadow route "fast").
 	semantic bool
@@ -181,7 +183,11 @@ func newRouterHarness(t *testing.T, o routerHarnessOpts) *routerHarness {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	h.port = ln.Addr().(*net.TCPAddr).Port
-	h.proxy = NewProxy(h.service, &Config{Port: h.port}, budgetSvc)
+	cfg := &Config{Port: h.port}
+	if o.config != nil {
+		o.config(cfg)
+	}
+	h.proxy = NewProxy(h.service, cfg, budgetSvc)
 	if !o.noResolver {
 		h.proxy.SetRouteResolver(h.resolver)
 	}

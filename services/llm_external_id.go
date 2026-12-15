@@ -41,6 +41,7 @@ type llmSpec struct {
 	PriceMultipliers         models.LLMPriceMultipliers `json:"price_multipliers"`
 	TracingContentModeMax    string                     `json:"tracing_content_mode_max"`
 	TracingPropagationOptOut bool                       `json:"tracing_propagation_opt_out"`
+	VendorEndUserID          bool                       `json:"vendor_end_user_id"`
 	AllowInternalHost        bool                       `json:"allow_internal_host"`
 }
 
@@ -60,7 +61,7 @@ func llmSpecOf(l *models.LLM) llmSpec {
 		Metadata: l.Metadata, Failover: l.Failover, VendorWorkspaceID: l.VendorWorkspaceID,
 		PriceMultipliers: l.PriceMultipliers, TracingContentModeMax: l.TracingContentModeMax,
 		TracingPropagationOptOut: l.TracingPropagationOptOut, AllowInternalHost: l.AllowInternalHost,
-		FilterIDs: []uint{},
+		VendorEndUserID: l.VendorEndUserID, FilterIDs: []uint{},
 	}
 	for _, f := range l.Filters {
 		if f != nil {
@@ -95,6 +96,7 @@ func llmOptionsOf(desired *models.LLM) []LLMOption {
 		WithLLMBudgetPeriod(desired.BudgetPeriod),
 		WithPriceMultipliers(desired.PriceMultipliers),
 		WithLLMTracing(desired.TracingContentModeMax, desired.TracingPropagationOptOut),
+		WithVendorEndUserID(desired.VendorEndUserID),
 		WithAllowInternalHost(desired.AllowInternalHost),
 		WithSelectableModels(desired.SelectableModels),
 		WithExternalRef(desired.ExternalRef),

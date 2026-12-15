@@ -1257,6 +1257,7 @@ TABLE llms
   column price_multipliers json(json) nullable=YES
   column tracing_content_mode_max character varying(varchar) nullable=YES len=16
   column tracing_propagation_opt_out boolean(bool) nullable=NO default=false
+  column vendor_end_user_id boolean(bool) nullable=NO default=false
   column resource_signing_secret text(text) nullable=YES
   column resource_signing_secret_prev text(text) nullable=YES
   column resource_signing_prev_expires_at timestamp with time zone(timestamptz) nullable=YES

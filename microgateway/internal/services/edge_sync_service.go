@@ -500,6 +500,7 @@ func (s *EdgeSyncService) syncLLMs(tx *gorm.DB, llms []*pb.LLMConfig) error {
 			VendorWorkspaceID:                  pbLLM.VendorWorkspaceId,
 			TracingContentModeMax:              pbLLM.TracingContentModeMax,
 			TracingPropagationOptOut:           pbLLM.TracingPropagationOptOut,
+			VendorEndUserID:                    pbLLM.VendorEndUserId,
 			AllowInternalHost:                  pbLLM.AllowInternalHost,
 		}
 		if pbLLM.ResourceSigningPrevExpiresAt != nil {

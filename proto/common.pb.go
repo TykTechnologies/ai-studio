@@ -267,9 +267,14 @@ type LLMConfig struct {
 	BudgetPeriod    string `protobuf:"bytes,38,opt,name=budget_period,json=budgetPeriod,proto3" json:"budget_period,omitempty"`
 	BudgetStartDate string `protobuf:"bytes,39,opt,name=budget_start_date,json=budgetStartDate,proto3" json:"budget_start_date,omitempty"`
 	// Token authentication (TAS-51); absent when off.
-	TokenAuth     *EndpointTokenAuthConfig `protobuf:"bytes,40,opt,name=token_auth,json=tokenAuth,proto3" json:"token_auth,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	TokenAuth *EndpointTokenAuthConfig `protobuf:"bytes,40,opt,name=token_auth,json=tokenAuth,proto3" json:"token_auth,omitempty"`
+	// When true, the edge sets the vendor's end-user field (OpenAI
+	// safety_identifier, Anthropic metadata.user_id) to a keyed hash of the
+	// request's subject, replacing any client value. Edges released before it
+	// ignore the field and send request bodies as written.
+	VendorEndUserId bool `protobuf:"varint,41,opt,name=vendor_end_user_id,json=vendorEndUserId,proto3" json:"vendor_end_user_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *LLMConfig) Reset() {
@@ -580,6 +585,13 @@ func (x *LLMConfig) GetTokenAuth() *EndpointTokenAuthConfig {
 		return x.TokenAuth
 	}
 	return nil
+}
+
+func (x *LLMConfig) GetVendorEndUserId() bool {
+	if x != nil {
+		return x.VendorEndUserId
+	}
+	return false
 }
 
 // RateLimitRule is one rate-limit rule of an LLM (pkg/ratelimit.Rule).
@@ -4331,7 +4343,7 @@ var File_proto_common_proto protoreflect.FileDescriptor
 
 const file_proto_common_proto_rawDesc = "" +
 	"\n" +
-	"\x12proto/common.proto\x12\fmicrogateway\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd7\x0e\n" +
+	"\x12proto/common.proto\x12\fmicrogateway\x1a\x1fgoogle/protobuf/timestamp.proto\"\x84\x0f\n" +
 	"\tLLMConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -4381,7 +4393,8 @@ const file_proto_common_proto_rawDesc = "" +
 	"\rbudget_period\x18& \x01(\tR\fbudgetPeriod\x12*\n" +
 	"\x11budget_start_date\x18' \x01(\tR\x0fbudgetStartDate\x12D\n" +
 	"\n" +
-	"token_auth\x18( \x01(\v2%.microgateway.EndpointTokenAuthConfigR\ttokenAuth\x1aK\n" +
+	"token_auth\x18( \x01(\v2%.microgateway.EndpointTokenAuthConfigR\ttokenAuth\x12+\n" +
+	"\x12vendor_end_user_id\x18) \x01(\bR\x0fvendorEndUserId\x1aK\n" +
 	"\x1dMetadataSecretsEncryptedEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xad\x03\n" +

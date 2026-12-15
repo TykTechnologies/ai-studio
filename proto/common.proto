@@ -81,6 +81,12 @@ message LLMConfig {
 
   // Token authentication (TAS-51); absent when off.
   EndpointTokenAuthConfig token_auth = 40;
+
+  // When true, the edge sets the vendor's end-user field (OpenAI
+  // safety_identifier, Anthropic metadata.user_id) to a keyed hash of the
+  // request's subject, replacing any client value. Edges released before it
+  // ignore the field and send request bodies as written.
+  bool vendor_end_user_id = 41;
 }
 
 // RateLimitRule is one rate-limit rule of an LLM (pkg/ratelimit.Rule).

@@ -218,6 +218,7 @@ func (a *API) decodeLLMApply(c *gin.Context) (*models.LLM, bool) {
 		PriceMultipliers:         attrs.PriceMultipliers,
 		TracingContentModeMax:    attrs.TracingContentModeMax,
 		TracingPropagationOptOut: attrs.TracingPropagationOptOut,
+		VendorEndUserID:          attrs.VendorEndUserID,
 		AllowInternalHost:        attrs.AllowInternalHost != nil && *attrs.AllowInternalHost,
 	}
 	if attrs.Failover != nil {

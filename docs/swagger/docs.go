@@ -40515,6 +40515,10 @@ const docTemplate = `{
                                 "vendor": {
                                     "type": "string"
                                 },
+                                "vendor_end_user_id": {
+                                    "description": "VendorEndUserID sets the vendor's end-user field (OpenAI\nsafety_identifier, Anthropic metadata.user_id) to a keyed\nhash of the request's subject (default false: the body is\nsent as written). On PATCH an absent key keeps the stored\nvalue.",
+                                    "type": "boolean"
+                                },
                                 "vendor_workspace_id": {
                                     "description": "VendorWorkspaceID pins the vendor workspace (Anthropic:\nanthropic-workspace-id). On PATCH an absent key keeps the stored\nvalue and \"\" removes the pin.",
                                     "type": "string"
@@ -40644,6 +40648,9 @@ const docTemplate = `{
                         },
                         "vendor": {
                             "type": "string"
+                        },
+                        "vendor_end_user_id": {
+                            "type": "boolean"
                         },
                         "vendor_workspace_id": {
                             "type": "string"

@@ -946,6 +946,7 @@ func (a *GatewayServiceAdapter) convertDatabaseLLMToModel(dbLLM *database.LLM) m
 		SelectableModels:             selectableModels,
 		TracingContentModeMax:        dbLLM.TracingContentModeMax,
 		TracingPropagationOptOut:     dbLLM.TracingPropagationOptOut,
+		VendorEndUserID:              dbLLM.VendorEndUserID,
 		AllowInternalHost:            dbLLM.AllowInternalHost,
 	}
 

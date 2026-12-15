@@ -210,6 +210,12 @@ type LLMInput struct {
 			// TracingPropagationOptOut stops traceparent reaching this LLM's
 			// upstream (default false: it is sent).
 			TracingPropagationOptOut bool `json:"tracing_propagation_opt_out"`
+			// VendorEndUserID sets the vendor's end-user field (OpenAI
+			// safety_identifier, Anthropic metadata.user_id) to a keyed
+			// hash of the request's subject (default false: the body is
+			// sent as written). On PATCH an absent key keeps the stored
+			// value.
+			VendorEndUserID bool `json:"vendor_end_user_id"`
 			// AllowInternalHost is the admin-only "Allow internal host"
 			// switch (its endpoint may be an internal address). Absent keeps
 			// the stored value; a change by a non-admin is refused (403).
@@ -279,6 +285,7 @@ type LLMResponse struct {
 		PriceMultipliers  models.LLMPriceMultipliers `json:"price_multipliers"`
 		TracingContentModeMax    string `json:"tracing_content_mode_max"`
 		TracingPropagationOptOut bool   `json:"tracing_propagation_opt_out"`
+		VendorEndUserID          bool   `json:"vendor_end_user_id"`
 		AllowInternalHost        bool   `json:"allow_internal_host"`
 		WorkspaceID              uint   `json:"workspace_id"`
 		ExternalRefAttributes

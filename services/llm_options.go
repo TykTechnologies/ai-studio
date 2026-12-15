@@ -68,6 +68,15 @@ func WithLLMTracing(contentModeMax string, propagationOptOut bool) LLMOption {
 	}
 }
 
+// WithVendorEndUserID sets whether the gateway puts a keyed hash of the
+// request's subject in the vendor's end-user field (models.LLM.VendorEndUserID).
+func WithVendorEndUserID(on bool) LLMOption {
+	return func(l *models.LLM) error {
+		l.VendorEndUserID = on
+		return nil
+	}
+}
+
 // WithAllowInternalHost sets the LLM's "Allow internal host" switch: its
 // own endpoint may be an internal address (netguard.ExemptionFor). The API
 // lets only an administrator change it.
