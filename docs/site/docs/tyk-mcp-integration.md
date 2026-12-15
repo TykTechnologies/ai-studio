@@ -309,6 +309,25 @@ MCP server** walks through:
    persists `dryRun` requests instead of validating them, so AI Studio never
    sends any).
 
+A proxy with API key consumer authentication gets
+`server.authentication.stripAuthorizationData: true`, so the gateway does not
+forward the client's Tyk key to the upstream MCP server. Every push from AI
+Studio sets it again, even when the edited definition or the connection's
+API template turns it off.
+
+::: warning Proxies registered before AI Studio 2.4
+Earlier releases set `stripAuthorizationData` only on Tyk Gateway
+connections. An API key proxy registered on a Dashboard connection before 2.4
+keeps forwarding the client's Tyk key to its upstream until it is pushed from
+AI Studio once: open the server in Context management → MCP servers, leave
+the **Definition** as it is and choose **Push to the Dashboard** (tick the
+confirmation first if the proxy was created on the Dashboard). Pushing needs
+a full-mode connection; on a connection in another mode, set
+`server.authentication.stripAuthorizationData` to `true` on the proxy in the
+Dashboard instead. Syncs only read from the Dashboard and do not change the
+proxy.
+:::
+
 ### Choosing the tools of a remote server
 
 A remote proxy either allows every tool the upstream offers (including tools

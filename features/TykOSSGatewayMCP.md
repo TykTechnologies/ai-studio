@@ -454,9 +454,12 @@ broker mode or higher, and not partial. No pin is needed.
 - Changing the base URLs sets `next_sync_at = now`.
 
 **Not done / follow-ups:**
-- The Dashboard integration does not set `stripAuthorizationData` either. Its
-  Studio-minted keys reach third-party upstreams. Decide separately; it
-  changes existing proxies.
+- ~~The Dashboard integration does not set `stripAuthorizationData`.~~ Since
+  TAS-127 every access-key proxy AI Studio creates sets it, on Dashboard and
+  Gateway connections alike, and every push re-applies it, whatever the
+  edited definition or the connection's template says. Dashboard proxies
+  created before the fix keep forwarding the client's key until they are
+  pushed from AI Studio once (see `docs/site/docs/tyk-mcp-integration.md`).
 - ~~The Gateway's own MCP analytics are not read.~~ They now arrive through
   Tyk Pump (`features/TykMCPAnalytics.md`).
 - The scale-up 404 window remains when storage is not shared (see the docs).
