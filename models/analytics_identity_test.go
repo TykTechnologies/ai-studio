@@ -120,3 +120,12 @@ func TestNewAnalyticsIdentity_Bounded(t *testing.T) {
 	assert.Nil(t, NewAnalyticsIdentity(&authidentity.IdentityContext{AgentID: "0"}).AgentID)
 	assert.Nil(t, NewAnalyticsIdentity(&authidentity.IdentityContext{AgentID: "99999999999"}).AgentID)
 }
+
+// NUL bytes, which Postgres refuses in text, are dropped from every stored
+// identity string (midsommar-clean-znqr.111).
+func TestBoundTraceIdentity_DropsNUL(t *testing.T) {
+	assert.Equal(t, "alice", BoundTraceIdentity("al\x00ice\x00"))
+	long := strings.Repeat("a\x00", 300)
+	assert.Equal(t, BoundTraceIdentity(strings.Repeat("a", 300)), BoundTraceIdentity(long), "an erasure for the same subject still matches")
+	assert.NotContains(t, BoundTraceIdentity(long), "\x00")
+}

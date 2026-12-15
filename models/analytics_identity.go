@@ -19,6 +19,11 @@ import (
 // agent App or a project App carries a resolved human subject. Exports and
 // the analytics filters name it user_id (IdentityExport).
 //
+// The fields carry no gorm indexes: llm_chat_records, which the identity
+// usage report reads, gets its agent_id and identity_user_id indexes from
+// ConcurrentIndexes (built without blocking writes on a large table). An
+// index on another table is added with the first query that needs it.
+//
 // It never holds a token, a key or a raw jti.
 type AnalyticsIdentity struct {
 	OnBehalfOfIssuer    string `gorm:"size:255"`
@@ -27,15 +32,15 @@ type AnalyticsIdentity struct {
 	ClientID            string `gorm:"size:255"`
 	// AgentID is the resolved Agent: the id of the App of kind agent; NULL
 	// for any other App.
-	AgentID        *uint `gorm:"index"`
-	IdentityUserID *uint `gorm:"index"`
+	AgentID        *uint
+	IdentityUserID *uint
 	// DelegationMode, Assurance and DelegationDepth are derived from the
 	// identity context (never read from a claim).
 	DelegationMode            string `gorm:"size:16"`
 	Assurance                 string `gorm:"size:16"`
 	CredentialType            string `gorm:"size:16"`
 	DelegationDepth           *int
-	AgentTypeID               string `gorm:"size:255;index"`
+	AgentTypeID               string `gorm:"size:255"`
 	AgentTypeVersion          string `gorm:"size:255"`
 	AgentTypeSource           string `gorm:"size:16"`
 	ManagedPolicyID           string `gorm:"size:255"`

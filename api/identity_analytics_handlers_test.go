@@ -39,13 +39,18 @@ func TestIdentityUsageEndpoint(t *testing.T) {
 	assert.InDelta(t, 2.0, usage.Rows[0].Cost, 1e-9)
 	assert.Nil(t, usage.Rows[1].Key)
 
-	w = performRequest(api.router, http.MethodGet, base+"&group_by=agent_type_id&agent_id=7&user_id=118&agent_type_id=claude_code&app_id=7", nil)
+	w = performRequest(api.router, http.MethodGet, base+"&group_by=agent_type_id&agent_id=7&user_id=118&agent_type_id=claude_code&agent_type_source=token&app_id=7", nil)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &usage))
 	require.Len(t, usage.Rows, 1)
 	assert.Equal(t, "claude_code", *usage.Rows[0].Key)
 
-	for _, q := range []string{"", "&group_by=app_id", "&group_by=agent_id&agent_id=x", "&group_by=agent_id&user_id=-1",
+	w = performRequest(api.router, http.MethodGet, base+"&group_by=agent_type_id&agent_type_source=declared", nil)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &usage))
+	assert.Empty(t, usage.Rows, "no declared agent types")
+
+	for _, q := range []string{"", "&group_by=app_id", "&group_by=agent_id&agent_type_source=verified", "&group_by=agent_id&agent_id=x", "&group_by=agent_id&user_id=-1",
 		"&group_by=agent_id&agent_type_id=", "&group_by=agent_id&agent_type_id=a%20b", "&group_by=agent_id&app_id=x"} {
 		w = performRequest(api.router, http.MethodGet, base+q, nil)
 		assert.Equal(t, http.StatusBadRequest, w.Code, q)
