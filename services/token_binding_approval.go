@@ -31,11 +31,12 @@ const tokenClientFlagSetter = "token-auth"
 // ErrTokenBindingNotPending: the App has no binding awaiting approval.
 var ErrTokenBindingNotPending = errors.New("the App is not awaiting approval")
 
-// setTokenBindingStatus moves an App's binding from one approval status to
-// another; false when it was not in from (or there is none).
+// setTokenBindingStatus moves an App's token_client binding from one
+// approval status to another; false when it was not in from (or there is
+// none). The App's other bindings are left alone.
 func (s *Service) setTokenBindingStatus(appID uint, from, to string) (bool, error) {
 	res := s.DB.Model(&models.AppTokenBinding{}).
-		Where("app_id = ? AND approval_status = ?", appID, from).
+		Where("app_id = ? AND kind = ? AND approval_status = ?", appID, models.AppBindingTokenClient, from).
 		Update("approval_status", to)
 	return res.RowsAffected > 0, res.Error
 }
@@ -118,14 +119,14 @@ func (s *Service) approveTokenBindingOnActivation(appID, userID uint) {
 	s.emitTokenBindingChanged(appID, userID)
 }
 
-// RejectTokenBinding refuses an App awaiting approval: it is deleted, with
-// its binding.
+// RejectTokenBinding refuses an App awaiting approval of its token client:
+// it is deleted, with its bindings.
 func (s *Service) RejectTokenBinding(appID, userID uint) error {
 	if _, err := s.GetAppByID(appID); err != nil {
 		return err
 	}
 	var b models.AppTokenBinding
-	err := s.DB.Where("app_id = ? AND approval_status = ?", appID, models.TokenBindingPending).First(&b).Error
+	err := s.DB.Where("app_id = ? AND kind = ? AND approval_status = ?", appID, models.AppBindingTokenClient, models.TokenBindingPending).First(&b).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return ErrTokenBindingNotPending
 	}

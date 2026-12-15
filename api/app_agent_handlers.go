@@ -114,7 +114,7 @@ func (a *API) setAgentStatus(status string) gin.HandlerFunc {
 			return
 		}
 		app, err := a.service.SetAgentStatus(uint(id), status, currentUserID(c))
-		if writeAgentError(c, err) {
+		if writeAgentError(c, err) || writeProjectRefusal(c, err) {
 			return
 		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {

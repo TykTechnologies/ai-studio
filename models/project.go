@@ -242,12 +242,22 @@ const (
 	ProjectMemberRemoved   = "removed"
 )
 
-// ProjectMember is a user's membership of a project: one row per project
-// and user, whatever its status.
+// Project member kinds (D1 option D): a user, or an agent, whose member
+// App is an App of kind agent.
+const (
+	ProjectMemberKindUser  = "user"
+	ProjectMemberKindAgent = "agent"
+)
+
+// ProjectMember is a membership of a project: a user's (one row per
+// project and user, whatever its status) or an agent's (one row per
+// project and agent App; UserID is 0, there is no user). The unique
+// indexes are partial, by kind (ensureProjectIndexes).
 type ProjectMember struct {
 	ID        uint   `json:"id" gorm:"primaryKey"`
-	ProjectID uint   `json:"project_id" gorm:"not null;uniqueIndex:idx_project_members_unique,priority:1"`
-	UserID    uint   `json:"user_id" gorm:"not null;uniqueIndex:idx_project_members_unique,priority:2;index"`
+	ProjectID uint   `json:"project_id" gorm:"not null;index"`
+	Kind      string `json:"kind" gorm:"size:16;not null;default:'user'"`
+	UserID    uint   `json:"user_id" gorm:"not null;index"`
 	Status    string `json:"status" gorm:"size:16;not null;default:'active'"`
 	// Allocation overrides the project's DefaultMemberAllocation for this
 	// member; nil follows the default.
@@ -263,6 +273,14 @@ type ProjectMember struct {
 
 // TableName pins the table name.
 func (ProjectMember) TableName() string { return "project_members" }
+
+// BeforeCreate makes a membership without a kind a user's.
+func (m *ProjectMember) BeforeCreate(*gorm.DB) error {
+	if m.Kind == "" {
+		m.Kind = ProjectMemberKindUser
+	}
+	return nil
+}
 
 // Project invite statuses.
 const (
@@ -514,8 +532,8 @@ func KeepProjectID(original, modified any) {
 }
 
 // ensureProjectIndexes creates the partial unique indexes of the project
-// tables (InitModels; IF NOT EXISTS, so every start). Postgres and SQLite
-// take the same statements.
+// tables, and drops the ones they replaced (InitModels; IF [NOT] EXISTS,
+// so every start). Postgres and SQLite take the same statements.
 func ensureProjectIndexes(db *gorm.DB) error {
 	stmts := []struct{ name, sql string }{
 		// Budget codes are unique among live projects without regard to case.
@@ -523,6 +541,12 @@ func ensureProjectIndexes(db *gorm.DB) error {
 		// One pending invite per project and user, and per project and email.
 		{"idx_project_invites_pending_user", "CREATE UNIQUE INDEX IF NOT EXISTS idx_project_invites_pending_user ON project_invites (project_id, user_id) WHERE status = 'pending' AND user_id IS NOT NULL"},
 		{"idx_project_invites_pending_email", "CREATE UNIQUE INDEX IF NOT EXISTS idx_project_invites_pending_email ON project_invites (project_id, email) WHERE status = 'pending' AND email <> ''"},
+		// One membership per project and user, and per project and agent
+		// App. They replace the unique index on (project_id, user_id) of
+		// schema 71 and earlier, which agent members (user_id 0) break.
+		{"idx_project_members_unique", "DROP INDEX IF EXISTS idx_project_members_unique"},
+		{"idx_project_members_user", "CREATE UNIQUE INDEX IF NOT EXISTS idx_project_members_user ON project_members (project_id, user_id) WHERE kind = 'user'"},
+		{"idx_project_members_agent", "CREATE UNIQUE INDEX IF NOT EXISTS idx_project_members_agent ON project_members (project_id, app_id) WHERE kind = 'agent'"},
 		// One live personal key per user.
 		{"idx_credentials_personal_user", "CREATE UNIQUE INDEX IF NOT EXISTS idx_credentials_personal_user ON credentials (user_id) WHERE kind = 'personal' AND deleted_at IS NULL"},
 	}

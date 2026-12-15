@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 )
 
 // AgentSpec makes a new App an agent App (D1 option D) or, on an update,
@@ -37,7 +38,10 @@ func applyNewAgent(app *models.App, o appOptions) error {
 		return nil
 	}
 	if app.ManagedByProject {
-		return fmt.Errorf("%w: a member App cannot be an agent", models.ErrInvalidAppKind)
+		// An agent member's App (asMemberApp): owned by its project.
+		if !o.agent.OwnedByProject {
+			return fmt.Errorf("%w: an agent member App is owned by its project", models.ErrInvalidAppKind)
+		}
 	}
 	app.Kind = models.AppKindAgent
 	app.AgentStatus = models.AgentStatusActive
@@ -76,9 +80,22 @@ func applyAgentUpdate(app *models.App, o appOptions) error {
 	return nil
 }
 
+// errAgentMemberStatus refuses an agent member's status change outside its
+// project: the membership sets it.
+var errAgentMemberStatus = projects.ErrManagedByProject.WithMessage(
+	"this agent is a project member, so its status follows the membership: suspend, reactivate or remove the member instead")
+
 // SetAgentStatus suspends, reactivates or revokes an agent App
-// (models.SetAgentStatus) and emits system.app.updated.
+// (models.SetAgentStatus) and emits system.app.updated. An agent member's
+// App is refused (errAgentMemberStatus).
 func (s *Service) SetAgentStatus(appID uint, status string, userID uint) (*models.App, error) {
+	var stored models.App
+	if err := s.DB.Select("id", "managed_by_project").First(&stored, appID).Error; err != nil {
+		return nil, err
+	}
+	if stored.ManagedByProject {
+		return nil, errAgentMemberStatus
+	}
 	if err := models.SetAgentStatus(s.DB, appID, status); err != nil {
 		return nil, err
 	}

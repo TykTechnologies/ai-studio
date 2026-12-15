@@ -290,8 +290,17 @@ const (
 	//     App. Raises the minimum reader to 66: older code would recreate
 	//     its unique app_id index at start, which fails once an App holds
 	//     two bindings, and it would take any binding as a token client.
-	SchemaVersion          = 66
-	MinReaderSchemaVersion = 66
+	// 72: project_members.kind (defaulted 'user', additive): agents join
+	//     projects as members (TAS-118, D1 option D), with user_id 0 and
+	//     their agent App as app_id. The unique index on (project_id,
+	//     user_id) gives way to partial unique ones, on (project_id,
+	//     user_id) for users and (project_id, app_id) for agents. Raises
+	//     the minimum reader to 72: older code would recreate its unique
+	//     (project_id, user_id) index at start, which fails once a project
+	//     has two agent members, and it would take agent members for users
+	//     (user 0) in its member lists and reports.
+	SchemaVersion          = 72
+	MinReaderSchemaVersion = 72
 )
 
 // studioSchemaRowID is the one row of studio_schema.

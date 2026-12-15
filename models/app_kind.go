@@ -49,15 +49,22 @@ func (a *App) AgentUsable() bool {
 }
 
 // normalizeKind fills and checks the kind fields of an App being inserted:
-// a member App (ManagedByProject) is a project_member, an App without a
-// kind is an app, an agent starts active, and only an agent carries agent
-// fields or may be owned by its project.
+// a member App (ManagedByProject) is a project_member, or an agent owned
+// by its project (an agent member), an App without a kind is an app, an
+// agent starts active, and only an agent carries agent fields or may be
+// owned by its project.
 func (a *App) normalizeKind() error {
 	if a.ManagedByProject {
-		if a.Kind != "" && a.Kind != AppKindProjectMember {
-			return fmt.Errorf("%w: a member App is of kind %s", ErrInvalidAppKind, AppKindProjectMember)
+		switch {
+		case a.Kind == AppKindAgent:
+			if a.OwnerType != AppOwnerProject {
+				return fmt.Errorf("%w: an agent member App is owned by its project", ErrInvalidAppKind)
+			}
+		case a.Kind != "" && a.Kind != AppKindProjectMember:
+			return fmt.Errorf("%w: a member App is of kind %s or %s", ErrInvalidAppKind, AppKindProjectMember, AppKindAgent)
+		default:
+			a.Kind = AppKindProjectMember
 		}
-		a.Kind = AppKindProjectMember
 	}
 	switch a.Kind {
 	case "":
@@ -143,8 +150,9 @@ func SetAgentStatus(db *gorm.DB, appID uint, status string) error {
 
 // BackfillAppKinds gives the Apps written before kinds existed theirs:
 // member Apps become project_member (runs every start; touches only member
-// Apps still marked app, which only an older build writes).
+// Apps still marked app, which only an older build writes; agent members
+// keep kind agent).
 func BackfillAppKinds(db *gorm.DB) error {
-	return db.Model(&App{}).Unscoped().Where("managed_by_project = ? AND kind <> ?", true, AppKindProjectMember).
+	return db.Model(&App{}).Unscoped().Where("managed_by_project = ? AND kind = ?", true, AppKindApp).
 		UpdateColumn("kind", AppKindProjectMember).Error
 }
