@@ -65,10 +65,19 @@ const AgentSuspendedMessage = authidentity.ErrAgentSuspended
 // revoked agent App that edgeNamespace's edges serve. Only the key's own
 // match counts: an App of another namespace is answered as an unknown key.
 func (s *ControlServer) suspendedAgentKey(hash, edgeNamespace string) (bool, error) {
+	// Two reads, no join: a credential is only read through its hooks
+	// (models TestCredentialIsOnlyReadThroughItsHooks).
+	var cred models.Credential
+	err := s.db.Where("secret_hash = ?", hash).First(&cred).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
 	var app models.App
-	err := s.db.Select("apps.id", "apps.namespace").
-		Joins("JOIN credentials ON credentials.id = apps.credential_id AND credentials.deleted_at IS NULL").
-		Where("credentials.secret_hash = ? AND apps.kind = ? AND apps.agent_status <> ?", hash, models.AppKindAgent, models.AgentStatusActive).
+	err = s.db.Select("id", "namespace").
+		Where("credential_id = ? AND kind = ? AND agent_status <> ?", cred.ID, models.AppKindAgent, models.AgentStatusActive).
 		First(&app).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
