@@ -1763,13 +1763,6 @@ stop-test-env:
 	echo "Removing the copy of the postgres test data"
 	rm -rf /tests/postgres_temp
 
-# Build extras only (transformer and reranker)
-build-docker-extras:
-	cd extra/transformer_server && \
-	docker buildx build --platform linux/amd64,linux/arm64 -t tykio/transformer_server_cpu:latest --push -f dockerfile.cpu .
-	cd extra/reranker && \
-	docker buildx build --platform linux/amd64,linux/arm64 -t tykio/reranker_cpu:latest --push -f dockerfile.cpu .
-
 # ============================================================================
 # Enterprise Submodule Management
 # ============================================================================
