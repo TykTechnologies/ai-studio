@@ -108,10 +108,13 @@ const maxTraceIdentity = 255
 // a value over the column width keeps its first bytes (on a UTF-8 boundary)
 // and ends in "~" and 16 hex digits of its SHA-256, so subjects that share
 // the kept prefix stay distinct, and an erasure for the full subject, cut
-// the same way, still matches. Invalid UTF-8, which Postgres refuses,
-// becomes U+FFFD first.
+// the same way, still matches. Invalid UTF-8 becomes U+FFFD and NUL bytes
+// are dropped first, as Postgres refuses both in text.
 func BoundTraceIdentity(s string) string {
 	s = strings.ToValidUTF8(s, "\uFFFD")
+	if strings.IndexByte(s, 0) >= 0 {
+		s = strings.ReplaceAll(s, "\x00", "")
+	}
 	if len(s) <= maxTraceIdentity {
 		return s
 	}

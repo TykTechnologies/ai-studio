@@ -32,12 +32,15 @@ func ValidIdentityGroup(g string) bool {
 }
 
 // IdentityUsageFilter narrows IdentityUsage to records of one agent App,
-// user (identity_user_id), agent type and App; nil means any.
+// user (identity_user_id), agent type, agent type source and App; nil means
+// any. AgentTypeSource keeps a report to verified agent types (registry or
+// token): a declared one is the client's own claim.
 type IdentityUsageFilter struct {
-	AgentID     *uint
-	UserID      *uint
-	AgentTypeID *string
-	AppID       *uint
+	AgentID         *uint
+	UserID          *uint
+	AgentTypeID     *string
+	AgentTypeSource *string
+	AppID           *uint
 }
 
 // IdentityUsageRow is the traffic of one value of the dimension in one
@@ -79,6 +82,9 @@ func GetIdentityUsage(db *gorm.DB, startDate, endDate time.Time, groupBy string,
 	}
 	if f.AgentTypeID != nil {
 		q = q.Where("agent_type_id = ?", *f.AgentTypeID)
+	}
+	if f.AgentTypeSource != nil {
+		q = q.Where("agent_type_source = ?", *f.AgentTypeSource)
 	}
 	if f.AppID != nil {
 		q = q.Where("app_id = ?", *f.AppID)

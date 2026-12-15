@@ -290,3 +290,46 @@ func TestLongOnBehalfOfStores_Postgres(t *testing.T) {
 	require.NoError(t, db.Create(log).Error)
 	require.NoError(t, db.Create(rec).Error)
 }
+
+// A NUL byte in an identity value (an edge pulse, an IdP claim) is dropped
+// before it is stored: Postgres refuses it in text, and one such row would
+// fail the whole chat-record batch, losing unrelated spend records
+// (midsommar-clean-znqr.111).
+func assertNULIdentityStoresBatch(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	require.NoError(t, db.AutoMigrate(&models.LLMChatRecord{}, &models.ProxyLog{}))
+	withHandler(t, &pairHandler{})
+	ctx := identityCtx(authidentity.IdentityContext{
+		AppID: 1, SessionID: "s\x00x", CredentialType: authidentity.CredentialJWT,
+		Subject:       &authidentity.Principal{Issuer: "https://idp\x00.example", ID: "ali\x00ce", Verification: authidentity.VerificationVerified},
+		Actor:         &authidentity.Principal{Issuer: "i\x00ss", ID: "bo\x00t", Verification: authidentity.VerificationVerified},
+		Client:        &authidentity.Client{ID: "cli\x00ent"},
+		AgentType:     &authidentity.AgentType{ID: "claude\x00code", Version: "1\x00", Source: authidentity.AgentTypeToken},
+		ManagedPolicy: &authidentity.ManagedPolicy{ID: "p\x00", Version: "7\x00", Verification: authidentity.VerificationDeclared},
+	})
+	log := &models.ProxyLog{AppID: 1, TimeStamp: time.Now()}
+	bad := &models.LLMChatRecord{AppID: 1, Cost: 1, TimeStamp: time.Now()}
+	RecordExchange(ctx, log, bad)
+	plain := &models.LLMChatRecord{AppID: 2, Cost: 2, TimeStamp: time.Now()}
+
+	require.NoError(t, db.CreateInBatches([]*models.LLMChatRecord{plain, bad}, 100).Error)
+	require.NoError(t, db.Create(log).Error)
+	var n int64
+	require.NoError(t, db.Model(&models.LLMChatRecord{}).Count(&n).Error)
+	assert.Equal(t, int64(2), n, "the batch is stored, unrelated rows included")
+	var got models.LLMChatRecord
+	require.NoError(t, db.First(&got, bad.ID).Error)
+	assert.Equal(t, "alice", got.OnBehalfOf)
+	assert.Equal(t, "claudecode", got.AgentTypeID)
+	assert.Equal(t, "sx", got.SessionID)
+}
+
+func TestNULIdentityStoresBatch(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	assertNULIdentityStoresBatch(t, db)
+}
+
+func TestNULIdentityStoresBatch_Postgres(t *testing.T) {
+	assertNULIdentityStoresBatch(t, postgresSchemaDB(t))
+}

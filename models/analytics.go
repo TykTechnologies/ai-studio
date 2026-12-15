@@ -162,7 +162,7 @@ type ToolCallRecord struct {
 	// AppID, OnBehalfOf, ActingAgent and AnalyticsIdentity are the calling
 	// request's identity (contract section 9), when the call came through
 	// an authenticated gateway request; NULL otherwise and on older rows.
-	AppID       *uint  `gorm:"index"`
+	AppID       *uint
 	OnBehalfOf  string `gorm:"size:255"`
 	ActingAgent string `gorm:"size:255"`
 	AnalyticsIdentity

@@ -297,10 +297,11 @@ const (
 	//     identity_user_id, delegation_mode, assurance, credential_type,
 	//     delegation_depth, agent_type_id/_version/_source,
 	//     managed_policy_id/_version/_verification, session_id and
-	//     identity_contract_version, with indexes on agent_id,
-	//     identity_user_id and agent_type_id; tool_call_records also
-	//     app_id, on_behalf_of and acting_agent (all nullable, additive).
-	//     Older code ignores them.
+	//     identity_contract_version; tool_call_records also app_id,
+	//     on_behalf_of and acting_agent (all nullable, additive), and
+	//     idx_llm_chat_records_agent_time and
+	//     idx_llm_chat_records_identity_user_time (partial,
+	//     models.ConcurrentIndexes). Older code ignores them.
 	SchemaVersion          = 71
 	MinReaderSchemaVersion = 66
 )

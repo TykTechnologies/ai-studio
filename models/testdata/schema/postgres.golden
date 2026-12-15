@@ -1112,11 +1112,10 @@ TABLE llm_chat_log_entries
   column session_id text(text) nullable=YES
 TABLE llm_chat_records
   constraint llm_chat_records_pkey PRIMARY KEY (id)
-  index CREATE INDEX idx_llm_chat_records_agent_id ON llm_chat_records USING btree (agent_id)
-  index CREATE INDEX idx_llm_chat_records_agent_type_id ON llm_chat_records USING btree (agent_type_id)
+  index CREATE INDEX idx_llm_chat_records_agent_time ON llm_chat_records USING btree (agent_id, time_stamp) WHERE (agent_id IS NOT NULL)
   index CREATE INDEX idx_llm_chat_records_app_time ON llm_chat_records USING btree (app_id, time_stamp)
   index CREATE INDEX idx_llm_chat_records_deleted_at ON llm_chat_records USING btree (deleted_at)
-  index CREATE INDEX idx_llm_chat_records_identity_user_id ON llm_chat_records USING btree (identity_user_id)
+  index CREATE INDEX idx_llm_chat_records_identity_user_time ON llm_chat_records USING btree (identity_user_id, time_stamp) WHERE (identity_user_id IS NOT NULL)
   index CREATE INDEX idx_llm_chat_records_kind_time ON llm_chat_records USING btree (request_kind, time_stamp)
   index CREATE INDEX idx_llm_chat_records_llm_time ON llm_chat_records USING btree (llm_id, time_stamp)
   index CREATE INDEX idx_llm_chat_records_project_time ON llm_chat_records USING btree (project_id, time_stamp)
@@ -2121,14 +2120,11 @@ TABLE proxy_log_exports
   column error_message text(text) nullable=YES
 TABLE proxy_logs
   constraint proxy_logs_pkey PRIMARY KEY (id)
-  index CREATE INDEX idx_proxy_logs_agent_id ON proxy_logs USING btree (agent_id)
-  index CREATE INDEX idx_proxy_logs_agent_type_id ON proxy_logs USING btree (agent_type_id)
   index CREATE INDEX idx_proxy_logs_app_code_time ON proxy_logs USING btree (app_id, response_code, time_stamp)
   index CREATE INDEX idx_proxy_logs_app_time ON proxy_logs USING btree (app_id, time_stamp)
   index CREATE INDEX idx_proxy_logs_code ON proxy_logs USING btree (response_code)
   index CREATE INDEX idx_proxy_logs_deleted_at ON proxy_logs USING btree (deleted_at)
   index CREATE INDEX idx_proxy_logs_failover_from ON proxy_logs USING btree (failover_from_llm_id)
-  index CREATE INDEX idx_proxy_logs_identity_user_id ON proxy_logs USING btree (identity_user_id)
   index CREATE INDEX idx_proxy_logs_llm_time ON proxy_logs USING btree (llm_id, time_stamp)
   index CREATE INDEX idx_proxy_logs_request_id ON proxy_logs USING btree (request_id)
   index CREATE INDEX idx_proxy_logs_request_kind ON proxy_logs USING btree (request_kind)
@@ -2678,11 +2674,7 @@ TABLE token_issuers
   column enabled boolean(bool) nullable=NO
 TABLE tool_call_records
   constraint tool_call_records_pkey PRIMARY KEY (id)
-  index CREATE INDEX idx_tool_call_records_agent_id ON tool_call_records USING btree (agent_id)
-  index CREATE INDEX idx_tool_call_records_agent_type_id ON tool_call_records USING btree (agent_type_id)
-  index CREATE INDEX idx_tool_call_records_app_id ON tool_call_records USING btree (app_id)
   index CREATE INDEX idx_tool_call_records_deleted_at ON tool_call_records USING btree (deleted_at)
-  index CREATE INDEX idx_tool_call_records_identity_user_id ON tool_call_records USING btree (identity_user_id)
   index CREATE UNIQUE INDEX tool_call_records_pkey ON tool_call_records USING btree (id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('tool_call_records_id_seq'::regclass)
   column created_at timestamp with time zone(timestamptz) nullable=YES

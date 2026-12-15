@@ -8,6 +8,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 )
 
 // agentTypeQueryPattern is the shape of an agent type id in a query, such as
@@ -25,6 +26,7 @@ var agentTypeQueryPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,255}$`)
 // @Param agent_id query int false "Only this agent App"
 // @Param user_id query int false "Only this resolved user"
 // @Param agent_type_id query string false "Only this agent type"
+// @Param agent_type_source query string false "Only agent types from this source: registry, token, declared or detected (registry and token are verified)"
 // @Param app_id query int false "Only this App"
 // @Success 200 {object} analytics.IdentityUsage
 // @Failure 400 {object} models.ErrorResponse
@@ -59,6 +61,15 @@ func (a *API) getIdentityUsage(c *gin.Context) {
 			return
 		}
 		f.AgentTypeID = &v
+	}
+	if v, present := c.GetQuery("agent_type_source"); present {
+		switch authidentity.AgentTypeSource(v) {
+		case authidentity.AgentTypeRegistry, authidentity.AgentTypeToken, authidentity.AgentTypeDeclared, authidentity.AgentTypeDetected:
+			f.AgentTypeSource = &v
+		default:
+			analyticsBadRequest(c, "agent_type_source must be registry, token, declared or detected")
+			return
+		}
 	}
 
 	usage, err := analytics.GetIdentityUsage(a.service.DB, startDate, endDate, groupBy, f)

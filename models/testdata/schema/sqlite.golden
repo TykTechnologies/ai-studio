@@ -1098,11 +1098,8 @@ TABLE llm_chat_records
   column `price_multiplier` real
   column `request_id` text
   column `source` text
-  index CREATE INDEX `idx_llm_chat_records_agent_id` ON `llm_chat_records`(`agent_id`)
-  index CREATE INDEX `idx_llm_chat_records_agent_type_id` ON `llm_chat_records`(`agent_type_id`)
   index CREATE INDEX `idx_llm_chat_records_app_time` ON `llm_chat_records`(`app_id`,`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_deleted_at` ON `llm_chat_records`(`deleted_at`)
-  index CREATE INDEX `idx_llm_chat_records_identity_user_id` ON `llm_chat_records`(`identity_user_id`)
   index CREATE INDEX `idx_llm_chat_records_kind_time` ON `llm_chat_records`(`request_kind`,`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_llm_time` ON `llm_chat_records`(`llm_id`,`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_project_time` ON `llm_chat_records`(`project_id`,`time_stamp`)
@@ -1110,6 +1107,8 @@ TABLE llm_chat_records
   index CREATE INDEX `idx_llm_chat_records_team_time` ON `llm_chat_records`(`team_id`,`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_time` ON `llm_chat_records`(`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_user_id` ON `llm_chat_records`(`user_id`)
+  index CREATE INDEX idx_llm_chat_records_agent_time ON llm_chat_records (agent_id, time_stamp) WHERE agent_id IS NOT NULL
+  index CREATE INDEX idx_llm_chat_records_identity_user_time ON llm_chat_records (identity_user_id, time_stamp) WHERE identity_user_id IS NOT NULL
 TABLE llm_filters
   column `llm_id` integer
   column `filter_id` integer
@@ -2023,14 +2022,11 @@ TABLE proxy_logs
   column `client_request_id` text
   column `blocked` numeric
   column `block_type` text DEFAULT ""
-  index CREATE INDEX `idx_proxy_logs_agent_id` ON `proxy_logs`(`agent_id`)
-  index CREATE INDEX `idx_proxy_logs_agent_type_id` ON `proxy_logs`(`agent_type_id`)
   index CREATE INDEX `idx_proxy_logs_app_code_time` ON `proxy_logs`(`app_id`,`response_code`,`time_stamp`)
   index CREATE INDEX `idx_proxy_logs_app_time` ON `proxy_logs`(`app_id`,`time_stamp`)
   index CREATE INDEX `idx_proxy_logs_code` ON `proxy_logs`(`response_code`)
   index CREATE INDEX `idx_proxy_logs_deleted_at` ON `proxy_logs`(`deleted_at`)
   index CREATE INDEX `idx_proxy_logs_failover_from` ON `proxy_logs`(`failover_from_llm_id`)
-  index CREATE INDEX `idx_proxy_logs_identity_user_id` ON `proxy_logs`(`identity_user_id`)
   index CREATE INDEX `idx_proxy_logs_llm_time` ON `proxy_logs`(`llm_id`,`time_stamp`)
   index CREATE INDEX `idx_proxy_logs_request_id` ON `proxy_logs`(`request_id`)
   index CREATE INDEX `idx_proxy_logs_request_kind` ON `proxy_logs`(`request_kind`)
@@ -2506,11 +2502,7 @@ TABLE tool_call_records
   column `managed_policy_verification` text
   column `session_id` text
   column `identity_contract_version` text
-  index CREATE INDEX `idx_tool_call_records_agent_id` ON `tool_call_records`(`agent_id`)
-  index CREATE INDEX `idx_tool_call_records_agent_type_id` ON `tool_call_records`(`agent_type_id`)
-  index CREATE INDEX `idx_tool_call_records_app_id` ON `tool_call_records`(`app_id`)
   index CREATE INDEX `idx_tool_call_records_deleted_at` ON `tool_call_records`(`deleted_at`)
-  index CREATE INDEX `idx_tool_call_records_identity_user_id` ON `tool_call_records`(`identity_user_id`)
 TABLE tool_catalogue_mcp_servers
   column `mcp_server_id` integer
   column `tool_catalogue_id` integer
