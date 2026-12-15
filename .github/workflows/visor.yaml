@@ -12,6 +12,8 @@ permissions:
 jobs:
   code-review:
     runs-on: ubuntu-latest
+    # Without this a stuck review holds a runner for GitHub's 6-hour default.
+    timeout-minutes: 30
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,3 +32,7 @@ jobs:
         env:
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
           GOOGLE_API_URL: ${{ secrets.GOOGLE_API_URL }}
+          # Probe's code search runs a sub-agent that can stall until its
+          # 300s default timeout, then falls back to a plain search. Give up
+          # on it sooner so reviews finish in minutes.
+          DELEGATION_TIMEOUT_SECONDS: '60'
