@@ -130,6 +130,8 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	// (streamCompletion); the last resort is a broken stream's 502.
 	sc := p.newStreamCompletion(r, llm, app, reqBody)
 	defer sc.complete(http.StatusBadGateway, nil, nil, 0)
+	timing := streamTimingFrom(r.Context())
+	timing.markUpstreamSent(time.Now())
 	resp, err := (&http.Client{Timeout: p.config.llmTimeout(), Transport: upstreamTransport, CheckRedirect: neverFollowRedirects}).Do(upReq)
 	if err != nil {
 		// A vendor that cannot be reached answers 502 (a timeout 504) and
@@ -182,6 +184,13 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 
 	dialect := streamDialect("bedrock")
 	framer := newEventFramer("application/vnd.amazon.eventstream")
+	// The stream landmarks (stream_landmarks.go): the provider side on the
+	// frames read here, the caller side on the writes when the filters
+	// stand between them.
+	landmarks := newStreamLandmarks(timing, "application/vnd.amazon.eventstream", "", dialect)
+	if hasResponseFilters {
+		w = newCallerMarkWriter(w, timing, "application/vnd.amazon.eventstream", dialect)
+	}
 	var hold *toolCallHold
 	if hasResponseFilters && responseFiltersScanToolCalls(llm) {
 		hold = newToolCallHold(dialect)
@@ -240,6 +249,8 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	for {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
+			readAt := time.Now()
+			timing.markFirstChunk(readAt)
 			chunk := append([]byte(nil), buf[:n]...)
 			if !ttftSeen {
 				ttftSeen = true
@@ -250,6 +261,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 				capture.Feed(chunk)
 			}
 			events := framer.feed(chunk)
+			tokens := landmarks.observeEvents(events, readAt)
 			var delta strings.Builder
 			var release []byte
 			for _, ev := range events {
@@ -301,6 +313,9 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 					break
 				}
 				flush()
+				if !hasResponseFilters {
+					timing.markCaller(tokens, time.Now())
+				}
 				chunkIndex++
 			}
 		}

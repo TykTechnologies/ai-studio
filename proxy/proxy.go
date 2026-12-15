@@ -2184,7 +2184,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	metrics.IncrementInflight(r.Context(), string(llm.Vendor))
 	streamingRequestStart := time.Now()
 	respStatus := http.StatusOK
-	timing := newStreamTiming(streamingRequestStart)
+	timing := streamTimingOn(r.Context(), streamingRequestStart)
 	r, span := startProxySpan(r, llm)
 	defer func() {
 		endProxySpan(span, respStatus)
@@ -2192,6 +2192,8 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		metrics.ObserveRequestDuration(r.Context(), string(llm.Vendor), llm.Name, true, time.Since(streamingRequestStart).Seconds(), respStatus)
 	}()
 	r = r.WithContext(withStreamTiming(r.Context(), timing))
+	// On the gateway's own loopback hop, the caller is the outer hop's.
+	linkOuterTiming(r, timing)
 
 	reqBody, err := helpers.CopyRequestBody(r)
 	if err != nil {
@@ -2384,6 +2386,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// transport error with no response does so with the status the client got.
 	sc := p.newStreamCompletion(r, llm, app, reqBody)
 	defer func() { sc.complete(respStatus, nil, nil, 0) }()
+	timing.markUpstreamSent(time.Now())
 	resp, err := client.Do(upstreamReq)
 	if err != nil {
 		respStatus = loopbackAwareTransportStatus(r, err)
@@ -2452,6 +2455,15 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	if f, ok := w.(http.Flusher); ok {
 		f.Flush()
 	}
+	dialect := streamDialect(requestFilterFormatFor(r, llm))
+	// The stream landmarks (stream_landmarks.go): the provider side on the
+	// upstream's events. Behind the response filters the caller's bytes
+	// are not the upstream's reads, so the caller side is read on the
+	// writes.
+	landmarks := newStreamLandmarks(timing, resp.Header.Get("Content-Type"), resp.Header.Get("Content-Encoding"), dialect)
+	if hasResponseFilters {
+		w = newCallerMarkWriter(w, timing, resp.Header.Get("Content-Type"), dialect)
+	}
 
 	var fullResponse bytes.Buffer
 	buffer := make([]byte, 1024)
@@ -2466,7 +2478,6 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	clientGone := false
 	chunkIndex := 0
 	framer := newEventFramer(resp.Header.Get("Content-Type"))
-	dialect := streamDialect(requestFilterFormatFor(r, llm))
 	// The text the response filters read, and what they could not.
 	textBuffer := newStreamText(dialect)
 	// A stream cut short is charged from what arrived (analyzeCutStream).
@@ -2481,9 +2492,10 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	for {
 		n, readErr := resp.Body.Read(buffer)
 		if n > 0 {
+			readAt := time.Now()
 			// The first chunk off the upstream is the first token as far as the
 			// caller is concerned; markFirstChunk ignores every later call.
-			if timing.markFirstChunk(time.Now()); chunkIndex == 0 {
+			if timing.markFirstChunk(readAt); chunkIndex == 0 {
 				if ttft, ok := timing.timeToFirstToken(); ok {
 					metrics.ObserveTimeToFirstToken(r.Context(), string(llm.Vendor), llm.Name, ttft.Seconds())
 					noteFirstToken(r, ttft)
@@ -2494,11 +2506,15 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			copy(chunk, buffer[:n])
 			responses = append(responses, chunk)
 			fullResponse.Write(chunk)
+			// What the read's events carry, for the caller side once it is
+			// relayed (pass-through only).
+			var tokens tokenMask
 
 			// With response filters, only whole events go on, once the
 			// filters have seen their text (see stream_events.go).
 			if hasResponseFilters {
 				events := framer.feed(chunk)
+				landmarks.observeEvents(events, readAt)
 				chunk = nil
 				var delta strings.Builder
 				var release []byte
@@ -2569,6 +2585,8 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 					return
 				}
 				chunk = textBuffer.release(release)
+			} else {
+				tokens = landmarks.observeBody(fullResponse.Bytes(), readAt)
 			}
 
 			// Filter passed or no filters - write chunk to client
@@ -2580,6 +2598,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				if f, ok := w.(http.Flusher); ok {
 					f.Flush()
 				}
+				timing.markCaller(tokens, time.Now())
 				chunkIndex++
 			}
 		}
@@ -2607,8 +2626,14 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// A last event with no terminator is read now, and released only if the
 	// final evaluation passes.
 	var tail []byte
+	if !hasResponseFilters {
+		// A last event with no terminator was relayed with its read.
+		now := time.Now()
+		timing.markCaller(landmarks.finish(fullResponse.Bytes(), now), now)
+	}
 	if hasResponseFilters {
 		if ev := framer.flush(); ev != nil {
+			landmarks.observeEvents([]streamEvent{*ev}, time.Now())
 			textBuffer.observe(*ev)
 			tail = ev.raw
 			if hold != nil {

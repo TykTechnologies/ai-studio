@@ -510,6 +510,13 @@ func (p *Proxy) handleChatCompletionStream(
 		respondWithOAIError(w, http.StatusInternalServerError, "Streaming not supported", nil, false)
 		return
 	}
+	// The caller landmarks are taken on the translated stream written
+	// here; the inner /llm/call/ hop links this timing (linkOuterTiming)
+	// and takes the provider's on the upstream (stream_landmarks.go).
+	timing := streamTimingOn(r.Context(), time.Now())
+	defer timing.releaseLoopback()
+	r = r.WithContext(withStreamTiming(r.Context(), timing))
+	w = newCallerMarkWriter(w, timing, "text/event-stream", requestFilterFormatOpenAI)
 
 	// Set SSE headers before any writes. Nothing is committed until the first
 	// write, so a failure that happens before then can still be answered with a
