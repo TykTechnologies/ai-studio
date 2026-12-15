@@ -13738,7 +13738,9 @@ paths:
         or the App already has a token_client binding (change that one with PUT /apps/{id}/token-binding).
         402 for a token, SPIFFE or CIMD binding in the Community Edition. 403 for
         an oauth_client binding of a client the caller does not own (admins may bind
-        any client).
+        any client), and for a token_subject or entra_agent binding by anyone but
+        an admin; a subject or Entra agent already bound under another tenant of the
+        issuer is 409.
       parameters:
       - description: App ID
         in: path
@@ -13785,6 +13787,8 @@ paths:
       - apps
   /apps/{id}/bindings/{bindingId}:
     delete:
+      description: '409 for the App''s token_client binding: remove that one with
+        DELETE /apps/{id}/token-binding.'
       parameters:
       - description: App ID
         in: path
@@ -13801,6 +13805,10 @@ paths:
           description: No Content
         "404":
           description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
           schema:
             $ref: '#/definitions/api.ErrorResponse'
       security:

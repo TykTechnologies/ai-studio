@@ -3976,7 +3976,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "409 when the identity is already bound (to this App or another), or the App already has a token_client binding (change that one with PUT /apps/{id}/token-binding). 402 for a token, SPIFFE or CIMD binding in the Community Edition. 403 for an oauth_client binding of a client the caller does not own (admins may bind any client).",
+                "description": "409 when the identity is already bound (to this App or another), or the App already has a token_client binding (change that one with PUT /apps/{id}/token-binding). 402 for a token, SPIFFE or CIMD binding in the Community Edition. 403 for an oauth_client binding of a client the caller does not own (admins may bind any client), and for a token_subject or entra_agent binding by anyone but an admin; a subject or Entra agent already bound under another tenant of the issuer is 409.",
                 "consumes": [
                     "application/json"
                 ],
@@ -4052,6 +4052,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
+                "description": "409 for the App's token_client binding: remove that one with DELETE /apps/{id}/token-binding.",
                 "tags": [
                     "apps"
                 ],
@@ -4078,6 +4079,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
