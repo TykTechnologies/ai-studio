@@ -97,7 +97,8 @@ describe("AgentIdentityDetail", () => {
     svc.getBudgetUsage.mockResolvedValue(usage);
     renderDetail();
     await waitFor(() => expect(screen.getByTestId("agent-spend")).toHaveTextContent(text));
-    if (usage.mixed_currency_spend) expect(screen.getByTestId("agent-spend")).not.toHaveTextContent("%");
+    // A share only when the period is in one currency.
+    expect(screen.getByTestId("agent-spend").textContent.includes("%")).toBe(!usage.mixed_currency_spend);
   });
 
   it("shows the agent, its spend against its allocation and when it was last seen", async () => {
