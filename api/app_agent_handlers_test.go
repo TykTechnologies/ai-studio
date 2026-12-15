@@ -249,8 +249,7 @@ func TestAppBindings_TokenIdentitiesAdminOnly(t *testing.T) {
 	for _, kind := range []string{models.AppBindingTokenSubject, models.AppBindingEntraAgent} {
 		w := bind(writer, writerApp, kind, "t1", "id-"+kind)
 		assert.Equal(t, http.StatusForbidden, w.Code, "%s by a non-admin: %s", kind, w.Body.String())
-		assert.Contains(t, w.Body.String(), "only an admin may add "+kind+" bindings")
-		assert.NotContains(t, w.Body.String(), "a "+kind, "no article before the kind")
+		assert.Equal(t, "only an admin may add "+kind+" bindings", errorDetail(t, w.Body.Bytes()), "exactly, without the owner-or-admin prefix (znqr.136)")
 		w = bind(admin, adminApp, kind, "t1", "id-"+kind)
 		assert.Equal(t, http.StatusCreated, w.Code, "%s by an admin: %s", kind, w.Body.String())
 		w = bind(admin, otherApp, kind, "t2", "id-"+kind)
@@ -260,7 +259,7 @@ func TestAppBindings_TokenIdentitiesAdminOnly(t *testing.T) {
 	for kind, value := range map[string]string{models.AppBindingSPIFFE: "spiffe://td/writer", models.AppBindingCIMD: "https://writer.example/c.json"} {
 		w := call(writer, http.MethodPost, writerApp, "", map[string]any{"kind": kind, "value": value})
 		assert.Equal(t, http.StatusForbidden, w.Code, "%s by a non-admin: %s", kind, w.Body.String())
-		assert.Contains(t, w.Body.String(), "only an admin may add "+kind+" bindings")
+		assert.Equal(t, "only an admin may add "+kind+" bindings", errorDetail(t, w.Body.Bytes()), "exactly, without the owner-or-admin prefix (znqr.136)")
 		w = call(admin, http.MethodPost, adminApp, "", map[string]any{"kind": kind, "value": value})
 		assert.Equal(t, http.StatusCreated, w.Code, "%s by an admin: %s", kind, w.Body.String())
 	}
