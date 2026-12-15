@@ -21,6 +21,8 @@ func (cv *CredentialValidator) resolveAgent(w http.ResponseWriter, r *http.Reque
 	}
 	err := cv.authHooks.ResolveAgent(r, id)
 	if err == nil {
+		// The registry's agent type may disagree with a declared one.
+		markIdentityConflicts(r, id)
 		return false
 	}
 	var ie *authidentity.Error
@@ -31,17 +33,6 @@ func (cv *CredentialValidator) resolveAgent(w http.ResponseWriter, r *http.Reque
 	}
 	log.Warn().Ctx(r.Context()).Str("code", ie.Code).Str("reason", ie.Detail).Uint("app_id", id.AppID).
 		Msg("identity refusal")
-	respondIdentityError(w, ie)
+	respondIdentityError(w, r, ie)
 	return true
-}
-
-// respondIdentityError answers an identity refusal with its contract code
-// only (contract section 5); a 401 invalid_token carries
-// WWW-Authenticate: Bearer error="invalid_token".
-func respondIdentityError(w http.ResponseWriter, ie *authidentity.Error) {
-	status := ie.Status()
-	if status == http.StatusUnauthorized {
-		w.Header().Set("WWW-Authenticate", `Bearer error="`+ie.Code+`"`)
-	}
-	writeErrorResponse(w, ErrorResponse{Status: status, Message: ie.Code, Error: ie.Code}, false)
 }

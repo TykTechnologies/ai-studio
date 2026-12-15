@@ -3206,6 +3206,7 @@ type AgentAppConfig struct {
 	// enforced: the assurance check is midsommar-clean-znqr.37.
 	MinAssurance  string                `protobuf:"bytes,4,opt,name=min_assurance,json=minAssurance,proto3" json:"min_assurance,omitempty"`
 	Bindings      []*AgentBindingConfig `protobuf:"bytes,5,rep,name=bindings,proto3" json:"bindings,omitempty"`
+	Name          string                `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty"` // the App's name (tyk.identity.agent.name)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3273,6 +3274,13 @@ func (x *AgentAppConfig) GetBindings() []*AgentBindingConfig {
 		return x.Bindings
 	}
 	return nil
+}
+
+func (x *AgentAppConfig) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
 }
 
 // AgentBindingConfig is one identity binding of an agent App
@@ -4879,14 +4887,15 @@ const file_proto_common_proto_rawDesc = "" +
 	"\x13token_auth_settings\x18\x18 \x01(\v2%.microgateway.TokenAuthSettingsConfigR\x11tokenAuthSettings\x12N\n" +
 	"\x10project_settings\x18\x19 \x01(\v2#.microgateway.ProjectSettingsConfigR\x0fprojectSettings\x12;\n" +
 	"\n" +
-	"agent_apps\x18\x1a \x03(\v2\x1c.microgateway.AgentAppConfigR\tagentApps\"\xc1\x01\n" +
+	"agent_apps\x18\x1a \x03(\v2\x1c.microgateway.AgentAppConfigR\tagentApps\"\xd5\x01\n" +
 	"\x0eAgentAppConfig\x12\x15\n" +
 	"\x06app_id\x18\x01 \x01(\rR\x05appId\x12\x1d\n" +
 	"\n" +
 	"agent_type\x18\x02 \x01(\tR\tagentType\x12\x16\n" +
 	"\x06status\x18\x03 \x01(\tR\x06status\x12#\n" +
 	"\rmin_assurance\x18\x04 \x01(\tR\fminAssurance\x12<\n" +
-	"\bbindings\x18\x05 \x03(\v2 .microgateway.AgentBindingConfigR\bbindings\"x\n" +
+	"\bbindings\x18\x05 \x03(\v2 .microgateway.AgentBindingConfigR\bbindings\x12\x12\n" +
+	"\x04name\x18\x06 \x01(\tR\x04name\"x\n" +
 	"\x12AgentBindingConfig\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1b\n" +
 	"\tissuer_id\x18\x02 \x01(\rR\bissuerId\x12\x1b\n" +

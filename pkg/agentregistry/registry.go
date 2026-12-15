@@ -6,6 +6,7 @@
 package agentregistry
 
 import (
+	"net/http"
 	"strconv"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -16,6 +17,7 @@ import (
 // Agent is an agent App as the registry holds it.
 type Agent struct {
 	AppID     uint
+	Name      string
 	AgentType string
 	Status    string
 	// MinAssurance travels with the agent but is not enforced here: the
@@ -53,7 +55,7 @@ func New(cfgs []*pb.AgentAppConfig) *Registry {
 		if c == nil || c.AppId == 0 {
 			continue
 		}
-		a := &Agent{AppID: uint(c.AppId), AgentType: c.AgentType, Status: c.Status, MinAssurance: c.MinAssurance}
+		a := &Agent{AppID: uint(c.AppId), Name: c.Name, AgentType: c.AgentType, Status: c.Status, MinAssurance: c.MinAssurance}
 		r.agents[a.AppID] = a
 		for _, b := range c.Bindings {
 			if b == nil || b.Value == "" {
@@ -198,15 +200,18 @@ func (r *Registry) fromClient(req Request) *Agent {
 	return nil
 }
 
-// Apply records agent on id: agent_id is the agent App's id, and the
-// registry's agent type (when it has one) is the verified agent_type
-// (source registry).
-func Apply(id *authidentity.IdentityContext, agent *Agent) {
+// Apply records agent on id: agent_id is the agent App's id, the agent
+// name its name, and the registry's agent type (when it has one) is the
+// verified agent_type (authidentity.Sources.Registry). header is the
+// request's headers, so a declared X-Tyk-Agent-Type that differs marks
+// agent_type_conflict.
+func Apply(id *authidentity.Identity, agent *Agent, header http.Header) {
 	if id == nil || agent == nil {
 		return
 	}
 	id.AgentID = strconv.FormatUint(uint64(agent.AppID), 10)
+	id.AgentName = agent.Name
 	if agent.AgentType != "" {
-		id.AgentType = &authidentity.AgentType{ID: agent.AgentType, Source: authidentity.AgentTypeRegistry}
+		id.ApplySources(authidentity.Sources{Registry: &authidentity.AgentType{ID: agent.AgentType}, Header: header})
 	}
 }

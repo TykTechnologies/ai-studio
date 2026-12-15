@@ -2,6 +2,7 @@ package agentregistry
 
 import (
 	"errors"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -21,7 +22,7 @@ func binding(kind string, issuer uint32, tenant, value string) *pb.AgentBindingC
 // suspended, 14 revoked, 15 an active agent with no bindings.
 func testRegistry() *Registry {
 	return New([]*pb.AgentAppConfig{
-		{AppId: 10, AgentType: "support", Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{
+		{AppId: 10, Name: "Support bot", AgentType: "support", Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{
 			binding(models.AppBindingTokenClient, 1, "t1", "client-10"),
 			binding(models.AppBindingTokenSubject, 1, "t1", "sub-10"),
 		}},
@@ -55,6 +56,7 @@ func code(err error) string {
 
 func TestResolve(t *testing.T) {
 	r := testRegistry()
+	assert.Equal(t, "Support bot", r.Agent(10).Name)
 	cases := []struct {
 		name   string
 		req    Request
@@ -177,19 +179,29 @@ func TestNilRegistryResolvesNothing(t *testing.T) {
 }
 
 func TestApply(t *testing.T) {
-	id := &authidentity.IdentityContext{AppID: 99}
-	Apply(id, &Agent{AppID: 10, AgentType: "support"})
+	id := &authidentity.Identity{IdentityContext: authidentity.IdentityContext{AppID: 99}}
+	Apply(id, &Agent{AppID: 10, Name: "Support bot", AgentType: "support"}, nil)
 	assert.Equal(t, "10", id.AgentID)
+	assert.Equal(t, "Support bot", id.AgentName)
 	require.NotNil(t, id.AgentType)
 	assert.Equal(t, "support", id.AgentType.ID)
 	assert.Equal(t, authidentity.AgentTypeRegistry, id.AgentType.Source)
 	assert.True(t, id.AgentType.Verified())
+	assert.False(t, id.AgentTypeConflict)
 
-	id = &authidentity.IdentityContext{AgentType: &authidentity.AgentType{ID: "claude_code", Source: authidentity.AgentTypeDeclared}}
-	Apply(id, &Agent{AppID: 15})
+	// The registry's type goes through authidentity.Sources: it replaces a
+	// declared one, and a declared header that differs is a conflict.
+	id = &authidentity.Identity{IdentityContext: authidentity.IdentityContext{AgentType: &authidentity.AgentType{ID: "claude_code", Source: authidentity.AgentTypeDeclared}}}
+	Apply(id, &Agent{AppID: 12, AgentType: "support"}, http.Header{authidentity.HeaderAgentType: {"claude_code"}})
+	assert.Equal(t, "support", id.AgentType.ID)
+	assert.Equal(t, authidentity.AgentTypeRegistry, id.AgentType.Source)
+	assert.True(t, id.AgentTypeConflict, "declared claude_code, registry support")
+
+	id = &authidentity.Identity{IdentityContext: authidentity.IdentityContext{AgentType: &authidentity.AgentType{ID: "claude_code", Source: authidentity.AgentTypeDeclared}}}
+	Apply(id, &Agent{AppID: 15}, nil)
 	assert.Equal(t, "15", id.AgentID)
 	assert.Equal(t, "claude_code", id.AgentType.ID, "an agent without a type leaves the declared one")
 
-	Apply(id, nil)
+	Apply(id, nil, nil)
 	assert.Equal(t, "15", id.AgentID)
 }

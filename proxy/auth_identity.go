@@ -138,6 +138,12 @@ func applyIdentitySources(r *http.Request) {
 		return
 	}
 	id.ApplySources(authidentity.Sources{Header: r.Header})
+	markIdentityConflicts(r, id)
+}
+
+// markIdentityConflicts marks id's conflicts on the auth span, only when
+// true.
+func markIdentityConflicts(r *http.Request, id *AuthIdentity) {
 	if !id.AgentTypeConflict && !id.ManagedPolicyConflict {
 		return
 	}

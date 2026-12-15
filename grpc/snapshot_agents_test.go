@@ -48,6 +48,7 @@ func TestSnapshot_AgentApps(t *testing.T) {
 	got := withAgent.AgentApps[0]
 	assert.Equal(t, uint32(agent.ID), got.AppId)
 	assert.Equal(t, "support", got.AgentType)
+	assert.Equal(t, "bot", got.Name, "the App name, for tyk.identity.agent.name")
 	assert.Equal(t, models.AgentStatusActive, got.Status)
 	assert.Equal(t, "jwt", got.MinAssurance)
 	require.Len(t, got.Bindings, 2, "a pending binding stays on the hub")

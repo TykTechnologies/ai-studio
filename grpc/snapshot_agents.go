@@ -31,7 +31,7 @@ func snapshotAgentApps(db *gorm.DB, apps []models.App) ([]*pb.AgentAppConfig, er
 		if !a.IsAgent() {
 			continue
 		}
-		cfg := &pb.AgentAppConfig{AppId: uint32(a.ID), AgentType: a.AgentType, Status: a.AgentStatus, MinAssurance: a.MinAssurance}
+		cfg := &pb.AgentAppConfig{AppId: uint32(a.ID), Name: a.Name, AgentType: a.AgentType, Status: a.AgentStatus, MinAssurance: a.MinAssurance}
 		out = append(out, cfg)
 		byID[a.ID] = cfg
 		ids = append(ids, a.ID)

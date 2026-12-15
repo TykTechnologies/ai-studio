@@ -534,6 +534,7 @@ message AgentAppConfig {
   // enforced: the assurance check is midsommar-clean-znqr.37.
   string min_assurance = 4;
   repeated AgentBindingConfig bindings = 5;
+  string name = 6;          // the App's name (tyk.identity.agent.name)
 }
 
 // AgentBindingConfig is one identity binding of an agent App

@@ -15,7 +15,7 @@ import (
 // use, and issuerID the id of the token issuer a slug names
 // (services.TokenIssuerID).
 func newResolveAgentHook(registry func() *agentregistry.Registry, issuerID func(slug string) uint) func(*http.Request, *proxy.AuthIdentity) error {
-	return func(_ *http.Request, id *proxy.AuthIdentity) error {
+	return func(r *http.Request, id *proxy.AuthIdentity) error {
 		req := agentregistry.Request{Identity: &id.IdentityContext, OAuthClient: id.Method == proxy.AuthMethodOAuth}
 		if id.Method == proxy.AuthMethodToken {
 			req.IssuerID = issuerID(id.Claims[proxy.ClaimTokenIssuer])
@@ -25,7 +25,7 @@ func newResolveAgentHook(registry func() *agentregistry.Registry, issuerID func(
 		if err != nil {
 			return err
 		}
-		agentregistry.Apply(&id.IdentityContext, agent)
+		agentregistry.Apply(id, agent, r.Header)
 		return nil
 	}
 }

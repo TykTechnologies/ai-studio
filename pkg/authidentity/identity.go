@@ -30,6 +30,9 @@ type Identity struct {
 	// The plugin that authenticated the request (MethodPlugin).
 	PluginID   uint
 	PluginName string
+	// AgentName is the resolved Agent's name (the agent App's), for
+	// tyk.identity.agent.name; not part of the contract's JSON shape.
+	AgentName string
 	// Claims are the auth plugin's claims (or native token auth's), for
 	// post-auth plugins and audit. ClaimActor among them is also the actor.
 	Claims map[string]string

@@ -22,7 +22,7 @@ import (
 // refuses a suspended one.
 func TestResolveAgentHook(t *testing.T) {
 	reg := agentregistry.New([]*pb.AgentAppConfig{
-		{AppId: 20, AgentType: "support", Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{
+		{AppId: 20, Name: "Support bot", AgentType: "support", Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{
 			{Kind: models.AppBindingTokenClient, IssuerId: 4, TenantId: "tenant-1", Value: "client-a"},
 			{Kind: models.AppBindingSPIFFE, Value: "spiffe://example.org/bot"},
 			{Kind: models.AppBindingOAuthClient, Value: "mcp-client"},
@@ -75,9 +75,23 @@ func TestResolveAgentHook(t *testing.T) {
 			if c.agent == "20" {
 				require.NotNil(t, c.id.AgentType)
 				assert.Equal(t, authidentity.AgentType{ID: "support", Source: authidentity.AgentTypeRegistry}, *c.id.AgentType)
+				assert.Equal(t, "Support bot", c.id.AgentName)
 			}
 		})
 	}
+
+	t.Run("a declared agent type that differs is a conflict", func(t *testing.T) {
+		id := identity(proxy.AuthMethodOAuth, 5, func(id *proxy.AuthIdentity) {
+			id.Subject = verified("7")
+			id.Client = &authidentity.Client{ID: "mcp-client"}
+			id.AgentType = &authidentity.AgentType{ID: "claude_code", Source: authidentity.AgentTypeDeclared}
+		})
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set(authidentity.HeaderAgentType, "claude_code")
+		require.NoError(t, hook(r, id))
+		assert.Equal(t, authidentity.AgentType{ID: "support", Source: authidentity.AgentTypeRegistry}, *id.AgentType, "the registry wins")
+		assert.True(t, id.AgentTypeConflict)
+	})
 
 	t.Run("a suspended agent App is refused", func(t *testing.T) {
 		id := identity(proxy.AuthMethodAppKey, 22, nil)

@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,8 +10,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/identityspan"
 )
 
 // znqr.12: AuthHooks.ResolveAgent runs on an authenticated request; its
@@ -71,4 +77,37 @@ func TestResolveAgentHook(t *testing.T) {
 		require.True(t, refused)
 		assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 	})
+}
+
+// znqr.12: an agent type the hook resolves that differs from the declared
+// one is marked on the auth span, and the resolved agent's name goes on the
+// live span as tyk.identity.agent.name.
+func TestResolveAgentHook_ConflictAndName(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+
+	id := &AuthIdentity{Method: AuthMethodAppKey}
+	id.AppID = 7
+	ctx, span := tp.Tracer("test").Start(context.Background(), "auth")
+	r := httptest.NewRequest(http.MethodPost, "/llm/call/x", nil).WithContext(WithAuthIdentity(ctx, id))
+	cv := &CredentialValidator{authHooks: &AuthHooks{ResolveAgent: func(_ *http.Request, id *AuthIdentity) error {
+		id.AgentID, id.AgentName, id.AgentTypeConflict = "7", "Support bot", true
+		return nil
+	}}}
+	require.False(t, cv.resolveAgent(httptest.NewRecorder(), r))
+	span.End()
+	ended := rec.Ended()
+	attrs := map[attribute.Key]attribute.Value{}
+	for _, kv := range ended[len(ended)-1].Attributes() {
+		attrs[kv.Key] = kv.Value
+	}
+	assert.True(t, attrs[spanAttrAgentTypeConflict].AsBool())
+
+	live := map[attribute.Key]string{}
+	for _, kv := range liveSpanAttributes(r, &models.LLM{Vendor: models.OPENAI, DefaultModel: "gpt-4o"}) {
+		live[kv.Key] = kv.Value.Emit()
+	}
+	assert.Equal(t, "7", live[identityspan.AttrAgentID])
+	assert.Equal(t, "Support bot", live[identityspan.AttrAgentName])
 }

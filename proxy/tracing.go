@@ -59,7 +59,7 @@ func liveSpanAttributes(r *http.Request, llm *models.LLM) []attribute.KeyValue {
 		attribute.String("gen_ai.request.model", requestModelName(r, llm)),
 	}
 	if id := AuthIdentityFromContext(r.Context()); id != nil {
-		out = append(out, identityspan.Attributes(id, "")...)
+		out = append(out, identityspan.Attributes(id, id.AgentName)...)
 		out = append(out, attribute.String(identityspan.AttrDecision, identityspan.DecisionAllow))
 	}
 	return out
