@@ -60,6 +60,13 @@ func (a *API) registerMCPServer(c *gin.Context) {
 	if _, ok := allowInternalHostUpdate(c, false, in.AllowInternalHost, false); !ok {
 		return
 	}
+	// jwt_policy_id hands every validated OAuth 2.1 token an existing Tyk
+	// policy's access rights, so only an administrator may pick it; left
+	// unset, Studio creates and owns a policy for the proxy alone.
+	if strings.TrimSpace(in.JWTPolicyID) != "" &&
+		!requireInternalHostAdmin(c, "Only an administrator may set jwt_policy_id (the access policy for OAuth 2.1 tokens)") {
+		return
+	}
 	// The wizard's discovery list is capped where it is listed (1,000
 	// tools); a longer one did not come from it.
 	if len(in.DiscoveredTools) > maxRegisterDiscoveredTools {

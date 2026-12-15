@@ -384,7 +384,8 @@ type RegisterInput struct {
 	// JWTPolicyID is an existing Tyk access policy that sessions of
 	// validated OAuth 2.1 tokens get (X-Tyk-JWT defaultPolicies). Empty: AI
 	// Studio creates and owns one that grants only this proxy, and deletes it
-	// with the proxy. Administrators only; never taken from a submission.
+	// with the proxy. Administrators only (the API answers anyone else
+	// 403); never taken from a submission.
 	JWTPolicyID    string `json:"jwt_policy_id,omitempty"`
 	ConfirmKeyless bool   `json:"confirm_keyless"`
 
