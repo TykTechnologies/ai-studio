@@ -158,21 +158,40 @@ func (s *Service) CreateAppBinding(appID uint, b models.AppTokenBinding, userID 
 			return nil, err
 		}
 		if client.UserID == nil || *client.UserID != userID {
-			var caller models.User
-			if err := s.DB.Select("id", "is_admin").First(&caller, userID).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			admin, err := s.callerIsAdmin(userID)
+			if err != nil {
 				return nil, err
 			}
-			if caller.ID == 0 || !caller.IsAdmin {
+			if !admin {
 				return nil, models.ErrBindingNotOwner
 			}
 		}
-	case models.AppBindingTokenClient, models.AppBindingTokenSubject, models.AppBindingEntraAgent:
+	case models.AppBindingTokenSubject, models.AppBindingEntraAgent:
+		// A subject or Entra agent binding makes every token of that
+		// identity act as the App, approved at once: only an admin may
+		// claim one.
+		admin, err := s.callerIsAdmin(userID)
+		if err != nil {
+			return nil, err
+		}
+		if !admin {
+			return nil, fmt.Errorf("%w: only an admin may bind a %s", models.ErrBindingNotOwner, b.Kind)
+		}
 		var n int64
 		if err := s.DB.Model(&models.TokenIssuer{}).Where("id = ?", b.IssuerID).Count(&n).Error; err != nil {
 			return nil, err
 		}
 		if n == 0 {
 			return nil, fmt.Errorf("%w: no token issuer %d", models.ErrInvalidBinding, b.IssuerID)
+		}
+		// The identity is the issuer's value whatever the tenant: one
+		// bound under another tenant is taken too.
+		if err := s.DB.Model(&models.AppTokenBinding{}).
+			Where("kind = ? AND issuer_id = ? AND client_id = ?", b.Kind, b.IssuerID, b.ClientID).Count(&n).Error; err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			return nil, models.ErrBindingTaken
 		}
 	}
 	if err := models.CreateAppBinding(s.DB, &b); err != nil {
@@ -184,11 +203,35 @@ func (s *Service) CreateAppBinding(appID uint, b models.AppTokenBinding, userID 
 	return &b, nil
 }
 
-// DeleteAppBinding removes one identity binding of an App.
+// callerIsAdmin reports whether the user is an admin (an unknown user is
+// not).
+func (s *Service) callerIsAdmin(userID uint) (bool, error) {
+	var caller models.User
+	err := s.DB.Select("id", "is_admin").First(&caller, userID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return caller.IsAdmin, nil
+}
+
+// DeleteAppBinding removes one identity binding of an App. The token_client
+// binding is removed with DELETE /apps/{id}/token-binding only, so its
+// approval flow stays the only way to change it.
 func (s *Service) DeleteAppBinding(appID, bindingID, userID uint) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
 		return err
+	}
+	var kind string
+	if err := s.DB.Model(&models.AppTokenBinding{}).Where("id = ? AND app_id = ?", bindingID, appID).
+		Pluck("kind", &kind).Error; err != nil {
+		return err
+	}
+	if kind == models.AppBindingTokenClient {
+		return models.ErrTokenClientRoute
 	}
 	if err := models.DeleteAppBinding(s.DB, appID, bindingID); err != nil {
 		return err

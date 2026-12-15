@@ -134,7 +134,9 @@ func (a *App) Get(db *gorm.DB, id uint) error {
 // Update an existing app. The guardrail capability columns
 // (AppGuardedColumns) and the agent status (SetAgentStatus) are left alone.
 func (a *App) Update(db *gorm.DB) error {
-	return db.Omit(append(AppGuardedColumns, "agent_status")...).Save(a).Error
+	omit := make([]string, 0, len(AppGuardedColumns)+1)
+	omit = append(append(omit, AppGuardedColumns...), "agent_status")
+	return db.Omit(omit...).Save(a).Error
 }
 
 // Delete an app, and its identity bindings (a soft-deleted App must not

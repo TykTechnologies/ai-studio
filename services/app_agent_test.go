@@ -126,6 +126,10 @@ func TestAgentApps_Bindings(t *testing.T) {
 	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingSPIFFE, ClientID: "spiffe://td/agent"}, user.ID)
 	require.NoError(t, err)
 	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingTokenSubject, IssuerID: 999, ClientID: "s"}, user.ID)
+	assert.ErrorIs(t, err, models.ErrBindingNotOwner, "subjects are for admins")
+	admin := &models.User{Email: "binder-admin@example.com", Name: "Admin", IsAdmin: true}
+	require.NoError(t, admin.Create(s.DB))
+	_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingTokenSubject, IssuerID: 999, ClientID: "s"}, admin.ID)
 	assert.ErrorIs(t, err, models.ErrInvalidBinding, "unknown issuer")
 
 	bs, err := s.ListAppBindings(app.ID)

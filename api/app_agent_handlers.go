@@ -76,7 +76,8 @@ func writeAgentError(c *gin.Context, err error) bool {
 		return false
 	case errors.As(err, &ee):
 		jsonError(c, ee.Status(), "Enterprise Feature", ee.Error())
-	case errors.Is(err, models.ErrAgentRevoked), errors.Is(err, models.ErrProjectOwnedAgent), errors.Is(err, models.ErrBindingTaken):
+	case errors.Is(err, models.ErrAgentRevoked), errors.Is(err, models.ErrProjectOwnedAgent), errors.Is(err, models.ErrBindingTaken),
+		errors.Is(err, models.ErrTokenClientRoute):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 	case errors.Is(err, models.ErrBindingNotOwner):
 		jsonError(c, http.StatusForbidden, "Forbidden", err.Error())
@@ -201,7 +202,7 @@ func (a *API) listAppBindings(c *gin.Context) {
 // createAppBinding adds an identity binding to an App.
 //
 // @Summary Add an identity binding to an App
-// @Description 409 when the identity is already bound (to this App or another), or the App already has a token_client binding (change that one with PUT /apps/{id}/token-binding). 402 for a token, SPIFFE or CIMD binding in the Community Edition. 403 for an oauth_client binding of a client the caller does not own (admins may bind any client).
+// @Description 409 when the identity is already bound (to this App or another), or the App already has a token_client binding (change that one with PUT /apps/{id}/token-binding). 402 for a token, SPIFFE or CIMD binding in the Community Edition. 403 for an oauth_client binding of a client the caller does not own (admins may bind any client), and for a token_subject or entra_agent binding by anyone but an admin; a subject or Entra agent already bound under another tenant of the issuer is 409.
 // @Tags apps
 // @Accept json
 // @Produce json
@@ -244,11 +245,13 @@ func (a *API) createAppBinding(c *gin.Context) {
 // deleteAppBinding removes one identity binding of an App.
 //
 // @Summary Remove an identity binding from an App
+// @Description 409 for the App's token_client binding: remove that one with DELETE /apps/{id}/token-binding.
 // @Tags apps
 // @Param id path int true "App ID"
 // @Param bindingId path int true "Binding ID"
 // @Success 204
 // @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
 // @Router /apps/{id}/bindings/{bindingId} [delete]
 // @Security BearerAuth
 func (a *API) deleteAppBinding(c *gin.Context) {
@@ -259,6 +262,9 @@ func (a *API) deleteAppBinding(c *gin.Context) {
 		return
 	}
 	err := a.service.DeleteAppBinding(uint(id), uint(bid), currentUserID(c))
+	if writeAgentError(c, err) {
+		return
+	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		jsonError(c, http.StatusNotFound, "Not Found", "binding not found")
 		return

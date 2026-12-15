@@ -49,9 +49,14 @@ var ErrInvalidBinding = errors.New("invalid identity binding")
 // ErrBindingTaken is returned when the identity is already bound to an App.
 var ErrBindingTaken = errors.New("this identity is already bound to an App")
 
-// ErrBindingNotOwner is returned when a caller binds an OAuth client they
-// do not own (only its owner or an admin may bind it).
-var ErrBindingNotOwner = errors.New("only the OAuth client's owner or an admin may bind it")
+// ErrBindingNotOwner is returned when a caller may not claim the identity:
+// an OAuth client they do not own (only its owner or an admin may bind it),
+// or a token subject or Entra agent (admins only).
+var ErrBindingNotOwner = errors.New("only the identity's owner or an admin may bind it")
+
+// ErrTokenClientRoute is returned when the bindings sub-resource is asked to
+// remove an App's token_client binding, which has its own route.
+var ErrTokenClientRoute = errors.New("an App's token client binding is removed with DELETE /apps/{id}/token-binding")
 
 // NormalizeAppBinding trims a binding and checks its fields against its
 // kind. It does not check that the issuer, credential or OAuth client exist.

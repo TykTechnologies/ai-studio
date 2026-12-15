@@ -199,3 +199,71 @@ func TestCreateAppBinding_OAuthClientOwnership(t *testing.T) {
 	w = bind(admin, adminApp, "owned-2")
 	assert.Equal(t, http.StatusCreated, w.Code, "an admin binds any client: %s", w.Body.String())
 }
+
+// POST and DELETE /apps/{id}/bindings for token identities (znqr.11,
+// #1603 review): a token_subject or entra_agent binding is approved at once,
+// so only an admin may add one; the same identity under another tenant of
+// the issuer is taken; and the token_client binding is only removed on its
+// own route (its approval flow), never through the bindings sub-resource.
+func TestAppBindings_TokenIdentitiesAdminOnly(t *testing.T) {
+	api, db := setupTestAPI(t)
+	defer func(prev func() bool) { services.EnterpriseBindingsAvailable = prev }(services.EnterpriseBindingsAvailable)
+	services.EnterpriseBindingsAvailable = func() bool { return true }
+	user := func(email string, admin bool) *models.User {
+		u := &models.User{Email: email, Name: email, IsAdmin: admin}
+		require.NoError(t, db.Create(u).Error)
+		return u
+	}
+	writer, admin := user("subject-writer@tyk.io", false), user("subject-admin@tyk.io", true)
+	app := func(u *models.User) uint {
+		a, err := api.service.CreateApp("app of "+u.Email, "", u.ID, nil, nil, nil, nil, nil, nil)
+		require.NoError(t, err)
+		return a.ID
+	}
+	writerApp, adminApp, otherApp := app(writer), app(admin), app(admin)
+	iss := &models.TokenIssuer{Name: "Entra", Slug: "entra-subjects", IssuerURL: "https://login.example.com/subjects"}
+	require.NoError(t, db.Create(iss).Error)
+
+	call := func(u *models.User, method string, appID uint, binding string, body any) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		raw, _ := json.Marshal(body)
+		c.Request = httptest.NewRequest(method, "/", bytes.NewReader(raw))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(appID)}}
+		c.Set("user", u)
+		if method == http.MethodDelete {
+			c.Params = append(c.Params, gin.Param{Key: "bindingId", Value: binding})
+			api.deleteAppBinding(c)
+		} else {
+			api.createAppBinding(c)
+		}
+		return w
+	}
+	bind := func(u *models.User, appID uint, kind, tenant, value string) *httptest.ResponseRecorder {
+		return call(u, http.MethodPost, appID, "", map[string]any{"kind": kind, "issuer_id": iss.ID, "tenant_id": tenant, "value": value})
+	}
+
+	for _, kind := range []string{models.AppBindingTokenSubject, models.AppBindingEntraAgent} {
+		w := bind(writer, writerApp, kind, "t1", "id-"+kind)
+		assert.Equal(t, http.StatusForbidden, w.Code, "%s by a non-admin: %s", kind, w.Body.String())
+		w = bind(admin, adminApp, kind, "t1", "id-"+kind)
+		assert.Equal(t, http.StatusCreated, w.Code, "%s by an admin: %s", kind, w.Body.String())
+		w = bind(admin, otherApp, kind, "t2", "id-"+kind)
+		assert.Equal(t, http.StatusConflict, w.Code, "%s already bound under another tenant: %s", kind, w.Body.String())
+	}
+	bs, err := api.service.ListAppBindings(writerApp)
+	require.NoError(t, err)
+	assert.Empty(t, bs, "nothing was bound for the non-admin")
+
+	// A pending token client is removed only with DELETE token-binding.
+	tc := &models.AppTokenBinding{AppID: writerApp, Kind: models.AppBindingTokenClient, IssuerID: iss.ID, TenantID: "t1",
+		ClientID: "pending-client", ApprovalStatus: models.TokenBindingPending}
+	require.NoError(t, db.Create(tc).Error)
+	w := call(writer, http.MethodDelete, writerApp, fmt.Sprint(tc.ID), nil)
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "token-binding")
+	var n int64
+	require.NoError(t, db.Model(&models.AppTokenBinding{}).Where("id = ?", tc.ID).Count(&n).Error)
+	assert.Equal(t, int64(1), n, "the token client binding is still there")
+}
