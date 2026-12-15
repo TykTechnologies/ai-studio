@@ -42,6 +42,7 @@ import DownloadIcon from "@mui/icons-material/Download";
 import ExportProxyLogsModal from "../common/ExportProxyLogsModal";
 import { useEdition } from "../../context/EditionContext";
 import Can from "../rbac/Can";
+import { usePermissions } from "../../context/PermissionsContext";
 import { P } from "../../rbac/permissions";
 import {
   Chart as ChartJS,
@@ -90,6 +91,10 @@ import {
   modelDetailPath,
 } from "../../utils/modelUsage";
 import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
+import PerformanceSection from "../performance/PerformanceSection";
+import usePercentile from "../performance/usePercentile";
+import { MetricValue } from "../performance/PerformanceParts";
+import { METRICS, formatRate } from "../performance/performanceFormat";
 
 // Column types drive sort behaviour for the "Models in use" table.
 const MODEL_COLUMN_TYPES = {
@@ -100,6 +105,33 @@ const MODEL_COLUMN_TYPES = {
   totalCost: "number",
   promptTokens: "number",
   responseTokens: "number",
+  // Performance at the selected percentile (null sorts last).
+  ttft: "metric",
+  outputSpeed: "metric",
+  endToEnd: "metric",
+  errorRate: "metric",
+};
+
+// withModelPerformance adds each model's performance (GET
+// /llms/:id/performance/models) to its "Models in use" row: the {value, n}
+// metrics and their values for sorting.
+export const withModelPerformance = (rows, perfModels) => {
+  const byModel = {};
+  (perfModels || []).forEach((m) => {
+    byModel[m.model || ""] = m;
+  });
+  return (rows || []).map((row) => {
+    const p = byModel[row.model];
+    const m = p?.metrics || {};
+    return {
+      ...row,
+      perf: p || null,
+      ttft: m.ttft?.value ?? null,
+      outputSpeed: m.output_speed?.value ?? null,
+      endToEnd: m.end_to_end?.value ?? null,
+      errorRate: p?.error_rate ?? null,
+    };
+  });
 };
 
 const ExpandableMessage = ({ message, isCode = false }) => {
@@ -168,6 +200,9 @@ const LLMDetails = () => {
   const [budgetUsageData, setBudgetUsageData] = useState(null);
   const [vendorModelCostData, setVendorModelCostData] = useState([]);
   const [modelSort, setModelSort] = useState({ field: "lastUsed", direction: "desc" });
+  const [percentile, setPercentile] = usePercentile();
+  const { canIn } = usePermissions();
+  const [modelPerformance, setModelPerformance] = useState([]);
   const [proxyLogs, setProxyLogs] = useState([]);
   // id -> name for the LLMs referenced by the failover waterfall, so the
   // detail view can name a fallback instead of printing its numeric id.
@@ -287,6 +322,20 @@ const LLMDetails = () => {
       console.error("Error fetching vendor model cost data", error);
     }
   };
+
+  // Per-model performance for the "Models in use" columns; follows the
+  // range and the percentile selector.
+  useEffect(() => {
+    if (!llm) return undefined;
+    let live = true;
+    apiClient
+      .get(`/llms/${id}/performance/models`, { params: { start_date: startDate, end_date: endDate, percentile } })
+      .then((r) => live && setModelPerformance(r.data?.data?.models || []))
+      .catch(() => live && setModelPerformance([]));
+    return () => {
+      live = false;
+    };
+  }, [llm, id, startDate, endDate, percentile]);
 
   const toggleTableExpansion = () => {
     setIsTableExpanded(!isTableExpanded);
@@ -411,23 +460,25 @@ const LLMDetails = () => {
   const costChartData = useMemo(() => buildCostChartData(vendorUsageData), [vendorUsageData]);
 
   const sortedModelRows = useMemo(
-    () => sortUsageRows(vendorModelCostData, modelSort, MODEL_COLUMN_TYPES),
-    [vendorModelCostData, modelSort],
+    () => sortUsageRows(withModelPerformance(vendorModelCostData, modelPerformance), modelSort, MODEL_COLUMN_TYPES),
+    [vendorModelCostData, modelPerformance, modelSort],
   );
 
   const handleModelSort = (field) => {
     setModelSort((current) => nextSortConfig(current, field, MODEL_COLUMN_TYPES));
   };
 
-  const modelSortLabel = (field, label, align = "left") => (
+  const modelSortLabel = (field, label, align = "left", tooltip) => (
     <StyledTableHeaderCell align={align} sortDirection={modelSort.field === field ? modelSort.direction : false}>
-      <TableSortLabel
-        active={modelSort.field === field}
-        direction={modelSort.field === field ? modelSort.direction : "desc"}
-        onClick={() => handleModelSort(field)}
-      >
-        {label}
-      </TableSortLabel>
+      <Tooltip title={tooltip || ""} disableHoverListener={!tooltip}>
+        <TableSortLabel
+          active={modelSort.field === field}
+          direction={modelSort.field === field ? modelSort.direction : "desc"}
+          onClick={() => handleModelSort(field)}
+        >
+          {label}
+        </TableSortLabel>
+      </Tooltip>
     </StyledTableHeaderCell>
   );
 
@@ -515,6 +566,22 @@ const LLMDetails = () => {
         </Section>
 
         <Section
+          title="Performance"
+          description="Latency, output speed and errors of this provider's requests in the selected period."
+        >
+          <PerformanceSection
+            llmId={id}
+            startDate={startDate}
+            endDate={endDate}
+            onStartDateChange={setStartDate}
+            onEndDateChange={setEndDate}
+            percentile={percentile}
+            onPercentileChange={setPercentile}
+            configPath={canIn(llm.attributes.workspace_id, P.LLMS_WRITE) ? `/admin/llms/edit/${id}` : undefined}
+          />
+        </Section>
+
+        <Section
           title="Models in use"
           description="Every model this provider served in the selected period. Click a model to see which apps are calling it."
           actions={
@@ -540,6 +607,10 @@ const LLMDetails = () => {
                       {modelSortLabel("totalCost", "Total cost", "right")}
                       {modelSortLabel("promptTokens", "Request tokens", "right")}
                       {modelSortLabel("responseTokens", "Response tokens", "right")}
+                      {modelSortLabel("ttft", `${METRICS.ttft.short} (p${percentile})`, "right", METRICS.ttft.tooltip)}
+                      {modelSortLabel("outputSpeed", `${METRICS.output_speed.short} (p${percentile})`, "right", METRICS.output_speed.tooltip)}
+                      {modelSortLabel("endToEnd", `${METRICS.end_to_end.short} (p${percentile})`, "right", METRICS.end_to_end.tooltip)}
+                      {modelSortLabel("errorRate", METRICS.error_rate.label, "right", METRICS.error_rate.tooltip)}
                     </TableRow>
                   </TableHead>
                   <TableBody>
@@ -595,6 +666,18 @@ const LLMDetails = () => {
                               </div>
                             </StyledTableCell>
                             <StyledTableCell align="right">{formatTokens(row.responseTokens)}</StyledTableCell>
+                            <StyledTableCell align="right" data-testid="model-ttft">
+                              {row.perf ? <MetricValue metric={row.perf.metrics?.ttft} kind="latency" /> : "–"}
+                            </StyledTableCell>
+                            <StyledTableCell align="right" data-testid="model-output-speed">
+                              {row.perf ? <MetricValue metric={row.perf.metrics?.output_speed} kind="speed" /> : "–"}
+                            </StyledTableCell>
+                            <StyledTableCell align="right" data-testid="model-end-to-end">
+                              {row.perf ? <MetricValue metric={row.perf.metrics?.end_to_end} kind="latency" /> : "–"}
+                            </StyledTableCell>
+                            <StyledTableCell align="right" data-testid="model-error-rate">
+                              {formatRate(row.errorRate)}
+                            </StyledTableCell>
                           </StyledTableRow>
                         );
                       })}
