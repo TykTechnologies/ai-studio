@@ -960,13 +960,14 @@ func (a *API) getAppByName(c *gin.Context) {
 }
 
 // @Summary Activate app credential
-// @Description Activate the credential associated with an app
+// @Description Activate the credential associated with an app. 409 for a revoked agent App (revoked is final).
 // @Tags apps
 // @Accept json
 // @Produce json
 // @Param id path int true "App ID"
 // @Success 204 "No Content"
 // @Failure 400 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /apps/{id}/activate-credential [post]
 // @Security BearerAuth
@@ -983,7 +984,7 @@ func (a *API) activateAppCredential(c *gin.Context) {
 	}
 
 	err = a.service.ActivateAppCredential(uint(id))
-	if writeProjectRefusal(c, err) {
+	if writeProjectRefusal(c, err) || writeAgentError(c, err) {
 		return
 	}
 	if err != nil {

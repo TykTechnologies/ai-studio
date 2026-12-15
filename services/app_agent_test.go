@@ -192,3 +192,63 @@ func TestAgentStatus_EnforcedThroughKey(t *testing.T) {
 	active, _ = key()
 	assert.False(t, active)
 }
+
+// znqr.121: revoked is final for the key too (switching it on by hand is
+// refused); a suspended agent's key may be switched on by hand.
+func TestAgentStatus_RevokedKeyStaysOff(t *testing.T) {
+	s := setupEmbedderService(t)
+	user := &models.User{Email: "revoked-key@example.com", Name: "Owner"}
+	require.NoError(t, user.Create(s.DB))
+	agent, err := s.CreateApp("revoked", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
+	require.NoError(t, err)
+	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	active := func() bool {
+		var c models.Credential
+		require.NoError(t, s.DB.First(&c, agent.CredentialID).Error)
+		return c.Active
+	}
+
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
+	require.NoError(t, err)
+	require.NoError(t, s.ActivateAppCredential(agent.ID), "a suspended agent's key may be switched on by hand")
+	assert.True(t, active())
+
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusRevoked, user.ID)
+	require.NoError(t, err)
+	assert.ErrorIs(t, s.ActivateAppCredential(agent.ID), models.ErrAgentRevoked)
+	assert.False(t, active(), "a revoked agent's key stays off")
+}
+
+// znqr.121: a reactivation whose key switch is refused keeps the
+// agent_suspended reason, so reactivating again once the cause is gone
+// switches the key back on.
+func TestAgentStatus_ResumeKeepsReasonOnFailure(t *testing.T) {
+	s := setupEmbedderService(t)
+	user := &models.User{Email: "resume-retry@example.com", Name: "Owner"}
+	require.NoError(t, user.Create(s.DB))
+	agent, err := s.CreateApp("retry", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
+	require.NoError(t, err)
+	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
+	require.NoError(t, err)
+
+	// The key switch is refused (require_project is on and the agent is
+	// unpinned): the status is active, the key stays off and keeps its
+	// reason.
+	fp := &fakeProjects{enabled: true, require: true}
+	s.Projects = fp
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, user.ID)
+	require.Error(t, err)
+	var cred models.Credential
+	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
+	assert.False(t, cred.Active)
+	assert.Equal(t, models.CredentialSuspendedAgent, cred.SuspendedReason)
+
+	// Once the cause is gone, reactivating again switches the key on.
+	fp.require = false
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, user.ID)
+	require.NoError(t, err)
+	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
+	assert.True(t, cred.Active, "the retried reactivation resumes the key")
+	assert.Empty(t, cred.SuspendedReason)
+}

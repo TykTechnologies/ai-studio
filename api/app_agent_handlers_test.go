@@ -267,3 +267,23 @@ func TestAppBindings_TokenIdentitiesAdminOnly(t *testing.T) {
 	require.NoError(t, db.Model(&models.AppTokenBinding{}).Where("id = ?", tc.ID).Count(&n).Error)
 	assert.Equal(t, int64(1), n, "the token client binding is still there")
 }
+
+// znqr.121: POST /apps/{id}/activate-credential answers 409 for a revoked
+// agent App.
+func TestActivateCredential_RevokedAgent409(t *testing.T) {
+	api, db := setupTestAPI(t)
+	owner := &models.User{Email: "revoked-api@tyk.io", Name: "Owner", IsAdmin: true}
+	require.NoError(t, db.Create(owner).Error)
+	agent, err := api.service.CreateApp("revoked", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
+	require.NoError(t, err)
+	_, err = api.service.SetAgentStatus(agent.ID, models.AgentStatusRevoked, owner.ID)
+	require.NoError(t, err)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+	c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(agent.ID)}}
+	c.Set("user", owner)
+	api.activateAppCredential(c)
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+}

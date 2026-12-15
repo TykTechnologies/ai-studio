@@ -864,8 +864,17 @@ func (s *Service) activateAppCredential(appID uint, projectHost bool) error {
 	if err != nil {
 		return err
 	}
+	return s.activateApp(app, projectHost)
+}
+
+// activateApp switches a loaded App's key on. A revoked agent's key stays
+// off (models.ErrAgentRevoked): revoked is final.
+func (s *Service) activateApp(app *models.App, projectHost bool) error {
 	if app.ManagedByProject && !projectHost {
 		return errMemberAppKey
+	}
+	if app.IsAgent() && app.AgentStatus == models.AgentStatusRevoked {
+		return models.ErrAgentRevoked
 	}
 	// Approving an unpinned ordinary App needs its pin first while
 	// require_project is on.
@@ -906,6 +915,11 @@ func (s *Service) deactivateAppCredential(appID uint, projectHost bool) error {
 	if err != nil {
 		return err
 	}
+	return s.deactivateApp(app, projectHost)
+}
+
+// deactivateApp switches a loaded App's key off.
+func (s *Service) deactivateApp(app *models.App, projectHost bool) error {
 	if app.ManagedByProject && !projectHost {
 		return errMemberAppKey
 	}
@@ -925,17 +939,18 @@ func (s *Service) suspendAppCredential(app *models.App, reason string, projectHo
 		Update("suspended_reason", reason).Error; err != nil {
 		return err
 	}
-	return s.deactivateAppCredential(app.ID, projectHost)
+	return s.deactivateApp(app, projectHost)
 }
 
-// resumeAppCredential clears an App key's suspension reason and switches
-// it back on.
+// resumeAppCredential switches an App's key back on and then clears its
+// suspension reason, so a refused activation keeps the reason and can be
+// retried.
 func (s *Service) resumeAppCredential(app *models.App, projectHost bool) error {
-	if err := s.DB.Model(&models.Credential{}).Where("id = ?", app.CredentialID).
-		Update("suspended_reason", "").Error; err != nil {
+	if err := s.activateApp(app, projectHost); err != nil {
 		return err
 	}
-	return s.activateAppCredential(app.ID, projectHost)
+	return s.DB.Model(&models.Credential{}).Where("id = ?", app.CredentialID).
+		Update("suspended_reason", "").Error
 }
 
 // ResetAppBudget resets the budget period for an app by setting the start date to today

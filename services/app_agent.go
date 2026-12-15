@@ -95,25 +95,26 @@ func (s *Service) SetAgentStatus(appID uint, status string, userID uint) (*model
 	if err != nil {
 		return nil, err
 	}
-	var cred models.Credential
-	if app.CredentialID != 0 {
-		if err := s.DB.Select("id", "active", "suspended_reason").First(&cred, app.CredentialID).Error; err != nil {
-			return nil, err
-		}
-	}
+	cred := app.Credential
+	switched := false
 	switch {
-	case cred.ID == 0:
+	case app.CredentialID == 0 || cred.ID == 0:
 	case status != models.AgentStatusActive && cred.Active:
 		if err := s.suspendAppCredential(app, models.CredentialSuspendedAgent, false); err != nil {
 			return nil, err
 		}
+		switched = true
 	case status == models.AgentStatusActive && !cred.Active && cred.SuspendedReason == models.CredentialSuspendedAgent:
 		if err := s.resumeAppCredential(app, false); err != nil {
 			return nil, err
 		}
+		switched = true
 	}
-	if app, err = s.GetAppByID(appID); err != nil {
-		return nil, err
+	if switched {
+		// The event carries the key's new state.
+		if err := s.DB.First(&app.Credential, app.CredentialID).Error; err != nil {
+			return nil, err
+		}
 	}
 	if s.SystemEvents != nil {
 		s.SystemEvents.EmitAppUpdated(app, app.ID, userID)
@@ -139,7 +140,7 @@ var EnterpriseBindingsAvailable = func() bool { return false }
 
 // ListAppBindings returns an App's identity bindings.
 func (s *Service) ListAppBindings(appID uint) ([]models.AppTokenBinding, error) {
-	if _, err := s.GetAppByID(appID); err != nil {
+	if err := s.DB.Select("id").First(&models.App{}, appID).Error; err != nil {
 		return nil, err
 	}
 	return models.ListAppBindings(s.DB, appID)
