@@ -6,7 +6,7 @@ import PerformanceCards from "./PerformanceCards";
 import PerformanceTrend from "./PerformanceTrend";
 import PerformanceBreakdown from "./PerformanceBreakdown";
 import { PercentileSelector, RetentionNotes } from "./PerformanceParts";
-import { clampDateRange } from "./performanceFormat";
+import { clampDateRange, hasTraffic } from "./performanceFormat";
 
 // llmPerformanceParams are the query parameters of the LLM performance
 // endpoints.
@@ -75,6 +75,13 @@ const PerformanceSection = ({
     };
   }, [base, key, metric]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // A window with attempts but no requests (every attempt failed) has
+  // nothing to plot but its error rate.
+  const outage = summary?.current && !summary.current.requests && summary.current.attempts > 0;
+  useEffect(() => {
+    if (outage) setMetric("error_rate");
+  }, [outage]);
+
   const retention = summary?.window?.retention_days;
   const bounds = retention ? clampDateRange(startDate, endDate, retention) : null;
   const setStart = (v) => onStartDateChange(bounds && v && v < bounds.min ? bounds.min : v);
@@ -105,7 +112,7 @@ const PerformanceSection = ({
         !error && (
           <>
             <PerformanceCards summary={summary} />
-            {summary?.current?.requests > 0 && (
+            {hasTraffic(summary?.current) && (
               <>
                 <Typography variant="subtitle1" mt={3} mb={1}>
                   Trend
@@ -116,6 +123,7 @@ const PerformanceSection = ({
                   onMetricChange={setMetric}
                   percentile={percentile}
                   requests={summary.current.requests}
+                  attempts={summary.current.attempts}
                   streamingRequests={summary.current.streaming_requests}
                 />
                 <Typography variant="subtitle1" mt={3} mb={1}>

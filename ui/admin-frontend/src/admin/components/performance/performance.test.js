@@ -13,6 +13,7 @@ import {
   formatRate,
   formatSpeed,
   previousChange,
+  tooltipFor,
 } from "./performanceFormat";
 import { MetricValue, PreviousChange } from "./PerformanceParts";
 import PerformanceCards from "./PerformanceCards";
@@ -87,6 +88,12 @@ describe("formatters", () => {
     expect(previousChange(100, null, "lower")).toBeNull();
     expect(previousChange(100, 0, "lower")).toBeNull();
     expect(previousChange(null, 100, "lower")).toBeNull();
+  });
+
+  it("takes the output-speed cutoff from the window", () => {
+    expect(tooltipFor("output_speed", { min_output_tokens: 25 })).toContain("fewer than 25 output tokens");
+    expect(tooltipFor("output_speed", null)).toContain("fewer than 10 output tokens");
+    expect(tooltipFor("ttft", { min_output_tokens: 25 })).toBe(METRICS.ttft.tooltip);
   });
 
   it("clamps a range to retention", () => {
@@ -187,8 +194,24 @@ describe("PerformanceCards", () => {
     expect(screen.getByTestId("value-ttft")).toHaveTextContent("Not enough data (n = 150)");
   });
 
+  it("shows an outage: attempts that all failed, no requests", () => {
+    wrap(
+      <PerformanceCards
+        summary={{
+          window: windowOf(),
+          current: stats({ requests: 0, streaming_requests: 0, attempts: 50, provider_errors: 50, error_rate: 1, rate_limit_rate: 0, timeout_rate: 0 }),
+        }}
+      />,
+    );
+    expect(screen.queryByTestId("performance-empty")).not.toBeInTheDocument();
+    expect(screen.getByTestId("card-error_rate")).toHaveTextContent("100.0%");
+    expect(screen.getByTestId("card-requests")).toHaveTextContent("0");
+    expect(screen.getByTestId("value-ttft")).toHaveTextContent("No requests in this period");
+    expect(screen.getByTestId("value-end_to_end")).toHaveTextContent("No requests in this period");
+  });
+
   it("has empty states for no requests and no streaming requests", () => {
-    const { unmount } = wrap(<PerformanceCards summary={{ window: windowOf(), current: stats({ requests: 0 }) }} />);
+    const { unmount } = wrap(<PerformanceCards summary={{ window: windowOf(), current: stats({ requests: 0, attempts: 0 }) }} />);
     expect(screen.getByText("No requests in this period")).toBeInTheDocument();
     expect(screen.queryByTestId("performance-cards")).not.toBeInTheDocument();
     unmount();
@@ -373,6 +396,12 @@ describe("PerformanceSection", () => {
 
     fireEvent.change(start, { target: { value: dateDaysAgo(90) } });
     expect(screen.getByTestId("range")).toHaveTextContent(`${dateDaysAgo(35)}..${today}`);
+    await waitFor(() =>
+      expect(apiClient.get).toHaveBeenCalledWith("/llms/7/performance", {
+        params: expect.objectContaining({ start_date: dateDaysAgo(35) }),
+      }),
+    );
+    await screen.findByTestId("value-ttft");
   });
 
   it("hides the recorded-from note when the range starts after it", async () => {
@@ -381,11 +410,32 @@ describe("PerformanceSection", () => {
     expect(screen.queryByTestId("recorded-from-note")).not.toBeInTheDocument();
   });
 
-  it("shows the empty state without requests", async () => {
+  it("in an outage shows the error rate and its trend", async () => {
+    apiClient.get.mockImplementation((url, cfg) => {
+      if (url.endsWith("/breakdown")) return Promise.resolve({ data: { data: { window: windowOf(), segments: [], average_end_to_end: null } } });
+      if (url.endsWith("/series")) {
+        return Promise.resolve({
+          data: { data: { window: windowOf(), granularity: "day", points: [{ time: "2026-12-14T00:00:00Z", value: cfg.params.metric === "error_rate" ? 1 : null, n: 50 }] } },
+        });
+      }
+      return Promise.resolve({
+        data: { data: { window: windowOf(), current: stats({ requests: 0, streaming_requests: 0, attempts: 50, error_rate: 1 }), previous: null } },
+      });
+    });
+    wrap(<Harness />);
+    expect(await screen.findByTestId("card-error_rate")).toHaveTextContent("100.0%");
+    await waitFor(() =>
+      expect(apiClient.get).toHaveBeenCalledWith("/llms/7/performance/series", { params: expect.objectContaining({ metric: "error_rate" }) }),
+    );
+    expect(await screen.findByTestId("chart")).toHaveTextContent("Error rate");
+    expect(screen.getByTestId("breakdown-empty")).toBeInTheDocument();
+  });
+
+  it("shows the empty state without requests or attempts", async () => {
     apiClient.get.mockImplementation((url, cfg) =>
       url.endsWith("/breakdown") || url.endsWith("/series")
         ? respond(url, cfg)
-        : Promise.resolve({ data: { data: { window: windowOf(), current: stats({ requests: 0 }), previous: null } } }),
+        : Promise.resolve({ data: { data: { window: windowOf(), current: stats({ requests: 0, attempts: 0 }), previous: null } } }),
     );
     wrap(<Harness />);
     expect(await screen.findByText("No requests in this period")).toBeInTheDocument();

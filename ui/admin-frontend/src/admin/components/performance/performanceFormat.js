@@ -73,6 +73,19 @@ export const METRICS = {
   },
 };
 
+// tooltipFor is a metric's definition; the output-speed cutoff comes from
+// the window (PERFORMANCE_MIN_OUTPUT_TOKENS) when the API sends it.
+export const tooltipFor = (key, w) => {
+  const t = METRICS[key]?.tooltip || "";
+  const n = w?.min_output_tokens;
+  return key === "output_speed" && n > 0 ? t.replace("fewer than 10 output", `fewer than ${n} output`) : t;
+};
+
+// hasTraffic: a window with chat records or proxy log attempts. A window
+// where every attempt failed has attempts but no requests, and its error
+// rate must show.
+export const hasTraffic = (stats) => Boolean(stats && (stats.requests > 0 || stats.attempts > 0));
+
 export const STREAMING_ONLY_CAPTION = "Streaming requests only";
 export const NO_STREAMING_TEXT = "No streaming requests in this period";
 export const NO_REQUESTS_TEXT = "No requests in this period";

@@ -8,6 +8,8 @@ import {
   STREAMING_ONLY_CAPTION,
   formatCount,
   formatRate,
+  hasTraffic,
+  tooltipFor,
 } from "./performanceFormat";
 
 // CARD_METRICS are the latency headline cards, in order.
@@ -25,7 +27,7 @@ const Card = ({ testId, children }) => (
 // at the selected percentile with the change from the previous period.
 const PerformanceCards = ({ summary }) => {
   const cur = summary?.current;
-  if (!cur || !cur.requests) {
+  if (!hasTraffic(cur)) {
     return <PerformanceEmpty text={NO_REQUESTS_TEXT} />;
   }
   const prev = summary.previous;
@@ -46,7 +48,7 @@ const PerformanceCards = ({ summary }) => {
       </Grid>
       <Grid item xs={12} sm={6} md={4}>
         <Card testId="card-error_rate">
-          <MetricLabel label={errorDef.label} tooltip={errorDef.tooltip} />
+          <MetricLabel label={errorDef.label} tooltip={tooltipFor("error_rate", summary.window)} />
           <Box>
             <Typography component="span" variant="h6">
               {formatRate(cur.error_rate)}
@@ -61,16 +63,17 @@ const PerformanceCards = ({ summary }) => {
       {CARD_METRICS.map((key) => {
         const def = METRICS[key];
         const noStreaming = def.streamingOnly && !cur.streaming_requests;
+        const noRequests = !cur.requests;
         return (
           <Grid item xs={12} sm={6} md={4} key={key}>
             <Card testId={`card-${key}`}>
               <Box display="flex" alignItems="center" justifyContent="space-between" gap={1}>
-                <MetricLabel label={`${def.label}${pct ? ` (p${pct})` : ""}`} tooltip={def.tooltip} />
+                <MetricLabel label={`${def.label}${pct ? ` (p${pct})` : ""}`} tooltip={tooltipFor(key, summary.window)} />
                 {def.streamingOnly && <StreamingOnlyChip text={STREAMING_ONLY_CAPTION} />}
               </Box>
-              {noStreaming ? (
+              {noRequests || noStreaming ? (
                 <Typography variant="body2" color="text.secondary" data-testid={`value-${key}`}>
-                  {NO_STREAMING_TEXT}
+                  {noRequests ? NO_REQUESTS_TEXT : NO_STREAMING_TEXT}
                 </Typography>
               ) : (
                 <Box>

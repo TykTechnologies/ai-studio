@@ -14,7 +14,14 @@ import {
 } from "chart.js";
 import "chartjs-adapter-date-fns";
 import { PerformanceEmpty, StreamingOnlyChip } from "./PerformanceParts";
-import { METRICS, NO_REQUESTS_TEXT, NO_STREAMING_TEXT, STREAMING_ONLY_CAPTION, formatMetric } from "./performanceFormat";
+import {
+  METRICS,
+  NO_REQUESTS_TEXT,
+  NO_STREAMING_TEXT,
+  STREAMING_ONLY_CAPTION,
+  formatMetric,
+  tooltipFor,
+} from "./performanceFormat";
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, ChartTooltip, Legend, TimeScale);
 
@@ -53,7 +60,9 @@ export const buildTrendData = (series, metric, percentile, colors) => {
 
 // PerformanceTrend is the trend chart with its metric toggle: p50 plus the
 // selected percentile per hour (ranges up to 2 days) or per day.
-const PerformanceTrend = ({ series, metric, onMetricChange, percentile, streamingRequests, requests }) => {
+// requests are chat records (latency); attempts are proxy log attempts
+// (error rate): a window where every attempt failed has only attempts.
+const PerformanceTrend = ({ series, metric, onMetricChange, percentile, streamingRequests, requests, attempts }) => {
   const theme = useTheme();
   const def = METRICS[metric];
   const points = useMemo(() => series?.points || [], [series]);
@@ -90,7 +99,7 @@ const PerformanceTrend = ({ series, metric, onMetricChange, percentile, streamin
   );
 
   let empty = null;
-  if (!requests) empty = NO_REQUESTS_TEXT;
+  if (def.kind === "rate" ? !attempts && !requests : !requests) empty = NO_REQUESTS_TEXT;
   else if (def.streamingOnly && !streamingRequests) empty = NO_STREAMING_TEXT;
 
   return (
@@ -105,7 +114,7 @@ const PerformanceTrend = ({ series, metric, onMetricChange, percentile, streamin
           data-testid="trend-metric"
         >
           {TREND_METRICS.map((m) => (
-            <ToggleButton key={m} value={m} title={METRICS[m].tooltip}>
+            <ToggleButton key={m} value={m} title={tooltipFor(m, series?.window)}>
               {METRICS[m].short}
             </ToggleButton>
           ))}
