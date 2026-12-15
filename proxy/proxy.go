@@ -1281,12 +1281,6 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		respondPolicyBlock(w, r, err)
 		return
 	}
-	// The vendor end-user field is the gateway's when the LLM sets it.
-	if err := p.setVendorEndUser(r, llm); err != nil {
-		respStatus = http.StatusInternalServerError
-		respondWithError(w, http.StatusInternalServerError, "Failed to read request body", err, false)
-		return
-	}
 	// Log what the filters let through, not what the caller sent: a filter
 	// that redacts a prompt redacts it for the vendor AND for the proxy log.
 	if reqBody, err = helpers.CopyRequestBody(r); err != nil {
@@ -1294,8 +1288,21 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		respondWithError(w, http.StatusInternalServerError, "Failed to read filtered request body", err, false)
 		return
 	}
+	// The vendor end-user field is the gateway's when the LLM sets it. Only
+	// the vendor gets the rewritten body (r's): the proxy log and agent
+	// tracing keep reqBody with the caller's field, as Claude Code's
+	// metadata.user_id carries its session and harness ids.
+	sentBody, err := p.setVendorEndUser(r, llm)
+	if err != nil {
+		respStatus = http.StatusInternalServerError
+		respondWithError(w, http.StatusInternalServerError, "Failed to read request body", err, false)
+		return
+	}
+	if sentBody == nil {
+		sentBody = reqBody
+	}
 	// The response hooks' contexts carry the model and stream flag.
-	r = withExchangeMetadata(r, string(llm.Vendor), reqBody)
+	r = withExchangeMetadata(r, string(llm.Vendor), sentBody)
 
 	// Check for upstream override from plugins (e.g., DLB load balancer)
 	upstreamEndpoint := switches.UpstreamEndpoint(llm)
@@ -2250,12 +2257,6 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		respondPolicyBlock(w, r, err)
 		return
 	}
-	// See the non-streaming handler.
-	if err := p.setVendorEndUser(r, llm); err != nil {
-		respStatus = http.StatusInternalServerError
-		respondWithError(w, http.StatusInternalServerError, "failed to read streaming request body", err, false)
-		return
-	}
 	// Log what the filters let through, not what the caller sent (see the
 	// non-streaming handler).
 	if reqBody, err = helpers.CopyRequestBody(r); err != nil {
@@ -2263,8 +2264,20 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		respondWithError(w, http.StatusInternalServerError, "failed to read filtered streaming request body", err, false)
 		return
 	}
+	// The vendor gets sentBody; reqBody, with the caller's end-user field,
+	// stays for the proxy log and agent tracing (see the non-streaming
+	// handler).
+	sentBody, err := p.setVendorEndUser(r, llm)
+	if err != nil {
+		respStatus = http.StatusInternalServerError
+		respondWithError(w, http.StatusInternalServerError, "failed to read streaming request body", err, false)
+		return
+	}
+	if sentBody == nil {
+		sentBody = reqBody
+	}
 	// The response hooks' contexts carry the model and stream flag.
-	r = withExchangeMetadata(r, string(llm.Vendor), reqBody)
+	r = withExchangeMetadata(r, string(llm.Vendor), sentBody)
 
 	// Bedrock uses SDK-mediated streaming (binary event stream → SSE conversion)
 	if llm.Vendor == models.BEDROCK {
@@ -2313,13 +2326,13 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		Msgf("Stream proxy path: upstreamPath=%s + remainingPath=%s = %s", upstreamBasePath, remainingPath, upstreamURL.Path)
 	upstreamURL.RawQuery = r.URL.RawQuery
 
-	// Send reqBody, the body as the filters left it, from a bytes.Reader so the
+	// Send sentBody, the body as the filters left it, from a bytes.Reader so the
 	// request carries its length. Behind an io.NopCloser (as r.Body is) Go
 	// sees no length and sends the body chunked over HTTP/1.1, or with no
 	// content-length over HTTP/2, which some upstreams refuse (Anthropic on
 	// Azure AI Foundry: 400 no_content_length_header; TAS-82). It also sets
 	// GetBody, so the transport can resend the body on a retry.
-	upstreamReq, err := http.NewRequestWithContext(r.Context(), r.Method, upstreamURL.String(), bytes.NewReader(reqBody))
+	upstreamReq, err := http.NewRequestWithContext(r.Context(), r.Method, upstreamURL.String(), bytes.NewReader(sentBody))
 	if err != nil {
 		respondWithError(w, http.StatusInternalServerError, "failed to create upstream request for streaming", err, false)
 		return

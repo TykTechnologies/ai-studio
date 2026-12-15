@@ -99,19 +99,20 @@ func vendorEndUserTarget(llm *models.LLM, r *http.Request) (openAI, anthropic bo
 // sent is replaced, and removed when there is no value to send (no subject,
 // actor or client, or no usable key). With the setting off, for other
 // vendors and operations, and for a body that is not a JSON object, the
-// body is left as it is.
-func (p *Proxy) setVendorEndUser(r *http.Request, llm *models.LLM) error {
+// body is left as it is. It returns the body r now carries, the one the
+// vendor gets, or nil when it did not read the body.
+func (p *Proxy) setVendorEndUser(r *http.Request, llm *models.LLM) ([]byte, error) {
 	openAI, anthropic := vendorEndUserTarget(llm, r)
 	if !openAI && !anthropic {
-		return nil
+		return nil, nil
 	}
 	if r.Body == nil || r.Body == http.NoBody {
-		return nil
+		return nil, nil
 	}
 	body, err := io.ReadAll(r.Body)
 	_ = r.Body.Close()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	out, ok := withVendorEndUser(body, p.vendorEndUserValue(r), anthropic)
 	if !ok {
@@ -120,7 +121,7 @@ func (p *Proxy) setVendorEndUser(r *http.Request, llm *models.LLM) error {
 	r.Body = io.NopCloser(bytes.NewReader(out))
 	r.ContentLength = int64(len(out))
 	r.Header.Set("Content-Length", strconv.Itoa(len(out)))
-	return nil
+	return out, nil
 }
 
 // vendorEndUserValue is the value for r's identity, or "" when there is
