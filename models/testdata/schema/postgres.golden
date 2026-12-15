@@ -1502,6 +1502,7 @@ TABLE mcp_servers
   column auth_details text(text) nullable=YES
   column primitives text(text) nullable=YES
   column gateway_tags text(text) nullable=YES
+  column upstream_identity text(text) nullable=YES
   column definition text(text) nullable=YES
   column definition_hash character varying(varchar) nullable=YES len=64
   column dashboard_state character varying(varchar) nullable=NO len=20 default='active'::character varying

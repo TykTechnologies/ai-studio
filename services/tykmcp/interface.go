@@ -389,6 +389,15 @@ type RegisterInput struct {
 	Publish          bool     `json:"publish"`
 	ToolCatalogueIDs []uint   `json:"tool_catalogue_ids"`
 
+	// UpstreamIdentity is how a remote proxy authenticates to its upstream
+	// MCP server. Nil keeps the plain form: a static header when
+	// UpstreamAuthToken is set, else none.
+	UpstreamIdentity *UpstreamIdentityInput `json:"upstream_identity,omitempty"`
+	// ToolOverrides rename or describe a remote server's tools (Tyk 5.17
+	// x-tyk-mcp-server primitives with source.toolName); the connection must
+	// support remote_tool_overrides.
+	ToolOverrides []RemoteToolOverride `json:"tool_overrides,omitempty"`
+
 	// GatewayOverrides is the wizard's "Advanced: x-tyk-api-gateway
 	// overrides": a JSON merge-patch (RFC 7396) applied to the
 	// x-tyk-api-gateway object Studio renders, for settings the wizard does
@@ -399,6 +408,70 @@ type RegisterInput struct {
 	// may be set). A Tyk Gateway
 	// validates it in the dry run; a Dashboard validates it on create.
 	GatewayOverrides json.RawMessage `json:"gateway_overrides,omitempty" swaggertype:"object"`
+}
+
+// UpstreamIdentityInput chooses how the proxy authenticates to the
+// upstream: none, static_header (UpstreamAuthHeaderName and
+// UpstreamAuthToken) or token_exchange (TokenExchange; consumer
+// authentication must be oauth21, whose token is the subject token).
+type UpstreamIdentityInput struct {
+	Mode          string              `json:"mode"`
+	TokenExchange *TokenExchangeInput `json:"token_exchange,omitempty"`
+}
+
+// TokenExchangeInput is one token exchange provider
+// (x-tyk-api-gateway ... securitySchemes.<oauth2>.tokenExchange.providers[]).
+// Without Actor the upstream receives a token for the user
+// (impersonation); with Actor, one naming the user and the agent
+// (delegation, Tyk 5.17). GrantType jwt-bearer is RFC 7523 delegation at the
+// identity provider, not Tyk's own upstream jwtBearer assertion.
+//
+// ClientSecret is write-only: sent to the Tyk Dashboard and never stored in
+// AI Studio (a Tyk Gateway connection keeps it in the encrypted desired
+// definition). env://, secrets://, vault:// and consul:// references are
+// passed through for Tyk to resolve.
+type TokenExchangeInput struct {
+	ProviderName     string   `json:"provider_name"`
+	TokenEndpoint    string   `json:"token_endpoint"`
+	Issuers          []string `json:"issuers"`
+	GrantType        string   `json:"grant_type"`         // token-exchange (default) | jwt-bearer
+	ClientAuthMethod string   `json:"client_auth_method"` // client_secret_basic (default) | client_secret_post | private_key_jwt
+	ClientID         string   `json:"client_id"`
+	ClientSecret     string   `json:"client_secret"`
+	CertID           string   `json:"cert_id"` // private_key_jwt
+	Audience         string   `json:"audience"`
+	Scopes           []string `json:"scopes"`
+	Timeout          string   `json:"timeout"`
+	// Actor turns impersonation into delegation (Tyk 5.17,
+	// token_exchange_actor).
+	Actor *ActorTokenInput `json:"actor,omitempty"`
+}
+
+// ActorTokenInput is the RFC 8693 actor token. Source client_credentials:
+// the gateway fetches it (TokenEndpoint, ClientID, ClientSecret, Scopes);
+// header: the caller sends it (HeaderName, default X-Actor-Token; Strip and
+// Required default true); static: a fixed StaticToken (testing only).
+// ClientSecret and StaticToken are write-only, like TokenExchangeInput's.
+type ActorTokenInput struct {
+	Source         string   `json:"source"`
+	ActorTokenType string   `json:"actor_token_type"` // access_token (default) | jwt URN
+	RequireMayAct  bool     `json:"require_may_act"`
+	TokenEndpoint  string   `json:"token_endpoint"`
+	ClientID       string   `json:"client_id"`
+	ClientSecret   string   `json:"client_secret"`
+	Scopes         []string `json:"scopes"`
+	HeaderName     string   `json:"header_name"`
+	Strip          *bool    `json:"strip,omitempty"`
+	Required       *bool    `json:"required,omitempty"`
+	StaticToken    string   `json:"static_token"`
+}
+
+// RemoteToolOverride exposes an upstream tool under a name and description
+// of the administrator's choosing.
+type RemoteToolOverride struct {
+	ToolName    string `json:"tool_name"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
 }
 
 // DiscoverToolsInput names a remote MCP server whose tools the registration

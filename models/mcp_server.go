@@ -170,6 +170,10 @@ type MCPServer struct {
 	PrimitivesJSON  string `gorm:"column:primitives;type:text" json:"-"`
 	GatewayTagsJSON string `gorm:"column:gateway_tags;type:text" json:"-"`
 
+	// UpstreamIdentityJSON holds MCPUpstreamIdentity, parsed from the
+	// definition: how the proxy authenticates to the upstream. Secret-free.
+	UpstreamIdentityJSON string `gorm:"column:upstream_identity;type:text" json:"-"`
+
 	// Definition is the last synced OAS document with upstream.authentication
 	// values masked. DefinitionHash is over the unmasked canonical form.
 	Definition     string `gorm:"type:text" json:"-"`
@@ -386,6 +390,9 @@ type MCPServerResponse struct {
 	// WorkspaceID is the Workspace that owns the server (Enterprise
 	// Workspaces); a stored 0 reads as the Default.
 	WorkspaceID uint `json:"workspace_id"`
+	// UpstreamIdentity is how the proxy authenticates to the upstream MCP
+	// server (admin-only, like UpstreamURL; never a credential).
+	UpstreamIdentity *MCPUpstreamIdentity `json:"upstream_identity,omitempty"`
 }
 
 // ToResponse converts the server to its administrator API shape.
@@ -408,6 +415,7 @@ func (m *MCPServer) ToResponse(detail bool) MCPServerResponse {
 		r.ConnectionName = m.Connection.Name
 	}
 	r.GatewayCoverage, r.GatewayPartial = m.GatewayCoverage, m.GatewayPartial
+	r.UpstreamIdentity = m.UpstreamIdentity()
 	if m.Connection != nil && m.Connection.IsGateway() {
 		ka := m.KeyAccess()
 		r.KeyAccess = &ka

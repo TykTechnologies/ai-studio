@@ -1404,6 +1404,7 @@ TABLE mcp_servers
   column `auth_details` text
   column `primitives` text
   column `gateway_tags` text
+  column `upstream_identity` text
   column `definition` text
   column `definition_hash` text
   column `dashboard_state` text NOT NULL DEFAULT "active"

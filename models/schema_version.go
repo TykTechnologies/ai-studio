@@ -298,7 +298,12 @@ const (
 	//     vendor's end-user field to a keyed hash of the subject
 	//     (midsommar-clean-znqr.21; additive). Older code ignores it and
 	//     sends request bodies as written.
-	SchemaVersion          = 67
+	// 68: mcp_servers.upstream_identity (text, additive): how a Tyk MCP
+	//     proxy authenticates to its upstream (static header, token
+	//     exchange with or without an actor token), parsed from the
+	//     definition for display; secret-free (midsommar-clean-znqr.44).
+	//     Older code ignores it.
+	SchemaVersion          = 68
 	MinReaderSchemaVersion = 66
 )
 
