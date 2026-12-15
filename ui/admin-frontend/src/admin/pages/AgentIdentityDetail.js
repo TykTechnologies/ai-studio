@@ -5,7 +5,7 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import apiClient from "../utils/apiClient";
 import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import AgentBindings from "../components/agent-identities/AgentBindings";
-import { lastSeenText, money, spendPercent } from "../components/agent-identities/agentFormat";
+import { lastSeenText, money, spendAmount, spendPercent } from "../components/agent-identities/agentFormat";
 import { AgentStatusChip } from "./AgentIdentities";
 import { useIsEnterprise } from "../context/EditionContext";
 import { usePermissions } from "../context/PermissionsContext";
@@ -181,7 +181,7 @@ const AgentIdentityDetail = () => {
           {canAnalytics && (
             <Field label="Spend this period">
               <span data-testid="agent-spend">
-                {usage ? `${money(usage.current_usage)} of ${money(usage.monthly_budget)}` : "-"}
+                {usage ? `${spendAmount(usage)} of ${money(usage.monthly_budget, usage.currency)}` : "-"}
                 {spendPercent(usage)}
               </span>
             </Field>

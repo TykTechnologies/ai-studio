@@ -9,7 +9,7 @@ import { useIsEnterprise } from "../context/EditionContext";
 import { TitleBox, ContentBox } from "../styles/sharedStyles";
 import { listProjects } from "../services/projectsService";
 import { AGENT_STATUSES, ASSURANCE_LEVELS, LAST_SEEN_DAYS, getAppActivity, listAgentApps } from "../services/agentIdentityService";
-import { lastSeenText, money, spendPercent } from "../components/agent-identities/agentFormat";
+import { lastSeenText, money, spendAmount, spendPercent } from "../components/agent-identities/agentFormat";
 import { usePermissions } from "../context/PermissionsContext";
 import { P } from "../rbac/permissions";
 import { GROUP_BY, groupLabel, groupStarts, listSort } from "../components/agent-identities/agentGroups";
@@ -150,7 +150,9 @@ const AgentIdentities = () => {
       field: "monthly_budget",
       headerName: "Allocation",
       sortable: !groupBy,
-      renderCell: (a) => <span data-testid={`agent-allocation-${a.id}`}>{money(a.attributes.monthly_budget)}</span>,
+      renderCell: (a) => (
+        <span data-testid={`agent-allocation-${a.id}`}>{money(a.attributes.monthly_budget, activityOf(a)?.currency)}</span>
+      ),
     },
     ...(canAnalytics
       ? [
@@ -161,7 +163,7 @@ const AgentIdentities = () => {
             renderCell: (a) => {
               const u = activityOf(a);
               return (
-                <span data-testid={`agent-spend-${a.id}`}>{u ? `${money(u.current_usage)}${spendPercent(u)}` : "-"}</span>
+                <span data-testid={`agent-spend-${a.id}`}>{u ? `${spendAmount(u)}${spendPercent(u)}` : "-"}</span>
               );
             },
           },

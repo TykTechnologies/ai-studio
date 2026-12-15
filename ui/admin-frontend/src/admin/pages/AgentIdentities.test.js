@@ -164,6 +164,32 @@ describe("AgentIdentities", () => {
     expect(screen.getByTestId("agent-last-seen-3")).toHaveTextContent("-");
   });
 
+  // Spend and allocation are in the period's currency; a period that mixes
+  // currencies lists each and shows no share (znqr.150).
+  it("shows spend and allocation in the period's currency", async () => {
+    listAgentApps.mockReturnValue(
+      page([agent(1, { monthly_budget: 50 }), agent(2, { monthly_budget: 50 }), agent(3, { monthly_budget: 50 })])
+    );
+    getAppActivity.mockResolvedValue({
+      byId: {
+        1: { app_id: 1, current_usage: 12.5, percentage: 25, currency: "USD", last_seen: null },
+        2: { app_id: 2, current_usage: 12.5, percentage: 25, currency: "EUR", last_seen: null },
+        3: { app_id: 3, current_usage: 0, percentage: 0, mixed_currency_spend: { USD: 1, EUR: 2 }, last_seen: null },
+      },
+      lastSeenShown: true,
+    });
+    renderList();
+    await screen.findByText("agent-1");
+
+    await waitFor(() => expect(screen.getByTestId("agent-spend-1")).toHaveTextContent("$12.50 (25%)"));
+    expect(screen.getByTestId("agent-allocation-1")).toHaveTextContent("$50.00");
+    expect(screen.getByTestId("agent-spend-2")).toHaveTextContent("EUR 12.50 (25%)");
+    expect(screen.getByTestId("agent-allocation-2")).toHaveTextContent("EUR 50.00");
+    expect(screen.getByTestId("agent-spend-3")).toHaveTextContent("EUR 2.00, USD 1.00 (mixed currencies)");
+    expect(screen.getByTestId("agent-spend-3")).not.toHaveTextContent("%");
+    expect(screen.getByTestId("agent-spend-3")).not.toHaveTextContent("$");
+  });
+
   it("hides last seen without proxy-logs read, and spend without analytics read", async () => {
     listAgentApps.mockReturnValue(page([agent(1, { monthly_budget: 50 })]));
     getAppActivity.mockResolvedValue({ byId: { 1: { app_id: 1, current_usage: 3, percentage: 6, last_seen: null } }, lastSeenShown: false });

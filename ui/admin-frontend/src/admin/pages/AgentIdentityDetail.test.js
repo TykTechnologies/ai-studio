@@ -83,6 +83,23 @@ describe("AgentIdentityDetail", () => {
     expect(actionsFor("revoked")).toEqual([]);
   });
 
+  // Spend and allocation are in the period's currency; a period that mixes
+  // currencies lists each and shows no share (znqr.150).
+  it.each([
+    ["USD", { current_usage: 12.5, monthly_budget: 50, percentage: 25, currency: "USD" }, "$12.50 of $50.00 (25%)"],
+    ["EUR", { current_usage: 12.5, monthly_budget: 50, percentage: 25, currency: "EUR" }, "EUR 12.50 of EUR 50.00 (25%)"],
+    [
+      "mixed currencies",
+      { current_usage: 0, monthly_budget: 50, percentage: 0, mixed_currency_spend: { USD: 1, EUR: 2 } },
+      "EUR 2.00, USD 1.00 (mixed currencies) of $50.00",
+    ],
+  ])("shows spend in the period's currency: %s", async (_, usage, text) => {
+    svc.getBudgetUsage.mockResolvedValue(usage);
+    renderDetail();
+    await waitFor(() => expect(screen.getByTestId("agent-spend")).toHaveTextContent(text));
+    if (usage.mixed_currency_spend) expect(screen.getByTestId("agent-spend")).not.toHaveTextContent("%");
+  });
+
   it("shows the agent, its spend against its allocation and when it was last seen", async () => {
     renderDetail();
     expect(await screen.findByText("release-bot")).toBeInTheDocument();
