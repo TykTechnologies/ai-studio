@@ -52,6 +52,12 @@ var (
 	genaiTimePerOutputTok  otelmetric.Float64Histogram
 	genaiTokenUsage        otelmetric.Int64Histogram
 	genaiOperationDuration otelmetric.Float64Histogram
+	// The provider side of a call (TAS-135): the gateway is the vendor's
+	// client.
+	genaiClientTimeToFirstChunk  otelmetric.Float64Histogram
+	genaiClientInferenceDuration otelmetric.Float64Histogram
+	// The first answer (non-reasoning) token has no convention yet.
+	timeToFirstAnswerToken otelmetric.Float64Histogram
 
 	legacyNames bool
 )
@@ -81,7 +87,7 @@ func initGenAI(meter failSoftMeter) {
 	)
 
 	genaiTimeToFirstToken, _ = meter.Float64Histogram("gen_ai.server.time_to_first_token",
-		otelmetric.WithDescription("Time to generate the first token for successful streaming responses"),
+		otelmetric.WithDescription("Time from receiving the request to sending the caller the first chunk carrying output, streaming responses"),
 		otelmetric.WithUnit("s"),
 		otelmetric.WithExplicitBucketBoundaries(genaiDurationBuckets...),
 	)
@@ -96,6 +102,23 @@ func initGenAI(meter failSoftMeter) {
 		otelmetric.WithDescription("Number of input and output tokens used"),
 		otelmetric.WithUnit("{token}"),
 		otelmetric.WithExplicitBucketBoundaries(genaiTokenBuckets...),
+	)
+
+	genaiClientTimeToFirstChunk, _ = meter.Float64Histogram("gen_ai.client.inference.time_to_first_chunk",
+		otelmetric.WithDescription("Time from sending the request to the provider to receiving its first chunk carrying output, streaming responses"),
+		otelmetric.WithUnit("s"),
+		otelmetric.WithExplicitBucketBoundaries(genaiDurationBuckets...),
+	)
+
+	genaiClientInferenceDuration, _ = meter.Float64Histogram("gen_ai.client.inference.duration",
+		otelmetric.WithDescription("Time from sending the request to the provider to the end of its response"),
+		otelmetric.WithUnit("s"),
+		otelmetric.WithExplicitBucketBoundaries(genaiDurationBuckets...),
+	)
+
+	timeToFirstAnswerToken, _ = meter.Float64Histogram("aistudio_llm_time_to_first_answer_token_seconds",
+		otelmetric.WithDescription("Time from receiving the request to sending the caller the first answer (non-reasoning) chunk, streaming responses"),
+		otelmetric.WithExplicitBucketBoundaries(genaiDurationBuckets...),
 	)
 
 	genaiOperationDuration, _ = meter.Float64Histogram("gen_ai.client.operation.duration",
@@ -182,34 +205,72 @@ func recordGenAIToolDuration(ctx context.Context, toolName string, seconds float
 	)
 }
 
-// ObserveTimeToFirstToken records the latency from request start to the first
-// streamed chunk. Streaming responses only.
+// genaiAttrs are the attributes every chat instrument carries.
+func genaiAttrs(vendor, model string) []attribute.KeyValue {
+	return []attribute.KeyValue{
+		attribute.String(attrOperationName, OperationChat),
+		attribute.String(attrProviderName, GenAIProviderName(vendor)),
+		attribute.String(attrRequestModel, model),
+	}
+}
+
+// ObserveTimeToFirstToken records the latency from receiving the request to
+// sending the caller the first chunk that carries output (the GenAI chunk
+// definition: not a start, role, usage or keep-alive event). Streaming
+// responses only.
 func ObserveTimeToFirstToken(ctx context.Context, vendor, model string, seconds float64) {
 	if !initialized.Load() {
 		return
 	}
-	genaiTimeToFirstToken.Record(ctx, seconds,
-		otelmetric.WithAttributes(
-			attribute.String(attrOperationName, OperationChat),
-			attribute.String(attrProviderName, GenAIProviderName(vendor)),
-			attribute.String(attrRequestModel, model),
-		),
-	)
+	genaiTimeToFirstToken.Record(ctx, seconds, otelmetric.WithAttributes(genaiAttrs(vendor, model)...))
 }
 
-// ObserveTimePerOutputToken records the mean inter-token latency after the first
-// token, given the elapsed time between the first token and the end of the
-// stream. Streaming responses only; a call with no output tokens is dropped
-// rather than recorded as zero.
-func ObserveTimePerOutputToken(ctx context.Context, vendor, model string, secondsAfterFirstToken float64, outputTokens int) {
-	if !initialized.Load() || outputTokens <= 0 || secondsAfterFirstToken <= 0 {
+// ObserveTimeToFirstAnswerToken records the latency from receiving the
+// request to sending the caller the first chunk of the answer, reasoning
+// left out (aistudio_llm_time_to_first_answer_token_seconds). Streaming
+// responses only.
+func ObserveTimeToFirstAnswerToken(ctx context.Context, vendor, model string, seconds float64) {
+	if !initialized.Load() {
 		return
 	}
-	genaiTimePerOutputTok.Record(ctx, secondsAfterFirstToken/float64(outputTokens),
-		otelmetric.WithAttributes(
-			attribute.String(attrOperationName, OperationChat),
-			attribute.String(attrProviderName, GenAIProviderName(vendor)),
-			attribute.String(attrRequestModel, model),
-		),
-	)
+	timeToFirstAnswerToken.Record(ctx, seconds, otelmetric.WithAttributes(genaiAttrs(vendor, model)...))
+}
+
+// ObserveProviderTimeToFirstChunk records the latency from sending the
+// request to the provider to receiving its first chunk carrying output
+// (gen_ai.client.inference.time_to_first_chunk). Streaming responses only.
+func ObserveProviderTimeToFirstChunk(ctx context.Context, vendor, model string, seconds float64) {
+	if !initialized.Load() {
+		return
+	}
+	genaiClientTimeToFirstChunk.Record(ctx, seconds, otelmetric.WithAttributes(genaiAttrs(vendor, model)...))
+}
+
+// ObserveProviderDuration records the provider's share of a request: from
+// sending it to the end of the provider's response
+// (gen_ai.client.inference.duration). statusCode sets error.type as on the
+// server duration.
+func ObserveProviderDuration(ctx context.Context, vendor, model string, seconds float64, statusCode int) {
+	if !initialized.Load() {
+		return
+	}
+	attrs := genaiAttrs(vendor, model)
+	if errType := errorTypeOf(statusCode); errType != "" {
+		attrs = append(attrs, attribute.String(attrErrorType, errType))
+	}
+	genaiClientInferenceDuration.Record(ctx, seconds, otelmetric.WithAttributes(attrs...))
+}
+
+// ObserveTimePerOutputToken records the mean time per output token after the
+// first, as the conventions define it: (request duration - time to first
+// token) / (output tokens - 1). secondsAfterFirstToken is the request
+// duration minus the time to first token. Streaming responses only; a stream
+// with fewer than two output tokens has no interval and is dropped rather
+// than recorded as zero.
+func ObserveTimePerOutputToken(ctx context.Context, vendor, model string, secondsAfterFirstToken float64, outputTokens int) {
+	if !initialized.Load() || outputTokens < 2 || secondsAfterFirstToken <= 0 {
+		return
+	}
+	genaiTimePerOutputTok.Record(ctx, secondsAfterFirstToken/float64(outputTokens-1),
+		otelmetric.WithAttributes(genaiAttrs(vendor, model)...))
 }

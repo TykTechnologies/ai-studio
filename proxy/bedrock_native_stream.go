@@ -131,7 +131,6 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	sc := p.newStreamCompletion(r, llm, app, reqBody)
 	defer sc.complete(http.StatusBadGateway, nil, nil, 0)
 	timing := streamTimingFrom(r.Context())
-	timing.markUpstreamSent(time.Now())
 	resp, err := (&http.Client{Timeout: p.config.llmTimeout(), Transport: upstreamTransport, CheckRedirect: neverFollowRedirects}).Do(upReq)
 	if err != nil {
 		// A vendor that cannot be reached answers 502 (a timeout 504) and
@@ -254,7 +253,6 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 			if !ttftSeen {
 				ttftSeen = true
 				bt.firstToken()
-				metrics.ObserveTimeToFirstToken(r.Context(), string(llm.Vendor), llm.Name, time.Since(startTime).Seconds())
 			}
 			if capture != nil {
 				capture.Feed(chunk)

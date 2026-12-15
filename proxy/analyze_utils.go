@@ -361,10 +361,12 @@ func applyDecisionRequest(response models.ITokenResponse, reqBody []byte, r *htt
 // time-per-output-token metric and the budget analysis.
 func afterChatRecord(service services.ServiceInterface, llm *models.LLM, app *models.App, rec *models.LLMChatRecord, ctx context.Context, r *http.Request, timestamp time.Time) {
 	// time-per-output-token needs both the streaming landmarks and the completion
-	// token count, and this is the only point where both are in hand. The timing
-	// is absent on non-streaming requests, which correctly skips the metric.
-	if elapsed, ok := streamTimingFrom(r.Context()).sinceFirstToken(timestamp); ok {
-		metrics.ObserveTimePerOutputToken(ctx, string(llm.Vendor), rec.Name, elapsed.Seconds(), rec.ResponseTokens)
+	// token count, and this is the only point where both are in hand: the
+	// request's duration (to now) less its time to first token, the caller's
+	// (stream_timing.go), over the tokens after the first. A non-streaming
+	// request has no first token, which correctly skips the metric.
+	if first := streamTimingFrom(r.Context()).landmarks().CallerFirstToken; !first.IsZero() {
+		metrics.ObserveTimePerOutputToken(ctx, string(llm.Vendor), rec.Name, timestamp.Sub(first).Seconds(), rec.ResponseTokens)
 	}
 	// time.Sleep(200 * time.Millisecond) // Removed: Unreliable fixed sleep. Test should handle waiting.
 

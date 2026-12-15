@@ -388,12 +388,15 @@ type timedTransport struct {
 func (t *timedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	rt := timingFrom(req.Context())
 	cs := clientSpanFrom(req.Context())
-	if rt == nil && cs == nil {
+	// The analytics and OTel landmarks (stream_timing.go) share this clock.
+	st := streamTimingFrom(req.Context())
+	if rt == nil && cs == nil && st == nil {
 		return t.base.RoundTrip(req)
 	}
 	if cs != nil {
 		cs.sent.Store(true)
 	}
+	st.markUpstreamSent(time.Now())
 
 	if rt != nil {
 		trace := &httptrace.ClientTrace{
@@ -408,6 +411,7 @@ func (t *timedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if rt != nil {
 			rt.setUpstreamEnd(time.Now())
 		}
+		st.markUpstreamDone(time.Now())
 		cs.end(transportErrorType(err))
 		return nil, err
 	}
@@ -430,6 +434,7 @@ func (t *timedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			if rt != nil {
 				rt.setUpstreamEnd(time.Now())
 			}
+			st.markUpstreamDone(time.Now())
 			if readErr != nil && errType == "" {
 				errType = transportErrorType(readErr)
 			}

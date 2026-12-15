@@ -113,6 +113,79 @@ func TestGenAIErrorTypeOnlyOnFailure(t *testing.T) {
 	}
 }
 
+// The provider-side instruments and the first answer token carry the
+// required gen_ai.* attributes, and error.type only on failure.
+func TestGenAIProviderSideMetricsExported(t *testing.T) {
+	h := Init()
+	ctx := context.Background()
+
+	ObserveTimeToFirstAnswerToken(ctx, "anthropic", "claude-x", 1.5)
+	ObserveProviderTimeToFirstChunk(ctx, "anthropic", "claude-x", 0.3)
+	ObserveProviderDuration(ctx, "anthropic", "claude-x", 2.0, http.StatusOK)
+	ObserveProviderDuration(ctx, "anthropic", "claude-err", 0.1, http.StatusServiceUnavailable)
+
+	body := scrape(t, h)
+	for _, name := range []string{
+		"aistudio_llm_time_to_first_answer_token_seconds",
+		"gen_ai_client_inference_time_to_first_chunk_seconds",
+		"gen_ai_client_inference_duration_seconds",
+	} {
+		found := false
+		for _, line := range strings.Split(body, "\n") {
+			if !strings.HasPrefix(line, name+"_count{") {
+				continue
+			}
+			found = true
+			for _, attr := range []string{`gen_ai_operation_name="chat"`, `gen_ai_provider_name="anthropic"`, `gen_ai_request_model="claude-`} {
+				if !strings.Contains(line, attr) {
+					t.Errorf("%s lacks %s: %s", name, attr, line)
+				}
+			}
+			if strings.Contains(line, `"claude-x"`) && strings.Contains(line, "error_type=") {
+				t.Errorf("a success carries error.type: %s", line)
+			}
+		}
+		if !found {
+			t.Errorf("missing %s", name)
+		}
+	}
+	if !strings.Contains(body, `error_type="503"`) {
+		t.Error("the failed provider call lacks error.type")
+	}
+}
+
+// time_per_output_token follows the conventions: (request duration - time to
+// first token) / (output tokens - 1).
+func TestTimePerOutputTokenFormula(t *testing.T) {
+	h := Init()
+	ctx := context.Background()
+
+	// 2 s after the first token for 41 tokens: 40 intervals of 50 ms.
+	ObserveTimePerOutputToken(ctx, "openai", "tpot-model", 2.0, 41)
+	// One token has no interval after the first.
+	ObserveTimePerOutputToken(ctx, "openai", "tpot-single", 2.0, 1)
+
+	body := scrape(t, h)
+	var sum, count string
+	for _, line := range strings.Split(body, "\n") {
+		if !strings.Contains(line, `gen_ai_request_model="tpot-model"`) {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(line, "gen_ai_server_time_per_output_token_seconds_sum"):
+			sum = line[strings.LastIndex(line, " ")+1:]
+		case strings.HasPrefix(line, "gen_ai_server_time_per_output_token_seconds_count"):
+			count = line[strings.LastIndex(line, " ")+1:]
+		}
+	}
+	if sum != "0.05" || count != "1" {
+		t.Errorf("time per output token sum %q count %q, want 0.05 over 1", sum, count)
+	}
+	if strings.Contains(body, `gen_ai_request_model="tpot-single"`) {
+		t.Error("a one-token stream was recorded")
+	}
+}
+
 func TestTimePerOutputTokenDropsZeroTokenStreams(t *testing.T) {
 	Init()
 	ctx := context.Background()
@@ -163,6 +236,9 @@ func TestGenAINoOpBeforeInit(t *testing.T) {
 	defer initialized.Store(old)
 
 	ObserveTimeToFirstToken(ctx, "openai", "gpt-4o", 0.4)
+	ObserveTimeToFirstAnswerToken(ctx, "openai", "gpt-4o", 0.5)
+	ObserveProviderTimeToFirstChunk(ctx, "openai", "gpt-4o", 0.3)
+	ObserveProviderDuration(ctx, "openai", "gpt-4o", 1.0, http.StatusOK)
 	ObserveTimePerOutputToken(ctx, "openai", "gpt-4o", 2.0, 40)
 	RecordTokens(ctx, "openai", "gpt-4o", "prompt", 10)
 	ObserveRequestDuration(ctx, "openai", "gpt-4o", false, 1.0, http.StatusOK)

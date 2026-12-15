@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/metrics"
 )
 
 // streamTiming carries the per-request streaming latency landmarks (TAS-135
@@ -29,8 +31,11 @@ type streamTiming struct {
 	// firstChunkAt: the first read off the upstream, whatever it carries
 	// (the provider's first byte, aistudio.upstream.time_to_first_byte).
 	firstChunkAt atomic.Int64
-	// upstreamSentAt: the upstream request is sent.
+	// upstreamSentAt: the upstream request is sent; upstreamDoneAt: its
+	// response has ended (read to its end, failed or closed). Taken by
+	// timedTransport, on every request that carries a timing.
 	upstreamSentAt atomic.Int64
+	upstreamDoneAt atomic.Int64
 	// The provider side: the first upstream event carrying a token, the
 	// first carrying an answer token, and the last carrying a token.
 	providerFirstToken       atomic.Int64
@@ -92,6 +97,16 @@ func (t *streamTiming) markUpstreamSent(at time.Time) {
 		return
 	}
 	t.upstreamSentAt.Store(at.UnixNano())
+	t.upstreamDoneAt.Store(0)
+}
+
+// markUpstreamDone records the end of the upstream response (of the latest
+// send).
+func (t *streamTiming) markUpstreamDone(at time.Time) {
+	if t == nil {
+		return
+	}
+	t.upstreamDoneAt.CompareAndSwap(0, at.UnixNano())
 }
 
 // markProvider records the provider landmarks for an upstream read (or
@@ -140,19 +155,6 @@ func (t *streamTiming) timeToFirstToken() (time.Duration, bool) {
 	return time.Unix(0, ns).Sub(t.start), true
 }
 
-// sinceFirstToken reports the time spent generating everything after the first
-// chunk. ok is false when no chunk ever arrived.
-func (t *streamTiming) sinceFirstToken(end time.Time) (time.Duration, bool) {
-	if t == nil {
-		return 0, false
-	}
-	ns := t.firstChunkAt.Load()
-	if ns == 0 {
-		return 0, false
-	}
-	return end.Sub(time.Unix(0, ns)), true
-}
-
 // streamLandmarkTimes is a snapshot of one request's landmarks, the caller
 // side taken from the outer hop when there is one. A zero time was not
 // measured.
@@ -161,6 +163,7 @@ type streamLandmarkTimes struct {
 	// start on the loopback).
 	Start                    time.Time
 	UpstreamSentAt           time.Time
+	UpstreamDoneAt           time.Time
 	ProviderFirstByte        time.Time
 	ProviderFirstToken       time.Time
 	ProviderFirstAnswerToken time.Time
@@ -187,6 +190,7 @@ func (t *streamTiming) landmarks() streamLandmarkTimes {
 	return streamLandmarkTimes{
 		Start:                    caller.start,
 		UpstreamSentAt:           at(&t.upstreamSentAt),
+		UpstreamDoneAt:           at(&t.upstreamDoneAt),
 		ProviderFirstByte:        at(&t.firstChunkAt),
 		ProviderFirstToken:       at(&t.providerFirstToken),
 		ProviderFirstAnswerToken: at(&t.providerFirstAnswerToken),
@@ -247,5 +251,46 @@ func linkOuterTiming(r *http.Request, t *streamTiming) {
 	}
 	if outer, ok := loopbackTimings.Load(key); ok {
 		t.outer = outer.(*streamTiming)
+	}
+}
+
+// observeLandmarkMetrics records a request's landmark metrics once its
+// handler is done (TAS-135 LP5): the provider's share
+// (gen_ai.client.inference.duration, every request whose upstream call was
+// made), the provider's first chunk (gen_ai.client.inference.time_to_first_chunk,
+// streams), and, unless an outer hop owns the caller (observeCallerMetrics),
+// the caller's first token and first answer token. A landmark that was not
+// taken records nothing, never zero.
+func observeLandmarkMetrics(ctx context.Context, vendor, model string, t *streamTiming, status int) {
+	if t == nil {
+		return
+	}
+	lm := t.landmarks()
+	if !lm.UpstreamSentAt.IsZero() {
+		if !lm.UpstreamDoneAt.IsZero() {
+			metrics.ObserveProviderDuration(ctx, vendor, model, lm.UpstreamDoneAt.Sub(lm.UpstreamSentAt).Seconds(), status)
+		}
+		if !lm.ProviderFirstToken.IsZero() {
+			metrics.ObserveProviderTimeToFirstChunk(ctx, vendor, model, lm.ProviderFirstToken.Sub(lm.UpstreamSentAt).Seconds())
+		}
+	}
+	if t.outer == nil {
+		observeCallerMetrics(ctx, vendor, model, t)
+	}
+}
+
+// observeCallerMetrics records the caller's first token
+// (gen_ai.server.time_to_first_token) and first answer token, from the
+// request's start. The hop that writes to the caller records them: the
+// handler itself, or the outer hop of the gateway's own loopback.
+func observeCallerMetrics(ctx context.Context, vendor, model string, t *streamTiming) {
+	if t == nil {
+		return
+	}
+	if ns := t.callerFirstToken.Load(); ns != 0 {
+		metrics.ObserveTimeToFirstToken(ctx, vendor, model, time.Unix(0, ns).Sub(t.start).Seconds())
+	}
+	if ns := t.callerFirstAnswerToken.Load(); ns != 0 {
+		metrics.ObserveTimeToFirstAnswerToken(ctx, vendor, model, time.Unix(0, ns).Sub(t.start).Seconds())
 	}
 }

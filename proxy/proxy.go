@@ -1210,11 +1210,16 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 	requestStart := time.Now()
 	respStatus := http.StatusOK
 
+	// The provider's share of the request (gen_ai.client.inference.duration)
+	// is timed by the upstream transport on this timing.
+	timing := streamTimingOn(r.Context(), requestStart)
+	r = r.WithContext(withStreamTiming(r.Context(), timing))
 	r, span := startProxySpan(r, llm)
 	defer func() {
 		endProxySpan(span, respStatus)
 		metrics.DecrementInflight(r.Context(), string(llm.Vendor))
 		metrics.ObserveRequestDuration(r.Context(), string(llm.Vendor), llm.Name, false, time.Since(requestStart).Seconds(), respStatus)
+		observeLandmarkMetrics(r.Context(), string(llm.Vendor), requestModelName(r, llm), timing, respStatus)
 	}()
 
 	reqBody, err := helpers.CopyRequestBody(r)
@@ -2190,6 +2195,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		endProxySpan(span, respStatus)
 		metrics.DecrementInflight(r.Context(), string(llm.Vendor))
 		metrics.ObserveRequestDuration(r.Context(), string(llm.Vendor), llm.Name, true, time.Since(streamingRequestStart).Seconds(), respStatus)
+		observeLandmarkMetrics(r.Context(), string(llm.Vendor), requestModelName(r, llm), timing, respStatus)
 	}()
 	r = r.WithContext(withStreamTiming(r.Context(), timing))
 	// On the gateway's own loopback hop, the caller is the outer hop's.
@@ -2389,7 +2395,6 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// transport error with no response does so with the status the client got.
 	sc := p.newStreamCompletion(r, llm, app, reqBody)
 	defer func() { sc.complete(respStatus, nil, nil, 0) }()
-	timing.markUpstreamSent(time.Now())
 	resp, err := client.Do(upstreamReq)
 	if err != nil {
 		respStatus = loopbackAwareTransportStatus(r, err)
@@ -2500,7 +2505,6 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			// caller is concerned; markFirstChunk ignores every later call.
 			if timing.markFirstChunk(readAt); chunkIndex == 0 {
 				if ttft, ok := timing.timeToFirstToken(); ok {
-					metrics.ObserveTimeToFirstToken(r.Context(), string(llm.Vendor), llm.Name, ttft.Seconds())
 					noteFirstToken(r, ttft)
 				}
 			}
