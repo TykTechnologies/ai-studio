@@ -445,6 +445,7 @@ func (a *API) deleteUser(c *gin.Context) {
 // @Param search query string false "Search term for filtering users by email or name"
 // @Param account_type query string false "service: service accounts only; user: people only"
 // @Success 200 {array} UserResponse
+// @Failure 400 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /users [get]
 // @Security BearerAuth

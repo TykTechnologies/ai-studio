@@ -332,6 +332,7 @@ func (a *API) deleteGroup(c *gin.Context) {
 // @Produce json
 // @Param external_id query string false "Only the object with this caller-defined external_id (declarative management)"
 // @Success 200 {array} GroupResponse
+// @Failure 400 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /groups [get]
 // @Security BearerAuth

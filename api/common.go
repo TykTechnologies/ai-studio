@@ -679,6 +679,7 @@ func (a *API) getUserAccessibleLLMs(c *gin.Context) {
 // @Param page_size query int false "Page size"
 // @Param all query bool false "Fetch all records"
 // @Success 200 {object} AppListResponse
+// @Failure 400 {object} ErrorResponse
 // @Failure 401 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /common/apps [get]
