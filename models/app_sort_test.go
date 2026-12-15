@@ -9,7 +9,7 @@ import (
 
 func TestAppSortOrder(t *testing.T) {
 	for in, want := range map[string]string{
-		"": "apps.id ASC", "id": "apps.id ASC", "-name": "apps.name DESC", "-created_at": "apps.created_at DESC",
+		"": "apps.id ASC", "id": "apps.id ASC", "-id": "apps.id DESC", "-name": "apps.name DESC, apps.id ASC", "agent_type": "apps.agent_type ASC, apps.id ASC",
 	} {
 		got, err := AppSortOrder(in)
 		require.NoError(t, err, in)

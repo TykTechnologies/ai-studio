@@ -1097,6 +1097,12 @@ func (a *API) resetAppBudget(c *gin.Context) {
 // @Param external_id query string false "Only the object with this caller-defined external_id (declarative management)"
 // @Param token_approval query string false "pending: only Apps whose token client awaits approval (TAS-51)"
 // @Param kind query string false "app, project_member or agent: only Apps of this kind"
+// @Param agent_status query string false "active, suspended or revoked: only agent Apps in this status"
+// @Param agent_type query string false "Only agent Apps of this agent type"
+// @Param min_assurance query string false "key, jwt, delegated or attested: only agent Apps with this minimum assurance"
+// @Param user_id query int false "Only Apps of this user"
+// @Param project_id query int false "Only Apps of this project"
+// @Param sort query string false "id, name, description, user_id, monthly_budget, workspace_id, kind, is_active, created_at, updated_at, project_id, agent_type, agent_status or min_assurance; a leading - sorts descending"
 // @Success 200 {array} AppResponse
 // @Failure 400 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
@@ -1128,6 +1134,11 @@ func (a *API) listApps(c *gin.Context) {
 		jsonError(c, http.StatusBadRequest, "Bad Request", "kind must be app, project_member or agent")
 		return
 	}
+	agentScopes, ok := agentListFilters(c)
+	if !ok {
+		return
+	}
+	scopes = append(scopes, agentScopes...)
 	switch c.Query("token_approval") {
 	case "":
 	case models.TokenBindingPending:

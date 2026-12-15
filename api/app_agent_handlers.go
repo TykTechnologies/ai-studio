@@ -89,6 +89,51 @@ func writeAgentError(c *gin.Context, err error) bool {
 	return true
 }
 
+// agentListFilters reads GET /apps' agent filters: agent_status,
+// agent_type and min_assurance (exact matches), and user_id and project_id
+// (the App's user and project). It writes a 400 and returns false for a
+// value that is not one the field can hold.
+func agentListFilters(c *gin.Context) ([]func(*gorm.DB) *gorm.DB, bool) {
+	var scopes []func(*gorm.DB) *gorm.DB
+	where := func(cond string, v interface{}) {
+		scopes = append(scopes, func(db *gorm.DB) *gorm.DB { return db.Where(cond, v) })
+	}
+	if v, ok := c.GetQuery("agent_status"); ok {
+		if err := models.ValidateAgentStatus(v); err != nil {
+			jsonError(c, http.StatusBadRequest, "Bad Request", "agent_status must be active, suspended or revoked")
+			return nil, false
+		}
+		where("apps.agent_status = ?", v)
+	}
+	if v, ok := c.GetQuery("agent_type"); ok {
+		if v == "" {
+			jsonError(c, http.StatusBadRequest, "Bad Request", "agent_type must not be empty")
+			return nil, false
+		}
+		where("apps.agent_type = ?", v)
+	}
+	if v, ok := c.GetQuery("min_assurance"); ok {
+		if v == "" || models.ValidateMinAssurance(v) != nil {
+			jsonError(c, http.StatusBadRequest, "Bad Request", "min_assurance must be key, jwt, delegated or attested")
+			return nil, false
+		}
+		where("apps.min_assurance = ?", v)
+	}
+	for _, f := range []struct{ param, column string }{{"user_id", "apps.user_id = ?"}, {"project_id", "apps.project_id = ?"}} {
+		v, ok := c.GetQuery(f.param)
+		if !ok {
+			continue
+		}
+		id, err := strconv.ParseUint(v, 10, 32)
+		if err != nil || id == 0 {
+			jsonError(c, http.StatusBadRequest, "Bad Request", f.param+" must be a positive integer")
+			return nil, false
+		}
+		where(f.column, uint(id))
+	}
+	return scopes, true
+}
+
 // AgentStatusResponse is an agent App after a status change.
 type AgentStatusResponse struct {
 	Data AppResponse `json:"data"`
