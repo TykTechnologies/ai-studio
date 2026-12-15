@@ -52381,7 +52381,7 @@ const docTemplate = `{
                     }
                 },
                 "jwt_policy_id": {
-                    "description": "JWTPolicyID is an existing Tyk access policy that sessions of\nvalidated OAuth 2.1 tokens get (X-Tyk-JWT defaultPolicies). Empty: AI\nStudio creates and owns one that grants only this proxy, and deletes it\nwith the proxy. Administrators only; never taken from a submission.",
+                    "description": "JWTPolicyID is an existing Tyk access policy that sessions of\nvalidated OAuth 2.1 tokens get (X-Tyk-JWT defaultPolicies). Empty: AI\nStudio creates and owns one that grants only this proxy, and deletes it\nwith the proxy. Administrators only (the API answers anyone else\n403); never taken from a submission.",
                     "type": "string"
                 },
                 "kind": {
