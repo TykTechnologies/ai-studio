@@ -48,6 +48,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ociplugins"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace/declared"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/identityspan"
 	"github.com/TykTechnologies/midsommar/v2/pkg/otelsetup"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tracing"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
@@ -657,6 +658,10 @@ func New(opts Options) (_ *Studio, err error) {
 		conf.AgentTracing.PropagateHTTPUpstreams, conf.AgentTracing.PropagateMCP)
 	proxy.SetOpenAIClientRequestID(conf.AgentTracing.OpenAIClientRequestID)
 	proxy.SetAgentTraceStreamBufferBytes(conf.AgentTracing.MaxStreamBufferBytes)
+	// user.id on the live gateway spans follows the agent-trace export's
+	// user-id mode (identity contract section 8); hashed needs the
+	// Enterprise pseudonymiser, so a CE build sends none in that mode.
+	identityspan.SetUserIDMode(conf.AgentTracing.ExportUserIDMode)
 	metrics.SetAgentMetricsEnabled(conf.AgentTracing.MetricsEnabled)
 	agenttrace.SetGatewayNode(nodeID)
 	service.InitAgentTracing(backgroundCtx, conf.AgentTracing, nodeID, opts.Version)
