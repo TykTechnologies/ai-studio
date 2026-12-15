@@ -62,6 +62,9 @@ type Window struct {
 	TimingsRecordedFrom *time.Time `json:"timings_recorded_from"`
 	// MinSamples is how many samples the percentile needs.
 	MinSamples int64 `json:"min_samples"`
+	// MinOutputTokens is the output-speed cutoff: requests with fewer
+	// output tokens are left out of it.
+	MinOutputTokens int `json:"min_output_tokens"`
 }
 
 // MinSamples is the sample count a percentile pct needs:
@@ -90,7 +93,8 @@ func (r *Reader) Window(ctx context.Context, from, to time.Time, pct int) (Windo
 	if to.Before(from) {
 		to = from
 	}
-	w := Window{From: from, To: to, Percentile: pct, RetentionDays: r.conf.RetentionDays, MinSamples: r.MinSamples(pct)}
+	w := Window{From: from, To: to, Percentile: pct, RetentionDays: r.conf.RetentionDays, MinSamples: r.MinSamples(pct),
+		MinOutputTokens: r.conf.MinOutputTokens}
 	var st models.PerformanceRollupState
 	err := r.db.WithContext(ctx).Limit(1).Find(&st, models.PerformanceRollupStateID).Error
 	if err != nil {
@@ -312,7 +316,8 @@ type Summary struct {
 	Previous *Stats `json:"previous"`
 }
 
-// Summary reads f over w and the window before it (clamped to retention).
+// Summary reads f over w and the window of the same length before it (null
+// without data, or when retention cuts it short).
 func (r *Reader) Summary(ctx context.Context, f Filter, w Window) (Summary, error) {
 	cur, err := r.aggregate(ctx, f, w.From, w.To)
 	if err != nil {
@@ -324,7 +329,9 @@ func (r *Reader) Summary(ctx context.Context, f Filter, w Window) (Summary, erro
 		if err != nil {
 			return out, err
 		}
-		if pw.To.After(pw.From) {
+		// A previous period cut short by retention is not like for like:
+		// it stays null.
+		if pw.To.After(pw.From) && pw.To.Sub(pw.From) == span {
 			prev, err := r.aggregate(ctx, f, pw.From, pw.To)
 			if err != nil {
 				return out, err
@@ -482,6 +489,19 @@ func (r *Reader) Breakdown(ctx context.Context, f Filter, w Window) (Breakdown, 
 	if provider == nil || overhead == nil {
 		return out, nil
 	}
+	// The bar averages every segment over one population: the requests
+	// with phase timings (those with a provider time, so an overhead).
+	// A phase is not measured on every one of them (translate only on the
+	// bridges, filters only where configured): such a request counts 0 for
+	// that phase, so the segments add up to the average end-to-end.
+	n := float64(a.M.Overhead.N)
+	segmentAverage := func(h *models.PerformanceHistogram) *float64 {
+		if h == nil || h.N == 0 {
+			return nil
+		}
+		v := round1(h.Sum / n)
+		return &v
+	}
 	total := *provider + *overhead
 	out.AverageEndToEnd = &total
 	share := func(v *float64) *float64 {
@@ -499,7 +519,7 @@ func (r *Reader) Breakdown(ctx context.Context, f Filter, w Window) (Breakdown, 
 		{SegmentAuth, a.M.OverheadAuth}, {SegmentFilters, a.M.OverheadFilters}, {SegmentTranslate, a.M.OverheadTranslate},
 		{SegmentProvider, a.M.Provider}, {SegmentResponse, a.M.OverheadResponse},
 	} {
-		avg := Average(s.h)
+		avg := segmentAverage(s.h)
 		if avg == nil {
 			continue
 		}

@@ -134,6 +134,7 @@ func TestReaderWindowAndSummary_Postgres(t *testing.T) {
 		assert.True(t, w.From.Equal(rollNow.Truncate(time.Hour).Add(-7*24*time.Hour)))
 		assert.True(t, w.To.Equal(rollNow))
 		assert.Equal(t, 7, w.RetentionDays)
+		assert.Equal(t, config.DefaultPerformanceMinOutputTokens, w.MinOutputTokens)
 		assert.Nil(t, w.TimingsRecordedFrom, "before the roller's first run")
 		_, err = r.Window(ctx, rollNow, rollNow, 75)
 		assert.ErrorIs(t, err, ErrBadPercentile)
@@ -177,6 +178,15 @@ func TestReaderWindowAndSummary_Postgres(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, s.Previous)
 		assert.Equal(t, int64(1), s.Previous.Requests)
+		// A previous period cut short by retention (7 days) is null even
+		// with data in it: 5 days back, before a 5-day current window.
+		require.NoError(t, db.Create(&models.LLMChatRecord{LLMID: 1, Name: "m", TimeStamp: rollNow.Add(-6 * 24 * time.Hour), TotalTimeMS: 400}).Error)
+		rollAll(t, db)
+		long, err := r.Window(ctx, rollNow.Add(-5*24*time.Hour), rollNow, 50)
+		require.NoError(t, err)
+		s, err = r.Summary(ctx, Filter{LLMIDs: []uint{1}}, long)
+		require.NoError(t, err)
+		assert.Nil(t, s.Previous)
 		// A model filter, and an empty LLM list.
 		other := "other"
 		s, err = r.Summary(ctx, Filter{LLMIDs: []uint{1}, Model: &other}, w)
@@ -298,5 +308,53 @@ func TestReaderBreakdownAndGroups_Postgres(t *testing.T) {
 		require.Len(t, llms, 2)
 		assert.Equal(t, uint(1), llms[0].LLMID)
 		assert.Empty(t, llms[0].Model)
+	})
+}
+
+// Partial phases (code-review yve1.34): every request has auth and a
+// provider time, one has translate (a bridge), one has filters. A request
+// without a phase counts 0 for it, so the segments add up to the average
+// end-to-end and other_gateway is what is left.
+func TestReaderBreakdownPartialPhases_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateAnalytics(t, db)
+		ctx := context.Background()
+		rollAll(t, db)
+		at := rollNow.Truncate(time.Hour).Add(-time.Hour)
+		r := testReader(db, config.PerformanceConfig{MinTailSamples: 1})
+		w, err := r.Window(ctx, rollNow.Add(-24*time.Hour), rollNow, 95)
+		require.NoError(t, err)
+
+		var partial []models.LLMChatRecord
+		for i := 0; i < 10; i++ {
+			rec := models.LLMChatRecord{LLMID: 1, Name: "p", TimeStamp: at, TotalTimeMS: 1000, ProviderMS: i64(900), OverheadAuthMS: i64(10)}
+			if i == 0 {
+				rec.OverheadTranslateMS = i64(80)
+			}
+			if i == 1 {
+				rec.OverheadFiltersMS = i64(90)
+			}
+			partial = append(partial, rec)
+		}
+		require.NoError(t, db.Create(&partial).Error)
+		rollAll(t, db)
+		p := "p"
+		b, err := r.Breakdown(ctx, Filter{LLMIDs: []uint{1}, Model: &p}, w)
+		require.NoError(t, err)
+		avgs := map[string]float64{}
+		var sum float64
+		for _, s := range b.Segments {
+			avgs[s.Segment] = *s.Average
+			sum += *s.Average
+		}
+		assert.Equal(t, map[string]float64{SegmentAuth: 10, SegmentFilters: 9, SegmentTranslate: 8, SegmentProvider: 900, SegmentOther: 73}, avgs)
+		require.NotNil(t, b.AverageEndToEnd)
+		assert.InDelta(t, *b.AverageEndToEnd, sum, 0.05**b.AverageEndToEnd)
+		assert.InDelta(t, 1000, sum, 0.5)
+		for _, s := range b.Segments {
+			if s.Segment == SegmentTranslate {
+				assert.InDelta(t, 0.008, *s.Share, 1e-9)
+			}
+		}
 	})
 }
