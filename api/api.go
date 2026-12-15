@@ -30,6 +30,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/licensing"
 	"github.com/TykTechnologies/midsommar/v2/services/marketplace_management"
+	"github.com/TykTechnologies/midsommar/v2/services/performance"
 	"github.com/TykTechnologies/midsommar/v2/services/plugin_security"
 	"github.com/TykTechnologies/midsommar/v2/services/spendanomaly"
 	"github.com/TykTechnologies/midsommar/v2/services/sso"
@@ -85,6 +86,9 @@ type API struct {
 	// spendAnomalyRunner runs the spend anomaly harness's evaluations (see
 	// SetSpendAnomalyRunner).
 	spendAnomalyRunner spendanomaly.Runner
+	// perfReader reads the LLM performance rollups (performanceReader).
+	perfReaderOnce sync.Once
+	perfReader     *performance.Reader
 	// dbReadyGrace is DATABASE_READY_GRACE (see SetDatabaseReadyGrace).
 	dbReadyGrace time.Duration
 	// frontend holds the built admin UI, rooted at its build directory.
@@ -792,6 +796,13 @@ func (a *API) setupRoutes() error {
 	v1.InWorkspace().GET("/llms/min-privacy-score", authz.Read("llms"), a.getLLMsByMinPrivacyScore)
 	v1.InWorkspace().GET("/llms/privacy-score-range", authz.Read("llms"), a.getLLMsByPrivacyScoreRange)
 	v1.InWorkspace().GET("/llms/:id/dependents", authz.Read("llms"), a.getLLMDependents)
+	// Performance analytics (TAS-135): read on the LLM, which is read-global.
+	v1.InWorkspace().GET("/llms/:id/performance", authz.Read("llms"), a.getLLMPerformance)
+	v1.InWorkspace().GET("/llms/:id/performance/series", authz.Read("llms"), a.getLLMPerformanceSeries)
+	v1.InWorkspace().GET("/llms/:id/performance/breakdown", authz.Read("llms"), a.getLLMPerformanceBreakdown)
+	v1.InWorkspace().GET("/llms/:id/performance/models", authz.Read("llms"), a.getLLMPerformanceModels)
+	v1.InWorkspace().GET("/performance/llms", authz.Read("llms"), a.listLLMPerformance)
+	v1.InWorkspace().GET("/performance/model-comparison", authz.Read("llms"), a.compareModelPerformance)
 	// Key material: write in the LLM's Workspace, who can rotate it anyway.
 	v1.InWorkspace().GET("/llms/:id/resource-signing-key", authz.Write("llms"), a.onObject(&models.LLM{}, authz.Write("llms")), a.getLLMResourceSigningKey)
 	v1.InWorkspace().POST("/llms/:id/resource-signing-key/rotate", authz.Write("llms"), a.rotateLLMResourceSigningKey)
@@ -1222,6 +1233,8 @@ func (a *API) setupRoutes() error {
 	v1.InWorkspace().DELETE("/model-routers/:id", authz.Delete("model-routers"), a.onVisibleObject("model-routers", &models.ModelRouter{}, authz.Delete("model-routers"), modelRouterNotFound), a.deleteModelRouter)
 	v1.InWorkspace().GET("/model-routers", authz.Read("model-routers"), a.listModelRouters)
 	v1.InWorkspace().PATCH("/model-routers/:id/toggle", authz.Publish("model-routers"), a.onVisibleObject("model-routers", &models.ModelRouter{}, authz.Publish("model-routers"), modelRouterNotFound), a.toggleModelRouterActive)
+	// Performance analytics (TAS-135): read on the router, Workspace-scoped.
+	v1.InWorkspace().GET("/model-routers/:id/performance", authz.Read("model-routers"), a.onVisibleObject("model-routers", &models.ModelRouter{}, authz.Read("model-routers"), modelRouterNotFound), a.getModelRouterPerformance)
 	v1.InWorkspace().GET("/model-routers/:id/dependents", authz.Read("model-routers"), a.onVisibleObject("model-routers", &models.ModelRouter{}, authz.Read("model-routers"), modelRouterNotFound), a.getModelRouterDependents)
 	v1.InWorkspace().PUT("/model-routers/:id/catalogues", authz.Write("model-routers"), a.setModelRouterCatalogues)
 	v1.InWorkspace().HandleFn("POST", "/model-routers/bulk", bulkActionPermission("model-routers"), a.bulkModelRouters)
