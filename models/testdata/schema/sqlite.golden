@@ -770,6 +770,22 @@ TABLE datasources
   index CREATE INDEX `idx_datasources_workspace_id` ON `datasources`(`workspace_id`)
   index CREATE INDEX `idx_ds_user_community` ON `datasources`(`user_id`,`community_submitted`)
   index CREATE UNIQUE INDEX idx_datasources_external_id ON datasources (external_id) WHERE external_id <> '' AND deleted_at IS NULL
+TABLE device_authorizations
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `device_code_hash` varchar(80) NOT NULL
+  column `user_code_hash` varchar(80) NOT NULL
+  column `client_id` varchar(255) NOT NULL
+  column `scope` varchar(255)
+  column `status` varchar(16) NOT NULL DEFAULT "pending"
+  column `interval_seconds` integer NOT NULL
+  column `expires_at` datetime NOT NULL
+  column `last_polled_at` datetime
+  column `user_id` integer
+  column `app_id` integer
+  column `created_at` datetime
+  index CREATE INDEX `idx_device_authorizations_expires_at` ON `device_authorizations`(`expires_at`)
+  index CREATE UNIQUE INDEX `idx_device_authorizations_device_code_hash` ON `device_authorizations`(`device_code_hash`)
+  index CREATE UNIQUE INDEX `idx_device_authorizations_user_code_hash` ON `device_authorizations`(`user_code_hash`)
 TABLE edge_analytics_batches
   column `key` text
   column `edge_id` text
