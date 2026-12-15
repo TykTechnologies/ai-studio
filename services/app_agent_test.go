@@ -131,6 +131,7 @@ func TestAgentApps_Bindings(t *testing.T) {
 	} {
 		_, err = s.CreateAppBinding(app.ID, b, user.ID)
 		assert.ErrorIs(t, err, models.ErrBindingNotOwner, "%s is for admins", b.Kind)
+		assert.EqualError(t, err, "only an admin may add "+b.Kind+" bindings", "no owner-or-admin wording (znqr.136)")
 	}
 	admin := &models.User{Email: "binder-admin@example.com", Name: "Admin", IsAdmin: true}
 	require.NoError(t, admin.Create(s.DB))
