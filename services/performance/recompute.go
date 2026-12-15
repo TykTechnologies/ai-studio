@@ -101,7 +101,11 @@ func (r *Roller) recompute(ctx context.Context, from, to time.Time) error {
 		// proxy_logs do not record streaming: the counts go on the
 		// streaming = false row.
 		p := row(rollupKey{llmID: c.LLMID, model: clipName(c.Model), hour: h})
-		p.Attempts, p.ProviderErrors, p.RateLimited, p.Timeouts = c.Attempts, c.ProviderErrors, c.RateLimited, c.Timeouts
+		// Add: two models clipped to the same name share the row.
+		p.Attempts += c.Attempts
+		p.ProviderErrors += c.ProviderErrors
+		p.RateLimited += c.RateLimited
+		p.Timeouts += c.Timeouts
 	}
 
 	now := r.now().UTC()
@@ -252,11 +256,33 @@ const (
 		"WHEN response_code = 429 AND COALESCE(response_body, '') LIKE '{\"error\":\"Rate limit exceeded:%' THEN 1 " +
 		"WHEN response_code = 503 AND COALESCE(response_body, '') LIKE '%rate limiter storage unavailable%' THEN 1 " +
 		"ELSE 0 END)"
-	nativeSQL = "(CASE WHEN COALESCE(service_tier, '') <> '' AND COALESCE(request_body, '') = '' THEN 1 " +
-		"WHEN COALESCE(response_body, '') LIKE '{\"results_lines\":%' THEN 1 " +
-		"WHEN COALESCE(response_body, '') LIKE '{\"native_resource\":%' THEN 1 " +
-		"ELSE 0 END)"
 )
+
+// nativeBodyMax bounds the bodies nativeSQL reads: the two native markers
+// are short JSON summaries (proxy/native_results.go,
+// proxy/native_accounting.go), far below it.
+const nativeBodyMax = 1024
+
+// nativeSQL is 1 for a native batch operation's proxy log, else 0. It must
+// not read ordinary rows' bodies: the current hour is recomputed every
+// cycle and the backfill covers the retention. So the bodies are tested
+// only behind cheap checks: a 2xx status and the body's size. On Postgres
+// octet_length reads a TOASTed value's size from its header without
+// fetching or decompressing it, so a large body is never detoasted, and a
+// body under nativeBodyMax is stored inline in the row anyway. The request
+// body is only sized, never read. SQLite has no out-of-line storage
+// comparable to TOAST; length there reads the value.
+func nativeSQL(db *gorm.DB) string {
+	size := "length"
+	if db.Dialector.Name() == "postgres" {
+		size = "octet_length"
+	}
+	small := fmt.Sprintf("response_code BETWEEN 200 AND 299 AND %s(response_body) <= %d AND ", size, nativeBodyMax)
+	return "(CASE WHEN COALESCE(service_tier, '') <> '' AND COALESCE(" + size + "(request_body), 0) = 0 THEN 1 " +
+		"WHEN " + small + "response_body LIKE '{\"results_lines\":%' THEN 1 " +
+		"WHEN " + small + "response_body LIKE '{\"native_resource\":%' THEN 1 " +
+		"ELSE 0 END)"
+}
 
 // logModelSQL is a proxy log's model, matching the chat records' (name):
 // the attempt's chat record (the same request id and LLM) when it has one,
@@ -280,7 +306,7 @@ func logQuery(db *gorm.DB, from, to time.Time) *gorm.DB {
 		"SUM(CASE WHEN response_code = 429 THEN 1 ELSE 0 END) AS rate_limited, "+
 		"SUM(CASE WHEN response_code = 504 THEN 1 ELSE 0 END) AS timeouts").
 		Where(hourRangeSQL(db), hourRangeArgs(db, from, to)...).
-		Where("llm_id > 0 AND " + refusalSQL + " = 0 AND " + nativeSQL + " = 0").
+		Where("llm_id > 0 AND " + refusalSQL + " = 0 AND " + nativeSQL(db) + " = 0").
 		Group("1, 2, 3")
 }
 
@@ -308,6 +334,6 @@ func routerQuery(db *gorm.DB, from, to time.Time) *gorm.DB {
 		"COUNT(*) AS attempts, SUM(CASE WHEN response_code >= 400 THEN 1 ELSE 0 END) AS provider_errors").
 		Where(hourRangeSQL(db), hourRangeArgs(db, from, to)...).
 		Where("llm_id > 0 AND COALESCE(router_kind, '') <> '' AND (proxy_logs.router_id IS NOT NULL OR COALESCE(router_slug, '') <> '') AND " +
-			refusalSQL + " = 0 AND " + nativeSQL + " = 0").
+			refusalSQL + " = 0 AND " + nativeSQL(db) + " = 0").
 		Group("1, 2, 3, 4, 5")
 }

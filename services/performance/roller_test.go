@@ -182,6 +182,19 @@ func TestRollupErrors_Postgres(t *testing.T) {
 		provider429 := code(4, 429, `{"error":"Rate limit exceeded: looks like ours"}`)
 		provider429.GatewayRefused, provider429.RequestedModel = &f, str("gpt-4o")
 		logs = append(logs, refused429, provider403, provider429)
+
+		// LLM 5: two requested models that clip to one name add up on its
+		// row. A 200 whose body is over nativeBodyMax is never matched (the
+		// body is only sized), so even one starting with a native marker
+		// counts as an attempt.
+		long := strings.Repeat("é", models.PerformanceModelMaxLen)
+		clipA := code(5, 500, `{}`)
+		clipA.RequestedModel = str(long + "a")
+		clipB := code(5, 429, `{}`)
+		clipB.RequestedModel = str(long + "b")
+		big := code(5, 200, `{"results_lines":3,"pad":"`+strings.Repeat("x", nativeBodyMax)+`"}`)
+		big.RequestedModel = str(long + "c")
+		logs = append(logs, clipA, clipB, big)
 		require.NoError(t, db.Create(&logs).Error)
 		require.NoError(t, db.Model(&models.ProxyLog{}).Where("id = ?", nullBody.ID).Update("response_body", gorm.Expr("NULL")).Error)
 		// B's chat record names the model of its attempt.
@@ -215,6 +228,11 @@ func TestRollupErrors_Postgres(t *testing.T) {
 
 		_, stray := got[rollupKey{3, "", h, false}]
 		assert.False(t, stray)
+
+		five := got[rollupKey{5, long, h, false}]
+		assert.Equal(t, int64(3), five.Attempts, "clipped names add up; a large body is not read as native")
+		assert.Equal(t, int64(2), five.ProviderErrors)
+		assert.Equal(t, int64(1), five.RateLimited)
 	})
 }
 
