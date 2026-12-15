@@ -97,6 +97,9 @@ func memberAppOptions(spec projects.MemberAppSpec, set memberAppAssets) ([]AppOp
 }
 
 func memberAppDescription(spec projects.MemberAppSpec) string {
+	if spec.Agent != nil {
+		return fmt.Sprintf("Managed by project %d: created when the agent was added to the project.", spec.ProjectID)
+	}
 	return fmt.Sprintf("Managed by project %d: created when its owner joined the project.", spec.ProjectID)
 }
 
@@ -116,6 +119,10 @@ func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec
 		return nil, err
 	}
 	opts = append(opts, WithAppWorkspace(spec.WorkspaceID), asMemberApp(spec.ProjectID))
+	if spec.Agent != nil {
+		agentType, minAssurance := spec.Agent.AgentType, spec.Agent.MinAssurance
+		opts = append(opts, WithAgent(AgentSpec{AgentType: &agentType, MinAssurance: &minAssurance, OwnedByProject: true}))
+	}
 	app, err := s.CreateAppWithResources(spec.Name, memberAppDescription(spec), spec.OwnerID,
 		set.datasources, set.llms, set.tools, spec.MonthlyBudget, spec.BudgetStartDate, nil, set.plugins, opts...)
 	if err != nil {
@@ -237,6 +244,20 @@ func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool,
 	}
 	if active {
 		reason = ""
+		if app.IsAgent() && app.AgentStatus == models.AgentStatusRevoked {
+			return models.ErrAgentRevoked
+		}
+	}
+	if app.IsAgent() && app.AgentStatus != models.AgentStatusRevoked {
+		// The agent status goes first when switching off (fail closed:
+		// token-bound calls are refused even if the key switch fails).
+		status := models.AgentStatusSuspended
+		if active {
+			status = models.AgentStatusActive
+		}
+		if err := models.SetAgentStatus(s.DB, appID, status); err != nil {
+			return err
+		}
 	}
 	if err := s.DB.Model(&models.Credential{}).Where("id = ?", app.CredentialID).
 		Update("suspended_reason", reason).Error; err != nil {
@@ -244,6 +265,26 @@ func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool,
 	}
 	if active {
 		return s.activateAppCredential(appID, true)
+	}
+	return s.deactivateAppCredential(appID, true)
+}
+
+// RevokeMemberAgent revokes an agent member's App (agent_status revoked,
+// final) and switches its credential off (membership_removed).
+func (s *Service) RevokeMemberAgent(_ context.Context, appID uint) error {
+	app, err := s.GetAppByID(appID)
+	if err != nil {
+		return err
+	}
+	if !app.ManagedByProject || !app.IsAgent() {
+		return fmt.Errorf("%w: App %d is not an agent member App", projects.ErrConflict, appID)
+	}
+	if err := models.SetAgentStatus(s.DB, appID, models.AgentStatusRevoked); err != nil {
+		return err
+	}
+	if err := s.DB.Model(&models.Credential{}).Where("id = ?", app.CredentialID).
+		Update("suspended_reason", models.CredentialSuspendedMembershipRemoved).Error; err != nil {
+		return err
 	}
 	return s.deactivateAppCredential(appID, true)
 }
