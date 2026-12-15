@@ -4919,7 +4919,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "An agent App's status (active, suspended, revoked) is separate from is_active, the App credential's switch, and is recorded here; gateways act on it as their support lands. Revoked is final (409 afterwards). 400 for an App that is not an agent.",
+                "description": "Records an agent App's status (active, suspended, revoked). NOT ENFORCED YET: the status is stored only. Requests with the App's key or token client are still served after suspend or revoke, because the App's is_active and its credential are unchanged; to stop an agent now, deactivate the App or its credential. Revoked is final (409 afterwards). 400 for an App that is not an agent.",
                 "produces": [
                     "application/json"
                 ],
@@ -5017,7 +5017,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "An agent App's status (active, suspended, revoked) is separate from is_active, the App credential's switch, and is recorded here; gateways act on it as their support lands. Revoked is final (409 afterwards). 400 for an App that is not an agent.",
+                "description": "Records an agent App's status (active, suspended, revoked). NOT ENFORCED YET: the status is stored only. Requests with the App's key or token client are still served after suspend or revoke, because the App's is_active and its credential are unchanged; to stop an agent now, deactivate the App or its credential. Revoked is final (409 afterwards). 400 for an App that is not an agent.",
                 "produces": [
                     "application/json"
                 ],
@@ -5069,7 +5069,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "An agent App's status (active, suspended, revoked) is separate from is_active, the App credential's switch, and is recorded here; gateways act on it as their support lands. Revoked is final (409 afterwards). 400 for an App that is not an agent.",
+                "description": "Records an agent App's status (active, suspended, revoked). NOT ENFORCED YET: the status is stored only. Requests with the App's key or token client are still served after suspend or revoke, because the App's is_active and its credential are unchanged; to stop an agent now, deactivate the App or its credential. Revoked is final (409 afterwards). 400 for an App that is not an agent.",
                 "produces": [
                     "application/json"
                 ],
@@ -39356,6 +39356,9 @@ const docTemplate = `{
                         "last_sync_ack": {
                             "type": "string"
                         },
+                        "license_state": {
+                            "type": "string"
+                        },
                         "loaded_checksum": {
                             "type": "string"
                         },
@@ -39367,7 +39370,6 @@ const docTemplate = `{
                             "additionalProperties": true
                         },
                         "namespace": {
-                            "description": "Always \"default\" in CE",
                             "type": "string"
                         },
                         "owner_label": {
