@@ -697,6 +697,10 @@ func (a *API) getUserApps(c *gin.Context) {
 	sort := c.Query("sort")
 
 	apps, totalCount, totalPages, err := a.service.ListAppsByUserID(currentUser.ID, pageSize, pageNumber, all, sort, models.ExcludeMemberApps)
+	if errors.Is(err, models.ErrInvalidAppSort) {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{Errors: []struct {
 			Title  string `json:"title"`

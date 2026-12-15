@@ -77,30 +77,3 @@ microgateway:
     edgeAuthToken: "production-grpc-auth-token"
     encryptionKey: "production-encryption-key"
     tykAiLicense: "production-license"
-
-# Optional services
-reranker:
-  enabled: true
-  image:
-    repository: tykio/reranker_cpu
-    tag: latest
-  resources:
-    requests:
-      cpu: 500m
-      memory: 1Gi
-    limits:
-      cpu: 1000m
-      memory: 2Gi
-
-transformer-server:
-  enabled: true
-  image:
-    repository: tykio/transformer_server_cpu
-    tag: latest
-  resources:
-    requests:
-      cpu: 500m
-      memory: 1Gi
-    limits:
-      cpu: 1000m
-      memory: 2Gi

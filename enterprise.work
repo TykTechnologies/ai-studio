@@ -10,7 +10,7 @@
 // in every module below the root (microgateway/, the plugin modules), which
 // are not in it and would stop building.
 
-go 1.26.5
+go 1.26.10
 
 toolchain go1.26.12
 

@@ -67,10 +67,3 @@ microgateway:
     edgeAuthToken: "your-grpc-auth-token"
     encryptionKey: "your-encryption-key"
     tykAiLicense: "your-license"
-
-# Optional services (disabled by default)
-reranker:
-  enabled: false
-
-transformer-server:
-  enabled: false
