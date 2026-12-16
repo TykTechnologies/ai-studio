@@ -124,7 +124,7 @@ func ValidateAgentStatus(s string) error {
 var ErrAgentRevoked = errors.New("this agent is revoked: create a new agent instead")
 
 // SetAgentStatus moves an agent App to status: active and suspended swap,
-// and revoked is final. It writes only agent_status.
+// and revoked is final. It writes agent_status and updated_at.
 func SetAgentStatus(db *gorm.DB, appID uint, status string) error {
 	if err := ValidateAgentStatus(status); err != nil {
 		return err

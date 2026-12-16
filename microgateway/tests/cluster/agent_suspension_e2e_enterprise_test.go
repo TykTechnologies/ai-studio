@@ -271,8 +271,9 @@ func TestE2E_AgentSuspensionReachesEdgesWithin30s(t *testing.T) {
 
 // A missed push (the edge holds a stale suspended list) is repaired by the
 // heartbeat: its agent_status_hash differs from the edge's, the edge asks
-// for the full table, and the reactivated agent is served again within a
-// heartbeat (TAS-124). The heartbeat here is 300 ms.
+// for the full table, and within a heartbeat the reactivated agent is
+// served again, and a suspended one refused again (TAS-124). The heartbeat
+// here is 300 ms.
 func TestE2E_AgentStatusMissedPushRecoversByHeartbeat(t *testing.T) {
 	t.Setenv(netguard.EnvAllowInternal, "true")
 	require.True(t, tokenauth.Available(), "the enterprise token validator is registered")
@@ -298,5 +299,24 @@ func TestE2E_AgentStatusMissedPushRecoversByHeartbeat(t *testing.T) {
 		require.True(t, assertEventually(func() bool { return edge.token(token) == nil }, 3*time.Second),
 			"%s: the heartbeat repairs the list", sdb.name)
 		t.Logf("%s: repaired %s after the missed push", sdb.name, time.Since(start).Round(time.Millisecond))
+
+		// The fail-open direction: the agent is suspended, and the edge
+		// then loses the list, as if it missed that push. The registry is
+		// checked, not a credential: the token's binding leaves the table
+		// with the suspension, and the hub evicts and refuses the key, so
+		// those stay refused without the list.
+		usable := func() bool {
+			ag := services.InstalledAgents().Agent(agent.ID)
+			return ag != nil && ag.Usable()
+		}
+		_, err := studioWriter(a).SetAgentStatus(agent.ID, models.AgentStatusSuspended, studio.admin.ID)
+		require.NoError(t, err)
+		require.True(t, assertEventually(func() bool { return !usable() }, 3*time.Second), "%s: suspended on the edge", sdb.name)
+		services.InstallAgentStatus(true, nil)
+		require.True(t, usable(), "the stale list holds the agent usable")
+		start = time.Now()
+		require.True(t, assertEventually(func() bool { return !usable() }, 3*time.Second),
+			"%s: the heartbeat repairs the missed suspension", sdb.name)
+		t.Logf("%s: missed suspension repaired %s after the loss", sdb.name, time.Since(start).Round(time.Millisecond))
 	})
 }

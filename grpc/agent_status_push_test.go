@@ -81,3 +81,35 @@ func TestSuspendedAgentAppsOnTheTokenBindingStream(t *testing.T) {
 	assert.True(t, again.Full)
 	assert.Equal(t, delta.SuspendedAgentApps, again.SuspendedAgentApps)
 }
+
+// An unlicensed namespace's edges get the empty binding table but the real
+// suspended agent Apps: the list replaces the snapshot's statuses on the
+// edge, so an empty one would reactivate agents the snapshot has
+// suspended. (znqr.166)
+func TestSuspendedAgentAppsReachUnlicensedNamespaces(t *testing.T) {
+	server, db := licensedTestServer(t, 1)
+	t.Cleanup(server.Stop)
+	admitted, err := server.entitlementsService().AdmitNamespace(db, "team-a")
+	require.NoError(t, err)
+	require.True(t, admitted)
+
+	agent := &models.App{Name: "agent-b", Namespace: "team-b", IsActive: true, Kind: models.AppKindAgent}
+	require.NoError(t, db.Create(agent).Error)
+	require.NoError(t, models.SetAgentStatus(db, agent.ID, models.AgentStatusSuspended))
+	require.False(t, server.namespaceLicensed("team-b"))
+
+	want := []uint32{uint32(agent.ID)}
+	assert.Equal(t, tokenbinding.Table{}.Hash(), server.tokenBindingHash("team-b"), "unlicensed: still the empty table")
+	assert.Equal(t, tokenbinding.AgentStatusHash(want), server.agentStatusHash("team-b"), "unlicensed: the real list's hash")
+
+	unlicensed := newFakeEdgeStream()
+	server.edgeMutex.Lock()
+	server.edgeConnections["b"] = &EdgeInstanceConnection{EdgeID: "b", Namespace: "team-b", Stream: unlicensed, LastHeartbeat: time.Now()}
+	server.edgeMutex.Unlock()
+	<-server.pushTokenBindings()
+	msgs := tokenBindingMessages(unlicensed)
+	require.Len(t, msgs, 1)
+	assert.Empty(t, msgs[0].Bindings)
+	assert.True(t, msgs[0].AgentStatusSet)
+	assert.Equal(t, want, msgs[0].SuspendedAgentApps, "the suspended agent is listed, so the edge keeps refusing it")
+}

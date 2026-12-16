@@ -81,14 +81,25 @@ func (s *ControlServer) namespaceTokenBindings(namespace string) (tokenbinding.T
 // namespaceTokenState is what a namespace's edges are sent on the token
 // binding stream: the table and its hash, and the suspended agent Apps and
 // their hash, from the cache or read and cached. An unlicensed namespace's
-// edges get the empty table and no suspended agents, like no
-// configuration: checked on every call, as a licensing change drops no
-// cache.
+// edges get the empty table, like no configuration (checked on every
+// call, as a licensing change drops no cache), but still the real
+// suspended agent Apps: the list replaces the snapshot's statuses on the
+// edge, so an empty one would reactivate suspended agents.
 func (s *ControlServer) namespaceTokenState(namespace string) (cachedTokenBindings, error) {
 	ns := models.CanonicalNamespace(namespace)
-	if !s.namespaceLicensed(ns) {
-		return cachedTokenBindings{table: tokenbinding.Table{}, hash: emptyTokenBindingsHash, agentHash: emptyAgentStatusHash}, nil
+	e, err := s.readTokenState(ns)
+	if err != nil {
+		return cachedTokenBindings{}, err
 	}
+	if !s.namespaceLicensed(ns) {
+		e.table, e.hash = tokenbinding.Table{}, emptyTokenBindingsHash
+	}
+	return e, nil
+}
+
+// readTokenState is namespaceTokenState before licensing, for a canonical
+// namespace.
+func (s *ControlServer) readTokenState(ns string) (cachedTokenBindings, error) {
 	c := &s.tokenBindingTables
 	c.mu.Lock()
 	if e, ok := c.tables[ns]; ok && time.Since(e.at) < tokenBindingsCacheMaxAge {
@@ -117,9 +128,6 @@ func (s *ControlServer) namespaceTokenState(namespace string) (cachedTokenBindin
 	c.mu.Unlock()
 	return e, nil
 }
-
-// emptyAgentStatusHash is the hash of no suspended agent Apps.
-var emptyAgentStatusHash = tokenbinding.AgentStatusHash(nil)
 
 // suspendedAgentApps lists the agent Apps a canonical namespace's edges may
 // serve (global Apps and the namespace's own, not deleted) that are
