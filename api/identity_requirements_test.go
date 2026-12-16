@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 )
@@ -115,4 +116,153 @@ func TestIdentityRequirementsAttribute(t *testing.T) {
 			assert.Equal(t, http.StatusPaymentRequired, w.Code, w.Body.String())
 		})
 	}
+}
+
+// registerEdge stores a registered Microgateway in namespace, reporting
+// identity_requirements_enforced when capable.
+func registerEdge(t *testing.T, api *API, id, namespace, status string, capable bool) *models.EdgeInstance {
+	t.Helper()
+	caps := models.EdgeCapabilityProjects
+	if capable {
+		caps += "," + models.EdgeCapabilityIdentityRequirements
+	}
+	e := &models.EdgeInstance{EdgeID: id, Namespace: namespace, Version: "v2.3.1", Status: status,
+		Metadata: map[string]interface{}{models.EdgeMetadataCapabilities: caps}}
+	require.NoError(t, api.service.DB.Create(e).Error)
+	return e
+}
+
+// edgeGuardAPI is an API with Enterprise token authentication, and a
+// request helper acting as a full administrator (assigning a namespace
+// needs one).
+func edgeGuardAPI(t *testing.T) (*API, func(method, path string, body any) *httptest.ResponseRecorder) {
+	t.Helper()
+	api, admin, _ := setupAuthzAPI(t)
+	api.tokenAuth = statusesService{}
+	return api, func(method, path string, body any) *httptest.ResponseRecorder {
+		return apitest.PerformAuthRequest(api.router, method, path, body, admin.APIKey)
+	}
+}
+
+func edgeIDsOf(t *testing.T, w *httptest.ResponseRecorder) []string {
+	t.Helper()
+	var body IdentityRequirementsEdgesError
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body), w.Body.String())
+	ids := []string{}
+	for _, e := range body.Edges {
+		ids = append(ids, e.EdgeID)
+	}
+	return ids
+}
+
+// TAS-123: identity requirements are refused (409, naming them) while a
+// Microgateway that would receive the resource has not reported that it
+// enforces them; older ones ignore them. Every write path checks it.
+func TestIdentityRequirementsRefusedForOlderEdges(t *testing.T) {
+	reqs := map[string]any{"min_assurance": "jwt", "require_subject": "", "max_delegation_depth": 0, "required_acr": ""}
+	llm := func(ns string, extra map[string]any) map[string]any {
+		a := map[string]any{"name": "Req LLM " + ns, "vendor": "openai", "api_endpoint": "https://api.openai.com", "privacy_score": 5, "namespace": ns}
+		for k, v := range extra {
+			a[k] = v
+		}
+		return map[string]any{"data": map[string]any{"attributes": a}}
+	}
+	ds := func(ns string, extra map[string]any) map[string]any {
+		a := map[string]any{"name": "Req DS " + ns, "privacy_score": 5, "db_source_type": "pgvector", "namespace": ns}
+		for k, v := range extra {
+			a[k] = v
+		}
+		return map[string]any{"data": map[string]any{"attributes": a}}
+	}
+	withReqs := map[string]any{"identity_requirements": reqs}
+
+	t.Run("global resource: every edge counts, until it reports the capability", func(t *testing.T) {
+		api, do := edgeGuardAPI(t)
+		old := registerEdge(t, api, "edge-eu-old", "eu", models.EdgeStatusConnected, false)
+		registerEdge(t, api, "edge-default-new", "default", models.EdgeStatusConnected, true)
+
+		for path, body := range map[string]map[string]any{"/api/v1/llms": llm("", withReqs), "/api/v1/datasources": ds("", withReqs)} {
+			w := do(http.MethodPost, path, body)
+			require.Equal(t, http.StatusConflict, w.Code, path+": "+w.Body.String())
+			assert.Equal(t, []string{"edge-eu-old"}, edgeIDsOf(t, w), path)
+			assert.Contains(t, w.Body.String(), "Upgrade them")
+		}
+		var n int64
+		api.service.DB.Model(&models.LLM{}).Count(&n)
+		assert.Zero(t, n, "nothing was created")
+
+		// The edge upgrades: it registers with the capability.
+		old.Metadata = map[string]interface{}{models.EdgeMetadataCapabilities: models.EdgeCapabilityProjects + "," + models.EdgeCapabilityIdentityRequirements}
+		require.NoError(t, api.service.DB.Save(old).Error)
+		for path, body := range map[string]map[string]any{"/api/v1/llms": llm("", withReqs), "/api/v1/datasources": ds("", withReqs)} {
+			w := do(http.MethodPost, path, body)
+			require.Equal(t, http.StatusCreated, w.Code, path+": "+w.Body.String())
+		}
+	})
+
+	t.Run("namespaced resource: an edge of another namespace does not block", func(t *testing.T) {
+		api, do := edgeGuardAPI(t)
+		registerEdge(t, api, "edge-eu-old", "eu", models.EdgeStatusConnected, false)
+		registerEdge(t, api, "edge-us-new", "us", models.EdgeStatusConnected, true)
+		registerEdge(t, api, "edge-us-gone", "us", models.EdgeStatusDisconnected, false)
+
+		w := do(http.MethodPost, "/api/v1/llms", llm("us", withReqs))
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		w = do(http.MethodPost, "/api/v1/datasources", ds("us", withReqs))
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+
+		w = do(http.MethodPost, "/api/v1/llms", llm("eu", withReqs))
+		require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+		assert.Equal(t, []string{"edge-eu-old"}, edgeIDsOf(t, w))
+	})
+
+	t.Run("PATCH: setting, changing or moving is checked; other edits are not", func(t *testing.T) {
+		api, do := edgeGuardAPI(t)
+		w := do(http.MethodPost, "/api/v1/llms", llm("us", withReqs))
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		var id struct {
+			Data struct{ ID string } `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &id))
+		w = do(http.MethodPost, "/api/v1/llms", llm("eu", nil))
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		var plain struct {
+			Data struct{ ID string } `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &plain))
+		// An older edge joins both namespaces after the requirements were set.
+		registerEdge(t, api, "edge-us-old", "us", models.EdgeStatusRegistered, false)
+		registerEdge(t, api, "edge-eu-old", "eu", models.EdgeStatusRegistered, false)
+		patch := func(id string, a map[string]any) *httptest.ResponseRecorder {
+			return do(http.MethodPatch, "/api/v1/llms/"+id, map[string]any{"data": map[string]any{"attributes": a}})
+		}
+
+		w = patch(id.Data.ID, map[string]any{"short_description": "edited", "identity_requirements": reqs})
+		assert.Equal(t, http.StatusOK, w.Code, "unchanged requirements are not checked: "+w.Body.String())
+		w = patch(id.Data.ID, map[string]any{"identity_requirements": map[string]any{"min_assurance": "delegated"}})
+		assert.Equal(t, http.StatusConflict, w.Code, "changed requirements: "+w.Body.String())
+		w = patch(id.Data.ID, map[string]any{"namespace": "eu"})
+		assert.Equal(t, http.StatusConflict, w.Code, "a move takes them to other edges: "+w.Body.String())
+		assert.Equal(t, []string{"edge-eu-old"}, edgeIDsOf(t, w))
+		w = patch(id.Data.ID, map[string]any{"identity_requirements": map[string]any{}})
+		assert.Equal(t, http.StatusOK, w.Code, "clearing them is allowed: "+w.Body.String())
+		w = patch(plain.Data.ID, map[string]any{"identity_requirements": reqs})
+		assert.Equal(t, http.StatusConflict, w.Code, "setting them: "+w.Body.String())
+	})
+
+	t.Run("PUT by external_id", func(t *testing.T) {
+		api, do := edgeGuardAPI(t)
+		registerEdge(t, api, "edge-old", "", models.EdgeStatusConnected, false)
+		w := do(http.MethodPut, llmByExt+"req-llm", llmApplyBody("Req LLM", withReqs))
+		require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+		assert.Equal(t, []string{"edge-old"}, edgeIDsOf(t, w))
+		w = do(http.MethodPut, dsByExt+"req-ds", dsApplyBody("Req DS", withReqs))
+		require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+		assert.Equal(t, []string{"edge-old"}, edgeIDsOf(t, w))
+
+		w = do(http.MethodPut, llmByExt+"req-llm", llmApplyBody("Req LLM", nil))
+		require.True(t, w.Code < 300, w.Body.String())
+		w = do(http.MethodPut, llmByExt+"req-llm", llmApplyBody("Req LLM", withReqs))
+		assert.Equal(t, http.StatusConflict, w.Code, "update by external_id: "+w.Body.String())
+	})
 }

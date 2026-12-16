@@ -27,6 +27,9 @@ type llmWrite struct {
 	GovernedMetadata  *map[string]interface{}
 	// IdentityRequirements nil leaves them as stored.
 	IdentityRequirements *models.IdentityRequirements
+	// Namespace is the LLM's namespace after the write: which
+	// Microgateways receive it.
+	Namespace string
 }
 
 // checkLLMWrite runs the checks every write of an LLM makes, in this order,
@@ -60,11 +63,11 @@ func (a *API) checkLLMWriteIn(c *gin.Context, w llmWrite, create bool) bool {
 	if !a.requireSecretRefsIn(c, w.Workspace, oldFields, llmCredentialFields(w.APIKey, w.APIEndpoint, w.Metadata)) {
 		return false
 	}
-	var storedReqs models.IdentityRequirements
+	reqs := identityRequirementsWrite{Next: w.IdentityRequirements, Namespace: w.Namespace}
 	if !create {
-		storedReqs = w.Stored.IdentityRequirements
+		reqs.Stored, reqs.StoredNamespace = &w.Stored.IdentityRequirements, w.Stored.Namespace
 	}
-	if !a.checkIdentityRequirementsWrite(c, w.IdentityRequirements, storedReqs) {
+	if !a.checkIdentityRequirementsWrite(c, reqs) {
 		return false
 	}
 	if create {

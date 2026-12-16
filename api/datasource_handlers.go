@@ -27,6 +27,7 @@ import (
 // @Param datasource body DatasourceInput true "Datasource information"
 // @Success 201 {object} DatasourceResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 409 {object} IdentityRequirementsEdgesError "Identity requirements: Microgateways that would receive the resource cannot enforce them"
 // @Failure 500 {object} ErrorResponse
 // @Router /datasources [post]
 // @Security BearerAuth
@@ -173,6 +174,7 @@ func (a *API) getDatasource(c *gin.Context) {
 // @Param datasource body DatasourceInput true "Updated datasource information"
 // @Success 200 {object} DatasourceResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 409 {object} IdentityRequirementsEdgesError "Identity requirements: Microgateways that would receive the resource cannot enforce them"
 // @Failure 500 {object} ErrorResponse
 // @Router /datasources/{id} [patch]
 // @Security BearerAuth

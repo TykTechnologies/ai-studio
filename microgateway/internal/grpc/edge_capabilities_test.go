@@ -22,7 +22,7 @@ func TestEdgeCapabilities_PersonalKeysNeedFullCredentialSync(t *testing.T) {
 	}
 
 	for _, mode := range []string{config.CredentialSyncOnDemand, ""} {
-		assert.Equal(t, []string{models.EdgeCapabilityProjects}, caps(mode), "mode %q", mode)
+		assert.Equal(t, []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements}, caps(mode), "mode %q", mode)
 	}
 
 	full := caps(config.CredentialSyncFull)
@@ -33,5 +33,17 @@ func TestEdgeCapabilities_PersonalKeysNeedFullCredentialSync(t *testing.T) {
 		assert.Contains(t, full, models.EdgeCapabilityPersonalKeys)
 	} else {
 		assert.NotContains(t, full, models.EdgeCapabilityPersonalKeys)
+	}
+}
+
+// Every edge reports identity_requirements_enforced (TAS-123): it never
+// serves a request that falls short of a resource's identity requirements
+// (without the Enterprise enforcement it refuses every request to such a
+// resource), so the hub lets them be set while it is connected.
+func TestEdgeCapabilities_IdentityRequirements(t *testing.T) {
+	for _, mode := range []string{config.CredentialSyncOnDemand, config.CredentialSyncFull, ""} {
+		c := &SimpleEdgeClient{config: &config.Config{HubSpoke: config.HubSpokeConfig{CredentialSync: mode}}}
+		e := models.EdgeInstance{Metadata: map[string]interface{}{models.EdgeMetadataCapabilities: c.registrationMetadata()[models.EdgeMetadataCapabilities]}}
+		assert.True(t, e.HasCapability(models.EdgeCapabilityIdentityRequirements), "mode %q", mode)
 	}
 }

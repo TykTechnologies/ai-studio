@@ -29,6 +29,7 @@ import (
 // @Param llm body LLMInput true "LLM information"
 // @Success 201 {object} LLMResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 409 {object} IdentityRequirementsEdgesError "Identity requirements: Microgateways that would receive the resource cannot enforce them"
 // @Failure 500 {object} ErrorResponse
 // @Router /llms [post]
 // @Security BearerAuth
@@ -74,6 +75,7 @@ func (a *API) createLLM(c *gin.Context) {
 		Active:                   input.Data.Attributes.Active,
 		GovernedMetadata:         input.Data.Attributes.GovernedMetadata,
 		IdentityRequirements:     input.Data.Attributes.IdentityRequirements,
+		Namespace:                input.Data.Attributes.Namespace,
 	})
 	if !ok {
 		return
@@ -214,6 +216,7 @@ func (a *API) getLLM(c *gin.Context) {
 // @Param llm body LLMInput true "Updated LLM information"
 // @Success 200 {object} LLMResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 409 {object} IdentityRequirementsEdgesError "Identity requirements: Microgateways that would receive the resource cannot enforce them"
 // @Failure 500 {object} ErrorResponse
 // @Router /llms/{id} [patch]
 // @Security BearerAuth
@@ -313,6 +316,7 @@ func (a *API) updateLLM(c *gin.Context) {
 		Active:                   input.Data.Attributes.Active,
 		GovernedMetadata:         input.Data.Attributes.GovernedMetadata,
 		IdentityRequirements:     input.Data.Attributes.IdentityRequirements,
+		Namespace:                input.Data.Attributes.Namespace,
 	}); !ok {
 		return
 	}

@@ -60,7 +60,7 @@ func (a *API) checkDatasourceWrite(c *gin.Context, w datasourceWrite) (uint, boo
 		if !a.requireTracingWrite(c, tracingCapChanged(w.TracingContentModeMax, "")) {
 			return 0, false
 		}
-		if !a.checkIdentityRequirementsWrite(c, w.IdentityRequirements, models.IdentityRequirements{}) {
+		if !a.checkIdentityRequirementsWrite(c, identityRequirementsWrite{Next: w.IdentityRequirements, Namespace: w.Namespace}) {
 			return 0, false
 		}
 		if _, ok := allowInternalHostUpdate(c, false, w.AllowInternalHost, false); !ok {
@@ -115,7 +115,9 @@ func (a *API) checkDatasourceWrite(c *gin.Context, w datasourceWrite) (uint, boo
 	if !a.requireTracingWrite(c, tracingCapChanged(w.TracingContentModeMax, s.TracingContentModeMax)) {
 		return 0, false
 	}
-	if !a.checkIdentityRequirementsWrite(c, w.IdentityRequirements, s.IdentityRequirements) {
+	if !a.checkIdentityRequirementsWrite(c, identityRequirementsWrite{
+		Next: w.IdentityRequirements, Stored: &s.IdentityRequirements, Namespace: w.Namespace, StoredNamespace: s.Namespace,
+	}) {
 		return 0, false
 	}
 	next := *s

@@ -259,6 +259,7 @@ func (a *API) authorizeLLMExternalID(c *gin.Context, op externalIDOp, stored *mo
 		Active:                   desired.Active,
 		GovernedMetadata:         input.Data.Attributes.GovernedMetadata,
 		IdentityRequirements:     &desired.IdentityRequirements,
+		Namespace:                desired.Namespace,
 	}
 	if stored == nil {
 		ws, ok := a.checkLLMWrite(c, w)
