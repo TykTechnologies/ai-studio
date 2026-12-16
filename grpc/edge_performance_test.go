@@ -40,7 +40,7 @@ func TestEdgePulse_Performance_Postgres(t *testing.T) {
 		// Request ids in the shape requestid mints, so the hub keeps them.
 		const newID, oldID, oddID = "01J0000000000000000000NEW1", "01J0000000000000000000OLD1", "01J0000000000000000000ODD1"
 		const otherNSID, noKindID = "01J0000000000000000000OTH1", "01J0000000000000000000NOK1"
-		const otherSlugID = "01J0000000000000000000SLG1"
+		const otherSlugID, ownSlugID = "01J0000000000000000000SLG1", "01J0000000000000000000SLG2"
 		stream := event(newID)
 		stream.Streaming = protobuf.Bool(true)
 		stream.TtftMs, stream.FirstAnswerMs, stream.ProviderTtftMs = protobuf.Int64(120), protobuf.Int64(150), protobuf.Int64(100)
@@ -68,10 +68,13 @@ func TestEdgePulse_Performance_Postgres(t *testing.T) {
 		noKind.RouterId = protobuf.Uint32(uint32(ownRouter.ID))
 		otherSlug := event(otherSlugID) // an older edge naming another namespace's router by slug
 		otherSlug.RouterKind, otherSlug.RouterSlug = "model_router", "other"
+		ownSlug := event(ownSlugID) // an older edge naming its own router by slug
+		ownSlug.RouterKind, ownSlug.RouterSlug = "model_router", "own"
+		ownSlug.AttemptRequestedModel = protobuf.String("") // empty is no model
 
 		resp, err := server.SendAnalyticsPulse(edgeCtx("default"), &pb.AnalyticsPulse{
-			EdgeId: "edge-1", EdgeNamespace: "default", SequenceNumber: 1, TotalRecords: 6,
-			AnalyticsEvents: []*pb.AnalyticsEvent{stream, old, odd, otherNS, noKind, otherSlug},
+			EdgeId: "edge-1", EdgeNamespace: "default", SequenceNumber: 1, TotalRecords: 7,
+			AnalyticsEvents: []*pb.AnalyticsEvent{stream, old, odd, otherNS, noKind, otherSlug, ownSlug},
 		})
 		require.NoError(t, err)
 		require.True(t, resp.Success)
@@ -90,7 +93,7 @@ func TestEdgePulse_Performance_Postgres(t *testing.T) {
 			for _, x := range l {
 				logs[x.RequestID] = x
 			}
-			return len(recs) == 6 && len(logs) == 6
+			return len(recs) == 7 && len(logs) == 7
 		}, 5*time.Second, 20*time.Millisecond)
 
 		ms := func(v int64) *int64 { return &v }
@@ -150,5 +153,7 @@ func TestEdgePulse_Performance_Postgres(t *testing.T) {
 		assert.Nil(t, logs[noKindID].RouterID, "a router id without a kind is dropped")
 		assert.Nil(t, logs[otherSlugID].RouterID)
 		assert.Empty(t, logs[otherSlugID].RouterSlug, "another namespace's router slug is dropped")
+		assert.Equal(t, "own", logs[ownSlugID].RouterSlug, "its own router's slug is kept")
+		assert.Nil(t, logs[ownSlugID].RequestedModel, "an empty model is NULL")
 	})
 }

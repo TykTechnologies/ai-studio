@@ -11,7 +11,7 @@ import (
 // performance analytics (TAS-135) onto its proxy log and chat record. A field
 // the edge left unset (not measured, or an older edge) stays NULL, never 0.
 // Edge values are untrusted: a negative or implausibly large time, an
-// over-long model name or a zero router id is dropped (NULL);
+// empty or over-long model name or a zero router id is dropped (NULL);
 // scopePulseRecords has already dropped a router outside the edge's
 // namespace.
 func applyEdgePerformance(e *pb.AnalyticsEvent, l *models.ProxyLog, rec *models.LLMChatRecord) {
@@ -26,7 +26,7 @@ func applyEdgePerformance(e *pb.AnalyticsEvent, l *models.ProxyLog, rec *models.
 	rec.OverheadTranslateMS = edgeMS(e.OverheadTranslateMs)
 	rec.OverheadResponseMS = edgeMS(e.OverheadResponseMs)
 
-	if e.AttemptRequestedModel != nil && len(*e.AttemptRequestedModel) <= maxEdgeRequestedModel {
+	if m := e.GetAttemptRequestedModel(); m != "" && len(m) <= maxEdgeRequestedModel {
 		l.RequestedModel = e.AttemptRequestedModel
 	}
 	l.GatewayRefused = e.GatewayRefused

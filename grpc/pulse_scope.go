@@ -100,7 +100,9 @@ type routerSets struct {
 
 func newRouterSets() *routerSets { return &routerSets{ids: idSet{}, slugs: slugSet{}} }
 
-// routersOfKind is the sets for a router kind, nil for an unknown kind.
+// routersOfKind is the sets for a router kind, nil for an unknown kind. The
+// kinds are proxy.RouterKindModel and proxy.RouterKindSemantic (grpc does not
+// import proxy).
 func routersOfKind(kind string, model, semantic *routerSets) *routerSets {
 	switch kind {
 	case "model_router":

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1626,7 +1627,7 @@ func setPerformance(e *pb.AnalyticsEvent, perf *interfaces.RequestPerformance) {
 	e.OverheadResponseMs = perf.OverheadResponseMS
 	e.AttemptRequestedModel = perf.AttemptRequestedModel
 	e.GatewayRefused = perf.GatewayRefused
-	if perf.RouterID != nil {
+	if perf.RouterID != nil && *perf.RouterID <= math.MaxUint32 {
 		id := uint32(*perf.RouterID)
 		e.RouterId = &id
 	}
