@@ -331,6 +331,8 @@ func (a *API) updateDatasource(c *gin.Context) {
 		}
 	}
 
+	// Written first: UpdateDatasource reloads and saves the row, so its
+	// change event already carries the switch.
 	if allowInternal != existingDS.AllowInternalHost {
 		if err := a.service.SetDatasourceAllowInternalHost(uint(id), allowInternal); err != nil {
 			status := datasourceWriteStatus(err)

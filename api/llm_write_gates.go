@@ -63,13 +63,6 @@ func (a *API) checkLLMWriteIn(c *gin.Context, w llmWrite, create bool) bool {
 	if !a.requireSecretRefsIn(c, w.Workspace, oldFields, llmCredentialFields(w.APIKey, w.APIEndpoint, w.Metadata)) {
 		return false
 	}
-	reqs := identityRequirementsWrite{Next: w.IdentityRequirements, Namespace: w.Namespace}
-	if !create {
-		reqs.Stored, reqs.StoredNamespace = &w.Stored.IdentityRequirements, w.Stored.Namespace
-	}
-	if !a.checkIdentityRequirementsWrite(c, reqs) {
-		return false
-	}
 	if create {
 		if !a.requireTracingWrite(c, w.TracingContentModeMax != "" || w.TracingPropagationOptOut) {
 			return false
@@ -82,7 +75,12 @@ func (a *API) checkLLMWriteIn(c *gin.Context, w llmWrite, create bool) bool {
 		if !a.requirePublishToCreateLiveIn(c, "llms", w.Workspace, w.Active) {
 			return false
 		}
-		return !w.Active || a.publishGateOpen(c, models.GovernedObjectTypeLLM, "", w.GovernedMetadata)
+		if w.Active && !a.publishGateOpen(c, models.GovernedObjectTypeLLM, "", w.GovernedMetadata) {
+			return false
+		}
+		// Last: who may write is settled first, so a refused caller never
+		// learns about the edges (402/409).
+		return a.checkIdentityRequirementsWrite(c, identityRequirementsWrite{Next: w.IdentityRequirements, Namespace: w.Namespace})
 	}
 
 	s := w.Stored
@@ -109,5 +107,12 @@ func (a *API) checkLLMWriteIn(c *gin.Context, w llmWrite, create bool) bool {
 		!a.publishGateOpen(c, models.GovernedObjectTypeLLM, models.BuiltinObjectID(s.ID), w.GovernedMetadata) {
 		return false
 	}
-	return a.validateGovernedMetadataInput(c, models.GovernedObjectTypeLLM, w.GovernedMetadata, false)
+	if !a.validateGovernedMetadataInput(c, models.GovernedObjectTypeLLM, w.GovernedMetadata, false) {
+		return false
+	}
+	// Last, as on create.
+	return a.checkIdentityRequirementsWrite(c, identityRequirementsWrite{
+		Next: w.IdentityRequirements, Namespace: w.Namespace,
+		Stored: &s.IdentityRequirements, StoredNamespace: s.Namespace,
+	})
 }

@@ -79,6 +79,7 @@ func TestIdentityRequirementsAttribute(t *testing.T) {
 				"assurance": {"min_assurance": "high"},
 				"subject":   {"require_subject": "sometimes"},
 				"depth":     {"max_delegation_depth": -1},
+				"acr":       {"required_acr": `mfa "phr"`},
 			} {
 				a := map[string]any{"identity_requirements": bad}
 				for k, v := range kind.attrs {
@@ -442,4 +443,51 @@ func TestIdentityRequirementsDatasourceWrites(t *testing.T) {
 		assert.Equal(t, "", d.Namespace, "moved to global")
 		assert.Equal(t, "jwt", d.IdentityRequirements.MinAssurance, "kept")
 	})
+}
+
+// TAS-123: PUT by external_id checks identity requirements as POST and
+// PATCH do: stored normalized (so the same values written back with other
+// spacing are no change), bad values 400, and setting them without
+// Enterprise token authentication 402.
+func TestIdentityRequirementsPUTByExternalIDChecks(t *testing.T) {
+	for _, kind := range []struct {
+		path   string
+		body   func(extra map[string]interface{}) map[string]interface{}
+		stored func(api *API) models.IdentityRequirements
+	}{
+		{llmByExt + "chk-llm", func(e map[string]interface{}) map[string]interface{} { return llmApplyBody("Chk LLM", e) },
+			func(api *API) models.IdentityRequirements {
+				var l models.LLM
+				require.NoError(t, api.service.DB.Where("name = ?", "Chk LLM").First(&l).Error)
+				return l.IdentityRequirements
+			}},
+		{dsByExt + "chk-ds", func(e map[string]interface{}) map[string]interface{} { return dsApplyBody("Chk DS", e) },
+			func(api *API) models.IdentityRequirements {
+				var d models.Datasource
+				require.NoError(t, api.service.DB.Where("name = ?", "Chk DS").First(&d).Error)
+				return d.IdentityRequirements
+			}},
+	} {
+		t.Run(kind.path, func(t *testing.T) {
+			api, do := edgeGuardAPI(t)
+			put := func(r map[string]any) *httptest.ResponseRecorder {
+				return do(http.MethodPut, kind.path, kind.body(map[string]interface{}{"identity_requirements": r}))
+			}
+			w := put(map[string]any{"min_assurance": "jwt", "required_acr": "  mfa   phr "})
+			require.True(t, w.Code < 300, w.Body.String())
+			assert.Equal(t, models.IdentityRequirements{MinAssurance: "jwt", RequiredACR: "mfa phr"}, kind.stored(api), "normalized")
+
+			w = put(map[string]any{"required_acr": `mfa "phr"`})
+			assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+
+			// Community Edition: other spacing of the stored values is no
+			// change (allowed); a change is 402.
+			api.tokenAuth = nil
+			w = put(map[string]any{"min_assurance": "jwt", "required_acr": "mfa phr  "})
+			assert.True(t, w.Code < 300, "same values, other spacing: %s", w.Body.String())
+			w = put(map[string]any{"min_assurance": "delegated"})
+			require.Equal(t, http.StatusPaymentRequired, w.Code, w.Body.String())
+			assert.Equal(t, models.IdentityRequirements{MinAssurance: "jwt", RequiredACR: "mfa phr"}, kind.stored(api), "unchanged")
+		})
+	}
 }

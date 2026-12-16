@@ -60,9 +60,6 @@ func (a *API) checkDatasourceWrite(c *gin.Context, w datasourceWrite) (uint, boo
 		if !a.requireTracingWrite(c, tracingCapChanged(w.TracingContentModeMax, "")) {
 			return 0, false
 		}
-		if !a.checkIdentityRequirementsWrite(c, identityRequirementsWrite{Next: w.IdentityRequirements, Namespace: w.Namespace}) {
-			return 0, false
-		}
 		if _, ok := allowInternalHostUpdate(c, false, w.AllowInternalHost, false); !ok {
 			return 0, false
 		}
@@ -85,6 +82,11 @@ func (a *API) checkDatasourceWrite(c *gin.Context, w datasourceWrite) (uint, boo
 				simpleError(c, http.StatusForbidden, "Forbidden", "Assigning a namespace requires write access")
 				return 0, false
 			}
+		}
+		// Last: who may write is settled first, so a refused caller never
+		// learns about the edges (402/409).
+		if !a.checkIdentityRequirementsWrite(c, identityRequirementsWrite{Next: w.IdentityRequirements, Namespace: w.Namespace}) {
+			return 0, false
 		}
 		return ws, true
 	}
@@ -115,11 +117,6 @@ func (a *API) checkDatasourceWrite(c *gin.Context, w datasourceWrite) (uint, boo
 	if !a.requireTracingWrite(c, tracingCapChanged(w.TracingContentModeMax, s.TracingContentModeMax)) {
 		return 0, false
 	}
-	if !a.checkIdentityRequirementsWrite(c, identityRequirementsWrite{
-		Next: w.IdentityRequirements, Stored: &s.IdentityRequirements, Namespace: w.Namespace, StoredNamespace: s.Namespace,
-	}) {
-		return 0, false
-	}
 	next := *s
 	if w.DBConnString != "" { // empty keeps the stored one
 		next.DBConnString = w.DBConnString
@@ -128,7 +125,13 @@ func (a *API) checkDatasourceWrite(c *gin.Context, w datasourceWrite) (uint, boo
 		services.InternalHostRetargeted(s, &next)); !ok {
 		return 0, false
 	}
-	return w.Workspace, a.validateGovernedMetadataInput(c, models.GovernedObjectTypeDatasource, w.GovernedMetadata, false)
+	if !a.validateGovernedMetadataInput(c, models.GovernedObjectTypeDatasource, w.GovernedMetadata, false) {
+		return 0, false
+	}
+	// Last, as on create.
+	return w.Workspace, a.checkIdentityRequirementsWrite(c, identityRequirementsWrite{
+		Next: w.IdentityRequirements, Stored: &s.IdentityRequirements, Namespace: w.Namespace, StoredNamespace: s.Namespace,
+	})
 }
 
 // requireEmbedderIn refuses (422 invalid_workspace, like a secret reference

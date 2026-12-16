@@ -225,7 +225,7 @@ func (a *API) decodeLLMApply(c *gin.Context) (*models.LLM, bool) {
 		desired.Failover = *attrs.Failover
 	}
 	if attrs.IdentityRequirements != nil {
-		desired.IdentityRequirements = *attrs.IdentityRequirements
+		desired.IdentityRequirements = models.NormalizeIdentityRequirements(*attrs.IdentityRequirements)
 	}
 	c.Set(llmApplyInputKey, &input)
 	c.Set(llmApplyDesiredKey, desired)
