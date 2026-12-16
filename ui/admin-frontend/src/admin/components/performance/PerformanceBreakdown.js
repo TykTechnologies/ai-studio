@@ -14,7 +14,7 @@ export const SEGMENTS = {
   request_filters: { label: "Request filters & guardrails", configurable: true, color: "warning.dark" },
   translate: { label: "Translate", configurable: false, color: "warning.light" },
   provider: { label: "Provider", configurable: false, color: "primary.main" },
-  response_filter_hold: { label: "Response filter hold", configurable: true, color: "warning.dark" },
+  response_filter_hold: { label: "Response filter hold", configurable: true, color: "error.light" },
   other_gateway: { label: "Other gateway time", configurable: false, color: "grey.500" },
 };
 

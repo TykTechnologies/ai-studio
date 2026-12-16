@@ -482,6 +482,32 @@ describe("PerformanceSection", () => {
     await waitFor(() => expect(screen.getByTestId("value-ttft")).toHaveTextContent("Not enough data (n = 900)"));
   });
 
+  it("keeps the newest selection when an older one answers late", async () => {
+    wrap(<Harness />);
+    expect(await screen.findByTestId("value-ttft")).toHaveTextContent("840 ms");
+    // p90 and p99 answer only when released; p99 first, then p90.
+    const held = { 90: [], 99: [] };
+    apiClient.get.mockImplementation(
+      (url, cfg) => new Promise((resolve) => held[cfg.params.percentile].push(() => resolve(respond(url, cfg)))),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "p90" }));
+    await waitFor(() => expect(held[90]).toHaveLength(3)); // summary, breakdown, series
+    expect(screen.queryByTestId("value-ttft")).not.toBeInTheDocument(); // not p95's
+    fireEvent.click(screen.getByRole("button", { name: "p99" }));
+    await waitFor(() => expect(held[99]).toHaveLength(3));
+    held[99].forEach((release) => release());
+    await waitFor(() => expect(screen.getByTestId("value-ttft")).toHaveTextContent("Not enough data (n = 900)"));
+    expect(await screen.findByTestId("chart")).toHaveTextContent("p50,p99");
+
+    held[90].forEach((release) => release());
+    // Let the late answers settle, then check p99 is still shown.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByTestId("value-ttft")).toHaveTextContent("Not enough data (n = 900)");
+    expect(screen.getByTestId("card-end_to_end")).toHaveTextContent("(p99)");
+    expect(screen.getByTestId("breakdown-table")).toHaveTextContent("p99");
+    expect(screen.getByTestId("chart")).toHaveTextContent("p50,p99");
+  });
+
   it("clamps a shared range that starts before retention, in the picker and the requests", async () => {
     wrap(<Harness start={dateDaysAgo(60)} />);
     await waitFor(() => expect(screen.getByLabelText("Start Date")).toHaveValue(dateDaysAgo(35)));
