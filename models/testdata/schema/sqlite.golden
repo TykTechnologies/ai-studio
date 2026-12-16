@@ -10,6 +10,8 @@ TABLE access_tokens
   column `expires_at` datetime NOT NULL
   column `app_id` integer
   column `family_id` varchar(36)
+  column `grant_type` varchar(32) NOT NULL DEFAULT ""
+  column `identity` text NOT NULL DEFAULT ""
   index CREATE INDEX `idx_access_tokens_app_id` ON `access_tokens`(`app_id`)
   index CREATE INDEX `idx_access_tokens_deleted_at` ON `access_tokens`(`deleted_at`)
   index CREATE INDEX `idx_access_tokens_family_id` ON `access_tokens`(`family_id`)
@@ -2511,6 +2513,7 @@ TABLE token_issuers
   column `request_headers` text
   column `ca_bundle` text
   column `enabled` numeric NOT NULL
+  column `accept_id_jag` numeric NOT NULL DEFAULT false
   column `jit_provisioning` numeric NOT NULL DEFAULT false
   column `email_claim` text NOT NULL DEFAULT ""
   column `name_claim` text NOT NULL DEFAULT ""

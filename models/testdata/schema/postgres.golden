@@ -16,6 +16,8 @@ TABLE access_tokens
   column expires_at timestamp with time zone(timestamptz) nullable=NO
   column app_id bigint(int8) nullable=YES precision=64 scale=0
   column family_id character varying(varchar) nullable=YES len=36
+  column grant_type character varying(varchar) nullable=NO len=32 default=''::character varying
+  column identity text(text) nullable=NO default=''::text
 TABLE agent_configs
   constraint agent_configs_pkey PRIMARY KEY (id)
   constraint fk_agent_configs_app FOREIGN KEY (app_id) REFERENCES apps(id)
@@ -2715,6 +2717,7 @@ TABLE token_issuers
   column request_headers text(text) nullable=YES
   column ca_bundle text(text) nullable=YES
   column enabled boolean(bool) nullable=NO
+  column accept_id_jag boolean(bool) nullable=NO default=false
   column jit_provisioning boolean(bool) nullable=NO default=false
   column email_claim character varying(varchar) nullable=NO len=255 default=''::character varying
   column name_claim character varying(varchar) nullable=NO len=255 default=''::character varying
