@@ -95,7 +95,7 @@ Performance data is kept as hourly summaries for 35 days by default (`PERFORMANC
 
 **After an upgrade:**
 - Studio rebuilds end-to-end latency and error rates from the existing request records within the retention, in the background.
-- TTFT, output speed and the time breakdown are recorded from the upgrade on. When the range starts earlier, the section says "TTFT and output speed are recorded from <date>".
+- TTFT, output speed and the time breakdown are recorded from the upgrade on. When the range starts earlier, the section says "TTFT and output speed are recorded from" followed by the upgrade date.
 
 **Changing a setting:** each hour is summarised when it is rolled up. A change to `PERFORMANCE_MIN_OUTPUT_TOKENS` applies to hours rolled up after the change; hours already rolled up keep their values.
 
