@@ -68,7 +68,7 @@ func (a *API) checkIdentityRequirementsWrite(c *gin.Context, w identityRequireme
 	if !moved && effective == stored {
 		return true
 	}
-	edges, err := services.EdgesWithoutIdentityRequirements(a.service.DB.WithContext(c.Request.Context()), w.Namespace)
+	edges, err := a.service.EdgeService.EdgesWithoutIdentityRequirements(c.Request.Context(), w.Namespace)
 	if err != nil {
 		logger.Errorf("identity requirements: listing edges: %v", err)
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "could not check the Microgateways")

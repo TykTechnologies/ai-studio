@@ -1,10 +1,10 @@
 package services
 
 import (
+	"context"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // EdgesWithoutIdentityRequirements lists the edges, other than disconnected
@@ -14,8 +14,8 @@ import (
 // global resource (namespace "") is served by every edge, a namespaced one
 // by the edges of its namespace (under any spelling of it), as
 // configuration sync does.
-func EdgesWithoutIdentityRequirements(db *gorm.DB, namespace string) ([]OlderProjectEdge, error) {
-	q := db.Where("status <> ?", models.EdgeStatusDisconnected)
+func (s *EdgeService) EdgesWithoutIdentityRequirements(ctx context.Context, namespace string) ([]OlderProjectEdge, error) {
+	q := s.db.WithContext(ctx).Where("status <> ?", models.EdgeStatusDisconnected)
 	if strings.TrimSpace(namespace) != "" {
 		q = q.Where("namespace IN ?", models.NamespaceAliases(namespace))
 	}
