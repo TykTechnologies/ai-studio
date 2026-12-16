@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/credhash"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
@@ -217,6 +218,12 @@ func (h *HybridGatewayService) validateFromSyncedList(key string) (res *TokenVal
 		c.counted(ValidationControl)
 		return nil, nil, false
 	}
+	// A suspended or revoked agent App's key, on or off, is refused as the
+	// agent (TAS-84 znqr.135), before the key's and the App's own checks.
+	if ie := suspendedAgentApp(row.AppID); ie != nil && !row.Deleted {
+		c.counted(ValidationLocal)
+		return nil, fmt.Errorf("invalid token: %w", ie), true
+	}
 	if !row.Active || row.Deleted {
 		c.counted(ValidationLocal)
 		return nil, fmt.Errorf("invalid token: the credential is not active"), true
@@ -339,6 +346,11 @@ func (h *HybridGatewayService) validateWithControl(ctx context.Context, token, k
 			// the embedded gateway does (403 "app is inactive"), not as a bad key.
 			if resp.ErrorMessage == coresvc.AppInactiveMessage {
 				return nil, fmt.Errorf("invalid token: %w", coresvc.ErrAppInactive)
+			}
+			// The key of a suspended or revoked agent App (TAS-84 znqr.135):
+			// the hub says so only once the secret matched the key.
+			if resp.ErrorMessage == authidentity.ErrAgentSuspended {
+				return nil, fmt.Errorf("invalid token: %w", agentSuspended(0))
 			}
 			// A personal key: the hub resolves those only through the
 			// credential sync (DESIGN section 9). Refused as such (403

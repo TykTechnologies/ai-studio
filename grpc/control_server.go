@@ -1238,6 +1238,17 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 		First(&credential).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
+			// A key switched off because its agent App is suspended or
+			// revoked: the agent is told so (contract section 5).
+			suspended, aerr := s.suspendedAgentKey(secrets.LookupHash(req.Token), edgeNamespace)
+			if aerr != nil {
+				logger.Log.Error().Err(aerr).Str("token_prefix", tokenPrefix).Msg("AI Studio control server: agent key lookup database error during token validation")
+				return nil, status.Error(codes.Internal, "token validation failed")
+			}
+			if suspended {
+				logger.Log.Debug().Str("token_prefix", tokenPrefix).Msg("AI Studio control server: key of a suspended or revoked agent App")
+				return &pb.TokenValidationResponse{Valid: false, ErrorMessage: AgentSuspendedMessage}, nil
+			}
 			logger.Log.Info().
 				Str("token_prefix", tokenPrefix).
 				Str("edge_namespace", req.EdgeNamespace).
@@ -1289,6 +1300,12 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 			Valid:        false,
 			ErrorMessage: "Invalid token",
 		}, nil
+	}
+	if !app.AgentUsable() {
+		// A suspended or revoked agent App whose key is still on (switched
+		// on by hand): refused as the agent, before "app is inactive".
+		logger.Log.Debug().Str("token_prefix", tokenPrefix).Uint("app_id", app.ID).Msg("AI Studio control server: key of a suspended or revoked agent App")
+		return &pb.TokenValidationResponse{Valid: false, ErrorMessage: AgentSuspendedMessage}, nil
 	}
 	if !app.IsActive {
 		// Said in so many words: the edge answers 403 "app is inactive" for

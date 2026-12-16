@@ -11,6 +11,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
@@ -300,11 +301,17 @@ func respondCredentialCheckUnavailable(w http.ResponseWriter, err error) {
 }
 
 // respondCredentialLookupError answers a GetCredentialBySecret error that is
-// not a plain rejection: a check that could not run (503) or an inactive App
-// (403). It reports false, having written nothing, for a plain rejection, which
-// each branch answers in its own words.
-func respondCredentialLookupError(w http.ResponseWriter, err error) bool {
+// not a plain rejection: a check that could not run (503), an inactive App
+// (403) or an identity refusal (*authidentity.Error: the key of a suspended
+// or revoked agent App, TAS-84 znqr.135). It reports false, having written
+// nothing, for a plain rejection, which each branch answers in its own words.
+func respondCredentialLookupError(w http.ResponseWriter, r *http.Request, err error) bool {
+	var ie *authidentity.Error
 	switch {
+	case errors.As(err, &ie):
+		log.Warn().Ctx(r.Context()).Str("code", ie.Code).Str("reason", ie.Detail).Msg("identity refusal")
+		respondIdentityError(w, r, ie)
+		return true
 	case errors.Is(err, services.ErrCredentialCheckUnavailable):
 		respondCredentialCheckUnavailable(w, err)
 		return true
@@ -577,7 +584,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 
 			// The app secret could not be checked, or belongs to an inactive
 			// App: neither is "invalid token".
-			if err != nil && respondCredentialLookupError(w, err) {
+			if err != nil && respondCredentialLookupError(w, r, err) {
 				return
 			}
 			// A personal key this gateway cannot resolve (a Microgateway
@@ -714,7 +721,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				cv.respondPersonalKeyError(w, reqWithCtx, denial.project)
 				return
 			}
-			if denial.err != nil && respondCredentialLookupError(w, denial.err) {
+			if denial.err != nil && respondCredentialLookupError(w, reqWithCtx, denial.err) {
 				return
 			}
 			respondWithError(w, denial.status, denial.message, nil, denial.status == http.StatusUnauthorized) // wwwAuth on 401 only

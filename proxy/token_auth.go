@@ -55,7 +55,9 @@ type TokenAuthResult struct {
 	// Reason is a tokenauth.Reason* for a refusal, for the log, the auth
 	// span and the refusal metric; never sent to the caller.
 	Reason tokenauth.Reason
-	// Err is the detail behind a refusal or unavailability, for the log.
+	// Err is the detail behind a refusal or unavailability, for the log. A
+	// refusal whose Err is an *authidentity.Error is answered with its code
+	// (403 agent_suspended) instead of a 401.
 	Err error
 }
 
@@ -116,6 +118,16 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 		return true
 	case TokenAuthAccepted:
 	default:
+		// An identity refusal (a client bound to a suspended or revoked
+		// agent App, TAS-84 znqr.135) is answered with its code.
+		var ie *authidentity.Error
+		if errors.As(res.Err, &ie) {
+			tokenAuthSpan(r, res.IssuerSlug, "")
+			log.Warn().Ctx(r.Context()).Str("code", ie.Code).Str("reason", ie.Detail).Str("issuer", res.IssuerSlug).
+				Msg("identity refusal")
+			respondIdentityError(w, r, ie)
+			return true
+		}
 		cv.refuseToken(w, r, target, res.IssuerSlug, res.Reason, res.Err)
 		return true
 	}

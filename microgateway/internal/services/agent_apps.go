@@ -1,9 +1,11 @@
 package services
 
 import (
+	"strconv"
 	"sync/atomic"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"google.golang.org/protobuf/proto"
 )
@@ -59,6 +61,28 @@ func InstalledAgents() *agentregistry.Registry {
 		return r
 	}
 	return agentregistry.New(nil)
+}
+
+// agentSuspended is the refusal (403 agent_suspended, contract section 5)
+// for a credential of a suspended or revoked agent App (TAS-84 znqr.135).
+func agentSuspended(appID uint) *authidentity.Error {
+	detail := agentregistry.ReasonAgentSuspended
+	if appID != 0 {
+		detail += ": app " + strconv.FormatUint(uint64(appID), 10)
+	}
+	return authidentity.NewError(authidentity.ErrAgentSuspended, detail)
+}
+
+// suspendedAgentApp is the refusal for a credential of appID when the
+// installed registry holds appID as a suspended or revoked agent App, or
+// nil. A registry that has not caught up yet leaves the credential to the
+// other checks, which refuse it too (the hub sends such an App inactive and
+// its token client off the binding table).
+func suspendedAgentApp(appID uint) *authidentity.Error {
+	if a := InstalledAgents().Agent(appID); a != nil && !a.Usable() {
+		return agentSuspended(appID)
+	}
+	return nil
 }
 
 // TokenIssuerID returns the id of the installed token issuer slug names
