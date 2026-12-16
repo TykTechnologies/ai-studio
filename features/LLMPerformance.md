@@ -73,7 +73,13 @@ New nullable columns on `proxy_logs`, one row per attempt:
   - False for a provider error, an upstream 502 or 504, or a 2xx without a provider call (such as a plugin cache hit).
   - NULL on rows without a timing (native batch dispatch, results downloads) and on older rows.
 
-**Microgateways** send the same values on `AnalyticsEvent`: fields 56-68, all proto3 optional, with the column names, except that the proxy log's model is `attempt_requested_model`. An older Microgateway sends none of them, and the hub stores NULL, never 0. The hub drops a negative time, a model name over 256 characters, and router id 0.
+**Microgateways** send the same values on `AnalyticsEvent`: fields 56-68, all proto3 optional, with the column names, except that the proxy log's model is `attempt_requested_model`. An older Microgateway sends none of them, and the hub stores NULL, never 0.
+
+The hub treats edge values as untrusted (`grpc/edge_performance.go`, `grpc/pulse_scope.go`):
+- **Times:** a negative time, or one above 2^32 − 1 ms (about 49 days, the range of the event's `latency_ms`), is stored as NULL.
+- **Attempt model:** an empty `attempt_requested_model`, or one longer than 256 bytes, is stored as NULL.
+- **Router id 0** is stored as NULL.
+- **Router scoping:** an edge may name only routers that are global or in its own namespace, as for Apps, LLMs and tools. A router outside them, or one with a missing or unknown `router_kind`, has both its id and its slug cleared. The record is kept and counts for the LLM only, not for any router. This also covers the router slug that older edges send.
 
 ## Rollup
 
