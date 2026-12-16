@@ -437,3 +437,109 @@ func TestSignInClients_CodexAuthorizationCode(t *testing.T) {
 	assert.Equal(t, ids[1], *at.ProjectID)
 	assert.Equal(t, models.DefaultSignInTokenTTLSeconds, tok.ExpiresIn)
 }
+
+// A sign-in token's project binding does not outlive the membership: a
+// refresh by a current member rotates, one by a removed member (or of an
+// archived project) is refused and revokes the token family.
+func TestSignInClients_RefreshChecksProjectMembership(t *testing.T) {
+	withDeviceGrant(t, true)
+	f := newDeviceFixture(t)
+	p := models.Project{Name: "alpha", BudgetCode: "ALPHA", Status: models.ProjectStatusActive}
+	require.NoError(t, f.db.Create(&p).Error)
+	member := models.ProjectMember{ProjectID: p.ID, UserID: f.user.ID, Status: models.ProjectMemberActive}
+	require.NoError(t, f.db.Create(&member).Error)
+
+	signIn := func(t *testing.T) AccessTokenResponse {
+		t.Helper()
+		code, start, oe := f.startAt(t, "/x/claude-code/oauth/device_authorization", url.Values{})
+		require.Equal(t, http.StatusOK, code, oe.ErrorDescription)
+		w := performOAuthRequest(f.router, "POST", "/auth/device_decision",
+			map[string]any{"user_code": start.UserCode, "decision": "approve", "app_id": f.appID}, nil)
+		require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+		status, body := f.postForm("/x/claude-code/oauth/token", url.Values{"grant_type": {services.DeviceCodeGrantType}, "device_code": {start.DeviceCode}})
+		require.Equal(t, http.StatusOK, status, body)
+		var tok AccessTokenResponse
+		require.NoError(t, json.Unmarshal([]byte(body), &tok))
+		require.Equal(t, p.ID, *f.accessRow(t, tok.AccessToken).ProjectID)
+		return tok
+	}
+	refresh := func(refreshToken string) (int, OAuthErrorResponse, AccessTokenResponse) {
+		status, body := f.postForm("/x/claude-code/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}})
+		var oe OAuthErrorResponse
+		var tok AccessTokenResponse
+		_ = json.Unmarshal([]byte(body), &oe)
+		_ = json.Unmarshal([]byte(body), &tok)
+		return status, oe, tok
+	}
+	accessTokens := func(familyOf string) int64 {
+		var at models.AccessToken
+		require.NoError(t, f.db.Where("token = ?", models.HashOAuthSecret(familyOf)).First(&at).Error)
+		var n int64
+		require.NoError(t, f.db.Model(&models.AccessToken{}).Where("family_id = ?", at.FamilyID).Count(&n).Error)
+		return n
+	}
+	setMember := func(status string) {
+		require.NoError(t, f.db.Model(&models.ProjectMember{}).Where("id = ?", member.ID).Update("status", status).Error)
+	}
+
+	t.Run("a current member refreshes", func(t *testing.T) {
+		tok := signIn(t)
+		status, oe, next := refresh(tok.RefreshToken)
+		require.Equal(t, http.StatusOK, status, oe.ErrorDescription)
+		assert.Equal(t, p.ID, *f.accessRow(t, next.AccessToken).ProjectID)
+		assert.Equal(t, models.DefaultSignInTokenTTLSeconds, next.ExpiresIn)
+	})
+
+	t.Run("a removed member is refused and the family revoked", func(t *testing.T) {
+		tok := signIn(t)
+		var family string
+		{
+			var at models.AccessToken
+			require.NoError(t, f.db.Where("token = ?", models.HashOAuthSecret(tok.AccessToken)).First(&at).Error)
+			family = at.FamilyID
+		}
+		require.EqualValues(t, 1, accessTokens(tok.AccessToken))
+		setMember(models.ProjectMemberRemoved)
+
+		status, oe, _ := refresh(tok.RefreshToken)
+		assert.Equal(t, http.StatusBadRequest, status)
+		assert.Equal(t, "invalid_grant", oe.Error)
+		var n int64
+		require.NoError(t, f.db.Model(&models.AccessToken{}).Where("family_id = ?", family).Count(&n).Error)
+		assert.Zero(t, n, "the family's access tokens are revoked")
+
+		// Rejoining does not bring the revoked family back.
+		setMember(models.ProjectMemberActive)
+		status, oe, _ = refresh(tok.RefreshToken)
+		assert.Equal(t, http.StatusBadRequest, status)
+		assert.Equal(t, "invalid_grant", oe.Error)
+	})
+
+	t.Run("an archived project is refused", func(t *testing.T) {
+		tok := signIn(t)
+		require.NoError(t, f.db.Model(&models.Project{}).Where("id = ?", p.ID).Update("status", models.ProjectStatusArchived).Error)
+		t.Cleanup(func() {
+			require.NoError(t, f.db.Model(&models.Project{}).Where("id = ?", p.ID).Update("status", models.ProjectStatusActive).Error)
+		})
+		status, oe, _ := refresh(tok.RefreshToken)
+		assert.Equal(t, http.StatusBadRequest, status)
+		assert.Equal(t, "invalid_grant", oe.Error)
+	})
+
+	t.Run("a token without a project is not checked", func(t *testing.T) {
+		setMember(models.ProjectMemberRemoved)
+		t.Cleanup(func() { setMember(models.ProjectMemberActive) })
+		code, start, _ := f.startAt(t, "/x/codex/oauth/device_authorization", url.Values{})
+		require.Equal(t, http.StatusOK, code)
+		w := performOAuthRequest(f.router, "POST", "/auth/device_decision",
+			map[string]any{"user_code": start.UserCode, "decision": "approve", "app_id": f.appID}, nil)
+		require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+		status, body := f.postForm("/x/codex/oauth/token", url.Values{"grant_type": {services.DeviceCodeGrantType}, "device_code": {start.DeviceCode}})
+		require.Equal(t, http.StatusOK, status, body)
+		var tok AccessTokenResponse
+		require.NoError(t, json.Unmarshal([]byte(body), &tok))
+		assert.Nil(t, f.accessRow(t, tok.AccessToken).ProjectID)
+		status, body = f.postForm("/x/codex/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tok.RefreshToken}})
+		assert.Equal(t, http.StatusOK, status, body)
+	})
+}

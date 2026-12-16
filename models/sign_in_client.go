@@ -289,3 +289,19 @@ func ResolveSignInProject(db *gorm.DB, client *OAuthClient, userID uint, chosen 
 	}
 	return DefaultSignInProject(client, projects)
 }
+
+// IsSignInProjectMember reports whether userID can still be bound to
+// projectID: an active member of the live, active project, as
+// SignInProjectsOfUser lists. A refresh of a sign-in token bound to a
+// project checks it (znqr.32).
+func IsSignInProjectMember(db *gorm.DB, userID, projectID uint) (bool, error) {
+	var n int64
+	err := db.Table("project_members").
+		Joins("JOIN projects ON projects.id = project_members.project_id AND projects.deleted_at IS NULL AND projects.status = ?", ProjectStatusActive).
+		Where("project_members.user_id = ? AND project_members.project_id = ? AND project_members.status = ?", userID, projectID, ProjectMemberActive).
+		Count(&n).Error
+	if err != nil {
+		return false, fmt.Errorf("check project %d membership of user %d: %w", projectID, userID, err)
+	}
+	return n > 0, nil
+}

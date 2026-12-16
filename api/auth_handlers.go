@@ -1577,6 +1577,10 @@ func (a *API) refreshOAuthToken(c *gin.Context, tokens *services.OAuthTokenServi
 		log.Printf("Token endpoint: expired refresh token presented by client %s", clientID)
 		c.JSON(http.StatusBadRequest, invalid)
 		return
+	case errors.Is(err, services.ErrRefreshProjectMembershipEnded):
+		log.Printf("Token endpoint: refresh token of client %s is bound to a project user %d is no longer a member of; token family %s revoked", clientID, rt.UserID, rt.FamilyID)
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "You are no longer a member of the project this sign-in is bound to. Sign in again."})
+		return
 	case err != nil:
 		log.Printf("Token endpoint: refresh for client %s failed: %v", clientID, err)
 		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Failed to process refresh token."})

@@ -22,6 +22,12 @@ const RefreshTokenPrefix = "mcprt_"
 // expired or issued to another client. invalid_grant; nothing is revoked.
 var ErrRefreshTokenInvalid = errors.New("refresh token unknown, expired or issued to another client")
 
+// ErrRefreshProjectMembershipEnded is returned for a refresh token bound to a
+// project (a sign-in token, znqr.32) whose user is no longer an active
+// member of it, or whose project is archived or deleted. Its token family
+// is revoked: the binding must not outlive the membership.
+var ErrRefreshProjectMembershipEnded = errors.New("the user is no longer a member of the token's project; its token family is revoked")
+
 // ErrRefreshTokenReused is returned for a refresh token that was already
 // exchanged or revoked. Its family has been revoked. invalid_grant.
 var ErrRefreshTokenReused = errors.New("refresh token already used; its token family is revoked")
@@ -151,6 +157,18 @@ func (s *OAuthTokenService) Refresh(refreshValue string, rt *models.RefreshToken
 	now := time.Now()
 	if !now.Before(rt.ExpiresAt) {
 		return nil, ErrRefreshTokenInvalid
+	}
+	if rt.ProjectID != nil {
+		member, err := models.IsSignInProjectMember(s.db, rt.UserID, *rt.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		if !member {
+			if _, err := s.RevokeFamily(rt.FamilyID); err != nil {
+				return nil, fmt.Errorf("revoking the token family of a refresh token whose project membership ended: %w", err)
+			}
+			return nil, ErrRefreshProjectMembershipEnded
+		}
 	}
 	var issued *IssuedTokens
 	errLostRace := errors.New("refresh token exchanged concurrently")
