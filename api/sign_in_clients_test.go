@@ -233,9 +233,7 @@ func TestSignInClients_ApprovalBindsProject(t *testing.T) {
 		assert.False(t, d.ProjectRequired)
 		code, body := approve(uc, nil)
 		require.Equal(t, http.StatusNoContent, code, body)
-		row := bound()
-		assert.Equal(t, models.AgentTypeClaudeCode, row.AgentType)
-		assert.Nil(t, row.ProjectID)
+		assert.Nil(t, bound().ProjectID)
 	})
 
 	alpha := newProject("alpha", true)
@@ -542,4 +540,25 @@ func TestSignInClients_RefreshChecksProjectMembership(t *testing.T) {
 		status, body = f.postForm("/x/codex/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tok.RefreshToken}})
 		assert.Equal(t, http.StatusOK, status, body)
 	})
+}
+
+// .174: a start interrupted after the self_registered column was added
+// (before its backfill ran) leaves an ownerless client unmarked. The next
+// start marks it, so the device grant still refuses it (fail closed).
+func TestSignInClients_InterruptedStartStillRefusesOwnerlessClients(t *testing.T) {
+	withDeviceGrant(t, true)
+	f := newDeviceFixture(t)
+	// The interrupted start: the column exists, the backfill did not run.
+	require.NoError(t, f.db.Exec(`INSERT INTO o_auth_clients (created_at, updated_at, client_id, client_secret, client_name, redirect_uris,
+		user_id, token_endpoint_auth_method, grant_types, self_registered) VALUES (CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+		'dcr-before-2-4', '', 'Claude Code', 'http://127.0.0.1/callback', NULL, 'none', ?, false)`, services.DeviceCodeGrantType).Error)
+
+	// The next start.
+	require.NoError(t, models.InitModels(f.db))
+
+	code, _, oe := f.start(t, url.Values{"client_id": {"dcr-before-2-4"}})
+	assert.Equal(t, http.StatusBadRequest, code)
+	assert.Equal(t, "unauthorized_client", oe.Error)
+	code, _, _ = f.start(t, url.Values{"client_id": {"claude-code"}})
+	assert.Equal(t, http.StatusOK, code, "the seeded sign-in clients stay provisioned")
 }

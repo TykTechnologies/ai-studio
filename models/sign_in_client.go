@@ -166,11 +166,15 @@ func ensureSignInIndexes(db *gorm.DB) error {
 	return nil
 }
 
-// BackfillSelfRegistered marks the clients written before self_registered
-// existed: a client without an owner registered itself (the rule
-// SelfRegistered replaced). Run once, when the column is new.
+// BackfillSelfRegistered marks every client without an owner, other than a
+// sign-in client, as self-registered: the rule SelfRegistered replaced, and
+// the one CreateClientWithAuthMethod applies. Idempotent; it runs on every
+// start, so no interrupted migration leaves an ownerless client with the
+// device grant.
 func BackfillSelfRegistered(db *gorm.DB) error {
-	return db.Model(&OAuthClient{}).Unscoped().Where("user_id IS NULL").Update("self_registered", true).Error
+	return db.Model(&OAuthClient{}).Unscoped().
+		Where("user_id IS NULL AND agent_type = '' AND self_registered = ?", false).
+		Update("self_registered", true).Error
 }
 
 // EnsureSignInClients seeds the sign-in client of every agent type that has

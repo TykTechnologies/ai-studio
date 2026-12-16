@@ -34,6 +34,8 @@ type deviceFixture struct {
 func newDeviceFixture(t *testing.T) *deviceFixture {
 	t.Helper()
 	f := newTokenFixture(t)
+	// The sign-in clients, which only the Enterprise Edition seeds.
+	require.NoError(t, models.EnsureSignInClients(f.db))
 	client, _, err := services.NewOAuthClientService(f.db).CreateClientWithAuthMethod("Coding CLI", []string{fixtureRedirect}, &f.user.ID, "mcp",
 		"none", []string{services.DeviceCodeGrantType, "refresh_token"})
 	require.NoError(t, err)

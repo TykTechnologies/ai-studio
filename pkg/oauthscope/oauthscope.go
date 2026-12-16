@@ -35,6 +35,11 @@ const (
 // scopes_supported, and what an authorization request is validated against.
 var Supported = []string{OpenID, Profile, Email, MCP, LLM}
 
+// Advertised is what the root /.well-known/oauth-authorization-server lists
+// as scopes_supported: every scope but llm, which only the sign-in clients
+// under /x/{agent-type}/ are issued (and their own metadata lists).
+var Advertised = []string{OpenID, Profile, Email, MCP}
+
 // Resource is what the gateway's /.well-known/oauth-protected-resource
 // advertises: the scopes that actually gate access to a resource.
 var Resource = []string{MCP}

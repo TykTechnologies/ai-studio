@@ -732,6 +732,7 @@ func TestOAuthMetadataAdvertisesEnforcedScopes(t *testing.T) {
 
 	var metadata OAuthServerMetadata
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &metadata))
-	require.Equal(t, oauthscope.Supported, metadata.ScopesSupported)
+	require.Equal(t, oauthscope.Advertised, metadata.ScopesSupported)
+	require.NotContains(t, metadata.ScopesSupported, oauthscope.LLM, "only the /x/{agent-type} metadata lists llm")
 	require.Contains(t, metadata.ScopesSupported, oauthscope.MCP)
 }

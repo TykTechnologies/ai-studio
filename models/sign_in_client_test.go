@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -18,7 +19,25 @@ func initModelsDB(t *testing.T) *gorm.DB {
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, InitModels(db))
+	// The sign-in clients, which only the Enterprise Edition seeds.
+	require.NoError(t, EnsureSignInClients(db))
 	return db
+}
+
+func TestSignInClientsSeededInEnterpriseOnly(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	require.NoError(t, InitModels(db))
+	var n int64
+	require.NoError(t, db.Model(&OAuthClient{}).Where("agent_type <> ''").Count(&n).Error)
+	if config.IsEnterprise() {
+		assert.EqualValues(t, len(SignInAgentTypes), n)
+	} else {
+		assert.Zero(t, n, "Community Edition seeds no sign-in clients")
+	}
 }
 
 func TestAgentTypeSlugs(t *testing.T) {
@@ -48,6 +67,7 @@ func TestBackfillSelfRegisteredOnUpgrade(t *testing.T) {
 	require.NoError(t, db.Exec(insert, "owned", "Owned", user.ID).Error)
 
 	require.NoError(t, InitModels(db))
+	require.NoError(t, EnsureSignInClients(db))
 	get := func(clientID string) OAuthClient {
 		var c OAuthClient
 		require.NoError(t, db.Where("client_id = ?", clientID).First(&c).Error)
@@ -58,10 +78,23 @@ func TestBackfillSelfRegisteredOnUpgrade(t *testing.T) {
 	assert.False(t, get("claude-code").SelfRegistered, "seeded after the backfill")
 	assert.Nil(t, get("claude-code").UserID)
 
-	// Once only: a later start does not mark an ownerless client again.
-	require.NoError(t, db.Model(&OAuthClient{}).Where("client_id = ?", "ownerless").Update("self_registered", false).Error)
+}
+
+// A start interrupted after AutoMigrate added self_registered (an index
+// step failed, the process died) must not leave the ownerless clients
+// written before it unmarked: the next start marks them (fail closed).
+func TestBackfillSelfRegisteredAfterAnInterruptedStart(t *testing.T) {
+	db := initModelsDB(t)
+	insert := "INSERT INTO o_auth_clients (created_at, updated_at, client_id, client_secret, client_name, redirect_uris, user_id, self_registered) VALUES (CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, '', ?, 'https://x.example/cb', NULL, false)"
+	require.NoError(t, db.Exec(insert, "left-unmarked", "Left unmarked").Error)
+
 	require.NoError(t, InitModels(db))
-	assert.False(t, get("ownerless").SelfRegistered)
+	var c OAuthClient
+	require.NoError(t, db.Where("client_id = ?", "left-unmarked").First(&c).Error)
+	assert.True(t, c.SelfRegistered)
+	var signIn OAuthClient
+	require.NoError(t, db.Where("client_id = ?", "codex").First(&signIn).Error)
+	assert.False(t, signIn.SelfRegistered, "sign-in clients are provisioned")
 }
 
 func TestSignInClientPerAgentType(t *testing.T) {

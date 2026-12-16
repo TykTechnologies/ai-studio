@@ -33,10 +33,11 @@ type DeviceAuthorization struct {
 	// for and the App they are bound to.
 	UserID *uint
 	AppID  *uint `gorm:"column:app_id"`
-	// SignInBinding is set at approval for a sign-in client: its agent
-	// type, and the project the user chose (or the default one).
-	SignInBinding `gorm:"embedded"`
-	CreatedAt     time.Time
+	// ProjectID is set at approval for a sign-in client (znqr.32): the
+	// project the user chose, or the default one. The tokens' agent type and
+	// policy are read when they are issued.
+	ProjectID *uint `gorm:"column:project_id"`
+	CreatedAt time.Time
 }
 
 func (DeviceAuthorization) TableName() string { return "device_authorizations" }

@@ -9,7 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/rbac"
 )
 
 func signInAdminRouter(f *deviceFixture) *gin.Engine {
@@ -109,4 +111,48 @@ func TestSignInClientAdminAPI(t *testing.T) {
 func jsonID(id uint) string {
 	b, _ := json.Marshal(id)
 	return string(b)
+}
+
+// Every sign-in client route is for full administrators: a user with no
+// permissions and one with broad, but not full, global permissions both get
+// 403, through the real router (authz.FullAdmin runs before the Edition
+// check, so this holds in both Editions).
+func TestSignInClientAdminAPI_FullAdminsOnly(t *testing.T) {
+	f := setupLifecycleAPI(t)
+	db := f.api.service.DB
+
+	// "broad" holds many permissions, but not "*": it passes authz.AnyAdmin.
+	// Custom roles grant only in Enterprise, so the ENT run is the one that
+	// tells FullAdmin from AnyAdmin on these routes.
+	role := &models.Role{Name: "Broad", Slug: "broad-admin", Permissions: []string{
+		"llms:read", "llms:write", "apps:read", "apps:write", "users:read", "users:write", "projects:read", "projects:write",
+		"edges:read", "edges:execute", "secrets:read", "secrets:write",
+	}}
+	require.NoError(t, db.Create(role).Error)
+	broad := models.NewUser()
+	broad.Email, broad.Name, broad.Password, broad.EmailVerified = "broad@tyk.io", "Broad", "hash", true
+	require.NoError(t, broad.Create(db))
+	require.NoError(t, db.Create(&models.RoleBinding{SubjectType: models.RoleBindingSubjectUser, SubjectID: broad.ID, RoleID: role.ID, ScopeType: rbac.ScopeTypeGlobal}).Error)
+
+	routes := []struct {
+		method, path string
+		body         any
+	}{
+		{"GET", "/api/v1/sign-in-clients", nil},
+		{"GET", "/api/v1/sign-in-clients/claude-code", nil},
+		{"PUT", "/api/v1/sign-in-clients/claude-code", map[string]any{"token_ttl_seconds": 600}},
+		{"PUT", "/api/v1/sign-in-clients/claude-code/policies", map[string]any{"pack_id": "acme", "pack_version": "1"}},
+		{"DELETE", "/api/v1/sign-in-clients/claude-code/policies", nil},
+	}
+	for _, r := range routes {
+		for _, u := range []*models.User{f.member, broad} {
+			w := apitest.PerformAuthRequest(f.router, r.method, r.path, r.body, u.APIKey)
+			assert.Equal(t, http.StatusForbidden, w.Code, "%s %s as %s: %s", r.method, r.path, u.Email, w.Body.String())
+		}
+		w := apitest.PerformAuthRequest(f.router, r.method, r.path, r.body, f.admin.APIKey)
+		assert.NotEqual(t, http.StatusForbidden, w.Code, "%s %s as the full administrator", r.method, r.path)
+	}
+	var n int64
+	require.NoError(t, db.Model(&models.AgentPolicyAssignment{}).Count(&n).Error)
+	assert.Zero(t, n, "nothing was assigned by a refused request")
 }

@@ -181,11 +181,10 @@ func (s *DeviceGrantService) Approve(userCode string, userID, appID uint) error 
 }
 
 // ApproveSignIn is Approve for a sign-in client (znqr.32): it also records
-// the agent type and the project the tokens are bound to (projectID nil:
-// none).
-func (s *DeviceGrantService) ApproveSignIn(userCode string, userID, appID uint, agentType string, projectID *uint) error {
+// the project the tokens are bound to (projectID nil: none).
+func (s *DeviceGrantService) ApproveSignIn(userCode string, userID, appID uint, projectID *uint) error {
 	return s.decide(userCode, map[string]any{"status": models.DeviceAuthApproved, "user_id": userID, "app_id": appID,
-		"agent_type": agentType, "project_id": projectID})
+		"project_id": projectID})
 }
 
 // Deny: see Approve.

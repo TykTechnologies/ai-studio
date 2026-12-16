@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/gosimple/slug"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -40,10 +41,6 @@ func InitModels(db *gorm.DB) error {
 	if err := prepareAppBindingIndexes(db); err != nil {
 		return err
 	}
-
-	// Sign-in clients (znqr.32): self_registered replaces "no owner"; mark
-	// the clients written before it once, when the column is new.
-	backfillSelfRegistered := db.Migrator().HasTable(&OAuthClient{}) && !db.Migrator().HasColumn(&OAuthClient{}, "self_registered")
 
 	if err := db.AutoMigrate(
 		&User{},      //Done
@@ -223,16 +220,20 @@ func InitModels(db *gorm.DB) error {
 	if err := ensureAppBindingIndexes(db); err != nil {
 		return err
 	}
-	if backfillSelfRegistered {
-		if err := BackfillSelfRegistered(db); err != nil {
-			return err
-		}
+	// Sign-in clients (znqr.32): self_registered replaces "no owner". Runs
+	// on every start, so a start interrupted after the column was added
+	// still marks the clients written before it (fail closed).
+	if err := BackfillSelfRegistered(db); err != nil {
+		return err
 	}
 	if err := ensureSignInIndexes(db); err != nil {
 		return err
 	}
-	if err := EnsureSignInClients(db); err != nil {
-		return err
+	// Sign-in clients are Enterprise: Community Edition seeds none.
+	if config.IsEnterprise() {
+		if err := EnsureSignInClients(db); err != nil {
+			return err
+		}
 	}
 
 	// Migration: member Apps written before App kinds are project_member

@@ -364,7 +364,7 @@ func (a *API) approveDeviceCode(c *gin.Context, grants *services.DeviceGrantServ
 	if err != nil {
 		return err
 	}
-	return grants.ApproveSignIn(in.UserCode, userID, in.AppID, client.AgentType, projectID)
+	return grants.ApproveSignIn(in.UserCode, userID, in.AppID, projectID)
 }
 
 func (a *API) deviceCodeError(c *gin.Context, err error) {

@@ -1845,7 +1845,7 @@ func (a *API) handleOAuthMetadata(c *gin.Context) {
 		AuthorizationEndpoint:             resolve("/oauth/authorize"),
 		TokenEndpoint:                     resolve("/oauth/token"),
 		RegistrationEndpoint:              resolve("/oauth/register_client"),
-		ScopesSupported:                   oauthscope.Supported,
+		ScopesSupported:                   oauthscope.Advertised,
 		ResponseTypesSupported:            []string{"code"},
 		GrantTypesSupported:               []string{"authorization_code", "refresh_token"},
 		TokenEndpointAuthMethodsSupported: []string{"client_secret_post", "client_secret_basic", "none"},

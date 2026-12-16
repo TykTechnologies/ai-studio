@@ -25,6 +25,7 @@ func TestSignInToken_RefusedByTheEmbeddedGateway(t *testing.T) {
 	db, cancel := setupTest(t)
 	defer tearDownTest(db, cancel)
 	f := newOAuthACLFixture(t, db)
+	require.NoError(t, models.EnsureSignInClients(db))
 
 	row, code, err := services.NewAuthCodeService(db).CreateAuthCode(services.CreateAuthCodeArgs{
 		ClientID: models.SignInClientID(models.AgentTypeClaudeCode), UserID: f.userA.ID, RedirectURI: "http://127.0.0.1/callback",
