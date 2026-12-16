@@ -821,7 +821,7 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 				TimeStamp:      time.Now(),
 				Vendor:         "auth",
 				ResponseBody:   `{"error":"credential_inactive","detail":"API credential is inactive"}`,
-				GatewayRefused: &gatewayRefused,
+				GatewayRefused: refusedByGateway(),
 			})
 		}
 		return apiKeyInvalid, r
@@ -862,7 +862,7 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 			TimeStamp:      time.Now(),
 			Vendor:         "auth",
 			ResponseBody:   `{"error":"app_inactive","detail":"app is inactive"}`,
-			GatewayRefused: &gatewayRefused,
+			GatewayRefused: refusedByGateway(),
 		})
 		return &apiKeyDenial{status: http.StatusForbidden, message: services.AppInactiveMessage}, r
 	}

@@ -90,7 +90,6 @@ func ExecuteBufferedResponseFilters(
 	if !hasResponseFilterList(llm) {
 		return false, "", nil
 	}
-	defer streamTimingFrom(r.Context()).timePhase(phaseResponseFilters, time.Now())
 	responseText, err := switches.ExtractResponseText(llm.Vendor, resp.Body)
 	if err != nil {
 		if blocked, msg := unreadableResponse(llm, r, statusCode, err); blocked {
@@ -277,6 +276,7 @@ func runResponseFilters(
 	r *http.Request,
 	buffered *BufferedResponse,
 ) (blocked bool, blockMessage string, err error) {
+	defer streamTimingFrom(r.Context()).endResponseFilters(time.Now())
 	// Get model name from request context
 	modelName := ""
 	if modelFromCtx := r.Context().Value("model_name"); modelFromCtx != nil {

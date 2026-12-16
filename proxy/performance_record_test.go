@@ -133,18 +133,39 @@ func TestPerformanceRecord_FilterPhases(t *testing.T) {
 	rec, _ := h.recordedExchange()
 
 	assertNear(t, 300*time.Millisecond, msOf(t, rec.OverheadFiltersMS, "filters"), 60*time.Millisecond, "request filters")
-	hold := msOf(t, rec.OverheadResponseMS, "response hold")
-	assert.GreaterOrEqual(t, hold, 500*time.Millisecond, "response hold")
-	assert.Less(t, hold, 1200*time.Millisecond, "response hold")
 	ttft, provider := msOf(t, rec.TTFTMS, "ttft"), msOf(t, rec.ProviderTTFTMS, "provider ttft")
-	// The caller's TTFT holds the request filters and the hold; the
-	// provider's neither.
-	assertNear(t, hold+300*time.Millisecond, ttft-provider, 80*time.Millisecond, "ttft - provider ttft")
+	// The caller's TTFT holds the request filters and the first-token hold
+	// (at least one 500 ms evaluation); the provider's neither.
+	hold := ttft - provider - 300*time.Millisecond
+	assert.GreaterOrEqual(t, hold, 450*time.Millisecond, "first-token hold")
+	assert.Less(t, hold, 1200*time.Millisecond, "first-token hold")
+	assert.GreaterOrEqual(t, msOf(t, rec.OverheadResponseMS, "response filters"), hold, "the hold and the end-of-stream pass")
 	assertNear(t, 100*time.Millisecond, provider, 60*time.Millisecond, "provider ttft")
-	// The response guardrail's last evaluation, after the stream's end, is
-	// in no phase (the hold is measured at the first token): the phases
-	// stay within the total, the rest is other gateway time.
-	assert.LessOrEqual(t, phaseSum(t, rec), time.Duration(rec.TotalTimeMS)*time.Millisecond+2*time.Millisecond)
+	// The response guardrail's end-of-stream evaluation counts in the
+	// response filter time too, so the phases still add up.
+	assertPhasesAddUp(t, rec)
+}
+
+// A response guardrail that only evaluates the whole stream at its end
+// (one slow final check, 500 ms): the caller gets the first token at once,
+// the check holds the stream's end, and it counts in the response filter
+// time, so the phases add up.
+func TestPerformanceRecord_FinalResponseCheck(t *testing.T) {
+	final := slowGuardrail(500*time.Millisecond, true)
+	final.Config["stream"] = map[string]any{"evaluate_every_chars": 1 << 20}
+	h := newFailoverHarness(t, slowAnthropic(100*time.Millisecond), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+		primary.Vendor = models.ANTHROPIC
+		primary.Failover = models.LLMFailover{}
+		primary.Filters = []*models.Filter{final}
+	})
+	resp, body := h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	rec, _ := h.recordedExchange()
+
+	assert.Less(t, msOf(t, rec.TTFTMS, "ttft")-msOf(t, rec.ProviderTTFTMS, "provider ttft"), 50*time.Millisecond, "no hold at the first token")
+	assertNear(t, 500*time.Millisecond, msOf(t, rec.OverheadResponseMS, "response filters"), 80*time.Millisecond, "the final check")
+	assert.Less(t, msOf(t, rec.ProviderMS, "provider"), 300*time.Millisecond, "the check is not the provider's")
+	assertPhasesAddUp(t, rec)
 }
 
 // A non-streaming request: streaming false, no streaming-only values, the

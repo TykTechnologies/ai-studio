@@ -36,19 +36,23 @@ func stampChatTimings(rec *models.LLMChatRecord, r *http.Request) {
 
 	streaming := caller.streaming.Load()
 	rec.Streaming = &streaming
-	rec.ProviderMS = spanMS(lm.UpstreamSentAt, lm.UpstreamDoneAt)
+	// The provider's time: upstream sent to done, less the response filter
+	// evaluation the read loop waited for meanwhile (gateway time).
+	if provider := spanMS(lm.UpstreamSentAt, lm.UpstreamDoneAt); provider != nil {
+		*provider = max(*provider-time.Duration(t.responseFiltersInProvider.Load()).Milliseconds(), 0)
+		rec.ProviderMS = provider
+	}
 	if streaming {
 		rec.TTFTMS = spanMS(lm.Start, lm.CallerFirstToken)
 		rec.FirstAnswerMS = spanMS(lm.Start, lm.CallerFirstAnswerToken)
 		rec.ProviderTTFTMS = spanMS(lm.UpstreamSentAt, lm.ProviderFirstToken)
 		rec.GenerationMS = spanMS(lm.ProviderFirstToken, lm.LastTokenAt)
-		// The response filter hold: how much later the caller got the first
-		// token than the provider sent it (filters, a tool-call hold,
-		// translation of the stream).
-		rec.OverheadResponseMS = spanMS(lm.ProviderFirstToken, lm.CallerFirstToken)
-	} else {
-		rec.OverheadResponseMS = phaseMS(t, phaseResponseFilters, false)
 	}
+	// Response filters: the time the gateway spent evaluating them, on a
+	// stream every pass (the ones that held the first token, those later
+	// on, and the end-of-stream pass). TTFT − provider TTFT still shows
+	// how much later the caller got the first token.
+	rec.OverheadResponseMS = phaseMS(t, phaseResponseFilters, false)
 	rec.OverheadAuthMS = phaseMS(t, phaseAuth, false)
 	rec.OverheadFiltersMS = phaseMS(t, phaseFilters, false)
 	// Translation is NULL on a path that does not translate.
@@ -117,6 +121,9 @@ func applyAttemptMarkers(l *models.ProxyLog, ctx context.Context) {
 	l.GatewayRefused = &refused
 }
 
-// gatewayRefused is the GatewayRefused of the proxy log rows the gateway
-// writes for a request it refused itself (auth). Never written to.
-var gatewayRefused = true
+// refusedByGateway is a fresh GatewayRefused value of true, for the rows the
+// gateway writes for a request it refused itself (auth).
+func refusedByGateway() *bool {
+	v := true
+	return &v
+}

@@ -51,10 +51,15 @@ type streamTiming struct {
 	streaming atomic.Bool
 	// The gateway phases of this hop (TAS-135 LP3): credential validation
 	// with its pre- and post-auth plugin hooks, request filters and
-	// guardrails, request translation, and response filters on a buffered
-	// (non-streaming) response. authStart is set while auth runs.
+	// guardrails, request translation, and response filter evaluation
+	// (every pass, streamed or buffered). authStart is set while auth runs.
+	// responseFiltersInProvider is the part of the response filter time
+	// spent while the upstream response was still being read: the read
+	// loop waits for it, so it lies inside the provider's sent-to-done
+	// window and is taken out of the provider time.
 	authStart                                 atomic.Int64
 	auth, filters, translate, responseFilters phaseClock
+	responseFiltersInProvider                 atomic.Int64
 	// doneAt: the hop's handler chain has returned (requestStartMiddleware);
 	// done is closed then, for an inner loopback hop's analytics to wait on.
 	doneAt   atomic.Int64
@@ -100,6 +105,19 @@ func phaseAuth(t *streamTiming) *phaseClock            { return &t.auth }
 func phaseFilters(t *streamTiming) *phaseClock         { return &t.filters }
 func phaseTranslate(t *streamTiming) *phaseClock       { return &t.translate }
 func phaseResponseFilters(t *streamTiming) *phaseClock { return &t.responseFilters }
+
+// endResponseFilters adds a response filter evaluation that started at start
+// and ends now. Use it deferred.
+func (t *streamTiming) endResponseFilters(start time.Time) {
+	if t == nil {
+		return
+	}
+	d := time.Since(start)
+	t.responseFilters.add(d)
+	if t.upstreamSentAt.Load() != 0 && t.upstreamDoneAt.Load() == 0 {
+		t.responseFiltersInProvider.Add(int64(d))
+	}
+}
 
 // markStreaming records that this hop streams its response to the caller.
 func (t *streamTiming) markStreaming() {
