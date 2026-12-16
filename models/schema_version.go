@@ -303,7 +303,10 @@ const (
 	//     exchange with or without an actor token), parsed from the
 	//     definition for display; secret-free (midsommar-clean-znqr.44).
 	//     Older code ignores it.
-	SchemaVersion          = 68
+	// 69: device_authorizations (new table, additive): RFC 8628 device
+	//     authorizations, codes held as keyed hashes only
+	//     (midsommar-clean-znqr.30). Older code ignores the table.
+	SchemaVersion          = 69
 	MinReaderSchemaVersion = 66
 )
 

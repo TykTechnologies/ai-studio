@@ -143,6 +143,7 @@ type tokenFixture struct {
 	client       *models.OAuthClient
 	clientSecret string
 	auth         *AuthServiceMock
+	api          *API
 }
 
 const fixtureRedirect = "https://client.example.com/cb"
@@ -163,7 +164,7 @@ func newTokenFixture(t *testing.T) *tokenFixture {
 
 	client, secret, err := services.NewOAuthClientService(db).CreateClient("C1 Client", []string{fixtureRedirect}, &user.ID, "mcp")
 	require.NoError(t, err)
-	return &tokenFixture{db: db, router: router, user: user, appID: app.ID, client: client, clientSecret: secret, auth: mockAuthSvc}
+	return &tokenFixture{db: db, router: router, user: user, appID: app.ID, client: client, clientSecret: secret, auth: mockAuthSvc, api: apiInstance}
 }
 
 // code issues an authorization code bound to challenge (method S256 when

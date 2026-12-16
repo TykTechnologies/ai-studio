@@ -689,6 +689,9 @@ func (a *API) handleRegisterOAuthClient(c *gin.Context) {
 	if len(grantTypes) == 0 {
 		grantTypes = models.OAuthGrantTypesDefault
 	}
+	// The device grant is not offered here: it is for clients Studio
+	// provisions (znqr.32), not for self-registered ones, whose name is
+	// whatever they chose (device-code phishing, znqr.100).
 	for _, g := range grantTypes {
 		if !slices.Contains(models.OAuthGrantTypesDefault, g) {
 			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "Unsupported grant type " + strconv.Quote(g) + ". Supported grant types: authorization_code, refresh_token"})
@@ -1284,34 +1287,25 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 	codeVerifier := c.PostForm("code_verifier")
 	refreshToken := c.PostForm("refresh_token")
 
-	if grantType != "authorization_code" && grantType != "refresh_token" {
+	deviceCode := c.PostForm("device_code")
+
+	deviceGrant := grantType == services.DeviceCodeGrantType && deviceGrantAvailable()
+	if grantType != "authorization_code" && grantType != "refresh_token" && !deviceGrant {
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "unsupported_grant_type", ErrorDescription: "grant_type must be 'authorization_code' or 'refresh_token'"})
 		return
 	}
 
-	// client_secret_basic (RFC 6749 section 2.3.1): the client ID and secret,
-	// each form-urlencoded, in an Authorization: Basic header. A client uses
-	// one authentication method per request.
-	authMethod := "none"
-	if basicID, basicSecret, ok, err := clientSecretBasic(c.Request); err != nil {
-		invalidClient(c, "Malformed Basic client credentials.")
+	clientID, clientSecret, authMethod, ok := oauthClientCredentials(c, clientID, clientSecret)
+	if !ok {
 		return
-	} else if ok {
-		if clientSecret != "" {
-			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Use either client_secret_basic or client_secret_post, not both."})
-			return
-		}
-		if clientID != "" && clientID != basicID {
-			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "client_id does not match the Basic client credentials."})
-			return
-		}
-		clientID, clientSecret = basicID, basicSecret
-		authMethod = "client_secret_basic"
-	} else if clientSecret != "" {
-		authMethod = "client_secret_post"
 	}
 
-	if grantType == "refresh_token" {
+	if deviceGrant {
+		if deviceCode == "" || clientID == "" {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Missing required parameters: device_code, client_id"})
+			return
+		}
+	} else if grantType == "refresh_token" {
 		if refreshToken == "" || clientID == "" {
 			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Missing required parameters: refresh_token, client_id"})
 			return
@@ -1341,52 +1335,9 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 	tokens := services.NewOAuthTokenService(a.config.DB, appConf.OAuthAccessTokenTTL, appConf.OAuthRefreshTokenTTL).
 		WithEvents(a.service.EventBus)
 
-	oauthClientService := services.NewOAuthClientService(a.config.DB)
-	client, err := oauthClientService.GetClient(clientID)
-	if err != nil {
-		log.Printf("Token endpoint: Client not found %s: %v", clientID, err)
-		invalidClient(c, "Client authentication failed.")
+	client, ok := a.authenticateOAuthClient(c, "Token endpoint", clientID, clientSecret, authMethod)
+	if !ok {
 		return
-	}
-
-	// A public client (registered with none) never authenticates with a
-	// secret, and a confidential one always does, by either secret method:
-	// clients such as the MCP TypeScript SDK send Basic whatever they
-	// registered, because the metadata lists client_secret_basic
-	// (midsommar-clean-vhgj.184). One registered before 2.4 has no method
-	// stored and keeps the earlier behavior.
-	if client.TokenEndpointAuthMethod != "" && (authMethod == "none") != (client.TokenEndpointAuthMethod == "none") {
-		log.Printf("Token endpoint: client %s authenticated with %s, registered %s", clientID, authMethod, client.TokenEndpointAuthMethod)
-		invalidClient(c, "Client authentication failed (the client must use its registered token_endpoint_auth_method).")
-		return
-	}
-
-	// Check if this is a public client (no client secret required)
-	if oauthClientService.IsPublicClient(client) {
-		// Public client - no client secret required, but we still rely on PKCE
-		if clientSecret != "" {
-			log.Printf("Token endpoint: Public client %s provided unexpected client secret", clientID)
-			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Public clients should not provide client_secret."})
-			return
-		}
-	} else {
-		// Confidential client - client secret is required
-		if clientSecret == "" {
-			log.Printf("Token endpoint: Client secret not provided by client %s", clientID)
-			invalidClient(c, "Client authentication failed (missing secret).")
-			return
-		}
-		validSecret, err_validate := oauthClientService.ValidateClientSecret(client, clientSecret)
-		if err_validate != nil {
-			log.Printf("Token endpoint: Error validating client secret for %s: %v", clientID, err_validate)
-			invalidClient(c, "Client authentication failed.")
-			return
-		}
-		if !validSecret {
-			log.Printf("Token endpoint: Invalid client secret for %s", clientID)
-			invalidClient(c, "Client authentication failed (invalid secret).")
-			return
-		}
 	}
 
 	// RFC 6749 section 5.2: a grant the client did not register.
@@ -1395,8 +1346,12 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		return
 	}
 
-	if grantType == "refresh_token" {
+	switch grantType {
+	case "refresh_token":
 		a.refreshOAuthToken(c, tokens, clientID, refreshToken)
+		return
+	case services.DeviceCodeGrantType:
+		a.redeemDeviceCode(c, tokens, clientID, deviceCode)
 		return
 	}
 
@@ -1590,6 +1545,89 @@ func writeIssuedTokens(c *gin.Context, issued *services.IssuedTokens) {
 // endpoint: 401 invalid_client, with a WWW-Authenticate challenge for the
 // Basic scheme when the client authenticated with an Authorization: Basic
 // header, as RFC 6749 section 5.2 requires.
+// oauthClientCredentials reads the client's credentials: clientID and
+// clientSecret as posted, or client_secret_basic (RFC 6749 section 2.3.1:
+// the ID and secret, each form-urlencoded, in an Authorization: Basic
+// header). A client uses one authentication method per request. It answers
+// the request and reports false for credentials that do not parse or mix
+// methods.
+func oauthClientCredentials(c *gin.Context, clientID, clientSecret string) (string, string, string, bool) {
+	authMethod := "none"
+	if basicID, basicSecret, ok, err := clientSecretBasic(c.Request); err != nil {
+		invalidClient(c, "Malformed Basic client credentials.")
+		return "", "", "", false
+	} else if ok {
+		if clientSecret != "" {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Use either client_secret_basic or client_secret_post, not both."})
+			return "", "", "", false
+		}
+		if clientID != "" && clientID != basicID {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "client_id does not match the Basic client credentials."})
+			return "", "", "", false
+		}
+		clientID, clientSecret = basicID, basicSecret
+		authMethod = "client_secret_basic"
+	} else if clientSecret != "" {
+		authMethod = "client_secret_post"
+	}
+	return clientID, clientSecret, authMethod, true
+}
+
+// authenticateOAuthClient authenticates a client at the token and device
+// authorization endpoints (where names the endpoint in the log). It answers
+// the request and reports false when the client is unknown or fails.
+func (a *API) authenticateOAuthClient(c *gin.Context, where, clientID, clientSecret, authMethod string) (*models.OAuthClient, bool) {
+	oauthClientService := services.NewOAuthClientService(a.config.DB)
+	client, err := oauthClientService.GetClient(clientID)
+	if err != nil {
+		log.Printf("%s: Client not found %s: %v", where, clientID, err)
+		invalidClient(c, "Client authentication failed.")
+		return nil, false
+	}
+
+	// A public client (registered with none) never authenticates with a
+	// secret, and a confidential one always does, by either secret method:
+	// clients such as the MCP TypeScript SDK send Basic whatever they
+	// registered, because the metadata lists client_secret_basic
+	// (midsommar-clean-vhgj.184). One registered before 2.4 has no method
+	// stored and keeps the earlier behavior.
+	if client.TokenEndpointAuthMethod != "" && (authMethod == "none") != (client.TokenEndpointAuthMethod == "none") {
+		log.Printf(where+": client %s authenticated with %s, registered %s", clientID, authMethod, client.TokenEndpointAuthMethod)
+		invalidClient(c, "Client authentication failed (the client must use its registered token_endpoint_auth_method).")
+		return nil, false
+	}
+
+	// Check if this is a public client (no client secret required)
+	if oauthClientService.IsPublicClient(client) {
+		// Public client - no client secret required, but we still rely on PKCE
+		if clientSecret != "" {
+			log.Printf(where+": Public client %s provided unexpected client secret", clientID)
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Public clients should not provide client_secret."})
+			return nil, false
+		}
+	} else {
+		// Confidential client - client secret is required
+		if clientSecret == "" {
+			log.Printf(where+": Client secret not provided by client %s", clientID)
+			invalidClient(c, "Client authentication failed (missing secret).")
+			return nil, false
+		}
+		validSecret, err_validate := oauthClientService.ValidateClientSecret(client, clientSecret)
+		if err_validate != nil {
+			log.Printf(where+": Error validating client secret for %s: %v", clientID, err_validate)
+			invalidClient(c, "Client authentication failed.")
+			return nil, false
+		}
+		if !validSecret {
+			log.Printf(where+": Invalid client secret for %s", clientID)
+			invalidClient(c, "Client authentication failed (invalid secret).")
+			return nil, false
+		}
+	}
+
+	return client, true
+}
+
 func invalidClient(c *gin.Context, description string) {
 	if strings.HasPrefix(strings.ToLower(c.GetHeader("Authorization")), "basic ") {
 		c.Header("WWW-Authenticate", `Basic realm="oauth", charset="UTF-8"`)
@@ -1703,6 +1741,10 @@ func (a *API) handleOAuthMetadata(c *gin.Context) {
 		GrantTypesSupported:               []string{"authorization_code", "refresh_token"},
 		TokenEndpointAuthMethodsSupported: []string{"client_secret_post", "client_secret_basic", "none"},
 		CodeChallengeMethodsSupported:     []string{"S256"},
+	}
+	if deviceGrantAvailable() {
+		metadata.DeviceAuthorizationEndpoint = resolve("/oauth/device_authorization")
+		metadata.GrantTypesSupported = append(metadata.GrantTypesSupported, services.DeviceCodeGrantType)
 	}
 	c.JSON(http.StatusOK, metadata)
 }

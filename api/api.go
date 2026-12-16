@@ -499,6 +499,12 @@ func (a *API) setupRoutes() error {
 		oauthGroup.OPTIONS("/consent_details", a.handleGetConsentDetails)
 		oauthGroup.POST("/submit_consent", a.auth.AuthMiddleware(), refuseServiceAccount(), a.handleSubmitConsent)
 		oauthGroup.OPTIONS("/submit_consent", a.handleSubmitConsent)
+
+		// Device authorization grant (RFC 8628; Enterprise): the client's
+		// request. GET /oauth/device is the approval page (the SPA); its
+		// lookup and decision are under /auth/ below.
+		oauthGroup.POST("/device_authorization", a.authThrottle.perIP(limitOAuthPerIP), a.handleDeviceAuthorization)
+		oauthGroup.OPTIONS("/device_authorization", a.handleDeviceAuthorization)
 	}
 	// AS Metadata - public
 	public.GET("/.well-known/oauth-authorization-server", a.handleOAuthMetadata)
@@ -567,6 +573,11 @@ func (a *API) setupRoutes() error {
 	public.POST("/auth/resend-verification", local, a.handleResendVerification)
 	public.GET("/auth/config", a.handleGetConfig)
 	public.GET("/auth/features", a.handleFeatureSet)
+	// The device approval page's lookup and decision. They take the user's
+	// session cookie, so they stay out of /oauth/ (exempt from the CSRF
+	// guard): a cross-site page must not approve an attacker's user code.
+	public.GET("/auth/device_details", a.auth.AuthMiddleware(), refuseServiceAccount(), a.handleDeviceDetails)
+	public.POST("/auth/device_decision", a.auth.AuthMiddleware(), refuseServiceAccount(), a.handleDeviceDecision)
 
 	// Health and readiness endpoints (unauthenticated)
 	public.GET("/healthz", a.handleHealth)

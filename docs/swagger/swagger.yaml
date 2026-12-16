@@ -2054,6 +2054,65 @@ definitions:
             type: string
         type: object
     type: object
+  api.DeviceApp:
+    properties:
+      description:
+        type: string
+      id:
+        type: integer
+      name:
+        type: string
+    type: object
+  api.DeviceAuthorizationResponse:
+    properties:
+      device_code:
+        type: string
+      expires_in:
+        type: integer
+      interval:
+        type: integer
+      user_code:
+        type: string
+      verification_uri:
+        type: string
+      verification_uri_complete:
+        type: string
+    type: object
+  api.DeviceDecisionInput:
+    properties:
+      app_id:
+        type: integer
+      decision:
+        description: '"approve" or "deny"'
+        type: string
+      user_code:
+        type: string
+    required:
+    - decision
+    - user_code
+    type: object
+  api.DeviceDetailsResponse:
+    properties:
+      apps:
+        items:
+          $ref: '#/definitions/api.DeviceApp'
+        type: array
+      client_id:
+        type: string
+      client_name:
+        type: string
+      expires_at:
+        type: string
+      scope:
+        type: string
+      self_registered:
+        description: |-
+          SelfRegistered says the client registered itself (open dynamic
+          registration), so its name is whatever it chose. Such a client cannot
+          start a device sign-in (znqr.100); the page still says so, failing
+          safe, and it is false for a client Studio provisioned.
+        type: boolean
+    type: object
   api.EdgeListResponse:
     properties:
       data:
@@ -15534,6 +15593,57 @@ paths:
       summary: Console bootstrap configuration
       tags:
       - auth
+  /auth/device_decision:
+    post:
+      consumes:
+      - application/json
+      description: Approves a pending user code for one of the signed-in user's Apps,
+        or denies it (Enterprise). A code is decided once.
+      parameters:
+      - description: Decision
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.DeviceDecisionInput'
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: Approve or deny a device sign-in
+      tags:
+      - oauth
+  /auth/device_details:
+    get:
+      description: The client and the signed-in user's Apps for a pending user code
+        (Enterprise).
+      parameters:
+      - description: User code
+        in: query
+        name: user_code
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.DeviceDetailsResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: Device sign-in details
+      tags:
+      - oauth
   /auth/forgot-password:
     post:
       consumes:
@@ -26391,6 +26501,40 @@ paths:
       security:
       - BearerAuth: []
       summary: Get OAuth Consent Details
+      tags:
+      - oauth
+  /oauth/device_authorization:
+    post:
+      consumes:
+      - application/x-www-form-urlencoded
+      description: Starts a device authorization for a client registered for the device_code
+        grant (Enterprise).
+      parameters:
+      - description: Client ID
+        in: formData
+        name: client_id
+        required: true
+        type: string
+      - description: Requested scopes
+        in: formData
+        name: scope
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.DeviceAuthorizationResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+      summary: OAuth device authorization (RFC 8628)
       tags:
       - oauth
   /oauth/register_client:
