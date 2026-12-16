@@ -213,6 +213,41 @@ type failoverHarness struct {
 	primaryVendor     *fakeVendor
 	fallbackVendor    *fakeVendor
 	proxy             *Proxy
+
+	// timings: each request's stream timing (stream_landmarks.go), by the
+	// path it arrived on.
+	timingsMu sync.Mutex
+	timings   []pathTiming
+}
+
+type pathTiming struct {
+	path   string
+	timing *streamTiming
+}
+
+// withTimings starts each request's stream timing as it arrives, which the
+// streaming handlers record on (streamTimingOn), and keeps it for the test.
+func (h *failoverHarness) withTimings(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t := newStreamTiming(time.Now())
+		h.timingsMu.Lock()
+		h.timings = append(h.timings, pathTiming{r.URL.Path, t})
+		h.timingsMu.Unlock()
+		next.ServeHTTP(w, r.WithContext(withStreamTiming(r.Context(), t)))
+	})
+}
+
+// timingFor is the timing of the latest request whose path starts with
+// prefix, or nil.
+func (h *failoverHarness) timingFor(prefix string) *streamTiming {
+	h.timingsMu.Lock()
+	defer h.timingsMu.Unlock()
+	for i := len(h.timings) - 1; i >= 0; i-- {
+		if strings.HasPrefix(h.timings[i].path, prefix) {
+			return h.timings[i].timing
+		}
+	}
+	return nil
 }
 
 func newFailoverHarness(t *testing.T, servePrimary, serveFallback http.HandlerFunc, mutate func(primary, fallback *models.LLM)) *failoverHarness {
@@ -265,7 +300,7 @@ func newFailoverHarness(t *testing.T, servePrimary, serveFallback http.HandlerFu
 	require.NoError(t, p.loadResources())
 	h.proxy = p
 	// Handler, as Start, Studio embedders and the Microgateway serve it (request ids included).
-	srv := &http.Server{Handler: serveWithRecorder(p.Handler(), recorder)}
+	srv := &http.Server{Handler: h.withTimings(serveWithRecorder(p.Handler(), recorder))}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() {
 		// Shutdown (not Close) waits for in-flight handlers. A streaming inner

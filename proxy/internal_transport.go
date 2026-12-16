@@ -121,6 +121,7 @@ func (t *InternalRoutingTransport) RoundTrip(req *http.Request) (*http.Response,
 	req.Header.Set(hdrInternalHop, internalHopToken)
 	setInternalDeadline(req)
 	setLoopbackRequestIDs(req)
+	setLoopbackStreamTiming(req)
 	if t.thoughtSignatures {
 		if err := withThoughtSignaturesRestored(req); err != nil {
 			return nil, err

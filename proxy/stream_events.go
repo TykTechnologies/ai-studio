@@ -121,6 +121,10 @@ type eventFramer struct {
 	// jsonBody: the Content-Type is JSON, so a body whose first byte has
 	// not arrived is a JSON array (Google without alt=sse).
 	jsonBody bool
+	// scanned: how much of buf the SSE and NDJSON framers searched for an
+	// event's end without finding one, so a large event arriving in many
+	// reads is not searched again from its start each time.
+	scanned int
 }
 
 // newEventFramer frames a body of the given Content-Type; an unknown or
@@ -144,6 +148,98 @@ func newEventFramer(contentType string) *eventFramer {
 // feed adds b and returns the events it completed.
 func (f *eventFramer) feed(b []byte) []streamEvent {
 	f.buf = append(f.buf, b...)
+	return f.frame()
+}
+
+// feedView frames view, the part of a body the caller keeps that this
+// framer has not consumed yet, in place: nothing is copied or kept between
+// calls. It returns the events completed and how many bytes of view they
+// took; the next call starts at view[n:] of the body as it has grown. The
+// events' bytes are view's, so they are read before the body changes.
+func (f *eventFramer) feedView(view []byte) (events []streamEvent, n int) {
+	f.buf = view
+	events = f.frame()
+	n = len(view) - len(f.buf)
+	f.buf = nil
+	return events, n
+}
+
+// splitView cuts view, which starts at an event boundary, into its events'
+// bytes, the last one possibly without its terminator, without decoding
+// them (see event). The framer's state is left as it was.
+func (f *eventFramer) splitView(view []byte) [][]byte {
+	var out [][]byte
+	switch f.wire {
+	case wireSSE:
+		for len(view) > 0 {
+			end := sseEventEnd(view)
+			if end < 0 {
+				end = len(view)
+			}
+			out = append(out, view[:end])
+			view = view[end:]
+		}
+		return out
+	case wireNDJSON:
+		for len(view) > 0 {
+			end := bytes.IndexByte(view, '\n') + 1
+			if end == 0 {
+				end = len(view)
+			}
+			out = append(out, view[:end])
+			view = view[end:]
+		}
+		return out
+	}
+	// The JSON array and the event stream carry state across events: frame
+	// a copy of the framer forward.
+	g := *f
+	events, n := g.feedView(view)
+	for _, ev := range events {
+		out = append(out, ev.raw)
+	}
+	if n < len(view) {
+		out = append(out, view[n:])
+	}
+	return out
+}
+
+// event decodes one event's bytes from splitView.
+func (f *eventFramer) event(raw []byte) streamEvent {
+	switch f.wire {
+	case wireSSE:
+		name, data := parseSSEFields(raw)
+		return streamEvent{raw: raw, name: name, data: data}
+	case wireNDJSON:
+		return streamEvent{raw: raw, data: bytes.TrimSpace(raw)}
+	case wireJSONArray:
+		data := bytes.TrimLeft(raw, " \t\r\n,[")
+		data = bytes.TrimRight(data, " \t\r\n]")
+		return streamEvent{raw: raw, data: data}
+	case wireEventStream:
+		g := eventFramer{wire: wireEventStream, buf: raw}
+		if evs := g.eventStreamEvents(); len(evs) == 1 {
+			return evs[0]
+		}
+	}
+	return streamEvent{raw: raw, undecoded: true}
+}
+
+// terminated reports whether an event's bytes from splitView end as a whole
+// event does (an SSE blank line, an NDJSON newline); always true for the
+// other wires, whose events splitView only cuts whole.
+func (f *eventFramer) terminated(raw []byte) bool {
+	switch f.wire {
+	case wireSSE:
+		return sseEventEnd(raw) == len(raw)
+	case wireNDJSON:
+		return len(raw) > 0 && raw[len(raw)-1] == '\n'
+	}
+	return true
+}
+
+// frame releases the events f.buf completes.
+func (f *eventFramer) frame() []streamEvent {
 	if f.wire == wireUnknown {
 		trimmed := bytes.TrimLeft(f.buf, " \t\r\n")
 		if len(trimmed) == 0 {
@@ -211,6 +307,7 @@ func (f *eventFramer) flush() *streamEvent {
 		return nil
 	}
 	ev := &streamEvent{raw: f.buf}
+	f.scanned = 0
 	switch f.wire {
 	case wireSSE:
 		ev.name, ev.data = parseSSEFields(f.buf)
@@ -231,14 +328,19 @@ func (f *eventFramer) flush() *streamEvent {
 func (f *eventFramer) sseEvents() []streamEvent {
 	var out []streamEvent
 	for {
-		end := sseEventEnd(f.buf)
+		// A terminator ends at most 3 bytes into what was searched.
+		from := max(f.scanned-3, 0)
+		end := sseEventEnd(f.buf[from:])
 		if end < 0 {
+			f.scanned = len(f.buf)
 			return out
 		}
+		end += from
 		raw := f.buf[:end]
 		name, data := parseSSEFields(raw)
 		out = append(out, streamEvent{raw: raw, name: name, data: data})
 		f.buf = f.buf[end:]
+		f.scanned = 0
 	}
 }
 
@@ -262,10 +364,13 @@ func parseSSEFields(raw []byte) (string, []byte) {
 func (f *eventFramer) lineEvents() []streamEvent {
 	var out []streamEvent
 	for {
-		i := bytes.IndexByte(f.buf, '\n')
+		i := bytes.IndexByte(f.buf[f.scanned:], '\n')
 		if i < 0 {
+			f.scanned = len(f.buf)
 			return out
 		}
+		i += f.scanned
+		f.scanned = 0
 		raw := f.buf[:i+1]
 		out = append(out, streamEvent{raw: raw, data: bytes.TrimSpace(raw)})
 		f.buf = f.buf[i+1:]

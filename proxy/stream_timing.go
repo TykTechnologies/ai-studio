@@ -2,28 +2,67 @@ package proxy
 
 import (
 	"context"
+	"net/http"
+	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 )
 
-// streamTiming carries the per-request streaming latency landmarks needed by the
-// OpenTelemetry GenAI metrics. The two values are recorded in different places:
-// time-to-first-token is known in the chunk read loop, while time-per-output-token
-// additionally needs the completion token count, which only becomes available in
-// the analytics path (analyzeStreamingResponse -> AnalyzeCompletionResponse).
-// The struct is passed between them on the request context.
+// streamTiming carries the per-request streaming latency landmarks (TAS-135
+// LP1, stream_landmarks.go) for the OpenTelemetry GenAI metrics and the
+// performance analytics. They are taken in the chunk read loop and on the
+// writes to the caller, and read in the analytics path
+// (analyzeStreamingResponse -> AnalyzeCompletionResponse), which also has the
+// token counts. The struct is passed between them on the request context.
 //
-// firstChunkAt is stored as Unix nanoseconds in an atomic so the value is safe to
-// read from the analytics goroutine while the stream is still being drained.
+// Every landmark is Unix nanoseconds in an atomic, 0 while not taken, so the
+// analytics goroutine can read it while the stream is still being drained.
+//
+// On the gateway's own loopback hop (/ai/, /anthropic/ and the Bedrock bridge
+// reach the vendor through /llm/call/), the inner hop reads the provider and
+// the outer hop writes to the caller: the inner hop's timing links the outer
+// one (outer), whose caller landmarks and start are what the caller saw.
 type streamTiming struct {
-	start        time.Time
+	start time.Time
+
+	// firstChunkAt: the first read off the upstream, whatever it carries
+	// (the provider's first byte, aistudio.upstream.time_to_first_byte).
 	firstChunkAt atomic.Int64
+	// upstreamSentAt: the upstream request is sent.
+	upstreamSentAt atomic.Int64
+	// The provider side: the first upstream event carrying a token, the
+	// first carrying an answer token, and the last carrying a token.
+	providerFirstToken       atomic.Int64
+	providerFirstAnswerToken atomic.Int64
+	lastTokenAt              atomic.Int64
+	// The caller side: the first write to the caller carrying a token, and
+	// an answer token.
+	callerFirstToken       atomic.Int64
+	callerFirstAnswerToken atomic.Int64
+
+	// outer is the outer hop's timing when this is the inner loopback hop.
+	outer *streamTiming
+	// loopbackID registers this timing for an inner hop to link (outer hop
+	// only); see loopbackKey.
+	loopbackOnce sync.Once
+	loopbackID   string
 }
 
 type streamTimingKey struct{}
 
 func newStreamTiming(start time.Time) *streamTiming {
 	return &streamTiming{start: start}
+}
+
+// streamTimingOn is the timing a streaming handler records on: one already
+// on ctx, started when an earlier stage received the request, or a new one
+// started at start.
+func streamTimingOn(ctx context.Context, start time.Time) *streamTiming {
+	if t := streamTimingFrom(ctx); t != nil {
+		return t
+	}
+	return newStreamTiming(start)
 }
 
 func withStreamTiming(ctx context.Context, t *streamTiming) context.Context {
@@ -44,6 +83,48 @@ func (t *streamTiming) markFirstChunk(at time.Time) {
 		return
 	}
 	t.firstChunkAt.CompareAndSwap(0, at.UnixNano())
+}
+
+// markUpstreamSent records that the upstream request is being sent. A
+// failover attempt within one hop sends again; the latest send counts.
+func (t *streamTiming) markUpstreamSent(at time.Time) {
+	if t == nil {
+		return
+	}
+	t.upstreamSentAt.Store(at.UnixNano())
+}
+
+// markProvider records the provider landmarks for an upstream read (or
+// event run) carrying k at time at.
+func (t *streamTiming) markProvider(k tokenMask, at time.Time) {
+	if t == nil || k == 0 {
+		return
+	}
+	ns := at.UnixNano()
+	t.providerFirstToken.CompareAndSwap(0, ns)
+	if k&tokAnswer != 0 {
+		t.providerFirstAnswerToken.CompareAndSwap(0, ns)
+	}
+	t.lastTokenAt.Store(ns)
+}
+
+// markCaller records the caller landmarks for a write carrying k that has
+// gone out at time at.
+func (t *streamTiming) markCaller(k tokenMask, at time.Time) {
+	if t == nil || k == 0 {
+		return
+	}
+	ns := at.UnixNano()
+	t.callerFirstToken.CompareAndSwap(0, ns)
+	if k&tokAnswer != 0 {
+		t.callerFirstAnswerToken.CompareAndSwap(0, ns)
+	}
+}
+
+// callerDone reports that both caller landmarks are taken, so the caller's
+// writes need no more reading.
+func (t *streamTiming) callerDone() bool {
+	return t == nil || t.callerFirstAnswerToken.Load() != 0
 }
 
 // timeToFirstToken reports the latency from request start to the first chunk.
@@ -70,4 +151,101 @@ func (t *streamTiming) sinceFirstToken(end time.Time) (time.Duration, bool) {
 		return 0, false
 	}
 	return end.Sub(time.Unix(0, ns)), true
+}
+
+// streamLandmarkTimes is a snapshot of one request's landmarks, the caller
+// side taken from the outer hop when there is one. A zero time was not
+// measured.
+type streamLandmarkTimes struct {
+	// Start is when the gateway received the request (the outer hop's
+	// start on the loopback).
+	Start                    time.Time
+	UpstreamSentAt           time.Time
+	ProviderFirstByte        time.Time
+	ProviderFirstToken       time.Time
+	ProviderFirstAnswerToken time.Time
+	CallerFirstToken         time.Time
+	CallerFirstAnswerToken   time.Time
+	LastTokenAt              time.Time
+}
+
+// landmarks returns the request's landmarks; nil timing gives none.
+func (t *streamTiming) landmarks() streamLandmarkTimes {
+	if t == nil {
+		return streamLandmarkTimes{}
+	}
+	at := func(v *atomic.Int64) time.Time {
+		if ns := v.Load(); ns != 0 {
+			return time.Unix(0, ns)
+		}
+		return time.Time{}
+	}
+	caller := t
+	if t.outer != nil {
+		caller = t.outer
+	}
+	return streamLandmarkTimes{
+		Start:                    caller.start,
+		UpstreamSentAt:           at(&t.upstreamSentAt),
+		ProviderFirstByte:        at(&t.firstChunkAt),
+		ProviderFirstToken:       at(&t.providerFirstToken),
+		ProviderFirstAnswerToken: at(&t.providerFirstAnswerToken),
+		CallerFirstToken:         at(&caller.callerFirstToken),
+		CallerFirstAnswerToken:   at(&caller.callerFirstAnswerToken),
+		LastTokenAt:              at(&t.lastTokenAt),
+	}
+}
+
+// hdrInternalStreamTiming names the outer hop's timing to the inner hop of
+// the gateway's own loopback. It is trusted only with the hop token
+// (IsInternalHop) and never leaves for a vendor (stripLoopbackMarkers).
+const hdrInternalStreamTiming = "X-Tyk-Internal-Stream-Timing"
+
+// loopbackTimings holds the outer hops' timings by loopback key while their
+// requests run, for their inner hops to link. Both hops run in this process.
+var (
+	loopbackTimings   sync.Map // string -> *streamTiming
+	loopbackTimingSeq atomic.Uint64
+)
+
+// loopbackKey registers t for its inner hops and returns its key. The outer
+// hop releases it when it returns (releaseLoopback).
+func (t *streamTiming) loopbackKey() string {
+	t.loopbackOnce.Do(func() {
+		t.loopbackID = strconv.FormatUint(loopbackTimingSeq.Add(1), 36)
+		loopbackTimings.Store(t.loopbackID, t)
+	})
+	return t.loopbackID
+}
+
+// releaseLoopback forgets t's registration, if any.
+func (t *streamTiming) releaseLoopback() {
+	if t == nil {
+		return
+	}
+	t.loopbackOnce.Do(func() {}) // no registration from now on
+	if t.loopbackID != "" {
+		loopbackTimings.Delete(t.loopbackID)
+	}
+}
+
+// setLoopbackStreamTiming names the outer hop's timing, if it has one, on
+// a loopback request.
+func setLoopbackStreamTiming(req *http.Request) {
+	req.Header.Del(hdrInternalStreamTiming)
+	if t := streamTimingFrom(req.Context()); t != nil {
+		req.Header.Set(hdrInternalStreamTiming, t.loopbackKey())
+	}
+}
+
+// linkOuterTiming links t, an inner hop's timing, to the outer hop's named
+// in r, when r is the gateway's own loopback hop.
+func linkOuterTiming(r *http.Request, t *streamTiming) {
+	key := r.Header.Get(hdrInternalStreamTiming)
+	if t == nil || key == "" || !IsInternalHop(r) {
+		return
+	}
+	if outer, ok := loopbackTimings.Load(key); ok {
+		t.outer = outer.(*streamTiming)
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
@@ -214,6 +215,12 @@ func (p *Proxy) handleBedrockAnthropicMessagesStream(w http.ResponseWriter, r *h
 		respondWithAnthropicError(w, http.StatusInternalServerError, "api_error", "streaming not supported")
 		return
 	}
+	// As on /ai/ (handleChatCompletionStream): the caller landmarks on the
+	// Anthropic events written here, the provider's in the inner hop.
+	timing := streamTimingOn(r.Context(), time.Now())
+	defer timing.releaseLoopback()
+	r = r.WithContext(withStreamTiming(r.Context(), timing))
+	w = newCallerMarkWriter(w, timing, "text/event-stream", requestFilterFormatAnthropic)
 
 	relay := &loopbackRelay{}
 	output, err := p.newBedrockLoopbackClient(r, a).ConverseStream(bedrockLoopbackContext(r.Context(), r, relay), &bedrockruntime.ConverseStreamInput{
