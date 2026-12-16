@@ -187,3 +187,21 @@ func prepareAppBindingIndexes(db *gorm.DB) error {
 func ensureAppBindingIndexes(db *gorm.DB) error {
 	return db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_app_token_bindings_one_client ON app_token_bindings (app_id) WHERE kind = 'token_client'").Error
 }
+
+// OAuthClientAgentApp returns the Agent App a client of Studio's OAuth
+// server is bound to (an approved oauth_client binding on an App of kind
+// agent), with no relations loaded; gorm.ErrRecordNotFound when it has
+// none. An ID-JAG token (AccessTokenGrantIDJAG) is valid for this App only.
+// The App may be inactive or its agent suspended: the caller checks.
+func OAuthClientAgentApp(db *gorm.DB, clientID string) (*App, error) {
+	var app App
+	err := db.Joins("JOIN app_token_bindings ON app_token_bindings.app_id = apps.id").
+		Where("app_token_bindings.kind = ? AND app_token_bindings.client_id = ? AND app_token_bindings.approval_status = ?",
+			AppBindingOAuthClient, clientID, TokenBindingApproved).
+		Where("apps.kind = ?", AppKindAgent).
+		First(&app).Error
+	if err != nil {
+		return nil, err
+	}
+	return &app, nil
+}

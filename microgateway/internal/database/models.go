@@ -791,6 +791,11 @@ type AccessTokenEdge struct {
 	AppID          uint      `gorm:"index" json:"app_id"` // App selected at consent; 0 means unbound and authorises nothing
 	Scope          string    `gorm:"type:varchar(255)" json:"scope"`
 	ExpiresAt      time.Time `gorm:"not null" json:"expires_at"`
+	// Grant and Identity are the hub's AccessToken.Grant and Identity: an
+	// ID-JAG token ("id_jag") is valid for the Agent App bound to its
+	// client, and Identity holds the subject and actors it carried.
+	Grant    string `gorm:"column:grant_type;type:varchar(32);not null;default:''" json:"grant"`
+	Identity string `gorm:"type:text;not null;default:''" json:"identity"`
 }
 
 // AppTool represents the many-to-many relationship between apps and tools

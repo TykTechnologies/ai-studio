@@ -110,6 +110,26 @@ func TestResolveAgentHook(t *testing.T) {
 	})
 }
 
+// znqr.39: the OAuthClientAgent hook names the Agent App an oauth_client
+// binding of the registry names, so an ID-JAG token is valid for that App
+// only; an unbound client has none.
+func TestOAuthClientAgentHook(t *testing.T) {
+	reg := agentregistry.New([]*pb.AgentAppConfig{
+		{AppId: 20, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{
+			{Kind: models.AppBindingOAuthClient, Value: "mcp-client"},
+			{Kind: models.AppBindingTokenClient, IssuerId: 4, Value: "token-client"},
+		}},
+	})
+	hook := newOAuthClientAgentHook(func() *agentregistry.Registry { return reg })
+	appID, ok := hook("mcp-client")
+	assert.True(t, ok)
+	assert.EqualValues(t, 20, appID)
+	_, ok = hook("token-client")
+	assert.False(t, ok, "a token client binding is not an OAuth client binding")
+	_, ok = hook("unbound")
+	assert.False(t, ok)
+}
+
 // endpointKeyGateway validates every App key as appID.
 type endpointKeyGateway struct {
 	services.GatewayServiceInterface

@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
@@ -270,4 +271,29 @@ func TestOAuthTokensRevokedHandler(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, a.db.Unscoped().Model(&database.AccessTokenEdge{}).Count(&count).Error)
 	assert.EqualValues(t, 1, count, "the revoked token is deleted, not soft-deleted")
+}
+
+// TAS-84 znqr.39: an ID-JAG token keeps its grant and identity through the
+// lookup, the store and the adapter, so the credential validator applies
+// the grant's App check and records the subject.
+func TestAccessTokenLookup_KeepsTheGrantAndIdentity(t *testing.T) {
+	token := mintedToken(7)
+	const identity = `{"subject":{"id":"alice-sub","verification":"verified"}}`
+	hub := &fakeTokenHub{answer: func(hash string) (*pb.AccessTokenValidationResponse, error) {
+		resp := validAnswer(hash, 51)
+		resp.Token.Grant = models.AccessTokenGrantIDJAG
+		resp.Token.Identity = identity
+		return resp, nil
+	}}
+	a := newLookupAdapter(t, hub)
+
+	at, err := a.GetValidAccessTokenByToken(token)
+	require.NoError(t, err)
+	assert.Equal(t, models.AccessTokenGrantIDJAG, at.Grant)
+	assert.Equal(t, identity, at.Identity)
+
+	var stored database.AccessTokenEdge
+	require.NoError(t, a.db.Where("token_hash = ?", tokenHashOf(token)).First(&stored).Error)
+	assert.Equal(t, models.AccessTokenGrantIDJAG, stored.Grant)
+	assert.Equal(t, identity, stored.Identity)
 }

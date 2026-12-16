@@ -88,6 +88,12 @@ describe("issuer helpers", () => {
     expect(kept.subject_mode).toBe("never");
   });
 
+  it("keeps the ID-JAG flag, off unless set (znqr.39)", () => {
+    expect(issuerBody(issuerDraft(null)).accept_id_jag).toBe(false);
+    expect(issuerBody(issuerDraft(storedIssuer)).accept_id_jag).toBe(false);
+    expect(issuerBody(issuerDraft({ ...storedIssuer, accept_id_jag: true })).accept_id_jag).toBe(true);
+  });
+
   it("validates the slug, header names and unchosen secrets", () => {
     const d = { ...issuerDraft(null), name: "x", slug: "Bad Slug", issuer_url: "https://i", audience: "api://gw", request_headers: [{ name: "", value: "v" }, { name: "A", value: "$SECRET/" }] };
     expect(Object.keys(validateIssuer(d)).sort()).toEqual(["header_0", "header_1", "slug"]);

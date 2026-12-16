@@ -251,3 +251,71 @@ func TestControlServer_ValidateAccessToken(t *testing.T) {
 		assert.Nil(t, resp)
 	})
 }
+
+// TAS-84 znqr.39 (R5): an ID-JAG token is valid for the Agent App its
+// client is bound to, though its user (the subject) does not own the App,
+// and carries its grant and identity to the edge. It is refused once the
+// binding goes or the Agent is suspended; a token of an unknown grant is
+// refused.
+func TestControlServer_ValidateAccessToken_IDJAG(t *testing.T) {
+	server, db := licensedTestServer(t, 1)
+	_, err := server.RegisterEdge(edgeCtx("default"), &pb.EdgeRegistrationRequest{EdgeId: "edge-d", EdgeNamespace: "default", Version: "1.0.0"})
+	require.NoError(t, err)
+
+	owner := models.User{Email: "agent-owner@example.com", Name: "Owner"}
+	alice := models.User{Email: "alice-subject@example.com", Name: "Alice"}
+	require.NoError(t, db.Create(&owner).Error)
+	require.NoError(t, db.Create(&alice).Error)
+	require.NoError(t, db.Create(&models.OAuthClient{ClientID: "agent-client", ClientSecret: "hashed", ClientName: "Agent client",
+		TokenEndpointAuthMethod: "client_secret_basic"}).Error)
+	agent := &models.App{Name: "Support bot", UserID: owner.ID, IsActive: true, Kind: models.AppKindAgent}
+	require.NoError(t, db.Create(agent).Error)
+	binding := &models.AppTokenBinding{AppID: agent.ID, Kind: models.AppBindingOAuthClient, ClientID: "agent-client", ApprovalStatus: models.TokenBindingApproved}
+	require.NoError(t, db.Create(binding).Error)
+
+	const identity = `{"subject":{"iss":"https://acme.okta.com","id":"alice-sub","verification":"verified"}}`
+	mint := func(t *testing.T, raw, grant string) string {
+		t.Helper()
+		appID := agent.ID
+		require.NoError(t, db.Create(&models.AccessToken{Token: models.HashOAuthSecret(raw), ClientID: "agent-client", UserID: alice.ID,
+			Scope: "mcp", ExpiresAt: time.Now().Add(time.Hour), AppID: &appID, Grant: grant, Identity: identity}).Error)
+		return edgeHash(raw)
+	}
+	validate := func(t *testing.T, hash string) *pb.AccessTokenValidationResponse {
+		t.Helper()
+		resp, err := server.ValidateAccessToken(edgeCtx("default"), &pb.AccessTokenValidationRequest{TokenHash: hash, EdgeId: "edge-d"})
+		require.NoError(t, err)
+		return resp
+	}
+
+	idjag := mint(t, "id-jag-token", models.AccessTokenGrantIDJAG)
+	resp := validate(t, idjag)
+	require.True(t, resp.Valid, resp.ErrorMessage)
+	assert.Equal(t, uint32(alice.ID), resp.Token.UserId)
+	assert.Equal(t, uint32(agent.ID), resp.Token.AppId)
+	assert.Equal(t, models.AccessTokenGrantIDJAG, resp.Token.Grant)
+	assert.JSONEq(t, identity, resp.Token.Identity)
+
+	// The same App with a consented token of Alice's: she does not own it.
+	consented := mint(t, "consented-token", "")
+	resp = validate(t, consented)
+	assert.False(t, resp.Valid)
+	assert.Contains(t, resp.ErrorMessage, "not owned by its user")
+
+	unknown := mint(t, "unknown-grant-token", "future_grant")
+	resp = validate(t, unknown)
+	assert.False(t, resp.Valid)
+	assert.Contains(t, resp.ErrorMessage, "grant is not supported")
+
+	require.NoError(t, db.Model(agent).Update("agent_status", models.AgentStatusSuspended).Error)
+	resp = validate(t, idjag)
+	assert.False(t, resp.Valid)
+	assert.Contains(t, resp.ErrorMessage, "suspended or revoked")
+	require.NoError(t, db.Model(agent).Update("agent_status", models.AgentStatusActive).Error)
+	require.True(t, validate(t, idjag).Valid)
+
+	require.NoError(t, db.Delete(binding).Error)
+	resp = validate(t, idjag)
+	assert.False(t, resp.Valid)
+	assert.Contains(t, resp.ErrorMessage, "no longer bound")
+}

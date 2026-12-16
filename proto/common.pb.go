@@ -2892,8 +2892,19 @@ type AccessTokenConfig struct {
 	UpdatedAt      *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 	TokenHash      string                 `protobuf:"bytes,9,opt,name=token_hash,json=tokenHash,proto3" json:"token_hash,omitempty"` // SHA-256 hash for O(1) lookup on edge (no decryption needed)
 	AppId          uint32                 `protobuf:"varint,10,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`           // App selected at consent; the token is authorised against this app's tools (0 = unbound, authorises nothing)
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// grant is how the token was obtained: "" (authorization code, refresh,
+	// device: app_id is the user's App) or "id_jag" (an ID-JAG, contract R5:
+	// app_id is the Agent App bound to client_id, and the token is valid only
+	// while that binding holds). An edge that does not know this field checks
+	// the token as a consented one (app_id owned by user_id), so it refuses an
+	// ID-JAG token or grants the same App; never more.
+	Grant string `protobuf:"bytes,11,opt,name=grant,proto3" json:"grant,omitempty"`
+	// identity is the identity an ID-JAG carried, as JSON
+	// (models.AccessTokenIdentity: subject, actor, prior_actors); "" for the
+	// other grants.
+	Identity      string `protobuf:"bytes,12,opt,name=identity,proto3" json:"identity,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AccessTokenConfig) Reset() {
@@ -2994,6 +3005,20 @@ func (x *AccessTokenConfig) GetAppId() uint32 {
 		return x.AppId
 	}
 	return 0
+}
+
+func (x *AccessTokenConfig) GetGrant() string {
+	if x != nil {
+		return x.Grant
+	}
+	return ""
+}
+
+func (x *AccessTokenConfig) GetIdentity() string {
+	if x != nil {
+		return x.Identity
+	}
+	return ""
 }
 
 // ConfigurationSnapshot represents a complete configuration state
@@ -5009,7 +5034,7 @@ const file_proto_common_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xff\x02\n" +
+	"updated_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xb1\x03\n" +
 	"\x11AccessTokenConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12'\n" +
 	"\x0ftoken_encrypted\x18\x02 \x01(\tR\x0etokenEncrypted\x12\x1b\n" +
@@ -5025,7 +5050,9 @@ const file_proto_common_proto_rawDesc = "" +
 	"\n" +
 	"token_hash\x18\t \x01(\tR\ttokenHash\x12\x15\n" +
 	"\x06app_id\x18\n" +
-	" \x01(\rR\x05appId\"\xfc\r\n" +
+	" \x01(\rR\x05appId\x12\x14\n" +
+	"\x05grant\x18\v \x01(\tR\x05grant\x12\x1a\n" +
+	"\bidentity\x18\f \x01(\tR\bidentity\"\xfc\r\n" +
 	"\x15ConfigurationSnapshot\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12+\n" +
 	"\x04llms\x18\x02 \x03(\v2\x17.microgateway.LLMConfigR\x04llms\x12+\n" +

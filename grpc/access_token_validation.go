@@ -85,8 +85,11 @@ func (s *ControlServer) ValidateAccessToken(ctx context.Context, req *pb.AccessT
 	if !app.IsActive {
 		return refused(services.AppInactiveMessage)
 	}
-	if app.UserID != token.UserID {
-		return refused("the access token's app is not owned by its user")
+	if msg, err := accessTokenAppRefusal(s.db.WithContext(ctx), &token, &app); err != nil {
+		log.Error().Err(err).Uint("token_id", token.ID).Msg("Agent binding lookup for an access token failed")
+		return nil, status.Error(codes.Internal, "access token validation failed")
+	} else if msg != "" {
+		return refused(msg)
 	}
 
 	var user models.User
@@ -126,6 +129,8 @@ func (s *ControlServer) ValidateAccessToken(ctx context.Context, req *pb.AccessT
 			ExpiresAt: timestamppb.New(token.ExpiresAt),
 			CreatedAt: timestamppb.New(token.CreatedAt),
 			UpdatedAt: timestamppb.New(token.UpdatedAt),
+			Grant:     token.Grant,
+			Identity:  token.Identity,
 		},
 		App: s.convertAppToProto(&app),
 		Client: &pb.OAuthClientConfig{
@@ -140,4 +145,33 @@ func (s *ControlServer) ValidateAccessToken(ctx context.Context, req *pb.AccessT
 			UpdatedAt:        timestamppb.New(client.UpdatedAt),
 		},
 	}, nil
+}
+
+// accessTokenAppRefusal says why token may not be used as app, or "". A
+// consented token (authorization code, refresh, device grant) is valid for
+// an App its user owns. An ID-JAG token is valid for the Agent App its
+// client is bound to, while the binding holds and the agent is active
+// (contract R5); its user is the subject, not the App's owner. A token of
+// a grant this hub does not know is refused.
+func accessTokenAppRefusal(db *gorm.DB, token *models.AccessToken, app *models.App) (string, error) {
+	switch token.Grant {
+	case "":
+		if app.UserID != token.UserID {
+			return "the access token's app is not owned by its user", nil
+		}
+		return "", nil
+	case models.AccessTokenGrantIDJAG:
+		agent, err := models.OAuthClientAgentApp(db, token.ClientID)
+		if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && agent.ID != app.ID) {
+			return "the access token's client is no longer bound to its Agent", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if !app.AgentUsable() {
+			return "the access token's Agent is suspended or revoked", nil
+		}
+		return "", nil
+	}
+	return "the access token's grant is not supported", nil
 }

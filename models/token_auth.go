@@ -78,6 +78,12 @@ type TokenIssuer struct {
 
 	Enabled bool `json:"enabled" gorm:"not null"`
 
+	// AcceptIDJAG trusts the issuer's ID-JAGs at Studio's OAuth server
+	// (the jwt-bearer grant, contract rule R5): an ID-JAG it signed for
+	// Studio gets an access token for its subject's Studio user, acting
+	// through the requesting client's Agent. Off by default; Enterprise.
+	AcceptIDJAG bool `json:"accept_id_jag" gorm:"not null;default:false"`
+
 	// User resolution (contract R12). A verified subject of this issuer is
 	// the Studio user linked to it in user_external_identities (its subject
 	// id: sub, or oid for Entra; never the email or the client id).

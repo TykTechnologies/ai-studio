@@ -48,7 +48,8 @@ func TestIdentityBuilders(t *testing.T) {
 	})
 
 	t.Run("Studio OAuth token: the consenting user and the client (R6)", func(t *testing.T) {
-		id := oauthIdentity(app, 118, "mcp-client")
+		id, err := oauthIdentity(app, 118, "mcp-client", nil)
+		require.NoError(t, err)
 		assert.Equal(t, AuthMethodOAuth, id.Method)
 		assert.Equal(t, authidentity.CredentialOAuthOpaque, id.CredentialType)
 		assert.Equal(t, uint(118), id.UserID)
@@ -57,6 +58,37 @@ func TestIdentityBuilders(t *testing.T) {
 		assert.Nil(t, id.Actor, "the client is never the actor implicitly")
 		assert.Equal(t, authidentity.AssuranceDelegated, id.Assurance())
 		assert.Equal(t, "mcp-client", id.ActingAgent(), "acting_agent falls back to the client")
+	})
+
+	t.Run("ID-JAG token: the ID-JAG's subject and actors (R5, R2)", func(t *testing.T) {
+		stored := `{"subject":{"iss":"https://idp.example","id":"alice-sub","verification":"verified","acr":"mfa"},` +
+			`"actor":{"iss":"https://idp.example","id":"bot","verification":"verified"},` +
+			`"prior_actors":[{"iss":"https://idp.example","id":"orchestrator","verification":"verified"}]}`
+		id, err := oauthIdentity(app, 118, "mcp-client", &models.AccessToken{Grant: models.AccessTokenGrantIDJAG, Identity: stored})
+		require.NoError(t, err)
+		assert.Equal(t, uint(118), id.UserID, "the subject's Studio user (R12)")
+		assert.Equal(t, "alice-sub", id.Subject.ID)
+		assert.Equal(t, "https://idp.example", id.Subject.Issuer)
+		assert.Equal(t, "mfa", id.Subject.ACR)
+		assert.True(t, id.Subject.Verified())
+		assert.Equal(t, "bot", id.Actor.ID)
+		require.Len(t, id.PriorActors, 1)
+		assert.Equal(t, "orchestrator", id.PriorActors[0].ID)
+		assert.Equal(t, "mcp-client", id.Client.ID)
+		assert.Equal(t, 2, id.DelegationDepth())
+		assert.Equal(t, authidentity.AssuranceDelegated, id.Assurance())
+	})
+
+	t.Run("ID-JAG token without a usable identity is an error, never another subject", func(t *testing.T) {
+		for name, stored := range map[string]string{
+			"not JSON":           "{",
+			"empty":              "",
+			"no subject":         `{"actor":{"id":"bot","verification":"verified"}}`,
+			"unverified subject": `{"subject":{"id":"alice","verification":"declared"}}`,
+		} {
+			_, err := oauthIdentity(app, 118, "mcp-client", &models.AccessToken{Grant: models.AccessTokenGrantIDJAG, Identity: stored})
+			assert.Error(t, err, name)
+		}
 	})
 
 	t.Run("auth plugin: subject and actor declared, key level", func(t *testing.T) {

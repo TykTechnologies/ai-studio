@@ -140,6 +140,8 @@ func (l *accessTokenLookup) store(resp *pb.AccessTokenValidationResponse) (*data
 		AppID:     uint(t.AppId),
 		Scope:     t.Scope,
 		ExpiresAt: t.ExpiresAt.AsTime(),
+		Grant:     t.Grant,
+		Identity:  t.Identity,
 	}
 	err := l.db.Transaction(func(tx *gorm.DB) error {
 		// A row under the same unique key but another ID is stale.

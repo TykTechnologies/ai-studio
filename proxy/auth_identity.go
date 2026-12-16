@@ -3,6 +3,8 @@ package proxy
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -46,7 +48,13 @@ func appKeyIdentity(app *models.App, cred *models.Credential) *AuthIdentity {
 // oauthIdentity is the identity of a request authenticated by a Studio
 // OAuth access token (rule R6): the consenting user is the subject,
 // verified, and the OAuth client is the client.
-func oauthIdentity(app *models.App, userID uint, clientID string) *AuthIdentity {
+//
+// A token issued for an ID-JAG (rule R5) carries the identity the ID-JAG
+// did: the subject is (its iss, sub), verified, resolved to userID (R12),
+// and its act claim gives the actor and prior actors (R2). A token whose
+// stored identity does not decode, or names no subject, is an error: it is
+// refused rather than recorded as someone else.
+func oauthIdentity(app *models.App, userID uint, clientID string, token *models.AccessToken) (*AuthIdentity, error) {
 	id := &AuthIdentity{Method: AuthMethodOAuth}
 	id.AppID = app.ID
 	id.UserID = userID
@@ -55,7 +63,20 @@ func oauthIdentity(app *models.App, userID uint, clientID string) *AuthIdentity 
 	if clientID != "" {
 		id.Client = &authidentity.Client{ID: clientID}
 	}
-	return id
+	if token == nil || token.Grant != models.AccessTokenGrantIDJAG {
+		return id, nil
+	}
+	var stored models.AccessTokenIdentity
+	if err := json.Unmarshal([]byte(token.Identity), &stored); err != nil {
+		return nil, fmt.Errorf("the ID-JAG token's identity does not decode: %w", err)
+	}
+	if !stored.Subject.Verified() {
+		return nil, errors.New("the ID-JAG token's identity names no verified subject")
+	}
+	id.Subject = stored.Subject
+	id.Actor = stored.Actor
+	id.PriorActors = stored.PriorActors
+	return id, nil
 }
 
 // pluginIdentity is the identity of a request an auth plugin authenticated.

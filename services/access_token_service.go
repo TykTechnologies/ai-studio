@@ -30,6 +30,10 @@ type CreateAccessTokenArgs struct {
 	// FamilyID is the token family (OAuthTokenService) the token belongs
 	// to, so a reused code or refresh token revokes it.
 	FamilyID string
+	// Grant and Identity are stored as models.AccessToken.Grant and
+	// Identity (an ID-JAG token; "" otherwise).
+	Grant    string
+	Identity string
 }
 
 // AccessTokenPrefix starts every access token CreateAccessToken mints. An
@@ -58,6 +62,8 @@ func (s *AccessTokenService) CreateAccessToken(args CreateAccessTokenArgs) (*mod
 		ExpiresAt: time.Now().Add(args.ExpiresIn),
 		AppID:     args.AppID,
 		FamilyID:  args.FamilyID,
+		Grant:     args.Grant,
+		Identity:  args.Identity,
 	}
 
 	if err := s.db.Create(accessToken).Error; err != nil {
