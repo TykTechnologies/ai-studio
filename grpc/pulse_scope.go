@@ -20,12 +20,19 @@ import (
 // for. Deleted objects still count as theirs, so an edge's backlog for an
 // App deleted meanwhile is kept. A record naming no object (ID 0) is kept.
 // Dropped records are not refused: the edge would only send them again.
+// The router id of an attempt (TAS-135 LP4) only attributes the record, so a
+// router outside the namespace, or one of an unknown kind, clears the id
+// instead of dropping the record.
 func (s *ControlServer) scopePulseRecords(ctx context.Context, namespace string, req *pb.AnalyticsPulse) error {
 	apps, llms, tools := idSet{}, idSet{}, idSet{}
+	modelRouters, semanticRouters := idSet{}, idSet{}
 	for _, e := range req.AnalyticsEvents {
 		apps.add(e.AppId)
 		llms.add(e.LlmId)
 		llms.add(e.FailoverFromLlmId)
+		if routers := routersOfKind(e.RouterKind, modelRouters, semanticRouters); routers != nil {
+			routers.add(e.GetRouterId())
+		}
 	}
 	for _, e := range req.ComplianceEvents {
 		apps.add(e.AppId)
@@ -37,10 +44,26 @@ func (s *ControlServer) scopePulseRecords(ctx context.Context, namespace string,
 	for _, c := range []struct {
 		ids   idSet
 		model any
-	}{{apps, &models.App{}}, {llms, &models.LLM{}}, {tools, &models.Tool{}}} {
+	}{{apps, &models.App{}}, {llms, &models.LLM{}}, {tools, &models.Tool{}},
+		{modelRouters, &models.ModelRouter{}}, {semanticRouters, &models.SemanticRouter{}}} {
 		if err := s.markInNamespace(ctx, namespace, c.model, c.ids); err != nil {
 			return err
 		}
+	}
+
+	cleared := 0
+	for _, e := range req.AnalyticsEvents {
+		if e.GetRouterId() == 0 {
+			continue
+		}
+		if routers := routersOfKind(e.RouterKind, modelRouters, semanticRouters); routers == nil || !routers.ok(e.GetRouterId()) {
+			e.RouterId = nil
+			cleared++
+		}
+	}
+	if cleared > 0 {
+		logger.Log.Warn().Str("edge_id", req.EdgeId).Str("namespace", namespace).Int("cleared", cleared).
+			Msg("Analytics pulse router ids outside the edge's namespace or of an unknown kind; router id discarded")
 	}
 
 	total := len(req.AnalyticsEvents) + len(req.ComplianceEvents) + len(req.ToolCalls)
@@ -54,6 +77,17 @@ func (s *ControlServer) scopePulseRecords(ctx context.Context, namespace string,
 	if dropped := total - len(req.AnalyticsEvents) - len(req.ComplianceEvents) - len(req.ToolCalls); dropped > 0 {
 		logger.Log.Warn().Str("edge_id", req.EdgeId).Str("namespace", namespace).Int("dropped", dropped).
 			Msg("Analytics pulse records for Apps, LLMs or tools outside the edge's namespace; discarded")
+	}
+	return nil
+}
+
+// routersOfKind is the id set for a router kind, nil for an unknown kind.
+func routersOfKind(kind string, modelRouters, semanticRouters idSet) idSet {
+	switch kind {
+	case "model_router":
+		return modelRouters
+	case "semantic_router":
+		return semanticRouters
 	}
 	return nil
 }

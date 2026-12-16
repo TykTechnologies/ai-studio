@@ -18,13 +18,19 @@ import (
 // TAS-135 LP4: an edge sends a request's performance timings and attempt
 // markers with its event, and the hub stores them on the chat record and
 // proxy log. An older edge sends none, and every column stays NULL (never
-// 0); untrusted values out of range are dropped. Postgres in CI (_Postgres).
+// 0); untrusted values out of range are dropped, and so is a router id outside
+// the edge's namespace or without a known router kind. Postgres in CI
+// (_Postgres).
 func TestEdgePulse_Performance_Postgres(t *testing.T) {
 	forEachPulseDB(t, func(t *testing.T, db *gorm.DB) {
 		server := setupControlServer(t, db)
 		t.Cleanup(server.Stop)
 		app := models.App{Name: "edge app"}
 		require.NoError(t, db.Create(&app).Error)
+		ownRouter := models.ModelRouter{Name: "own", Slug: "own", Namespace: "default"}
+		otherRouter := models.ModelRouter{Name: "other", Slug: "other", Namespace: "team-b"}
+		require.NoError(t, db.Create(&ownRouter).Error)
+		require.NoError(t, db.Create(&otherRouter).Error)
 
 		event := func(gatewayID string) *pb.AnalyticsEvent {
 			return &pb.AnalyticsEvent{RequestId: gatewayID, GatewayRequestId: gatewayID, AppId: uint32(app.ID), LlmId: 1,
@@ -33,6 +39,7 @@ func TestEdgePulse_Performance_Postgres(t *testing.T) {
 		}
 		// Request ids in the shape requestid mints, so the hub keeps them.
 		const newID, oldID, oddID = "01J0000000000000000000NEW1", "01J0000000000000000000OLD1", "01J0000000000000000000ODD1"
+		const otherNSID, noKindID = "01J0000000000000000000OTH1", "01J0000000000000000000NOK1"
 		stream := event(newID)
 		stream.Streaming = protobuf.Bool(true)
 		stream.TtftMs, stream.FirstAnswerMs, stream.ProviderTtftMs = protobuf.Int64(120), protobuf.Int64(150), protobuf.Int64(100)
@@ -41,7 +48,8 @@ func TestEdgePulse_Performance_Postgres(t *testing.T) {
 		stream.OverheadTranslateMs, stream.OverheadResponseMs = protobuf.Int64(2), protobuf.Int64(5)
 		stream.AttemptRequestedModel = protobuf.String("gpt-4o-mini")
 		stream.GatewayRefused = protobuf.Bool(false)
-		stream.RouterId = protobuf.Uint32(7)
+		stream.RouterKind = "model_router"
+		stream.RouterId = protobuf.Uint32(uint32(ownRouter.ID))
 
 		old := event(oldID) // an older edge: no performance fields
 
@@ -51,9 +59,15 @@ func TestEdgePulse_Performance_Postgres(t *testing.T) {
 		odd.AttemptRequestedModel = protobuf.String(strings.Repeat("m", maxEdgeRequestedModel+1))
 		odd.RouterId = protobuf.Uint32(0)
 
+		otherNS := event(otherNSID) // another namespace's router
+		otherNS.RouterKind = "model_router"
+		otherNS.RouterId = protobuf.Uint32(uint32(otherRouter.ID))
+		noKind := event(noKindID) // a router id without a router kind
+		noKind.RouterId = protobuf.Uint32(uint32(ownRouter.ID))
+
 		resp, err := server.SendAnalyticsPulse(edgeCtx("default"), &pb.AnalyticsPulse{
-			EdgeId: "edge-1", EdgeNamespace: "default", SequenceNumber: 1, TotalRecords: 3,
-			AnalyticsEvents: []*pb.AnalyticsEvent{stream, old, odd},
+			EdgeId: "edge-1", EdgeNamespace: "default", SequenceNumber: 1, TotalRecords: 5,
+			AnalyticsEvents: []*pb.AnalyticsEvent{stream, old, odd, otherNS, noKind},
 		})
 		require.NoError(t, err)
 		require.True(t, resp.Success)
@@ -72,7 +86,7 @@ func TestEdgePulse_Performance_Postgres(t *testing.T) {
 			for _, x := range l {
 				logs[x.RequestID] = x
 			}
-			return len(recs) == 3 && len(logs) == 3
+			return len(recs) == 5 && len(logs) == 5
 		}, 5*time.Second, 20*time.Millisecond)
 
 		ms := func(v int64) *int64 { return &v }
@@ -98,7 +112,7 @@ func TestEdgePulse_Performance_Postgres(t *testing.T) {
 			assert.False(t, *l.GatewayRefused)
 		}
 		if assert.NotNil(t, l.RouterID) {
-			assert.Equal(t, uint(7), *l.RouterID)
+			assert.Equal(t, ownRouter.ID, *l.RouterID)
 		}
 
 		// An older edge: every column NULL, the end-to-end latency kept.
@@ -122,5 +136,11 @@ func TestEdgePulse_Performance_Postgres(t *testing.T) {
 		assert.Equal(t, ms(40), rec.ProviderMS)
 		assert.Nil(t, l.RequestedModel, "an over-long model name is dropped")
 		assert.Nil(t, l.RouterID, "router id 0 is no router")
+
+		// A router id the edge may not attribute to: the id is dropped, the
+		// record kept.
+		assert.Nil(t, logs[otherNSID].RouterID, "another namespace's router is dropped")
+		assert.Equal(t, "model_router", logs[otherNSID].RouterKind)
+		assert.Nil(t, logs[noKindID].RouterID, "a router id without a kind is dropped")
 	})
 }
