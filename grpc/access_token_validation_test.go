@@ -314,6 +314,17 @@ func TestControlServer_ValidateAccessToken_IDJAG(t *testing.T) {
 	require.NoError(t, db.Model(agent).Update("agent_status", models.AgentStatusActive).Error)
 	require.True(t, validate(t, idjag).Valid)
 
+	// The client rebound to another Agent: the token, minted for the
+	// first, is refused (it never follows the client to the new App).
+	other := &models.App{Name: "Other bot", UserID: owner.ID, IsActive: true, Kind: models.AppKindAgent}
+	require.NoError(t, db.Create(other).Error)
+	require.NoError(t, db.Model(binding).Update("app_id", other.ID).Error)
+	resp = validate(t, idjag)
+	assert.False(t, resp.Valid)
+	assert.Contains(t, resp.ErrorMessage, "no longer bound")
+	require.NoError(t, db.Model(binding).Update("app_id", agent.ID).Error)
+	require.True(t, validate(t, idjag).Valid)
+
 	require.NoError(t, db.Delete(binding).Error)
 	resp = validate(t, idjag)
 	assert.False(t, resp.Valid)

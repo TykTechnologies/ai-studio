@@ -137,6 +137,19 @@ func TestHandleOAuthToken_IDJAGRefusals(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, status, body)
 		assert.Equal(t, "unauthorized_client", oe.Error)
 	})
+	t.Run("a public client", func(t *testing.T) {
+		// Registration refuses jwt-bearer to a public client; the token
+		// endpoint refuses it too, for a client stored otherwise.
+		f := newIDJAGAPIFixture(t)
+		f.bind(t)
+		require.NoError(t, f.db.Model(f.client).Updates(map[string]any{"token_endpoint_auth_method": "none", "client_secret": ""}).Error)
+		form := f.grant()
+		form.Del("client_secret")
+		status, oe, body := f.token(form, nil)
+		require.Equal(t, http.StatusBadRequest, status, body)
+		assert.Equal(t, "unauthorized_client", oe.Error)
+		assert.Zero(t, f.validator.calls, "refused before the assertion is checked")
+	})
 	t.Run("wrong client secret", func(t *testing.T) {
 		f := newIDJAGAPIFixture(t)
 		f.bind(t)
