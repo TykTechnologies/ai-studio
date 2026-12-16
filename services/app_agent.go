@@ -241,10 +241,21 @@ func (s *Service) requireAdminBinding(kind string, userID uint) error {
 		return err
 	}
 	if !admin {
-		return fmt.Errorf("%w: only an admin may add %s bindings", models.ErrBindingNotOwner, kind)
+		return &adminOnlyBindingError{kind: kind}
 	}
 	return nil
 }
+
+// adminOnlyBindingError refuses a binding kind only an admin may add: a
+// models.ErrBindingNotOwner (403) whose message drops that error's "owner
+// or an admin", which does not hold for these kinds.
+type adminOnlyBindingError struct{ kind string }
+
+func (e *adminOnlyBindingError) Error() string {
+	return "only an admin may add " + e.kind + " bindings"
+}
+
+func (e *adminOnlyBindingError) Unwrap() error { return models.ErrBindingNotOwner }
 
 // callerIsAdmin reports whether the user is an admin (an unknown user is
 // not).
