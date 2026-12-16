@@ -851,21 +851,27 @@ const Dashboard = () => {
             </Grid>
           </Box>
 
-          <Divider sx={{ my: 4 }} />
-          <Box sx={{ p: 3 }} data-testid="dashboard-model-performance">
-            <SectionTitle
-              title="Model performance"
-              helpText="Latency, output speed and errors per model provider at the selected percentile"
-            />
-            <ChartPaper elevation={3} sx={{ height: "auto", pb: 3 }}>
-              <ModelPerformancePanel
-                startDate={appliedRange.startDate}
-                endDate={appliedRange.endDate}
-                llmId={link.llmId}
-                onClearLlm={clearLinkScope}
-              />
-            </ChartPaper>
-          </Box>
+          {/* Left out whole for users who cannot read model providers. */}
+          <ModelPerformancePanel
+            startDate={appliedRange.startDate}
+            endDate={appliedRange.endDate}
+            llmId={link.llmId}
+            onClearLlm={clearLinkScope}
+            frame={(panel) => (
+              <>
+                <Divider sx={{ my: 4 }} />
+                <Box sx={{ p: 3 }} data-testid="dashboard-model-performance">
+                  <SectionTitle
+                    title="Model performance"
+                    helpText="Latency, output speed and errors per model provider at the selected percentile"
+                  />
+                  <ChartPaper elevation={3} sx={{ height: "auto", pb: 3 }}>
+                    {panel}
+                  </ChartPaper>
+                </Box>
+              </>
+            )}
+          />
 
           {tykMCPEnabled && (
             <>

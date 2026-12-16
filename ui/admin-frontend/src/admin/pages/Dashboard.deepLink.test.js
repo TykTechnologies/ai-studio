@@ -83,3 +83,41 @@ describe("Dashboard deep link", () => {
     expect(screen.queryByText("App #3 only")).not.toBeInTheDocument();
   });
 });
+
+describe("Dashboard Model performance", () => {
+  const renderDashboard = () =>
+    render(
+      <ThemeProvider theme={testTheme}>
+        <MemoryRouter initialEntries={["/admin/dash"]}>
+          <Routes>
+            <Route path="/admin/dash" element={<Dashboard />} />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+  const perfCalls = () => apiClient.get.mock.calls.filter(([url]) => url === "/performance/llms");
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    listAll.mockResolvedValue({ data: { data: [] } });
+  });
+
+  it("shows the section to users who can read model providers", async () => {
+    apiClient.get.mockResolvedValue({ data: {} });
+    renderDashboard();
+    expect(await screen.findByTestId("dashboard-model-performance")).toBeInTheDocument();
+    expect(screen.getByText("Model performance")).toBeInTheDocument();
+  });
+
+  it("leaves the whole section out without read on model providers (403)", async () => {
+    apiClient.get.mockImplementation((url) =>
+      url === "/performance/llms"
+        ? Promise.reject(Object.assign(new Error("forbidden"), { response: { status: 403 } }))
+        : Promise.resolve({ data: {} }),
+    );
+    renderDashboard();
+    await waitFor(() => expect(perfCalls().length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.queryByTestId("dashboard-model-performance")).not.toBeInTheDocument());
+    expect(screen.queryByText("Model performance")).not.toBeInTheDocument();
+  });
+});

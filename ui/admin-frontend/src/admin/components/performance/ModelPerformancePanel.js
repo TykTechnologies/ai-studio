@@ -60,8 +60,9 @@ export const performanceRows = (llms, llmId) =>
 // (the TTFT comparable across providers), output speed, end-to-end and
 // error rate at the selected percentile; the top 10 with "Show all". Rows
 // open the provider's Performance section. Hidden for users who cannot
-// read model providers (403).
-const ModelPerformancePanel = ({ startDate, endDate, llmId, onClearLlm }) => {
+// read model providers (403): frame (the page's heading and box around the
+// panel) is rendered only with the panel, so nothing of it is left then.
+const ModelPerformancePanel = ({ startDate, endDate, llmId, onClearLlm, frame = (panel) => panel }) => {
   const [percentile, setPercentile] = usePercentile();
   const [sort, setSort] = useState(DEFAULT_SORT);
   const [showAll, setShowAll] = useState(false);
@@ -180,7 +181,7 @@ const ModelPerformancePanel = ({ startDate, endDate, llmId, onClearLlm }) => {
     );
   }
 
-  return (
+  return frame(
     <Box data-testid="model-performance-panel">
       <Box display="flex" alignItems="flex-start" justifyContent="space-between" flexWrap="wrap" gap={2} mb={2}>
         <Box>

@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter } from "react-router-dom";
@@ -31,6 +31,24 @@ const windowOf = (over = {}) => ({
   min_samples: 200,
   ...over,
 });
+// deferred is a request the test answers when it chooses.
+const deferred = () => {
+  let resolve;
+  const promise = new Promise((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+};
+// heldRequests makes every GET wait for the test to answer it.
+const heldRequests = () => {
+  const calls = [];
+  apiClient.get.mockImplementation(() => {
+    const d = deferred();
+    calls.push(d);
+    return d.promise;
+  });
+  return calls;
+};
 const httpError = (status) => Object.assign(new Error(`HTTP ${status}`), { response: { status } });
 
 beforeEach(() => {
@@ -133,6 +151,29 @@ describe("RouterTargetPerformance", () => {
       ),
     );
     expect(await screen.findByText(/Provider TTFT \(p50\)/)).toBeInTheDocument();
+  });
+
+  it("never shows an answer to a superseded selection", async () => {
+    const calls = heldRequests();
+    const answer = (name) => ({
+      data: { data: { window: windowOf(), router_id: 3, targets: [target({ llm: { id: 1, name, vendor: "openai" } })] } },
+    });
+    wrap(<RouterTargetPerformance routerId="3" />);
+    await waitFor(() => expect(calls).toHaveLength(1));
+    await act(async () => calls[0].resolve(answer("First answer")));
+    expect(await screen.findByText("First answer")).toBeInTheDocument();
+    // While the new selection loads, the old rows are not shown as its.
+    fireEvent.click(screen.getByRole("button", { name: "p50" }));
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(screen.queryByText("First answer")).not.toBeInTheDocument();
+    // The older request answers after the newer one: its rows never show.
+    fireEvent.click(screen.getByRole("button", { name: "p90" }));
+    await waitFor(() => expect(calls).toHaveLength(3));
+    await act(async () => calls[2].resolve(answer("Newest answer")));
+    expect(await screen.findByText("Newest answer")).toBeInTheDocument();
+    await act(async () => calls[1].resolve(answer("Late answer")));
+    expect(screen.queryByText("Late answer")).not.toBeInTheDocument();
+    expect(screen.getByText("Newest answer")).toBeInTheDocument();
   });
 
   it("says there were no requests when the router sent no traffic", async () => {
@@ -250,13 +291,42 @@ describe("ModelPerformancePanel", () => {
   it("follows the llm_id deep link, and clearing it shows every provider", async () => {
     respond([llmRow(1, 300), llmRow(2, 200)]);
     const onClearLlm = jest.fn();
-    wrap(panel({ llmId: "2", onClearLlm }));
+    const { rerender } = wrap(panel({ llmId: "2", onClearLlm }));
     await screen.findAllByTestId("model-performance-row");
     expect(names()).toEqual(["Provider 2"]);
     const chip = screen.getByTestId("model-performance-llm-scope");
     expect(chip).toHaveTextContent("LLM #2 only");
     fireEvent.click(within(chip).getByTestId("CancelIcon"));
     expect(onClearLlm).toHaveBeenCalled();
+    // The Dashboard clears the link: every provider again, no chip.
+    rerender(
+      <ThemeProvider theme={testTheme}>
+        <MemoryRouter>{panel({ llmId: "", onClearLlm })}</MemoryRouter>
+      </ThemeProvider>,
+    );
+    expect(names()).toEqual(["Provider 1", "Provider 2"]);
+    expect(screen.queryByTestId("model-performance-llm-scope")).not.toBeInTheDocument();
+  });
+
+  it("never shows an answer to a superseded selection", async () => {
+    const calls = heldRequests();
+    const answer = (id) => ({ data: { data: { window: windowOf(), llms: [llmRow(id, 100)] } } });
+    wrap(panel());
+    await waitFor(() => expect(calls).toHaveLength(1));
+    await act(async () => calls[0].resolve(answer(1)));
+    expect(await screen.findByText("Provider 1")).toBeInTheDocument();
+    // While the new selection loads, the old rows are not shown as its.
+    fireEvent.click(screen.getByRole("button", { name: "p50" }));
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(screen.queryByText("Provider 1")).not.toBeInTheDocument();
+    // The older request answers after the newer one: its rows never show.
+    fireEvent.click(screen.getByRole("button", { name: "p90" }));
+    await waitFor(() => expect(calls).toHaveLength(3));
+    await act(async () => calls[2].resolve(answer(3)));
+    expect(await screen.findByText("Provider 3")).toBeInTheDocument();
+    await act(async () => calls[1].resolve(answer(2)));
+    expect(screen.queryByText("Provider 2")).not.toBeInTheDocument();
+    expect(screen.getByText("Provider 3")).toBeInTheDocument();
   });
 
   it("shows the empty state without traffic, and nothing to users who cannot read model providers", async () => {
