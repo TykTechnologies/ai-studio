@@ -59,3 +59,10 @@ jobs:
           # 300s default timeout, then falls back to a plain search. Give up
           # on it sooner so reviews finish in minutes.
           DELEGATION_TIMEOUT_SECONDS: '60'
+          # Visor's workspace isolation reviews a worktree of the default
+          # branch (origin/HEAD), not the PR: files the PR adds are missing,
+          # changed files hold main's code, and the agents loop on "File
+          # does not exist" until the step times out. It also drops the
+          # .gitignore edit above. Off, the checks read the checkout, which
+          # is the PR merged into main.
+          VISOR_WORKSPACE_ENABLED: 'false'
