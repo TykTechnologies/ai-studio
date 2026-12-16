@@ -131,6 +131,37 @@ type LLMChatRecord struct {
 	// embedded gateway, chat, guardrail judge runs) or RecordSourceEdge
 	// (ingested from a Microgateway). NULL on older rows.
 	Source string `gorm:"size:16"`
+
+	// Performance timings (TAS-135), in milliseconds. NULL means "not
+	// measured": older rows, rows from an older Microgateway, and the
+	// streaming-only values of a non-streaming request. A NULL is left out
+	// of the metric, never counted as 0. End-to-end latency is TotalTimeMS.
+	//
+	// Streaming is whether the response was streamed to the caller.
+	Streaming *bool `gorm:"column:streaming"`
+	// TTFTMS: gateway receives the request → first content chunk sent to
+	// the caller (reasoning counts). Streaming only.
+	TTFTMS *int64 `gorm:"column:ttft_ms"`
+	// FirstAnswerMS: as TTFTMS, to the first non-reasoning text or
+	// tool-call chunk. Streaming only.
+	FirstAnswerMS *int64 `gorm:"column:first_answer_ms"`
+	// ProviderTTFTMS: upstream request sent → first content chunk from the
+	// provider. Streaming only.
+	ProviderTTFTMS *int64 `gorm:"column:provider_ttft_ms"`
+	// ProviderMS: upstream request sent → upstream response done.
+	ProviderMS *int64 `gorm:"column:provider_ms"`
+	// GenerationMS: the provider's first content chunk → its last token,
+	// the denominator of output speed. Streaming only.
+	GenerationMS *int64 `gorm:"column:generation_ms"`
+	// Gateway overhead phases: auth & plugins (pre_auth plugins, credential
+	// validation, post_auth plugins), request filters & guardrails,
+	// request/response translation (NULL when none), and response filter
+	// hold (caller vs provider first token on a stream, the response filter
+	// time otherwise).
+	OverheadAuthMS      *int64 `gorm:"column:overhead_auth_ms"`
+	OverheadFiltersMS   *int64 `gorm:"column:overhead_filters_ms"`
+	OverheadTranslateMS *int64 `gorm:"column:overhead_translate_ms"`
+	OverheadResponseMS  *int64 `gorm:"column:overhead_response_ms"`
 }
 
 // LLMChatLogEntry for storing extra logs
@@ -454,4 +485,20 @@ type ProxyLog struct {
 	// kind of violation the refusal named, when it named one.
 	Blocked   *bool
 	BlockType string `gorm:"size:32;default:''"`
+	// RequestedModel is the model this attempt asked its LLM for (after any
+	// router mapping); ModelName is the LLM's name on the embedded gateway.
+	// GatewayRefused is whether the gateway itself refused the request
+	// (auth, budget, gateway rate limit, filter or guardrail block), as
+	// opposed to the provider answering it: wider than Blocked, which marks
+	// policy blocks only (not the gateway rate limiter's 429). Both are
+	// recorded for performance analytics (TAS-135); NULL on older rows and
+	// rows from an older edge. RequestedModel is caller-controlled and
+	// unbounded (text, like model_name).
+	RequestedModel *string
+	GatewayRefused *bool
+	// RouterID is the id of the router the request was addressed to, in
+	// model_routers or semantic_routers as RouterKind (model_router,
+	// semantic_router) says: RouterSlug is unique only within a namespace. NULL without a router, on older rows and on
+	// rows from an older edge (TAS-135).
+	RouterID *uint
 }
