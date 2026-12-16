@@ -33,9 +33,9 @@ import (
 // translateConverse is bedrockConverseInput for one attempt, in its
 // aistudio.translate span.
 func translateConverse(r *http.Request, a llmAttempt, req *ChatCompletionRequest) (*bedrockruntime.ConverseInput, attemptFailure) {
-	span := startTranslate(r.Context(), translateFromOpenAI, a.conf)
+	translate := startTranslate(r.Context(), translateFromOpenAI, a.conf)
 	input, fail := bedrockConverseInput(a.conf, req, a.model)
-	endTranslate(span, fail.err != nil)
+	endTranslate(translate, fail.err != nil)
 	return input, fail
 }
 
@@ -521,6 +521,7 @@ func recordBedrockFailedAttempt(llm *models.LLM, app *models.App, modelID string
 		proxyLog.ResponseBody = ""
 	}
 	applyFailoverMarker(proxyLog, r.Context())
+	bedrockRequestedModel(proxyLog, modelID)
 	analytics.RecordProxyLog(context.WithoutCancel(r.Context()), proxyLog)
 }
 
@@ -530,6 +531,7 @@ func recordBedrockFailedAttempt(llm *models.LLM, app *models.App, modelID string
 func recordBedrockStreamAnalytics(p *Proxy, llm *models.LLM, app *models.App, modelID string, reqBody []byte, responseText string, usage bedrockUsage, r *http.Request, timestamp time.Time, bt *bedrockTrace) {
 	proxyLog := bedrockProxyLog(llm, app, modelID, reqBody, responseText, r, timestamp)
 	record := bedrockChatRecord(p, llm, app, modelID, usage, timestamp)
+	stampChatTimings(record, r)
 	recordBedrockExchange(p, llm, app, proxyLog, record, r)
 	if bt != nil {
 		bt.setResponse([]byte(responseText))
@@ -570,6 +572,7 @@ func bedrockProxyLog(llm *models.LLM, app *models.App, modelID string, reqBody [
 		proxyLog.ResponseBody = ""
 	}
 	applyFailoverMarker(proxyLog, r.Context())
+	bedrockRequestedModel(proxyLog, modelID)
 	return proxyLog
 }
 
@@ -606,4 +609,12 @@ func (u *bedrockUsage) GetCacheWritePromptTokens() int { return u.cacheWrite }
 func (u *bedrockUsage) GetCacheReadPromptTokens() int  { return u.cacheRead }
 func (u *bedrockUsage) GetCacheWrite1hPromptTokens() int {
 	return u.cacheWrite1h
+}
+
+// bedrockRequestedModel names the model a Bedrock attempt asked for, the
+// model id it addressed, when the request context names none.
+func bedrockRequestedModel(l *models.ProxyLog, modelID string) {
+	if l.RequestedModel == nil && modelID != "" {
+		l.RequestedModel = &modelID
+	}
 }

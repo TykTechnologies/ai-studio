@@ -771,9 +771,11 @@ func (p *Proxy) createHandler() http.Handler {
 
 // requestStartMiddleware notes when the request arrived, so the analytics
 // recorded for it carry its latency (total_time_ms), and binds the analytics
-// handler current at that moment to the request (analytics.BindHandler). On the /ai/ loopback the
-// inner hop notes its own start: its row times the vendor call and the inner
-// hop's filters, which is what its row describes.
+// handler current at that moment to the request (analytics.BindHandler). On
+// a proxy hop path it also puts the request's streamTiming on the context
+// (TAS-135), finished when the chain returns. On the /ai/ loopback the inner
+// hop notes its own start; its chat record takes the caller's end-to-end
+// latency and landmarks from the outer hop it links (stampChatTimings).
 //
 // With agent tracing on it also gives the request its gateway span id and
 // capture recorder (beginRequestCapture), finished when the request ends.
@@ -802,7 +804,18 @@ func requestStartMiddleware(next http.Handler, unifiedPrefix string) http.Handle
 		// Bind the analytics handler now: the analysis of this request runs
 		// after the response (goAnalyze), and must record into the handler
 		// that was current when the request arrived.
-		ctx := analytics.BindHandler(analytics.WithRequestStart(r.Context(), time.Now()))
+		start := time.Now()
+		ctx := r.Context()
+		// A proxy hop's landmarks and gateway phases (TAS-135) share its
+		// start: auth, the handlers and the upstream transport record on
+		// the timing put here (or one a host already started).
+		if isHopPath(r.URL.Path, unifiedPrefix) {
+			timing := streamTimingOn(ctx, start)
+			start = timing.start
+			ctx = withStreamTiming(ctx, timing)
+			defer func() { timing.finish(time.Now()) }()
+		}
+		ctx = analytics.BindHandler(analytics.WithRequestStart(ctx, start))
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -2190,6 +2203,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	streamingRequestStart := time.Now()
 	respStatus := http.StatusOK
 	timing := streamTimingOn(r.Context(), streamingRequestStart)
+	timing.markStreaming()
 	r, span := startProxySpan(r, llm)
 	defer func() {
 		endProxySpan(span, respStatus)
@@ -3041,6 +3055,7 @@ func (p *Proxy) runRequestFiltersWith(runners []requestFilterRunner, llm *models
 		return bodyBytes, nil
 	}
 	_, span := startPhase(r.Context(), spanFilters)
+	defer streamTimingFrom(r.Context()).timePhase(phaseFilters, time.Now())
 	defer func() { endFiltersPhase(span, len(runners), err) }()
 
 	// A JSON body with a repeated key reads differently to different parsers

@@ -46,6 +46,21 @@ type streamTiming struct {
 	callerFirstToken       atomic.Int64
 	callerFirstAnswerToken atomic.Int64
 
+	// streaming: the response is streamed to the caller (a streaming
+	// handler serves this hop).
+	streaming atomic.Bool
+	// The gateway phases of this hop (TAS-135 LP3): credential validation
+	// with its pre- and post-auth plugin hooks, request filters and
+	// guardrails, request translation, and response filters on a buffered
+	// (non-streaming) response. authStart is set while auth runs.
+	authStart                                 atomic.Int64
+	auth, filters, translate, responseFilters phaseClock
+	// doneAt: the hop's handler chain has returned (requestStartMiddleware);
+	// done is closed then, for an inner loopback hop's analytics to wait on.
+	doneAt   atomic.Int64
+	done     chan struct{}
+	doneOnce sync.Once
+
 	// outer is the outer hop's timing when this is the inner loopback hop.
 	outer *streamTiming
 	// loopbackID registers this timing for an inner hop to link (outer hop
@@ -57,7 +72,91 @@ type streamTiming struct {
 type streamTimingKey struct{}
 
 func newStreamTiming(start time.Time) *streamTiming {
-	return &streamTiming{start: start}
+	return &streamTiming{start: start, done: make(chan struct{})}
+}
+
+// phaseClock is the time one gateway phase took on a hop, summed over its
+// runs (a failover attempt may translate again); ran says it ran at all.
+type phaseClock struct {
+	ns  atomic.Int64
+	ran atomic.Bool
+}
+
+func (c *phaseClock) add(d time.Duration) {
+	c.ns.Add(int64(d))
+	c.ran.Store(true)
+}
+
+// timePhase adds the time since start to phase c of t (one of its
+// phaseClocks, picked by phase). nil t records nothing.
+func (t *streamTiming) timePhase(phase func(*streamTiming) *phaseClock, start time.Time) {
+	if t == nil {
+		return
+	}
+	phase(t).add(time.Since(start))
+}
+
+func phaseAuth(t *streamTiming) *phaseClock            { return &t.auth }
+func phaseFilters(t *streamTiming) *phaseClock         { return &t.filters }
+func phaseTranslate(t *streamTiming) *phaseClock       { return &t.translate }
+func phaseResponseFilters(t *streamTiming) *phaseClock { return &t.responseFilters }
+
+// markStreaming records that this hop streams its response to the caller.
+func (t *streamTiming) markStreaming() {
+	if t != nil {
+		t.streaming.Store(true)
+	}
+}
+
+// beginAuth and endAuth bracket credential validation and its plugin hooks
+// (the aistudio.auth span's extent, timed whether or not it records).
+func (t *streamTiming) beginAuth(at time.Time) {
+	if t != nil {
+		t.authStart.Store(at.UnixNano())
+	}
+}
+
+func (t *streamTiming) endAuth(at time.Time) {
+	if t == nil {
+		return
+	}
+	if ns := t.authStart.Swap(0); ns != 0 {
+		t.auth.add(at.Sub(time.Unix(0, ns)))
+	}
+}
+
+// finish records that the hop's handler chain has returned: it releases
+// the hop's loopback registration and wakes an inner hop waiting on it.
+func (t *streamTiming) finish(at time.Time) {
+	if t == nil {
+		return
+	}
+	t.releaseLoopback()
+	t.doneOnce.Do(func() {
+		t.doneAt.Store(at.UnixNano())
+		close(t.done)
+	})
+}
+
+// loopbackOuterWait bounds how long an inner loopback hop's analytics wait
+// for the outer hop to finish writing to the caller (waitOuter).
+var loopbackOuterWait = 10 * time.Second
+
+// waitOuter waits, at most loopbackOuterWait, for the outer hop of an inner
+// loopback hop to finish. The inner hop's analysis can run before the outer
+// hop has written to the caller (tool calls relayed after the driver
+// returns, a very short stream), and the record needs the caller's
+// landmarks. Run it in the analysis goroutine only.
+func (t *streamTiming) waitOuter() {
+	if t == nil || t.outer == nil || t.outer.done == nil {
+		return
+	}
+	timer := time.NewTimer(loopbackOuterWait)
+	defer timer.Stop()
+	select {
+	case <-t.outer.done:
+	case <-timer.C:
+	}
 }
 
 // streamTimingOn is the timing a streaming handler records on: one already
@@ -74,8 +173,8 @@ func withStreamTiming(ctx context.Context, t *streamTiming) context.Context {
 	return context.WithValue(ctx, streamTimingKey{}, t)
 }
 
-// streamTimingFrom returns the timing carried on ctx, or nil when the request is
-// not a streaming one.
+// streamTimingFrom returns the timing carried on ctx, or nil. Every request
+// on a proxy hop path carries one (requestStartMiddleware), streaming or not.
 func streamTimingFrom(ctx context.Context) *streamTiming {
 	t, _ := ctx.Value(streamTimingKey{}).(*streamTiming)
 	return t

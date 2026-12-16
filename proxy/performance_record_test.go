@@ -1,0 +1,412 @@
+package proxy
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/analytics"
+	"github.com/TykTechnologies/midsommar/v2/guardrails"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+)
+
+// TAS-135 LP3: the landmarks and gateway phases are recorded on the chat
+// record, and the attempt markers on the proxy log.
+
+// recordedExchange waits for the request's analytics and returns its one
+// chat record and its proxy logs.
+func (h *failoverHarness) recordedExchange() (models.LLMChatRecord, []models.ProxyLog) {
+	h.t.Helper()
+	waitForAnalytics(h.t, h.db, 1)
+	h.proxy.waitForAnalyzers()
+	recs := h.chatRecords()
+	require.Len(h.t, recs, 1)
+	return recs[0], h.proxyLogs()
+}
+
+func msOf(t *testing.T, v *int64, what string) time.Duration {
+	t.Helper()
+	require.NotNil(t, v, "%s not recorded", what)
+	return time.Duration(*v) * time.Millisecond
+}
+
+// phaseSum is the record's phases, which with the other gateway work make up
+// its end-to-end latency.
+func phaseSum(t *testing.T, rec models.LLMChatRecord) time.Duration {
+	t.Helper()
+	sum := msOf(t, rec.ProviderMS, "provider") + msOf(t, rec.OverheadAuthMS, "auth") +
+		msOf(t, rec.OverheadFiltersMS, "filters") + msOf(t, rec.OverheadResponseMS, "response")
+	if rec.OverheadTranslateMS != nil {
+		sum += msOf(t, rec.OverheadTranslateMS, "translate")
+	}
+	return sum
+}
+
+// assertPhasesAddUp: the phases sum to the end-to-end latency within 5%.
+func assertPhasesAddUp(t *testing.T, rec models.LLMChatRecord) {
+	t.Helper()
+	total := time.Duration(rec.TotalTimeMS) * time.Millisecond
+	require.Positive(t, total)
+	sum := phaseSum(t, rec)
+	assert.LessOrEqual(t, sum, total+2*time.Millisecond, "phases %v exceed the total %v", sum, total)
+	assert.GreaterOrEqual(t, float64(sum), 0.95*float64(total)-float64(2*time.Millisecond), "phases %v, total %v", sum, total)
+}
+
+// slowGuardrail is a guardrail that holds each evaluation for delay and
+// passes, on the request (response false) or the response side.
+func slowGuardrail(delay time.Duration, response bool) *models.Filter {
+	name := "test_slow_" + delay.String()
+	slowGuardrailsMu.Lock()
+	if !slowGuardrails[name] {
+		slowGuardrails[name] = true
+		guardrails.RegisterSpec(guardrails.Spec{Name: name, DisplayName: name, OpenDetectors: true})
+		guardrails.RegisterFactory(name, func(guardrails.Config) (guardrails.Provider, error) {
+			return slowStreamFlagger{delay: delay}, nil
+		})
+	}
+	slowGuardrailsMu.Unlock()
+	f := &models.Filter{Name: name, Kind: models.FilterKindGuardrail, ResponseFilter: response, Config: models.JSONMap{
+		"provider": name, "detectors": []any{map[string]any{"name": "x"}}, "on_detect": "block",
+	}}
+	if response {
+		f.Config["stream"] = map[string]any{"evaluate_every_chars": 1}
+	}
+	return f
+}
+
+var (
+	slowGuardrailsMu sync.Mutex
+	slowGuardrails   = map[string]bool{}
+)
+
+// A stream through a mock vendor (message_start at once, text at 800 ms)
+// records every streaming column, and its phases add up.
+func TestPerformanceRecord_Stream(t *testing.T) {
+	h := newFailoverHarness(t, slowAnthropic(800*time.Millisecond), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+		primary.Vendor = models.ANTHROPIC
+		primary.Failover = models.LLMFailover{}
+	})
+	resp, body := h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	rec, logs := h.recordedExchange()
+
+	require.NotNil(t, rec.Streaming)
+	assert.True(t, *rec.Streaming)
+	assertNear(t, 800*time.Millisecond, msOf(t, rec.TTFTMS, "ttft"), 60*time.Millisecond, "ttft")
+	assertNear(t, 800*time.Millisecond, msOf(t, rec.FirstAnswerMS, "first answer"), 60*time.Millisecond, "first answer")
+	assertNear(t, 800*time.Millisecond, msOf(t, rec.ProviderTTFTMS, "provider ttft"), 60*time.Millisecond, "provider ttft")
+	assert.GreaterOrEqual(t, msOf(t, rec.ProviderMS, "provider"), 800*time.Millisecond)
+	assert.Less(t, msOf(t, rec.GenerationMS, "generation"), 50*time.Millisecond, "one text event")
+	assert.Less(t, msOf(t, rec.OverheadResponseMS, "response hold"), 5*time.Millisecond, "no response filters")
+	assert.Equal(t, int64(0), *rec.OverheadFiltersMS, "no request filters")
+	assert.Nil(t, rec.OverheadTranslateMS, "nothing translated")
+	msOf(t, rec.OverheadAuthMS, "auth")
+	assertPhasesAddUp(t, rec)
+
+	require.Len(t, logs, 1)
+	require.NotNil(t, logs[0].RequestedModel)
+	assert.Equal(t, "claude-x", *logs[0].RequestedModel)
+	require.NotNil(t, logs[0].GatewayRefused)
+	assert.False(t, *logs[0].GatewayRefused)
+	assert.Nil(t, logs[0].RouterID, "no router")
+}
+
+// A request filter that takes 300 ms counts in request filters; a response
+// guardrail that holds each evaluation 500 ms counts in the response hold,
+// which is how much later the caller got the first token.
+func TestPerformanceRecord_FilterPhases(t *testing.T) {
+	h := newFailoverHarness(t, slowAnthropic(100*time.Millisecond), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+		primary.Vendor = models.ANTHROPIC
+		primary.Failover = models.LLMFailover{}
+		primary.Filters = []*models.Filter{slowGuardrail(300*time.Millisecond, false), slowGuardrail(500*time.Millisecond, true)}
+	})
+	resp, body := h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	rec, _ := h.recordedExchange()
+
+	assertNear(t, 300*time.Millisecond, msOf(t, rec.OverheadFiltersMS, "filters"), 60*time.Millisecond, "request filters")
+	hold := msOf(t, rec.OverheadResponseMS, "response hold")
+	assert.GreaterOrEqual(t, hold, 500*time.Millisecond, "response hold")
+	assert.Less(t, hold, 1200*time.Millisecond, "response hold")
+	ttft, provider := msOf(t, rec.TTFTMS, "ttft"), msOf(t, rec.ProviderTTFTMS, "provider ttft")
+	// The caller's TTFT holds the request filters and the hold; the
+	// provider's neither.
+	assertNear(t, hold+300*time.Millisecond, ttft-provider, 80*time.Millisecond, "ttft - provider ttft")
+	assertNear(t, 100*time.Millisecond, provider, 60*time.Millisecond, "provider ttft")
+	// The response guardrail's last evaluation, after the stream's end, is
+	// in no phase (the hold is measured at the first token): the phases
+	// stay within the total, the rest is other gateway time.
+	assert.LessOrEqual(t, phaseSum(t, rec), time.Duration(rec.TotalTimeMS)*time.Millisecond+2*time.Millisecond)
+}
+
+// A non-streaming request: streaming false, no streaming-only values, the
+// end-to-end latency, the provider time and the overheads set.
+func TestPerformanceRecord_NonStreaming(t *testing.T) {
+	h := newFailoverHarness(t, serveOpenAIText("hello"), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+		primary.Failover = models.LLMFailover{}
+		primary.Filters = []*models.Filter{slowGuardrail(300*time.Millisecond, false)}
+	})
+	resp, body := h.post("/llm/rest/primary/v1/chat/completions", `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	rec, logs := h.recordedExchange()
+
+	require.NotNil(t, rec.Streaming)
+	assert.False(t, *rec.Streaming)
+	assert.Nil(t, rec.TTFTMS)
+	assert.Nil(t, rec.FirstAnswerMS)
+	assert.Nil(t, rec.ProviderTTFTMS)
+	assert.Nil(t, rec.GenerationMS)
+	assert.Positive(t, rec.TotalTimeMS)
+	msOf(t, rec.ProviderMS, "provider")
+	assertNear(t, 300*time.Millisecond, msOf(t, rec.OverheadFiltersMS, "filters"), 60*time.Millisecond, "request filters")
+	assert.Equal(t, int64(0), *rec.OverheadResponseMS, "no response filters")
+	assertPhasesAddUp(t, rec)
+
+	require.Len(t, logs, 1)
+	assert.Equal(t, "gpt-4o", *logs[0].RequestedModel)
+	assert.False(t, *logs[0].GatewayRefused)
+}
+
+// Thinking at 300 ms and the answer at 2 s: the first token is the thinking,
+// the first answer token the text.
+func TestPerformanceRecord_Reasoning(t *testing.T) {
+	serve := pacedSSE("text/event-stream",
+		"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"content\":[],\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n",
+		"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
+		300*time.Millisecond,
+		"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Hmm\"}}\n\n",
+		"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+		"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+		1700*time.Millisecond,
+		"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}\n\n",
+		"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+		"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":5}}\n\n",
+		"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+	h := newFailoverHarness(t, serve, serveOpenAIText("never"), func(primary, _ *models.LLM) {
+		primary.Vendor = models.ANTHROPIC
+		primary.Failover = models.LLMFailover{}
+	})
+	resp, body := h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	rec, _ := h.recordedExchange()
+
+	assertNear(t, 300*time.Millisecond, msOf(t, rec.TTFTMS, "ttft"), 60*time.Millisecond, "ttft")
+	assertNear(t, 2000*time.Millisecond, msOf(t, rec.FirstAnswerMS, "first answer"), 80*time.Millisecond, "first answer")
+	assertNear(t, 1700*time.Millisecond, msOf(t, rec.GenerationMS, "generation"), 80*time.Millisecond, "generation: first token to last")
+}
+
+// On the translating bridges the chat record is the inner hop's, but its
+// caller side, its end-to-end latency and the outer hop's translation are
+// the outer hop's.
+func TestPerformanceRecord_TranslatedPaths(t *testing.T) {
+	const delay = 300 * time.Millisecond
+	check := func(t *testing.T, rec models.LLMChatRecord) {
+		t.Helper()
+		require.NotNil(t, rec.Streaming)
+		assert.True(t, *rec.Streaming)
+		assertNear(t, delay, msOf(t, rec.TTFTMS, "ttft"), 100*time.Millisecond, "ttft")
+		assertNear(t, delay, msOf(t, rec.ProviderTTFTMS, "provider ttft"), 100*time.Millisecond, "provider ttft")
+		msOf(t, rec.OverheadTranslateMS, "translate")
+		assert.GreaterOrEqual(t, time.Duration(rec.TotalTimeMS)*time.Millisecond, msOf(t, rec.TTFTMS, "ttft"), "the caller's end-to-end")
+		assertPhasesAddUp(t, rec)
+	}
+
+	t.Run("/ai/ openai", func(t *testing.T) {
+		serve := pacedSSE("text/event-stream",
+			"data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n",
+			delay,
+			"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello\"}}]}\n\n",
+			"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4}}\n\n",
+			"data: [DONE]\n\n")
+		h := newFailoverHarness(t, serve, serveOpenAIText("never"), func(primary, _ *models.LLM) {
+			primary.Failover = models.LLMFailover{}
+		})
+		resp, body := h.post("/ai/primary/v1/chat/completions", openAIStreamReq)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		rec, _ := h.recordedExchange()
+		check(t, rec)
+	})
+
+	bedrockReply := func(t *testing.T) http.HandlerFunc {
+		return pacedSSE("application/vnd.amazon.eventstream",
+			bedrockFrame(t, "messageStart", map[string]any{"role": "assistant"}),
+			delay,
+			bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"text": "Hello"}}),
+			bedrockFrame(t, "contentBlockStop", map[string]any{"contentBlockIndex": 0}),
+			bedrockFrame(t, "messageStop", map[string]any{"stopReason": "end_turn"}),
+			bedrockFrame(t, "metadata", map[string]any{"usage": map[string]any{"inputTokens": 3, "outputTokens": 1}}))
+	}
+	t.Run("/ai/ bedrock bridge", func(t *testing.T) {
+		h := bedrockHarness(t, &bedrockRecorder{handler: bedrockReply(t)})
+		resp, body := h.post("/ai/primary/v1/chat/completions", `{"model":"anthropic.claude-3","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		rec, _ := h.recordedExchange()
+		check(t, rec)
+	})
+	t.Run("/anthropic/ bedrock bridge", func(t *testing.T) {
+		h := bedrockHarness(t, &bedrockRecorder{handler: bedrockReply(t)})
+		resp, body := h.post("/anthropic/primary/v1/messages", anthropicStreamReq)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		rec, _ := h.recordedExchange()
+		check(t, rec)
+	})
+	t.Run("native bedrock stream", func(t *testing.T) {
+		h := bedrockHarness(t, &bedrockRecorder{handler: bedrockReply(t)})
+		resp, body := h.postBedrock("/llm/stream/primary/model/anthropic.claude-3/converse-stream", `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		rec, logs := h.recordedExchange()
+		require.NotNil(t, rec.Streaming)
+		assert.True(t, *rec.Streaming)
+		assertNear(t, delay, msOf(t, rec.TTFTMS, "ttft"), 100*time.Millisecond, "ttft")
+		assertNear(t, delay, msOf(t, rec.ProviderTTFTMS, "provider ttft"), 100*time.Millisecond, "provider ttft")
+		assert.Nil(t, rec.OverheadTranslateMS)
+		assertPhasesAddUp(t, rec)
+		require.Len(t, logs, 1)
+		require.NotNil(t, logs[0].RequestedModel)
+		assert.Equal(t, "anthropic.claude-3", *logs[0].RequestedModel)
+		assert.False(t, *logs[0].GatewayRefused)
+	})
+}
+
+// The gateway's own refusal is marked as such; a provider's error is not.
+func TestPerformanceRecord_GatewayRefused(t *testing.T) {
+	t.Run("request guardrail block", func(t *testing.T) {
+		h := newFailoverHarness(t, serveOpenAIText("never"), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+			primary.Failover = models.LLMFailover{}
+			primary.Filters = []*models.Filter{blockingGuardrail("block")}
+		})
+		resp, body := h.post("/llm/rest/primary/v1/chat/completions", `{"model":"gpt-4o","messages":[{"role":"user","content":"API_KEY=SECRET"}]}`)
+		require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
+		waitForProxyLog(t, h.db, h.app.ID, http.StatusBadRequest)
+		h.proxy.waitForAnalyzers()
+		logs := h.proxyLogs()
+		require.Len(t, logs, 1)
+		require.NotNil(t, logs[0].GatewayRefused)
+		assert.True(t, *logs[0].GatewayRefused)
+		assert.Equal(t, "gpt-4o", *logs[0].RequestedModel)
+	})
+	t.Run("provider error", func(t *testing.T) {
+		h := newFailoverHarness(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":{"message":"boom"}}`))
+		}, serveOpenAIText("never"), func(primary, _ *models.LLM) {
+			primary.Failover = models.LLMFailover{}
+		})
+		resp, body := h.post("/llm/rest/primary/v1/chat/completions", `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`)
+		require.Equal(t, http.StatusInternalServerError, resp.StatusCode, string(body))
+		waitForProxyLog(t, h.db, h.app.ID, http.StatusInternalServerError)
+		h.proxy.waitForAnalyzers()
+		logs := h.proxyLogs()
+		require.Len(t, logs, 1)
+		require.NotNil(t, logs[0].GatewayRefused)
+		assert.False(t, *logs[0].GatewayRefused, "the provider answered")
+	})
+}
+
+// A proxy log row says which router sent the attempt, by its id.
+func TestPerformanceRecord_RouterID(t *testing.T) {
+	t.Parallel()
+	h := newRouterHarness(t, routerHarnessOpts{grantRouter: true})
+	resp, body := h.do(http.MethodPost, "/v1/chat/completions", chatBody("smart/big", false))
+	require.Equal(t, http.StatusOK, resp.StatusCode, "body: %s", body)
+	waitForProxyLog(t, h.db, h.app.ID, http.StatusOK)
+	logs := h.proxyLogs()
+	require.Len(t, logs, 1)
+	require.NotNil(t, logs[0].RouterID)
+	assert.Equal(t, h.router.ID, *logs[0].RouterID)
+	require.NotNil(t, logs[0].RequestedModel)
+	assert.Equal(t, "gpt-4o", *logs[0].RequestedModel, "the model the chosen LLM was asked for")
+	assert.False(t, *logs[0].GatewayRefused)
+}
+
+// A request without a timing (native batch usage, recorded after the
+// request has gone) gets no timings; an inner hop's analysis waits for its
+// outer hop to finish.
+func TestPerformanceRecord_NoTiming(t *testing.T) {
+	rec := &models.LLMChatRecord{}
+	stampChatTimings(rec, nil)
+	r, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, "/llm/rest/x/v1/batches", strings.NewReader("{}"))
+	stampChatTimings(rec, r)
+	assert.Nil(t, rec.Streaming)
+	assert.Nil(t, rec.ProviderMS)
+	assert.Nil(t, rec.OverheadAuthMS)
+
+	l := &models.ProxyLog{ResponseCode: http.StatusTooManyRequests}
+	applyAttemptMarkers(l, r.Context())
+	assert.Nil(t, l.GatewayRefused, "not recorded without a timing")
+
+	inner := newStreamTiming(time.Now())
+	inner.outer = newStreamTiming(time.Now())
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		inner.outer.finish(time.Now())
+	}()
+	start := time.Now()
+	inner.waitOuter()
+	assert.False(t, time.Unix(0, inner.outer.doneAt.Load()).IsZero(), "woken by the outer hop's finish")
+	assert.Less(t, time.Since(start), time.Second)
+}
+
+// On Postgres the recorded values and NULLs survive the write as they were
+// stamped: a measured 0 stays 0, an unmeasured value stays NULL.
+func TestPerformanceRecord_Persisted_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 4)
+	require.NoError(t, analytics.Migrate(db))
+	ctx, cancel := context.WithCancel(context.Background())
+	h := analytics.NewDatabaseHandler(ctx, db)
+	t.Cleanup(func() { cancel(); h.Stop() })
+
+	start := time.Now().Add(-time.Second)
+	timing := newStreamTiming(start)
+	timing.markUpstreamSent(start.Add(100 * time.Millisecond))
+	timing.markUpstreamDone(start.Add(900 * time.Millisecond))
+	timing.auth.add(0) // ran, took no measurable time
+	timing.finish(start.Add(950 * time.Millisecond))
+	r := httptest.NewRequest(http.MethodPost, "/llm/rest/primary/v1/chat/completions", nil)
+	r = r.WithContext(context.WithValue(withStreamTiming(r.Context(), timing), "model_name", "gpt-4o"))
+
+	rec := &models.LLMChatRecord{LLMID: 1, Name: "gpt-4o", Vendor: "openai", AppID: 1, TimeStamp: time.Now(), RequestID: "perf-pg"}
+	stampChatTimings(rec, r)
+	l := &models.ProxyLog{LLMID: 1, AppID: 1, ResponseCode: http.StatusOK, TimeStamp: time.Now(), RequestID: "perf-pg"}
+	applyAttemptMarkers(l, r.Context())
+	routerID := uint(7)
+	l.RouterID = &routerID
+	h.RecordProxyLog(ctx, l)
+	h.RecordChatRecord(ctx, rec)
+
+	var got models.LLMChatRecord
+	var log models.ProxyLog
+	require.Eventually(t, func() bool {
+		return db.Where("request_id = ?", "perf-pg").First(&got).Error == nil &&
+			db.Where("request_id = ?", "perf-pg").First(&log).Error == nil
+	}, 10*time.Second, 20*time.Millisecond)
+
+	require.NotNil(t, got.Streaming)
+	assert.False(t, *got.Streaming)
+	assert.Nil(t, got.TTFTMS)
+	assert.Nil(t, got.FirstAnswerMS)
+	assert.Nil(t, got.ProviderTTFTMS)
+	assert.Nil(t, got.GenerationMS)
+	assert.Nil(t, got.OverheadTranslateMS)
+	require.NotNil(t, got.ProviderMS)
+	assert.Equal(t, int64(800), *got.ProviderMS)
+	require.NotNil(t, got.OverheadAuthMS)
+	assert.Equal(t, int64(0), *got.OverheadAuthMS)
+	assert.Equal(t, 950, got.TotalTimeMS)
+
+	require.NotNil(t, log.RequestedModel)
+	assert.Equal(t, "gpt-4o", *log.RequestedModel)
+	require.NotNil(t, log.GatewayRefused)
+	assert.False(t, *log.GatewayRefused)
+	require.NotNil(t, log.RouterID)
+	assert.Equal(t, uint(7), *log.RouterID)
+}

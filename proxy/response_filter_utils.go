@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
@@ -89,6 +90,7 @@ func ExecuteBufferedResponseFilters(
 	if !hasResponseFilterList(llm) {
 		return false, "", nil
 	}
+	defer streamTimingFrom(r.Context()).timePhase(phaseResponseFilters, time.Now())
 	responseText, err := switches.ExtractResponseText(llm.Vendor, resp.Body)
 	if err != nil {
 		if blocked, msg := unreadableResponse(llm, r, statusCode, err); blocked {

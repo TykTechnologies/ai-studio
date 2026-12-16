@@ -218,6 +218,7 @@ func (p *Proxy) handleBedrockAnthropicMessagesStream(w http.ResponseWriter, r *h
 	// As on /ai/ (handleChatCompletionStream): the caller landmarks on the
 	// Anthropic events written here, the provider's in the inner hop.
 	timing := streamTimingOn(r.Context(), time.Now())
+	timing.markStreaming()
 	defer timing.releaseLoopback()
 	r = r.WithContext(withStreamTiming(r.Context(), timing))
 	w = newCallerMarkWriter(w, timing, "text/event-stream", requestFilterFormatAnthropic)

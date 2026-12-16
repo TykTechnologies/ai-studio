@@ -343,6 +343,7 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 		next.ServeHTTP(leaveAuthPhase(w, r))
 	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		streamTimingFrom(r.Context()).beginAuth(time.Now())
 		w, r, ph := enterAuthPhase(w, r)
 		authenticate.ServeHTTP(w, r)
 		ph.end()
@@ -814,12 +815,13 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 		// Log inactive credential usage for compliance tracking
 		if app, appErr := cv.service.GetAppByCredentialID(cred.ID); appErr == nil {
 			analytics.RecordProxyLog(r.Context(), &models.ProxyLog{
-				AppID:        app.ID,
-				UserID:       app.UserID,
-				ResponseCode: http.StatusUnauthorized,
-				TimeStamp:    time.Now(),
-				Vendor:       "auth",
-				ResponseBody: `{"error":"credential_inactive","detail":"API credential is inactive"}`,
+				AppID:          app.ID,
+				UserID:         app.UserID,
+				ResponseCode:   http.StatusUnauthorized,
+				TimeStamp:      time.Now(),
+				Vendor:         "auth",
+				ResponseBody:   `{"error":"credential_inactive","detail":"API credential is inactive"}`,
+				GatewayRefused: &gatewayRefused,
 			})
 		}
 		return apiKeyInvalid, r
@@ -854,12 +856,13 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 		// takes effect at the edge.
 		log.Debug().Ctx(reqLogCtx(r)).Uint("app_id", app.ID).Msg("CheckAPICredential: App is inactive")
 		analytics.RecordProxyLog(r.Context(), &models.ProxyLog{
-			AppID:        app.ID,
-			UserID:       app.UserID,
-			ResponseCode: http.StatusForbidden,
-			TimeStamp:    time.Now(),
-			Vendor:       "auth",
-			ResponseBody: `{"error":"app_inactive","detail":"app is inactive"}`,
+			AppID:          app.ID,
+			UserID:         app.UserID,
+			ResponseCode:   http.StatusForbidden,
+			TimeStamp:      time.Now(),
+			Vendor:         "auth",
+			ResponseBody:   `{"error":"app_inactive","detail":"app is inactive"}`,
+			GatewayRefused: &gatewayRefused,
 		})
 		return &apiKeyDenial{status: http.StatusForbidden, message: services.AppInactiveMessage}, r
 	}

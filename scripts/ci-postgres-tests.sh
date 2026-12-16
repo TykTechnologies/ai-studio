@@ -63,6 +63,9 @@ SUITES=$(cat <<'EOF'
 studio|.||PostgreSQL|_Postgres|InTransaction|EnsureInDefaultCatalogue|TestUpdateModelPriceAndRecalculate|TestBackfillUnpricedHistory|TestProxyLogWindowIndex_|TestConcurrentIndexBuilds_||./models/ ./services/ ./services/projects/ ./pkg/studio/ ./analytics/ ./pkg/testinfra/pgtest/
 # The pricing regression suite: price changes against recorded history.
 pricing|.||TestPricingRegression||./proxy/ ./api/
+# The performance timings and attempt markers the proxy records (TAS-135):
+# measured values and NULLs as written.
+proxy-performance|.||TestPerformanceRecord_.*_Postgres||./proxy/
 # The by-external-id API routes (declarative management, TAS-49) through
 # the real handlers on Postgres: resource versions, applies, D2.
 external-ids-api|.||ByExternalID.*_Postgres||./api/

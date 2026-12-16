@@ -514,6 +514,7 @@ func (p *Proxy) handleChatCompletionStream(
 	// here; the inner /llm/call/ hop links this timing (linkOuterTiming)
 	// and takes the provider's on the upstream (stream_landmarks.go).
 	timing := streamTimingOn(r.Context(), time.Now())
+	timing.markStreaming()
 	defer timing.releaseLoopback()
 	r = r.WithContext(withStreamTiming(r.Context(), timing))
 	w = newCallerMarkWriter(w, timing, "text/event-stream", requestFilterFormatOpenAI)
