@@ -70,7 +70,12 @@ func (a *API) performanceLLMFilter(c *gin.Context) (performance.Filter, bool) {
 		simpleError(c, http.StatusBadRequest, "Bad Request", "Invalid LLM ID")
 		return performance.Filter{}, false
 	}
-	if _, err := a.service.GetLLMByID(uint(id)); err != nil {
+	exists, err := a.rowExists(&models.LLM{}, uint(id))
+	if err != nil {
+		performanceError(c, err)
+		return performance.Filter{}, false
+	}
+	if !exists {
 		simpleError(c, http.StatusNotFound, "Not Found", "LLM not found")
 		return performance.Filter{}, false
 	}
@@ -409,7 +414,8 @@ func (a *API) routerTargets(c *gin.Context, router *models.ModelRouter, w perfor
 			}
 		}
 	}
-	ids := append([]uint(nil), order...)
+	// Non-nil even when empty: a nil Filter.LLMIDs would read every LLM.
+	ids := append(make([]uint, 0, len(order)), order...)
 	var total int64
 	withTraffic := map[uint]bool{}
 	for _, t := range traffic {

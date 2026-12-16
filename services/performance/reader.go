@@ -188,19 +188,18 @@ func Percentile(h *models.PerformanceHistogram, pct int) float64 {
 	if h == nil || h.N == 0 {
 		return 0
 	}
-	idx := make([]int, 0, len(h.Buckets))
-	for i := range h.Buckets {
-		idx = append(idx, i)
-	}
-	sort.Ints(idx)
 	rank := float64(pct) / 100 * float64(h.N)
 	bounds := models.PerformanceBucketBounds
+	// Bucket indices run from 0 to len(bounds) (the overflow bucket), so
+	// walking them in order needs no sort.
 	var seen float64
-	for _, i := range idx {
+	last := 0
+	for i := 0; i <= len(bounds); i++ {
 		c := float64(h.Buckets[i])
 		if c == 0 {
 			continue
 		}
+		last = i
 		if seen+c >= rank {
 			lo := 0.0
 			if i > 0 {
@@ -213,7 +212,6 @@ func Percentile(h *models.PerformanceHistogram, pct int) float64 {
 		}
 		seen += c
 	}
-	last := idx[len(idx)-1]
 	if last >= len(bounds) {
 		return bounds[len(bounds)-1]
 	}
