@@ -86,6 +86,11 @@ export const tooltipFor = (key, w) => {
 // rate must show.
 export const hasTraffic = (stats) => Boolean(stats && (stats.requests > 0 || stats.attempts > 0));
 
+// PERFORMANCE_ANCHOR is the id of the Performance section on the provider
+// page; llmPerformancePath opens the page on it.
+export const PERFORMANCE_ANCHOR = "performance";
+export const llmPerformancePath = (llmId) => `/admin/llms/${llmId}#${PERFORMANCE_ANCHOR}`;
+
 export const STREAMING_ONLY_CAPTION = "Streaming requests only";
 export const NO_STREAMING_TEXT = "No streaming requests in this period";
 export const NO_REQUESTS_TEXT = "No requests in this period";

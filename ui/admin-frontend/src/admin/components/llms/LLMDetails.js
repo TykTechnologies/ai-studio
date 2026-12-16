@@ -4,7 +4,7 @@ import UsedBySection from "../common/UsedBySection";
 import PrivacyLevelChip from "../common/privacy/PrivacyLevelChip";
 import BodyNotStored from "../common/BodyNotStored";
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { useParams, useNavigate, useSearchParams } from "react-router-dom";
+import { useParams, useNavigate, useSearchParams, useLocation } from "react-router-dom";
 import { useDebounce } from "use-debounce";
 import apiClient from "../../utils/apiClient";
 import SearchInput from "../common/SearchInput";
@@ -94,7 +94,7 @@ import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "..
 import PerformanceSection, { llmPerformanceParams } from "../performance/PerformanceSection";
 import usePercentile from "../performance/usePercentile";
 import { MetricValue } from "../performance/PerformanceParts";
-import { METRICS, formatRate } from "../performance/performanceFormat";
+import { METRICS, PERFORMANCE_ANCHOR, formatRate } from "../performance/performanceFormat";
 
 // Column types drive sort behaviour for the "Models in use" table.
 const MODEL_COLUMN_TYPES = {
@@ -346,6 +346,16 @@ const LLMDetails = () => {
     };
   }, [llm, id, startDate, endDate, percentile]);
 
+  // /admin/llms/:id#performance (the Dashboard's Model performance panel,
+  // router targets) opens the page on its Performance section once the
+  // provider has loaded.
+  const { hash } = useLocation();
+  const hasLLM = Boolean(llm);
+  useEffect(() => {
+    if (!hasLLM || hash !== `#${PERFORMANCE_ANCHOR}`) return;
+    document.getElementById(PERFORMANCE_ANCHOR)?.scrollIntoView?.({ block: "start" });
+  }, [hasLLM, hash]);
+
   const toggleTableExpansion = () => {
     setIsTableExpanded(!isTableExpanded);
   };
@@ -575,6 +585,9 @@ const LLMDetails = () => {
         </Section>
 
         <Section
+          id={PERFORMANCE_ANCHOR}
+          // Clear of the sticky page header when opened on the anchor.
+          sx={{ scrollMarginTop: "calc(var(--studio-header-height, 64px) + 96px)" }}
           title="Performance"
           description="Latency, output speed and errors of this provider's requests in the selected period."
         >

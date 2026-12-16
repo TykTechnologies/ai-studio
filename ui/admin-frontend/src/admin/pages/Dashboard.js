@@ -27,6 +27,7 @@ import {
 } from "../styles/sharedStyles";
 import { MemoizedLineChart, MemoizedBarChart } from "../components/common/MemoizedChart";
 import DateRangePicker from "../components/common/DateRangePicker";
+import ModelPerformancePanel from "../components/performance/ModelPerformancePanel";
 import { styled } from "@mui/material/styles";
 
 import AddIcon from "@mui/icons-material/Add";
@@ -192,8 +193,9 @@ const Dashboard = () => {
   );
   const [interactionType, setInteractionType] = useState(null);
 
-  // The MCP traffic panel follows the applied range, not every keystroke.
-  const [mcpRange, setMcpRange] = useState({ startDate, endDate });
+  // The MCP traffic and Model performance panels follow the applied range,
+  // not every keystroke.
+  const [appliedRange, setAppliedRange] = useState({ startDate, endDate });
   const tykMCPEnabled = useTykMCPEnabled();
 
   const handleInteractionTypeChange = (event, newValue) => {
@@ -325,7 +327,7 @@ const Dashboard = () => {
 
   const handleDateChange = () => {
     fetchData();
-    setMcpRange({ startDate, endDate });
+    setAppliedRange({ startDate, endDate });
   };
 
   const chartOptions = useMemo(() => ({
@@ -849,6 +851,22 @@ const Dashboard = () => {
             </Grid>
           </Box>
 
+          <Divider sx={{ my: 4 }} />
+          <Box sx={{ p: 3 }} data-testid="dashboard-model-performance">
+            <SectionTitle
+              title="Model performance"
+              helpText="Latency, output speed and errors per model provider at the selected percentile"
+            />
+            <ChartPaper elevation={3} sx={{ height: "auto", pb: 3 }}>
+              <ModelPerformancePanel
+                startDate={appliedRange.startDate}
+                endDate={appliedRange.endDate}
+                llmId={link.llmId}
+                onClearLlm={clearLinkScope}
+              />
+            </ChartPaper>
+          </Box>
+
           {tykMCPEnabled && (
             <>
               <Divider sx={{ my: 4 }} />
@@ -858,7 +876,7 @@ const Dashboard = () => {
                   helpText="Calls to MCP servers through Tyk Gateways, sent to AI Studio by Tyk Pump"
                 />
                 <ChartPaper elevation={3} sx={{ height: "auto", pb: 3 }}>
-                  <MCPTrafficPanel startDate={mcpRange.startDate} endDate={mcpRange.endDate} />
+                  <MCPTrafficPanel startDate={appliedRange.startDate} endDate={appliedRange.endDate} />
                 </ChartPaper>
               </Box>
             </>
