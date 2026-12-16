@@ -297,7 +297,7 @@ func TestReaderBreakdownAndGroups_Postgres(t *testing.T) {
 			names = append(names, s.Segment)
 		}
 		assert.Equal(t, []string{SegmentAuth, SegmentFilters, SegmentProvider, SegmentResponse, SegmentOther}, names)
-		assert.InDelta(t, *b.AverageEndToEnd, sum, 0.05**b.AverageEndToEnd)
+		assert.InDelta(t, *b.AverageEndToEnd, sum, 0.5, "segments add up to the total, to rounding")
 		assert.InDelta(t, 1009.5, sum, 0.5)
 		assert.NotNil(t, b.Overhead.Value)
 		for _, s := range b.Segments {
@@ -363,7 +363,7 @@ func TestReaderBreakdownPartialPhases_Postgres(t *testing.T) {
 		}
 		assert.Equal(t, map[string]float64{SegmentAuth: 10, SegmentFilters: 9, SegmentTranslate: 8, SegmentProvider: 900, SegmentOther: 73}, avgs)
 		require.NotNil(t, b.AverageEndToEnd)
-		assert.InDelta(t, *b.AverageEndToEnd, sum, 0.05**b.AverageEndToEnd)
+		assert.InDelta(t, *b.AverageEndToEnd, sum, 0.5, "segments add up to the total, to rounding")
 		assert.InDelta(t, 1000, sum, 0.5)
 		for _, s := range b.Segments {
 			if s.Segment == SegmentTranslate {

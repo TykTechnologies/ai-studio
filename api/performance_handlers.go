@@ -378,6 +378,12 @@ func (a *API) getModelRouterPerformance(c *gin.Context) {
 	if !a.requireVisible(c, "model-routers", router.WorkspaceID, modelRouterNotFound) {
 		return
 	}
+	// Targets name LLMs and carry their latency: like the router itself
+	// (getModelRouter), that needs llms:read. Checked before the reads
+	// when the pools name LLMs, and again for traffic-only targets.
+	if !a.requireRouterLLMRead(c, len(router.Pools) > 0) {
+		return
+	}
 	w, ok := a.performanceWindow(c)
 	if !ok {
 		return
@@ -387,8 +393,6 @@ func (a *API) getModelRouterPerformance(c *gin.Context) {
 		performanceError(c, err)
 		return
 	}
-	// Targets name LLMs and carry their latency: like the router itself
-	// (getModelRouter), that needs llms:read.
 	if !a.requireRouterLLMRead(c, len(targets) > 0) {
 		return
 	}

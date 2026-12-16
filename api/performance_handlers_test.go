@@ -226,6 +226,36 @@ func TestPerformanceRouterAccess(t *testing.T) {
 	assert.Equal(t, http.StatusPaymentRequired, code)
 }
 
+// A router whose targets name LLMs needs llms:read too (as getModelRouter);
+// an empty router does not.
+func TestPerformanceRouterLLMRead(t *testing.T) {
+	f := newPerfFixture(t)
+	withVendors := f.router
+	withVendors.Pools = []*models.ModelPool{{Name: "main", Vendors: []*models.PoolVendor{{LLMID: f.llm2.ID, Weight: 1, Active: true}}}}
+	empty := f.router
+	router := &withVendors
+	f.api.service.ModelRouterService = &mockModelRouterService{getRouterFunc: func(id uint) (*models.ModelRouter, error) {
+		r := *router
+		return &r, nil
+	}}
+	path := fmt.Sprintf("/api/v1/zz/model-routers/%d/performance?%s", f.router.ID, dates())
+
+	code, body := f.get(t, f.scoped(f.w2, authz.Read("model-routers")), path)
+	assert.Equal(t, http.StatusForbidden, code, "vendors without llms:read")
+	assert.Nil(t, body["data"])
+
+	code, body = f.get(t, f.scoped(f.w2, authz.Read("model-routers"), authz.Read("llms")), path)
+	require.Equal(t, http.StatusOK, code)
+	targets := body["data"].(map[string]any)["targets"].([]any)
+	require.Len(t, targets, 1)
+	assert.Equal(t, "Azure", targets[0].(map[string]any)["llm"].(map[string]any)["name"])
+
+	router = &empty
+	code, body = f.get(t, f.scoped(f.w2, authz.Read("model-routers")), path)
+	require.Equal(t, http.StatusOK, code, "an empty router names no LLMs")
+	assert.Empty(t, body["data"].(map[string]any)["targets"])
+}
+
 // A router's targets: its traffic per target (by router id) with share and
 // error rate, the pool weight, the target's latency, and configured targets
 // without traffic.
