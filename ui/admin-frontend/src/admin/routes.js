@@ -76,6 +76,8 @@ import PluginsPage from "./pages/PluginsPage";
 
 import AgentList from "./pages/AgentList";
 import AgentDetail from "./components/agents/AgentDetail";
+import AgentIdentities from "./pages/AgentIdentities";
+import AgentIdentityDetail from "./pages/AgentIdentityDetail";
 import AgentForm from "./components/agents/AgentForm";
 
 import Marketplace from "./components/marketplace/Marketplace";
@@ -215,6 +217,11 @@ const mainAdminRoutes = [
   { path: "apps/edit/:id", element: <AppForm />, permission: P.APPS_WRITE },
   { path: "apps/:id/edit", element: <EditRedirect to="apps/edit" /> },
   { path: "apps/new", element: <AppForm />, permission: P.APPS_WRITE },
+
+  // Agent identities: agent Apps (TAS-118), not the Managed Agents plugin
+  // feature under agents/.
+  { path: "agent-identities", element: <AgentIdentities />, permission: P.APPS_READ },
+  { path: "agent-identities/:id", element: <AgentIdentityDetail />, permission: P.APPS_READ },
 
   { path: "edge-gateways/*", element: <EdgeGatewaysPage />, permission: P.EDGES_READ },
 

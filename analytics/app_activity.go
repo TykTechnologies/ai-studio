@@ -99,3 +99,34 @@ func GetAppSpending(db *gorm.DB, windows []AppSpendWindow, end time.Time) (map[u
 	}
 	return out, nil
 }
+
+// GetAppsLastSeen returns, for each of the given apps, the time of its
+// newest proxy log at or after since: the agent's "last seen", as the
+// Agents page shows it (TAS-118). proxy_logs, not llm_chat_records, as the
+// agent detail page reads it there: a refused or failed call is still the
+// agent being seen. One grouped query over idx_proxy_logs_app_time for the
+// whole page of apps. Apps with no log since then are absent.
+func GetAppsLastSeen(db *gorm.DB, appIDs []uint, since time.Time) (map[uint]time.Time, error) {
+	out := make(map[uint]time.Time, len(appIDs))
+	if len(appIDs) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		AppID    uint
+		LastSeen ScanTime
+	}
+	err := db.Model(&models.ProxyLog{}).
+		Select("app_id, MAX(time_stamp) AS last_seen").
+		Where("app_id IN ? AND time_stamp >= ?", appIDs, since).
+		Group("app_id").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if !row.LastSeen.IsZero() {
+			out[row.AppID] = row.LastSeen.Time
+		}
+	}
+	return out, nil
+}

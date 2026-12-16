@@ -710,6 +710,12 @@ const AppDetails = () => {
       </TitleBox>
       <ContentBox>
         <ManagedByProjectBanner attributes={app.attributes} />
+        {app.attributes.kind === "agent" && (
+          <Alert severity="info" sx={{ mb: 2 }} data-testid="agent-app-banner">
+            This App is an agent.{" "}
+            <RouterLink to={`/admin/agent-identities/${app.id}`}>Open the agent: status, bindings and spend</RouterLink>
+          </Alert>
+        )}
         {canReadAnalytics && (
           <>
         <Section title="Token Usage">

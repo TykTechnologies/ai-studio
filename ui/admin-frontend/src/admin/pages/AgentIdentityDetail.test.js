@@ -1,0 +1,267 @@
+import React from "react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import "@testing-library/jest-dom";
+import { ThemeProvider } from "@mui/material/styles";
+import { MemoryRouter, Routes, Route } from "react-router-dom";
+import testTheme from "../utils/testTheme";
+import AgentIdentityDetail, { actionsFor } from "./AgentIdentityDetail";
+
+// One agent (TAS-118): details, spend and last seen from the App's
+// analytics, suspend / reactivate / revoke behind a confirmation, and the
+// identity bindings editor (key only in the Community Edition).
+
+jest.mock("../utils/apiClient", () => ({ __esModule: true, default: { get: jest.fn() } }));
+jest.mock("../services/agentIdentityService", () => ({
+  ...jest.requireActual("../services/agentIdentityService"),
+  getAgentApp: jest.fn(),
+  setAgentStatus: jest.fn(),
+  getBudgetUsage: jest.fn(),
+  getLastSeen: jest.fn(),
+  listBindings: jest.fn(),
+  createBinding: jest.fn(),
+  deleteBinding: jest.fn(),
+}));
+let mockEnterprise = false;
+jest.mock("../context/EditionContext", () => ({ useIsEnterprise: () => mockEnterprise }));
+let mockGranted = () => true;
+jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => mockGranted(p) }) }));
+jest.mock("../components/workspaces/workspaceFields", () => ({
+  useWorkspaceAccess: () => ({ canOn: (_ws, p) => mockGranted(p), canAnywhere: (p) => mockGranted(p) }),
+}));
+
+const apiClient = require("../utils/apiClient").default;
+const svc = require("../services/agentIdentityService");
+
+const agent = (attributes = {}) => ({
+  id: "9",
+  attributes: {
+    name: "release-bot",
+    kind: "agent",
+    user_id: 2,
+    credential_id: 31,
+    agent_type: "coding",
+    agent_status: "active",
+    min_assurance: "jwt",
+    workspace_id: 0,
+    ...attributes,
+  },
+});
+
+const renderDetail = () =>
+  render(
+    <ThemeProvider theme={testTheme}>
+      <MemoryRouter initialEntries={["/admin/agent-identities/9"]}>
+        <Routes>
+          <Route path="/admin/agent-identities/:id" element={<AgentIdentityDetail />} />
+        </Routes>
+      </MemoryRouter>
+    </ThemeProvider>
+  );
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockEnterprise = false;
+  mockGranted = () => true;
+  svc.getAgentApp.mockResolvedValue(agent());
+  svc.getBudgetUsage.mockResolvedValue({ current_usage: 12.5, monthly_budget: 50, percentage: 25 });
+  svc.getLastSeen.mockResolvedValue("2026-12-14T09:30:00Z");
+  svc.listBindings.mockResolvedValue([{ id: 1, kind: "key", value: "31", approval_status: "approved" }]);
+  apiClient.get.mockImplementation((url) => {
+    if (url === "/users/2") return Promise.resolve({ data: { data: { attributes: { name: "Alice" } } } });
+    if (url === "/projects/4") return Promise.resolve({ data: { data: { attributes: { name: "Payments" } } } });
+    if (url === "/token-auth/issuers") return Promise.resolve({ data: { data: [{ id: 3, name: "Entra" }] } });
+    return Promise.reject(new Error(url));
+  });
+});
+
+const dialog = () => screen.getByTestId("agent-status-dialog");
+
+describe("AgentIdentityDetail", () => {
+  it("offers the actions the status allows; revoked is final", () => {
+    expect(actionsFor("active")).toEqual(["suspend", "revoke"]);
+    expect(actionsFor("suspended")).toEqual(["reactivate", "revoke"]);
+    expect(actionsFor("revoked")).toEqual([]);
+  });
+
+  // Spend and allocation are in the period's currency; a period that mixes
+  // currencies lists each and shows no share (znqr.150).
+  it.each([
+    ["USD", { current_usage: 12.5, monthly_budget: 50, percentage: 25, currency: "USD" }, "$12.50 of $50.00 (25%)"],
+    ["EUR", { current_usage: 12.5, monthly_budget: 50, percentage: 25, currency: "EUR" }, "EUR 12.50 of EUR 50.00 (25%)"],
+    [
+      "mixed currencies",
+      { current_usage: 0, monthly_budget: 50, percentage: 0, mixed_currency_spend: { USD: 1, EUR: 2 } },
+      "EUR 2.00, USD 1.00 (mixed currencies) of $50.00",
+    ],
+  ])("shows spend in the period's currency: %s", async (_, usage, text) => {
+    svc.getBudgetUsage.mockResolvedValue(usage);
+    renderDetail();
+    await waitFor(() => expect(screen.getByTestId("agent-spend")).toHaveTextContent(text));
+    // A share only when the period is in one currency.
+    expect(screen.getByTestId("agent-spend").textContent.includes("%")).toBe(!usage.mixed_currency_spend);
+  });
+
+  it("shows the agent, its spend against its allocation and when it was last seen", async () => {
+    renderDetail();
+    expect(await screen.findByText("release-bot")).toBeInTheDocument();
+    expect(await screen.findByText("Alice")).toBeInTheDocument();
+    expect(screen.getByText("coding")).toBeInTheDocument();
+    expect(screen.getByText("jwt")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("agent-spend")).toHaveTextContent("$12.50 of $50.00 (25%)"));
+    expect(screen.getByTestId("agent-last-seen")).toHaveTextContent(new Date("2026-12-14T09:30:00Z").toLocaleString());
+    expect(svc.getBudgetUsage).toHaveBeenCalledWith("9");
+    expect(svc.getLastSeen).toHaveBeenCalledWith("9");
+    expect(screen.getByRole("link", { name: "App details and recent requests" })).toHaveAttribute("href", "/admin/apps/9");
+    // Traces and projects are Enterprise.
+    expect(screen.queryByRole("link", { name: "Traces" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Project")).not.toBeInTheDocument();
+  });
+
+  it("says when the agent has not been seen, and hides analytics without permission", async () => {
+    svc.getLastSeen.mockResolvedValue(null);
+    renderDetail();
+    await waitFor(() => expect(screen.getByTestId("agent-last-seen")).toHaveTextContent("Not in the last 90 days"));
+
+    mockGranted = (p) => !["analytics:read", "proxy-logs:read"].includes(p);
+    svc.getBudgetUsage.mockClear();
+    svc.getLastSeen.mockClear();
+    renderDetail();
+    await screen.findAllByText("release-bot");
+    expect(svc.getBudgetUsage).not.toHaveBeenCalled();
+    expect(svc.getLastSeen).not.toHaveBeenCalled();
+  });
+
+  it("suspends after confirmation and shows the new status", async () => {
+    svc.setAgentStatus.mockResolvedValue(agent({ agent_status: "suspended" }));
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Suspend" }));
+    expect(svc.setAgentStatus).not.toHaveBeenCalled();
+    expect(within(dialog()).getByText(/Calls made as this agent are refused/)).toBeInTheDocument();
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Suspend" }));
+
+    await waitFor(() => expect(svc.setAgentStatus).toHaveBeenCalledWith("9", "suspend"));
+    expect(await screen.findByText("suspended")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Reactivate" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Suspend" })).not.toBeInTheDocument();
+  });
+
+  it("cancelling the confirmation changes nothing", async () => {
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+    expect(svc.setAgentStatus).not.toHaveBeenCalled();
+  });
+
+  it("shows the server's refusal of a status change", async () => {
+    svc.getAgentApp.mockResolvedValue(agent({ agent_status: "suspended" }));
+    svc.setAgentStatus.mockRejectedValue({ response: { status: 409, data: { errors: [{ detail: "this agent is revoked" }] } } });
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Reactivate" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Reactivate" }));
+    expect(await screen.findByText("this agent is revoked")).toBeInTheDocument();
+  });
+
+  it("offers no status actions on a revoked agent or without apps:publish", async () => {
+    svc.getAgentApp.mockResolvedValue(agent({ agent_status: "revoked" }));
+    renderDetail();
+    expect(await screen.findByText("revoked")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Suspend|Reactivate|Revoke/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add binding" })).not.toBeInTheDocument();
+  });
+
+  it("hides the status actions without apps:publish", async () => {
+    mockGranted = (p) => p !== "apps:publish";
+    renderDetail();
+    await screen.findByText("release-bot");
+    expect(screen.queryByRole("button", { name: "Suspend" })).not.toBeInTheDocument();
+  });
+
+  it("links to the agent page from an App that is not an agent", async () => {
+    svc.getAgentApp.mockResolvedValue(agent({ kind: "app" }));
+    renderDetail();
+    expect(await screen.findByRole("link", { name: "Open the App" })).toHaveAttribute("href", "/admin/apps/9");
+  });
+
+  it("shows project and traces in the Enterprise Edition", async () => {
+    mockEnterprise = true;
+    svc.getAgentApp.mockResolvedValue(agent({ project_id: 4, owner_type: "project" }));
+    renderDetail();
+    expect(await screen.findByText("Payments (owns this agent)")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Traces" })).toHaveAttribute("href", "/admin/agent-sessions?app=9");
+  });
+
+  describe("bindings", () => {
+    it("binds the App's key only in the Community Edition", async () => {
+      svc.listBindings.mockResolvedValue([]);
+      svc.createBinding.mockResolvedValue({ id: 2, kind: "key", value: "31" });
+      renderDetail();
+      expect(await screen.findByText("No identities are bound to this agent.")).toBeInTheDocument();
+
+      fireEvent.mouseDown(screen.getByLabelText("Kind"));
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["API key"]);
+      fireEvent.click(screen.getByRole("option", { name: "API key" }));
+      expect(screen.getByLabelText("Credential ID")).toHaveValue("31");
+      fireEvent.click(screen.getByRole("button", { name: "Add binding" }));
+      await waitFor(() => expect(svc.createBinding).toHaveBeenCalledWith("9", { kind: "key", value: "31" }));
+      expect(svc.listBindings).toHaveBeenCalledTimes(2);
+    });
+
+    it("binds a token subject with its issuer in the Enterprise Edition", async () => {
+      mockEnterprise = true;
+      svc.createBinding.mockResolvedValue({});
+      renderDetail();
+      await screen.findByTestId("binding-1");
+      fireEvent.mouseDown(screen.getByLabelText("Kind"));
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+        "API key", "OAuth client", "Token subject", "Entra agent ID", "Client metadata URL", "SPIFFE ID",
+      ]);
+      fireEvent.click(screen.getByRole("option", { name: "Token subject" }));
+      expect(screen.getByRole("button", { name: "Add binding" })).toBeDisabled();
+      fireEvent.mouseDown(screen.getByLabelText("Issuer"));
+      fireEvent.click(await screen.findByRole("option", { name: "Entra" }));
+      fireEvent.change(screen.getByLabelText("Tenant ID"), { target: { value: "t1" } });
+      fireEvent.change(screen.getByLabelText("Subject (sub)"), { target: { value: " user-42 " } });
+      fireEvent.click(screen.getByRole("button", { name: "Add binding" }));
+      await waitFor(() =>
+        expect(svc.createBinding).toHaveBeenCalledWith("9", { kind: "token_subject", value: "user-42", issuer_id: 3, tenant_id: "t1" })
+      );
+    });
+
+    it("removes a binding after confirmation; the token client stays on the App page", async () => {
+      svc.listBindings.mockResolvedValue([
+        { id: 1, kind: "key", value: "31", approval_status: "approved" },
+        { id: 5, kind: "token_client", value: "client-a", approval_status: "approved" },
+      ]);
+      svc.deleteBinding.mockResolvedValue({});
+      renderDetail();
+      await screen.findByTestId("binding-5");
+      expect(within(screen.getByTestId("binding-5")).queryByRole("button")).not.toBeInTheDocument();
+      expect(within(screen.getByTestId("binding-5")).getByText("On the App page")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Remove 31" }));
+      expect(svc.deleteBinding).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+      await waitFor(() => expect(svc.deleteBinding).toHaveBeenCalledWith("9", 1));
+    });
+
+    it("shows the server's refusal of a binding", async () => {
+      mockEnterprise = true;
+      svc.createBinding.mockRejectedValue({ response: { status: 409, data: { errors: [{ detail: "this identity is already bound" }] } } });
+      renderDetail();
+      await screen.findByTestId("binding-1");
+      fireEvent.mouseDown(screen.getByLabelText("Kind"));
+      fireEvent.click(screen.getByRole("option", { name: "SPIFFE ID" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "SPIFFE ID" }), { target: { value: "spiffe://x/y" } });
+      fireEvent.click(screen.getByRole("button", { name: "Add binding" }));
+      expect(await screen.findByText("this identity is already bound")).toBeInTheDocument();
+    });
+
+    it("is read-only without apps:write", async () => {
+      mockGranted = (p) => p !== "apps:write";
+      renderDetail();
+      await screen.findByTestId("binding-1");
+      expect(screen.queryByRole("button", { name: "Add binding" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Remove 31" })).not.toBeInTheDocument();
+    });
+  });
+});

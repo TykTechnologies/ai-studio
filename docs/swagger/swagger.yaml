@@ -323,6 +323,42 @@ definitions:
       data:
         $ref: '#/definitions/api.AppResponse'
     type: object
+  api.AppActivityResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.AppActivityRow'
+        type: array
+      last_seen_shown:
+        description: |-
+          LastSeenShown is false when the caller may not read proxy logs: no
+          row then carries last_seen.
+        type: boolean
+    type: object
+  api.AppActivityRow:
+    properties:
+      app_id:
+        type: integer
+      currency:
+        type: string
+      current_usage:
+        type: number
+      last_seen:
+        description: |-
+          LastSeen is the App's newest proxy log in the last 90 days; null when
+          there is none or the caller may not read proxy logs.
+        type: string
+      mixed_currency_spend:
+        additionalProperties:
+          type: number
+        type: object
+      monthly_budget:
+        type: number
+      percentage:
+        type: number
+      start_date:
+        type: string
+    type: object
   api.AppBindingInput:
     properties:
       issuer_id:
@@ -12129,6 +12165,38 @@ paths:
       summary: Export an agent trace (turn)
       tags:
       - agent-tracing
+  /analytics/app-activity:
+    get:
+      description: 'The Agents list''s per-row figures (TAS-118) in one call: each
+        App''s spend this budget period (as /analytics/budget-usage-for-app reports
+        it), its allocation, and its newest proxy log in the last 90 days. Apps the
+        caller may not see are left out; last_seen needs proxy-logs read.'
+      parameters:
+      - description: Comma-separated App ids, at most 500
+        in: query
+        name: app_ids
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.AppActivityResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Spend, allocation and last seen of a page of Apps
+      tags:
+      - analytics
   /analytics/app-interactions-over-time:
     get:
       consumes:
@@ -13736,6 +13804,33 @@ paths:
       - description: 'app, project_member or agent: only Apps of this kind'
         in: query
         name: kind
+        type: string
+      - description: 'active, suspended or revoked: only agent Apps in this status'
+        in: query
+        name: agent_status
+        type: string
+      - description: Only agent Apps of this agent type
+        in: query
+        name: agent_type
+        type: string
+      - description: 'key, jwt, delegated or attested: only agent Apps with this minimum
+          assurance'
+        in: query
+        name: min_assurance
+        type: string
+      - description: Only Apps of this user
+        in: query
+        name: user_id
+        type: integer
+      - description: Only Apps of this project
+        in: query
+        name: project_id
+        type: integer
+      - description: id, name, description, user_id, monthly_budget, workspace_id,
+          kind, is_active, created_at, updated_at, project_id, agent_type, agent_status
+          or min_assurance; a leading - sorts descending
+        in: query
+        name: sort
         type: string
       produces:
       - application/json

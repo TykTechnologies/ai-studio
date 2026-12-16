@@ -303,7 +303,7 @@ func (a *App) List(db *gorm.DB) (Apps, error) {
 
 // ErrInvalidAppSort is returned by the App lists for a sort that is not
 // one of AppSortColumns; the API answers it with 400.
-var ErrInvalidAppSort = errors.New("sort must be one of id, name, description, user_id, monthly_budget, workspace_id, kind, is_active, created_at, updated_at, with an optional leading - for descending")
+var ErrInvalidAppSort = errors.New("sort must be one of id, name, description, user_id, monthly_budget, workspace_id, kind, is_active, created_at, updated_at, project_id, agent_type, agent_status, min_assurance, with an optional leading - for descending")
 
 // appSortColumns are the App columns a list may sort by. The sort value
 // reaches ORDER BY, which gorm does not parameterise, so anything else is
@@ -311,11 +311,14 @@ var ErrInvalidAppSort = errors.New("sort must be one of id, name, description, u
 var appSortColumns = map[string]bool{
 	"id": true, "name": true, "description": true, "user_id": true, "monthly_budget": true,
 	"workspace_id": true, "kind": true, "is_active": true, "created_at": true, "updated_at": true,
+	"project_id": true, "agent_type": true, "agent_status": true, "min_assurance": true,
 }
 
 // AppSortOrder returns the ORDER BY clause for an App list's sort value: a
 // column of appSortColumns with an optional leading '-' for descending,
-// qualified with the apps table so joins stay unambiguous. Empty sorts by id.
+// qualified with the apps table so joins stay unambiguous, then by id so
+// pages of rows that tie (an agent type, a project) do not overlap. Empty
+// sorts by id.
 func AppSortOrder(sort string) (string, error) {
 	if sort == "" {
 		return "apps.id ASC", nil
@@ -327,7 +330,10 @@ func AppSortOrder(sort string) (string, error) {
 	if !appSortColumns[column] {
 		return "", ErrInvalidAppSort
 	}
-	return "apps." + column + " " + direction, nil
+	if column == "id" {
+		return "apps.id " + direction, nil
+	}
+	return "apps." + column + " " + direction + ", apps.id ASC", nil
 }
 
 // ListWithPagination returns a paginated list of apps

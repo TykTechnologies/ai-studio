@@ -1,0 +1,224 @@
+import React, { useCallback, useEffect, useState } from "react";
+import { Link as RouterLink, useParams, useNavigate } from "react-router-dom";
+import { Alert, Box, CircularProgress, Divider, Grid, Link, Typography } from "@mui/material";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import apiClient from "../utils/apiClient";
+import ConfirmationDialog from "../components/common/ConfirmationDialog";
+import AgentBindings from "../components/agent-identities/AgentBindings";
+import { lastSeenText, money, spendAmount, spendPercent } from "../components/agent-identities/agentFormat";
+import { AgentStatusChip } from "./AgentIdentities";
+import { useIsEnterprise } from "../context/EditionContext";
+import { usePermissions } from "../context/PermissionsContext";
+import { P } from "../rbac/permissions";
+import { useWorkspaceAccess } from "../components/workspaces/workspaceFields";
+import { TitleBox, ContentBox, PrimaryButton, SecondaryLinkButton, DangerButton } from "../styles/sharedStyles";
+import {
+  LAST_SEEN_DAYS,
+  errorDetail,
+  getAgentApp,
+  getBudgetUsage,
+  getLastSeen,
+  setAgentStatus,
+} from "../services/agentIdentityService";
+
+// One agent App (TAS-118): owner, project, type and assurance, the status
+// actions, spend against its allocation and last seen from the App's
+// analytics, and its identity bindings.
+
+// The actions an agent in each status offers. Revoked is final.
+export const actionsFor = (status) =>
+  ({
+    active: ["suspend", "revoke"],
+    suspended: ["reactivate", "revoke"],
+  })[status] || [];
+
+const ACTION_TEXT = {
+  suspend: {
+    label: "Suspend",
+    title: "Suspend agent",
+    message: "Calls made as this agent are refused until it is reactivated. Its key is switched off and its token client is taken off the edges.",
+  },
+  reactivate: {
+    label: "Reactivate",
+    title: "Reactivate agent",
+    message: "Calls made as this agent are accepted again. A key switched off by hand stays off.",
+  },
+  revoke: {
+    label: "Revoke",
+    title: "Revoke agent",
+    message: "Revoking is final: this agent can never be reactivated. Create a new agent to replace it.",
+  },
+};
+
+const Field = ({ label, children }) => (
+  <Grid item xs={12} sm={6} md={4}>
+    <Typography variant="bodySmallDefault" color="text.defaultSubdued">
+      {label}
+    </Typography>
+    <Typography variant="bodyLargeDefault" component="div">
+      {children}
+    </Typography>
+  </Grid>
+);
+
+const AgentIdentityDetail = () => {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const isEnterprise = useIsEnterprise();
+  const { can } = usePermissions();
+  const { canOn } = useWorkspaceAccess();
+  const [app, setApp] = useState(null);
+  const [notFound, setNotFound] = useState(false);
+  const [owner, setOwner] = useState(null);
+  const [project, setProject] = useState(null);
+  const [usage, setUsage] = useState(null);
+  const [lastSeen, setLastSeen] = useState(undefined);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(null);
+
+  const canAnalytics = can(P.ANALYTICS_READ);
+  const canLogs = can(P.PROXY_LOGS_READ);
+  const canTraces = isEnterprise && can(P.TRACES_READ);
+
+  const load = useCallback(async () => {
+    try {
+      const a = await getAgentApp(id);
+      setApp(a);
+      setNotFound(false);
+    } catch (e) {
+      if (e?.response?.status === 404) setNotFound(true);
+      else setError(errorDetail(e, "Failed to load the agent"));
+    }
+  }, [id]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const userId = app?.attributes?.user_id;
+  const projectId = app?.attributes?.project_id;
+  useEffect(() => {
+    if (!userId) return;
+    apiClient
+      .get(`/users/${userId}`)
+      .then((r) => setOwner(r.data?.data?.attributes?.name || r.data?.data?.attributes?.email))
+      .catch(() => setOwner(null));
+  }, [userId]);
+  useEffect(() => {
+    if (!projectId || !isEnterprise) return;
+    apiClient
+      .get(`/projects/${projectId}`)
+      .then((r) => setProject(r.data?.data?.attributes?.name))
+      .catch(() => setProject(null));
+  }, [projectId, isEnterprise]);
+  useEffect(() => {
+    if (canAnalytics) getBudgetUsage(id).then(setUsage).catch(() => setUsage(null));
+    if (canLogs) getLastSeen(id).then(setLastSeen).catch(() => setLastSeen(null));
+  }, [id, canAnalytics, canLogs]);
+
+  const confirm = async () => {
+    const action = pending;
+    setPending(null);
+    setError("");
+    try {
+      setApp(await setAgentStatus(id, action));
+    } catch (e) {
+      setError(errorDetail(e, `Failed to ${action} the agent`));
+    }
+  };
+
+  if (notFound) return <Typography sx={{ p: 3 }}>Agent not found</Typography>;
+  if (!app) return error ? <Alert severity="error">{error}</Alert> : <CircularProgress />;
+  const at = app.attributes;
+  if (at.kind !== "agent") {
+    return (
+      <Alert severity="info" sx={{ m: 3 }}>
+        This App is not an agent. <Link component={RouterLink} to={`/admin/apps/${app.id}`}>Open the App</Link>
+      </Alert>
+    );
+  }
+  const canPublish = canOn(at.workspace_id, P.APPS_PUBLISH);
+  const canWrite = canOn(at.workspace_id, P.APPS_WRITE);
+
+  return (
+    <>
+      <TitleBox top="var(--studio-header-height)">
+        <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+          <Typography variant="headingXLarge">{at.name}</Typography>
+          <AgentStatusChip status={at.agent_status} />
+        </Box>
+        <Box sx={{ display: "flex", gap: 1 }}>
+          {canPublish &&
+            actionsFor(at.agent_status).map((action) => {
+              const Button = action === "reactivate" ? PrimaryButton : DangerButton;
+              return (
+                <Button key={action} variant="contained" onClick={() => setPending(action)}>
+                  {ACTION_TEXT[action].label}
+                </Button>
+              );
+            })}
+          <SecondaryLinkButton startIcon={<ArrowBackIcon />} onClick={() => navigate("/admin/agent-identities")}>
+            Back to agents
+          </SecondaryLinkButton>
+        </Box>
+      </TitleBox>
+      <ContentBox>
+        {error && (
+          <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError("")}>
+            {error}
+          </Alert>
+        )}
+        <Grid container spacing={2} sx={{ mb: 3 }}>
+          <Field label="Owner">{owner || `User ${at.user_id}`}</Field>
+          {isEnterprise && (
+            <Field label="Project">
+              {at.project_id ? project || `Project ${at.project_id}` : "None"}
+              {at.owner_type === "project" ? " (owns this agent)" : ""}
+            </Field>
+          )}
+          <Field label="Agent type">{at.agent_type || "None"}</Field>
+          <Field label="Minimum assurance">{at.min_assurance || "None"}</Field>
+          {canAnalytics && (
+            <Field label="Spend this period">
+              <span data-testid="agent-spend">
+                {usage ? `${spendAmount(usage)} of ${money(usage.monthly_budget, usage.currency)}` : "-"}
+                {spendPercent(usage)}
+              </span>
+            </Field>
+          )}
+          {canLogs && (
+            <Field label="Last seen">
+              <span data-testid="agent-last-seen">
+                {lastSeenText(lastSeen, LAST_SEEN_DAYS)}
+              </span>
+            </Field>
+          )}
+        </Grid>
+        <Box sx={{ display: "flex", gap: 3, mb: 3 }}>
+          <Link component={RouterLink} to={`/admin/apps/${app.id}`}>
+            App details and recent requests
+          </Link>
+          {canTraces && (
+            <Link component={RouterLink} to={`/admin/agent-sessions?app=${app.id}`}>
+              Traces
+            </Link>
+          )}
+        </Box>
+        <Divider sx={{ mb: 3 }} />
+        <AgentBindings app={app} isEnterprise={isEnterprise} canWrite={canWrite && at.agent_status !== "revoked"} />
+      </ContentBox>
+      <ConfirmationDialog
+        open={Boolean(pending)}
+        title={pending ? ACTION_TEXT[pending].title : ""}
+        message={pending ? ACTION_TEXT[pending].message : ""}
+        buttonLabel={pending ? ACTION_TEXT[pending].label : ""}
+        primaryButtonComponent={pending === "reactivate" ? "primary" : "danger"}
+        onConfirm={confirm}
+        onCancel={() => setPending(null)}
+        data-testid="agent-status-dialog"
+      />
+    </>
+  );
+};
+
+export default AgentIdentityDetail;
