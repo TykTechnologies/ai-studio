@@ -98,6 +98,9 @@ func TestRBAC_ViewerIsReadOnly(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, w.Code)
 	w = f.do("GET", "/api/v1/analytics/proxy-logs-for-app", nil, f.viewer)
 	assert.Equal(t, http.StatusForbidden, w.Code)
+	// The slowest-requests drill-down (TAS-135) is proxy-log read too.
+	w = f.do("GET", "/api/v1/analytics/proxy-logs-for-llm?llm_id=1&sort=latency", nil, f.viewer)
+	assert.Equal(t, http.StatusForbidden, w.Code)
 
 	// Admin-surface routes are open to any role holder.
 	w = f.do("GET", "/api/v1/rbac/permissions", nil, f.viewer)

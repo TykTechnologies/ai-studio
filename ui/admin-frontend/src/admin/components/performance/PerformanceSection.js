@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Alert, Box, CircularProgress, Typography } from "@mui/material";
+import { Alert, Box, Button, CircularProgress, Typography } from "@mui/material";
 import apiClient from "../../utils/apiClient";
 import DateRangePicker from "../common/DateRangePicker";
 import PerformanceCards from "./PerformanceCards";
@@ -21,7 +21,9 @@ export const llmPerformanceParams = ({ startDate, endDate, percentile, model, ..
 // (sharing the page's range), the headline cards, the trend chart and the
 // breakdown. percentile and onPercentileChange are the page's, so other
 // tables on the page follow the selector; configPath is where gateway
-// breakdown segments link.
+// breakdown segments link. onViewSlowest, when given (users who can read
+// proxy logs), adds "View slowest requests": it is called with the shown
+// range, and the page opens its Proxy Logs on it, slowest first.
 const PerformanceSection = ({
   llmId,
   model,
@@ -32,6 +34,7 @@ const PerformanceSection = ({
   percentile,
   onPercentileChange,
   configPath,
+  onViewSlowest,
 }) => {
   // Each response is kept with the request it answers (its key), so a
   // changed selection never shows the previous one's data while it loads.
@@ -101,6 +104,16 @@ const PerformanceSection = ({
         <Box>
           <PercentileSelector value={percentile} onChange={onPercentileChange} />
           <RetentionNotes window={loaded.summary?.window} startDate={shownStart} />
+          {onViewSlowest && hasTraffic(summary?.current) && (
+            <Button
+              size="small"
+              sx={{ mt: 1, px: 0, textTransform: "none" }}
+              onClick={() => onViewSlowest({ startDate: shownStart, endDate: shownEnd })}
+              data-testid="view-slowest-requests"
+            >
+              View slowest requests
+            </Button>
+          )}
         </Box>
         <DateRangePicker
           startDate={shownStart}

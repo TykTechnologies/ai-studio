@@ -103,7 +103,7 @@ func TestStatsEndBoundIsExclusive(t *testing.T) {
 			return float64(n)
 		},
 		"GetProxyLogsForLLM": func(db *gorm.DB, s, e time.Time) float64 {
-			_, n, err := GetProxyLogsForLLM(db, s, e, 1, 1, 10, "")
+			_, n, err := GetProxyLogsForLLM(db, s, e, 1, 1, 10, "", "")
 			require.NoError(t, err)
 			return float64(n)
 		},
