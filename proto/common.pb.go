@@ -3303,8 +3303,8 @@ type AgentAppConfig struct {
 	AppId     uint32                 `protobuf:"varint,1,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
 	AgentType string                 `protobuf:"bytes,2,opt,name=agent_type,json=agentType,proto3" json:"agent_type,omitempty"` // the registry's agent type ("" = none)
 	Status    string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`                        // active | suspended | revoked
-	// key | jwt | delegated | attested ("" = none). Carried, not yet
-	// enforced: the assurance check is midsommar-clean-znqr.37.
+	// key | jwt | delegated | attested ("" = none): the agent's own
+	// minimum assurance, enforced on its requests (midsommar-clean-znqr.37).
 	MinAssurance  string                `protobuf:"bytes,4,opt,name=min_assurance,json=minAssurance,proto3" json:"min_assurance,omitempty"`
 	Bindings      []*AgentBindingConfig `protobuf:"bytes,5,rep,name=bindings,proto3" json:"bindings,omitempty"`
 	Name          string                `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty"` // the App's name (tyk.identity.agent.name)

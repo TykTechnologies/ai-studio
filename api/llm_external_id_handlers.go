@@ -250,6 +250,11 @@ func (a *API) authorizeLLMExternalID(c *gin.Context, op externalIDOp, stored *mo
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request was not decoded")
 		return false
 	}
+	// identity_requirements absent keeps the stored ones (an older client
+	// must not drop a security requirement); {} clears them.
+	if input.Data.Attributes.IdentityRequirements == nil && stored != nil {
+		desired.IdentityRequirements = stored.IdentityRequirements
+	}
 	w := llmWrite{
 		Stored: stored, APIKey: desired.APIKey, APIEndpoint: desired.APIEndpoint, Metadata: desired.Metadata,
 		Vendor:                   desired.Vendor,

@@ -155,6 +155,11 @@ func (a *API) authorizeDatasourceExternalID(c *gin.Context, op externalIDOp, sto
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request was not decoded")
 		return false
 	}
+	// identity_requirements absent keeps the stored ones (an older client
+	// must not drop a security requirement); {} clears them.
+	if input.Data.Attributes.IdentityRequirements == nil && stored != nil {
+		desired.IdentityRequirements = stored.IdentityRequirements
+	}
 	attrs := input.Data.Attributes
 	tracing := desired.TracingContentModeMax
 	w := datasourceWrite{

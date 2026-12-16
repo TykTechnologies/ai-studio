@@ -250,6 +250,25 @@ func TestIdentityRequirementsRefusedForOlderEdges(t *testing.T) {
 		assert.Equal(t, http.StatusConflict, w.Code, "setting them: "+w.Body.String())
 	})
 
+	t.Run("datasource PATCH: a move takes them to other edges", func(t *testing.T) {
+		api, do := edgeGuardAPI(t)
+		w := do(http.MethodPost, "/api/v1/datasources", ds("us", withReqs))
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		var id struct {
+			Data struct{ ID string } `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &id))
+		registerEdge(t, api, "edge-eu-old", "eu", models.EdgeStatusConnected, false)
+		patch := func(ns string) *httptest.ResponseRecorder {
+			return do(http.MethodPatch, "/api/v1/datasources/"+id.Data.ID, ds(ns, map[string]any{"name": "Req DS us"}))
+		}
+		w = patch("us")
+		assert.Equal(t, http.StatusOK, w.Code, "staying in us: "+w.Body.String())
+		w = patch("eu")
+		require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+		assert.Equal(t, []string{"edge-eu-old"}, edgeIDsOf(t, w))
+	})
+
 	t.Run("PUT by external_id", func(t *testing.T) {
 		api, do := edgeGuardAPI(t)
 		registerEdge(t, api, "edge-old", "", models.EdgeStatusConnected, false)
@@ -265,4 +284,45 @@ func TestIdentityRequirementsRefusedForOlderEdges(t *testing.T) {
 		w = do(http.MethodPut, llmByExt+"req-llm", llmApplyBody("Req LLM", withReqs))
 		assert.Equal(t, http.StatusConflict, w.Code, "update by external_id: "+w.Body.String())
 	})
+}
+
+// TAS-123: PUT by external_id without identity_requirements keeps the
+// stored ones, so a client that predates them never drops a security
+// requirement; an explicit {} clears them.
+func TestIdentityRequirementsPUTByExternalIDKeepsAbsent(t *testing.T) {
+	reqs := map[string]any{"min_assurance": "jwt", "require_subject": "verified", "max_delegation_depth": 1, "required_acr": "mfa"}
+	want := models.IdentityRequirements{MinAssurance: "jwt", RequireSubject: "verified", MaxDelegationDepth: 1, RequiredACR: "mfa"}
+	for _, kind := range []struct {
+		path   string
+		body   func(extra map[string]interface{}) map[string]interface{}
+		stored func(api *API) models.IdentityRequirements
+	}{
+		{llmByExt + "keep-llm", func(e map[string]interface{}) map[string]interface{} { return llmApplyBody("Keep LLM", e) },
+			func(api *API) models.IdentityRequirements {
+				var l models.LLM
+				require.NoError(t, api.service.DB.Where("name = ?", "Keep LLM").First(&l).Error)
+				return l.IdentityRequirements
+			}},
+		{dsByExt + "keep-ds", func(e map[string]interface{}) map[string]interface{} { return dsApplyBody("Keep DS", e) },
+			func(api *API) models.IdentityRequirements {
+				var d models.Datasource
+				require.NoError(t, api.service.DB.Where("name = ?", "Keep DS").First(&d).Error)
+				return d.IdentityRequirements
+			}},
+	} {
+		t.Run(kind.path, func(t *testing.T) {
+			api, do := edgeGuardAPI(t)
+			w := do(http.MethodPut, kind.path, kind.body(map[string]interface{}{"identity_requirements": reqs}))
+			require.True(t, w.Code < 300, w.Body.String())
+			require.Equal(t, want, kind.stored(api))
+
+			w = do(http.MethodPut, kind.path, kind.body(map[string]interface{}{"short_description": "again"}))
+			require.True(t, w.Code < 300, w.Body.String())
+			assert.Equal(t, want, kind.stored(api), "absent keeps them")
+
+			w = do(http.MethodPut, kind.path, kind.body(map[string]interface{}{"identity_requirements": map[string]any{}}))
+			require.True(t, w.Code < 300, w.Body.String())
+			assert.Equal(t, models.IdentityRequirements{}, kind.stored(api), "{} clears them")
+		})
+	}
 }

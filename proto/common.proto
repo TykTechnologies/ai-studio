@@ -551,8 +551,8 @@ message AgentAppConfig {
   uint32 app_id = 1;
   string agent_type = 2;    // the registry's agent type ("" = none)
   string status = 3;        // active | suspended | revoked
-  // key | jwt | delegated | attested ("" = none). Carried, not yet
-  // enforced: the assurance check is midsommar-clean-znqr.37.
+  // key | jwt | delegated | attested ("" = none): the agent's own
+  // minimum assurance, enforced on its requests (midsommar-clean-znqr.37).
   string min_assurance = 4;
   repeated AgentBindingConfig bindings = 5;
   string name = 6;          // the App's name (tyk.identity.agent.name)

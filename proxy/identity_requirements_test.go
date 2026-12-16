@@ -10,7 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
 
 func checkEnforcer(t *testing.T) {
@@ -161,4 +163,39 @@ func TestEnforceIdentityRequirementsOnFailoverChoice(t *testing.T) {
 	assert.NotEqual(t, http.StatusOK, resp.StatusCode, string(body))
 	assert.Contains(t, string(body), authidentity.ErrInsufficientIdentityAssurance)
 	assert.Empty(t, h.fallbackVendor.calls(), "the fallback was reached")
+}
+
+// TAS-123 (znqr.162): an agent App's own min_assurance, from the snapshot
+// through the agent registry (agentregistry.Apply on the resolved Agent),
+// is enforced: the agent's own key (assurance key) is refused when the
+// agent requires jwt, on an LLM that requires nothing, and its jwt passes.
+func TestAgentMinAssuranceThroughRegistry(t *testing.T) {
+	checkEnforcer(t)
+	reg := agentregistry.New([]*pb.AgentAppConfig{{AppId: 7, Name: "bot", Status: models.AgentStatusActive, MinAssurance: "jwt"}})
+	cv := requirementsValidator()
+	cv.authHooks = &AuthHooks{ResolveAgent: func(r *http.Request, id *AuthIdentity) error {
+		agent, err := reg.Resolve(agentregistry.Request{Identity: &id.IdentityContext})
+		if err != nil {
+			return err
+		}
+		agentregistry.Apply(id, agent, r.Header)
+		return nil
+	}}
+	run := func(c authidentity.IdentityContext) *httptest.ResponseRecorder {
+		c.AppID = 7
+		r := requestAs("/llm/call/open", c, "")
+		w := httptest.NewRecorder()
+		require.False(t, cv.resolveAgent(w, r))
+		require.Equal(t, "7", AuthIdentityFromContext(r.Context()).AgentID, "the agent App resolved")
+		cv.enforceIdentityRequirements(w, r)
+		return w
+	}
+
+	w := run(authidentity.IdentityContext{CredentialType: authidentity.CredentialAPIKey})
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Equal(t, authidentity.ErrInsufficientIdentityAssurance, refusalCode(t, w))
+
+	w = run(authidentity.IdentityContext{CredentialType: authidentity.CredentialJWT,
+		Actor: &authidentity.Principal{ID: "bot", Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: "bot"}})
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 }

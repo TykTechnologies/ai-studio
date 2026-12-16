@@ -108,3 +108,21 @@ func TestEnforceFailsClosedWithoutEnforcer(t *testing.T) {
 	assert.Nil(t, Enforce(Requirements{MinAssurance: AssuranceDelegated}, delegated))
 	assert.Equal(t, ErrSubjectRequired, Enforce(Requirements{RequireSubject: RequireSubjectVerified}, &IdentityContext{CredentialType: CredentialAPIKey}).Code)
 }
+
+// An acr only counts on a verified subject: one an Agent asserted (or a
+// declared one) carrying acr "mfa" is challenged as if it had none, since
+// nothing vouches for how that person signed in.
+func TestRequiredACRNeedsVerifiedSubject(t *testing.T) {
+	r := Requirements{RequiredACR: []string{"mfa"}}
+	verified := &IdentityContext{CredentialType: CredentialJWT, Subject: &Principal{ID: "alice", Verification: VerificationVerified, ACR: "mfa"}}
+	if e := r.Check(verified); e != nil {
+		t.Fatalf("verified subject with acr mfa refused: %v", e)
+	}
+	for _, v := range []Verification{VerificationAsserted, VerificationDeclared, VerificationNone} {
+		c := &IdentityContext{CredentialType: CredentialJWT, Subject: &Principal{ID: "alice", Verification: v, ACR: "mfa"}}
+		e := r.Check(c)
+		if e == nil || e.Code != ErrInsufficientUserAuthn {
+			t.Fatalf("%s subject with acr mfa: got %v, want %s", v, e, ErrInsufficientUserAuthn)
+		}
+	}
+}

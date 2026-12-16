@@ -34,3 +34,28 @@ func TestSnapshot_IdentityRequirements(t *testing.T) {
 		assert.Nil(t, l.IdentityRequirements, "llm %d", l.Id)
 	}
 }
+
+// TAS-123 (znqr.163): a datasource's identity requirements travel to edges
+// too; one without them sends none.
+func TestSnapshot_DatasourceIdentityRequirements(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	e := &models.Embedder{Name: "e", Vendor: models.OPENAI, APIKey: "sk-1", ModelName: "m"}
+	require.NoError(t, db.Create(e).Error)
+	guarded := &models.Datasource{Name: "Guarded", Active: true, EmbedderID: &e.ID,
+		IdentityRequirements: models.IdentityRequirements{RequireSubject: "verified", RequiredACR: "mfa"}}
+	require.NoError(t, db.Create(guarded).Error)
+	require.NoError(t, db.Create(&models.Datasource{Name: "Open", Active: true, EmbedderID: &e.ID}).Error)
+
+	snap, err := server.getConfigurationSnapshot("default")
+	require.NoError(t, err)
+	require.Len(t, snap.Datasources, 2)
+	for _, d := range snap.Datasources {
+		if d.Id == uint32(guarded.ID) {
+			require.NotNil(t, d.IdentityRequirements)
+			assert.Equal(t, "verified", d.IdentityRequirements.RequireSubject)
+			assert.Equal(t, "mfa", d.IdentityRequirements.RequiredAcr)
+			continue
+		}
+		assert.Nil(t, d.IdentityRequirements, "datasource %d", d.Id)
+	}
+}

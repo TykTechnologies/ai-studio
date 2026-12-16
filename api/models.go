@@ -219,7 +219,7 @@ type LLMInput struct {
 			// IdentityRequirements are what a request to this LLM needs
 			// (Enterprise; TAS-123): min_assurance, require_subject,
 			// max_delegation_depth, required_acr. Absent keeps the stored
-			// ones; on PUT by external_id absent means none.
+			// ones, on PUT by external_id too; {} clears them.
 			IdentityRequirements *models.IdentityRequirements `json:"identity_requirements,omitempty"`
 			// AllowInternalHost is the admin-only "Allow internal host"
 			// switch (its endpoint may be an internal address). Absent keeps
@@ -411,8 +411,8 @@ type DatasourceInput struct {
 			// Administrators only; omitted keeps the stored value (w4e).
 			AllowInternalHost *bool `json:"allow_internal_host,omitempty"`
 			// IdentityRequirements are what a request to this datasource
-			// needs (Enterprise; TAS-123). Absent keeps the stored ones; on
-			// PUT by external_id absent means none.
+			// needs (Enterprise; TAS-123). Absent keeps the stored ones, on
+			// PUT by external_id too; {} clears them.
 			IdentityRequirements *models.IdentityRequirements `json:"identity_requirements,omitempty"`
 		} `json:"attributes"`
 	} `json:"data"`
