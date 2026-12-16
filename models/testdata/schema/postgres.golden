@@ -811,6 +811,10 @@ TABLE datasources
   column active boolean(bool) nullable=YES
   column namespace text(text) nullable=YES default=''::text
   column tracing_content_mode_max character varying(varchar) nullable=YES len=16
+  column min_assurance character varying(varchar) nullable=NO len=16 default=''::character varying
+  column require_subject character varying(varchar) nullable=NO len=32 default=''::character varying
+  column max_delegation_depth bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column required_acr character varying(varchar) nullable=NO len=255 default=''::character varying
   column community_submitted boolean(bool) nullable=YES
   column submission_id bigint(int8) nullable=YES precision=64 scale=0
   column metadata json(json) nullable=YES
@@ -1285,6 +1289,10 @@ TABLE llms
   column price_multipliers json(json) nullable=YES
   column tracing_content_mode_max character varying(varchar) nullable=YES len=16
   column tracing_propagation_opt_out boolean(bool) nullable=NO default=false
+  column min_assurance character varying(varchar) nullable=NO len=16 default=''::character varying
+  column require_subject character varying(varchar) nullable=NO len=32 default=''::character varying
+  column max_delegation_depth bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column required_acr character varying(varchar) nullable=NO len=255 default=''::character varying
   column vendor_end_user_id boolean(bool) nullable=NO default=false
   column resource_signing_secret text(text) nullable=YES
   column resource_signing_secret_prev text(text) nullable=YES

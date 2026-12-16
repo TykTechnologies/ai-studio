@@ -256,6 +256,10 @@ TABLE datasources
   column namespace text(text) nullable=YES default=''::text
   column governed_metadata jsonb(jsonb) nullable=YES
   column tracing_content_mode_max text(text) nullable=YES
+  column min_assurance character varying(varchar) nullable=NO len=16 default=''::character varying
+  column require_subject character varying(varchar) nullable=NO len=32 default=''::character varying
+  column max_delegation_depth bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column required_acr character varying(varchar) nullable=NO len=255 default=''::character varying
   column allow_internal_host boolean(bool) nullable=NO default=false
   column embed_allow_internal_host boolean(bool) nullable=NO default=false
 TABLE edge_instances
@@ -378,6 +382,10 @@ TABLE llms
   column tracing_content_mode_max text(text) nullable=YES
   column tracing_propagation_opt_out boolean(bool) nullable=NO default=false
   column vendor_end_user_id boolean(bool) nullable=NO default=false
+  column min_assurance character varying(varchar) nullable=NO len=16 default=''::character varying
+  column require_subject character varying(varchar) nullable=NO len=32 default=''::character varying
+  column max_delegation_depth bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column required_acr character varying(varchar) nullable=NO len=255 default=''::character varying
   column rate_limit_rules jsonb(jsonb) nullable=YES
   column allow_internal_host boolean(bool) nullable=NO default=false
 TABLE model_mappings

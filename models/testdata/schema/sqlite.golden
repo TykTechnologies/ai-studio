@@ -757,6 +757,10 @@ TABLE datasources
   column `active` numeric
   column `namespace` text DEFAULT ""
   column `tracing_content_mode_max` text
+  column `min_assurance` text NOT NULL DEFAULT ""
+  column `require_subject` text NOT NULL DEFAULT ""
+  column `max_delegation_depth` integer NOT NULL DEFAULT 0
+  column `required_acr` text NOT NULL DEFAULT ""
   column `community_submitted` numeric
   column `submission_id` integer
   column `metadata` json
@@ -1204,6 +1208,10 @@ TABLE llms
   column `price_multipliers` json
   column `tracing_content_mode_max` text
   column `tracing_propagation_opt_out` numeric NOT NULL DEFAULT false
+  column `min_assurance` text NOT NULL DEFAULT ""
+  column `require_subject` text NOT NULL DEFAULT ""
+  column `max_delegation_depth` integer NOT NULL DEFAULT 0
+  column `required_acr` text NOT NULL DEFAULT ""
   column `vendor_end_user_id` numeric NOT NULL DEFAULT false
   column `resource_signing_secret` text
   column `resource_signing_secret_prev` text

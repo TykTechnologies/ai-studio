@@ -236,6 +236,10 @@ TABLE datasources
   column `namespace` text DEFAULT ""
   column `governed_metadata` JSON
   column `tracing_content_mode_max` text
+  column `min_assurance` text NOT NULL DEFAULT ""
+  column `require_subject` text NOT NULL DEFAULT ""
+  column `max_delegation_depth` integer NOT NULL DEFAULT 0
+  column `required_acr` text NOT NULL DEFAULT ""
   column `allow_internal_host` numeric NOT NULL DEFAULT false
   column `embed_allow_internal_host` numeric NOT NULL DEFAULT false
   index CREATE INDEX `idx_datasources_deleted_at` ON `datasources`(`deleted_at`)
@@ -349,6 +353,10 @@ TABLE llms
   column `tracing_content_mode_max` text
   column `tracing_propagation_opt_out` numeric NOT NULL DEFAULT false
   column `vendor_end_user_id` numeric NOT NULL DEFAULT false
+  column `min_assurance` text NOT NULL DEFAULT ""
+  column `require_subject` text NOT NULL DEFAULT ""
+  column `max_delegation_depth` integer NOT NULL DEFAULT 0
+  column `required_acr` text NOT NULL DEFAULT ""
   column `rate_limit_rules` JSON
   column `allow_internal_host` numeric NOT NULL DEFAULT false
   index CREATE INDEX `idx_llm_active` ON `llms`(`is_active`)
