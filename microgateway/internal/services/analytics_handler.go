@@ -304,6 +304,7 @@ func (h *MicrogatewaAnalyticsHandler) RecordExchange(ctx context.Context, proxyL
 				BlockType:           proxyLog.BlockType,
 				RequestedModel:      record.RequestedModel,
 				PriceMultiplier:     record.PriceMultiplier,
+				Performance:         performanceOf(proxyLog, record),
 			}
 			if err := h.pluginManager.ExecuteDataCollectionPlugins("analytics", analyticsData); err != nil {
 				log.Error().Err(err).Msg("Failed to execute analytics plugins for exchange")
@@ -346,6 +347,7 @@ func (h *MicrogatewaAnalyticsHandler) RecordExchange(ctx context.Context, proxyL
 			NoUsage:             true,
 			Blocked:             proxyLog.Blocked,
 			BlockType:           proxyLog.BlockType,
+			Performance:         performanceOf(proxyLog, nil),
 		}
 		if err := h.pluginManager.ExecuteDataCollectionPlugins("analytics", analyticsData); err != nil {
 			log.Error().Err(err).Msg("Failed to execute analytics plugins for a request with no usage")
@@ -398,6 +400,7 @@ func (h *MicrogatewaAnalyticsHandler) RecordChatRecord(_ context.Context, record
 			RequestedModel:         record.RequestedModel,
 			PriceMultiplier:        record.PriceMultiplier,
 			InteractionType:        string(record.InteractionType),
+			Performance:            performanceOf(nil, record),
 		}
 
 		// Execute analytics plugins
@@ -431,6 +434,35 @@ func (h *MicrogatewaAnalyticsHandler) RecordChatRecord(_ context.Context, record
 
 	// Record budget usage for standalone events if budget service is available and cost > 0
 	h.recordBudgetUsage(record)
+}
+
+// performanceOf is what the proxy recorded about a request for performance
+// analytics (TAS-135): the timings of its chat record and the attempt
+// markers of its proxy log (either may be nil). Nil when it recorded none,
+// so the pulse leaves every field unset and the hub stores NULL.
+func performanceOf(proxyLog *models.ProxyLog, record *models.LLMChatRecord) *interfaces.RequestPerformance {
+	p := &interfaces.RequestPerformance{}
+	if record != nil {
+		p.Streaming = record.Streaming
+		p.TTFTMS = record.TTFTMS
+		p.FirstAnswerMS = record.FirstAnswerMS
+		p.ProviderTTFTMS = record.ProviderTTFTMS
+		p.ProviderMS = record.ProviderMS
+		p.GenerationMS = record.GenerationMS
+		p.OverheadAuthMS = record.OverheadAuthMS
+		p.OverheadFiltersMS = record.OverheadFiltersMS
+		p.OverheadTranslateMS = record.OverheadTranslateMS
+		p.OverheadResponseMS = record.OverheadResponseMS
+	}
+	if proxyLog != nil {
+		p.AttemptRequestedModel = proxyLog.RequestedModel
+		p.GatewayRefused = proxyLog.GatewayRefused
+		p.RouterID = proxyLog.RouterID
+	}
+	if *p == (interfaces.RequestPerformance{}) {
+		return nil
+	}
+	return p
 }
 
 // eventFromProxyLog builds the analytics row for a proxied request from its

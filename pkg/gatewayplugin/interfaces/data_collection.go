@@ -131,6 +131,36 @@ type AnalyticsData struct {
 	// written with the 1 hour cache TTL (Anthropic and Bedrock), billed at the
 	// model's 1 hour cache write price.
 	CacheWrite1hPromptTokens int `json:"cache_write_1h_prompt_tokens,omitempty"`
+
+	// Performance is the request's performance analytics record (TAS-135);
+	// nil when the gateway recorded none.
+	Performance *RequestPerformance `json:"performance,omitempty"`
+}
+
+// RequestPerformance is what a gateway recorded about a request for
+// performance analytics (TAS-135), as in the llm_chat_records and proxy_logs
+// columns of the same names. Each field is nil when it was not measured.
+type RequestPerformance struct {
+	// Streaming is whether the response was streamed to the caller; the
+	// times are in ms (models.LLMChatRecord documents each).
+	Streaming           *bool  `json:"streaming,omitempty"`
+	TTFTMS              *int64 `json:"ttft_ms,omitempty"`
+	FirstAnswerMS       *int64 `json:"first_answer_ms,omitempty"`
+	ProviderTTFTMS      *int64 `json:"provider_ttft_ms,omitempty"`
+	ProviderMS          *int64 `json:"provider_ms,omitempty"`
+	GenerationMS        *int64 `json:"generation_ms,omitempty"`
+	OverheadAuthMS      *int64 `json:"overhead_auth_ms,omitempty"`
+	OverheadFiltersMS   *int64 `json:"overhead_filters_ms,omitempty"`
+	OverheadTranslateMS *int64 `json:"overhead_translate_ms,omitempty"`
+	OverheadResponseMS  *int64 `json:"overhead_response_ms,omitempty"`
+	// AttemptRequestedModel is the model this attempt asked its LLM for,
+	// after any router mapping (proxy_logs.requested_model; RequestedModel
+	// above is the caller's). GatewayRefused is whether the gateway itself
+	// refused the request. RouterID is the id of the router it was
+	// addressed to.
+	AttemptRequestedModel *string `json:"attempt_requested_model,omitempty"`
+	GatewayRefused        *bool   `json:"gateway_refused,omitempty"`
+	RouterID              *uint   `json:"router_id,omitempty"`
 }
 
 // BudgetUsageData contains budget tracking information

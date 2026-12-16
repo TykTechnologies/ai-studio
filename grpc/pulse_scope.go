@@ -20,12 +20,21 @@ import (
 // for. Deleted objects still count as theirs, so an edge's backlog for an
 // App deleted meanwhile is kept. A record naming no object (ID 0) is kept.
 // Dropped records are not refused: the edge would only send them again.
+// The router of an attempt (its id, TAS-135 LP4, and its slug) only
+// attributes the record to a router's performance, so a router outside the
+// namespace, or one of an unknown kind, clears the router id and slug instead
+// of dropping the record.
 func (s *ControlServer) scopePulseRecords(ctx context.Context, namespace string, req *pb.AnalyticsPulse) error {
 	apps, llms, tools := idSet{}, idSet{}, idSet{}
+	model, semantic := newRouterSets(), newRouterSets()
 	for _, e := range req.AnalyticsEvents {
 		apps.add(e.AppId)
 		llms.add(e.LlmId)
 		llms.add(e.FailoverFromLlmId)
+		if routers := routersOfKind(e.RouterKind, model, semantic); routers != nil {
+			routers.ids.add(e.GetRouterId())
+			routers.slugs.add(e.RouterSlug)
+		}
 	}
 	for _, e := range req.ComplianceEvents {
 		apps.add(e.AppId)
@@ -37,10 +46,35 @@ func (s *ControlServer) scopePulseRecords(ctx context.Context, namespace string,
 	for _, c := range []struct {
 		ids   idSet
 		model any
-	}{{apps, &models.App{}}, {llms, &models.LLM{}}, {tools, &models.Tool{}}} {
+	}{{apps, &models.App{}}, {llms, &models.LLM{}}, {tools, &models.Tool{}},
+		{model.ids, &models.ModelRouter{}}, {semantic.ids, &models.SemanticRouter{}}} {
 		if err := s.markInNamespace(ctx, namespace, c.model, c.ids); err != nil {
 			return err
 		}
+	}
+	for _, c := range []struct {
+		slugs slugSet
+		model any
+	}{{model.slugs, &models.ModelRouter{}}, {semantic.slugs, &models.SemanticRouter{}}} {
+		if err := s.markSlugsInNamespace(ctx, namespace, c.model, c.slugs); err != nil {
+			return err
+		}
+	}
+
+	cleared := 0
+	for _, e := range req.AnalyticsEvents {
+		if e.GetRouterId() == 0 && e.RouterSlug == "" {
+			continue
+		}
+		if routers := routersOfKind(e.RouterKind, model, semantic); routers == nil ||
+			!routers.ids.ok(e.GetRouterId()) || !routers.slugs.ok(e.RouterSlug) {
+			e.RouterId, e.RouterSlug = nil, ""
+			cleared++
+		}
+	}
+	if cleared > 0 {
+		logger.Log.Warn().Str("edge_id", req.EdgeId).Str("namespace", namespace).Int("cleared", cleared).
+			Msg("Analytics pulse routers outside the edge's namespace or of an unknown kind; router id and slug discarded")
 	}
 
 	total := len(req.AnalyticsEvents) + len(req.ComplianceEvents) + len(req.ToolCalls)
@@ -54,6 +88,61 @@ func (s *ControlServer) scopePulseRecords(ctx context.Context, namespace string,
 	if dropped := total - len(req.AnalyticsEvents) - len(req.ComplianceEvents) - len(req.ToolCalls); dropped > 0 {
 		logger.Log.Warn().Str("edge_id", req.EdgeId).Str("namespace", namespace).Int("dropped", dropped).
 			Msg("Analytics pulse records for Apps, LLMs or tools outside the edge's namespace; discarded")
+	}
+	return nil
+}
+
+// routerSets are the router ids and slugs a pulse names for one router kind.
+type routerSets struct {
+	ids   idSet
+	slugs slugSet
+}
+
+func newRouterSets() *routerSets { return &routerSets{ids: idSet{}, slugs: slugSet{}} }
+
+// routersOfKind is the sets for a router kind, nil for an unknown kind. The
+// kinds are proxy.RouterKindModel and proxy.RouterKindSemantic (grpc does not
+// import proxy).
+func routersOfKind(kind string, model, semantic *routerSets) *routerSets {
+	switch kind {
+	case "model_router":
+		return model
+	case "semantic_router":
+		return semantic
+	}
+	return nil
+}
+
+// slugSet maps a router slug to whether a router with that slug is global or
+// in the edge's namespace.
+type slugSet map[string]bool
+
+func (s slugSet) add(slug string) {
+	if slug != "" {
+		s[slug] = false
+	}
+}
+
+// ok: no slug, or one in the edge's namespace.
+func (s slugSet) ok(slug string) bool { return slug == "" || s[slug] }
+
+// markSlugsInNamespace marks the slugs of router rows that are global or in
+// namespace.
+func (s *ControlServer) markSlugsInNamespace(ctx context.Context, namespace string, model any, slugs slugSet) error {
+	if len(slugs) == 0 {
+		return nil
+	}
+	want := make([]string, 0, len(slugs))
+	for slug := range slugs {
+		want = append(want, slug)
+	}
+	var in []string
+	if err := s.db.WithContext(ctx).Unscoped().Model(model).Where("slug IN ?", want).
+		Where("(namespace = '' OR namespace = ?)", namespace).Pluck("slug", &in).Error; err != nil {
+		return status.Error(codes.Unavailable, "namespace lookup failed; retry")
+	}
+	for _, slug := range in {
+		slugs[slug] = true
 	}
 	return nil
 }

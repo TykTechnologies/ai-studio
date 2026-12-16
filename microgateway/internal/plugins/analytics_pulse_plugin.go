@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -170,6 +171,9 @@ type AnalyticsMetadata struct {
 	BlockType string
 	// Identity is the request's identity context (nil: none).
 	Identity *authidentity.IdentityContext
+	// Performance is the request's performance analytics record (nil:
+	// none recorded).
+	Performance *interfaces.RequestPerformance
 }
 
 // Buffer structures for batching data
@@ -486,6 +490,7 @@ func (p *AnalyticsPulsePlugin) HandleAnalytics(ctx context.Context, req *interfa
 		RequestedModel:  req.RequestedModel,
 		PriceMultiplier: req.PriceMultiplier,
 		Identity:        req.Identity,
+		Performance:     req.Performance,
 	}
 
 	p.analyticsBuffer = append(p.analyticsBuffer, event)
@@ -1419,6 +1424,7 @@ func (p *AnalyticsPulsePlugin) buildPulseMessage(
 			RequestBody:             requestBody,
 			ResponseBody:            responseBody,
 		})
+		setPerformance(analyticsEvents[len(analyticsEvents)-1], eventMetadata.Performance)
 	}
 
 	// Convert budget events
@@ -1600,4 +1606,29 @@ func pulseInteractionType(t string) string {
 		return t
 	}
 	return "proxy"
+}
+
+// setPerformance copies a request's performance analytics record (TAS-135)
+// onto its pulse event. A field the gateway did not record stays unset, so
+// the hub stores NULL for it.
+func setPerformance(e *pb.AnalyticsEvent, perf *interfaces.RequestPerformance) {
+	if perf == nil {
+		return
+	}
+	e.Streaming = perf.Streaming
+	e.TtftMs = perf.TTFTMS
+	e.FirstAnswerMs = perf.FirstAnswerMS
+	e.ProviderTtftMs = perf.ProviderTTFTMS
+	e.ProviderMs = perf.ProviderMS
+	e.GenerationMs = perf.GenerationMS
+	e.OverheadAuthMs = perf.OverheadAuthMS
+	e.OverheadFiltersMs = perf.OverheadFiltersMS
+	e.OverheadTranslateMs = perf.OverheadTranslateMS
+	e.OverheadResponseMs = perf.OverheadResponseMS
+	e.AttemptRequestedModel = perf.AttemptRequestedModel
+	e.GatewayRefused = perf.GatewayRefused
+	if perf.RouterID != nil && *perf.RouterID <= math.MaxUint32 {
+		id := uint32(*perf.RouterID)
+		e.RouterId = &id
+	}
 }

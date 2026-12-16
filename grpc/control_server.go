@@ -1512,6 +1512,9 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 					proxyLogs[i].BlockType = event.BlockType
 				}
 			}
+			// Performance timings and attempt markers (TAS-135); NULL from
+			// older edges.
+			applyEdgePerformance(event, proxyLogs[i], chatRecords[i])
 			// The spend record links to its proxy log by the same id, and
 			// says it came from an edge.
 			chatRecords[i].RequestID = proxyLogs[i].RequestID
