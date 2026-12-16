@@ -76,3 +76,13 @@ func TestNilEntries(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got)
 }
+
+// The suspended agent list is sorted without repeats, and its hash does
+// not depend on the order; the empty list has a hash of its own (TAS-124).
+func TestAgentStatusHash(t *testing.T) {
+	assert.Equal(t, []uint32{1, 3, 7}, AgentStatus([]uint32{7, 1, 3, 7, 1}))
+	assert.Equal(t, AgentStatusHash([]uint32{3, 1}), AgentStatusHash([]uint32{1, 3, 3}))
+	assert.NotEqual(t, AgentStatusHash([]uint32{1}), AgentStatusHash([]uint32{1, 3}))
+	assert.NotEmpty(t, AgentStatusHash(nil))
+	assert.NotEqual(t, AgentStatusHash(nil), AgentStatusHash([]uint32{0}))
+}

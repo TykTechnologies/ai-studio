@@ -39,6 +39,11 @@ import (
 //
 // The edges run with the production heartbeat (30 s): the suspension has
 // to travel on a push, not wait for the backstop.
+//
+// The edge's agent registry (services.InstalledAgents) is process-wide, so
+// the two edges of one test process share it: both are in the same
+// namespace, so they would hold the same registry anyway, but which edge's
+// push installed it is not told apart. The cut-off case cuts both edges.
 
 // suspensionBound is how long an edge may take (TAS-124).
 const suspensionBound = 30 * time.Second
@@ -55,7 +60,7 @@ type agentEdge struct {
 	list   *services.CredentialSync
 }
 
-func startAgentEdge(t *testing.T, id string, fwd *forwarder, full bool, maxAge time.Duration) *agentEdge {
+func startAgentEdge(t *testing.T, id string, fwd *forwarder, full bool, maxAge, heartbeat time.Duration) *agentEdge {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), id+".db")+"?_busy_timeout=5000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
@@ -64,7 +69,7 @@ func startAgentEdge(t *testing.T, id string, fwd *forwarder, full bool, maxAge t
 	require.NoError(t, err)
 	hs := config.HubSpokeConfig{
 		Mode: "edge", EdgeID: id, ControlEndpoints: []string{fwd.addr()},
-		ReconnectInterval: 100 * time.Millisecond, HeartbeatInterval: 30 * time.Second,
+		ReconnectInterval: 100 * time.Millisecond, HeartbeatInterval: heartbeat,
 		SyncTimeout: 5 * time.Second, ClientToken: authToken, AllowInsecure: true,
 		TokenCacheEnabled: true, TokenCacheTTL: 10 * time.Minute, TokenCacheMaxSize: 100, TokenCacheCleanupInt: time.Hour,
 	}
@@ -196,10 +201,12 @@ func TestE2E_AgentSuspensionReachesEdgesWithin30s(t *testing.T) {
 		member := hubKey(t, a.db, "member", key(7), true)
 		require.NoError(t, a.db.Model(member).UpdateColumns(map[string]any{"kind": models.AppKindProjectMember, "managed_by_project": true}).Error)
 
-		onDemand := startAgentEdge(t, "edge-1", newForwarder(t, a.addr), false, 0)
+		t.Cleanup(func() { services.InstallAgentStatus(false, nil) })
+		fwd1 := newForwarder(t, a.addr)
+		onDemand := startAgentEdge(t, "edge-1", fwd1, false, 0, 30*time.Second)
 		cut := newForwarder(t, a.addr)
 		const maxAge = 5 * time.Second
-		synced := startAgentEdge(t, "edge-2", cut, true, maxAge)
+		synced := startAgentEdge(t, "edge-2", cut, true, maxAge, 30*time.Second)
 		waitOwner(t, a.db, "edge-1", "node-a")
 		waitOwner(t, a.db, "edge-2", "node-a")
 		edges := []*agentEdge{onDemand, synced}
@@ -240,20 +247,56 @@ func TestE2E_AgentSuspensionReachesEdgesWithin30s(t *testing.T) {
 		require.NoError(t, svc.SetMemberAppActive(context.Background(), member.ID, true, ""))
 		within(t, start, sdb.name+": reactivated member's key", nil, func(e *agentEdge) *string { return e.key(key(7)) }, edges...)
 
-		// An edge cut off during the suspension: the synced list stops
-		// being trusted at EDGE_CREDENTIAL_SYNC_MAX_AGE, so the key is not
-		// served past it.
+		// Edges cut off during the suspension (both: the registry is
+		// process-wide): the synced list stops being trusted at
+		// EDGE_CREDENTIAL_SYNC_MAX_AGE, so the key is not served past it.
 		within(t, time.Now(), sdb.name+": offline agent's key before the cut", nil, func(e *agentEdge) *string { return e.key(offlineKey) }, synced)
+		fwd1.fail()
 		cut.fail()
-		require.Eventually(t, func() bool { return !synced.client.ControlLink().Connected }, 5*time.Second, 20*time.Millisecond)
+		require.Eventually(t, func() bool {
+			return !synced.client.ControlLink().Connected && !onDemand.client.ControlLink().Connected
+		}, 5*time.Second, 20*time.Millisecond)
 		start = time.Now()
 		_, err = svc.SetAgentStatus(offline.ID, models.AgentStatusSuspended, studio.admin.ID)
 		require.NoError(t, err)
 		require.True(t, assertEventually(func() bool { return synced.key(offlineKey) != nil }, maxAge+2*time.Second),
 			"%s: cut off, the edge serves the key past EDGE_CREDENTIAL_SYNC_MAX_AGE", sdb.name)
 		t.Logf("%s: cut off, the key is refused %s after the change (max age %s)", sdb.name, time.Since(start).Round(time.Millisecond), maxAge)
+		fwd1.setUp()
 		cut.setUp()
 		require.Eventually(t, func() bool { return synced.client.ControlLink().Connected }, 10*time.Second, 20*time.Millisecond)
 		within(t, time.Now(), sdb.name+": after reconnecting", &suspended, func(e *agentEdge) *string { return e.key(offlineKey) }, synced)
+	})
+}
+
+// A missed push (the edge holds a stale suspended list) is repaired by the
+// heartbeat: its agent_status_hash differs from the edge's, the edge asks
+// for the full table, and the reactivated agent is served again within a
+// heartbeat (TAS-124). The heartbeat here is 300 ms.
+func TestE2E_AgentStatusMissedPushRecoversByHeartbeat(t *testing.T) {
+	t.Setenv(netguard.EnvAllowInternal, "true")
+	require.True(t, tokenauth.Available(), "the enterprise token validator is registered")
+	forEachStudioDB(t, func(t *testing.T, sdb studioDB) {
+		coresvc.SetEdgeCredentialHasher(encryptionKey)
+		t.Cleanup(func() { coresvc.SetEdgeCredentialHasher("") })
+		t.Cleanup(func() { services.InstallAgentStatus(false, nil) })
+		idp := newRevocationIDP(t)
+		a := startReplica(t, sdb, "node-a")
+		studio := newRevocationStudio(t, a.db, idp)
+		agent, _ := studio.bind(t, "agent")
+		require.NoError(t, a.db.Model(agent).UpdateColumns(map[string]any{"kind": models.AppKindAgent, "agent_status": models.AgentStatusActive}).Error)
+		edge := startAgentEdge(t, "edge-1", newForwarder(t, a.addr), false, 0, 300*time.Millisecond)
+		waitOwner(t, a.db, "edge-1", "node-a")
+		token := idp.token(t, "agent")
+		within(t, time.Now(), sdb.name+": before", nil, func(e *agentEdge) *string { return e.token(token) }, edge)
+
+		// The edge missed the reactivation: it still lists the agent.
+		services.InstallAgentStatus(true, []uint32{uint32(agent.ID)})
+		suspended := authidentity.ErrAgentSuspended
+		require.Equal(t, show(&suspended), show(edge.token(token)), "the stale list refuses the agent")
+		start := time.Now()
+		require.True(t, assertEventually(func() bool { return edge.token(token) == nil }, 3*time.Second),
+			"%s: the heartbeat repairs the list", sdb.name)
+		t.Logf("%s: repaired %s after the missed push", sdb.name, time.Since(start).Round(time.Millisecond))
 	})
 }

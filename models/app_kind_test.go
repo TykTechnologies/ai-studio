@@ -202,10 +202,15 @@ func TestAppKinds_RulesAndStatus(t *testing.T) {
 	assert.Equal(t, AppOwnerProject, got.OwnerType)
 	assert.Equal(t, AgentStatusActive, got.AgentStatus, "only SetAgentStatus writes the status")
 
+	// The status moves updated_at (e3gb): incremental credential sync
+	// reads Apps changed since its watermark.
+	past := time.Now().Add(-time.Hour)
+	require.NoError(t, db.Model(&App{}).Where("id = ?", agent.ID).UpdateColumn("updated_at", past).Error)
 	require.NoError(t, SetAgentStatus(db, agent.ID, AgentStatusSuspended))
 	var suspended App
 	require.NoError(t, db.First(&suspended, agent.ID).Error)
 	assert.False(t, suspended.AgentUsable())
+	assert.True(t, suspended.UpdatedAt.After(past.Add(time.Minute)), "SetAgentStatus moves updated_at")
 	require.NoError(t, SetAgentStatus(db, agent.ID, AgentStatusActive))
 	require.NoError(t, SetAgentStatus(db, agent.ID, AgentStatusRevoked))
 	assert.ErrorIs(t, SetAgentStatus(db, agent.ID, AgentStatusActive), ErrAgentRevoked)

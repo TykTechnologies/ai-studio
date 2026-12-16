@@ -185,6 +185,11 @@ message HeartbeatResponse {
   // The hash of the token binding table for the edge's namespace (TAS-51).
   // An edge holding another asks for the full table.
   string token_binding_hash = 7;
+  // The hash of the namespace's suspended agent Apps
+  // (TokenBindingTable.suspended_agent_apps, tokenbinding.AgentStatusHash;
+  // TAS-124). An edge holding another asks for the full table. Empty from
+  // an older control plane.
+  string agent_status_hash = 8;
 }
 
 // TokenBinding maps an issuer's client to the App it authenticates as
@@ -206,6 +211,15 @@ message TokenBindingTable {
   repeated TokenBinding removed = 3;    // delta only: keys no longer bound
   string base_hash = 4;                 // delta only
   string hash = 5;
+  // The agent Apps of the namespace that are suspended or revoked, the
+  // whole list on every full table and delta (TAS-124): an edge refuses
+  // them with agent_suspended within a push, before the next snapshot
+  // brings their status. Not part of hash (agent_status_hash on the
+  // heartbeat covers it), so older edges ignore it.
+  repeated uint32 suspended_agent_apps = 6;
+  // agent_status_set: suspended_agent_apps was filled (an older control
+  // plane leaves it false, and the edge keeps the snapshot's statuses).
+  bool agent_status_set = 7;
 }
 
 // TokenBindingTableRequest asks for the full token binding table.
