@@ -490,6 +490,7 @@ func applyRouterMarker(l *models.ProxyLog, ctx context.Context) {
 	if m, ok := routerMarkerFromContext(ctx); ok {
 		l.RouterKind = string(m.Ref.Kind)
 		l.RouterSlug = m.Ref.Slug
+		l.RouterID = routerIDOf(m.Ref)
 		l.RouterPool = m.Pool
 		l.Route = m.Route
 		l.RouteReason = m.Reason
@@ -503,6 +504,7 @@ func applyRouterMarker(l *models.ProxyLog, ctx context.Context) {
 	if d, ok := routeDecisionFromContext(ctx); ok {
 		l.RouterKind = string(d.Router.Kind)
 		l.RouterSlug = d.Router.Slug
+		l.RouterID = routerIDOf(d.Router)
 		l.RouterPool = d.Pool
 		l.Route = d.Route
 		l.RouteReason = d.Reason
@@ -512,4 +514,15 @@ func applyRouterMarker(l *models.ProxyLog, ctx context.Context) {
 		l.RouteScore = d.Score
 		l.ShadowRoute = d.ShadowRoute
 	}
+}
+
+// routerIDOf is a router's id for its proxy log rows, nil when unknown. An
+// edge holds its routers under the hub's ids (edge sync), so the id names
+// the same router on the hub.
+func routerIDOf(ref RouterRef) *uint {
+	if ref.ID == 0 {
+		return nil
+	}
+	id := ref.ID
+	return &id
 }

@@ -446,9 +446,12 @@ func stripProjectHeader(h http.Header) {
 }
 
 // applyFailoverMarker stamps a ProxyLog with the markers from ctx, if any:
-// the failover rung, and the router that chose the LLM.
+// the failover rung, the router that chose the LLM, and the attempt's
+// requested model and gateway refusal (applyAttemptMarkers). Call it after
+// MarkBlock.
 func applyFailoverMarker(l *models.ProxyLog, ctx context.Context) {
 	applyRouterMarker(l, ctx)
+	applyAttemptMarkers(l, ctx)
 	m, ok := failoverMarkerFromContext(ctx)
 	if !ok || m.Attempt < 1 {
 		return

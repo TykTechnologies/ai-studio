@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
@@ -275,6 +276,7 @@ func runResponseFilters(
 	r *http.Request,
 	buffered *BufferedResponse,
 ) (blocked bool, blockMessage string, err error) {
+	defer streamTimingFrom(r.Context()).endResponseFilters(time.Now())
 	// Get model name from request context
 	modelName := ""
 	if modelFromCtx := r.Context().Value("model_name"); modelFromCtx != nil {

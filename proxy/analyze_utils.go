@@ -137,6 +137,7 @@ func recordStreamExchange(service services.ServiceInterface, llm *models.LLM, ap
 // (analytics.RecordExchange), then runs the steps that follow a chat record.
 func analyzeExchange(service services.ServiceInterface, llm *models.LLM, app *models.App, response models.ITokenResponse, ctx context.Context, r *http.Request, l *models.ProxyLog, timestamp time.Time) *models.LLMChatRecord {
 	rec := buildChatRecord(service, llm, app, response, r, timestamp)
+	stampChatTimings(rec, r)
 	noteAnalyzeUsage(r.Context(), response.GetModel(), rec)
 	analytics.RecordExchange(ctx, l, rec)
 	afterChatRecord(service, llm, app, rec, ctx, r, timestamp)
@@ -145,6 +146,7 @@ func analyzeExchange(service services.ServiceInterface, llm *models.LLM, app *mo
 
 func AnalyzeCompletionResponse(service services.ServiceInterface, llm *models.LLM, app *models.App, response models.ITokenResponse, ctx context.Context, r *http.Request, timestamp time.Time) {
 	rec := buildChatRecord(service, llm, app, response, r, timestamp)
+	stampChatTimings(rec, r)
 
 	// Record the chat record with retries
 	analytics.RecordChatRecord(ctx, rec)
