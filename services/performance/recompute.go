@@ -1,0 +1,339 @@
+package performance
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// rollupKey is one performance_rollup_hours row.
+type rollupKey struct {
+	llmID     uint
+	model     string
+	hour      time.Time
+	streaming bool
+}
+
+// chatRow is what the roller reads of a chat record.
+type chatRow struct {
+	ID                  uint
+	LLMID               uint `gorm:"column:llm_id"`
+	Name                string
+	TimeStamp           time.Time
+	TotalTimeMS         int `gorm:"column:total_time_ms"`
+	ResponseTokens      int
+	Streaming           *bool
+	TTFTMS              *int64 `gorm:"column:ttft_ms"`
+	FirstAnswerMS       *int64 `gorm:"column:first_answer_ms"`
+	ProviderTTFTMS      *int64 `gorm:"column:provider_ttft_ms"`
+	ProviderMS          *int64 `gorm:"column:provider_ms"`
+	GenerationMS        *int64 `gorm:"column:generation_ms"`
+	OverheadAuthMS      *int64 `gorm:"column:overhead_auth_ms"`
+	OverheadFiltersMS   *int64 `gorm:"column:overhead_filters_ms"`
+	OverheadTranslateMS *int64 `gorm:"column:overhead_translate_ms"`
+	OverheadResponseMS  *int64 `gorm:"column:overhead_response_ms"`
+}
+
+// routerCounts is one router's attempts at one LLM and model in an hour.
+type routerCounts struct {
+	Hour           string
+	RouterKind     string
+	RouterID       *uint
+	LLMID          uint `gorm:"column:llm_id"`
+	Model          string
+	Attempts       int64
+	ProviderErrors int64
+}
+
+// logCounts is one LLM's, model's and hour's proxy log counts.
+type logCounts struct {
+	Hour           string
+	LLMID          uint
+	Model          string
+	Attempts       int64
+	ProviderErrors int64
+	RateLimited    int64
+	Timeouts       int64
+}
+
+// recompute replaces the rollups of the hours in [from, to) with the chat
+// records and proxy logs in them, in one transaction.
+func (r *Roller) recompute(ctx context.Context, from, to time.Time) error {
+	db := r.db.WithContext(ctx)
+	rows := map[rollupKey]*models.PerformanceRollupHour{}
+	row := func(k rollupKey) *models.PerformanceRollupHour {
+		if p, ok := rows[k]; ok {
+			return p
+		}
+		p := &models.PerformanceRollupHour{
+			LLMID: k.llmID, Model: k.model, Hour: k.hour, Streaming: k.streaming,
+			BucketVersion: models.PerformanceBucketVersion,
+		}
+		rows[k] = p
+		return p
+	}
+
+	var batch []chatRow
+	err := chatQuery(db, from, to).FindInBatches(&batch, readBatch, func(*gorm.DB, int) error {
+		for i := range batch {
+			c := &batch[i]
+			k := rollupKey{llmID: c.LLMID, model: clipName(c.Name), hour: c.TimeStamp.UTC().Truncate(time.Hour), streaming: c.Streaming != nil && *c.Streaming}
+			r.observe(row(k), c)
+		}
+		return nil
+	}).Error
+	if err != nil {
+		return fmt.Errorf("rolling up chat record timings: %w", err)
+	}
+
+	var counts []logCounts
+	if err := logQuery(db, from, to).Scan(&counts).Error; err != nil {
+		return fmt.Errorf("rolling up proxy log errors: %w", err)
+	}
+	for _, c := range counts {
+		h, err := parseHourBucket(c.Hour)
+		if err != nil {
+			return err
+		}
+		// proxy_logs do not record streaming: the counts go on the
+		// streaming = false row.
+		p := row(rollupKey{llmID: c.LLMID, model: clipName(c.Model), hour: h})
+		// Add: two models clipped to the same name share the row.
+		p.Attempts += c.Attempts
+		p.ProviderErrors += c.ProviderErrors
+		p.RateLimited += c.RateLimited
+		p.Timeouts += c.Timeouts
+	}
+
+	now := r.now().UTC()
+	out := make([]models.PerformanceRollupHour, 0, len(rows))
+	for _, p := range rows {
+		p.UpdatedAt = now
+		out = append(out, *p)
+	}
+
+	var routed []routerCounts
+	if err := routerQuery(db, from, to).Scan(&routed).Error; err != nil {
+		return fmt.Errorf("rolling up router attempts: %w", err)
+	}
+	// Clipping can make two keys one: their counts are added. A row whose
+	// router could not be told (routerIDSQL) is left out.
+	byRouter := map[models.PerformanceRouterHour]*models.PerformanceRouterHour{}
+	for _, c := range routed {
+		if c.RouterID == nil {
+			continue
+		}
+		h, err := parseHourBucket(c.Hour)
+		if err != nil {
+			return err
+		}
+		k := models.PerformanceRouterHour{RouterKind: c.RouterKind, RouterID: *c.RouterID, LLMID: c.LLMID, Model: clipName(c.Model), Hour: h}
+		p, ok := byRouter[k]
+		if !ok {
+			p = &models.PerformanceRouterHour{RouterKind: k.RouterKind, RouterID: k.RouterID, LLMID: k.LLMID, Model: k.Model, Hour: h, UpdatedAt: now}
+			byRouter[k] = p
+		}
+		p.Attempts += c.Attempts
+		p.ProviderErrors += c.ProviderErrors
+	}
+	routerOut := make([]models.PerformanceRouterHour, 0, len(byRouter))
+	for _, p := range byRouter {
+		routerOut = append(routerOut, *p)
+	}
+
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("hour >= ? AND hour < ?", from, to).Delete(&models.PerformanceRollupHour{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("hour >= ? AND hour < ?", from, to).Delete(&models.PerformanceRouterHour{}).Error; err != nil {
+			return err
+		}
+		if len(out) > 0 {
+			if err := tx.CreateInBatches(out, insertBatch).Error; err != nil {
+				return err
+			}
+		}
+		if len(routerOut) > 0 {
+			return tx.CreateInBatches(routerOut, insertBatch).Error
+		}
+		return nil
+	})
+}
+
+// observe adds a chat record's timings to its row. A NULL timing is left
+// out of its metric; so is a total time of 0 or less (not measured).
+func (r *Roller) observe(p *models.PerformanceRollupHour, c *chatRow) {
+	p.Requests++
+	m := &p.Metrics
+	if c.TotalTimeMS > 0 {
+		add(&m.EndToEnd, float64(c.TotalTimeMS))
+		if c.ProviderMS != nil {
+			add(&m.Overhead, float64(max(int64(c.TotalTimeMS)-*c.ProviderMS, 0)))
+		}
+	}
+	addMS(&m.TTFT, c.TTFTMS)
+	addMS(&m.FirstAnswer, c.FirstAnswerMS)
+	addMS(&m.ProviderTTFT, c.ProviderTTFTMS)
+	addMS(&m.Provider, c.ProviderMS)
+	addMS(&m.OverheadAuth, c.OverheadAuthMS)
+	addMS(&m.OverheadFilters, c.OverheadFiltersMS)
+	addMS(&m.OverheadTranslate, c.OverheadTranslateMS)
+	addMS(&m.OverheadResponse, c.OverheadResponseMS)
+	// Output speed: output tokens after the first per second from the first
+	// to the last token; short completions are left out.
+	if c.GenerationMS != nil && *c.GenerationMS > 0 && c.ResponseTokens >= r.conf.MinOutputTokens {
+		add(&m.OutputSpeed, float64(c.ResponseTokens-1)*1000/float64(*c.GenerationMS))
+	}
+}
+
+func add(h **models.PerformanceHistogram, v float64) {
+	if *h == nil {
+		*h = &models.PerformanceHistogram{}
+	}
+	(*h).Observe(v)
+}
+
+func addMS(h **models.PerformanceHistogram, v *int64) {
+	if v != nil && *v >= 0 {
+		add(h, float64(*v))
+	}
+}
+
+// clipName clips a model name to models.PerformanceModelMaxLen
+// characters (names are unbounded; Postgres counts characters, and a cut
+// inside a UTF-8 sequence would not insert).
+func clipName(s string) string {
+	if len(s) <= models.PerformanceModelMaxLen {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= models.PerformanceModelMaxLen {
+		return s
+	}
+	return string(r[:models.PerformanceModelMaxLen])
+}
+
+// chatQuery selects the chat records in the hours [from, to) that carry an
+// LLM, without native batch usage (settled records, no request latency).
+// On SQLite the soft-delete predicate is written as +deleted_at so it can't
+// use an index (as in the spend roller).
+func chatQuery(db *gorm.DB, from, to time.Time) *gorm.DB {
+	q := db.Model(&models.LLMChatRecord{})
+	if db.Dialector.Name() != "postgres" {
+		q = db.Unscoped().Model(&models.LLMChatRecord{}).Where("+deleted_at IS NULL")
+	}
+	return q.Select("id, llm_id, name, time_stamp, total_time_ms, response_tokens, streaming, ttft_ms, first_answer_ms, "+
+		"provider_ttft_ms, provider_ms, generation_ms, overhead_auth_ms, overhead_filters_ms, overhead_translate_ms, overhead_response_ms").
+		Where(hourRangeSQL(db), hourRangeArgs(db, from, to)...).
+		Where("llm_id > 0 AND COALESCE(service_tier, '') <> ?", "batch")
+}
+
+// Proxy log classification. An attempt is a proxy_logs row of an LLM that
+// is not a gateway refusal and not a native batch operation; a failover
+// rung counts against the LLM that served it (its llm_id). A provider error
+// is an attempt with status >= 400; 429s and 504s (upstream timeouts, see
+// proxy.upstreamTransportStatus) are also counted apart.
+//
+// Gateway refusals: gateway_refused when the gateway recorded it. On rows
+// without it (older rows, an older edge) the fallback is the status and
+// body: a policy block (blocked, or, on rows from before that flag, a 403
+// or a 400 with a filter block body, as models.ClassifyBlock), and the
+// gateway rate limiter's 429 and 503 (by body, so with dont_log_bodies such
+// a 429 counts as the provider's). Auth failures write no row with an LLM.
+//
+// Native batch operations: usage settlement rows (no request body, a
+// service tier) and results downloads (their body); other native API calls
+// have no marker and count as attempts.
+const (
+	refusalSQL = "(CASE WHEN gateway_refused IS NOT NULL THEN (CASE WHEN gateway_refused THEN 1 ELSE 0 END) " +
+		"WHEN blocked = TRUE THEN 1 " +
+		"WHEN blocked IS NULL AND response_code = 403 THEN 1 " +
+		"WHEN blocked IS NULL AND response_code = 400 AND (COALESCE(response_body, '') LIKE '%policy_violation%' " +
+		"OR COALESCE(response_body, '') LIKE '%filter_blocked%' OR COALESCE(response_body, '') LIKE '%Policy error:%') THEN 1 " +
+		"WHEN response_code = 429 AND COALESCE(response_body, '') LIKE '{\"error\":\"Rate limit exceeded:%' THEN 1 " +
+		"WHEN response_code = 503 AND COALESCE(response_body, '') LIKE '%rate limiter storage unavailable%' THEN 1 " +
+		"ELSE 0 END)"
+)
+
+// nativeBodyMax bounds the bodies nativeSQL reads: the two native markers
+// are short JSON summaries (proxy/native_results.go,
+// proxy/native_accounting.go), far below it.
+const nativeBodyMax = 1024
+
+// nativeSQL is 1 for a native batch operation's proxy log, else 0. It must
+// not read ordinary rows' bodies: the current hour is recomputed every
+// cycle and the backfill covers the retention. So the bodies are tested
+// only behind cheap checks: a 2xx status and the body's size. On Postgres
+// octet_length reads a TOASTed value's size from its header without
+// fetching or decompressing it, so a large body is never detoasted, and a
+// body under nativeBodyMax is stored inline in the row anyway. The request
+// body is only sized, never read. SQLite has no out-of-line storage
+// comparable to TOAST; length there reads the value.
+func nativeSQL(db *gorm.DB) string {
+	size := "length"
+	if db.Dialector.Name() == "postgres" {
+		size = "octet_length"
+	}
+	small := fmt.Sprintf("response_code BETWEEN 200 AND 299 AND %s(response_body) <= %d AND ", size, nativeBodyMax)
+	return "(CASE WHEN COALESCE(service_tier, '') <> '' AND COALESCE(" + size + "(request_body), 0) = 0 THEN 1 " +
+		"WHEN " + small + "response_body LIKE '{\"results_lines\":%' THEN 1 " +
+		"WHEN " + small + "response_body LIKE '{\"native_resource\":%' THEN 1 " +
+		"ELSE 0 END)"
+}
+
+// logModelSQL is a proxy log's model, matching the chat records' (name):
+// the attempt's chat record (the same request id and LLM) when it has one,
+// else requested_model, else the router's target model. On rows without
+// requested_model (older rows, an older edge) an error with no chat record
+// outside a router has the model "" and counts only in the LLM's totals;
+// model_name is no use, as on the embedded gateway it is the LLM's name.
+const logModelSQL = "COALESCE(NULLIF((SELECT MIN(c.name) FROM llm_chat_records c WHERE proxy_logs.request_id <> '' " +
+	"AND c.request_id = proxy_logs.request_id AND c.llm_id = proxy_logs.llm_id AND c.deleted_at IS NULL), ''), " +
+	"NULLIF(proxy_logs.requested_model, ''), NULLIF(proxy_logs.route_target_model, ''), '')"
+
+// logQuery counts the proxy log attempts and provider errors per LLM,
+// model and hour in [from, to).
+func logQuery(db *gorm.DB, from, to time.Time) *gorm.DB {
+	q := db.Model(&models.ProxyLog{})
+	if db.Dialector.Name() != "postgres" {
+		q = db.Unscoped().Model(&models.ProxyLog{}).Where("+proxy_logs.deleted_at IS NULL")
+	}
+	return q.Select(hourBucketSQL(db)+" AS hour, llm_id, "+logModelSQL+" AS model, COUNT(*) AS attempts, "+
+		"SUM(CASE WHEN response_code >= 400 THEN 1 ELSE 0 END) AS provider_errors, "+
+		"SUM(CASE WHEN response_code = 429 THEN 1 ELSE 0 END) AS rate_limited, "+
+		"SUM(CASE WHEN response_code = 504 THEN 1 ELSE 0 END) AS timeouts").
+		Where(hourRangeSQL(db), hourRangeArgs(db, from, to)...).
+		Where("llm_id > 0 AND " + refusalSQL + " = 0 AND " + nativeSQL(db) + " = 0").
+		Group("1, 2, 3")
+}
+
+// routerIDSQL is the router a proxy log was addressed to: router_id when
+// the gateway recorded it, else, on older rows and rows from an older edge,
+// the router of that kind whose slug is the row's, when exactly one router
+// (deleted ones included) ever had it. Slugs are unique only within a
+// namespace, so an ambiguous slug gives NULL and the row is left out rather
+// than merged into another router's traffic.
+const routerIDSQL = "COALESCE(proxy_logs.router_id, CASE proxy_logs.router_kind " +
+	"WHEN 'model_router' THEN (SELECT MIN(r.id) FROM model_routers r WHERE r.slug = proxy_logs.router_slug HAVING COUNT(*) = 1) " +
+	"WHEN 'semantic_router' THEN (SELECT MIN(r.id) FROM semantic_routers r WHERE r.slug = proxy_logs.router_slug HAVING COUNT(*) = 1) " +
+	"END)"
+
+// routerQuery counts the attempts routers sent per router, LLM, model and
+// hour in [from, to): the same attempts as logQuery, those addressed to a
+// router. The model is the attempt's (logModelSQL), so it matches the
+// target's performance_rollup_hours row.
+func routerQuery(db *gorm.DB, from, to time.Time) *gorm.DB {
+	q := db.Model(&models.ProxyLog{})
+	if db.Dialector.Name() != "postgres" {
+		q = db.Unscoped().Model(&models.ProxyLog{}).Where("+proxy_logs.deleted_at IS NULL")
+	}
+	return q.Select(hourBucketSQL(db)+" AS hour, router_kind, "+routerIDSQL+" AS router_id, llm_id, "+logModelSQL+" AS model, "+
+		"COUNT(*) AS attempts, SUM(CASE WHEN response_code >= 400 THEN 1 ELSE 0 END) AS provider_errors").
+		Where(hourRangeSQL(db), hourRangeArgs(db, from, to)...).
+		Where("llm_id > 0 AND COALESCE(router_kind, '') <> '' AND (proxy_logs.router_id IS NOT NULL OR COALESCE(router_slug, '') <> '') AND " +
+			refusalSQL + " = 0 AND " + nativeSQL(db) + " = 0").
+		Group("1, 2, 3, 4, 5")
+}

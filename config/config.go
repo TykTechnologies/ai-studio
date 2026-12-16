@@ -210,6 +210,9 @@ type AppConf struct {
 	// Spend anomaly detection (TAS-64)
 	SpendAnomalies SpendAnomaliesConfig
 
+	// LLM performance analytics (TAS-135)
+	Performance PerformanceConfig
+
 	// Marketplace Configuration
 	MarketplaceEnabled      bool
 	MarketplaceIndexURL     string
@@ -984,6 +987,7 @@ func loadFrom(fromEnv bool, getenv func(string) string) *AppConf {
 	conf.TykMCP = getTykMCPConfig(getenv)
 	conf.AgentTracing = getAgentTracingConfig(getenv)
 	conf.SpendAnomalies = getSpendAnomaliesConfig(getenv)
+	conf.Performance = getPerformanceConfig(getenv)
 
 	// Marketplace configuration
 	conf.MarketplaceEnabled = true // Enabled by default
