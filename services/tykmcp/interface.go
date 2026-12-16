@@ -375,7 +375,19 @@ type RegisterInput struct {
 	ConsumerAuth         string   `json:"consumer_auth"` // auth_token | oauth21 | keyless
 	AuthorizationServers []string `json:"authorization_servers"`
 	ScopesSupported      []string `json:"scopes_supported"`
-	ConfirmKeyless       bool     `json:"confirm_keyless"`
+	// TokenAudience is the audience an OAuth 2.1 client's token must carry.
+	// Empty means the proxy's endpoint URL, which Studio also publishes as
+	// the protected resource (RFC 9728 resource, RFC 8707). Tyk validates
+	// the token against the authorization servers' JWKS (their RFC 8414
+	// metadata); one that issues opaque tokens is refused.
+	TokenAudience string `json:"token_audience,omitempty"`
+	// JWTPolicyID is an existing Tyk access policy that sessions of
+	// validated OAuth 2.1 tokens get (X-Tyk-JWT defaultPolicies). Empty: AI
+	// Studio creates and owns one that grants only this proxy, and deletes it
+	// with the proxy. Administrators only (the API answers anyone else
+	// 403); never taken from a submission.
+	JWTPolicyID    string `json:"jwt_policy_id,omitempty"`
+	ConfirmKeyless bool   `json:"confirm_keyless"`
 
 	// Deployment target (segmented gateways)
 	GatewayTags          []string `json:"gateway_tags"`

@@ -709,6 +709,18 @@ const MCPServerDetail = () => {
                   {auth.prm.url ? ` · metadata ${auth.prm.url}` : ""}
                 </Typography>
               )}
+              {server.auth_mode === "oauth21" && (
+                <Typography variant="body2" component="div" color={auth.token_validation ? "text.secondary" : "error"} data-testid="token-validation">
+                  {auth.token_validation
+                    ? `Token validation: ${(auth.token_validation.signing_method || "").toUpperCase()} JWTs from ${(auth.token_validation.issuers || []).join(", ")} · audience ${(auth.token_validation.audiences || []).join(", ")} · policy ${(auth.token_validation.default_policies || [])
+                        .map((id) => {
+                          const p = policies.find((x) => x.tyk_policy_id === id);
+                          return p ? `${p.name} (${id})` : id;
+                        })
+                        .join(", ") || "none bound"}`
+                    : "Token validation: not set. Tyk refuses every token until a sync or push adds it."}
+                </Typography>
+              )}
             </InfoRow>
             <InfoRow label="Privacy level">
               {server.privacy_score === null || server.privacy_score === undefined ? "Not set" : <PrivacyLevelChip score={server.privacy_score} />}

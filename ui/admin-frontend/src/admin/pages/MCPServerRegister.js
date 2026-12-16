@@ -38,6 +38,7 @@ import AllowInternalHostSwitch from "../components/common/AllowInternalHostSwitc
 import WorkspaceSelect from "../components/workspaces/WorkspaceSelect";
 import { workspaceFieldError } from "../components/workspaces/workspaceFields";
 import { P } from "../rbac/permissions";
+import { usePermissions } from "../context/PermissionsContext";
 
 const STEPS = ["Connection and kind", "Proxy details", "Access and governance", "Review and create"];
 
@@ -101,6 +102,8 @@ export const buildPayload = (f, discovered, connection) => {
   if (f.consumer_auth === "oauth21") {
     body.authorization_servers = parseList(f.authorization_servers);
     body.scopes_supported = parseList(f.scopes_supported);
+    if (f.token_audience.trim()) body.token_audience = f.token_audience.trim();
+    if (f.jwt_policy_id.trim()) body.jwt_policy_id = f.jwt_policy_id.trim();
   }
   if (f.consumer_auth === "keyless") body.confirm_keyless = f.confirm_keyless;
   // Enterprise: the Workspace the server lands in; omitted, the landing rule
@@ -153,6 +156,8 @@ const initialForm = {
   consumer_auth: "auth_token",
   authorization_servers: "",
   scopes_supported: "",
+  token_audience: "",
+  jwt_policy_id: "",
   confirm_keyless: false,
   gateway_tags: [],
   confirm_no_gateway_tags: false,
@@ -293,6 +298,7 @@ const MCPServerRegister = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [step, setStep] = useState(0);
+  const { isFullAdmin } = usePermissions();
   const [form, setForm] = useState(initialForm);
   const [tagOptions, setTagOptions] = useState([]);
   const [sourceAPIs, setSourceAPIs] = useState([]);
@@ -706,7 +712,9 @@ const MCPServerRegister = () => {
                 <Grid item xs={12} md={4}>
                   <TextField select fullWidth label="Consumer authentication" value={form.consumer_auth} onChange={set("consumer_auth")} inputProps={{ "data-testid": "consumer-auth" }}>
                     <MenuItem value="auth_token">API key (AI Studio can mint keys)</MenuItem>
-                    <MenuItem value="oauth21">OAuth 2.1 (clients bring their own token)</MenuItem>
+                    <MenuItem value="oauth21" disabled={connection?.kind === "gateway"}>
+                      OAuth 2.1 (clients bring their own token){connection?.kind === "gateway" ? ": needs a Tyk Dashboard connection" : ""}
+                    </MenuItem>
                     <MenuItem value="keyless">Keyless (no credential)</MenuItem>
                   </TextField>
                 </Grid>
@@ -717,6 +725,20 @@ const MCPServerRegister = () => {
                     </Grid>
                     <Grid item xs={12} md={4}>
                       <TextField fullWidth label="Scopes (optional)" value={form.scopes_supported} onChange={set("scopes_supported")} />
+                    </Grid>
+                    <Grid item xs={12} md={4}>
+                      <TextField fullWidth label="Token audience (optional)" value={form.token_audience} onChange={set("token_audience")} inputProps={{ "data-testid": "token-audience" }} helperText="The audience Tyk requires in each token. Defaults to the proxy's endpoint URL, which is also published as the protected resource." />
+                    </Grid>
+                    {/* Administrators only: the API answers anyone else 403. */}
+                    {isFullAdmin && (
+                      <Grid item xs={12} md={4}>
+                        <TextField fullWidth label="Access policy ID (optional)" value={form.jwt_policy_id} onChange={set("jwt_policy_id")} inputProps={{ "data-testid": "jwt-policy-id" }} helperText="The Tyk policy validated tokens get. Leave empty and AI Studio creates one that grants only this proxy (and deletes it with the proxy)." />
+                      </Grid>
+                    )}
+                    <Grid item xs={12} md={8}>
+                      <Alert severity="info" data-testid="oauth21-validation-note">
+                        Tyk validates the tokens as signed JWTs, using each authorization server's published metadata and JWKS. An authorization server that issues opaque tokens is refused.
+                      </Alert>
                     </Grid>
                   </>
                 )}

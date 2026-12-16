@@ -48095,6 +48095,14 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/models.MCPAuthScheme"
                     }
+                },
+                "token_validation": {
+                    "description": "TokenValidation is how the gateway validates an OAuth 2.1 client's\ntoken: a JWT scheme the root security requirement demands together\nwith the OAuth 2.1 scheme. Nil when the proxy has none, in which case\nTyk accepts no external token.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.MCPTokenValidation"
+                        }
+                    ]
                 }
             }
         },
@@ -48631,6 +48639,41 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "token_endpoint": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.MCPTokenValidation": {
+            "type": "object",
+            "properties": {
+                "audiences": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "default_policies": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "issuers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "jwks_uris": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "scheme": {
+                    "type": "string"
+                },
+                "signing_method": {
                     "type": "string"
                 }
             }
@@ -52399,6 +52442,10 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "jwt_policy_id": {
+                    "description": "JWTPolicyID is an existing Tyk access policy that sessions of\nvalidated OAuth 2.1 tokens get (X-Tyk-JWT defaultPolicies). Empty: AI\nStudio creates and owns one that grants only this proxy, and deletes it\nwith the proxy. Administrators only (the API answers anyone else\n403); never taken from a submission.",
+                    "type": "string"
+                },
                 "kind": {
                     "description": "remote | rest_to_mcp",
                     "type": "string"
@@ -52443,6 +52490,10 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "token_audience": {
+                    "description": "TokenAudience is the audience an OAuth 2.1 client's token must carry.\nEmpty means the proxy's endpoint URL, which Studio also publishes as\nthe protected resource (RFC 9728 resource, RFC 8707). Tyk validates\nthe token against the authorization servers' JWKS (their RFC 8414\nmetadata); one that issues opaque tokens is refused.",
+                    "type": "string"
                 },
                 "tool_catalogue_ids": {
                     "type": "array",

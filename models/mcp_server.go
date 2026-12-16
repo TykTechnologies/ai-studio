@@ -81,6 +81,22 @@ type MCPAuthDetails struct {
 	Schemes []MCPAuthScheme `json:"schemes,omitempty"`
 	// PRM is the OAuth 2.1 protected resource metadata when advertised.
 	PRM *MCPProtectedResourceMetadata `json:"prm,omitempty"`
+	// TokenValidation is how the gateway validates an OAuth 2.1 client's
+	// token: a JWT scheme the root security requirement demands together
+	// with the OAuth 2.1 scheme. Nil when the proxy has none, in which case
+	// Tyk accepts no external token.
+	TokenValidation *MCPTokenValidation `json:"token_validation,omitempty"`
+}
+
+// MCPTokenValidation is the JWT validation of an OAuth 2.1 proxy
+// (X-Tyk-JWT), as configured on the proxy.
+type MCPTokenValidation struct {
+	Scheme          string   `json:"scheme"`
+	Issuers         []string `json:"issuers,omitempty"`
+	JWKSURIs        []string `json:"jwks_uris,omitempty"`
+	Audiences       []string `json:"audiences,omitempty"`
+	SigningMethod   string   `json:"signing_method,omitempty"`
+	DefaultPolicies []string `json:"default_policies,omitempty"`
 }
 
 // MCPAuthScheme is one security scheme on the proxy.

@@ -8064,6 +8064,14 @@ definitions:
         items:
           $ref: '#/definitions/models.MCPAuthScheme'
         type: array
+      token_validation:
+        allOf:
+        - $ref: '#/definitions/models.MCPTokenValidation'
+        description: |-
+          TokenValidation is how the gateway validates an OAuth 2.1 client's
+          token: a JWT scheme the root security requirement demands together
+          with the OAuth 2.1 scheme. Nil when the proxy has none, in which case
+          Tyk accepts no external token.
     type: object
   models.MCPAuthScheme:
     properties:
@@ -8433,6 +8441,29 @@ definitions:
       timeout:
         type: string
       token_endpoint:
+        type: string
+    type: object
+  models.MCPTokenValidation:
+    properties:
+      audiences:
+        items:
+          type: string
+        type: array
+      default_policies:
+        items:
+          type: string
+        type: array
+      issuers:
+        items:
+          type: string
+        type: array
+      jwks_uris:
+        items:
+          type: string
+        type: array
+      scheme:
+        type: string
+      signing_method:
         type: string
     type: object
   models.MCPUpstreamIdentity:
@@ -11091,6 +11122,14 @@ definitions:
         items:
           type: string
         type: array
+      jwt_policy_id:
+        description: |-
+          JWTPolicyID is an existing Tyk access policy that sessions of
+          validated OAuth 2.1 tokens get (X-Tyk-JWT defaultPolicies). Empty: AI
+          Studio creates and owns one that grants only this proxy, and deletes it
+          with the proxy. Administrators only (the API answers anyone else
+          403); never taken from a submission.
+        type: string
       kind:
         description: remote | rest_to_mcp
         type: string
@@ -11122,6 +11161,14 @@ definitions:
         items:
           type: string
         type: array
+      token_audience:
+        description: |-
+          TokenAudience is the audience an OAuth 2.1 client's token must carry.
+          Empty means the proxy's endpoint URL, which Studio also publishes as
+          the protected resource (RFC 9728 resource, RFC 8707). Tyk validates
+          the token against the authorization servers' JWKS (their RFC 8414
+          metadata); one that issues opaque tokens is refused.
+        type: string
       tool_catalogue_ids:
         items:
           type: integer

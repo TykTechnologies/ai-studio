@@ -124,6 +124,8 @@ describe("MCPServerRegister", () => {
   });
 
   it("builds a REST-to-MCP payload from picked operations", async () => {
+    const actual = jest.requireActual("../context/PermissionsContext");
+    usePermissions.mockImplementation(() => ({ ...actual.usePermissions(), isFullAdmin: true }));
     renderPage();
     await screen.findByTestId("connection");
     await selectOption("connection", "Prod");
@@ -141,6 +143,9 @@ describe("MCPServerRegister", () => {
     fireEvent.click(screen.getByTestId("next"));
     await selectOption("consumer-auth", /OAuth 2.1/);
     fireEvent.change(screen.getByTestId("authorization-servers"), { target: { value: "https://auth.example.com" } });
+    expect(screen.getByTestId("oauth21-validation-note")).toHaveTextContent("opaque tokens is refused");
+    fireEvent.change(screen.getByTestId("token-audience"), { target: { value: " api://orders " } });
+    fireEvent.change(screen.getByTestId("jwt-policy-id"), { target: { value: "pol-1" } });
     fireEvent.click(screen.getByTestId("confirm-no-tags"));
     fireEvent.click(screen.getByTestId("next"));
     await screen.findByTestId("preview");
@@ -149,7 +154,28 @@ describe("MCPServerRegister", () => {
     expect(body.source_api_id).toBe("api-orders");
     expect(body.primitives).toEqual([{ operation_id: "getOrder", method: "GET", path: "/orders/{id}", name: "get_order", description: "Get order" }]);
     expect(body.authorization_servers).toEqual(["https://auth.example.com"]);
+    expect(body.token_audience).toBe("api://orders");
+    expect(body.jwt_policy_id).toBe("pol-1");
     expect(body.upstream_auth_token).toBeUndefined();
+  });
+
+  it("offers the OAuth 2.1 access policy to administrators only (znqr.152)", async () => {
+    renderPage();
+    await screen.findByTestId("connection");
+    await selectOption("connection", "Prod");
+    fireEvent.click(screen.getByTestId("next"));
+    fireEvent.change(await screen.findByTestId("name"), { target: { value: "X" } });
+    fireEvent.change(screen.getByTestId("upstream-url"), { target: { value: "https://x.example.com" } });
+    apiClient.post.mockResolvedValue({ data: { definition: {}, warnings: [], endpoint_url: "" } });
+    fireEvent.click(screen.getByTestId("next"));
+    await selectOption("consumer-auth", /OAuth 2.1/);
+    expect(screen.getByTestId("token-audience")).toBeInTheDocument();
+    expect(screen.queryByTestId("jwt-policy-id")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("authorization-servers"), { target: { value: "https://auth.example.com" } });
+    fireEvent.click(screen.getByTestId("confirm-no-tags"));
+    fireEvent.click(screen.getByTestId("next"));
+    await screen.findByTestId("preview");
+    expect(apiClient.post.mock.calls[0][1].jwt_policy_id).toBeUndefined();
   });
 
   it("surfaces the Dashboard's rejection on the review step", async () => {
