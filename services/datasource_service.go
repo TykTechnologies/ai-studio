@@ -50,15 +50,19 @@ func (s *Service) CreateDatasource(name, shortDesc, longDesc, icon, url string, 
 
 // CreateDatasourceWithDB creates a new datasource using the provided DB connection (supports transactions).
 func (s *Service) CreateDatasourceWithDB(db *gorm.DB, name, shortDesc, longDesc, icon, url string, privacyScore int, userID uint, tagNames []string, dbConnString, dbSourceType, dbConnAPIKey, dbName string, embed EmbedderInput, active bool, namespace ...string) (*models.Datasource, error) {
-	return s.CreateDatasourceWithRef(db, models.ExternalRef{}, name, shortDesc, longDesc, icon, url, privacyScore, userID, tagNames,
+	return s.CreateDatasourceWithRef(db, models.ExternalRef{}, nil, name, shortDesc, longDesc, icon, url, privacyScore, userID, tagNames,
 		dbConnString, dbSourceType, dbConnAPIKey, dbName, embed, active, namespace...)
 }
 
 // CreateDatasourceWithRef is CreateDatasourceWithDB for a datasource with a
-// caller-defined external_id and managed_by (TAS-49), stored with the row so
-// the created event carries them.
-func (s *Service) CreateDatasourceWithRef(db *gorm.DB, ref models.ExternalRef, name, shortDesc, longDesc, icon, url string, privacyScore int, userID uint, tagNames []string, dbConnString, dbSourceType, dbConnAPIKey, dbName string, embed EmbedderInput, active bool, namespace ...string) (*models.Datasource, error) {
+// caller-defined external_id and managed_by (TAS-49) and identity
+// requirements (TAS-123; nil is none), stored with the row so the created
+// event carries them and a failed create leaves nothing.
+func (s *Service) CreateDatasourceWithRef(db *gorm.DB, ref models.ExternalRef, reqs *models.IdentityRequirements, name, shortDesc, longDesc, icon, url string, privacyScore int, userID uint, tagNames []string, dbConnString, dbSourceType, dbConnAPIKey, dbName string, embed EmbedderInput, active bool, namespace ...string) (*models.Datasource, error) {
 	if err := vectorStoreAvailable(dbSourceType); err != nil {
+		return nil, err
+	}
+	if err := validDatasourceRequirements(reqs); err != nil {
 		return nil, err
 	}
 	datasource := &models.Datasource{
@@ -79,6 +83,7 @@ func (s *Service) CreateDatasourceWithRef(db *gorm.DB, ref models.ExternalRef, n
 	if len(namespace) > 0 {
 		datasource.Namespace = namespace[0]
 	}
+	setDatasourceRequirements(datasource, reqs)
 
 	// The embedder is resolved on the caller's connection (it may be a
 	// transaction) so an embedder created for this datasource commits or
@@ -124,6 +129,7 @@ func (s *Service) CreateDatasourceWithRef(db *gorm.DB, ref models.ExternalRef, n
 		}
 	}
 
+	setDatasourceRequirements(datasource, reqs) // a hook's object too
 	if err := datasource.Create(db); err != nil {
 		return nil, err
 	}
@@ -168,14 +174,19 @@ func (s *Service) CreateDatasourceWithRef(db *gorm.DB, ref models.ExternalRef, n
 }
 
 func (s *Service) UpdateDatasource(id uint, name, shortDesc, longDesc, icon, url string, privacyScore int, dbConnString, dbSourceType, dbConnAPIKey, dbName string, embed EmbedderInput, active bool, tagNames []string, userID uint, namespace ...string) (*models.Datasource, error) {
-	return s.UpdateDatasourceWithRef(models.ExternalRef{}, id, name, shortDesc, longDesc, icon, url, privacyScore,
+	return s.UpdateDatasourceWithRef(models.ExternalRef{}, nil, id, name, shortDesc, longDesc, icon, url, privacyScore,
 		dbConnString, dbSourceType, dbConnAPIKey, dbName, embed, active, tagNames, userID, namespace...)
 }
 
 // UpdateDatasourceWithRef is UpdateDatasource that also sets the
-// datasource's external_id (adoption, while it has none) and managed_by in
-// the same save; empty values leave the stored ones.
-func (s *Service) UpdateDatasourceWithRef(ref models.ExternalRef, id uint, name, shortDesc, longDesc, icon, url string, privacyScore int, dbConnString, dbSourceType, dbConnAPIKey, dbName string, embed EmbedderInput, active bool, tagNames []string, userID uint, namespace ...string) (*models.Datasource, error) {
+// datasource's external_id (adoption, while it has none), managed_by and
+// identity requirements (TAS-123) in the same save, so a failed update
+// leaves them as stored; empty values (nil requirements) leave the stored
+// ones.
+func (s *Service) UpdateDatasourceWithRef(ref models.ExternalRef, reqs *models.IdentityRequirements, id uint, name, shortDesc, longDesc, icon, url string, privacyScore int, dbConnString, dbSourceType, dbConnAPIKey, dbName string, embed EmbedderInput, active bool, tagNames []string, userID uint, namespace ...string) (*models.Datasource, error) {
+	if err := validDatasourceRequirements(reqs); err != nil {
+		return nil, err
+	}
 	datasource, err := s.GetDatasourceByID(id)
 	if err != nil {
 		return nil, err
@@ -183,6 +194,7 @@ func (s *Service) UpdateDatasourceWithRef(ref models.ExternalRef, id uint, name,
 	if ref.ExternalID != "" {
 		datasource.ExternalID = ref.ExternalID
 	}
+	setDatasourceRequirements(datasource, reqs)
 	if ref.ManagedBy != "" {
 		datasource.ManagedBy = ref.ManagedBy
 	}
@@ -281,6 +293,7 @@ func (s *Service) UpdateDatasourceWithRef(ref models.ExternalRef, id uint, name,
 		}
 	}
 
+	setDatasourceRequirements(datasource, reqs) // a hook's object too
 	if err := datasource.Update(s.DB); err != nil {
 		return nil, err
 	}

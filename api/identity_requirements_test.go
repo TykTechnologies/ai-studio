@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 func identityReqs(t *testing.T, body []byte) map[string]any {
@@ -325,4 +327,111 @@ func TestIdentityRequirementsPUTByExternalIDKeepsAbsent(t *testing.T) {
 			assert.Equal(t, models.IdentityRequirements{}, kind.stored(api), "{} clears them")
 		})
 	}
+}
+
+// TAS-123 (Visor): a datasource write stores its identity requirements in
+// the same save as the row, so a write that fails after the checks leaves
+// the stored requirements and namespace as they were, and a failed create
+// leaves no datasource. The edge check looks at the namespace the
+// datasource has after the write: an omitted one keeps the stored
+// namespace, an explicit "" moves it to global.
+func TestIdentityRequirementsDatasourceWrites(t *testing.T) {
+	reqs := map[string]any{"min_assurance": "jwt"}
+	boom := func(tx *gorm.DB) {
+		if tx.Statement.Table == "datasources" {
+			_ = tx.AddError(errors.New("injected write failure"))
+		}
+	}
+	failUpdates := func(t *testing.T, api *API) {
+		t.Helper()
+		require.NoError(t, api.service.DB.Callback().Update().Before("gorm:update").Register("test:fail_ds_update", boom))
+	}
+	failWrites := func(t *testing.T, api *API) {
+		t.Helper()
+		require.NoError(t, api.service.DB.Callback().Create().Before("gorm:create").Register("test:fail_ds_create", boom))
+		failUpdates(t, api)
+	}
+	create := func(t *testing.T, do func(string, string, any) *httptest.ResponseRecorder, name, ns string, extra map[string]any) string {
+		t.Helper()
+		a := map[string]any{"name": name, "privacy_score": 5, "db_source_type": "pgvector", "namespace": ns}
+		for k, v := range extra {
+			a[k] = v
+		}
+		w := do(http.MethodPost, "/api/v1/datasources", map[string]any{"data": map[string]any{"attributes": a}})
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		var id struct {
+			Data struct{ ID string } `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &id))
+		return id.Data.ID
+	}
+	stored := func(t *testing.T, api *API, id string) models.Datasource {
+		t.Helper()
+		var d models.Datasource
+		require.NoError(t, api.service.DB.First(&d, id).Error)
+		return d
+	}
+
+	t.Run("a failed update leaves the requirements", func(t *testing.T) {
+		api, do := edgeGuardAPI(t)
+		id := create(t, do, "Plain DS", "us", nil)
+		failWrites(t, api)
+		w := do(http.MethodPatch, "/api/v1/datasources/"+id, map[string]any{"data": map[string]any{"attributes": map[string]any{
+			"name": "Plain DS", "privacy_score": 5, "db_source_type": "pgvector", "namespace": "eu", "identity_requirements": reqs}}})
+		require.GreaterOrEqual(t, w.Code, 400, w.Body.String())
+		d := stored(t, api, id)
+		assert.True(t, d.IdentityRequirements.IsZeroIdentityRequirements(), "not set by a failed update")
+		assert.Equal(t, "us", d.Namespace)
+	})
+
+	t.Run("a failed create leaves no datasource", func(t *testing.T) {
+		api, do := edgeGuardAPI(t)
+		failWrites(t, api)
+		w := do(http.MethodPost, "/api/v1/datasources", map[string]any{"data": map[string]any{"attributes": map[string]any{
+			"name": "Req DS", "privacy_score": 5, "db_source_type": "pgvector", "namespace": "us", "identity_requirements": reqs}}})
+		require.GreaterOrEqual(t, w.Code, 400, w.Body.String())
+		var n int64
+		require.NoError(t, api.service.DB.Model(&models.Datasource{}).Count(&n).Error)
+		assert.Zero(t, n)
+	})
+
+	t.Run("a create writes them with the row, not after it", func(t *testing.T) {
+		api, do := edgeGuardAPI(t)
+		failUpdates(t, api) // a second write of the new row would fail
+		id := create(t, do, "Req DS", "us", map[string]any{"identity_requirements": reqs})
+		assert.Equal(t, "jwt", stored(t, api, id).IdentityRequirements.MinAssurance)
+	})
+
+	t.Run("the check looks at the namespace after the write", func(t *testing.T) {
+		api, do := edgeGuardAPI(t)
+		id := create(t, do, "Req DS", "us", map[string]any{"identity_requirements": reqs})
+		old := registerEdge(t, api, "edge-eu-old", "eu", models.EdgeStatusConnected, false)
+		patch := func(attrs map[string]any) *httptest.ResponseRecorder {
+			a := map[string]any{"name": "Req DS", "privacy_score": 5, "db_source_type": "pgvector"}
+			for k, v := range attrs {
+				a[k] = v
+			}
+			return do(http.MethodPatch, "/api/v1/datasources/"+id, map[string]any{"data": map[string]any{"attributes": a}})
+		}
+
+		// Omitted, the namespace keeps the stored one (mergeDatasourcePatch
+		// runs before the check): the eu edge never receives it.
+		w := patch(nil)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Equal(t, "us", stored(t, api, id).Namespace)
+
+		// An explicit "" moves it to global, which every edge receives.
+		w = patch(map[string]any{"namespace": ""})
+		require.Equal(t, http.StatusConflict, w.Code, "global reaches the eu edge: "+w.Body.String())
+		assert.Equal(t, []string{"edge-eu-old"}, edgeIDsOf(t, w))
+		assert.Equal(t, "us", stored(t, api, id).Namespace)
+
+		old.Metadata = map[string]interface{}{models.EdgeMetadataCapabilities: models.EdgeCapabilityProjects + "," + models.EdgeCapabilityIdentityRequirements}
+		require.NoError(t, api.service.DB.Save(old).Error)
+		w = patch(map[string]any{"namespace": ""})
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		d := stored(t, api, id)
+		assert.Equal(t, "", d.Namespace, "moved to global")
+		assert.Equal(t, "jwt", d.IdentityRequirements.MinAssurance, "kept")
+	})
 }

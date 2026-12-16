@@ -77,6 +77,7 @@ func (a *API) createDatasource(c *gin.Context) {
 	// embedder made for it, land there (wsstamp.WithWorkspace).
 	datasource, err := a.service.CreateDatasourceWithRef(
 		a.service.DB.WithContext(wsstamp.WithWorkspace(c.Request.Context(), workspaceID)), ref,
+		input.Data.Attributes.IdentityRequirements, // stored with the row
 		input.Data.Attributes.Name,
 		input.Data.Attributes.ShortDescription,
 		input.Data.Attributes.LongDescription,
@@ -100,10 +101,6 @@ func (a *API) createDatasource(c *gin.Context) {
 	if err == nil && allowInternal {
 		err = a.service.SetDatasourceAllowInternalHost(datasource.ID, true)
 		datasource.AllowInternalHost = true
-	}
-	if r := input.Data.Attributes.IdentityRequirements; err == nil && r != nil && !r.IsZeroIdentityRequirements() {
-		err = a.service.SetDatasourceIdentityRequirements(datasource.ID, *r)
-		datasource.IdentityRequirements = models.NormalizeIdentityRequirements(*r)
 	}
 	if isWorkspaceNotFound(err) {
 		invalidWorkspace(c)
@@ -334,21 +331,6 @@ func (a *API) updateDatasource(c *gin.Context) {
 		}
 	}
 
-	// Written first: UpdateDatasource reloads and saves the row, so its
-	// change event already carries them.
-	if r := input.Data.Attributes.IdentityRequirements; r != nil &&
-		models.NormalizeIdentityRequirements(*r) != existingDS.IdentityRequirements {
-		if err := a.service.SetDatasourceIdentityRequirements(uint(id), *r); err != nil {
-			status := datasourceWriteStatus(err)
-			c.JSON(status, ErrorResponse{
-				Errors: []struct {
-					Title  string `json:"title"`
-					Detail string `json:"detail"`
-				}{{Title: http.StatusText(status), Detail: err.Error()}},
-			})
-			return
-		}
-	}
 	if allowInternal != existingDS.AllowInternalHost {
 		if err := a.service.SetDatasourceAllowInternalHost(uint(id), allowInternal); err != nil {
 			status := datasourceWriteStatus(err)
@@ -387,6 +369,7 @@ func (a *API) updateDatasource(c *gin.Context) {
 	defer func() { finishMove(updated) }()
 	datasource, err := a.service.UpdateDatasourceWithRef(
 		ref,
+		input.Data.Attributes.IdentityRequirements, // saved with the row: a failed update leaves them
 		uint(id),
 		input.Data.Attributes.Name,
 		input.Data.Attributes.ShortDescription,

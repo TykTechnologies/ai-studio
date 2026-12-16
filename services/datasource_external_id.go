@@ -118,7 +118,8 @@ func (s *Service) DatasourceApplyAdapter() ApplyAdapter[models.Datasource] {
 			if parent == nil {
 				parent = context.Background()
 			}
-			created, err := s.CreateDatasourceWithRef(s.DB.WithContext(wsstamp.WithWorkspace(parent, d.WorkspaceID)), d.ExternalRef,
+			reqs := d.IdentityRequirements
+			created, err := s.CreateDatasourceWithRef(s.DB.WithContext(wsstamp.WithWorkspace(parent, d.WorkspaceID)), d.ExternalRef, &reqs,
 				d.Name, d.ShortDescription, d.LongDescription, d.Icon, d.Url, d.PrivacyScore, d.UserID, datasourceTags(d),
 				d.DBConnString, d.DBSourceType, d.DBConnAPIKey, d.DBName, datasourceEmbedInput(d), d.Active, d.Namespace)
 			if err != nil {
@@ -131,11 +132,6 @@ func (s *Service) DatasourceApplyAdapter() ApplyAdapter[models.Datasource] {
 			}
 			if d.AllowInternalHost {
 				if err := s.SetDatasourceAllowInternalHost(created.ID, true); err != nil {
-					return nil, err
-				}
-			}
-			if !d.IsZeroIdentityRequirements() {
-				if err := s.SetDatasourceIdentityRequirements(created.ID, d.IdentityRequirements); err != nil {
 					return nil, err
 				}
 			}
@@ -154,11 +150,6 @@ func (s *Service) DatasourceApplyAdapter() ApplyAdapter[models.Datasource] {
 					return nil, err
 				}
 			}
-			if models.NormalizeIdentityRequirements(d.IdentityRequirements) != stored.IdentityRequirements {
-				if err := s.SetDatasourceIdentityRequirements(stored.ID, d.IdentityRequirements); err != nil {
-					return nil, err
-				}
-			}
 			// UpdateDatasource keeps a stored connection when given ""; an
 			// apply's empty one clears it.
 			clear := map[string]interface{}{}
@@ -173,7 +164,10 @@ func (s *Service) DatasourceApplyAdapter() ApplyAdapter[models.Datasource] {
 					return nil, err
 				}
 			}
-			if _, err := s.UpdateDatasourceWithRef(models.ExternalRef{ManagedBy: d.ManagedBy}, stored.ID, d.Name, d.ShortDescription, d.LongDescription, d.Icon, d.Url,
+			// The identity requirements are saved with the row, so a
+			// failed update leaves them as stored.
+			reqs := d.IdentityRequirements
+			if _, err := s.UpdateDatasourceWithRef(models.ExternalRef{ManagedBy: d.ManagedBy}, &reqs, stored.ID, d.Name, d.ShortDescription, d.LongDescription, d.Icon, d.Url,
 				d.PrivacyScore, d.DBConnString, d.DBSourceType, d.DBConnAPIKey, d.DBName, datasourceEmbedInput(d),
 				d.Active, datasourceTags(d), stored.UserID, d.Namespace); err != nil {
 				return nil, err
