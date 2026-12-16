@@ -14,8 +14,8 @@ func TestStreamTimingNilIsSafe(t *testing.T) {
 	if _, ok := timing.timeToFirstToken(); ok {
 		t.Error("nil timing must not report a first token")
 	}
-	if _, ok := timing.sinceFirstToken(time.Now()); ok {
-		t.Error("nil timing must not report time since first token")
+	if got := timing.landmarks(); !got.CallerFirstToken.IsZero() || !got.Start.IsZero() {
+		t.Error("nil timing must not report landmarks")
 	}
 	if got := streamTimingFrom(context.Background()); got != nil {
 		t.Errorf("expected nil timing from a bare context, got %v", got)
@@ -27,8 +27,8 @@ func TestStreamTimingNoChunkNeverReports(t *testing.T) {
 	if _, ok := timing.timeToFirstToken(); ok {
 		t.Error("a stream with no chunks must not report a first token")
 	}
-	if _, ok := timing.sinceFirstToken(time.Now()); ok {
-		t.Error("a stream with no chunks must not report time since first token")
+	if got := timing.landmarks(); !got.CallerFirstToken.IsZero() || !got.ProviderFirstToken.IsZero() {
+		t.Error("a stream with no chunks must not report token landmarks")
 	}
 }
 
@@ -45,14 +45,6 @@ func TestStreamTimingMarksOnlyTheFirstChunk(t *testing.T) {
 	}
 	if ttft != 100*time.Millisecond {
 		t.Errorf("time to first token = %v, want 100ms — a later chunk overwrote it", ttft)
-	}
-
-	elapsed, ok := timing.sinceFirstToken(start.Add(600 * time.Millisecond))
-	if !ok {
-		t.Fatal("expected a since-first-token observation")
-	}
-	if elapsed != 500*time.Millisecond {
-		t.Errorf("time after first token = %v, want 500ms", elapsed)
 	}
 }
 
@@ -88,7 +80,7 @@ func TestStreamTimingConcurrentMarkAndRead(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			timing.timeToFirstToken()
-			timing.sinceFirstToken(time.Now())
+			timing.landmarks()
 		}()
 	}
 	wg.Wait()

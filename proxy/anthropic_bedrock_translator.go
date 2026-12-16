@@ -221,6 +221,9 @@ func (p *Proxy) handleBedrockAnthropicMessagesStream(w http.ResponseWriter, r *h
 	defer timing.releaseLoopback()
 	r = r.WithContext(withStreamTiming(r.Context(), timing))
 	w = newCallerMarkWriter(w, timing, "text/event-stream", requestFilterFormatAnthropic)
+	// The caller's metrics are this hop's to record; the inner hop records
+	// the provider's.
+	defer observeCallerMetrics(r.Context(), string(a.conf.Vendor), a.model, timing)
 
 	relay := &loopbackRelay{}
 	output, err := p.newBedrockLoopbackClient(r, a).ConverseStream(bedrockLoopbackContext(r.Context(), r, relay), &bedrockruntime.ConverseStreamInput{

@@ -598,6 +598,14 @@ func (p *Proxy) handleChatCompletionStream(
 	)
 	tried := 0
 	var attempted llmAttempt // the last rung tried, for a failure's capture
+	// The caller's first token and first answer token are this hop's to
+	// record (the inner hop records the provider's), for the rung that
+	// answered.
+	defer func() {
+		if attempted.conf != nil {
+			observeCallerMetrics(r.Context(), string(attempted.conf.Vendor), attempted.model, timing)
+		}
+	}()
 	for i, a := range plan.attempts {
 		tried++
 		attempted = a
