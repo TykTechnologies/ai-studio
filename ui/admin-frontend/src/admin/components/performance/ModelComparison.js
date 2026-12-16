@@ -1,0 +1,188 @@
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  Alert,
+  Box,
+  Chip,
+  CircularProgress,
+  Link,
+  Table,
+  TableBody,
+  TableContainer,
+  TableHead,
+  TableRow,
+  Tooltip,
+  Typography,
+} from "@mui/material";
+import { useNavigate } from "react-router-dom";
+import apiClient from "../../utils/apiClient";
+import { StyledTableCell, StyledTableHeaderCell, StyledTableRow } from "../../styles/sharedStyles";
+import { getVendorName } from "../../utils/vendorLogos";
+import { MetricLabel, MetricValue, PerformanceEmpty } from "./PerformanceParts";
+import { METRICS, NO_REQUESTS_TEXT, formatCount, formatRate, tooltipFor } from "./performanceFormat";
+
+// COLUMNS are the compared values of a provider row. Provider TTFT (not
+// TTFT) is compared, so one LLM's request filters or plugins don't skew the
+// comparison. value reads the number the best value is picked on.
+const COLUMNS = [
+  { key: "provider_ttft", kind: "latency", value: (r) => r.metrics?.provider_ttft?.value },
+  { key: "output_speed", kind: "speed", value: (r) => r.metrics?.output_speed?.value },
+  { key: "end_to_end", kind: "latency", value: (r) => r.metrics?.end_to_end?.value },
+  { key: "error_rate", kind: "rate", value: (r) => (r.attempts > 0 ? r.error_rate : null) },
+];
+
+const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+
+// bestValues is the best value of each column (lowest, or highest where
+// higher is better). A column is marked only when at least two providers
+// have a value in it: a single value is not a comparison.
+export const bestValues = (rows) => {
+  const best = {};
+  COLUMNS.forEach((col) => {
+    const values = (rows || []).map(col.value).filter(isNum);
+    if (values.length < 2) return;
+    best[col.key] = METRICS[col.key].better === "higher" ? Math.max(...values) : Math.min(...values);
+  });
+  return best;
+};
+
+export const modelDetailsPath = (llmId, model) => `/admin/llms/${llmId}/models?model=${encodeURIComponent(model)}`;
+
+const bestLabel = (key) => (key === "error_rate" ? "Lowest" : "Fastest");
+
+// ModelComparison is the "Same model, other providers" table: every LLM the
+// caller can read that served model in the range (GET
+// /performance/model-comparison; the API leaves out LLMs the caller can't
+// read), with the current LLM highlighted, the best value of each column
+// marked and each row linking to that provider's model page. percentile is
+// the page's selector.
+const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }) => {
+  const navigate = useNavigate();
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let live = true;
+    setLoading(true);
+    setError("");
+    apiClient
+      .get("/performance/model-comparison", {
+        params: { model, start_date: startDate, end_date: endDate, percentile },
+      })
+      .then((r) => live && setData(r.data?.data || null))
+      .catch((e) => {
+        if (!live) return;
+        setData(null);
+        setError(e?.response?.data?.errors?.[0]?.detail || "The provider comparison could not be loaded.");
+      })
+      .finally(() => live && setLoading(false));
+    return () => {
+      live = false;
+    };
+  }, [model, startDate, endDate, percentile]);
+
+  const rows = useMemo(() => data?.llms || [], [data]);
+  const best = useMemo(() => bestValues(rows), [rows]);
+
+  if (loading && !data) {
+    return (
+      <Box display="flex" justifyContent="center" py={4}>
+        <CircularProgress size={24} />
+      </Box>
+    );
+  }
+  if (error) return <Alert severity="error">{error}</Alert>;
+  if (rows.length === 0) return <PerformanceEmpty text={NO_REQUESTS_TEXT} testId="model-comparison-empty" />;
+
+  const header = (key) => (
+    <StyledTableHeaderCell align="right" key={key}>
+      <MetricLabel
+        label={key === "error_rate" ? METRICS[key].short : `${METRICS[key].short} (p${percentile})`}
+        tooltip={tooltipFor(key, data?.window)}
+      />
+    </StyledTableHeaderCell>
+  );
+
+  const cell = (row, col) => {
+    const v = col.value(row);
+    const isBest = isNum(v) && best[col.key] === v;
+    const content =
+      col.key === "error_rate" ? (
+        <Tooltip title={`n = ${formatCount(row.attempts)} attempts`}>
+          <span>{formatRate(row.attempts > 0 ? row.error_rate : null)}</span>
+        </Tooltip>
+      ) : (
+        <MetricValue metric={row.metrics?.[col.key]} kind={col.kind} compact />
+      );
+    return (
+      <StyledTableCell align="right" key={col.key} data-testid={`comparison-${col.key}`} data-best={isBest || undefined}>
+        <Box display="inline-flex" alignItems="center" gap={0.5} sx={isBest ? { fontWeight: 600 } : undefined}>
+          {content}
+          {isBest && (
+            <Chip
+              label={bestLabel(col.key)}
+              size="small"
+              color="success"
+              variant="outlined"
+              sx={{ height: 18, fontSize: "0.65rem" }}
+              data-testid={`best-${col.key}`}
+            />
+          )}
+        </Box>
+      </StyledTableCell>
+    );
+  };
+
+  return (
+    <TableContainer sx={{ overflowX: "auto" }}>
+      <Table size="small" data-testid="model-comparison-table">
+        <TableHead>
+          <TableRow>
+            <StyledTableHeaderCell>Provider</StyledTableHeaderCell>
+            {COLUMNS.map((col) => header(col.key))}
+            <StyledTableHeaderCell align="right">Requests</StyledTableHeaderCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {rows.map((row) => {
+            const current = String(row.llm.id) === String(currentLlmId);
+            const vendor = getVendorName(row.llm.vendor) || row.llm.vendor;
+            return (
+              <StyledTableRow
+                key={row.llm.id}
+                selected={current}
+                sx={current ? { "&&": { backgroundColor: "action.selected" } } : undefined}
+                data-testid="model-comparison-row"
+                data-current={current || undefined}
+              >
+                <StyledTableCell>
+                  <Link
+                    component="button"
+                    variant="body2"
+                    underline="hover"
+                    sx={{ textAlign: "left", fontWeight: current ? 600 : undefined }}
+                    onClick={() => navigate(modelDetailsPath(row.llm.id, model))}
+                  >
+                    {row.llm.name}
+                  </Link>
+                  {current && (
+                    <Chip label="This provider" size="small" sx={{ ml: 1, height: 18, fontSize: "0.65rem" }} />
+                  )}
+                  {vendor && <div style={{ fontSize: "0.85em", color: "gray" }}>{vendor}</div>}
+                </StyledTableCell>
+                {COLUMNS.map((col) => cell(row, col))}
+                <StyledTableCell align="right">{formatCount(row.requests)}</StyledTableCell>
+              </StyledTableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+      <Typography variant="caption" color="text.secondary" display="block" mt={1}>
+        Provider TTFT is compared, not TTFT, so one provider's filters and plugins don't skew the comparison. Only
+        providers you can see are listed.
+      </Typography>
+    </TableContainer>
+  );
+};
+
+export default ModelComparison;
