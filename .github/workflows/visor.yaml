@@ -15,7 +15,7 @@ jobs:
     # Without this a stuck review holds a runner for GitHub's 6-hour default.
     timeout-minutes: 30
     steps:
-      - uses: probelabs/visor/prepare@059445037af5beef850472b1d47d976a9496e039 # action-v0.1.202.2
+      - uses: probelabs/visor/prepare@2dff0fc48b8d3a43089c3718a42c0f5e570f0590 # action-v0.1.202.3
         id: review
         with:
           provider: ${{ vars.VISOR_PROVIDER || 'tyk-bedrock' }}
@@ -37,7 +37,7 @@ jobs:
         if: steps.review.outputs.allowed == 'true'
         run: |
           printf '\n# Visor - generated files\ndocs/swagger/\n' >> .gitignore
-      - uses: probelabs/visor@059445037af5beef850472b1d47d976a9496e039 # action-v0.1.202.2
+      - uses: probelabs/visor@2dff0fc48b8d3a43089c3718a42c0f5e570f0590 # action-v0.1.202.3
         if: steps.review.outputs.allowed == 'true'
         timeout-minutes: 15
         with:
