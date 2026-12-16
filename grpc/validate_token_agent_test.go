@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"regexp"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -56,7 +57,24 @@ func TestControlServer_ValidateToken_SuspendedAgentKey(t *testing.T) {
 // so nothing is decrypted to give it (TAS-84 znqr.154), and a soft-deleted
 // credential or agent App is answered as an unknown key.
 func TestControlServer_ValidateToken_SuspendedAgentKeyReadsNoSecret(t *testing.T) {
-	server, db := setupTestServer(t, nil)
+	// The callback is registered before the server starts: its background
+	// services (BudgetSyncService) query the same DB, and registering or
+	// removing a gorm callback while it runs is a data race (nob0). The DB
+	// is this test's own, so the callback is never removed.
+	t.Setenv("MICROGATEWAY_ENCRYPTION_KEY", testEncryptionKey)
+	db := setupTestDB(t)
+	var mu sync.Mutex
+	var credentialReads []string
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:credential_reads", func(tx *gorm.DB) {
+		if tx.Statement.Table == "credentials" {
+			mu.Lock()
+			credentialReads = append(credentialReads, tx.Statement.SQL.String())
+			mu.Unlock()
+		}
+	}))
+	server, err := NewControlServer(&Config{GRPCHost: "localhost", AuthToken: testAuthToken, MaxConcurrentStreams: 100}, db)
+	require.NoError(t, err)
+	t.Cleanup(server.Stop)
 
 	agent := func(secret string) (*models.Credential, *models.App) {
 		t.Helper()
@@ -74,13 +92,9 @@ func TestControlServer_ValidateToken_SuspendedAgentKeyReadsNoSecret(t *testing.T
 	require.NoError(t, db.Delete(goneCred).Error)
 	require.NoError(t, db.Delete(goneApp).Error)
 
-	var credentialReads []string
-	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:credential_reads", func(tx *gorm.DB) {
-		if tx.Statement.Table == "credentials" {
-			credentialReads = append(credentialReads, tx.Statement.SQL.String())
-		}
-	}))
-	t.Cleanup(func() { _ = db.Callback().Query().Remove("test:credential_reads") })
+	mu.Lock()
+	credentialReads = nil // the seeding's reads
+	mu.Unlock()
 
 	validate := func(token string) string {
 		t.Helper()
@@ -90,9 +104,12 @@ func TestControlServer_ValidateToken_SuspendedAgentKeyReadsNoSecret(t *testing.T
 		return resp.ErrorMessage
 	}
 	assert.Equal(t, AgentSuspendedMessage, validate("suspended-agent-key"))
-	require.NotEmpty(t, credentialReads)
+	mu.Lock()
+	reads := append([]string(nil), credentialReads...)
+	mu.Unlock()
+	require.NotEmpty(t, reads)
 	secretColumn := regexp.MustCompile("(?i)[`\"\\s.,(]secret[`\"\\s,)]|\\*")
-	for _, q := range credentialReads {
+	for _, q := range reads {
 		assert.NotRegexp(t, secretColumn, q+" ", "the secret column is not read: %s", q)
 	}
 
