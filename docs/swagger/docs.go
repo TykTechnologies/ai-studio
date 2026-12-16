@@ -34829,6 +34829,170 @@ const docTemplate = `{
                 }
             }
         },
+        "/users/{id}/external-identities": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Lists the token subjects linked to the user: a verified token of one acts as the user (contract R12). Full administrators; Enterprise (402 otherwise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "token-auth"
+                ],
+                "summary": "List a user's token subjects",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "User ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/api.UserExternalIdentityResponse"
+                            }
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Links an issuer's subject id (sub, or oid for Entra; never an email or a client id) to the user, so a verified token of that subject acts as the user. A subject is linked to one user at most (409 when it is linked already). Not for service accounts. Full administrators; Enterprise (402 otherwise).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "token-auth"
+                ],
+                "summary": "Link a token subject to a user",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "User ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Subject",
+                        "name": "identity",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.UserExternalIdentityInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.UserExternalIdentityResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/users/{id}/external-identities/{identityId}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Removes the link: the subject's tokens no longer act as the user. Full administrators; Enterprise (402 otherwise).",
+                "tags": [
+                    "token-auth"
+                ],
+                "summary": "Unlink a token subject from a user",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "User ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Link ID",
+                        "name": "identityId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/users/{id}/password": {
             "post": {
                 "security": [
@@ -44718,18 +44882,41 @@ const docTemplate = `{
                 "client_id_claim": {
                     "type": "string"
                 },
+                "default_group_id": {
+                    "type": "integer"
+                },
+                "email_claim": {
+                    "type": "string"
+                },
                 "enabled": {
                     "type": "boolean"
+                },
+                "group_mapping": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "groups_claim": {
+                    "description": "GroupsClaim, when set, decides the user's teams on every request\nas at SSO login: each claim value in GroupMapping gives its team\n(group id); with none matched, DefaultGroupID if set; every user\nkeeps the Default team. Empty leaves teams to Studio's\nadministration; a mapping or default team needs it.",
+                    "type": "string"
                 },
                 "issuer_url": {
                     "description": "IssuerURL is the tokens' iss; https. It and JWKSURI may be\n$SECRET/ or $ENV/ references (needs secrets read).",
                     "type": "string"
+                },
+                "jit_provisioning": {
+                    "description": "User resolution (contract R12): a verified subject is the Studio\nuser linked to it (see /users/{id}/external-identities).\nJITProvisioning (off by default) creates a user for an unlinked\nsubject on its first request, from the EmailClaim and NameClaim\nvalues (empty means email and name); off, the subject is refused\nwith subject_not_provisioned.",
+                    "type": "boolean"
                 },
                 "jwks_uri": {
                     "description": "JWKSURI is discovered from the issuer when empty.",
                     "type": "string"
                 },
                 "name": {
+                    "type": "string"
+                },
+                "name_claim": {
                     "type": "string"
                 },
                 "permissions_claim": {
@@ -44807,8 +44994,24 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
+                "default_group_id": {
+                    "type": "integer"
+                },
+                "email_claim": {
+                    "type": "string"
+                },
                 "enabled": {
                     "type": "boolean"
+                },
+                "group_mapping": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer"
+                    }
+                },
+                "groups_claim": {
+                    "description": "GroupsClaim names the claim (dot path) listing the user's groups at\nthe identity provider. Set, the user's Studio groups (teams) follow\nit on every request, as at SSO login (TokenUserGroups): each value\nin GroupMapping gives its group; with none matched the user gets\nDefaultGroupID, if set; every user keeps the Default group. Empty,\nthe user's groups are left to Studio's administration.",
+                    "type": "string"
                 },
                 "id": {
                     "type": "integer"
@@ -44817,11 +45020,18 @@ const docTemplate = `{
                     "description": "IssuerURL is the token's iss. It and JWKSURI may be $SECRET/\nreferences, resolved at the hub (secrets.ForEdge).",
                     "type": "string"
                 },
+                "jit_provisioning": {
+                    "description": "User resolution (contract R12). A verified subject of this issuer is\nthe Studio user linked to it in user_external_identities (its subject\nid: sub, or oid for Entra; never the email or the client id).\nJITProvisioning creates a user for a subject that has none on its\nfirst request; off, such a subject is refused\n(subject_not_provisioned). EmailClaim and NameClaim name the claims a\nnew user's email and name come from (email and name when empty);\nthe email is for display only.",
+                    "type": "boolean"
+                },
                 "jwks_uri": {
                     "description": "JWKSURI is discovered from \u003cissuer\u003e/.well-known/openid-configuration\nwhen empty.",
                     "type": "string"
                 },
                 "name": {
+                    "type": "string"
+                },
+                "name_claim": {
                     "type": "string"
                 },
                 "permissions_claim": {
@@ -45337,6 +45547,51 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "team_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.UserExternalIdentityInput": {
+            "type": "object",
+            "properties": {
+                "issuer_id": {
+                    "type": "integer"
+                },
+                "subject": {
+                    "description": "Subject is the subject id the issuer's tokens carry for the person:\nsub, or oid for Entra. Never an email or a client id.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.UserExternalIdentityResponse": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "issuer_id": {
+                    "type": "integer"
+                },
+                "issuer_name": {
+                    "type": "string"
+                },
+                "issuer_slug": {
+                    "type": "string"
+                },
+                "source": {
+                    "description": "Source is ExternalIdentityLinkedByAdmin or ExternalIdentityLinkedByJIT.",
+                    "type": "string"
+                },
+                "subject": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "user_id": {
                     "type": "integer"
                 }
             }

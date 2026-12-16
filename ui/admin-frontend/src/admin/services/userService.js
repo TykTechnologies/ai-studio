@@ -141,6 +141,7 @@ export const AUTH_SOURCE_LABELS = {
   admin: "Admin-created",
   sso: "SSO",
   host: "Host application",
+  token: "Token sign-in (just-in-time)",
 };
 
 export const authSourceLabel = (source) => AUTH_SOURCE_LABELS[source] || "Unknown";

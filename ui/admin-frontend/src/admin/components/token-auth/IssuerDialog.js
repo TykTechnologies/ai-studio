@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Box,
@@ -71,6 +71,13 @@ export const issuerDraft = (issuer) => ({
   request_headers: pairs(issuer?.request_headers),
   ca_bundle: issuer?.ca_bundle || "",
   enabled: issuer ? Boolean(issuer.enabled) : true,
+  // User resolution (contract R12): who a verified subject is in Studio.
+  jit_provisioning: Boolean(issuer?.jit_provisioning),
+  email_claim: issuer?.email_claim || "",
+  name_claim: issuer?.name_claim || "",
+  groups_claim: issuer?.groups_claim || "",
+  group_mapping: Object.entries(issuer?.group_mapping || {}).map(([name, value]) => row(name, String(value))),
+  default_group_id: issuer?.default_group_id ? String(issuer.default_group_id) : "",
 });
 
 /** Field errors found before the draft is sent; {} when there are none. */
@@ -96,6 +103,16 @@ export const validateIssuer = (d) => {
     else if (claimNames.has(name)) errors[`claim_${i}`] = "This claim is already set";
     claimNames.add(name);
   });
+  const groupValues = new Set();
+  d.group_mapping.forEach((g, i) => {
+    const name = g.name.trim();
+    if (!name) errors[`group_${i}`] = "A claim value is required";
+    else if (groupValues.has(name)) errors[`group_${i}`] = "This value is already mapped";
+    else if (!g.value) errors[`group_${i}`] = "Choose a team";
+    groupValues.add(name);
+  });
+  if (!d.groups_claim.trim() && (d.group_mapping.length || d.default_group_id))
+    errors.groups_claim = "Name the groups claim to map its values to teams";
   return errors;
 };
 
@@ -109,6 +126,9 @@ export const issuerBody = (d) => ({
   jwks_uri: d.jwks_uri.trim(),
   additional_claims: toMap(d.additional_claims),
   request_headers: toMap(d.request_headers),
+  groups_claim: d.groups_claim.trim(),
+  group_mapping: Object.fromEntries(d.group_mapping.map((g) => [g.name.trim(), Number(g.value)])),
+  default_group_id: d.default_group_id ? Number(d.default_group_id) : null,
 });
 
 const slugOf = (name) =>
@@ -123,6 +143,13 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
   const [errors, setErrors] = useState({});
   const [apiError, setApiError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [teams, setTeams] = useState([]);
+  useEffect(() => {
+    apiClient
+      .get("/groups", { params: { all: true } })
+      .then((res) => setTeams(res.data?.data || []))
+      .catch(() => setTeams([]));
+  }, []);
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
   useUnsavedChangesGuard(dirty);
   const [requestClose, closePrompt] = useGuardedClose(dirty, onClose);
@@ -297,6 +324,100 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
             <Button size="small" onClick={() => addRow("request_headers")}>
               Add header
             </Button>
+          </Box>
+
+          <Box data-testid="issuer-user-resolution">
+            <Typography variant="subtitle2" sx={{ mb: 1 }}>
+              People signed in through this provider
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+              A token that names a person acts as the AI Studio user linked to its subject (a user's External identities). The
+              email never decides who the person is.
+            </Typography>
+            <FormControlLabel
+              control={
+                <Switch checked={draft.jit_provisioning} onChange={(e) => set("jit_provisioning", e.target.checked)} />
+              }
+              label="Create a user on first request (just-in-time provisioning)"
+            />
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              Off: a person with no linked user is refused (subject_not_provisioned).
+            </Typography>
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr 1fr" }, gap: 2 }}>
+              <TextField
+                label="Email claim"
+                value={draft.email_claim}
+                placeholder="email"
+                onChange={(e) => set("email_claim", e.target.value)}
+                helperText="A new user's email. Default email."
+              />
+              <TextField
+                label="Name claim"
+                value={draft.name_claim}
+                placeholder="name"
+                onChange={(e) => set("name_claim", e.target.value)}
+                helperText="A new user's name. Default name."
+              />
+              {text("groups_claim", "Groups claim", {
+                placeholder: "groups",
+                helperText: errors.groups_claim || "Set to keep users' teams in step with the provider, as at SSO login.",
+              })}
+            </Box>
+            {draft.groups_claim.trim() && (
+              <Box sx={{ mt: 2 }}>
+                <Typography variant="body2" sx={{ mb: 1 }}>
+                  Group mapping (claim value to team; applied on every request)
+                </Typography>
+                {draft.group_mapping.map((g, i) => (
+                  <Stack direction="row" spacing={1} key={g.key} sx={{ mb: 1 }} alignItems="flex-start">
+                    <TextField
+                      size="small"
+                      label="Claim value"
+                      value={g.name}
+                      onChange={(e) => setRow("group_mapping", i, "name", e.target.value)}
+                      error={!!errors[`group_${i}`]}
+                      helperText={errors[`group_${i}`]}
+                    />
+                    <TextField
+                      select
+                      size="small"
+                      label="Team"
+                      value={g.value}
+                      onChange={(e) => setRow("group_mapping", i, "value", e.target.value)}
+                      sx={{ minWidth: 200 }}
+                    >
+                      {teams.map((t) => (
+                        <MenuItem key={t.id} value={String(t.id)}>
+                          {t.attributes?.name}
+                        </MenuItem>
+                      ))}
+                    </TextField>
+                    <IconButton aria-label={`Remove mapping ${g.name || i + 1}`} onClick={() => removeRow("group_mapping", i)}>
+                      <DeleteOutlineIcon />
+                    </IconButton>
+                  </Stack>
+                ))}
+                <Button size="small" onClick={() => addRow("group_mapping")}>
+                  Add mapping
+                </Button>
+                <TextField
+                  select
+                  label="Default team"
+                  value={draft.default_group_id}
+                  onChange={(e) => set("default_group_id", e.target.value)}
+                  helperText="When no value maps. Every user also keeps the Default team."
+                  fullWidth
+                  sx={{ mt: 2 }}
+                >
+                  <MenuItem value="">None</MenuItem>
+                  {teams.map((t) => (
+                    <MenuItem key={t.id} value={String(t.id)}>
+                      {t.attributes?.name}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Box>
+            )}
           </Box>
 
           {text("ca_bundle", "CA bundle (PEM)", {
