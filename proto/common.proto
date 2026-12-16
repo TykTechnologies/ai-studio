@@ -523,6 +523,13 @@ message ConfigurationSnapshot {
   // edge resolves a request's Agent from these and refuses a suspended or
   // revoked one (agent_suspended). Edges released before it ignore it.
   repeated AgentAppConfig agent_apps = 26;
+
+  // user.id on the edge's live gateway spans (TAS-119, identity contract
+  // section 8), set only by an Enterprise hub whose own live spans carry
+  // one: its AGENT_TRACING_EXPORT_USER_ID_MODE, and in hashed mode the key
+  // of its pseudonyms. Absent (a Community Edition hub, mode off, or an
+  // older hub): edges send no user.id. Edges released before it ignore it.
+  SpanUserIDPolicy span_user_id = 27;
 }
 
 // AgentAppConfig is an agent App as edges resolve and enforce it.
@@ -656,6 +663,18 @@ message AgentTracingContentPolicy {
   // ceiling is the highest content mode any App, request header or the
   // default may reach (jyx.172). Missing (an older hub) is off.
   string ceiling = 9;
+}
+
+// SpanUserIDPolicy is how an edge puts user.id on its live gateway spans,
+// the same as its hub (TAS-119). mode is raw or hashed. In hashed mode
+// user_id_key_encrypted is the key of the hub's end-user pseudonyms,
+// derived from the hub's agent tracing root key with HKDF (never the root),
+// encrypted with the microgateway encryption key like LLM API keys; edges
+// hold it in memory only. Hashed without a key the edge can open sends no
+// user.id.
+message SpanUserIDPolicy {
+  string mode = 1;
+  string user_id_key_encrypted = 2;   // base64 key, encrypted like LLM API keys
 }
 
 // AgentTracingKeys carries the HMAC key edges compute Agent Call Tracing
