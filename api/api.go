@@ -505,6 +505,9 @@ func (a *API) setupRoutes() error {
 		// lookup and decision are under /auth/ below.
 		oauthGroup.POST("/device_authorization", a.authThrottle.perIP(limitOAuthPerIP), a.handleDeviceAuthorization)
 		oauthGroup.OPTIONS("/device_authorization", a.handleDeviceAuthorization)
+		// Token revocation (RFC 7009): client-authenticated, no cookie.
+		oauthGroup.POST("/revoke", a.authThrottle.perIP(limitOAuthPerIP), a.handleOAuthRevoke)
+		oauthGroup.OPTIONS("/revoke", a.handleOAuthRevoke)
 	}
 	// AS Metadata - public
 	public.GET("/.well-known/oauth-authorization-server", a.handleOAuthMetadata)

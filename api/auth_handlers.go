@@ -1687,6 +1687,7 @@ type OAuthServerMetadata struct {
 	CodeChallengeMethodsSupported         []string `json:"code_challenge_methods_supported,omitempty"`
 	IntrospectionEndpoint                 string   `json:"introspection_endpoint,omitempty"`
 	RevocationEndpoint                    string   `json:"revocation_endpoint,omitempty"`
+	RevocationEndpointAuthMethods         []string `json:"revocation_endpoint_auth_methods_supported,omitempty"`
 	DeviceAuthorizationEndpoint           string   `json:"device_authorization_endpoint,omitempty"`
 	PushedAuthorizationRequestEndpoint    string   `json:"pushed_authorization_request_endpoint,omitempty"`
 	RequirePushedAuthorizationRequests    bool     `json:"require_pushed_authorization_requests,omitempty"`
@@ -1741,6 +1742,8 @@ func (a *API) handleOAuthMetadata(c *gin.Context) {
 		GrantTypesSupported:               []string{"authorization_code", "refresh_token"},
 		TokenEndpointAuthMethodsSupported: []string{"client_secret_post", "client_secret_basic", "none"},
 		CodeChallengeMethodsSupported:     []string{"S256"},
+		RevocationEndpoint:                resolve("/oauth/revoke"),
+		RevocationEndpointAuthMethods:     []string{"client_secret_post", "client_secret_basic", "none"},
 	}
 	if deviceGrantAvailable() {
 		metadata.DeviceAuthorizationEndpoint = resolve("/oauth/device_authorization")
