@@ -9282,6 +9282,139 @@ definitions:
       url_masked:
         type: boolean
     type: object
+  performance.Breakdown:
+    properties:
+      average_end_to_end:
+        type: number
+      end_to_end:
+        $ref: '#/definitions/performance.Value'
+      gateway_overhead:
+        $ref: '#/definitions/performance.Value'
+      gateway_overhead_average:
+        type: number
+      segments:
+        items:
+          $ref: '#/definitions/performance.Segment'
+        type: array
+      window:
+        $ref: '#/definitions/performance.Window'
+    type: object
+  performance.Metrics:
+    properties:
+      end_to_end:
+        $ref: '#/definitions/performance.Value'
+      first_answer:
+        $ref: '#/definitions/performance.Value'
+      gateway_overhead:
+        $ref: '#/definitions/performance.Value'
+      output_speed:
+        $ref: '#/definitions/performance.Value'
+      provider_ttft:
+        $ref: '#/definitions/performance.Value'
+      ttft:
+        $ref: '#/definitions/performance.Value'
+    type: object
+  performance.Point:
+    properties:
+      "n":
+        type: integer
+      p50:
+        type: number
+      time:
+        type: string
+      value:
+        type: number
+    type: object
+  performance.Segment:
+    properties:
+      at_percentile:
+        $ref: '#/definitions/performance.Value'
+      average:
+        type: number
+      gateway:
+        type: boolean
+      segment:
+        type: string
+      share:
+        type: number
+    type: object
+  performance.Series:
+    properties:
+      granularity:
+        type: string
+      metric:
+        type: string
+      points:
+        items:
+          $ref: '#/definitions/performance.Point'
+        type: array
+      window:
+        $ref: '#/definitions/performance.Window'
+    type: object
+  performance.Stats:
+    properties:
+      attempts:
+        type: integer
+      error_rate:
+        type: number
+      metrics:
+        $ref: '#/definitions/performance.Metrics'
+      provider_errors:
+        type: integer
+      rate_limit_rate:
+        type: number
+      rate_limited:
+        type: integer
+      requests:
+        type: integer
+      streaming_requests:
+        type: integer
+      timeout_rate:
+        type: number
+      timeouts:
+        type: integer
+    type: object
+  performance.Summary:
+    properties:
+      current:
+        $ref: '#/definitions/performance.Stats'
+      previous:
+        $ref: '#/definitions/performance.Stats'
+      window:
+        $ref: '#/definitions/performance.Window'
+    type: object
+  performance.Value:
+    properties:
+      "n":
+        type: integer
+      value:
+        type: number
+    type: object
+  performance.Window:
+    properties:
+      from:
+        type: string
+      min_output_tokens:
+        description: |-
+          MinOutputTokens is the output-speed cutoff: requests with fewer
+          output tokens are left out of it.
+        type: integer
+      min_samples:
+        description: MinSamples is how many samples the percentile needs.
+        type: integer
+      percentile:
+        type: integer
+      retention_days:
+        type: integer
+      timings_recorded_from:
+        description: |-
+          TimingsRecordedFrom is when TTFT, output speed and the phase timings
+          started to be recorded (the upgrade); null before the roller's first
+          run.
+        type: string
+      to:
+        type: string
+    type: object
   projects.AccessRow:
     properties:
       id:
@@ -24061,6 +24194,234 @@ paths:
       summary: Get LLM dependents
       tags:
       - llms
+  /llms/{id}/performance:
+    get:
+      description: Headline latency metrics of an LLM (or one of its models) at a
+        percentile, with sample counts, request counts and provider error, 429 and
+        timeout rates, for a date range and the previous range of the same length
+        (null without data). A percentile is null below the sample-size rule (PERFORMANCE_MIN_TAIL_SAMPLES
+        ÷ (1 − p)). TTFT, first answer, provider TTFT and output speed count streaming
+        requests only. The range is clamped to the rollup retention. Needs read on
+        the LLM.
+      parameters:
+      - description: LLM ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        required: true
+        type: string
+      - description: End date (YYYY-MM-DD, inclusive)
+        in: query
+        name: end_date
+        required: true
+        type: string
+      - description: 'Percentile: 50, 90, 95 or 99 (default 95)'
+        in: query
+        name: percentile
+        type: integer
+      - description: Only this model
+        in: query
+        name: model
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/performance.Summary'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get an LLM's performance summary
+      tags:
+      - performance
+  /llms/{id}/performance/breakdown:
+    get:
+      description: 'End-to-end latency of an LLM (or one of its models) split into
+        gateway segments (auth & plugins, request filters & guardrails, translate,
+        response filter hold, other gateway time) and the provider: each segment''s
+        average (the averages add up to the average end-to-end of the requests with
+        phase timings), its value at the percentile and its share, and the gateway
+        overhead. Needs read on the LLM.'
+      parameters:
+      - description: LLM ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        required: true
+        type: string
+      - description: End date (YYYY-MM-DD, inclusive)
+        in: query
+        name: end_date
+        required: true
+        type: string
+      - description: 'Percentile: 50, 90, 95 or 99 (default 95)'
+        in: query
+        name: percentile
+        type: integer
+      - description: Only this model
+        in: query
+        name: model
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/performance.Breakdown'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get where an LLM's request time goes
+      tags:
+      - performance
+  /llms/{id}/performance/models:
+    get:
+      description: 'Each model the LLM served in the range, most requests first: headline
+        metrics at the percentile and request and error counts. Needs read on the
+        LLM.'
+      parameters:
+      - description: LLM ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        required: true
+        type: string
+      - description: End date (YYYY-MM-DD, inclusive)
+        in: query
+        name: end_date
+        required: true
+        type: string
+      - description: 'Percentile: 50, 90, 95 or 99 (default 95)'
+        in: query
+        name: percentile
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get an LLM's performance per model
+      tags:
+      - performance
+  /llms/{id}/performance/series:
+    get:
+      description: 'One metric of an LLM (or one of its models) per hour (ranges of
+        2 days or less) or per UTC day: p50 and the selected percentile with the sample
+        count, or, for error_rate, the share of attempts with a provider error. Periods
+        without data are left out. Needs read on the LLM.'
+      parameters:
+      - description: LLM ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: ttft, first_answer, output_speed, end_to_end or error_rate
+        in: query
+        name: metric
+        required: true
+        type: string
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        required: true
+        type: string
+      - description: End date (YYYY-MM-DD, inclusive)
+        in: query
+        name: end_date
+        required: true
+        type: string
+      - description: 'Percentile: 50, 90, 95 or 99 (default 95)'
+        in: query
+        name: percentile
+        type: integer
+      - description: Only this model
+        in: query
+        name: model
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/performance.Series'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get an LLM's performance over time
+      tags:
+      - performance
   /llms/{id}/plugins:
     get:
       consumes:
@@ -26507,6 +26868,63 @@ paths:
       summary: Get model router dependents
       tags:
       - model-routers
+  /model-routers/{id}/performance:
+    get:
+      description: 'For each target of the router (LLM and model): its pool weight,
+        the router''s attempts to it and their share of the router''s traffic, its
+        error rate through the router, and the target''s provider TTFT, end-to-end
+        latency and requests at the percentile. Configured targets without traffic
+        are listed with 0 attempts. Needs read on the model router (Enterprise), and
+        llms:read when the targets name LLMs.'
+      parameters:
+      - description: Model router ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        required: true
+        type: string
+      - description: End date (YYYY-MM-DD, inclusive)
+        in: query
+        name: end_date
+        required: true
+        type: string
+      - description: 'Percentile: 50, 90, 95 or 99 (default 95)'
+        in: query
+        name: percentile
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Enterprise feature required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a model router's target performance
+      tags:
+      - performance
   /model-routers/{id}/toggle:
     patch:
       consumes:
@@ -27027,6 +27445,93 @@ paths:
       summary: OAuth Token Endpoint
       tags:
       - oauth
+  /performance/llms:
+    get:
+      description: 'Every LLM the caller can read that had traffic in the range, most
+        requests first: headline metrics at the percentile and request and error counts
+        (the Dashboard''s Model performance panel). Needs read on LLMs.'
+      parameters:
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        required: true
+        type: string
+      - description: End date (YYYY-MM-DD, inclusive)
+        in: query
+        name: end_date
+        required: true
+        type: string
+      - description: 'Percentile: 50, 90, 95 or 99 (default 95)'
+        in: query
+        name: percentile
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List LLM performance
+      tags:
+      - performance
+  /performance/model-comparison:
+    get:
+      description: 'Each LLM the caller can read that served the model in the range,
+        most requests first: provider TTFT (the comparable TTFT across providers),
+        output speed, end-to-end latency, error rate and requests. Needs read on LLMs.'
+      parameters:
+      - description: Model name
+        in: query
+        name: model
+        required: true
+        type: string
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        required: true
+        type: string
+      - description: End date (YYYY-MM-DD, inclusive)
+        in: query
+        name: end_date
+        required: true
+        type: string
+      - description: 'Percentile: 50, 90, 95 or 99 (default 95)'
+        in: query
+        name: percentile
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Compare a model across providers
+      tags:
+      - performance
   /plugins:
     get:
       consumes:

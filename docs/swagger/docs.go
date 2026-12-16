@@ -18899,6 +18899,329 @@ const docTemplate = `{
                 }
             }
         },
+        "/llms/{id}/performance": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Headline latency metrics of an LLM (or one of its models) at a percentile, with sample counts, request counts and provider error, 429 and timeout rates, for a date range and the previous range of the same length (null without data). A percentile is null below the sample-size rule (PERFORMANCE_MIN_TAIL_SAMPLES ÷ (1 − p)). TTFT, first answer, provider TTFT and output speed count streaming requests only. The range is clamped to the rollup retention. Needs read on the LLM.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "performance"
+                ],
+                "summary": "Get an LLM's performance summary",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "LLM ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD, inclusive)",
+                        "name": "end_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Percentile: 50, 90, 95 or 99 (default 95)",
+                        "name": "percentile",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only this model",
+                        "name": "model",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/performance.Summary"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/llms/{id}/performance/breakdown": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "End-to-end latency of an LLM (or one of its models) split into gateway segments (auth \u0026 plugins, request filters \u0026 guardrails, translate, response filter hold, other gateway time) and the provider: each segment's average (the averages add up to the average end-to-end of the requests with phase timings), its value at the percentile and its share, and the gateway overhead. Needs read on the LLM.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "performance"
+                ],
+                "summary": "Get where an LLM's request time goes",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "LLM ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD, inclusive)",
+                        "name": "end_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Percentile: 50, 90, 95 or 99 (default 95)",
+                        "name": "percentile",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only this model",
+                        "name": "model",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/performance.Breakdown"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/llms/{id}/performance/models": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Each model the LLM served in the range, most requests first: headline metrics at the percentile and request and error counts. Needs read on the LLM.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "performance"
+                ],
+                "summary": "Get an LLM's performance per model",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "LLM ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD, inclusive)",
+                        "name": "end_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Percentile: 50, 90, 95 or 99 (default 95)",
+                        "name": "percentile",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/llms/{id}/performance/series": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One metric of an LLM (or one of its models) per hour (ranges of 2 days or less) or per UTC day: p50 and the selected percentile with the sample count, or, for error_rate, the share of attempts with a provider error. Periods without data are left out. Needs read on the LLM.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "performance"
+                ],
+                "summary": "Get an LLM's performance over time",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "LLM ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "ttft, first_answer, output_speed, end_to_end or error_rate",
+                        "name": "metric",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD, inclusive)",
+                        "name": "end_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Percentile: 50, 90, 95 or 99 (default 95)",
+                        "name": "percentile",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only this model",
+                        "name": "model",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/performance.Series"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/llms/{id}/plugins": {
             "get": {
                 "security": [
@@ -22200,6 +22523,85 @@ const docTemplate = `{
                 }
             }
         },
+        "/model-routers/{id}/performance": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "For each target of the router (LLM and model): its pool weight, the router's attempts to it and their share of the router's traffic, its error rate through the router, and the target's provider TTFT, end-to-end latency and requests at the percentile. Configured targets without traffic are listed with 0 attempts. Needs read on the model router (Enterprise), and llms:read when the targets name LLMs.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "performance"
+                ],
+                "summary": "Get a model router's target performance",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Model router ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD, inclusive)",
+                        "name": "end_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Percentile: 50, 90, 95 or 99 (default 95)",
+                        "name": "percentile",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Enterprise feature required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/model-routers/{id}/toggle": {
             "patch": {
                 "security": [
@@ -22917,6 +23319,133 @@ const docTemplate = `{
                         "description": "e.g., invalid_client",
                         "schema": {
                             "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/performance/llms": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Every LLM the caller can read that had traffic in the range, most requests first: headline metrics at the percentile and request and error counts (the Dashboard's Model performance panel). Needs read on LLMs.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "performance"
+                ],
+                "summary": "List LLM performance",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD, inclusive)",
+                        "name": "end_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Percentile: 50, 90, 95 or 99 (default 95)",
+                        "name": "percentile",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/performance/model-comparison": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Each LLM the caller can read that served the model in the range, most requests first: provider TTFT (the comparable TTFT across providers), output speed, end-to-end latency, error rate and requests. Needs read on LLMs.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "performance"
+                ],
+                "summary": "Compare a model across providers",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Model name",
+                        "name": "model",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD, inclusive)",
+                        "name": "end_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Percentile: 50, 90, 95 or 99 (default 95)",
+                        "name": "percentile",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
                         }
                     }
                 }
@@ -49874,6 +50403,201 @@ const docTemplate = `{
                 },
                 "url_masked": {
                     "type": "boolean"
+                }
+            }
+        },
+        "performance.Breakdown": {
+            "type": "object",
+            "properties": {
+                "average_end_to_end": {
+                    "type": "number"
+                },
+                "end_to_end": {
+                    "$ref": "#/definitions/performance.Value"
+                },
+                "gateway_overhead": {
+                    "$ref": "#/definitions/performance.Value"
+                },
+                "gateway_overhead_average": {
+                    "type": "number"
+                },
+                "segments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/performance.Segment"
+                    }
+                },
+                "window": {
+                    "$ref": "#/definitions/performance.Window"
+                }
+            }
+        },
+        "performance.Metrics": {
+            "type": "object",
+            "properties": {
+                "end_to_end": {
+                    "$ref": "#/definitions/performance.Value"
+                },
+                "first_answer": {
+                    "$ref": "#/definitions/performance.Value"
+                },
+                "gateway_overhead": {
+                    "$ref": "#/definitions/performance.Value"
+                },
+                "output_speed": {
+                    "$ref": "#/definitions/performance.Value"
+                },
+                "provider_ttft": {
+                    "$ref": "#/definitions/performance.Value"
+                },
+                "ttft": {
+                    "$ref": "#/definitions/performance.Value"
+                }
+            }
+        },
+        "performance.Point": {
+            "type": "object",
+            "properties": {
+                "n": {
+                    "type": "integer"
+                },
+                "p50": {
+                    "type": "number"
+                },
+                "time": {
+                    "type": "string"
+                },
+                "value": {
+                    "type": "number"
+                }
+            }
+        },
+        "performance.Segment": {
+            "type": "object",
+            "properties": {
+                "at_percentile": {
+                    "$ref": "#/definitions/performance.Value"
+                },
+                "average": {
+                    "type": "number"
+                },
+                "gateway": {
+                    "type": "boolean"
+                },
+                "segment": {
+                    "type": "string"
+                },
+                "share": {
+                    "type": "number"
+                }
+            }
+        },
+        "performance.Series": {
+            "type": "object",
+            "properties": {
+                "granularity": {
+                    "type": "string"
+                },
+                "metric": {
+                    "type": "string"
+                },
+                "points": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/performance.Point"
+                    }
+                },
+                "window": {
+                    "$ref": "#/definitions/performance.Window"
+                }
+            }
+        },
+        "performance.Stats": {
+            "type": "object",
+            "properties": {
+                "attempts": {
+                    "type": "integer"
+                },
+                "error_rate": {
+                    "type": "number"
+                },
+                "metrics": {
+                    "$ref": "#/definitions/performance.Metrics"
+                },
+                "provider_errors": {
+                    "type": "integer"
+                },
+                "rate_limit_rate": {
+                    "type": "number"
+                },
+                "rate_limited": {
+                    "type": "integer"
+                },
+                "requests": {
+                    "type": "integer"
+                },
+                "streaming_requests": {
+                    "type": "integer"
+                },
+                "timeout_rate": {
+                    "type": "number"
+                },
+                "timeouts": {
+                    "type": "integer"
+                }
+            }
+        },
+        "performance.Summary": {
+            "type": "object",
+            "properties": {
+                "current": {
+                    "$ref": "#/definitions/performance.Stats"
+                },
+                "previous": {
+                    "$ref": "#/definitions/performance.Stats"
+                },
+                "window": {
+                    "$ref": "#/definitions/performance.Window"
+                }
+            }
+        },
+        "performance.Value": {
+            "type": "object",
+            "properties": {
+                "n": {
+                    "type": "integer"
+                },
+                "value": {
+                    "type": "number"
+                }
+            }
+        },
+        "performance.Window": {
+            "type": "object",
+            "properties": {
+                "from": {
+                    "type": "string"
+                },
+                "min_output_tokens": {
+                    "description": "MinOutputTokens is the output-speed cutoff: requests with fewer\noutput tokens are left out of it.",
+                    "type": "integer"
+                },
+                "min_samples": {
+                    "description": "MinSamples is how many samples the percentile needs.",
+                    "type": "integer"
+                },
+                "percentile": {
+                    "type": "integer"
+                },
+                "retention_days": {
+                    "type": "integer"
+                },
+                "timings_recorded_from": {
+                    "description": "TimingsRecordedFrom is when TTFT, output speed and the phase timings\nstarted to be recorded (the upgrade); null before the roller's first\nrun.",
+                    "type": "string"
+                },
+                "to": {
+                    "type": "string"
                 }
             }
         },
