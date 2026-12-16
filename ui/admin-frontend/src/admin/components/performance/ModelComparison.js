@@ -18,6 +18,7 @@ import apiClient from "../../utils/apiClient";
 import { StyledTableCell, StyledTableHeaderCell, StyledTableRow } from "../../styles/sharedStyles";
 import { getVendorName } from "../../utils/vendorLogos";
 import { MetricLabel, MetricValue, PerformanceEmpty } from "./PerformanceParts";
+import { llmPerformanceParams } from "./PerformanceSection";
 import { METRICS, NO_REQUESTS_TEXT, formatCount, formatRate, tooltipFor } from "./performanceFormat";
 
 // COLUMNS are the compared values of a provider row. Provider TTFT (not
@@ -57,34 +58,37 @@ const bestLabel = (key) => (key === "error_rate" ? "Lowest" : "Fastest");
 // the page's selector.
 const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }) => {
   const navigate = useNavigate();
-  const [data, setData] = useState(null);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  // The response is kept with the request it answers (its key), so a
+  // changed model, range or percentile never shows the previous one's rows.
+  const [loaded, setLoaded] = useState({ key: null, data: null, error: "" });
+  const params = useMemo(
+    () => llmPerformanceParams({ model, startDate, endDate, percentile }),
+    [model, startDate, endDate, percentile],
+  );
+  const key = JSON.stringify(params);
 
   useEffect(() => {
     let live = true;
-    setLoading(true);
-    setError("");
     apiClient
-      .get("/performance/model-comparison", {
-        params: { model, start_date: startDate, end_date: endDate, percentile },
-      })
-      .then((r) => live && setData(r.data?.data || null))
+      .get("/performance/model-comparison", { params })
+      .then((r) => live && setLoaded({ key, data: r.data?.data || null, error: "" }))
       .catch((e) => {
         if (!live) return;
-        setData(null);
-        setError(e?.response?.data?.errors?.[0]?.detail || "The provider comparison could not be loaded.");
-      })
-      .finally(() => live && setLoading(false));
+        const error = e?.response?.data?.errors?.[0]?.detail || "The provider comparison could not be loaded.";
+        setLoaded({ key, data: null, error });
+      });
     return () => {
       live = false;
     };
-  }, [model, startDate, endDate, percentile]);
+  }, [params, key]);
 
+  const fresh = loaded.key === key;
+  const data = fresh ? loaded.data : null;
+  const error = fresh ? loaded.error : "";
   const rows = useMemo(() => data?.llms || [], [data]);
   const best = useMemo(() => bestValues(rows), [rows]);
 
-  if (loading && !data) {
+  if (!fresh) {
     return (
       <Box display="flex" justifyContent="center" py={4}>
         <CircularProgress size={24} />

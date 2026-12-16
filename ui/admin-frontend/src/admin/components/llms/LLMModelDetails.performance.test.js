@@ -183,6 +183,32 @@ describe("LLMModelDetails performance", () => {
     expect(await screen.findByText("Provider TTFT (p50)")).toBeInTheDocument();
   });
 
+  it("never shows another selection's providers, and ignores a late answer", async () => {
+    renderPage();
+    expect(await comparisonRows()).toHaveLength(2);
+    const base = apiClient.get.getMockImplementation();
+    const held = { 90: [], 50: [] };
+    apiClient.get.mockImplementation((url, cfg) => {
+      if (url !== "/performance/model-comparison") return base(url, cfg);
+      const llms = cfg.params.percentile === 90 ? [row(11, "Late provider", "openai", v(1, 300), v(1, 300), v(1, 300), 0, 300)] : twoProviders;
+      return new Promise((resolve) =>
+        held[cfg.params.percentile].push(() => resolve({ data: { data: { window: windowOf, model: MODEL, llms } } })),
+      );
+    });
+    fireEvent.click(screen.getByRole("button", { name: "p90" }));
+    await waitFor(() => expect(held[90]).toHaveLength(1));
+    expect(screen.queryByTestId("model-comparison-table")).not.toBeInTheDocument(); // not p95's rows
+    fireEvent.click(screen.getByRole("button", { name: "p50" }));
+    await waitFor(() => expect(held[50]).toHaveLength(1));
+    held[50][0]();
+    expect(await screen.findByText("Provider TTFT (p50)")).toBeInTheDocument();
+    held[90][0]();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await comparisonRows()).toHaveLength(2);
+    expect(screen.queryByText("Late provider")).not.toBeInTheDocument();
+    expect(screen.getByText("Provider TTFT (p50)")).toBeInTheDocument();
+  });
+
   it("a caller who can read only this LLM sees only its row, with nothing marked", async () => {
     // The API leaves out LLMs the caller can't read.
     comparison = [twoProviders[0]];
