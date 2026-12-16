@@ -3042,6 +3042,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			}
 		}
 	}
+	snapshot.SpanUserId = s.spanUserIDPolicy()
 
 	logger.Log.Debug().
 		Str("namespace", namespace).

@@ -27,6 +27,9 @@ func setAgentTracingKeyCrypto(c CryptoServiceInterface) {
 	if k := pendingAgentTracingKey.Load(); k != nil {
 		installAgentTracingKey(k)
 	}
+	if p := pendingSpanUserID.Load(); p != nil {
+		installSpanUserID(p)
+	}
 }
 
 // installAgentTracingKey applies the fingerprint key of an applied snapshot

@@ -200,6 +200,7 @@ func (s *EdgeSyncService) SyncConfigurationReport(raw *pb.ConfigurationSnapshot)
 		return nil, err
 	}
 	installAgentTracingKey(config.AgentTracingKeys)
+	installSpanUserID(config.SpanUserId)
 	installAgentTracingContent(config.AgentTracingContentPolicy, s.db)
 	installPromptTemplates(config.PromptTemplates)
 	installGuardrailExceptions(config.GuardrailExceptions)

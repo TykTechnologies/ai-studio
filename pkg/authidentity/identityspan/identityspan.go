@@ -76,6 +76,13 @@ func SetUserIDMode(mode string) {
 	}
 }
 
+// UserIDMode is the user.id mode in force (off, hashed or raw).
+func UserIDMode() string {
+	userIDPolicy.RLock()
+	defer userIDPolicy.RUnlock()
+	return userIDPolicy.mode
+}
+
 // SetUserIDHasher sets the keyed pseudonym for hashed mode (the Enterprise
 // agent-tracing keys, the same pseudonym as the agent-trace export). nil
 // sends no user.id in hashed mode.
