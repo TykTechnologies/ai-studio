@@ -1,6 +1,7 @@
 package analytics
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -99,6 +100,78 @@ func runProxyLogLatencySuite(t *testing.T, db *gorm.DB) {
 	if assert.Len(t, rows, 1) && assert.NotNil(t, rows[0].LatencyMS) {
 		assert.Equal(t, int64(9000), *rows[0].LatencyMS)
 	}
+}
+
+// The slowest-first page is read narrow first (proxyLogsSlowestPage); its
+// rows, latencies and order must be the plain join's on every page,
+// including ties and the rows without a latency, which come last.
+func runSlowestPageMatchesJoinSuite(t *testing.T, db *gorm.DB) {
+	require.NoError(t, models.InitModels(db))
+	require.NoError(t, Migrate(db))
+	now := time.Now().UTC().Truncate(time.Second)
+	const llm = 3
+	ms := func(v int64) *int64 { return &v }
+	for i := 0; i < 23; i++ {
+		id := fmt.Sprintf("req-%02d", i)
+		at := now.Add(-time.Duration(i%7) * time.Minute) // shared timestamps
+		require.NoError(t, db.Create(&models.ProxyLog{LLMID: llm, RequestID: id, TimeStamp: at,
+			ResponseCode: 200, RequestBody: "body " + id}).Error)
+		switch {
+		case i%5 == 0: // no chat record: no latency
+		case i%3 == 0: // tied latencies
+			require.NoError(t, db.Create(&models.LLMChatRecord{LLMID: llm, RequestID: id, TimeStamp: at, TotalTimeMS: 1500, TTFTMS: ms(int64(i))}).Error)
+		default:
+			require.NoError(t, db.Create(&models.LLMChatRecord{LLMID: llm, RequestID: id, TimeStamp: at, TotalTimeMS: 100 * i}).Error)
+		}
+	}
+	from, to := now.Add(-time.Hour), now.Add(time.Hour)
+	base := func() *gorm.DB {
+		return db.Model(&models.ProxyLog{}).
+			Where("proxy_logs.llm_id = ? AND proxy_logs.time_stamp >= ? AND proxy_logs.time_stamp < ?", llm, from, to)
+	}
+	type key struct {
+		ID      uint
+		Body    string
+		Latency int64
+		TTFT    int64
+	}
+	keys := func(rows []ProxyLogLatency) []key {
+		out := make([]key, len(rows))
+		for i, r := range rows {
+			out[i] = key{ID: r.ID, Body: r.RequestBody, Latency: -1, TTFT: -1}
+			if r.LatencyMS != nil {
+				out[i].Latency = *r.LatencyMS
+			}
+			if r.TTFTMS != nil {
+				out[i].TTFT = *r.TTFTMS
+			}
+		}
+		return out
+	}
+	for _, size := range []int{1, 4, 10, 30} {
+		for page := 1; (page-1)*size < 23; page++ {
+			want, err := proxyLogsJoinedPage(base(), proxyLogSlowestOrder, (page-1)*size, size)
+			require.NoError(t, err)
+			got, _, err := GetProxyLogsForLLM(db, from, to, llm, page, size, "", ProxyLogSortLatency)
+			require.NoError(t, err)
+			require.Equal(t, keys(want), keys(got), "page %d of %d", page, size)
+		}
+	}
+	all, _, err := GetProxyLogsForLLM(db, from, to, llm, 1, 30, "", ProxyLogSortLatency)
+	require.NoError(t, err)
+	require.Len(t, all, 23)
+	assert.Nil(t, all[len(all)-1].LatencyMS, "rows without a latency come last")
+	assert.NotNil(t, all[0].LatencyMS)
+}
+
+func TestSlowestPageMatchesJoin(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	runSlowestPageMatchesJoinSuite(t, db)
+}
+
+func TestSlowestPageMatchesJoin_Postgres(t *testing.T) {
+	runSlowestPageMatchesJoinSuite(t, postgresSchemaDB(t))
 }
 
 func TestGetProxyLogsForLLM_Latency(t *testing.T) {
