@@ -3,7 +3,8 @@
 // vector is an input (token claims and the issuer's configuration, or a
 // request) and the context, or the refusal, it must yield.
 //
-// The vectors live in vectors/ (contract-v1.json holds the contract's own),
+// The vectors live in vectors/ (contract-v1.json holds the contract's own;
+// entra-live-v11.json the Entra tokens captured live for contract v11 R3),
 // embedded so core, enterprise and Microgateway tests share one copy. A
 // test registers a Deriver per adapter it implements; Run skips a vector
 // whose adapter is not registered, naming the bead that adds it.
@@ -27,6 +28,10 @@ var files embed.FS
 // Vector is one conformance vector.
 type Vector struct {
 	Name string `json:"name"`
+	// Provenance and Notes say where a vector came from (a live capture or
+	// a document) and what it shows; information only.
+	Provenance string `json:"provenance,omitempty"`
+	Notes      string `json:"notes,omitempty"`
 	// Claims and IssuerConfig are a token vector's input: the validated
 	// token's claims and its issuer's configuration (adapter, client_claim,
 	// subject_mode).

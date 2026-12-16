@@ -30,7 +30,7 @@ func deriveRequest(v Vector) (*authidentity.IdentityContext, error) {
 func TestContractVectors(t *testing.T) {
 	vectors, err := Contract()
 	require.NoError(t, err)
-	require.Len(t, vectors, 5)
+	require.Len(t, vectors, 14)
 	Run(t, vectors, map[string]Deriver{AdapterRequest: deriveRequest})
 }
 
@@ -42,11 +42,20 @@ func TestAdapterAndPending(t *testing.T) {
 		got[v.Name] = v.Adapter()
 	}
 	assert.Equal(t, map[string]string{
-		"okta-client-credentials":                         AdapterGeneric,
-		"rfc8693-delegated-nested":                        AdapterGeneric,
-		"entra-agent-obo (confirm against a live tenant)": AdapterEntra,
-		"api-key-with-permitted-hint":                     AdapterRequest,
-		"act-without-sub":                                 AdapterGeneric,
+		"okta-client-credentials":                           AdapterGeneric,
+		"rfc8693-delegated-nested":                          AdapterGeneric,
+		"entra-agent-obo":                                   AdapterEntra,
+		"api-key-with-permitted-hint":                       AdapterRequest,
+		"act-without-sub":                                   AdapterGeneric,
+		"entra-live-app-only-nonagent-v2-custom-api":        AdapterEntra,
+		"entra-live-app-only-nonagent-v1-facets-without-11": AdapterEntra,
+		"entra-live-app-only-nonagent-v2-facets-without-11": AdapterEntra,
+		"entra-agent-app-only":                              AdapterEntra,
+		"entra-agent-obo-v1-appid":                          AdapterEntra,
+		"entra-live-agent-app-only":                         AdapterEntra,
+		"entra-live-agent-user":                             AdapterEntra,
+		"entra-live-agent-obo":                              AdapterEntra,
+		"entra-live-human-user-no-agent":                    AdapterEntra,
 	}, got)
 	assert.Contains(t, pending(AdapterGeneric), "znqr.22")
 	assert.Contains(t, pending(AdapterEntra), "znqr.23")
