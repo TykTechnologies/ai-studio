@@ -134,6 +134,12 @@ func TestPerformanceLLMAccess(t *testing.T) {
 	require.Equal(t, http.StatusOK, code)
 	ttft = body["data"].(map[string]any)["current"].(map[string]any)["metrics"].(map[string]any)["ttft"].(map[string]any)
 	assert.NotNil(t, ttft["value"], "p50 needs 20")
+	// An empty model is no filter; another model has no requests.
+	for q, want := range map[string]float64{"model=&": 30, "model=other&": 0} {
+		code, body = f.get(t, readW1, fmt.Sprintf("/api/v1/zz/llms/%d/performance?%s%s", f.llm2.ID, q, dates()))
+		require.Equal(t, http.StatusOK, code, q)
+		assert.Equal(t, want, body["data"].(map[string]any)["current"].(map[string]any)["requests"], q)
+	}
 
 	noLLMs := f.scoped(f.w1, authz.Read("apps"))
 	for _, p := range []string{"", "/series?metric=ttft&", "/breakdown?", "/models?"} {
@@ -206,7 +212,8 @@ func TestPerformanceLists(t *testing.T) {
 
 // Router performance follows model-router read, Workspace-scoped: a W1
 // reader gets 404 for W2's router, a W2 reader gets past the check (the
-// router service then answers: 402 in the Community Edition).
+// router service then answers: 402 in the Community Edition). Targets that
+// name LLMs also need llms:read (requireRouterLLMRead, as getModelRouter).
 func TestPerformanceRouterAccess(t *testing.T) {
 	f := newPerfFixture(t)
 	path := fmt.Sprintf("/api/v1/zz/model-routers/%d/performance?%s", f.router.ID, dates())
@@ -216,7 +223,7 @@ func TestPerformanceRouterAccess(t *testing.T) {
 	code, _ = f.get(t, f.scoped(f.w2, authz.Read("llms")), path)
 	assert.Equal(t, http.StatusForbidden, code)
 	code, _ = f.get(t, f.scoped(f.w2, authz.Read("model-routers")), path)
-	assert.NotContains(t, []int{http.StatusForbidden, http.StatusNotFound}, code)
+	assert.Equal(t, http.StatusPaymentRequired, code)
 }
 
 // A router's targets: its traffic per target (by router id) with share and
@@ -264,4 +271,18 @@ func TestPerformanceRouterTargets(t *testing.T) {
 	assert.Nil(t, idle.Share)
 	assert.False(t, idle.Active)
 	assert.Equal(t, performance.Value{}, idle.EndToEnd)
+
+	// A router with no pools and no traffic has no targets (and reads no
+	// LLM's rollups); traffic to an LLM it no longer lists is still shown.
+	targets, err = f.api.routerTargets(c, &models.ModelRouter{ID: f.router.ID + 2}, w)
+	require.NoError(t, err)
+	assert.Empty(t, targets)
+	targets, err = f.api.routerTargets(c, &models.ModelRouter{ID: f.router.ID + 1}, w)
+	require.NoError(t, err)
+	require.Len(t, targets, 1)
+	assert.Equal(t, f.llm2.ID, targets[0].LLM.ID)
+	assert.Empty(t, targets[0].Pool)
+	assert.Equal(t, int64(99), targets[0].Attempts)
+	assert.Equal(t, 1.0, *targets[0].Share)
+	assert.NotNil(t, targets[0].EndToEnd.Value)
 }

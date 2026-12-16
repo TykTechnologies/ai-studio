@@ -138,6 +138,11 @@ func TestReaderWindowAndSummary_Postgres(t *testing.T) {
 		assert.Nil(t, w.TimingsRecordedFrom, "before the roller's first run")
 		_, err = r.Window(ctx, rollNow, rollNow, 75)
 		assert.ErrorIs(t, err, ErrBadPercentile)
+		// A range in the future clamps to now.
+		w, err = r.Window(ctx, rollNow.Add(24*time.Hour), rollNow.Add(48*time.Hour), 95)
+		require.NoError(t, err)
+		assert.True(t, w.From.Equal(rollNow) && w.To.Equal(rollNow))
+		assert.Equal(t, int64(math.MaxInt64), r.MinSamples(100), "p100 is never shown")
 
 		rollAll(t, db)
 		day := rollNow.Truncate(time.Hour).Add(-2 * time.Hour)
@@ -176,6 +181,15 @@ func TestReaderWindowAndSummary_Postgres(t *testing.T) {
 		rollAll(t, db)
 		s, err = r.Summary(ctx, Filter{LLMIDs: []uint{1}}, w)
 		require.NoError(t, err)
+		require.NotNil(t, s.Previous)
+		assert.Equal(t, int64(1), s.Previous.Requests)
+		// The window starts mid-hour (08:30): its first hour is the
+		// current period's only, never also the previous one's.
+		require.NoError(t, db.Create(&models.LLMChatRecord{LLMID: 1, Name: "m", TimeStamp: w.From.Truncate(time.Hour), TotalTimeMS: 400}).Error)
+		rollAll(t, db)
+		s, err = r.Summary(ctx, Filter{LLMIDs: []uint{1}}, w)
+		require.NoError(t, err)
+		assert.Equal(t, int64(3), s.Current.Requests)
 		require.NotNil(t, s.Previous)
 		assert.Equal(t, int64(1), s.Previous.Requests)
 		// A previous period cut short by retention (7 days) is null even

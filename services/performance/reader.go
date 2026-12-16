@@ -72,6 +72,10 @@ type Window struct {
 // p50, p90, p95 and p99 with the default 10).
 func (r *Reader) MinSamples(pct int) int64 {
 	d := int64(100 - pct)
+	if d <= 0 {
+		// p100 is never shown: no sample count makes the maximum stable.
+		return math.MaxInt64
+	}
 	return (int64(r.conf.MinTailSamples)*100 + d - 1) / d
 }
 
@@ -86,6 +90,9 @@ func (r *Reader) Window(ctx context.Context, from, to time.Time, pct int) (Windo
 	from, to = from.UTC(), to.UTC()
 	if from.Before(oldest) {
 		from = oldest
+	}
+	if from.After(now) {
+		from = now
 	}
 	if to.After(now) {
 		to = now
@@ -322,8 +329,12 @@ func (r *Reader) Summary(ctx context.Context, f Filter, w Window) (Summary, erro
 		return Summary{}, err
 	}
 	out := Summary{Window: w, Current: r.Stats(cur, w.Percentile)}
-	if span := w.To.Sub(w.From); span > 0 {
-		pw, err := r.Window(ctx, w.From.Add(-span), w.From, w.Percentile)
+	// The rollups are hourly: the current period reads the whole hours
+	// from w.From's to w.To's, so the previous one is as many whole hours
+	// right before them (never sharing an hour).
+	start := w.From.Truncate(time.Hour)
+	if span := hourCeil(w.To).Sub(start); w.To.After(w.From) && span > 0 {
+		pw, err := r.Window(ctx, start.Add(-span), start, w.Percentile)
 		if err != nil {
 			return out, err
 		}
@@ -341,6 +352,15 @@ func (r *Reader) Summary(ctx context.Context, f Filter, w Window) (Summary, erro
 		}
 	}
 	return out, nil
+}
+
+// hourCeil is t rounded up to the hour.
+func hourCeil(t time.Time) time.Time {
+	h := t.Truncate(time.Hour)
+	if h.Equal(t) {
+		return t
+	}
+	return h.Add(time.Hour)
 }
 
 func (r *Reader) aggregate(ctx context.Context, f Filter, from, to time.Time) (*Agg, error) {
@@ -483,8 +503,8 @@ func (r *Reader) Breakdown(ctx context.Context, f Filter, w Window) (Breakdown, 
 	pct := w.Percentile
 	out := Breakdown{Window: w, EndToEnd: r.At(a.M.EndToEnd, pct), Overhead: r.At(a.M.Overhead, pct),
 		OverheadAverage: Average(a.M.Overhead), Segments: []Segment{}}
-	provider, overhead := Average(a.M.Provider), Average(a.M.Overhead)
-	if provider == nil || overhead == nil {
+	overhead := Average(a.M.Overhead)
+	if overhead == nil || a.M.Provider == nil || a.M.Provider.N == 0 {
 		return out, nil
 	}
 	// The bar averages every segment over one population: the requests
@@ -500,7 +520,9 @@ func (r *Reader) Breakdown(ctx context.Context, f Filter, w Window) (Breakdown, 
 		v := round1(h.Sum / n)
 		return &v
 	}
-	total := *provider + *overhead
+	// The provider segment is over the same population, so the segments
+	// add up to the total (and the shares to 1).
+	total := *segmentAverage(a.M.Provider) + *overhead
 	out.AverageEndToEnd = &total
 	share := func(v *float64) *float64 {
 		if v == nil || total <= 0 {

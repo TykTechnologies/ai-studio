@@ -80,7 +80,8 @@ func (a *API) performanceLLMFilter(c *gin.Context) (performance.Filter, bool) {
 		return performance.Filter{}, false
 	}
 	f := performance.Filter{LLMIDs: []uint{uint(id)}}
-	if m, ok := c.GetQuery("model"); ok {
+	// An empty model is no filter (a cleared filter sends model=).
+	if m := c.Query("model"); m != "" {
 		f.Model = &m
 	}
 	return f, true
@@ -386,6 +387,11 @@ func (a *API) getModelRouterPerformance(c *gin.Context) {
 		performanceError(c, err)
 		return
 	}
+	// Targets name LLMs and carry their latency: like the router itself
+	// (getModelRouter), that needs llms:read.
+	if !a.requireRouterLLMRead(c, len(targets) > 0) {
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"window": w, "router_id": router.ID, "targets": targets}})
 }
 
@@ -414,14 +420,19 @@ func (a *API) routerTargets(c *gin.Context, router *models.ModelRouter, w perfor
 			}
 		}
 	}
-	// Non-nil even when empty: a nil Filter.LLMIDs would read every LLM.
-	ids := append(make([]uint, 0, len(order)), order...)
+	ids := append([]uint(nil), order...)
+	// Latency is read only for the LLMs with traffic (idle targets carry
+	// none). Non-nil even when empty: a nil Filter.LLMIDs reads every LLM.
+	trafficIDs := []uint{}
 	var total int64
 	withTraffic := map[uint]bool{}
 	for _, t := range traffic {
 		total += t.Attempts
-		if _, ok := vendors[t.LLMID]; !ok && !withTraffic[t.LLMID] {
-			ids = append(ids, t.LLMID)
+		if !withTraffic[t.LLMID] {
+			trafficIDs = append(trafficIDs, t.LLMID)
+			if _, ok := vendors[t.LLMID]; !ok {
+				ids = append(ids, t.LLMID)
+			}
 		}
 		withTraffic[t.LLMID] = true
 	}
@@ -436,7 +447,7 @@ func (a *API) routerTargets(c *gin.Context, router *models.ModelRouter, w perfor
 	for _, l := range llms {
 		names[l.ID] = l
 	}
-	groups, err := reader.ByModel(ctx, performance.Filter{LLMIDs: ids}, w)
+	groups, err := reader.ByModel(ctx, performance.Filter{LLMIDs: trafficIDs}, w)
 	if err != nil {
 		return nil, err
 	}
