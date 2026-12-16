@@ -492,6 +492,29 @@ message AnalyticsEvent {
   // when nothing authenticated the request, and from older edges.
   // on_behalf_of and acting_agent stay populated alongside.
   IdentityContextProto identity = 55;
+
+  // Performance analytics (TAS-135), the llm_chat_records columns of the
+  // same names: whether the response was streamed to the caller, and the
+  // request's landmarks and gateway phase times in ms. Each is unset when
+  // it was not measured, and from older edges: the hub stores NULL.
+  optional bool streaming = 56;
+  optional int64 ttft_ms = 57;
+  optional int64 first_answer_ms = 58;
+  optional int64 provider_ttft_ms = 59;
+  optional int64 provider_ms = 60;
+  optional int64 generation_ms = 61;
+  optional int64 overhead_auth_ms = 62;
+  optional int64 overhead_filters_ms = 63;
+  optional int64 overhead_translate_ms = 64;
+  optional int64 overhead_response_ms = 65;
+  // The proxy_logs columns of the attempt (TAS-135): the model this attempt
+  // asked its LLM for, after any router mapping (proxy_logs.requested_model;
+  // requested_model above is the chat record's, the caller's model);
+  // whether the gateway itself refused the request; and the hub id of the
+  // router it was addressed to. Unset when unknown, and from older edges.
+  optional string attempt_requested_model = 66;
+  optional bool gateway_refused = 67;
+  optional uint32 router_id = 68;
 }
 
 // IdentityContextProto is the identity context of an authenticated request

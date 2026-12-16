@@ -2540,9 +2540,31 @@ type AnalyticsEvent struct {
 	// The request's identity context (identity contract section 3); unset
 	// when nothing authenticated the request, and from older edges.
 	// on_behalf_of and acting_agent stay populated alongside.
-	Identity      *IdentityContextProto `protobuf:"bytes,55,opt,name=identity,proto3" json:"identity,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Identity *IdentityContextProto `protobuf:"bytes,55,opt,name=identity,proto3" json:"identity,omitempty"`
+	// Performance analytics (TAS-135), the llm_chat_records columns of the
+	// same names: whether the response was streamed to the caller, and the
+	// request's landmarks and gateway phase times in ms. Each is unset when
+	// it was not measured, and from older edges: the hub stores NULL.
+	Streaming           *bool  `protobuf:"varint,56,opt,name=streaming,proto3,oneof" json:"streaming,omitempty"`
+	TtftMs              *int64 `protobuf:"varint,57,opt,name=ttft_ms,json=ttftMs,proto3,oneof" json:"ttft_ms,omitempty"`
+	FirstAnswerMs       *int64 `protobuf:"varint,58,opt,name=first_answer_ms,json=firstAnswerMs,proto3,oneof" json:"first_answer_ms,omitempty"`
+	ProviderTtftMs      *int64 `protobuf:"varint,59,opt,name=provider_ttft_ms,json=providerTtftMs,proto3,oneof" json:"provider_ttft_ms,omitempty"`
+	ProviderMs          *int64 `protobuf:"varint,60,opt,name=provider_ms,json=providerMs,proto3,oneof" json:"provider_ms,omitempty"`
+	GenerationMs        *int64 `protobuf:"varint,61,opt,name=generation_ms,json=generationMs,proto3,oneof" json:"generation_ms,omitempty"`
+	OverheadAuthMs      *int64 `protobuf:"varint,62,opt,name=overhead_auth_ms,json=overheadAuthMs,proto3,oneof" json:"overhead_auth_ms,omitempty"`
+	OverheadFiltersMs   *int64 `protobuf:"varint,63,opt,name=overhead_filters_ms,json=overheadFiltersMs,proto3,oneof" json:"overhead_filters_ms,omitempty"`
+	OverheadTranslateMs *int64 `protobuf:"varint,64,opt,name=overhead_translate_ms,json=overheadTranslateMs,proto3,oneof" json:"overhead_translate_ms,omitempty"`
+	OverheadResponseMs  *int64 `protobuf:"varint,65,opt,name=overhead_response_ms,json=overheadResponseMs,proto3,oneof" json:"overhead_response_ms,omitempty"`
+	// The proxy_logs columns of the attempt (TAS-135): the model this attempt
+	// asked its LLM for, after any router mapping (proxy_logs.requested_model;
+	// requested_model above is the chat record's, the caller's model);
+	// whether the gateway itself refused the request; and the hub id of the
+	// router it was addressed to. Unset when unknown, and from older edges.
+	AttemptRequestedModel *string `protobuf:"bytes,66,opt,name=attempt_requested_model,json=attemptRequestedModel,proto3,oneof" json:"attempt_requested_model,omitempty"`
+	GatewayRefused        *bool   `protobuf:"varint,67,opt,name=gateway_refused,json=gatewayRefused,proto3,oneof" json:"gateway_refused,omitempty"`
+	RouterId              *uint32 `protobuf:"varint,68,opt,name=router_id,json=routerId,proto3,oneof" json:"router_id,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *AnalyticsEvent) Reset() {
@@ -2958,6 +2980,97 @@ func (x *AnalyticsEvent) GetIdentity() *IdentityContextProto {
 		return x.Identity
 	}
 	return nil
+}
+
+func (x *AnalyticsEvent) GetStreaming() bool {
+	if x != nil && x.Streaming != nil {
+		return *x.Streaming
+	}
+	return false
+}
+
+func (x *AnalyticsEvent) GetTtftMs() int64 {
+	if x != nil && x.TtftMs != nil {
+		return *x.TtftMs
+	}
+	return 0
+}
+
+func (x *AnalyticsEvent) GetFirstAnswerMs() int64 {
+	if x != nil && x.FirstAnswerMs != nil {
+		return *x.FirstAnswerMs
+	}
+	return 0
+}
+
+func (x *AnalyticsEvent) GetProviderTtftMs() int64 {
+	if x != nil && x.ProviderTtftMs != nil {
+		return *x.ProviderTtftMs
+	}
+	return 0
+}
+
+func (x *AnalyticsEvent) GetProviderMs() int64 {
+	if x != nil && x.ProviderMs != nil {
+		return *x.ProviderMs
+	}
+	return 0
+}
+
+func (x *AnalyticsEvent) GetGenerationMs() int64 {
+	if x != nil && x.GenerationMs != nil {
+		return *x.GenerationMs
+	}
+	return 0
+}
+
+func (x *AnalyticsEvent) GetOverheadAuthMs() int64 {
+	if x != nil && x.OverheadAuthMs != nil {
+		return *x.OverheadAuthMs
+	}
+	return 0
+}
+
+func (x *AnalyticsEvent) GetOverheadFiltersMs() int64 {
+	if x != nil && x.OverheadFiltersMs != nil {
+		return *x.OverheadFiltersMs
+	}
+	return 0
+}
+
+func (x *AnalyticsEvent) GetOverheadTranslateMs() int64 {
+	if x != nil && x.OverheadTranslateMs != nil {
+		return *x.OverheadTranslateMs
+	}
+	return 0
+}
+
+func (x *AnalyticsEvent) GetOverheadResponseMs() int64 {
+	if x != nil && x.OverheadResponseMs != nil {
+		return *x.OverheadResponseMs
+	}
+	return 0
+}
+
+func (x *AnalyticsEvent) GetAttemptRequestedModel() string {
+	if x != nil && x.AttemptRequestedModel != nil {
+		return *x.AttemptRequestedModel
+	}
+	return ""
+}
+
+func (x *AnalyticsEvent) GetGatewayRefused() bool {
+	if x != nil && x.GatewayRefused != nil {
+		return *x.GatewayRefused
+	}
+	return false
+}
+
+func (x *AnalyticsEvent) GetRouterId() uint32 {
+	if x != nil && x.RouterId != nil {
+		return *x.RouterId
+	}
+	return 0
 }
 
 // IdentityContextProto is the identity context of an authenticated request
@@ -6050,7 +6163,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x0fmax_buffer_size\x18\x05 \x01(\rR\rmaxBufferSize\x126\n" +
 	"\x17include_proxy_summaries\x18\x06 \x01(\bR\x15includeProxySummaries\x120\n" +
 	"\x14edge_retention_hours\x18\a \x01(\rR\x12edgeRetentionHours\x12)\n" +
-	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\xb3\x10\n" +
+	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\x84\x17\n" +
 	"\x0eAnalyticsEvent\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x15\n" +
@@ -6118,10 +6231,41 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\ablocked\x185 \x01(\bH\x01R\ablocked\x88\x01\x01\x12\x1d\n" +
 	"\n" +
 	"block_type\x186 \x01(\tR\tblockType\x12>\n" +
-	"\bidentity\x187 \x01(\v2\".microgateway.IdentityContextProtoR\bidentityB\x13\n" +
+	"\bidentity\x187 \x01(\v2\".microgateway.IdentityContextProtoR\bidentity\x12!\n" +
+	"\tstreaming\x188 \x01(\bH\x02R\tstreaming\x88\x01\x01\x12\x1c\n" +
+	"\attft_ms\x189 \x01(\x03H\x03R\x06ttftMs\x88\x01\x01\x12+\n" +
+	"\x0ffirst_answer_ms\x18: \x01(\x03H\x04R\rfirstAnswerMs\x88\x01\x01\x12-\n" +
+	"\x10provider_ttft_ms\x18; \x01(\x03H\x05R\x0eproviderTtftMs\x88\x01\x01\x12$\n" +
+	"\vprovider_ms\x18< \x01(\x03H\x06R\n" +
+	"providerMs\x88\x01\x01\x12(\n" +
+	"\rgeneration_ms\x18= \x01(\x03H\aR\fgenerationMs\x88\x01\x01\x12-\n" +
+	"\x10overhead_auth_ms\x18> \x01(\x03H\bR\x0eoverheadAuthMs\x88\x01\x01\x123\n" +
+	"\x13overhead_filters_ms\x18? \x01(\x03H\tR\x11overheadFiltersMs\x88\x01\x01\x127\n" +
+	"\x15overhead_translate_ms\x18@ \x01(\x03H\n" +
+	"R\x13overheadTranslateMs\x88\x01\x01\x125\n" +
+	"\x14overhead_response_ms\x18A \x01(\x03H\vR\x12overheadResponseMs\x88\x01\x01\x12;\n" +
+	"\x17attempt_requested_model\x18B \x01(\tH\fR\x15attemptRequestedModel\x88\x01\x01\x12,\n" +
+	"\x0fgateway_refused\x18C \x01(\bH\rR\x0egatewayRefused\x88\x01\x01\x12 \n" +
+	"\trouter_id\x18D \x01(\rH\x0eR\brouterId\x88\x01\x01B\x13\n" +
 	"\x11_price_multiplierB\n" +
 	"\n" +
-	"\b_blocked\"\xa6\a\n" +
+	"\b_blockedB\f\n" +
+	"\n" +
+	"_streamingB\n" +
+	"\n" +
+	"\b_ttft_msB\x12\n" +
+	"\x10_first_answer_msB\x13\n" +
+	"\x11_provider_ttft_msB\x0e\n" +
+	"\f_provider_msB\x10\n" +
+	"\x0e_generation_msB\x13\n" +
+	"\x11_overhead_auth_msB\x16\n" +
+	"\x14_overhead_filters_msB\x18\n" +
+	"\x16_overhead_translate_msB\x17\n" +
+	"\x15_overhead_response_msB\x1a\n" +
+	"\x18_attempt_requested_modelB\x12\n" +
+	"\x10_gateway_refusedB\f\n" +
+	"\n" +
+	"_router_id\"\xa6\a\n" +
 	"\x14IdentityContextProto\x12)\n" +
 	"\x10contract_version\x18\x01 \x01(\tR\x0fcontractVersion\x12>\n" +
 	"\asubject\x18\x02 \x01(\v2$.microgateway.IdentityPrincipalProtoR\asubject\x12:\n" +
