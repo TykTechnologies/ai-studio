@@ -36,6 +36,9 @@ type datasourceSpec struct {
 	Namespace             string   `json:"namespace"`
 	TracingContentModeMax string   `json:"tracing_content_mode_max"`
 	AllowInternalHost     bool     `json:"allow_internal_host"`
+	// IdentityRequirements is nil when there are none, so a datasource
+	// without them keeps the view it had before they existed.
+	IdentityRequirements *models.IdentityRequirements `json:"identity_requirements,omitempty"`
 }
 
 func datasourceSpecOf(d *models.Datasource) datasourceSpec {
@@ -48,6 +51,10 @@ func datasourceSpecOf(d *models.Datasource) datasourceSpec {
 		EmbedVendor: embed.Vendor, EmbedURL: embed.URL, EmbedAPIKeyDigest: digestOf(embed.APIKey), EmbedModel: embed.Model,
 		Active: d.Active, Namespace: d.Namespace,
 		TracingContentModeMax: d.TracingContentModeMax, AllowInternalHost: d.AllowInternalHost,
+	}
+	if !d.IsZeroIdentityRequirements() {
+		r := models.NormalizeIdentityRequirements(d.IdentityRequirements)
+		sp.IdentityRequirements = &r
 	}
 	// A set: AddTags links a repeated name once, so ["x","x","y"] is
 	// stored, and compares, as {x, y} (p8a.86).
@@ -127,6 +134,11 @@ func (s *Service) DatasourceApplyAdapter() ApplyAdapter[models.Datasource] {
 					return nil, err
 				}
 			}
+			if !d.IsZeroIdentityRequirements() {
+				if err := s.SetDatasourceIdentityRequirements(created.ID, d.IdentityRequirements); err != nil {
+					return nil, err
+				}
+			}
 			return s.GetDatasourceByID(created.ID)
 		},
 		Update: func(_ *gorm.DB, stored, d *models.Datasource) (*models.Datasource, error) {
@@ -139,6 +151,11 @@ func (s *Service) DatasourceApplyAdapter() ApplyAdapter[models.Datasource] {
 			}
 			if d.AllowInternalHost != stored.AllowInternalHost {
 				if err := s.SetDatasourceAllowInternalHost(stored.ID, d.AllowInternalHost); err != nil {
+					return nil, err
+				}
+			}
+			if models.NormalizeIdentityRequirements(d.IdentityRequirements) != stored.IdentityRequirements {
+				if err := s.SetDatasourceIdentityRequirements(stored.ID, d.IdentityRequirements); err != nil {
 					return nil, err
 				}
 			}

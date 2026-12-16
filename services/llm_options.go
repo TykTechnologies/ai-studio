@@ -68,6 +68,21 @@ func WithLLMTracing(contentModeMax string, propagationOptOut bool) LLMOption {
 	}
 }
 
+// WithIdentityRequirements sets the LLM's identity requirements (TAS-123);
+// nil keeps them.
+func WithIdentityRequirements(r *models.IdentityRequirements) LLMOption {
+	return func(l *models.LLM) error {
+		if r == nil {
+			return nil
+		}
+		if err := r.ValidateIdentityRequirements(); err != nil {
+			return &LLMValidationError{Err: err}
+		}
+		l.IdentityRequirements = models.NormalizeIdentityRequirements(*r)
+		return nil
+	}
+}
+
 // WithVendorEndUserID sets whether the gateway puts a keyed hash of the
 // request's subject in the vendor's end-user field (models.LLM.VendorEndUserID).
 func WithVendorEndUserID(on bool) LLMOption {

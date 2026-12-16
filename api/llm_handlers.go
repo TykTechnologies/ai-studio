@@ -73,6 +73,7 @@ func (a *API) createLLM(c *gin.Context) {
 		AllowInternalHost:        input.Data.Attributes.AllowInternalHost,
 		Active:                   input.Data.Attributes.Active,
 		GovernedMetadata:         input.Data.Attributes.GovernedMetadata,
+		IdentityRequirements:     input.Data.Attributes.IdentityRequirements,
 	})
 	if !ok {
 		return
@@ -83,6 +84,7 @@ func (a *API) createLLM(c *gin.Context) {
 		services.WithPriceMultipliers(input.Data.Attributes.PriceMultipliers),
 		services.WithLLMTracing(input.Data.Attributes.TracingContentModeMax, input.Data.Attributes.TracingPropagationOptOut),
 		services.WithVendorEndUserID(input.Data.Attributes.VendorEndUserID),
+		services.WithIdentityRequirements(input.Data.Attributes.IdentityRequirements),
 		services.WithSelectableModels(input.Data.Attributes.SelectableModels),
 		services.WithWorkspace(workspaceID),
 		services.WithExternalRef(ref),
@@ -310,6 +312,7 @@ func (a *API) updateLLM(c *gin.Context) {
 		AllowInternalHost:        input.Data.Attributes.AllowInternalHost,
 		Active:                   input.Data.Attributes.Active,
 		GovernedMetadata:         input.Data.Attributes.GovernedMetadata,
+		IdentityRequirements:     input.Data.Attributes.IdentityRequirements,
 	}); !ok {
 		return
 	}
@@ -323,6 +326,7 @@ func (a *API) updateLLM(c *gin.Context) {
 		services.WithPriceMultipliers(input.Data.Attributes.PriceMultipliers),
 		services.WithLLMTracing(input.Data.Attributes.TracingContentModeMax, input.Data.Attributes.TracingPropagationOptOut),
 		services.WithVendorEndUserID(input.Data.Attributes.VendorEndUserID),
+		services.WithIdentityRequirements(input.Data.Attributes.IdentityRequirements),
 		services.WithSelectableModels(input.Data.Attributes.SelectableModels),
 		services.WithExternalRef(ref),
 	}
@@ -397,6 +401,7 @@ func (a *API) updateLLM(c *gin.Context) {
 			thisLLM.TracingContentModeMax != input.Data.Attributes.TracingContentModeMax ||
 			thisLLM.TracingPropagationOptOut != input.Data.Attributes.TracingPropagationOptOut ||
 			thisLLM.VendorEndUserID != input.Data.Attributes.VendorEndUserID ||
+			thisLLM.IdentityRequirements != llm.IdentityRequirements ||
 			(allowInternalHostSet && thisLLM.AllowInternalHost != allowInternalHost) ||
 			metadataChanged)
 
@@ -818,38 +823,39 @@ func (a *API) serializeLLM(llm *models.LLM) LLMResponse {
 		Type: "llms",
 		ID:   strconv.FormatUint(uint64(llm.ID), 10),
 		Attributes: struct {
-			Name                     string                     `json:"name"`
-			APIKey                   string                     `json:"api_key"`
-			HasAPIKey                bool                       `json:"has_api_key"`
-			CredentialStatus         string                     `json:"credential_status"`
-			CredentialRef            string                     `json:"credential_ref,omitempty"`
-			CredentialSource         string                     `json:"credential_source,omitempty"`
-			APIEndpoint              string                     `json:"api_endpoint"`
-			PrivacyScore             int                        `json:"privacy_score"`
-			ShortDescription         string                     `json:"short_description"`
-			LongDescription          string                     `json:"long_description"`
-			LogoURL                  string                     `json:"logo_url"`
-			Vendor                   string                     `json:"vendor"`
-			Active                   bool                       `json:"active"`
-			Filters                  []FilterResponse           `json:"filters"`
-			DefaultModel             string                     `json:"default_model"`
-			AllowedModels            []string                   `json:"allowed_models"`
-			SelectableModels         []string                   `json:"selectable_models"`
-			MonthlyBudget            *float64                   `json:"monthly_budget"`
-			BudgetStartDate          *time.Time                 `json:"budget_start_date"`
-			BudgetPeriod             string                     `json:"budget_period"`
-			Namespace                string                     `json:"namespace"`
-			DontLogBodies            bool                       `json:"dont_log_bodies"`
-			Plugins                  []PluginResponse           `json:"plugins"`
-			Metadata                 map[string]interface{}     `json:"metadata,omitempty"`
-			Failover                 *models.LLMFailover        `json:"failover,omitempty"`
-			VendorWorkspaceID        string                     `json:"vendor_workspace_id"`
-			PriceMultipliers         models.LLMPriceMultipliers `json:"price_multipliers"`
-			TracingContentModeMax    string                     `json:"tracing_content_mode_max"`
-			TracingPropagationOptOut bool                       `json:"tracing_propagation_opt_out"`
-			VendorEndUserID          bool                       `json:"vendor_end_user_id"`
-			AllowInternalHost        bool                       `json:"allow_internal_host"`
-			WorkspaceID              uint                       `json:"workspace_id"`
+			Name                     string                      `json:"name"`
+			APIKey                   string                      `json:"api_key"`
+			HasAPIKey                bool                        `json:"has_api_key"`
+			CredentialStatus         string                      `json:"credential_status"`
+			CredentialRef            string                      `json:"credential_ref,omitempty"`
+			CredentialSource         string                      `json:"credential_source,omitempty"`
+			APIEndpoint              string                      `json:"api_endpoint"`
+			PrivacyScore             int                         `json:"privacy_score"`
+			ShortDescription         string                      `json:"short_description"`
+			LongDescription          string                      `json:"long_description"`
+			LogoURL                  string                      `json:"logo_url"`
+			Vendor                   string                      `json:"vendor"`
+			Active                   bool                        `json:"active"`
+			Filters                  []FilterResponse            `json:"filters"`
+			DefaultModel             string                      `json:"default_model"`
+			AllowedModels            []string                    `json:"allowed_models"`
+			SelectableModels         []string                    `json:"selectable_models"`
+			MonthlyBudget            *float64                    `json:"monthly_budget"`
+			BudgetStartDate          *time.Time                  `json:"budget_start_date"`
+			BudgetPeriod             string                      `json:"budget_period"`
+			Namespace                string                      `json:"namespace"`
+			DontLogBodies            bool                        `json:"dont_log_bodies"`
+			Plugins                  []PluginResponse            `json:"plugins"`
+			Metadata                 map[string]interface{}      `json:"metadata,omitempty"`
+			Failover                 *models.LLMFailover         `json:"failover,omitempty"`
+			VendorWorkspaceID        string                      `json:"vendor_workspace_id"`
+			PriceMultipliers         models.LLMPriceMultipliers  `json:"price_multipliers"`
+			TracingContentModeMax    string                      `json:"tracing_content_mode_max"`
+			TracingPropagationOptOut bool                        `json:"tracing_propagation_opt_out"`
+			VendorEndUserID          bool                        `json:"vendor_end_user_id"`
+			IdentityRequirements     models.IdentityRequirements `json:"identity_requirements"`
+			AllowInternalHost        bool                        `json:"allow_internal_host"`
+			WorkspaceID              uint                        `json:"workspace_id"`
 			ExternalRefAttributes
 		}{
 			Name:                     llm.Name,
@@ -882,6 +888,7 @@ func (a *API) serializeLLM(llm *models.LLM) LLMResponse {
 			TracingContentModeMax:    llm.TracingContentModeMax,
 			TracingPropagationOptOut: llm.TracingPropagationOptOut,
 			VendorEndUserID:          llm.VendorEndUserID,
+			IdentityRequirements:     llm.IdentityRequirements,
 			AllowInternalHost:        llm.AllowInternalHost,
 			WorkspaceID:              a.responseWorkspaceID(llm.WorkspaceID),
 			ExternalRefAttributes:    externalRefAttributes(llm.ExternalRef, llm.UpdatedAt),
@@ -967,38 +974,39 @@ func (a *API) serializeLLMs(llms models.LLMs) []LLMResponse {
 			Type: "llms",
 			ID:   strconv.FormatUint(uint64(llm.ID), 10),
 			Attributes: struct {
-				Name                     string                     `json:"name"`
-				APIKey                   string                     `json:"api_key"`
-				HasAPIKey                bool                       `json:"has_api_key"`
-				CredentialStatus         string                     `json:"credential_status"`
-				CredentialRef            string                     `json:"credential_ref,omitempty"`
-				CredentialSource         string                     `json:"credential_source,omitempty"`
-				APIEndpoint              string                     `json:"api_endpoint"`
-				PrivacyScore             int                        `json:"privacy_score"`
-				ShortDescription         string                     `json:"short_description"`
-				LongDescription          string                     `json:"long_description"`
-				LogoURL                  string                     `json:"logo_url"`
-				Vendor                   string                     `json:"vendor"`
-				Active                   bool                       `json:"active"`
-				Filters                  []FilterResponse           `json:"filters"`
-				DefaultModel             string                     `json:"default_model"`
-				AllowedModels            []string                   `json:"allowed_models"`
-				SelectableModels         []string                   `json:"selectable_models"`
-				MonthlyBudget            *float64                   `json:"monthly_budget"`
-				BudgetStartDate          *time.Time                 `json:"budget_start_date"`
-				BudgetPeriod             string                     `json:"budget_period"`
-				Namespace                string                     `json:"namespace"`
-				DontLogBodies            bool                       `json:"dont_log_bodies"`
-				Plugins                  []PluginResponse           `json:"plugins"`
-				Metadata                 map[string]interface{}     `json:"metadata,omitempty"`
-				Failover                 *models.LLMFailover        `json:"failover,omitempty"`
-				VendorWorkspaceID        string                     `json:"vendor_workspace_id"`
-				PriceMultipliers         models.LLMPriceMultipliers `json:"price_multipliers"`
-				TracingContentModeMax    string                     `json:"tracing_content_mode_max"`
-				TracingPropagationOptOut bool                       `json:"tracing_propagation_opt_out"`
-				VendorEndUserID          bool                       `json:"vendor_end_user_id"`
-				AllowInternalHost        bool                       `json:"allow_internal_host"`
-				WorkspaceID              uint                       `json:"workspace_id"`
+				Name                     string                      `json:"name"`
+				APIKey                   string                      `json:"api_key"`
+				HasAPIKey                bool                        `json:"has_api_key"`
+				CredentialStatus         string                      `json:"credential_status"`
+				CredentialRef            string                      `json:"credential_ref,omitempty"`
+				CredentialSource         string                      `json:"credential_source,omitempty"`
+				APIEndpoint              string                      `json:"api_endpoint"`
+				PrivacyScore             int                         `json:"privacy_score"`
+				ShortDescription         string                      `json:"short_description"`
+				LongDescription          string                      `json:"long_description"`
+				LogoURL                  string                      `json:"logo_url"`
+				Vendor                   string                      `json:"vendor"`
+				Active                   bool                        `json:"active"`
+				Filters                  []FilterResponse            `json:"filters"`
+				DefaultModel             string                      `json:"default_model"`
+				AllowedModels            []string                    `json:"allowed_models"`
+				SelectableModels         []string                    `json:"selectable_models"`
+				MonthlyBudget            *float64                    `json:"monthly_budget"`
+				BudgetStartDate          *time.Time                  `json:"budget_start_date"`
+				BudgetPeriod             string                      `json:"budget_period"`
+				Namespace                string                      `json:"namespace"`
+				DontLogBodies            bool                        `json:"dont_log_bodies"`
+				Plugins                  []PluginResponse            `json:"plugins"`
+				Metadata                 map[string]interface{}      `json:"metadata,omitempty"`
+				Failover                 *models.LLMFailover         `json:"failover,omitempty"`
+				VendorWorkspaceID        string                      `json:"vendor_workspace_id"`
+				PriceMultipliers         models.LLMPriceMultipliers  `json:"price_multipliers"`
+				TracingContentModeMax    string                      `json:"tracing_content_mode_max"`
+				TracingPropagationOptOut bool                        `json:"tracing_propagation_opt_out"`
+				VendorEndUserID          bool                        `json:"vendor_end_user_id"`
+				IdentityRequirements     models.IdentityRequirements `json:"identity_requirements"`
+				AllowInternalHost        bool                        `json:"allow_internal_host"`
+				WorkspaceID              uint                        `json:"workspace_id"`
 				ExternalRefAttributes
 			}{
 				Name:                     llm.Name,
@@ -1031,6 +1039,7 @@ func (a *API) serializeLLMs(llms models.LLMs) []LLMResponse {
 				TracingContentModeMax:    llm.TracingContentModeMax,
 				TracingPropagationOptOut: llm.TracingPropagationOptOut,
 				VendorEndUserID:          llm.VendorEndUserID,
+				IdentityRequirements:     llm.IdentityRequirements,
 				AllowInternalHost:        llm.AllowInternalHost,
 				WorkspaceID:              a.responseWorkspaceID(llm.WorkspaceID),
 				ExternalRefAttributes:    externalRefAttributes(llm.ExternalRef, llm.UpdatedAt),

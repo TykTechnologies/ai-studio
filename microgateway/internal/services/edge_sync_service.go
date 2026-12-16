@@ -505,6 +505,7 @@ func (s *EdgeSyncService) syncLLMs(tx *gorm.DB, llms []*pb.LLMConfig) error {
 			TracingPropagationOptOut:           pbLLM.TracingPropagationOptOut,
 			VendorEndUserID:                    pbLLM.VendorEndUserId,
 			AllowInternalHost:                  pbLLM.AllowInternalHost,
+			IdentityRequirements:               database.IdentityRequirementsFromPB(pbLLM.IdentityRequirements),
 		}
 		if pbLLM.ResourceSigningPrevExpiresAt != nil {
 			t := pbLLM.ResourceSigningPrevExpiresAt.AsTime()
@@ -1386,6 +1387,7 @@ func (s *EdgeSyncService) syncDatasources(tx *gorm.DB, datasources []*pb.Datasou
 			Namespace:             pbDS.Namespace,
 			GovernedMetadata:      database.GovernedMetadataJSON(pbDS.GovernedMetadata),
 			TracingContentModeMax: pbDS.TracingContentModeMax,
+			IdentityRequirements:  database.IdentityRequirementsFromPB(pbDS.IdentityRequirements),
 
 			AllowInternalHost:      pbDS.AllowInternalHost,
 			EmbedAllowInternalHost: pbDS.EmbedAllowInternalHost,

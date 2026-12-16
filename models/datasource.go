@@ -46,6 +46,11 @@ type Datasource struct {
 	// this datasource; empty means no cap (Enterprise).
 	TracingContentModeMax string `json:"tracing_content_mode_max" gorm:"size:16"`
 
+	// IdentityRequirements are the identity a request to this datasource
+	// needs (min_assurance, require_subject, max_delegation_depth,
+	// required_acr; TAS-123).
+	IdentityRequirements
+
 	// UGC (User-Generated Content) fields
 	CommunitySubmitted bool  `json:"community_submitted" gorm:"index:idx_ds_user_community"`
 	SubmissionID       *uint `json:"submission_id"`

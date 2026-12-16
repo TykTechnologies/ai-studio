@@ -81,6 +81,13 @@ import { rateLimitModelOptions } from "./rate-limits/rateLimitRules";
 import { listAll } from "../../utils/listAll";
 import BudgetField from "../common/BudgetField";
 import { ResourceTracingSection } from "../common/TracingSettingsSection";
+import {
+  IdentityRequirementsSection,
+  emptyIdentityRequirements,
+  identityRequirementsFromResponse,
+  identityRequirementsToRequest,
+  validateIdentityRequirements,
+} from "../common/IdentityRequirementsSection";
 import AllowInternalHostSwitch from "../common/AllowInternalHostSwitch";
 import ModelChipInput from "./ModelChipInput";
 import {
@@ -137,6 +144,7 @@ const LLMForm = () => {
     vendor_workspace_id: "", // Anthropic only: pins every call to this workspace
     tracing_content_mode_max: "", // Agent tracing content cap (Enterprise); "" = no cap
     tracing_propagation_opt_out: false, // true: no traceparent to this provider
+    identity_requirements: emptyIdentityRequirements(), // Enterprise; empty fields require nothing
     vendor_end_user_id: false, // OpenAI and Anthropic: hashed end user in the vendor's end-user field
     allow_internal_host: false, // admin-only: the endpoint may be an internal address
     workspace_id: null, // Enterprise: the Workspace it lives in (landing rule when null)
@@ -349,6 +357,7 @@ const LLMForm = () => {
         selectable_models: llmData.selectable_models || [],
         tracing_content_mode_max: llmData.tracing_content_mode_max || "",
         tracing_propagation_opt_out: Boolean(llmData.tracing_propagation_opt_out),
+        identity_requirements: identityRequirementsFromResponse(llmData.identity_requirements),
         vendor_end_user_id: Boolean(llmData.vendor_end_user_id),
         allow_internal_host: Boolean(llmData.allow_internal_host),
         workspace_id: llmData.workspace_id ?? null,
@@ -482,6 +491,10 @@ const LLMForm = () => {
     if (Object.keys(nextPriceErrors).length > 0) {
       newErrors.price_multipliers = "Fix the price multipliers";
     }
+    const identityErrors = isEnterprise ? validateIdentityRequirements(llm.identity_requirements) : {};
+    if (Object.keys(identityErrors).length > 0) {
+      newErrors.identity_requirements = "Fix the identity requirements";
+    }
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -553,6 +566,9 @@ const LLMForm = () => {
                 triggers: llm.failover.triggers || undefined,
               }
             : null,
+          // Enterprise only: the Community Edition sends none, so the stored
+          // requirements are kept.
+          identity_requirements: isEnterprise ? identityRequirementsToRequest(llm.identity_requirements) : undefined,
         },
       },
     };
@@ -1152,6 +1168,13 @@ const LLMForm = () => {
             onContentModeMaxChange={(v) => setLLM((prev) => ({ ...prev, tracing_content_mode_max: v }))}
             propagationOptOut={llm.tracing_propagation_opt_out}
             onPropagationOptOutChange={(v) => setLLM((prev) => ({ ...prev, tracing_propagation_opt_out: v }))}
+          />
+
+          <IdentityRequirementsSection
+            resourceLabel="model provider"
+            value={llm.identity_requirements}
+            onChange={(v) => setLLM((prev) => ({ ...prev, identity_requirements: v }))}
+            errors={validateIdentityRequirements(llm.identity_requirements)}
           />
 
           {/* Filters Section - Enterprise Only */}

@@ -1,6 +1,9 @@
 package authidentity
 
-import "net/http"
+import (
+	"net/http"
+	"strings"
+)
 
 // Identity error codes (contract section 5). A client gets the code only;
 // the detail goes to logs and audit.
@@ -34,6 +37,9 @@ var errorStatus = map[string]int{
 type Error struct {
 	Code   string
 	Detail string
+	// ACRValues are the acr values a resource accepts, for an
+	// insufficient_user_authentication challenge (RFC 9470).
+	ACRValues []string
 }
 
 // NewError returns the refusal code with detail for the log.
@@ -52,4 +58,18 @@ func (e *Error) Status() int {
 		return s
 	}
 	return http.StatusForbidden
+}
+
+// Challenge is the WWW-Authenticate value for a 401 refusal: Bearer with
+// the error code, plus acr_values for insufficient_user_authentication
+// (RFC 9470 section 3). It is empty for any other status.
+func (e *Error) Challenge() string {
+	if e.Status() != http.StatusUnauthorized {
+		return ""
+	}
+	v := `Bearer error="` + e.Code + `"`
+	if e.Code == ErrInsufficientUserAuthn && len(e.ACRValues) > 0 {
+		v += `, error_description="A different authentication level is required", acr_values="` + strings.Join(e.ACRValues, " ") + `"`
+	}
+	return v
 }

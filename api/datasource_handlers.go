@@ -59,6 +59,7 @@ func (a *API) createDatasource(c *gin.Context) {
 		Active:                input.Data.Attributes.Active,
 		Namespace:             input.Data.Attributes.Namespace,
 		GovernedMetadata:      input.Data.Attributes.GovernedMetadata,
+		IdentityRequirements:  input.Data.Attributes.IdentityRequirements,
 	})
 	if !ok {
 		return
@@ -98,6 +99,10 @@ func (a *API) createDatasource(c *gin.Context) {
 	if err == nil && allowInternal {
 		err = a.service.SetDatasourceAllowInternalHost(datasource.ID, true)
 		datasource.AllowInternalHost = true
+	}
+	if r := input.Data.Attributes.IdentityRequirements; err == nil && r != nil && !r.IsZeroIdentityRequirements() {
+		err = a.service.SetDatasourceIdentityRequirements(datasource.ID, *r)
+		datasource.IdentityRequirements = models.NormalizeIdentityRequirements(*r)
 	}
 	if isWorkspaceNotFound(err) {
 		invalidWorkspace(c)
@@ -274,6 +279,7 @@ func (a *API) updateDatasource(c *gin.Context) {
 		Active:                input.Data.Attributes.Active,
 		Namespace:             input.Data.Attributes.Namespace,
 		GovernedMetadata:      input.Data.Attributes.GovernedMetadata,
+		IdentityRequirements:  input.Data.Attributes.IdentityRequirements,
 	}); !ok {
 		return
 	}
@@ -327,7 +333,20 @@ func (a *API) updateDatasource(c *gin.Context) {
 	}
 
 	// Written first: UpdateDatasource reloads and saves the row, so its
-	// change event already carries the switch.
+	// change event already carries them.
+	if r := input.Data.Attributes.IdentityRequirements; r != nil &&
+		models.NormalizeIdentityRequirements(*r) != existingDS.IdentityRequirements {
+		if err := a.service.SetDatasourceIdentityRequirements(uint(id), *r); err != nil {
+			status := datasourceWriteStatus(err)
+			c.JSON(status, ErrorResponse{
+				Errors: []struct {
+					Title  string `json:"title"`
+					Detail string `json:"detail"`
+				}{{Title: http.StatusText(status), Detail: err.Error()}},
+			})
+			return
+		}
+	}
 	if allowInternal != existingDS.AllowInternalHost {
 		if err := a.service.SetDatasourceAllowInternalHost(uint(id), allowInternal); err != nil {
 			status := datasourceWriteStatus(err)
@@ -876,6 +895,9 @@ func serializeDatasource(datasource *models.Datasource) DatasourceResponse {
 			// AllowInternalHost: the datasource's own host may be an
 			// internal address (an administrator's switch).
 			AllowInternalHost bool `json:"allow_internal_host"`
+			// IdentityRequirements are what a request to the datasource
+			// needs (Enterprise; TAS-123).
+			IdentityRequirements models.IdentityRequirements `json:"identity_requirements"`
 			// WorkspaceID is the Workspace that owns the datasource (admin
 			// responses).
 			WorkspaceID uint `json:"workspace_id,omitempty"`
@@ -906,6 +928,7 @@ func serializeDatasource(datasource *models.Datasource) DatasourceResponse {
 			Files:            serializeFileStores(datasource.Files),
 			TracingContentModeMax: datasource.TracingContentModeMax,
 			AllowInternalHost:     datasource.AllowInternalHost,
+			IdentityRequirements:  datasource.IdentityRequirements,
 			WorkspaceID:           datasource.WorkspaceID,
 			ExternalRefAttributes: externalRefAttributes(datasource.ExternalRef, datasource.UpdatedAt),
 		},

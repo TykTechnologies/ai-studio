@@ -33,6 +33,8 @@ type datasourceWrite struct {
 	Active                bool
 	Namespace             string
 	GovernedMetadata      *map[string]interface{}
+	// IdentityRequirements nil leaves them as stored.
+	IdentityRequirements *models.IdentityRequirements
 }
 
 // checkDatasourceWrite runs the checks every write of a datasource makes,
@@ -56,6 +58,9 @@ func (a *API) checkDatasourceWrite(c *gin.Context, w datasourceWrite) (uint, boo
 			return 0, false
 		}
 		if !a.requireTracingWrite(c, tracingCapChanged(w.TracingContentModeMax, "")) {
+			return 0, false
+		}
+		if !a.checkIdentityRequirementsWrite(c, w.IdentityRequirements, models.IdentityRequirements{}) {
 			return 0, false
 		}
 		if _, ok := allowInternalHostUpdate(c, false, w.AllowInternalHost, false); !ok {
@@ -108,6 +113,9 @@ func (a *API) checkDatasourceWrite(c *gin.Context, w datasourceWrite) (uint, boo
 		}
 	}
 	if !a.requireTracingWrite(c, tracingCapChanged(w.TracingContentModeMax, s.TracingContentModeMax)) {
+		return 0, false
+	}
+	if !a.checkIdentityRequirementsWrite(c, w.IdentityRequirements, s.IdentityRequirements) {
 		return 0, false
 	}
 	next := *s

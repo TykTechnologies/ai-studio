@@ -1,0 +1,63 @@
+package proxy
+
+import (
+	"net/http"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/rs/zerolog/log"
+)
+
+// enforceIdentityRequirements applies the identity requirements of what the
+// request reaches (contract section 5, TAS-123) once the caller is
+// authenticated and its Agent resolved, and reports whether it refused the
+// request (and has answered). Two sets apply, each in full:
+//
+//   - the resolved Agent's own min_assurance (the agent App's);
+//   - the LLM's or datasource's requirements. A route (/ai/) that names an
+//     LLM is checked here; one that names a router is checked on the inner
+//     hop, against the LLM the router or failover actually chose (the
+//     loopback runs this middleware again).
+//
+// authidentity.Enforce never ignores a requirement: without the Enterprise
+// enforcer, a resource that has any is refused.
+func (cv *CredentialValidator) enforceIdentityRequirements(w http.ResponseWriter, r *http.Request) bool {
+	id := AuthIdentityFromContext(r.Context())
+	var c *authidentity.IdentityContext
+	var agentMin authidentity.Assurance
+	if id != nil {
+		c = &id.IdentityContext
+		agentMin = id.AgentMinAssurance
+	}
+	reqs := []authidentity.Requirements{{MinAssurance: agentMin}}
+	if res, ok := cv.targetRequirements(targetFromPath(r.URL.Path)); ok {
+		reqs = append(reqs, res)
+	}
+	for _, req := range reqs {
+		if ie := authidentity.Enforce(req, c); ie != nil {
+			ev := log.Warn().Ctx(r.Context()).Str("code", ie.Code).Str("reason", ie.Detail)
+			if id != nil {
+				ev = ev.Uint("app_id", id.AppID)
+			}
+			ev.Msg("identity requirements refused the request")
+			respondIdentityError(w, r, ie)
+			return true
+		}
+	}
+	return false
+}
+
+// targetRequirements are the identity requirements of the LLM or datasource
+// t names, if it names one.
+func (cv *CredentialValidator) targetRequirements(t gatewayTarget) (authidentity.Requirements, bool) {
+	switch t.kind {
+	case targetLLM, targetRoute:
+		if llm, ok := cv.p.GetLLM(t.slug); ok && llm != nil {
+			return llm.IdentityRequirementsCheck(), true
+		}
+	case targetDatasource:
+		if ds, ok := cv.p.GetDatasource(t.slug); ok && ds != nil {
+			return ds.IdentityRequirementsCheck(), true
+		}
+	}
+	return authidentity.Requirements{}, false
+}

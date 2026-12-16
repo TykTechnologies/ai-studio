@@ -224,6 +224,9 @@ func (a *API) decodeLLMApply(c *gin.Context) (*models.LLM, bool) {
 	if attrs.Failover != nil {
 		desired.Failover = *attrs.Failover
 	}
+	if attrs.IdentityRequirements != nil {
+		desired.IdentityRequirements = *attrs.IdentityRequirements
+	}
 	c.Set(llmApplyInputKey, &input)
 	c.Set(llmApplyDesiredKey, desired)
 	return desired, true
@@ -255,6 +258,7 @@ func (a *API) authorizeLLMExternalID(c *gin.Context, op externalIDOp, stored *mo
 		AllowInternalHost:        &desired.AllowInternalHost,
 		Active:                   desired.Active,
 		GovernedMetadata:         input.Data.Attributes.GovernedMetadata,
+		IdentityRequirements:     &desired.IdentityRequirements,
 	}
 	if stored == nil {
 		ws, ok := a.checkLLMWrite(c, w)

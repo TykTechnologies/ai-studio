@@ -112,6 +112,9 @@ func (a *API) decodeDatasourceApply(c *gin.Context) (*models.Datasource, bool) {
 	if attrs.TracingContentModeMax != nil {
 		desired.TracingContentModeMax = *attrs.TracingContentModeMax
 	}
+	if attrs.IdentityRequirements != nil {
+		desired.IdentityRequirements = models.NormalizeIdentityRequirements(*attrs.IdentityRequirements)
+	}
 	for _, name := range attrs.Tags {
 		desired.Tags = append(desired.Tags, models.Tag{Name: name})
 	}
@@ -159,6 +162,7 @@ func (a *API) authorizeDatasourceExternalID(c *gin.Context, op externalIDOp, sto
 		EmbedURL: attrs.EmbedUrl, EmbedAPIKey: attrs.EmbedAPIKey, EmbedderID: attrs.EmbedderID,
 		TracingContentModeMax: &tracing, AllowInternalHost: &desired.AllowInternalHost,
 		Active: desired.Active, Namespace: desired.Namespace, GovernedMetadata: attrs.GovernedMetadata,
+		IdentityRequirements: &desired.IdentityRequirements,
 	}
 	if stored == nil {
 		ws, ok := a.checkDatasourceWrite(c, w)

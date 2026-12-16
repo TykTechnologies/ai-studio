@@ -25,6 +25,8 @@ type llmWrite struct {
 	AllowInternalHost *bool
 	Active            bool
 	GovernedMetadata  *map[string]interface{}
+	// IdentityRequirements nil leaves them as stored.
+	IdentityRequirements *models.IdentityRequirements
 }
 
 // checkLLMWrite runs the checks every write of an LLM makes, in this order,
@@ -56,6 +58,13 @@ func (a *API) checkLLMWriteIn(c *gin.Context, w llmWrite, create bool) bool {
 		oldFields = llmCredentialFields(w.Stored.APIKey, w.Stored.APIEndpoint, w.Stored.Metadata)
 	}
 	if !a.requireSecretRefsIn(c, w.Workspace, oldFields, llmCredentialFields(w.APIKey, w.APIEndpoint, w.Metadata)) {
+		return false
+	}
+	var storedReqs models.IdentityRequirements
+	if !create {
+		storedReqs = w.Stored.IdentityRequirements
+	}
+	if !a.checkIdentityRequirementsWrite(c, w.IdentityRequirements, storedReqs) {
 		return false
 	}
 	if create {

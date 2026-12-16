@@ -18,6 +18,19 @@ func (s *Service) SetDatasourceTracingContentModeMax(id uint, mode string) error
 	return s.DB.Model(&models.Datasource{}).Where("id = ?", id).Update("tracing_content_mode_max", mode).Error
 }
 
+// SetDatasourceIdentityRequirements sets the datasource's identity
+// requirements (TAS-123); the caller checks who may.
+func (s *Service) SetDatasourceIdentityRequirements(id uint, r models.IdentityRequirements) error {
+	if err := r.ValidateIdentityRequirements(); err != nil {
+		return helpers.NewBadRequestError(err.Error())
+	}
+	r = models.NormalizeIdentityRequirements(r)
+	return s.DB.Model(&models.Datasource{}).Where("id = ?", id).Updates(map[string]interface{}{
+		"min_assurance": r.MinAssurance, "require_subject": r.RequireSubject,
+		"max_delegation_depth": r.MaxDelegationDepth, "required_acr": r.RequiredACR,
+	}).Error
+}
+
 // SetDatasourceAllowInternalHost sets the datasource's admin-only "Allow
 // internal host" switch (w4e); the caller checks who may.
 func (s *Service) SetDatasourceAllowInternalHost(id uint, allow bool) error {
