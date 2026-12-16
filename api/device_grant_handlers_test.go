@@ -259,7 +259,7 @@ func TestDeviceGrant_SelfRegisteredClientsRefused(t *testing.T) {
 	selfRegistered, _, err := services.NewOAuthClientService(f.db).CreateClientWithAuthMethod("Claude Code", []string{fixtureRedirect}, nil, "mcp",
 		"none", []string{services.DeviceCodeGrantType})
 	require.NoError(t, err)
-	require.True(t, selfRegistered.SelfRegistered())
+	require.True(t, selfRegistered.SelfRegistered)
 	code, _, oe := f.start(t, url.Values{"client_id": {selfRegistered.ClientID}})
 	assert.Equal(t, http.StatusBadRequest, code)
 	assert.Equal(t, "unauthorized_client", oe.Error)

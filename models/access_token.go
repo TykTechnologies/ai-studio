@@ -36,6 +36,8 @@ type AccessToken struct {
 	// JSON): its subject and the actors of its act claim (contract rules
 	// R5, R2). Empty for the other grants.
 	Identity string `gorm:"type:text;not null;default:''"`
+	// SignInBinding is set on a token a sign-in client was issued.
+	SignInBinding `gorm:"embedded"`
 }
 
 // AccessTokenGrantIDJAG: the token was issued for an ID-JAG (jwt-bearer

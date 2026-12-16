@@ -41,6 +41,10 @@ func InitModels(db *gorm.DB) error {
 		return err
 	}
 
+	// Sign-in clients (znqr.32): self_registered replaces "no owner"; mark
+	// the clients written before it once, when the column is new.
+	backfillSelfRegistered := db.Migrator().HasTable(&OAuthClient{}) && !db.Migrator().HasColumn(&OAuthClient{}, "self_registered")
+
 	if err := db.AutoMigrate(
 		&User{},      //Done
 		&Group{},     //Done
@@ -69,7 +73,8 @@ func InitModels(db *gorm.DB) error {
 		&AccessToken{},
 		&RefreshToken{}, // Rotating MCP OAuth refresh tokens (hash only)
 		&PendingOAuthRequest{},
-		&DeviceAuthorization{}, // RFC 8628 device grant (hashes only)
+		&DeviceAuthorization{},   // RFC 8628 device grant (hashes only)
+		&AgentPolicyAssignment{}, // Policy packs of sign-in agent types (znqr.32)
 		// Hub-and-Spoke Models
 		&EdgeInstance{},       // Edge instance tracking
 		&EdgeToken{},          // Namespace-bound edge credentials (hash only)
@@ -216,6 +221,17 @@ func InitModels(db *gorm.DB) error {
 		return err
 	}
 	if err := ensureAppBindingIndexes(db); err != nil {
+		return err
+	}
+	if backfillSelfRegistered {
+		if err := BackfillSelfRegistered(db); err != nil {
+			return err
+		}
+	}
+	if err := ensureSignInIndexes(db); err != nil {
+		return err
+	}
+	if err := EnsureSignInClients(db); err != nil {
 		return err
 	}
 

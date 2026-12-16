@@ -180,6 +180,14 @@ func (s *DeviceGrantService) Approve(userCode string, userID, appID uint) error 
 	return s.decide(userCode, map[string]any{"status": models.DeviceAuthApproved, "user_id": userID, "app_id": appID})
 }
 
+// ApproveSignIn is Approve for a sign-in client (znqr.32): it also records
+// the agent type and the project the tokens are bound to (projectID nil:
+// none).
+func (s *DeviceGrantService) ApproveSignIn(userCode string, userID, appID uint, agentType string, projectID *uint) error {
+	return s.decide(userCode, map[string]any{"status": models.DeviceAuthApproved, "user_id": userID, "app_id": appID,
+		"agent_type": agentType, "project_id": projectID})
+}
+
 // Deny: see Approve.
 func (s *DeviceGrantService) Deny(userCode string, userID uint) error {
 	return s.decide(userCode, map[string]any{"status": models.DeviceAuthDenied, "user_id": userID})
@@ -241,7 +249,7 @@ func (s *DeviceGrantService) Poll(deviceCode, clientID string, check func(*model
 			return nil, err
 		}
 	}
-	grant := tokenGrant{familyID: uuid.NewString(), clientID: row.ClientID, scope: row.Scope, appID: row.AppID}
+	grant := tokenGrant{familyID: uuid.NewString(), clientID: row.ClientID, scope: row.Scope, appID: row.AppID, projectID: row.ProjectID}
 	if row.UserID != nil {
 		grant.userID = *row.UserID
 	}

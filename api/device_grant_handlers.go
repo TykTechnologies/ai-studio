@@ -96,7 +96,7 @@ func (a *API) handleDeviceAuthorization(c *gin.Context) {
 	// Only a client Studio provisioned gets the device grant: a
 	// self-registered one could name itself after any tool and send a
 	// signed-in user its verification link (device-code phishing).
-	if client.SelfRegistered() || !client.AllowsGrantType(services.DeviceCodeGrantType) {
+	if client.SelfRegistered || !client.AllowsGrantType(services.DeviceCodeGrantType) {
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "unauthorized_client", ErrorDescription: "The client is not provisioned for the device_code grant."})
 		return
 	}
@@ -104,6 +104,13 @@ func (a *API) handleDeviceAuthorization(c *gin.Context) {
 	for _, s := range strings.Fields(scope) {
 		if !slices.Contains(oauthscope.Supported, s) {
 			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_scope", ErrorDescription: fmt.Sprintf("Unsupported scope %q.", s)})
+			return
+		}
+	}
+	if client.IsSignInClient() || scope != "" {
+		var scopeErr string
+		if scope, scopeErr = clientScope(client, scope); scopeErr != "" {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_scope", ErrorDescription: scopeErr})
 			return
 		}
 	}
@@ -185,6 +192,14 @@ type DeviceDetailsResponse struct {
 	Scope          string      `json:"scope"`
 	ExpiresAt      time.Time   `json:"expires_at"`
 	Apps           []DeviceApp `json:"apps"`
+	// AgentType is set for a sign-in client (znqr.32): the coding agent
+	// signing in. Projects are then the user's projects the sign-in can be
+	// bound to, DefaultProjectID the one it binds to when the approval
+	// names none, and ProjectRequired says the approval must name one.
+	AgentType        string                 `json:"agent_type,omitempty"`
+	Projects         []models.SignInProject `json:"projects,omitempty"`
+	DefaultProjectID *uint                  `json:"default_project_id,omitempty"`
+	ProjectRequired  bool                   `json:"project_required,omitempty"`
 }
 
 // DeviceApp is an App the user can bind the sign-in to.
@@ -199,6 +214,9 @@ type DeviceDecisionInput struct {
 	UserCode string `json:"user_code" binding:"required"`
 	Decision string `json:"decision" binding:"required"` // "approve" or "deny"
 	AppID    uint   `json:"app_id"`
+	// ProjectID binds a sign-in client's tokens to one of the user's
+	// projects; omitted, the default project (DeviceDetailsResponse).
+	ProjectID *uint `json:"project_id,omitempty"`
 }
 
 // deviceUser is the signed-in user of an approval page request, after the
@@ -246,7 +264,19 @@ func (a *API) handleDeviceDetails(c *gin.Context) {
 	resp := DeviceDetailsResponse{ClientID: row.ClientID, Scope: row.Scope, ExpiresAt: row.ExpiresAt, Apps: []DeviceApp{}, SelfRegistered: true}
 	if client, err := services.NewOAuthClientService(a.config.DB).GetClient(row.ClientID); err == nil {
 		resp.ClientName = client.ClientName
-		resp.SelfRegistered = client.SelfRegistered()
+		resp.SelfRegistered = client.SelfRegistered
+		if client.IsSignInClient() {
+			projects, err := models.SignInProjectsOfUser(a.config.DB, user.ID)
+			if err != nil {
+				jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Could not list your projects")
+				return
+			}
+			resp.AgentType = client.AgentType
+			resp.Projects = projects
+			def, err := models.DefaultSignInProject(client, projects)
+			resp.DefaultProjectID = def
+			resp.ProjectRequired = errors.Is(err, models.ErrSignInProjectRequired)
+		}
 	}
 	apps, err := (&models.App{}).GetByUserID(a.config.DB, user.ID)
 	if err != nil {
@@ -296,8 +326,10 @@ func (a *API) handleDeviceDecision(c *gin.Context) {
 			jsonError(c, status, "Bad Request", oe.ErrorDescription)
 			return
 		}
-		if err := grants.Approve(in.UserCode, user.ID, in.AppID); err != nil {
-			a.deviceCodeError(c, err)
+		if err := a.approveDeviceCode(c, grants, in, user.ID); err != nil {
+			if !c.Writer.Written() {
+				a.deviceCodeError(c, err)
+			}
 			return
 		}
 	default:
@@ -306,6 +338,33 @@ func (a *API) handleDeviceDecision(c *gin.Context) {
 	}
 	a.authThrottle.giveBack(c, checks...)
 	c.Status(http.StatusNoContent)
+}
+
+// approveDeviceCode approves a pending user code. For a sign-in client it
+// binds the agent type and the project (the one named, else the default);
+// it answers the request itself when the project is refused.
+func (a *API) approveDeviceCode(c *gin.Context, grants *services.DeviceGrantService, in DeviceDecisionInput, userID uint) error {
+	row, err := grants.PendingByUserCode(in.UserCode)
+	if err != nil {
+		return err
+	}
+	client, err := services.NewOAuthClientService(a.config.DB).GetClient(row.ClientID)
+	if err != nil || !client.IsSignInClient() {
+		if in.ProjectID != nil {
+			jsonError(c, http.StatusBadRequest, "Bad Request", "project_id is only for the sign-in of a coding agent")
+			return errors.New("project_id for a client that is not a sign-in client")
+		}
+		return grants.Approve(in.UserCode, userID, in.AppID)
+	}
+	projectID, err := models.ResolveSignInProject(a.config.DB, client, userID, in.ProjectID)
+	if errors.Is(err, models.ErrSignInProjectRequired) || errors.Is(err, models.ErrSignInProjectNotMember) {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	return grants.ApproveSignIn(in.UserCode, userID, in.AppID, client.AgentType, projectID)
 }
 
 func (a *API) deviceCodeError(c *gin.Context, err error) {

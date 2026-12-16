@@ -5,6 +5,7 @@ import pubClient from '../../admin/utils/pubClient';
 import AuthLayout from './AuthLayout';
 import { PrimaryButton, DangerOutlineButton } from '../../admin/styles/sharedStyles';
 import { FormLabel, FormText, StyledTextField } from '../styles/authStyles';
+import SignInProjectSelect, { initialSignInProject } from '../components/SignInProjectSelect';
 
 // The verification page of the device authorization grant (RFC 8628): the
 // user enters the code a command-line tool showed them (or arrives with it
@@ -20,6 +21,7 @@ function OAuthDevicePage() {
   const [code, setCode] = useState('');
   const [details, setDetails] = useState(null);
   const [appId, setAppId] = useState('');
+  const [projectId, setProjectId] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
@@ -32,6 +34,7 @@ function OAuthDevicePage() {
       setDetails(res.data);
       const apps = res.data.apps || [];
       setAppId(apps.length === 1 ? apps[0].id : '');
+      setProjectId(initialSignInProject(res.data));
     } catch (err) {
       if (err.response?.status !== 401) {
         setError(errorText(err, 'This code is not valid. Check it and try again.'));
@@ -53,11 +56,13 @@ function OAuthDevicePage() {
     setBusy(true);
     setError('');
     try {
-      await pubClient.post('/auth/device_decision', {
+      const body = {
         user_code: code,
         decision,
         app_id: decision === 'approve' ? appId : 0,
-      });
+      };
+      if (decision === 'approve' && projectId) body.project_id = projectId;
+      await pubClient.post('/auth/device_decision', body);
       setDone(decision);
     } catch (err) {
       if (err.response?.status !== 401) {
@@ -126,7 +131,9 @@ function OAuthDevicePage() {
       </Typography>
       <FormText sx={{ mt: 2, mb: 1, textAlign: 'center' }}>
         <Box component="strong" sx={{ fontWeight: 'bold' }}>{details.client_name || details.client_id}</Box>{' '}
-        is asking to use the tools of one of your Apps.
+        {details.agent_type
+          ? 'is asking to use the LLMs of one of your Apps.'
+          : 'is asking to use the tools of one of your Apps.'}
       </FormText>
       <FormText sx={{ mb: 1, textAlign: 'center' }}>
         Code <Box component="strong" data-testid="device-code">{code}</Box>: only continue if it matches the code on your device.
@@ -174,13 +181,22 @@ function OAuthDevicePage() {
         </Box>
       )}
 
+      {details.agent_type && (
+        <SignInProjectSelect
+          projects={details.projects}
+          value={projectId}
+          onChange={setProjectId}
+          required={details.project_required}
+        />
+      )}
+
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
       <Box sx={{ display: 'flex', gap: 2, mt: 3 }}>
         <DangerOutlineButton onClick={() => decide('deny')} sx={{ flex: 1 }} disabled={busy}>
           Deny
         </DangerOutlineButton>
-        <PrimaryButton onClick={() => decide('approve')} sx={{ flex: 1 }} disabled={busy || !appId}>
+        <PrimaryButton onClick={() => decide('approve')} sx={{ flex: 1 }} disabled={busy || !appId || (details.project_required && !projectId)}>
           Allow
         </PrimaryButton>
       </Box>

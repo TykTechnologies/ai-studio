@@ -97,4 +97,53 @@ describe('OAuthDevicePage', () => {
     expect(within(alert).getByText('Unknown or expired code')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
   });
+
+  test('a coding agent sign-in with several projects needs one chosen', async () => {
+    pubClient.get.mockResolvedValue({
+      data: {
+        client_id: 'claude-code', client_name: 'Claude Code', scope: 'llm', agent_type: 'claude_code',
+        apps: [{ id: 7, name: 'My App' }],
+        projects: [{ id: 3, name: 'Alpha', budget_code: 'A1' }, { id: 4, name: 'Beta', budget_code: 'B1' }],
+        project_required: true,
+      },
+    });
+    pubClient.post.mockResolvedValue({ status: 204 });
+    renderPage('/oauth/device?user_code=BCDF-GHJK');
+
+    expect(await screen.findByText(/use the LLMs of one of your Apps/)).toBeInTheDocument();
+    expect(screen.getByTestId('sign-in-project')).toHaveTextContent('Choose the project');
+    expect(screen.getByRole('button', { name: 'Allow' })).toBeDisabled();
+
+    fireEvent.mouseDown(within(screen.getByTestId('sign-in-project')).getByRole('combobox'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Beta (B1)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+    expect(await screen.findByText('Device connected')).toBeInTheDocument();
+    expect(pubClient.post).toHaveBeenCalledWith('/auth/device_decision', { user_code: 'BCDF-GHJK', decision: 'approve', app_id: 7, project_id: 4 });
+  });
+
+  test('a coding agent sign-in binds the default project unless changed', async () => {
+    pubClient.get.mockResolvedValue({
+      data: {
+        client_id: 'codex', client_name: 'Codex', scope: 'llm', agent_type: 'codex',
+        apps: [{ id: 7, name: 'My App' }],
+        projects: [{ id: 3, name: 'Alpha', budget_code: 'A1' }],
+        default_project_id: 3,
+      },
+    });
+    pubClient.post.mockResolvedValue({ status: 204 });
+    renderPage('/oauth/device?user_code=BCDF-GHJK');
+
+    expect(await screen.findByTestId('sign-in-project')).toHaveTextContent('Alpha (A1)');
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+    await waitFor(() =>
+      expect(pubClient.post).toHaveBeenCalledWith('/auth/device_decision', { user_code: 'BCDF-GHJK', decision: 'approve', app_id: 7, project_id: 3 }),
+    );
+  });
+
+  test('no project picker for other clients', async () => {
+    pubClient.get.mockResolvedValue(details([{ id: 7, name: 'My App' }]));
+    renderPage('/oauth/device?user_code=BCDF-GHJK');
+    expect(await screen.findByText('Coding CLI')).toBeInTheDocument();
+    expect(screen.queryByTestId('sign-in-project')).not.toBeInTheDocument();
+  });
 });

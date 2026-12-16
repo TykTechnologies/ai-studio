@@ -34,6 +34,8 @@ type CreateAccessTokenArgs struct {
 	// Identity (an ID-JAG token; "" otherwise).
 	Grant    string
 	Identity string
+	// SignIn is the binding of a sign-in client's token (znqr.32).
+	SignIn models.SignInBinding
 }
 
 // AccessTokenPrefix starts every access token CreateAccessToken mints. An
@@ -64,6 +66,8 @@ func (s *AccessTokenService) CreateAccessToken(args CreateAccessTokenArgs) (*mod
 		FamilyID:  args.FamilyID,
 		Grant:     args.Grant,
 		Identity:  args.Identity,
+
+		SignInBinding: args.SignIn,
 	}
 
 	if err := s.db.Create(accessToken).Error; err != nil {

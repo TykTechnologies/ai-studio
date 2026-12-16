@@ -31,9 +31,12 @@ type DeviceAuthorization struct {
 	LastPolledAt    *time.Time
 	// UserID and AppID are set when the user approves: who the tokens are
 	// for and the App they are bound to.
-	UserID    *uint
-	AppID     *uint `gorm:"column:app_id"`
-	CreatedAt time.Time
+	UserID *uint
+	AppID  *uint `gorm:"column:app_id"`
+	// SignInBinding is set at approval for a sign-in client: its agent
+	// type, and the project the user chose (or the default one).
+	SignInBinding `gorm:"embedded"`
+	CreatedAt     time.Time
 }
 
 func (DeviceAuthorization) TableName() string { return "device_authorizations" }
