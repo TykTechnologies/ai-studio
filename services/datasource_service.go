@@ -194,6 +194,10 @@ func (s *Service) UpdateDatasourceWithRef(ref models.ExternalRef, reqs *models.I
 	if ref.ExternalID != "" {
 		datasource.ExternalID = ref.ExternalID
 	}
+	if reqs == nil { // keep the stored ones, whatever a hook returns
+		stored := datasource.IdentityRequirements
+		reqs = &stored
+	}
 	setDatasourceRequirements(datasource, reqs)
 	if ref.ManagedBy != "" {
 		datasource.ManagedBy = ref.ManagedBy

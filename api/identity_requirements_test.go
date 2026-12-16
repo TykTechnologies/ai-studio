@@ -337,19 +337,27 @@ func TestIdentityRequirementsPUTByExternalIDKeepsAbsent(t *testing.T) {
 // namespace, an explicit "" moves it to global.
 func TestIdentityRequirementsDatasourceWrites(t *testing.T) {
 	reqs := map[string]any{"min_assurance": "jwt"}
+	// Only the row's save fails: a separate write of some columns (Updates
+	// with a map) goes through, so a test sees it if one comes back.
 	boom := func(tx *gorm.DB) {
-		if tx.Statement.Table == "datasources" {
+		if _, row := tx.Statement.Dest.(*models.Datasource); row && tx.Statement.Table == "datasources" {
 			_ = tx.AddError(errors.New("injected write failure"))
 		}
-	}
-	failUpdates := func(t *testing.T, api *API) {
-		t.Helper()
-		require.NoError(t, api.service.DB.Callback().Update().Before("gorm:update").Register("test:fail_ds_update", boom))
 	}
 	failWrites := func(t *testing.T, api *API) {
 		t.Helper()
 		require.NoError(t, api.service.DB.Callback().Create().Before("gorm:create").Register("test:fail_ds_create", boom))
-		failUpdates(t, api)
+		require.NoError(t, api.service.DB.Callback().Update().Before("gorm:update").Register("test:fail_ds_update", boom))
+	}
+	// failEveryUpdate fails any update of a datasource, whole row or not.
+	failEveryUpdate := func(t *testing.T, api *API) {
+		t.Helper()
+		require.NoError(t, api.service.DB.Callback().Update().Before("gorm:update").Register("test:fail_ds_any_update",
+			func(tx *gorm.DB) {
+				if tx.Statement.Table == "datasources" {
+					_ = tx.AddError(errors.New("injected update failure"))
+				}
+			}))
 	}
 	create := func(t *testing.T, do func(string, string, any) *httptest.ResponseRecorder, name, ns string, extra map[string]any) string {
 		t.Helper()
@@ -397,7 +405,7 @@ func TestIdentityRequirementsDatasourceWrites(t *testing.T) {
 
 	t.Run("a create writes them with the row, not after it", func(t *testing.T) {
 		api, do := edgeGuardAPI(t)
-		failUpdates(t, api) // a second write of the new row would fail
+		failEveryUpdate(t, api) // a second write of the new row would fail
 		id := create(t, do, "Req DS", "us", map[string]any{"identity_requirements": reqs})
 		assert.Equal(t, "jwt", stored(t, api, id).IdentityRequirements.MinAssurance)
 	})
