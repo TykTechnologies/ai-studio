@@ -189,6 +189,68 @@ func (s *OAuthTokenService) reused(familyID string) error {
 	return ErrRefreshTokenReused
 }
 
+// RevokeToken revokes tokenValue, an access or refresh token issued to
+// clientID, with every token of its family (RFC 7009: revoking a refresh
+// token also revokes the access tokens of its grant, and an access token's
+// grant goes with it). hint (token_type_hint) is only the order of the
+// lookups. A token that is unknown, already revoked or another client's
+// revokes nothing and is not an error: the endpoint answers 200 either way.
+func (s *OAuthTokenService) RevokeToken(clientID, tokenValue, hint string) error {
+	if tokenValue == "" {
+		return nil
+	}
+	hash := models.HashOAuthSecret(tokenValue)
+	findRefresh := func() (bool, error) {
+		var rt models.RefreshToken
+		err := s.db.Where("token_hash = ?", hash).Take(&rt).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if rt.ClientID == clientID {
+			_, err = s.RevokeFamily(rt.FamilyID)
+		}
+		return true, err
+	}
+	findAccess := func() (bool, error) {
+		var at models.AccessToken
+		err := s.db.Where("token = ?", hash).Take(&at).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if at.ClientID != clientID {
+			return true, nil
+		}
+		if at.FamilyID != "" {
+			_, err = s.RevokeFamily(at.FamilyID)
+			return true, err
+		}
+		// A token issued before families existed has no refresh token.
+		if err := s.db.Unscoped().Where("token = ?", hash).Delete(&models.AccessToken{}).Error; err != nil {
+			return true, err
+		}
+		if h, ok := strings.CutPrefix(hash, models.OAuthSecretHashPrefix); ok && time.Now().Before(at.ExpiresAt) {
+			s.publishRevoked([]string{h})
+		}
+		return true, nil
+	}
+	order := []func() (bool, error){findAccess, findRefresh}
+	if hint == "refresh_token" || strings.HasPrefix(tokenValue, RefreshTokenPrefix) {
+		order = []func() (bool, error){findRefresh, findAccess}
+	}
+	for _, find := range order {
+		if found, err := find(); found || err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // RevokeFamily revokes every token of familyID: its refresh tokens are
 // marked revoked and its access tokens are deleted. It returns the stored
 // hashes (models.HashOAuthSecret) of the access tokens it deleted, and

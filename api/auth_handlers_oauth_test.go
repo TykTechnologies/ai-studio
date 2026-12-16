@@ -221,6 +221,7 @@ func setupTestAPIWithMocks(t *testing.T) (*API, *gin.Engine, *MockOAuthClientSer
 	oauthGroup.GET("/consent_details", mockAuthSvc.AuthMiddleware(), apiInstance.handleGetConsentDetails)
 	oauthGroup.POST("/submit_consent", mockAuthSvc.AuthMiddleware(), apiInstance.handleSubmitConsent)
 	oauthGroup.POST("/device_authorization", apiInstance.handleDeviceAuthorization)
+	oauthGroup.POST("/revoke", apiInstance.handleOAuthRevoke)
 	router.GET("/auth/device_details", mockAuthSvc.AuthMiddleware(), apiInstance.handleDeviceDetails)
 	router.POST("/auth/device_decision", mockAuthSvc.AuthMiddleware(), apiInstance.handleDeviceDecision)
 	router.GET("/.well-known/oauth-authorization-server", apiInstance.handleOAuthMetadata)
