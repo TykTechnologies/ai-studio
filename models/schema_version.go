@@ -325,7 +325,13 @@ const (
 	//     max_delegation_depth and required_acr (all defaulted to require
 	//     nothing; midsommar-clean-znqr.37, TAS-123; additive). Older code
 	//     ignores them and does not enforce them.
-	SchemaVersion          = 72
+	// 73: ID-JAG at Studio's OAuth server (contract R5,
+	//     midsommar-clean-znqr.39): token_issuers accept_id_jag and
+	//     access_tokens grant_type and identity (all defaulted; additive).
+	//     Older code ignores them: an older edge holding an ID-JAG token
+	//     checks it as a consented token (the App must be the user's), so
+	//     it refuses it, or grants the same App without the actors.
+	SchemaVersion          = 73
 	MinReaderSchemaVersion = 66
 )
 

@@ -476,13 +476,18 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				// is that a token must not be believed about its own authority. App
 				// ownership is a single scalar (models.App.UserID), and the edge syncs
 				// it, so the check is the same on both planes.
-				if app.UserID != accessToken.UserID {
+				//
+				// An ID-JAG token (contract R5) has no consent: it is valid for
+				// the Agent App its client is bound to, and only while that
+				// binding holds. Its user is the subject, not the App's owner.
+				if reason := cv.oauthTokenAppRefusal(accessToken, app); reason != "" {
 					log.Warn().Ctx(r.Context()).
 						Uint("token_id", accessToken.ID).
 						Uint("token_user_id", accessToken.UserID).
+						Str("grant", accessToken.Grant).
 						Uint("app_id", app.ID).
 						Uint("app_user_id", app.UserID).
-						Msg("OAuth token rejected: bound app is not owned by the token's user")
+						Msg("OAuth token rejected: " + reason)
 					respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
 					return
 				}
@@ -499,7 +504,13 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				// The app is what budget, analytics, filters and the plugin hooks read.
 				ctx = context.WithValue(ctx, "app", app)
 				captureApp(ctx, app)
-				ctx = WithAuthIdentity(ctx, oauthIdentity(app, user.ID, oauthClient.ClientID))
+				oauthID, err := oauthIdentity(app, user.ID, oauthClient.ClientID, accessToken)
+				if err != nil {
+					log.Warn().Ctx(r.Context()).Err(err).Uint("token_id", accessToken.ID).Msg("OAuth token rejected")
+					respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
+					return
+				}
+				ctx = WithAuthIdentity(ctx, oauthID)
 
 				// Tool requests do not fire the post-auth hook, matching the app-secret
 				// branch below, which returns before reaching it.
@@ -937,4 +948,29 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 	}
 
 	return apiKeyInvalid, r // Default to no access if no specific resource type matches
+}
+
+// oauthTokenAppRefusal says why an OAuth access token may not be used as
+// app, or "". A consented token is valid for an App its user owns; an
+// ID-JAG token for the Agent App its client is bound to
+// (AuthHooks.OAuthClientAgent). A grant this gateway does not know is
+// refused.
+func (cv *CredentialValidator) oauthTokenAppRefusal(token *models.AccessToken, app *models.App) string {
+	switch token.Grant {
+	case "":
+		if app.UserID != token.UserID {
+			return "bound app is not owned by the token's user"
+		}
+		return ""
+	case models.AccessTokenGrantIDJAG:
+		if cv.authHooks == nil || cv.authHooks.OAuthClientAgent == nil {
+			return "ID-JAG tokens are accepted on Microgateways only"
+		}
+		agentApp, ok := cv.authHooks.OAuthClientAgent(token.ClientID)
+		if !ok || agentApp != app.ID {
+			return "the token's client is not bound to its Agent App"
+		}
+		return ""
+	}
+	return "unknown grant " + token.Grant
 }

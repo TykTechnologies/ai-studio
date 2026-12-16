@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -687,3 +688,19 @@ func (n *noopCryptoService) GenerateSecureToken(length int) (string, error)    {
 func (n *noopCryptoService) GenerateKeyPair() (string, string, error)          { return "key-id", "secret", nil }
 func (n *noopCryptoService) EncryptAPIKey(key string) (string, error)          { return key, nil }
 func (n *noopCryptoService) DecryptAPIKey(encrypted string) (string, error)    { return encrypted, nil }
+
+// TAS-84 znqr.39: the snapshot's token grant and identity are stored.
+func TestEdgeSyncService_SyncAccessTokenGrant(t *testing.T) {
+	db := setupToolsSyncTestDB(t)
+	namespace := "test-ns"
+	config := createFullSnapshot(namespace)
+	require.NotEmpty(t, config.AccessTokens)
+	config.AccessTokens[0].Grant = models.AccessTokenGrantIDJAG
+	config.AccessTokens[0].Identity = `{"subject":{"id":"alice-sub"}}`
+	require.NoError(t, NewEdgeSyncService(db, namespace).SyncConfiguration(config))
+
+	var token database.AccessTokenEdge
+	require.NoError(t, db.First(&token).Error)
+	assert.Equal(t, models.AccessTokenGrantIDJAG, token.Grant)
+	assert.Equal(t, `{"subject":{"id":"alice-sub"}}`, token.Identity)
+}

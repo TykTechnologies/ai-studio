@@ -50,6 +50,13 @@ type AuthHooks struct {
 	// project are on the request. Only the Microgateway sets it: its agent
 	// registry comes with the snapshot.
 	ResolveAgent func(r *http.Request, id *AuthIdentity) error
+
+	// OAuthClientAgent returns the Agent App a client of Studio's OAuth
+	// server is bound to (an oauth_client binding), and whether it has one.
+	// An ID-JAG access token (contract R5) is valid only for that App. Only
+	// the Microgateway sets it, from its agent registry; where it is nil,
+	// ID-JAG tokens are refused.
+	OAuthClientAgent func(clientID string) (appID uint, ok bool)
 }
 
 // Kinds of endpoint an auth plugin can be attached to (AuthTarget.Kind).

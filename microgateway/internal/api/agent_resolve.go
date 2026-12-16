@@ -3,6 +3,8 @@ package api
 import (
 	"net/http"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
+
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
@@ -38,4 +40,18 @@ func agentAppRefusal(registry *agentregistry.Registry, appID uint) *authidentity
 		return authidentity.NewError(authidentity.ErrAgentSuspended, agentregistry.ReasonAgentSuspended)
 	}
 	return nil
+}
+
+// newOAuthClientAgentHook is the gateway's AuthHooks.OAuthClientAgent
+// (TAS-84 znqr.39): the Agent App an oauth_client binding of the snapshot
+// last applied names. An ID-JAG token is valid for that App only, so
+// unbinding the client stops its tokens at the next snapshot.
+func newOAuthClientAgentHook(registry func() *agentregistry.Registry) func(clientID string) (uint, bool) {
+	return func(clientID string) (uint, bool) {
+		a := registry().Bound(agentregistry.Key{Kind: models.AppBindingOAuthClient, Value: clientID})
+		if a == nil {
+			return 0, false
+		}
+		return a.AppID, true
+	}
 }

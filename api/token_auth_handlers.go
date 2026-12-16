@@ -110,6 +110,11 @@ type TokenIssuerInput struct {
 	GroupsClaim    string          `json:"groups_claim"`
 	GroupMapping   map[string]uint `json:"group_mapping"`
 	DefaultGroupID *uint           `json:"default_group_id"`
+	// AcceptIDJAG (off by default) trusts the issuer's ID-JAGs at Studio's
+	// OAuth server: the jwt-bearer grant exchanges one for an access token
+	// for its subject's Studio user, acting through the client's Agent
+	// (contract R5).
+	AcceptIDJAG bool `json:"accept_id_jag"`
 }
 
 // TokenIssuerResponse is a token issuer. Literal request header values
@@ -203,6 +208,7 @@ func (a *API) bindTokenIssuer(c *gin.Context, stored *models.TokenIssuer) (*mode
 		RequestHeaders: headers, CABundle: in.CABundle, Enabled: in.Enabled,
 		JITProvisioning: in.JITProvisioning, EmailClaim: in.EmailClaim, NameClaim: in.NameClaim,
 		GroupsClaim: in.GroupsClaim, GroupMapping: in.GroupMapping, DefaultGroupID: in.DefaultGroupID,
+		AcceptIDJAG: in.AcceptIDJAG,
 	}
 	if !requireSecretReadForCredentials(c, tokenIssuerCredentials(stored), tokenIssuerCredentials(issuer)) {
 		return nil, false

@@ -1734,6 +1734,8 @@ func TestControlServer_SnapshotCarriesAccessTokenAppBinding(t *testing.T) {
 			Scope:     "mcp",
 			ExpiresAt: time.Now().Add(time.Hour),
 			AppID:     &boundAppID,
+			Grant:     models.AccessTokenGrantIDJAG,
+			Identity:  `{"subject":{"id":"alice-sub"}}`,
 		},
 		{
 			Token:     models.HashOAuthSecret("unbound-access-token"),
@@ -1755,6 +1757,8 @@ func TestControlServer_SnapshotCarriesAccessTokenAppBinding(t *testing.T) {
 	require.Len(t, snapshot.AccessTokens, 1)
 	bound := snapshot.AccessTokens[0]
 	assert.Equal(t, uint32(boundAppID), bound.AppId)
+	assert.Equal(t, models.AccessTokenGrantIDJAG, bound.Grant, "the edge applies the grant's App check (znqr.39)")
+	assert.Equal(t, `{"subject":{"id":"alice-sub"}}`, bound.Identity)
 
 	// The snapshot carries the hex SHA-256 the edge looks tokens up by, and
 	// never the token: the hub no longer has it.

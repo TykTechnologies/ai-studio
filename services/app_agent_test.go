@@ -286,3 +286,32 @@ func TestAgentStatus_ResumeKeepsReasonOnFailure(t *testing.T) {
 	assert.True(t, cred.Active, "the retried reactivation resumes the key")
 	assert.Empty(t, cred.SuspendedReason)
 }
+
+// TAS-84 znqr.39: binding a client to an Agent decides which client gets
+// ID-JAG tokens, so a client that registered itself (open dynamic
+// registration, no owner) is bound only by an admin. A user cannot bind
+// one to their own Agent; its owner, or an admin, binds an owned client.
+func TestAgentApps_UnownedOAuthClientNeedsAnAdmin(t *testing.T) {
+	s := setupEmbedderService(t)
+	user := &models.User{Email: "agent-owner@example.com", Name: "Agent owner"}
+	require.NoError(t, user.Create(s.DB))
+	admin := &models.User{Email: "admin-binder@example.com", Name: "Admin", IsAdmin: true}
+	require.NoError(t, admin.Create(s.DB))
+	agent, err := s.CreateApp("my-bot", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
+	require.NoError(t, err)
+
+	require.NoError(t, s.DB.Create(&models.OAuthClient{ClientID: "self-registered", ClientName: "anything"}).Error)
+	_, err = s.CreateAppBinding(agent.ID, models.AppTokenBinding{Kind: models.AppBindingOAuthClient, ClientID: "self-registered"}, user.ID)
+	assert.ErrorIs(t, err, models.ErrBindingNotOwner, "a non-admin cannot bind an unowned client to their Agent")
+	var n int64
+	require.NoError(t, s.DB.Model(&models.AppTokenBinding{}).Where("client_id = ?", "self-registered").Count(&n).Error)
+	assert.Zero(t, n)
+
+	b, err := s.CreateAppBinding(agent.ID, models.AppTokenBinding{Kind: models.AppBindingOAuthClient, ClientID: "self-registered"}, admin.ID)
+	require.NoError(t, err, "an admin can")
+	assert.Equal(t, models.TokenBindingApproved, b.ApprovalStatus)
+
+	require.NoError(t, s.DB.Create(&models.OAuthClient{ClientID: "owned", ClientName: "mine", UserID: &user.ID}).Error)
+	_, err = s.CreateAppBinding(agent.ID, models.AppTokenBinding{Kind: models.AppBindingOAuthClient, ClientID: "owned"}, user.ID)
+	require.NoError(t, err, "the client's owner binds their own client")
+}

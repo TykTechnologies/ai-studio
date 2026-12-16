@@ -451,6 +451,17 @@ message AccessTokenConfig {
   google.protobuf.Timestamp updated_at = 8;
   string token_hash = 9;                // SHA-256 hash for O(1) lookup on edge (no decryption needed)
   uint32 app_id = 10;                   // App selected at consent; the token is authorised against this app's tools (0 = unbound, authorises nothing)
+  // grant is how the token was obtained: "" (authorization code, refresh,
+  // device: app_id is the user's App) or "id_jag" (an ID-JAG, contract R5:
+  // app_id is the Agent App bound to client_id, and the token is valid only
+  // while that binding holds). An edge that does not know this field checks
+  // the token as a consented one (app_id owned by user_id), so it refuses an
+  // ID-JAG token or grants the same App; never more.
+  string grant = 11;
+  // identity is the identity an ID-JAG carried, as JSON
+  // (models.AccessTokenIdentity: subject, actor, prior_actors); "" for the
+  // other grants.
+  string identity = 12;
 }
 
 // ConfigurationSnapshot represents a complete configuration state

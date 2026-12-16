@@ -44996,6 +44996,10 @@ const docTemplate = `{
         "api.TokenIssuerInput": {
             "type": "object",
             "properties": {
+                "accept_id_jag": {
+                    "description": "AcceptIDJAG (off by default) trusts the issuer's ID-JAGs at Studio's\nOAuth server: the jwt-bearer grant exchanges one for an access token\nfor its subject's Studio user, acting through the client's Agent\n(contract R5).",
+                    "type": "boolean"
+                },
                 "adapter": {
                     "description": "Adapter maps the tokens to the identity context: generic (the\ndefault). SubjectMode says whether a token without an act claim\nnames a human: auto (the default: when its subject is not the\nclient), always or never.",
                     "type": "string"
@@ -45103,6 +45107,10 @@ const docTemplate = `{
         "api.TokenIssuerResponse": {
             "type": "object",
             "properties": {
+                "accept_id_jag": {
+                    "description": "AcceptIDJAG trusts the issuer's ID-JAGs at Studio's OAuth server\n(the jwt-bearer grant, contract rule R5): an ID-JAG it signed for\nStudio gets an access token for its subject's Studio user, acting\nthrough the requesting client's Agent. Off by default; Enterprise.",
+                    "type": "boolean"
+                },
                 "adapter": {
                     "description": "Adapter is how the issuer's tokens map to the identity context\n(tokenauth.Adapters); SubjectMode whether a token without an act\nclaim names a human (tokenauth.SubjectModes, contract rule R4).",
                     "type": "string"

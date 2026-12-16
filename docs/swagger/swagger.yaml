@@ -5727,6 +5727,13 @@ definitions:
     type: object
   api.TokenIssuerInput:
     properties:
+      accept_id_jag:
+        description: |-
+          AcceptIDJAG (off by default) trusts the issuer's ID-JAGs at Studio's
+          OAuth server: the jwt-bearer grant exchanges one for an access token
+          for its subject's Studio user, acting through the client's Agent
+          (contract R5).
+        type: boolean
       adapter:
         description: |-
           Adapter maps the tokens to the identity context: generic (the
@@ -5827,6 +5834,13 @@ definitions:
     type: object
   api.TokenIssuerResponse:
     properties:
+      accept_id_jag:
+        description: |-
+          AcceptIDJAG trusts the issuer's ID-JAGs at Studio's OAuth server
+          (the jwt-bearer grant, contract rule R5): an ID-JAG it signed for
+          Studio gets an access token for its subject's Studio user, acting
+          through the requesting client's Agent. Off by default; Enterprise.
+        type: boolean
       adapter:
         description: |-
           Adapter is how the issuer's tokens map to the identity context

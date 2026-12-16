@@ -420,6 +420,8 @@ func (a *GatewayServiceAdapter) GetValidAccessTokenByToken(token string) (*model
 		UserID:    dbToken.UserID,
 		Scope:     dbToken.Scope,
 		ExpiresAt: dbToken.ExpiresAt,
+		Grant:     dbToken.Grant,
+		Identity:  dbToken.Identity,
 	}
 	// A zero AppID means the control plane sent no app binding. Leave it nil so
 	// the gateway's credential validator fails the token closed, rather than

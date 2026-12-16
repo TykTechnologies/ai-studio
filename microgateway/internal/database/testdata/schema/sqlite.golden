@@ -10,6 +10,8 @@ TABLE access_tokens
   column `app_id` integer
   column `scope` varchar(255)
   column `expires_at` datetime NOT NULL
+  column `grant_type` varchar(32) NOT NULL DEFAULT ""
+  column `identity` text NOT NULL DEFAULT ""
   index CREATE INDEX `idx_access_tokens_app_id` ON `access_tokens`(`app_id`)
   index CREATE INDEX `idx_access_tokens_deleted_at` ON `access_tokens`(`deleted_at`)
   index CREATE UNIQUE INDEX `idx_access_tokens_token_hash` ON `access_tokens`(`token_hash`)

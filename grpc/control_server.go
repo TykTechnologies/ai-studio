@@ -3018,6 +3018,8 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			ExpiresAt:      timestamppb.New(token.ExpiresAt),
 			CreatedAt:      timestamppb.New(token.CreatedAt),
 			UpdatedAt:      timestamppb.New(token.UpdatedAt),
+			Grant:          token.Grant,
+			Identity:       token.Identity,
 		}
 		snapshot.AccessTokens = append(snapshot.AccessTokens, pbToken)
 	}

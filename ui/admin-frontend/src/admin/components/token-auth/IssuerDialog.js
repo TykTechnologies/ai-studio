@@ -71,6 +71,8 @@ export const issuerDraft = (issuer) => ({
   request_headers: pairs(issuer?.request_headers),
   ca_bundle: issuer?.ca_bundle || "",
   enabled: issuer ? Boolean(issuer.enabled) : true,
+  // ID-JAGs at AI Studio's OAuth server (contract R5): off unless set.
+  accept_id_jag: Boolean(issuer?.accept_id_jag),
   // User resolution (contract R12): who a verified subject is in Studio.
   jit_provisioning: Boolean(issuer?.jit_provisioning),
   email_claim: issuer?.email_claim || "",
@@ -418,6 +420,17 @@ const IssuerDialog = ({ issuer, onClose, onSaved }) => {
                 </TextField>
               </Box>
             )}
+          </Box>
+
+          <Box data-testid="issuer-id-jag">
+            <FormControlLabel
+              control={<Switch checked={draft.accept_id_jag} onChange={(e) => set("accept_id_jag", e.target.checked)} />}
+              label="Accept ID-JAGs at AI Studio's OAuth server"
+            />
+            <Typography variant="body2" color="text.secondary">
+              An MCP client bound to an Agent App can trade this provider's Identity Assertion JWT Authorization Grant for an
+              AI Studio access token for that Agent, acting for the person it names (the jwt-bearer grant).
+            </Typography>
           </Box>
 
           {text("ca_bundle", "CA bundle (PEM)", {

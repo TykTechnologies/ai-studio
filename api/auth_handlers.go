@@ -21,6 +21,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/corsutil"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthredirect"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
+	tokenauthpkg "github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/edge_management"
@@ -691,15 +692,28 @@ func (a *API) handleRegisterOAuthClient(c *gin.Context) {
 	}
 	// The device grant is not offered here: it is for clients Studio
 	// provisions (znqr.32), not for self-registered ones, whose name is
-	// whatever they chose (device-code phishing, znqr.100).
+	// whatever they chose (device-code phishing, znqr.100). The ID-JAG
+	// (jwt-bearer) grant is, in the Enterprise Edition, to confidential
+	// clients: registering it grants nothing by itself, since the token
+	// endpoint issues ID-JAG tokens only to a client an administrator (or
+	// its owner) has bound to an Agent (znqr.39).
+	registrable := models.OAuthGrantTypesDefault
+	if a.idjagValidator() != nil {
+		registrable = append(slices.Clone(registrable), tokenauthpkg.JWTBearerGrantType)
+	}
 	for _, g := range grantTypes {
-		if !slices.Contains(models.OAuthGrantTypesDefault, g) {
-			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "Unsupported grant type " + strconv.Quote(g) + ". Supported grant types: authorization_code, refresh_token"})
+		if !slices.Contains(registrable, g) {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "Unsupported grant type " + strconv.Quote(g) + ". Supported grant types: " + strings.Join(registrable, ", ")})
 			return
 		}
 	}
-	if !slices.Contains(grantTypes, "authorization_code") {
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "grant_types must include authorization_code: it is how a client gets its first tokens"})
+	idjagClient := slices.Contains(grantTypes, tokenauthpkg.JWTBearerGrantType)
+	if !slices.Contains(grantTypes, "authorization_code") && !idjagClient {
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "grant_types must include authorization_code (or the jwt-bearer grant): it is how a client gets its first tokens"})
+		return
+	}
+	if idjagClient && tokenAuthMethod == "none" {
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "the jwt-bearer grant needs a confidential client: use client_secret_basic or client_secret_post"})
 		return
 	}
 
@@ -1288,9 +1302,11 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 	refreshToken := c.PostForm("refresh_token")
 
 	deviceCode := c.PostForm("device_code")
+	assertion := c.PostForm("assertion")
 
 	deviceGrant := grantType == services.DeviceCodeGrantType && deviceGrantAvailable()
-	if grantType != "authorization_code" && grantType != "refresh_token" && !deviceGrant {
+	idjagGrant := grantType == tokenauthpkg.JWTBearerGrantType && a.idjagValidator() != nil
+	if grantType != "authorization_code" && grantType != "refresh_token" && !deviceGrant && !idjagGrant {
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "unsupported_grant_type", ErrorDescription: "grant_type must be 'authorization_code' or 'refresh_token'"})
 		return
 	}
@@ -1300,7 +1316,12 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		return
 	}
 
-	if deviceGrant {
+	if idjagGrant {
+		if assertion == "" || clientID == "" {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Missing required parameters: assertion, client authentication"})
+			return
+		}
+	} else if deviceGrant {
 		if deviceCode == "" || clientID == "" {
 			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Missing required parameters: device_code, client_id"})
 			return
@@ -1352,6 +1373,9 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		return
 	case services.DeviceCodeGrantType:
 		a.redeemDeviceCode(c, tokens, clientID, deviceCode)
+		return
+	case tokenauthpkg.JWTBearerGrantType:
+		a.redeemIDJAG(c, tokens, client, authMethod, assertion)
 		return
 	}
 
@@ -1748,6 +1772,9 @@ func (a *API) handleOAuthMetadata(c *gin.Context) {
 	if deviceGrantAvailable() {
 		metadata.DeviceAuthorizationEndpoint = resolve("/oauth/device_authorization")
 		metadata.GrantTypesSupported = append(metadata.GrantTypesSupported, services.DeviceCodeGrantType)
+	}
+	if a.idjagValidator() != nil {
+		metadata.GrantTypesSupported = append(metadata.GrantTypesSupported, tokenauthpkg.JWTBearerGrantType)
 	}
 	c.JSON(http.StatusOK, metadata)
 }
