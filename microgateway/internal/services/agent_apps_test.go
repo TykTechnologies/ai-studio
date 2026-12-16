@@ -51,3 +51,43 @@ func TestEdgeSync_AgentApps(t *testing.T) {
 	require.NoError(t, sync.SyncConfiguration(snap))
 	assert.Nil(t, InstalledAgents().Agent(10), "a snapshot without agents leaves none")
 }
+
+// TAS-124: the suspended agent list pushed with the token binding table
+// overrides the snapshot's statuses (a suspension or reactivation within a
+// push, not at the next snapshot) and outlives a snapshot install; without
+// a list (an older control plane) the snapshot's statuses hold.
+func TestAgentStatusOverlay(t *testing.T) {
+	t.Cleanup(func() {
+		InstallAgentStatus(false, nil)
+		installAgentApps(nil)
+	})
+	snapshot := []*pb.AgentAppConfig{
+		{AppId: 10, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingTokenClient, IssuerId: 1, Value: "bot"}}},
+		{AppId: 11, Status: models.AgentStatusSuspended},
+		{AppId: 12, Status: models.AgentStatusRevoked},
+	}
+	installAgentApps(snapshot)
+	bot := agentregistry.Key{Kind: models.AppBindingTokenClient, IssuerID: 1, Value: "bot"}
+	assert.True(t, InstalledAgents().Bound(bot).Usable())
+	assert.Empty(t, AgentStatusHash())
+
+	InstallAgentStatus(true, []uint32{10, 12})
+	assert.False(t, InstalledAgents().Agent(10).Usable(), "suspended by the list")
+	assert.False(t, InstalledAgents().Bound(bot).Usable(), "and so is its token client")
+	assert.NotNil(t, suspendedAgentApp(10))
+	assert.True(t, InstalledAgents().Agent(11).Usable(), "reactivated by the list")
+	assert.Equal(t, models.AgentStatusRevoked, InstalledAgents().Agent(12).Status, "a revoked agent stays revoked")
+	assert.Equal(t, models.AgentStatusActive, snapshot[0].Status, "the snapshot passed in is not changed")
+	require.NotEmpty(t, AgentStatusHash())
+
+	// The next snapshot (older than the list) keeps the list's statuses.
+	installAgentApps(snapshot)
+	assert.False(t, InstalledAgents().Agent(10).Usable())
+	assert.True(t, InstalledAgents().Agent(11).Usable())
+
+	// An older control plane: the snapshot's statuses hold again.
+	InstallAgentStatus(false, nil)
+	assert.True(t, InstalledAgents().Agent(10).Usable())
+	assert.False(t, InstalledAgents().Agent(11).Usable())
+	assert.Empty(t, AgentStatusHash())
+}

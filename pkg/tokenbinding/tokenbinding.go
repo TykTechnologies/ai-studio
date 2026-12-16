@@ -145,3 +145,30 @@ func Apply(current Table, currentHash string, msg *pb.TokenBindingTable) (Table,
 	}
 	return next, nil
 }
+
+// AgentStatus is a namespace's suspended or revoked agent App ids, sorted
+// and without repeats (TokenBindingTable.suspended_agent_apps, TAS-124).
+func AgentStatus(ids []uint32) []uint32 {
+	out := append([]uint32(nil), ids...)
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	n := 0
+	for i, id := range out {
+		if i == 0 || id != out[n-1] {
+			out[n] = id
+			n++
+		}
+	}
+	return out[:n]
+}
+
+// AgentStatusHash is the hash of a suspended agent App list
+// (HeartbeatResponse.agent_status_hash), in any order. It is never empty:
+// an edge that holds no list has "", which differs from every hash.
+func AgentStatusHash(ids []uint32) string {
+	h := sha256.New()
+	h.Write([]byte("agents\n"))
+	for _, id := range AgentStatus(ids) {
+		fmt.Fprintf(h, "%d\n", id)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}

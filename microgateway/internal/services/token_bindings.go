@@ -61,6 +61,16 @@ func (s *TokenBindingStore) Version() uint64 {
 	return s.version
 }
 
+// ApplyAgentStatus holds the suspended agent Apps sent with a table
+// (grpc.AgentStatusSink, TAS-124): the edge's agent registry, which is
+// process-wide (InstallAgentStatus).
+func (s *TokenBindingStore) ApplyAgentStatus(set bool, suspended []uint32) {
+	InstallAgentStatus(set, suspended)
+}
+
+// AgentStatusHash is the hash of the suspended agent Apps held.
+func (s *TokenBindingStore) AgentStatusHash() string { return AgentStatusHash() }
+
 // Lookup returns the App a client is bound to.
 func (s *TokenBindingStore) Lookup(issuerID uint32, tenantID, clientID string) (appID uint32, ok bool) {
 	s.mu.RLock()

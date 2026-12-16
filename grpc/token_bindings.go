@@ -52,7 +52,12 @@ type tokenBindingTables struct {
 type cachedTokenBindings struct {
 	table tokenbinding.Table
 	hash  string
-	at    time.Time
+	// agents is the namespace's suspended or revoked agent Apps
+	// (TokenBindingTable.suspended_agent_apps, TAS-124), agentHash its
+	// hash (HeartbeatResponse.agent_status_hash).
+	agents    []uint32
+	agentHash string
+	at        time.Time
 }
 
 // invalidate drops the cached tables.
@@ -67,43 +72,84 @@ func (c *tokenBindingTables) invalidate() {
 var emptyTokenBindingsHash = tokenbinding.Table{}.Hash()
 
 // namespaceTokenBindings is the table of a namespace (as sent to its edges)
-// and its hash, from the cache or read and cached. An unlicensed
-// namespace's edges get the empty table, like no configuration: checked on
-// every call, as a licensing change drops no cache.
+// and its hash, from the cache or read and cached.
 func (s *ControlServer) namespaceTokenBindings(namespace string) (tokenbinding.Table, string, error) {
+	e, err := s.namespaceTokenState(namespace)
+	return e.table, e.hash, err
+}
+
+// namespaceTokenState is what a namespace's edges are sent on the token
+// binding stream: the table and its hash, and the suspended agent Apps and
+// their hash, from the cache or read and cached. An unlicensed namespace's
+// edges get the empty table, like no configuration (checked on every
+// call, as a licensing change drops no cache), but still the real
+// suspended agent Apps: the list replaces the snapshot's statuses on the
+// edge, so an empty one would reactivate suspended agents.
+func (s *ControlServer) namespaceTokenState(namespace string) (cachedTokenBindings, error) {
 	ns := models.CanonicalNamespace(namespace)
-	if !s.namespaceLicensed(ns) {
-		return tokenbinding.Table{}, emptyTokenBindingsHash, nil
+	e, err := s.readTokenState(ns)
+	if err != nil {
+		return cachedTokenBindings{}, err
 	}
+	if !s.namespaceLicensed(ns) {
+		e.table, e.hash = tokenbinding.Table{}, emptyTokenBindingsHash
+	}
+	return e, nil
+}
+
+// readTokenState is namespaceTokenState before licensing, for a canonical
+// namespace.
+func (s *ControlServer) readTokenState(ns string) (cachedTokenBindings, error) {
 	c := &s.tokenBindingTables
 	c.mu.Lock()
 	if e, ok := c.tables[ns]; ok && time.Since(e.at) < tokenBindingsCacheMaxAge {
 		c.mu.Unlock()
-		return e.table, e.hash, nil
+		return e, nil
 	}
 	gen := c.gen
 	c.mu.Unlock()
 
 	table, err := liveTokenBindings(s.db, ns)
 	if err != nil {
-		return nil, "", err
+		return cachedTokenBindings{}, err
 	}
-	hash := table.Hash()
+	agents, err := suspendedAgentApps(s.db, ns)
+	if err != nil {
+		return cachedTokenBindings{}, err
+	}
+	e := cachedTokenBindings{table: table, hash: table.Hash(), agents: agents, agentHash: tokenbinding.AgentStatusHash(agents), at: time.Now()}
 	c.mu.Lock()
 	if c.gen == gen {
 		if c.tables == nil {
 			c.tables = map[string]cachedTokenBindings{}
 		}
-		c.tables[ns] = cachedTokenBindings{table: table, hash: hash, at: time.Now()}
+		c.tables[ns] = e
 	}
 	c.mu.Unlock()
-	return table, hash, nil
+	return e, nil
+}
+
+// suspendedAgentApps lists the agent Apps a canonical namespace's edges may
+// serve (global Apps and the namespace's own, not deleted) that are
+// suspended or revoked (TAS-124). Suspending one changes the token binding
+// table only when it has a token client, so the list travels with the
+// table on every push: edges refuse its key and tokens with agent_suspended
+// within a push, not at the next snapshot.
+func suspendedAgentApps(db *gorm.DB, namespace string) ([]uint32, error) {
+	var ids []uint32
+	if err := db.Model(&models.App{}).
+		Where("kind = ? AND agent_status <> ?", models.AppKindAgent, models.AgentStatusActive).
+		Where("(namespace = '' OR namespace = ?)", namespace).
+		Pluck("id", &ids).Error; err != nil {
+		return nil, err
+	}
+	return tokenbinding.AgentStatus(ids), nil
 }
 
 // tokenBindingMsgKey names a binding table message: a namespace's table
 // with hash to, in full (from "") or as the delta from the table with hash
 // from.
-type tokenBindingMsgKey struct{ namespace, from, to string }
+type tokenBindingMsgKey struct{ namespace, from, to, agents string }
 
 // tokenBindingMsgs keeps the messages built for one push's edges, which
 // are sent concurrently.
@@ -135,6 +181,8 @@ type edgeTokenBindings struct {
 	mu   sync.Mutex
 	sent tokenbinding.Table // nil: nothing sent yet
 	hash string
+	// agentHash is the hash of the suspended agent Apps sent with it.
+	agentHash string
 	// pushing: a push to this edge is still being sent (pushTokenBindings
 	// sends at most one at a time per edge).
 	pushing atomic.Bool
@@ -238,29 +286,48 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 	tb := &edge.tokenBindings
 	tb.mu.Lock()
 	defer tb.mu.Unlock()
-	table, hash, err := s.namespaceTokenBindings(edge.Namespace)
+	state, err := s.namespaceTokenState(edge.Namespace)
 	if err != nil {
 		return fmt.Errorf("read the token binding table: %w", err)
 	}
-	key := tokenBindingMsgKey{namespace: models.CanonicalNamespace(edge.Namespace), from: tb.hash, to: hash}
+	table, hash := state.table, state.hash
+	key := tokenBindingMsgKey{namespace: models.CanonicalNamespace(edge.Namespace), from: tb.hash, to: hash, agents: state.agentHash}
 	if full || tb.sent == nil {
 		key.from = "" // the full table
-	} else if tb.hash == hash {
+	} else if tb.hash == hash && tb.agentHash == state.agentHash {
 		return nil
 	}
 	msg := msgs.get(key, func() *pb.TokenBindingTable {
+		var m *pb.TokenBindingTable
 		if key.from == "" {
-			return tokenbinding.Full(table)
+			m = tokenbinding.Full(table)
+		} else {
+			// An unchanged table (only the suspended agents changed) is an
+			// empty delta.
+			m = tokenbinding.Delta(tb.sent, tb.hash, table)
 		}
-		return tokenbinding.Delta(tb.sent, tb.hash, table)
+		m.SuspendedAgentApps, m.AgentStatusSet = state.agents, true
+		return m
 	})
 	if err := stream.Send(&pb.ControlMessage{Message: &pb.ControlMessage_TokenBindings{TokenBindings: msg}}); err != nil {
 		// Unknown to us now: the next send is in full.
-		tb.sent, tb.hash = nil, ""
+		tb.sent, tb.hash, tb.agentHash = nil, "", ""
 		return err
 	}
-	tb.sent, tb.hash = table, hash
+	tb.sent, tb.hash, tb.agentHash = table, hash, state.agentHash
 	return nil
+}
+
+// agentStatusHash is the hash of a namespace's suspended agent Apps for a
+// heartbeat response (cached); "" when it cannot be read (the edge then
+// keeps what it holds).
+func (s *ControlServer) agentStatusHash(namespace string) string {
+	e, err := s.namespaceTokenState(namespace)
+	if err != nil {
+		logger.Log.Warn().Err(err).Str("namespace", namespace).Msg("Failed to read the suspended agent Apps for a heartbeat")
+		return ""
+	}
+	return e.agentHash
 }
 
 // tokenBindingHash is the hash of a namespace's table for a heartbeat

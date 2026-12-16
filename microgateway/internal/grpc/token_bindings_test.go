@@ -186,3 +186,47 @@ func TestEdgeClient_AwaitTokenBindings(t *testing.T) {
 		}
 	})
 }
+
+// The suspended agent Apps sent with the table (TAS-124): every message
+// carries the whole list, which the edge holds whether or not the table
+// applies; a heartbeat announcing another list hash asks for the full
+// table, which brings it (a missed delta recovers within a heartbeat); a
+// full table from an older control plane (no list) drops the list, and the
+// snapshot's statuses hold again.
+func TestEdgeClient_SuspendedAgentApps(t *testing.T) {
+	t.Cleanup(func() { services.InstallAgentStatus(false, nil) })
+	c, store, stream := edgeWithTokenBindings(t)
+	table := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: 1}
+	full := tokenbinding.Full(table)
+	full.SuspendedAgentApps, full.AgentStatusSet = []uint32{7}, true
+	require.NoError(t, c.processControlMessage(bindingsMessage(full)))
+	assert.Equal(t, tokenbinding.AgentStatusHash([]uint32{7}), store.AgentStatusHash())
+
+	// A status-only change: an empty delta carrying the new list.
+	delta := tokenbinding.Delta(table, table.Hash(), table)
+	delta.SuspendedAgentApps, delta.AgentStatusSet = []uint32{7, 9}, true
+	require.NoError(t, c.processControlMessage(bindingsMessage(delta)))
+	assert.Equal(t, tokenbinding.AgentStatusHash([]uint32{9, 7}), store.AgentStatusHash())
+	assert.Empty(t, stream.tableRequests())
+
+	// A missed change: the heartbeat's hash differs, so the edge asks for
+	// the full table (the table hash itself matches).
+	held := tokenbinding.AgentStatusHash([]uint32{7, 9})
+	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: store.Hash(), AgentStatusHash: held}))
+	assert.Empty(t, stream.tableRequests(), "the same list: no request")
+	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: store.Hash(), AgentStatusHash: tokenbinding.AgentStatusHash(nil)}))
+	assert.Equal(t, []string{store.Hash()}, stream.tableRequests(), "another list: the full table is asked for")
+	recovered := tokenbinding.Full(table)
+	recovered.AgentStatusSet = true
+	require.NoError(t, c.processControlMessage(bindingsMessage(recovered)))
+	assert.Equal(t, tokenbinding.AgentStatusHash(nil), store.AgentStatusHash())
+	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: store.Hash(), AgentStatusHash: tokenbinding.AgentStatusHash(nil)}))
+	assert.Len(t, stream.tableRequests(), 1, "recovered")
+
+	// An older control plane: no list on the full table, no hash on the
+	// heartbeat.
+	require.NoError(t, c.processControlMessage(bindingsMessage(tokenbinding.Full(table))))
+	assert.Empty(t, store.AgentStatusHash(), "the list is dropped")
+	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: store.Hash()}))
+	assert.Len(t, stream.tableRequests(), 1, "no hash: nothing asked")
+}

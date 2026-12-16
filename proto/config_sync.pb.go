@@ -1065,8 +1065,13 @@ type HeartbeatResponse struct {
 	// The hash of the token binding table for the edge's namespace (TAS-51).
 	// An edge holding another asks for the full table.
 	TokenBindingHash string `protobuf:"bytes,7,opt,name=token_binding_hash,json=tokenBindingHash,proto3" json:"token_binding_hash,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The hash of the namespace's suspended agent Apps
+	// (TokenBindingTable.suspended_agent_apps, tokenbinding.AgentStatusHash;
+	// TAS-124). An edge holding another asks for the full table. Empty from
+	// an older control plane.
+	AgentStatusHash string `protobuf:"bytes,8,opt,name=agent_status_hash,json=agentStatusHash,proto3" json:"agent_status_hash,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *HeartbeatResponse) Reset() {
@@ -1148,6 +1153,13 @@ func (x *HeartbeatResponse) GetTokenBindingHash() string {
 	return ""
 }
 
+func (x *HeartbeatResponse) GetAgentStatusHash() string {
+	if x != nil {
+		return x.AgentStatusHash
+	}
+	return ""
+}
+
 // TokenBinding maps an issuer's client to the App it authenticates as
 // (TAS-51). Only live bindings are sent.
 type TokenBinding struct {
@@ -1223,14 +1235,23 @@ func (x *TokenBinding) GetAppId() uint32 {
 // (sorted entries). A delta applies only to an edge whose table has
 // base_hash; any other edge asks for the full table.
 type TokenBindingTable struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Full          bool                   `protobuf:"varint,1,opt,name=full,proto3" json:"full,omitempty"`                        // bindings is the whole table
-	Bindings      []*TokenBinding        `protobuf:"bytes,2,rep,name=bindings,proto3" json:"bindings,omitempty"`                 // full: every binding; delta: added or changed
-	Removed       []*TokenBinding        `protobuf:"bytes,3,rep,name=removed,proto3" json:"removed,omitempty"`                   // delta only: keys no longer bound
-	BaseHash      string                 `protobuf:"bytes,4,opt,name=base_hash,json=baseHash,proto3" json:"base_hash,omitempty"` // delta only
-	Hash          string                 `protobuf:"bytes,5,opt,name=hash,proto3" json:"hash,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Full     bool                   `protobuf:"varint,1,opt,name=full,proto3" json:"full,omitempty"`                        // bindings is the whole table
+	Bindings []*TokenBinding        `protobuf:"bytes,2,rep,name=bindings,proto3" json:"bindings,omitempty"`                 // full: every binding; delta: added or changed
+	Removed  []*TokenBinding        `protobuf:"bytes,3,rep,name=removed,proto3" json:"removed,omitempty"`                   // delta only: keys no longer bound
+	BaseHash string                 `protobuf:"bytes,4,opt,name=base_hash,json=baseHash,proto3" json:"base_hash,omitempty"` // delta only
+	Hash     string                 `protobuf:"bytes,5,opt,name=hash,proto3" json:"hash,omitempty"`
+	// The agent Apps of the namespace that are suspended or revoked, the
+	// whole list on every full table and delta (TAS-124): an edge refuses
+	// them with agent_suspended within a push, before the next snapshot
+	// brings their status. Not part of hash (agent_status_hash on the
+	// heartbeat covers it), so older edges ignore it.
+	SuspendedAgentApps []uint32 `protobuf:"varint,6,rep,packed,name=suspended_agent_apps,json=suspendedAgentApps,proto3" json:"suspended_agent_apps,omitempty"`
+	// agent_status_set: suspended_agent_apps was filled (an older control
+	// plane leaves it false, and the edge keeps the snapshot's statuses).
+	AgentStatusSet bool `protobuf:"varint,7,opt,name=agent_status_set,json=agentStatusSet,proto3" json:"agent_status_set,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *TokenBindingTable) Reset() {
@@ -1296,6 +1317,20 @@ func (x *TokenBindingTable) GetHash() string {
 		return x.Hash
 	}
 	return ""
+}
+
+func (x *TokenBindingTable) GetSuspendedAgentApps() []uint32 {
+	if x != nil {
+		return x.SuspendedAgentApps
+	}
+	return nil
+}
+
+func (x *TokenBindingTable) GetAgentStatusSet() bool {
+	if x != nil {
+		return x.AgentStatusSet
+	}
+	return false
 }
 
 // TokenBindingTableRequest asks for the full token binding table.
@@ -5891,7 +5926,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	" \x03(\v2?.microgateway.HeartbeatRequest.GuardrailExceptionHitCountsEntryR\x1bguardrailExceptionHitCounts\x1aN\n" +
 	" GuardrailExceptionHitCountsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\rR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01\"\xa5\x02\n" +
+	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01\"\xd1\x02\n" +
 	"\x11HeartbeatResponse\x12\"\n" +
 	"\facknowledged\x18\x01 \x01(\bR\facknowledged\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12*\n" +
@@ -5900,18 +5935,21 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x11expected_checksum\x18\x05 \x01(\tR\x10expectedChecksum\x12\x1c\n" +
 	"\n" +
 	"is_in_sync\x18\x06 \x01(\bR\bisInSync\x12,\n" +
-	"\x12token_binding_hash\x18\a \x01(\tR\x10tokenBindingHash\"|\n" +
+	"\x12token_binding_hash\x18\a \x01(\tR\x10tokenBindingHash\x12*\n" +
+	"\x11agent_status_hash\x18\b \x01(\tR\x0fagentStatusHash\"|\n" +
 	"\fTokenBinding\x12\x1b\n" +
 	"\tissuer_id\x18\x01 \x01(\rR\bissuerId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tclient_id\x18\x03 \x01(\tR\bclientId\x12\x15\n" +
-	"\x06app_id\x18\x04 \x01(\rR\x05appId\"\xc6\x01\n" +
+	"\x06app_id\x18\x04 \x01(\rR\x05appId\"\xa2\x02\n" +
 	"\x11TokenBindingTable\x12\x12\n" +
 	"\x04full\x18\x01 \x01(\bR\x04full\x126\n" +
 	"\bbindings\x18\x02 \x03(\v2\x1a.microgateway.TokenBindingR\bbindings\x124\n" +
 	"\aremoved\x18\x03 \x03(\v2\x1a.microgateway.TokenBindingR\aremoved\x12\x1b\n" +
 	"\tbase_hash\x18\x04 \x01(\tR\bbaseHash\x12\x12\n" +
-	"\x04hash\x18\x05 \x01(\tR\x04hash\".\n" +
+	"\x04hash\x18\x05 \x01(\tR\x04hash\x120\n" +
+	"\x14suspended_agent_apps\x18\x06 \x03(\rR\x12suspendedAgentApps\x12(\n" +
+	"\x10agent_status_set\x18\a \x01(\bR\x0eagentStatusSet\".\n" +
 	"\x18TokenBindingTableRequest\x12\x12\n" +
 	"\x04hash\x18\x01 \x01(\tR\x04hash\"k\n" +
 	"\x19EdgeUnregistrationRequest\x12\x17\n" +

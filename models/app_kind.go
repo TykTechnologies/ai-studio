@@ -3,6 +3,7 @@ package models
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -123,7 +124,7 @@ func ValidateAgentStatus(s string) error {
 var ErrAgentRevoked = errors.New("this agent is revoked: create a new agent instead")
 
 // SetAgentStatus moves an agent App to status: active and suspended swap,
-// and revoked is final. It writes only agent_status.
+// and revoked is final. It writes agent_status and updated_at.
 func SetAgentStatus(db *gorm.DB, appID uint, status string) error {
 	if err := ValidateAgentStatus(status); err != nil {
 		return err
@@ -138,7 +139,10 @@ func SetAgentStatus(db *gorm.DB, appID uint, status string) error {
 	if app.AgentStatus == AgentStatusRevoked && status != AgentStatusRevoked {
 		return ErrAgentRevoked
 	}
-	return db.Model(&App{}).Where("id = ?", appID).UpdateColumn("agent_status", status).Error
+	// updated_at moves with the status (e3gb): the edges' incremental
+	// credential sync reads Apps changed since its watermark.
+	return db.Model(&App{}).Where("id = ?", appID).
+		UpdateColumns(map[string]interface{}{"agent_status": status, "updated_at": time.Now()}).Error
 }
 
 // BackfillAppKinds gives the Apps written before kinds existed theirs:

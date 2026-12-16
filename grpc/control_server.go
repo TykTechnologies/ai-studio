@@ -1003,6 +1003,7 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 								IsInSync:         isInSync,
 								RequestFullSync:  requestFullSync,
 								TokenBindingHash: s.tokenBindingHash(edgeConnection.Namespace),
+								AgentStatusHash:  s.agentStatusHash(edgeConnection.Namespace),
 							},
 						},
 					}

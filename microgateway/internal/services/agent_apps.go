@@ -2,10 +2,13 @@ package services
 
 import (
 	"strconv"
+	"sync"
 	"sync/atomic"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"google.golang.org/protobuf/proto"
 )
@@ -15,11 +18,85 @@ import (
 // installed after each apply (an edge restarted without a control plane
 // applies its stored snapshot again, which installs it again).
 
-// installedAgents is the agent registry of the snapshot last applied.
+// installedAgents is the agent registry of the snapshot last applied, with
+// the statuses of the suspended agent list last pushed (TAS-124) when there
+// is one.
 var installedAgents atomic.Pointer[agentregistry.Registry]
+
+// agentState is what the installed registry is built from: the snapshot's
+// agent Apps, and the suspended agent Apps the control plane pushes with
+// the token binding table (statusSet false: none pushed, or an older
+// control plane, and the snapshot's statuses hold). The list comes within
+// about a second of a change, the snapshot only with the next push of the
+// configuration, so the list's statuses win and outlive a snapshot
+// install. Process-wide, like the registry.
+var agentState struct {
+	mu         sync.Mutex
+	snapshot   []*pb.AgentAppConfig
+	statusSet  bool
+	suspended  map[uint32]bool
+	statusHash string // tokenbinding.AgentStatusHash of the list; "" when none is held
+}
 
 // installAgentApps holds a snapshot's agent Apps.
 func installAgentApps(cfgs []*pb.AgentAppConfig) {
+	agentState.mu.Lock()
+	defer agentState.mu.Unlock()
+	agentState.snapshot = cfgs
+	rebuildAgentsLocked()
+}
+
+// InstallAgentStatus holds the suspended agent Apps the control plane sent
+// with a token binding table (TokenBindingTable.suspended_agent_apps): an
+// agent App listed is refused with agent_suspended, and one not listed is
+// served, whatever the snapshot says. set false (a full table from an
+// older control plane) drops the list: the snapshot's statuses hold again.
+func InstallAgentStatus(set bool, suspended []uint32) {
+	agentState.mu.Lock()
+	defer agentState.mu.Unlock()
+	agentState.statusSet = set
+	agentState.suspended, agentState.statusHash = nil, ""
+	if set {
+		agentState.suspended = make(map[uint32]bool, len(suspended))
+		for _, id := range suspended {
+			agentState.suspended[id] = true
+		}
+		agentState.statusHash = tokenbinding.AgentStatusHash(suspended)
+	}
+	rebuildAgentsLocked()
+}
+
+// AgentStatusHash is the hash of the suspended agent list held ("" when
+// none is), compared with HeartbeatResponse.agent_status_hash.
+func AgentStatusHash() string {
+	agentState.mu.Lock()
+	defer agentState.mu.Unlock()
+	return agentState.statusHash
+}
+
+// rebuildAgentsLocked installs the registry of agentState.
+func rebuildAgentsLocked() {
+	cfgs := agentState.snapshot
+	if agentState.statusSet {
+		cfgs = make([]*pb.AgentAppConfig, 0, len(agentState.snapshot))
+		for _, c := range agentState.snapshot {
+			if c == nil {
+				continue
+			}
+			suspended := agentState.suspended[c.AppId]
+			if suspended == (c.Status != models.AgentStatusActive) {
+				cfgs = append(cfgs, c)
+				continue
+			}
+			c = proto.Clone(c).(*pb.AgentAppConfig)
+			if suspended {
+				c.Status = models.AgentStatusSuspended
+			} else {
+				c.Status = models.AgentStatusActive
+			}
+			cfgs = append(cfgs, c)
+		}
+	}
 	installedAgents.Store(agentregistry.New(cfgs))
 }
 

@@ -509,6 +509,17 @@ type TokenBindingSink interface {
 	Apply(*pb.TokenBindingTable) error
 }
 
+// AgentStatusSink is a TokenBindingSink that also holds the suspended agent
+// Apps the control plane sends with the table (TAS-124,
+// services.TokenBindingStore).
+type AgentStatusSink interface {
+	// ApplyAgentStatus holds the list of a table message (set false: the
+	// message carried none).
+	ApplyAgentStatus(set bool, suspended []uint32)
+	// AgentStatusHash is the hash of the list held, "" when none is.
+	AgentStatusHash() string
+}
+
 // SetTokenBindings makes the edge keep sink's token binding table current:
 // it applies the tables and deltas the control plane sends, and asks for
 // the full table when a delta does not apply or a heartbeat announces
@@ -530,6 +541,12 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 	sink := c.tokenBindingSink()
 	if sink == nil || msg == nil {
 		return nil
+	}
+	// The suspended agent list is whole in every message, so it holds
+	// whether or not the table applies. A full table without one comes
+	// from an older control plane: the snapshot's statuses hold again.
+	if as, ok := sink.(AgentStatusSink); ok && (msg.AgentStatusSet || msg.Full) {
+		as.ApplyAgentStatus(msg.AgentStatusSet, msg.SuspendedAgentApps)
 	}
 	err := sink.Apply(msg)
 	if err == nil && msg.Full {
@@ -1170,10 +1187,21 @@ func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) e
 
 	// A control plane that sends a token binding hash this edge does not
 	// hold: the edge missed a change, and asks for the full table.
-	if sink := c.tokenBindingSink(); sink != nil && resp.TokenBindingHash != "" && resp.TokenBindingHash != sink.Hash() {
-		log.Info().Str("expected", resp.TokenBindingHash).Str("held", sink.Hash()).Msg("Token binding table differs from the control plane's; asking for the full table")
-		if err := c.requestTokenBindings(sink.Hash()); err != nil {
-			log.Warn().Err(err).Msg("Failed to ask for the token binding table; asking again at the next heartbeat")
+	// The same for the suspended agent Apps sent with the table (TAS-124):
+	// an edge that missed a push asks for the full table, which carries
+	// them. An older control plane sends no hash.
+	if sink := c.tokenBindingSink(); sink != nil {
+		tableDiffers := resp.TokenBindingHash != "" && resp.TokenBindingHash != sink.Hash()
+		agentsDiffer := false
+		if as, ok := sink.(AgentStatusSink); ok && resp.AgentStatusHash != "" && resp.AgentStatusHash != as.AgentStatusHash() {
+			agentsDiffer = true
+		}
+		if tableDiffers || agentsDiffer {
+			log.Info().Str("expected", resp.TokenBindingHash).Str("held", sink.Hash()).Bool("agent_status_differs", agentsDiffer).
+				Msg("Token binding table or suspended agents differ from the control plane's; asking for the full table")
+			if err := c.requestTokenBindings(sink.Hash()); err != nil {
+				log.Warn().Err(err).Msg("Failed to ask for the token binding table; asking again at the next heartbeat")
+			}
 		}
 	}
 
