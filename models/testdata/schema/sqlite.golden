@@ -1096,6 +1096,16 @@ TABLE llm_chat_records
   column `price_multiplier` real
   column `request_id` text
   column `source` text
+  column `streaming` numeric
+  column `ttft_ms` integer
+  column `first_answer_ms` integer
+  column `provider_ttft_ms` integer
+  column `provider_ms` integer
+  column `generation_ms` integer
+  column `overhead_auth_ms` integer
+  column `overhead_filters_ms` integer
+  column `overhead_translate_ms` integer
+  column `overhead_response_ms` integer
   index CREATE INDEX `idx_llm_chat_records_app_time` ON `llm_chat_records`(`app_id`,`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_deleted_at` ON `llm_chat_records`(`deleted_at`)
   index CREATE INDEX `idx_llm_chat_records_kind_time` ON `llm_chat_records`(`request_kind`,`time_stamp`)
@@ -1686,6 +1696,43 @@ TABLE pending_o_auth_requests
   autoindex origin=pk unique=1 (id)
   index CREATE INDEX `idx_pending_o_auth_requests_deleted_at` ON `pending_o_auth_requests`(`deleted_at`)
   index CREATE UNIQUE INDEX `idx_pending_o_auth_requests_id` ON `pending_o_auth_requests`(`id`)
+TABLE performance_rollup_hours
+  column `llm_id` integer
+  column `model` text
+  column `hour` datetime
+  column `streaming` numeric
+  column `bucket_version` integer NOT NULL DEFAULT 1
+  column `requests` integer NOT NULL DEFAULT 0
+  column `attempts` integer NOT NULL DEFAULT 0
+  column `provider_errors` integer NOT NULL DEFAULT 0
+  column `rate_limited` integer NOT NULL DEFAULT 0
+  column `timeouts` integer NOT NULL DEFAULT 0
+  column `metrics` text
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`llm_id`,`model`,`hour`,`streaming`)
+  autoindex origin=pk unique=1 (llm_id, model, hour, streaming)
+  index CREATE INDEX `idx_performance_rollup_hours_hour` ON `performance_rollup_hours`(`hour`)
+TABLE performance_rollup_state
+  column `id` integer
+  column `chat_cursor_id` integer NOT NULL DEFAULT 0
+  column `log_cursor_id` integer NOT NULL DEFAULT 0
+  column `backfill_from` datetime
+  column `backfill_done_at` datetime
+  column `timings_recorded_from` datetime
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`id`)
+TABLE performance_router_hours
+  column `router_kind` text
+  column `router_id` integer
+  column `llm_id` integer
+  column `model` text
+  column `hour` datetime
+  column `attempts` integer NOT NULL DEFAULT 0
+  column `provider_errors` integer NOT NULL DEFAULT 0
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`router_kind`,`router_id`,`llm_id`,`model`,`hour`)
+  autoindex origin=pk unique=1 (router_kind, router_id, llm_id, model, hour)
+  index CREATE INDEX `idx_performance_router_hours_hour` ON `performance_router_hours`(`hour`)
 TABLE plugin_config_schemas
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -2002,6 +2049,9 @@ TABLE proxy_logs
   column `client_request_id` text
   column `blocked` numeric
   column `block_type` text DEFAULT ""
+  column `requested_model` text
+  column `gateway_refused` numeric
+  column `router_id` integer
   index CREATE INDEX `idx_proxy_logs_app_code_time` ON `proxy_logs`(`app_id`,`response_code`,`time_stamp`)
   index CREATE INDEX `idx_proxy_logs_app_time` ON `proxy_logs`(`app_id`,`time_stamp`)
   index CREATE INDEX `idx_proxy_logs_code` ON `proxy_logs`(`response_code`)

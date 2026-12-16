@@ -186,6 +186,10 @@ func InitModels(db *gorm.DB) error {
 		&SpendAnomalyOutbox{},
 		&SpendAnomalyMute{},
 		&SpendAnomalySettings{},
+		// LLM performance analytics (TAS-135, performance_rollup.go)
+		&PerformanceRollupHour{},
+		&PerformanceRouterHour{},
+		&PerformanceRollupState{},
 		// Projects (Enterprise; tables exist in CE, unused; project.go)
 		&Project{},
 		&ProjectAsset{},

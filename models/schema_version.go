@@ -306,7 +306,17 @@ const (
 	// 69: device_authorizations (new table, additive): RFC 8628 device
 	//     authorizations, codes held as keyed hashes only
 	//     (midsommar-clean-znqr.30). Older code ignores the table.
-	SchemaVersion          = 69
+	// 70: LLM performance analytics (TAS-135, midsommar-clean-yve1.3):
+	//     llm_chat_records streaming, ttft_ms, first_answer_ms,
+	//     provider_ttft_ms, provider_ms, generation_ms, overhead_auth_ms,
+	//     overhead_filters_ms, overhead_translate_ms and
+	//     overhead_response_ms (nullable, NULL = not measured),
+	//     proxy_logs requested_model, gateway_refused and
+	//     router_id (nullable), and
+	//     performance_rollup_hours, performance_router_hours and
+	//     performance_rollup_state (new tables; additive). Older code
+	//     ignores them.
+	SchemaVersion          = 70
 	MinReaderSchemaVersion = 66
 )
 
