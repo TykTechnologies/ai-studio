@@ -20,8 +20,8 @@ type Agent struct {
 	Name      string
 	AgentType string
 	Status    string
-	// MinAssurance travels with the agent but is not enforced here: the
-	// assurance check is midsommar-clean-znqr.37.
+	// MinAssurance is the agent's own minimum assurance; Apply puts it on
+	// the identity and the proxy enforces it (midsommar-clean-znqr.37).
 	MinAssurance string
 }
 
@@ -211,6 +211,7 @@ func Apply(id *authidentity.Identity, agent *Agent, header http.Header) {
 	}
 	id.AgentID = strconv.FormatUint(uint64(agent.AppID), 10)
 	id.AgentName = agent.Name
+	id.AgentMinAssurance = authidentity.Assurance(agent.MinAssurance)
 	if agent.AgentType != "" {
 		id.ApplySources(authidentity.Sources{Registry: &authidentity.AgentType{ID: agent.AgentType}, Header: header})
 	}

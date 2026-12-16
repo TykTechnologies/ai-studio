@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -60,4 +61,13 @@ func TestConvertPBLLMToDatabase_VendorEndUserID(t *testing.T) {
 	p := &GRPCProvider{}
 	assert.True(t, p.convertPBLLMToDatabase(&pb.LLMConfig{Id: 1, Name: "on", VendorEndUserId: true}).VendorEndUserID)
 	assert.False(t, p.convertPBLLMToDatabase(&pb.LLMConfig{Id: 2, Name: "off"}).VendorEndUserID)
+}
+
+// TAS-123: the LLM's identity requirements reach the edge database.
+func TestConvertPBLLMToDatabase_IdentityRequirements(t *testing.T) {
+	p := &GRPCProvider{}
+	got := p.convertPBLLMToDatabase(&pb.LLMConfig{Id: 1, Name: "req",
+		IdentityRequirements: &pb.IdentityRequirements{MinAssurance: "jwt", MaxDelegationDepth: 1}})
+	assert.Equal(t, database.IdentityRequirements{MinAssurance: "jwt", MaxDelegationDepth: 1}, got.IdentityRequirements)
+	assert.Equal(t, database.IdentityRequirements{}, p.convertPBLLMToDatabase(&pb.LLMConfig{Id: 2, Name: "none"}).IdentityRequirements)
 }

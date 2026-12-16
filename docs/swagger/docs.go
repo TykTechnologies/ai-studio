@@ -13021,6 +13021,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
+                    "409": {
+                        "description": "Identity requirements: Microgateways that would receive the resource cannot enforce them",
+                        "schema": {
+                            "$ref": "#/definitions/api.IdentityRequirementsEdgesError"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -13511,6 +13517,12 @@ const docTemplate = `{
                         "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Identity requirements: Microgateways that would receive the resource cannot enforce them",
+                        "schema": {
+                            "$ref": "#/definitions/api.IdentityRequirementsEdgesError"
                         }
                     },
                     "500": {
@@ -18131,6 +18143,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
+                    "409": {
+                        "description": "Identity requirements: Microgateways that would receive the resource cannot enforce them",
+                        "schema": {
+                            "$ref": "#/definitions/api.IdentityRequirementsEdgesError"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -18732,6 +18750,12 @@ const docTemplate = `{
                         "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Identity requirements: Microgateways that would receive the resource cannot enforce them",
+                        "schema": {
+                            "$ref": "#/definitions/api.IdentityRequirementsEdgesError"
                         }
                     },
                     "500": {
@@ -39623,6 +39647,14 @@ const docTemplate = `{
                                 "icon": {
                                     "type": "string"
                                 },
+                                "identity_requirements": {
+                                    "description": "IdentityRequirements are what a request to this datasource\nneeds (Enterprise; TAS-123). Absent keeps the stored ones, on\nPUT by external_id too; {} clears them.",
+                                    "allOf": [
+                                        {
+                                            "$ref": "#/definitions/models.IdentityRequirements"
+                                        }
+                                    ]
+                                },
                                 "long_description": {
                                     "type": "string"
                                 },
@@ -39724,6 +39756,14 @@ const docTemplate = `{
                         },
                         "icon": {
                             "type": "string"
+                        },
+                        "identity_requirements": {
+                            "description": "IdentityRequirements are what a request to the datasource needs\n(Enterprise; TAS-123).",
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/models.IdentityRequirements"
+                                }
+                            ]
                         },
                         "long_description": {
                             "type": "string"
@@ -40997,6 +41037,31 @@ const docTemplate = `{
                 }
             }
         },
+        "api.IdentityRequirementsEdgesError": {
+            "type": "object",
+            "properties": {
+                "edges": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.OlderProjectEdge"
+                    }
+                },
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "detail": {
+                                "type": "string"
+                            },
+                            "title": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "api.LLMInput": {
             "description": "LLM input model",
             "type": "object",
@@ -41057,6 +41122,14 @@ const docTemplate = `{
                                     "description": "Governed metadata (Enterprise). nil = untouched; {} = clear.",
                                     "type": "object",
                                     "additionalProperties": true
+                                },
+                                "identity_requirements": {
+                                    "description": "IdentityRequirements are what a request to this LLM needs\n(Enterprise; TAS-123): min_assurance, require_subject,\nmax_delegation_depth, required_acr. Absent keeps the stored\nones, on PUT by external_id too; {} clears them.",
+                                    "allOf": [
+                                        {
+                                            "$ref": "#/definitions/models.IdentityRequirements"
+                                        }
+                                    ]
                                 },
                                 "logo_url": {
                                     "type": "string"
@@ -41186,6 +41259,9 @@ const docTemplate = `{
                         },
                         "has_api_key": {
                             "type": "boolean"
+                        },
+                        "identity_requirements": {
+                            "$ref": "#/definitions/models.IdentityRequirements"
                         },
                         "logo_url": {
                             "type": "string"
@@ -47979,6 +48055,27 @@ const docTemplate = `{
                 "ExportStatusFailed",
                 "ExportStatusExpired"
             ]
+        },
+        "models.IdentityRequirements": {
+            "type": "object",
+            "properties": {
+                "max_delegation_depth": {
+                    "description": "MaxDelegationDepth caps the delegation depth; 0 is no cap.",
+                    "type": "integer"
+                },
+                "min_assurance": {
+                    "description": "MinAssurance is the lowest assurance level accepted: key, jwt,\ndelegated or attested; empty is none.",
+                    "type": "string"
+                },
+                "require_subject": {
+                    "description": "RequireSubject is none (or empty), verified or verified_or_asserted.",
+                    "type": "string"
+                },
+                "required_acr": {
+                    "description": "RequiredACR are the subject acr values accepted, space-separated (any\none); empty is none. A subject without one is challenged (RFC 9470).",
+                    "type": "string"
+                }
+            }
         },
         "models.LLMFailover": {
             "type": "object",

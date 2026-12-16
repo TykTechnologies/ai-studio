@@ -79,6 +79,11 @@ type LLM struct {
 	// LLM's upstream; by default it is sent (Q11).
 	TracingPropagationOptOut bool `json:"tracing_propagation_opt_out" gorm:"not null;default:false"`
 
+	// IdentityRequirements are the identity a request to this LLM needs
+	// (min_assurance, require_subject, max_delegation_depth, required_acr;
+	// TAS-123).
+	IdentityRequirements
+
 	// VendorEndUserID makes the gateway set the vendor's end-user field
 	// (OpenAI safety_identifier, Anthropic metadata.user_id) to a keyed hash
 	// of who the request is for, replacing any value the client sent (TAS-84
@@ -156,6 +161,9 @@ func (l *LLM) BeforeSave(tx *gorm.DB) error {
 			return err
 		}
 		return nil
+	}
+	if err := l.ValidateIdentityRequirements(); err != nil {
+		return err
 	}
 	if err := checkLLMSlug(hookDB(tx), l); err != nil {
 		return err

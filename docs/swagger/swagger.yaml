@@ -1946,6 +1946,13 @@ definitions:
                 type: object
               icon:
                 type: string
+              identity_requirements:
+                allOf:
+                - $ref: '#/definitions/models.IdentityRequirements'
+                description: |-
+                  IdentityRequirements are what a request to this datasource
+                  needs (Enterprise; TAS-123). Absent keeps the stored ones, on
+                  PUT by external_id too; {} clears them.
               long_description:
                 type: string
               name:
@@ -2019,6 +2026,12 @@ definitions:
             type: boolean
           icon:
             type: string
+          identity_requirements:
+            allOf:
+            - $ref: '#/definitions/models.IdentityRequirements'
+            description: |-
+              IdentityRequirements are what a request to the datasource needs
+              (Enterprise; TAS-123).
           long_description:
             type: string
           managed_by:
@@ -2929,6 +2942,22 @@ definitions:
       updated_at:
         type: string
     type: object
+  api.IdentityRequirementsEdgesError:
+    properties:
+      edges:
+        items:
+          $ref: '#/definitions/services.OlderProjectEdge'
+        type: array
+      errors:
+        items:
+          properties:
+            detail:
+              type: string
+            title:
+              type: string
+          type: object
+        type: array
+    type: object
   api.LLMInput:
     description: LLM input model
     properties:
@@ -2977,6 +3006,14 @@ definitions:
                 description: Governed metadata (Enterprise). nil = untouched; {} =
                   clear.
                 type: object
+              identity_requirements:
+                allOf:
+                - $ref: '#/definitions/models.IdentityRequirements'
+                description: |-
+                  IdentityRequirements are what a request to this LLM needs
+                  (Enterprise; TAS-123): min_assurance, require_subject,
+                  max_delegation_depth, required_acr. Absent keeps the stored
+                  ones, on PUT by external_id too; {} clears them.
               logo_url:
                 type: string
               long_description:
@@ -3083,6 +3120,8 @@ definitions:
             type: array
           has_api_key:
             type: boolean
+          identity_requirements:
+            $ref: '#/definitions/models.IdentityRequirements'
           logo_url:
             type: string
           long_description:
@@ -7987,6 +8026,25 @@ definitions:
     - ExportStatusCompleted
     - ExportStatusFailed
     - ExportStatusExpired
+  models.IdentityRequirements:
+    properties:
+      max_delegation_depth:
+        description: MaxDelegationDepth caps the delegation depth; 0 is no cap.
+        type: integer
+      min_assurance:
+        description: |-
+          MinAssurance is the lowest assurance level accepted: key, jwt,
+          delegated or attested; empty is none.
+        type: string
+      require_subject:
+        description: RequireSubject is none (or empty), verified or verified_or_asserted.
+        type: string
+      required_acr:
+        description: |-
+          RequiredACR are the subject acr values accepted, space-separated (any
+          one); empty is none. A subject without one is challenged (RFC 9470).
+        type: string
+    type: object
   models.LLMFailover:
     properties:
       targets:
@@ -20434,6 +20492,11 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: 'Identity requirements: Microgateways that would receive the
+            resource cannot enforce them'
+          schema:
+            $ref: '#/definitions/api.IdentityRequirementsEdgesError'
         "500":
           description: Internal Server Error
           schema:
@@ -20529,6 +20592,11 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: 'Identity requirements: Microgateways that would receive the
+            resource cannot enforce them'
+          schema:
+            $ref: '#/definitions/api.IdentityRequirementsEdgesError'
         "500":
           description: Internal Server Error
           schema:
@@ -23781,6 +23849,11 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: 'Identity requirements: Microgateways that would receive the
+            resource cannot enforce them'
+          schema:
+            $ref: '#/definitions/api.IdentityRequirementsEdgesError'
         "500":
           description: Internal Server Error
           schema:
@@ -23876,6 +23949,11 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: 'Identity requirements: Microgateways that would receive the
+            resource cannot enforce them'
+          schema:
+            $ref: '#/definitions/api.IdentityRequirementsEdgesError'
         "500":
           description: Internal Server Error
           schema:

@@ -87,6 +87,19 @@ message LLMConfig {
   // request's subject, replacing any client value. Edges released before it
   // ignore the field and send request bodies as written.
   bool vendor_end_user_id = 41;
+
+  // The identity a request to this LLM needs (TAS-123); absent when none.
+  // Edges released before it ignore the field and do not enforce it.
+  IdentityRequirements identity_requirements = 42;
+}
+
+// IdentityRequirements are a resource's identity requirements (identity
+// contract section 5; models.IdentityRequirements).
+message IdentityRequirements {
+  string min_assurance = 1;        // key, jwt, delegated, attested; empty is none
+  string require_subject = 2;      // none (or empty), verified, verified_or_asserted
+  int32 max_delegation_depth = 3;  // 0 is no cap
+  string required_acr = 4;         // space-separated acr values; empty is none
 }
 
 // RateLimitRule is one rate-limit rule of an LLM (pkg/ratelimit.Rule).
@@ -410,6 +423,7 @@ message DatasourceConfig {
   bool embed_allow_internal_host = 26;
 
   EndpointTokenAuthConfig token_auth = 27; // Token authentication (TAS-51); absent when off
+  IdentityRequirements identity_requirements = 28; // TAS-123; absent when none
 }
 
 // OAuthClientConfig represents an OAuth 2.0 client (synced to edges for MCP auth)
@@ -537,8 +551,8 @@ message AgentAppConfig {
   uint32 app_id = 1;
   string agent_type = 2;    // the registry's agent type ("" = none)
   string status = 3;        // active | suspended | revoked
-  // key | jwt | delegated | attested ("" = none). Carried, not yet
-  // enforced: the assurance check is midsommar-clean-znqr.37.
+  // key | jwt | delegated | attested ("" = none): the agent's own
+  // minimum assurance, enforced on its requests (midsommar-clean-znqr.37).
   string min_assurance = 4;
   repeated AgentBindingConfig bindings = 5;
   string name = 6;          // the App's name (tyk.identity.agent.name)

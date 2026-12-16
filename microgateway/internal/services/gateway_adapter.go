@@ -948,6 +948,7 @@ func (a *GatewayServiceAdapter) convertDatabaseLLMToModel(dbLLM *database.LLM) m
 		TracingPropagationOptOut:     dbLLM.TracingPropagationOptOut,
 		VendorEndUserID:              dbLLM.VendorEndUserID,
 		AllowInternalHost:            dbLLM.AllowInternalHost,
+		IdentityRequirements:         identityRequirementsModel(dbLLM.IdentityRequirements),
 	}
 
 	log.Debug().
@@ -1184,7 +1185,18 @@ func (a *GatewayServiceAdapter) convertDatabaseDatasourceToModel(dbDS *database.
 		Namespace:        dbDS.Namespace,
 		TracingContentModeMax: dbDS.TracingContentModeMax,
 		AllowInternalHost:     dbDS.AllowInternalHost,
+		IdentityRequirements:  identityRequirementsModel(dbDS.IdentityRequirements),
 	}
 	ds.Embedder = embedder
 	return ds
+}
+// identityRequirementsModel is an edge LLM's or datasource's identity
+// requirements as the proxy reads them (TAS-123).
+func identityRequirementsModel(r database.IdentityRequirements) models.IdentityRequirements {
+	return models.IdentityRequirements{
+		MinAssurance:       r.MinAssurance,
+		RequireSubject:     r.RequireSubject,
+		MaxDelegationDepth: r.MaxDelegationDepth,
+		RequiredACR:        r.RequiredACR,
+	}
 }

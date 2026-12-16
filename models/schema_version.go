@@ -321,7 +321,11 @@ const (
 	//     with issuer_key) and token_issuers jit_provisioning, email_claim, name_claim,
 	//     groups_claim (defaulted), group_mapping and default_group_id
 	//     (nullable); additive. Older code ignores them.
-	SchemaVersion          = 71
+	// 72: llms and datasources gain min_assurance, require_subject,
+	//     max_delegation_depth and required_acr (all defaulted to require
+	//     nothing; midsommar-clean-znqr.37, TAS-123; additive). Older code
+	//     ignores them and does not enforce them.
+	SchemaVersion          = 72
 	MinReaderSchemaVersion = 66
 )
 

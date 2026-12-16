@@ -110,6 +110,7 @@ func TestDatasourceWithSecretReference(t *testing.T) {
 				TracingContentModeMax *string `json:"tracing_content_mode_max,omitempty"`
 				GovernedMetadata *map[string]interface{} `json:"governed_metadata,omitempty"`
 				AllowInternalHost *bool `json:"allow_internal_host,omitempty"`
+				IdentityRequirements *models.IdentityRequirements `json:"identity_requirements,omitempty"`
 			} `json:"attributes"`
 		}{
 			Type: "datasources",
@@ -136,6 +137,7 @@ func TestDatasourceWithSecretReference(t *testing.T) {
 				TracingContentModeMax *string `json:"tracing_content_mode_max,omitempty"`
 				GovernedMetadata *map[string]interface{} `json:"governed_metadata,omitempty"`
 				AllowInternalHost *bool `json:"allow_internal_host,omitempty"`
+				IdentityRequirements *models.IdentityRequirements `json:"identity_requirements,omitempty"`
 			}{
 				Name:             "Test Datasource",
 				ShortDescription: "Test datasource with secret refs",

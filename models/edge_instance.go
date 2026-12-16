@@ -79,6 +79,14 @@ const EdgeCapabilityProjects = "projects_v1"
 // personal_keys_unavailable (DESIGN section 9).
 const EdgeCapabilityPersonalKeys = "personal_keys_v1"
 
+// EdgeCapabilityIdentityRequirements: the edge reads the identity
+// requirements of LLMs and datasources (TAS-123) and never serves a request
+// that falls short of them (an edge without the Enterprise enforcement
+// refuses every request to a resource that has any). The hub refuses to
+// set identity requirements on a resource while an edge that would receive
+// it does not report this: older edges ignore them.
+const EdgeCapabilityIdentityRequirements = "identity_requirements_enforced"
+
 // HasCapability reports whether the edge listed capability in its last
 // registration's metadata. Registration replaces the metadata, so an edge
 // downgraded to a release without it no longer reports it.

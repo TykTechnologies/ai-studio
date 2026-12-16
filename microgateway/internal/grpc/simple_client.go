@@ -344,9 +344,12 @@ func (c *SimpleEdgeClient) registerWithControl() error {
 // edges in a namespace serving project Apps that lack projects_v1, or that
 // lack personal_keys_v1: personal keys resolve only from the credential
 // sync, so only an edge running full credential sync (EDGE_CREDENTIAL_SYNC=
-// full on an Enterprise build) reports it.
+// full on an Enterprise build) reports it. Every edge reports
+// identity_requirements_enforced: it refuses a request that falls short of a
+// resource's identity requirements, or, without the Enterprise enforcement,
+// every request to a resource that has any.
 func edgeCapabilities(cfg *config.Config) string {
-	caps := []string{models.EdgeCapabilityProjects}
+	caps := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements}
 	if cfg != nil && services.FullCredentialSyncConfigured(cfg.HubSpoke) {
 		caps = append(caps, models.EdgeCapabilityPersonalKeys)
 	}

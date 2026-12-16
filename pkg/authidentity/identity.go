@@ -33,6 +33,10 @@ type Identity struct {
 	// AgentName is the resolved Agent's name (the agent App's), for
 	// tyk.identity.agent.name; not part of the contract's JSON shape.
 	AgentName string
+	// AgentMinAssurance is the resolved Agent's own minimum assurance (the
+	// agent App's min_assurance); empty is none. Enforced with the
+	// resource's requirements; not part of the contract's JSON shape.
+	AgentMinAssurance Assurance
 	// Claims are the auth plugin's claims (or native token auth's), for
 	// post-auth plugins and audit. ClaimActor among them is also the actor.
 	Claims map[string]string

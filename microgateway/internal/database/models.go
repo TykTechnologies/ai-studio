@@ -99,6 +99,9 @@ type LLM struct {
 	// VendorEndUserID is the hub LLM's switch for the vendor end-user field
 	// (models.LLM.VendorEndUserID).
 	VendorEndUserID bool `gorm:"not null;default:false" json:"vendor_end_user_id"`
+	// IdentityRequirements are the hub LLM's identity requirements
+	// (TAS-123), enforced by the proxy.
+	IdentityRequirements
 	// RateLimitRules is the hub LLM's built-in rate-limit rules (TAS-50) as
 	// a JSON array of pkg/ratelimit.Rule in evaluation order; NULL when it
 	// has none. Read with RateLimitRuleSet.
@@ -752,6 +755,9 @@ type Datasource struct {
 	// TracingContentModeMax is the hub datasource's agent tracing content
 	// mode cap (Enterprise); "" is no cap.
 	TracingContentModeMax string `json:"tracing_content_mode_max"`
+	// IdentityRequirements are the hub datasource's identity requirements
+	// (TAS-123), enforced by the proxy.
+	IdentityRequirements
 
 	// AllowInternalHost is the hub's "Allow internal host" switch for this
 	// datasource (vector store): its own host(s) are exempt from internal-address blocking here
