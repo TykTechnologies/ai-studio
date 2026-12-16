@@ -204,12 +204,16 @@ func TestTykMCPEnterprise_CredentialFlow(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 	w = apitest.PerformAuthRequest(r, "PUT", "/common/apps/"+app.ID+"/mcp/aggregators/x", map[string]bool{"enabled": true}, member.APIKey)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+	for _, body := range []interface{}{map[string]bool{}, map[string]bool{"enable": true}, map[string]interface{}{"enabled": nil}} {
+		w = apitest.PerformAuthRequest(r, "PUT", aggPath, body, member.APIKey)
+		assert.Equal(t, http.StatusBadRequest, w.Code, "%v: enabled is required, never read as off", body)
+	}
 	w = apitest.PerformAuthRequest(r, "PUT", aggPath, map[string]bool{"enabled": true}, member.APIKey)
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
 	w = apitest.PerformAuthRequest(r, "PUT", aggPath, map[string]bool{"enabled": false}, member.APIKey)
 	assert.Equal(t, http.StatusNoContent, w.Code, "off with none is a no-op")
 	var aggs int64
-	db.Model(&models.MCPAggregator{}).Count(&aggs)
+	require.NoError(t, db.Model(&models.MCPAggregator{}).Count(&aggs).Error)
 	assert.Zero(t, aggs)
 
 	// Another user can neither see nor rotate it.

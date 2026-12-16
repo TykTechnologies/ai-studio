@@ -332,7 +332,8 @@ func (a *API) mintUserAppMCPCredential(c *gin.Context) {
 }
 
 type portalAggregatorInput struct {
-	Enabled bool `json:"enabled"`
+	// Enabled turns the aggregator on or off; required.
+	Enabled *bool `json:"enabled"`
 }
 
 // setUserAppMCPAggregator godoc
@@ -346,7 +347,12 @@ type portalAggregatorInput struct {
 // @Param body body portalAggregatorInput true "On or off"
 // @Success 200 {object} tykmcp.AppAggregatorView
 // @Success 204 "Removed"
-// @Failure 404 {object} ErrorResponse
+// @Failure 400 {object} models.ErrorResponse
+// @Failure 403 {object} models.ErrorResponse
+// @Failure 404 {object} models.ErrorResponse
+// @Failure 409 {object} models.ErrorResponse
+// @Failure 422 {object} models.ErrorResponse
+// @Failure 502 {object} models.ErrorResponse
 // @Router /common/apps/{id}/mcp/aggregators/{connectionId} [put]
 func (a *API) setUserAppMCPAggregator(c *gin.Context) {
 	app, user, ok := a.portalAppForMCP(c)
@@ -359,12 +365,12 @@ func (a *API) setUserAppMCPAggregator(c *gin.Context) {
 		return
 	}
 	var in portalAggregatorInput
-	if err := c.ShouldBindJSON(&in); err != nil {
+	if err := c.ShouldBindJSON(&in); err != nil || in.Enabled == nil {
 		simpleError(c, http.StatusBadRequest, "Bad Request", "enabled is required")
 		return
 	}
 	actor := tykmcp.Actor{UserID: user.ID, Email: user.Email, Name: user.Name}
-	view, err := a.tykMCPService().SetAppAggregator(c.Request.Context(), actor, app.ID, uint(connectionID), in.Enabled)
+	view, err := a.tykMCPService().SetAppAggregator(c.Request.Context(), actor, app.ID, uint(connectionID), *in.Enabled)
 	if err != nil {
 		tykMCPErrorResponse(c, err, "Failed to update the MCP aggregator")
 		return
