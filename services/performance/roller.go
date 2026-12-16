@@ -89,6 +89,19 @@ type cursors struct{ chat, log uint }
 // NewRoller returns a roller on db with conf (zero values take the
 // defaults), the default clock, leadership and interval.
 func NewRoller(db *gorm.DB, conf config.PerformanceConfig) *Roller {
+	return &Roller{
+		db:             db,
+		conf:           withDefaults(conf),
+		now:            time.Now,
+		isLeader:       replicas.IsLeader,
+		interval:       DefaultRollInterval,
+		backfillBudget: defaultBackfillBudget,
+		pause:          backfillPause,
+	}
+}
+
+// withDefaults gives zero values in conf their defaults.
+func withDefaults(conf config.PerformanceConfig) config.PerformanceConfig {
 	if conf.RetentionDays <= 0 {
 		conf.RetentionDays = config.DefaultPerformanceRetentionDays
 	}
@@ -98,15 +111,7 @@ func NewRoller(db *gorm.DB, conf config.PerformanceConfig) *Roller {
 	if conf.MinTailSamples <= 0 {
 		conf.MinTailSamples = config.DefaultPerformanceMinTailSamples
 	}
-	return &Roller{
-		db:             db,
-		conf:           conf,
-		now:            time.Now,
-		isLeader:       replicas.IsLeader,
-		interval:       DefaultRollInterval,
-		backfillBudget: defaultBackfillBudget,
-		pause:          backfillPause,
-	}
+	return conf
 }
 
 // Retention is how long rollups are kept.
