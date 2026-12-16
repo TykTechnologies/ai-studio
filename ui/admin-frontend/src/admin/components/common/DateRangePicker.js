@@ -10,7 +10,11 @@ const DateRangePicker = ({
   onUpdate,
   updateMode = "immediate",
   label = "Date range:",
+  // minDate and maxDate (YYYY-MM-DD) bound both inputs; optional.
+  minDate,
+  maxDate,
 }) => {
+  const bounds = { min: minDate, max: maxDate };
   return (
     <Box display="flex" justifyContent="flex-end" alignItems="center" gap={2}>
       <Typography
@@ -35,6 +39,7 @@ const DateRangePicker = ({
           }
         }}
         InputLabelProps={{ shrink: true }}
+        inputProps={bounds}
         size="small"
         sx={{ mr: 2, width: "140px" }}
       />
@@ -49,6 +54,7 @@ const DateRangePicker = ({
           }
         }}
         InputLabelProps={{ shrink: true }}
+        inputProps={bounds}
         size="small"
         sx={{ width: "140px" }}
       />
