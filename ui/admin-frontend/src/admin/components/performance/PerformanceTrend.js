@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { Box, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
+import { Box, CircularProgress, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import { Line } from "react-chartjs-2";
 import {
@@ -62,7 +62,9 @@ export const buildTrendData = (series, metric, percentile, colors) => {
 // selected percentile per hour (ranges up to 2 days) or per day.
 // requests are chat records (latency); attempts are proxy log attempts
 // (error rate): a window where every attempt failed has only attempts.
-const PerformanceTrend = ({ series, metric, onMetricChange, percentile, streamingRequests, requests, attempts }) => {
+// loading: the series for this selection is in flight; failed: it could
+// not be loaded. Neither draws a chart, and nor do points without values.
+const PerformanceTrend = ({ series, loading, failed, metric, onMetricChange, percentile, streamingRequests, requests, attempts }) => {
   const theme = useTheme();
   const def = METRICS[metric];
   const points = useMemo(() => series?.points || [], [series]);
@@ -124,7 +126,13 @@ const PerformanceTrend = ({ series, metric, onMetricChange, percentile, streamin
       </Box>
       {empty ? (
         <PerformanceEmpty text={empty} testId="trend-empty" />
-      ) : points.length > 0 && !points.some(hasValue) ? (
+      ) : loading ? (
+        <Box display="flex" justifyContent="center" py={4} data-testid="trend-loading">
+          <CircularProgress size={24} />
+        </Box>
+      ) : failed || !series ? (
+        <PerformanceEmpty text="The trend could not be loaded." testId="trend-failed" />
+      ) : !points.some(hasValue) ? (
         <Typography variant="body2" color="text.secondary" py={4} textAlign="center" data-testid="trend-insufficient">
           Not enough data in any {series?.granularity === "hour" ? "hour" : "day"} of this period
         </Typography>

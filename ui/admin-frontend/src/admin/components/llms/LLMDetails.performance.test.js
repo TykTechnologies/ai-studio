@@ -189,6 +189,16 @@ describe("LLMDetails performance", () => {
     expect(within(screen.getByTestId("models-in-use-table")).getByText("TTFT (p90)")).toBeInTheDocument();
   });
 
+  it("says when the Models in use performance columns could not be loaded", async () => {
+    const base = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url, cfg) =>
+      url === "/llms/7/performance/models" ? Promise.reject(new Error("boom")) : base(url, cfg),
+    );
+    renderWith(scoped(["llms:read"]));
+    expect(await screen.findByTestId("models-performance-error")).toHaveTextContent("The performance columns could not be loaded.");
+    expect(screen.getByTestId("models-in-use-table")).toBeInTheDocument();
+  });
+
   it("withModelPerformance leaves models without performance data empty", () => {
     const rows = withModelPerformance([costRow("a", 1), costRow("b", 1)], [perfModel("a", 100, 50, 200, 0.1)]);
     expect(rows[0]).toMatchObject({ ttft: 100, outputSpeed: 50, endToEnd: 200, errorRate: 0.1 });

@@ -89,6 +89,7 @@ export const hasTraffic = (stats) => Boolean(stats && (stats.requests > 0 || sta
 export const STREAMING_ONLY_CAPTION = "Streaming requests only";
 export const NO_STREAMING_TEXT = "No streaming requests in this period";
 export const NO_REQUESTS_TEXT = "No requests in this period";
+export const NO_TIMINGS_TEXT = "No gateway phase timings in this period";
 
 export const notEnoughDataText = (n) => `Not enough data (n = ${formatCount(n)})`;
 export const retentionNoteText = (days) => `Performance data is kept for ${days} days`;

@@ -272,9 +272,33 @@ describe("PerformanceBreakdown", () => {
     expect(verdictText({}, 95)).toBeNull();
   });
 
-  it("shows an empty state without phase timings", () => {
-    wrap(<PerformanceBreakdown breakdown={{ segments: [], average_end_to_end: null }} percentile={95} />);
+  it("shows an empty state without requests, and says so when requests have no phase timings", () => {
+    const { unmount } = wrap(<PerformanceBreakdown breakdown={{ segments: [], average_end_to_end: null }} percentile={95} />);
     expect(screen.getByTestId("breakdown-empty")).toHaveTextContent("No requests in this period");
+    unmount();
+    wrap(<PerformanceBreakdown breakdown={{ segments: [], average_end_to_end: null }} percentile={95} requests={12} />);
+    expect(screen.getByTestId("breakdown-empty")).toHaveTextContent("No gateway phase timings in this period");
+  });
+
+  it("keeps a segment's color whichever others are present, and shows unknown segments", () => {
+    const color = (id) => getComputedStyle(screen.getByTestId(id)).backgroundColor;
+    const { unmount } = wrap(<PerformanceBreakdown breakdown={breakdown} percentile={95} />);
+    const filters = color("bar-request_filters");
+    unmount();
+    const withoutAuth = { ...breakdown, segments: breakdown.segments.filter((s) => s.segment !== "auth_plugins") };
+    wrap(<PerformanceBreakdown breakdown={withoutAuth} percentile={95} />);
+    expect(color("bar-request_filters")).toBe(filters);
+  });
+
+  it("shows a segment it does not know under its API name, in the bar and the table", () => {
+    const extra = {
+      ...breakdown,
+      segments: [...breakdown.segments, { segment: "cache_lookup", gateway: true, average: 20, at_percentile: v(30, 1200), share: 0.01 }],
+    };
+    wrap(<PerformanceBreakdown breakdown={extra} percentile={95} />);
+    expect(screen.getByTestId("bar-cache_lookup")).toHaveStyle({ width: "1%" });
+    expect(screen.getByTestId("breakdown-row-cache_lookup")).toHaveTextContent("cache_lookup");
+    expect(screen.getByTestId("breakdown-row-cache_lookup")).toHaveTextContent("1.0%");
   });
 });
 
@@ -314,6 +338,22 @@ describe("PerformanceTrend", () => {
     expect(screen.getByTestId("trend-empty")).toHaveTextContent("No streaming requests in this period");
     expect(screen.queryByTestId("chart")).not.toBeInTheDocument();
   });
+
+  it("draws no chart while loading, after a failure, or without points", () => {
+    const props = { metric: "ttft", onMetricChange: jest.fn(), percentile: 95, requests: 10, streamingRequests: 5 };
+    const cases = [
+      [{ series: null, loading: true }, "trend-loading"],
+      [{ series: null, failed: true }, "trend-failed"],
+      [{ series: null }, "trend-failed"],
+      [{ series: { granularity: "day", points: [] } }, "trend-insufficient"],
+    ];
+    for (const [extra, testId] of cases) {
+      const { unmount } = wrap(<PerformanceTrend {...props} {...extra} />);
+      expect(screen.getByTestId(testId)).toBeInTheDocument();
+      expect(screen.queryByTestId("chart")).not.toBeInTheDocument();
+      unmount();
+    }
+  });
 });
 
 describe("PerformanceSection", () => {
@@ -321,7 +361,11 @@ describe("PerformanceSection", () => {
   const respond = (url, { params }) => {
     const w = windowOf(params.percentile, { timings_recorded_from: `${dateDaysAgo(3)}T00:00:00Z` });
     if (url.endsWith("/breakdown")) return Promise.resolve({ data: { data: { ...breakdown, window: w } } });
-    if (url.endsWith("/series")) return Promise.resolve({ data: { data: { window: w, granularity: "day", points: [] } } });
+    if (url.endsWith("/series")) {
+      return Promise.resolve({
+        data: { data: { window: w, granularity: "day", points: [{ time: `${dateDaysAgo(1)}T00:00:00Z`, p50: 400, value: 800, n: 900 }] } },
+      });
+    }
     const cur = stats();
     cur.metrics.ttft = v(params.percentile === 99 ? null : 840, 900);
     return Promise.resolve({ data: { data: { window: w, current: cur, previous: null } } });
@@ -419,6 +463,34 @@ describe("PerformanceSection", () => {
         params: expect.objectContaining({ start_date: dateDaysAgo(35) }),
       }),
     );
+    await screen.findByTestId("value-ttft");
+  });
+
+  it("never shows the previous selection's data while the new one loads", async () => {
+    wrap(<Harness />);
+    expect(await screen.findByTestId("value-ttft")).toHaveTextContent("840 ms");
+    let release;
+    const pending = new Promise((resolve) => {
+      release = resolve;
+    });
+    apiClient.get.mockImplementation((url, cfg) => pending.then(() => respond(url, cfg)));
+    fireEvent.click(screen.getByRole("button", { name: "p99" }));
+    expect(screen.queryByTestId("value-ttft")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("performance-breakdown")).not.toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    release();
+    await waitFor(() => expect(screen.getByTestId("value-ttft")).toHaveTextContent("Not enough data (n = 900)"));
+  });
+
+  it("clamps a shared range that starts before retention, in the picker and the requests", async () => {
+    wrap(<Harness start={dateDaysAgo(60)} />);
+    await waitFor(() => expect(screen.getByLabelText("Start Date")).toHaveValue(dateDaysAgo(35)));
+    await waitFor(() =>
+      expect(apiClient.get).toHaveBeenLastCalledWith(expect.stringMatching(/^\/llms\/7\/performance/), {
+        params: expect.objectContaining({ start_date: dateDaysAgo(35) }),
+      }),
+    );
+    expect(screen.getByTestId("range")).toHaveTextContent(`${dateDaysAgo(60)}..${today}`); // the page's range is untouched
     await screen.findByTestId("value-ttft");
   });
 

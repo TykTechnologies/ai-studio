@@ -3,29 +3,35 @@ import { Box, Link, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, T
 import { useTheme } from "@mui/material/styles";
 import { Link as RouterLink } from "react-router-dom";
 import { MetricLabel, MetricValue, PerformanceEmpty } from "./PerformanceParts";
-import { METRICS, NO_REQUESTS_TEXT, formatLatency, formatRate } from "./performanceFormat";
+import { METRICS, NO_REQUESTS_TEXT, NO_TIMINGS_TEXT, formatLatency, formatRate } from "./performanceFormat";
 
 // SEGMENTS names the breakdown segments of the API, in bar order. A
 // gateway segment with configurable: true links to the LLM's filter and
-// plugin configuration.
+// plugin configuration. color picks its shade (segmentColor), by name, so
+// a segment keeps its color whichever others are present.
 export const SEGMENTS = {
-  auth_plugins: { label: "Auth & plugins", configurable: true },
-  request_filters: { label: "Request filters & guardrails", configurable: true },
-  translate: { label: "Translate", configurable: false },
-  provider: { label: "Provider", configurable: false },
-  response_filter_hold: { label: "Response filter hold", configurable: true },
-  other_gateway: { label: "Other gateway time", configurable: false },
+  auth_plugins: { label: "Auth & plugins", configurable: true, color: "warning.main" },
+  request_filters: { label: "Request filters & guardrails", configurable: true, color: "warning.dark" },
+  translate: { label: "Translate", configurable: false, color: "warning.light" },
+  provider: { label: "Provider", configurable: false, color: "primary.main" },
+  response_filter_hold: { label: "Response filter hold", configurable: true, color: "warning.dark" },
+  other_gateway: { label: "Other gateway time", configurable: false, color: "grey.500" },
 };
+
+// segmentLabel is a segment's label; a segment this UI does not know yet
+// shows its API name (it is still part of the total).
+const segmentLabel = (s) => SEGMENTS[s.segment]?.label || s.segment;
 
 export const BREAKDOWN_CAPTION =
   "Bar segments are averages, so they add up to the average end-to-end latency. The table shows each segment at the selected percentile.";
 
 // segmentColor: provider time in the primary color, gateway segments in
-// shades of the warning color, so gateway time stands out.
-const segmentColor = (theme, seg, i) => {
-  if (!seg.gateway) return theme.palette.primary.main;
-  const shades = [theme.palette.warning.main, theme.palette.warning.dark, theme.palette.warning.light, theme.palette.grey[500]];
-  return shades[i % shades.length];
+// shades of the warning color, so gateway time stands out. An unknown
+// gateway segment is grey.
+const segmentColor = (theme, seg) => {
+  const path = SEGMENTS[seg.segment]?.color || (seg.gateway ? "grey.400" : "primary.main");
+  const [group, shade] = path.split(".");
+  return theme.palette[group][shade];
 };
 
 // verdictText is the verdict line, e.g. "Gateway overhead: 120 ms (6%) at
@@ -48,17 +54,19 @@ export const verdictText = (breakdown, percentile) => {
 // averages, a table of each segment at the percentile and its share, and
 // the verdict line. configPath is where gateway segments link (the LLM's
 // filter and plugin configuration); none when the user cannot edit it.
-const PerformanceBreakdown = ({ breakdown, percentile, configPath }) => {
+// requests is the period's request count: with requests but no phase
+// timings (before they were recorded) the empty state says so.
+const PerformanceBreakdown = ({ breakdown, percentile, configPath, requests }) => {
   const theme = useTheme();
-  const segments = (breakdown?.segments || []).filter((s) => SEGMENTS[s.segment]);
+  const segments = breakdown?.segments || [];
   const total = breakdown?.average_end_to_end;
   if (!segments.length || !total) {
-    return <PerformanceEmpty text={NO_REQUESTS_TEXT} testId="breakdown-empty" />;
+    return <PerformanceEmpty text={requests > 0 ? NO_TIMINGS_TEXT : NO_REQUESTS_TEXT} testId="breakdown-empty" />;
   }
   const verdict = verdictText(breakdown, percentile);
   const label = (s) => {
-    const name = SEGMENTS[s.segment].label;
-    if (s.gateway && SEGMENTS[s.segment].configurable && configPath) {
+    const name = segmentLabel(s);
+    if (s.gateway && SEGMENTS[s.segment]?.configurable && configPath) {
       return (
         <Link component={RouterLink} to={configPath} underline="hover" data-testid={`segment-link-${s.segment}`}>
           {name}
@@ -75,15 +83,15 @@ const PerformanceBreakdown = ({ breakdown, percentile, configPath }) => {
         </Typography>
       )}
       <Box display="flex" height={24} borderRadius={1} overflow="hidden" data-testid="breakdown-bar" aria-label="Average time per segment">
-        {segments.map((s, i) => {
+        {segments.map((s) => {
           const avg = s.average || 0;
           if (avg <= 0) return null;
           return (
-            <Tooltip key={s.segment} title={`${SEGMENTS[s.segment].label}: ${formatLatency(avg)} on average`}>
+            <Tooltip key={s.segment} title={`${segmentLabel(s)}: ${formatLatency(avg)} on average`}>
               <Box
                 data-testid={`bar-${s.segment}`}
                 data-gateway={s.gateway ? "true" : "false"}
-                sx={{ width: `${(avg / total) * 100}%`, bgcolor: segmentColor(theme, s, i), minWidth: 2 }}
+                sx={{ width: `${(avg / total) * 100}%`, bgcolor: segmentColor(theme, s), minWidth: 2 }}
               />
             </Tooltip>
           );
@@ -102,11 +110,11 @@ const PerformanceBreakdown = ({ breakdown, percentile, configPath }) => {
           </TableRow>
         </TableHead>
         <TableBody>
-          {segments.map((s, i) => (
+          {segments.map((s) => (
             <TableRow key={s.segment} data-testid={`breakdown-row-${s.segment}`}>
               <TableCell>
                 <Box display="flex" alignItems="center" gap={1}>
-                  <Box width={10} height={10} borderRadius="2px" bgcolor={segmentColor(theme, s, i)} />
+                  <Box width={10} height={10} borderRadius="2px" bgcolor={segmentColor(theme, s)} />
                   {label(s)}
                   {s.gateway && (
                     <Typography variant="caption" color="text.secondary">

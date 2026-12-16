@@ -91,7 +91,7 @@ import {
   modelDetailPath,
 } from "../../utils/modelUsage";
 import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
-import PerformanceSection from "../performance/PerformanceSection";
+import PerformanceSection, { llmPerformanceParams } from "../performance/PerformanceSection";
 import usePercentile from "../performance/usePercentile";
 import { MetricValue } from "../performance/PerformanceParts";
 import { METRICS, formatRate } from "../performance/performanceFormat";
@@ -203,6 +203,7 @@ const LLMDetails = () => {
   const [percentile, setPercentile] = usePercentile();
   const { canIn } = usePermissions();
   const [modelPerformance, setModelPerformance] = useState([]);
+  const [modelPerformanceError, setModelPerformanceError] = useState(false);
   const [proxyLogs, setProxyLogs] = useState([]);
   // id -> name for the LLMs referenced by the failover waterfall, so the
   // detail view can name a fallback instead of printing its numeric id.
@@ -329,9 +330,17 @@ const LLMDetails = () => {
     if (!llm) return undefined;
     let live = true;
     apiClient
-      .get(`/llms/${id}/performance/models`, { params: { start_date: startDate, end_date: endDate, percentile } })
-      .then((r) => live && setModelPerformance(r.data?.data?.models || []))
-      .catch(() => live && setModelPerformance([]));
+      .get(`/llms/${id}/performance/models`, { params: llmPerformanceParams({ startDate, endDate, percentile }) })
+      .then((r) => {
+        if (!live) return;
+        setModelPerformance(r.data?.data?.models || []);
+        setModelPerformanceError(false);
+      })
+      .catch(() => {
+        if (!live) return;
+        setModelPerformance([]);
+        setModelPerformanceError(true);
+      });
     return () => {
       live = false;
     };
@@ -596,6 +605,11 @@ const LLMDetails = () => {
         >
           {vendorModelCostData.length > 0 ? (
             <>
+              {modelPerformanceError && (
+                <Typography variant="caption" color="error" display="block" mb={1} data-testid="models-performance-error">
+                  The performance columns could not be loaded.
+                </Typography>
+              )}
               <TableContainer sx={{ overflowX: "auto" }}>
                 <Table size="small" data-testid="models-in-use-table">
                   <TableHead>
