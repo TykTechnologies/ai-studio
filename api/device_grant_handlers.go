@@ -168,6 +168,7 @@ func (a *API) redeemDeviceCode(c *gin.Context, tokens *services.OAuthTokenServic
 		writeIssuedTokens(c, issued)
 	case refused != nil:
 		c.JSON(refusedStatus, *refused)
+	case llmScopeRefused(c, err, clientID):
 	case errors.Is(err, services.ErrDeviceAuthPending), errors.Is(err, services.ErrDeviceSlowDown),
 		errors.Is(err, services.ErrDeviceAccessDenied), errors.Is(err, services.ErrDeviceCodeExpired):
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: err.Error()})
@@ -348,8 +349,13 @@ func (a *API) approveDeviceCode(c *gin.Context, grants *services.DeviceGrantServ
 	if err != nil {
 		return err
 	}
+	// Fail closed: a client that cannot be read is not approved, so a
+	// sign-in client never goes through without its binding.
 	client, err := services.NewOAuthClientService(a.config.DB).GetClient(row.ClientID)
-	if err != nil || !client.IsSignInClient() {
+	if err != nil {
+		return err
+	}
+	if !client.IsSignInClient() {
 		if in.ProjectID != nil {
 			jsonError(c, http.StatusBadRequest, "Bad Request", "project_id is only for the sign-in of a coding agent")
 			return errors.New("project_id for a client that is not a sign-in client")

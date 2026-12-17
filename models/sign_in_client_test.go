@@ -153,3 +153,26 @@ func TestDefaultSignInProject(t *testing.T) {
 	_, err = DefaultSignInProject(&OAuthClient{DefaultProjectID: &nine}, two)
 	assert.ErrorIs(t, err, ErrSignInProjectRequired)
 }
+
+// Seeding never fails a start: a soft-deleted sign-in client counts (the
+// agent type stays without one), and a row already holding a sign-in
+// client_id is left alone (SQLite and Postgres).
+func TestEnsureSignInClients_SoftDeletedAndTakenClientID(t *testing.T) {
+	appKindDBs(t, func(t *testing.T, db *gorm.DB) {
+		require.NoError(t, EnsureSignInClients(db))
+		require.NoError(t, db.Where("agent_type = ?", AgentTypeClaudeCode).Delete(&OAuthClient{}).Error)
+		require.NoError(t, EnsureSignInClients(db), "a soft-deleted sign-in client")
+		var n int64
+		require.NoError(t, db.Model(&OAuthClient{}).Where("agent_type = ?", AgentTypeClaudeCode).Count(&n).Error)
+		assert.Zero(t, n, "not seeded again")
+
+		// The codex client_id held by a row that is not its sign-in client.
+		require.NoError(t, db.Unscoped().Where("agent_type = ?", AgentTypeCodex).Delete(&OAuthClient{}).Error)
+		require.NoError(t, db.Create(&OAuthClient{ClientID: SignInClientID(AgentTypeCodex), ClientName: "taken", RedirectURIs: "https://x.example/cb"}).Error)
+		require.NoError(t, EnsureSignInClients(db), "the client_id is taken")
+		var c OAuthClient
+		require.NoError(t, db.Where("client_id = ?", SignInClientID(AgentTypeCodex)).First(&c).Error)
+		assert.Equal(t, "taken", c.ClientName)
+		assert.False(t, c.IsSignInClient())
+	})
+}

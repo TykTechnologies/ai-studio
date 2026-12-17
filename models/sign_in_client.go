@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 // Sign-in clients (znqr.32, TAS-122) are the public OAuth clients a coding
@@ -178,8 +179,10 @@ func BackfillSelfRegistered(db *gorm.DB) error {
 }
 
 // EnsureSignInClients seeds the sign-in client of every agent type that has
-// none (runs on every start). It never changes an existing one: an admin
-// may have edited it.
+// none (runs on every start, under the migration lock). It never changes an
+// existing one: an admin may have edited it. A row already holding the
+// client_id or the agent type, a soft-deleted one included, is left as it
+// is (ON CONFLICT DO NOTHING), so the start never fails on it.
 func EnsureSignInClients(db *gorm.DB) error {
 	for _, t := range SignInAgentTypes {
 		var n int64
@@ -189,7 +192,7 @@ func EnsureSignInClients(db *gorm.DB) error {
 		if n > 0 {
 			continue
 		}
-		if err := db.Create(NewSignInClient(t)).Error; err != nil {
+		if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(NewSignInClient(t)).Error; err != nil {
 			return fmt.Errorf("seeding the %s sign-in client: %w", t, err)
 		}
 	}

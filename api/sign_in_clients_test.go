@@ -562,3 +562,23 @@ func TestSignInClients_InterruptedStartStillRefusesOwnerlessClients(t *testing.T
 	code, _, _ = f.start(t, url.Values{"client_id": {"claude-code"}})
 	assert.Equal(t, http.StatusOK, code, "the seeded sign-in clients stay provisioned")
 }
+
+// Approving a device code whose client cannot be read fails closed: the
+// code stays pending rather than being approved without the sign-in
+// binding (agent type, project).
+func TestSignInClients_ApprovalFailsClosedWhenTheClientCannotBeRead(t *testing.T) {
+	withDeviceGrant(t, true)
+	f := newDeviceFixture(t)
+	code, start, oe := f.startAt(t, "/x/claude-code/oauth/device_authorization", url.Values{})
+	require.Equal(t, http.StatusOK, code, oe.ErrorDescription)
+	require.NoError(t, f.db.Where("client_id = ?", models.SignInClientID(models.AgentTypeClaudeCode)).Delete(&models.OAuthClient{}).Error)
+
+	w := performOAuthRequest(f.router, "POST", "/auth/device_decision",
+		map[string]any{"user_code": start.UserCode, "decision": "approve", "app_id": f.appID}, nil)
+	assert.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
+	var row models.DeviceAuthorization
+	require.NoError(t, f.db.Where("device_code_hash <> ''").Order("id DESC").First(&row).Error)
+	assert.Equal(t, "pending", row.Status)
+	assert.Nil(t, row.UserID)
+	assert.Nil(t, row.AppID)
+}
