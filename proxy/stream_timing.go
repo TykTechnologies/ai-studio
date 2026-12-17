@@ -239,9 +239,12 @@ func (t *streamTiming) markProvider(k tokenMask, at time.Time) {
 		return
 	}
 	ns := at.UnixNano()
+	// Each hold is stored before its landmark, so a reader that sees the
+	// landmark sees its hold. One read loop marks the provider side.
 	held := t.responseFiltersInProvider.Load()
-	if t.providerFirstToken.CompareAndSwap(0, ns) {
+	if t.providerFirstToken.Load() == 0 {
 		t.heldAtFirstToken.Store(held)
+		t.providerFirstToken.Store(ns)
 	}
 	if k&tokAnswer != 0 {
 		t.providerFirstAnswerToken.CompareAndSwap(0, ns)
