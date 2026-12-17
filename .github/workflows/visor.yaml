@@ -16,7 +16,7 @@ permissions:
 jobs:
   code-review:
     runs-on: ubuntu-latest
-    # Without this a stuck review holds a runner for GitHub's 6-hour default.
+    # Reserve five minutes for setup and cleanup outside the 30-minute review.
     timeout-minutes: 35
     steps:
       - uses: probelabs/visor/prepare@14fad52027fb3c9ab2fc9f9e28aef82077f34dd1 # Visor review pilot
@@ -45,6 +45,7 @@ jobs:
         if: steps.review.outputs.allowed == 'true'
         timeout-minutes: 30
         with:
+          # Give each of the four specialist checks a model slot after the overview.
           review-concurrency: '4'
           review-profile: ${{ steps.review.outputs.profile }}
           app-id: ${{ secrets.PROBE_APP_ID }}
