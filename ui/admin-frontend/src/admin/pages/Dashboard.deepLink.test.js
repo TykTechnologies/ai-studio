@@ -109,6 +109,21 @@ describe("Dashboard Model performance", () => {
     expect(screen.getByText("Model performance")).toBeInTheDocument();
   });
 
+  it("shows the page and the section while the analytics calls are still out (yve1.80)", async () => {
+    // The older analytics calls never answer here (budget-usage took 44 s
+    // on 10M records); the Model performance section must not wait for them.
+    apiClient.get.mockImplementation((url) =>
+      url === "/performance/llms" ? Promise.resolve({ data: {} }) : new Promise(() => {}),
+    );
+    renderDashboard();
+    expect(await screen.findByTestId("dashboard-model-performance")).toBeInTheDocument();
+    await waitFor(() => expect(perfCalls().length).toBeGreaterThan(0));
+    expect(screen.getByText("Analytics")).toBeInTheDocument();
+    // The charts show a spinner, not "no data", until their call answers.
+    expect(screen.getAllByTestId("analytics-loading").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/No user activity data/)).not.toBeInTheDocument();
+  });
+
   it("leaves the whole section out without read on model providers (403)", async () => {
     apiClient.get.mockImplementation((url) =>
       url === "/performance/llms"

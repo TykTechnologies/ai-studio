@@ -68,7 +68,19 @@ ChartJS.register(
   Filler,
 );
 
-const NoDataMessage = ({ message }) => (
+// While the analytics calls are still out, a chart shows a spinner rather
+// than "no data".
+const NoDataMessage = ({ message, loading }) => loading ? (
+  <Box
+    display="flex"
+    alignItems="center"
+    justifyContent="center"
+    height="100%"
+    data-testid="analytics-loading"
+  >
+    <CircularProgress size={32} />
+  </Box>
+) : (
   <Box
     display="flex"
     flexDirection="column"
@@ -173,6 +185,11 @@ const Dashboard = () => {
   const [llmsLoading, setLLMsLoading] = useState(true);
   const [chats, setChats] = useState([]);
   const [chatsLoading, setChatsLoading] = useState(true);
+  // The analytics calls can take far longer than the lists on a big
+  // database (budget-usage: 44 s on 10M records, midsommar-clean-yve1.80),
+  // so the page and the panels that load their own data (Model
+  // performance, MCP traffic, team costs) don't wait for them.
+  const [analyticsLoading, setAnalyticsLoading] = useState(true);
 
   const [showGetStartedWidget, setShowGetStartedWidget] = useState(true);
 
@@ -223,6 +240,7 @@ const Dashboard = () => {
   }, [chats.length]);
 
   const fetchData = async () => {
+    setAnalyticsLoading(true);
     try {
       const [llmResponse, chatResponse] = await Promise.all([
         listAll(apiClient, "/llms"),
@@ -230,6 +248,8 @@ const Dashboard = () => {
       ]);
       setLLMs(llmResponse.data.data || []);
       setChats(chatResponse.data.data || []);
+      setLLMsLoading(false);
+      setChatsLoading(false);
 
       const [
         chatDataResponse,
@@ -322,6 +342,7 @@ const Dashboard = () => {
     } finally {
       setLLMsLoading(false);
       setChatsLoading(false);
+      setAnalyticsLoading(false);
     }
   };
 
@@ -668,7 +689,7 @@ const Dashboard = () => {
                       data={userActivityChartData}
                     />
                   ) : (
-                    <NoDataMessage message="No user activity data available for the selected period." />
+                    <NoDataMessage loading={analyticsLoading} message="No user activity data available for the selected period." />
                   )}
                 </ChartPaper>
               </Grid>
@@ -683,7 +704,7 @@ const Dashboard = () => {
                       data={chatInteractionsChartData}
                     />
                   ) : (
-                    <NoDataMessage message="No chat interaction data available for the selected period." />
+                    <NoDataMessage loading={analyticsLoading} message="No chat interaction data available for the selected period." />
                   )}
                 </ChartPaper>
               </Grid>
@@ -709,7 +730,7 @@ const Dashboard = () => {
                       data={costAnalysisChartData}
                     />
                   ) : (
-                    <NoDataMessage message="No cost analysis data available for the selected period." />
+                    <NoDataMessage loading={analyticsLoading} message="No cost analysis data available for the selected period." />
                   )}
                 </ChartPaper>
               </Grid>
@@ -781,7 +802,7 @@ const Dashboard = () => {
                       }}
                     />
                   ) : (
-                    <NoDataMessage message="No token usage data available for the selected period." />
+                    <NoDataMessage loading={analyticsLoading} message="No token usage data available for the selected period." />
                   )}
                 </ChartPaper>
               </Grid>
@@ -801,7 +822,7 @@ const Dashboard = () => {
                     )}
                   </>
                 ) : (
-                  <NoDataMessage message="No budget usage data available." />
+                  <NoDataMessage loading={analyticsLoading} message="No budget usage data available." />
                 )}
                 <TeamCostsTable startDate={startDate} endDate={endDate} />
                 <DecisionUsagePanel startDate={startDate} endDate={endDate} />
@@ -829,7 +850,7 @@ const Dashboard = () => {
                       data={llmModelsChartData}
                     />
                   ) : (
-                    <NoDataMessage message="No LLM model usage data available for the selected period." />
+                    <NoDataMessage loading={analyticsLoading} message="No LLM model usage data available for the selected period." />
                   )}
                 </ChartPaper>
               </Grid>
@@ -844,7 +865,7 @@ const Dashboard = () => {
                       data={toolUsageChartData}
                     />
                   ) : (
-                    <NoDataMessage message="No tool usage data available for the selected period." />
+                    <NoDataMessage loading={analyticsLoading} message="No tool usage data available for the selected period." />
                   )}
                 </ChartPaper>
               </Grid>
