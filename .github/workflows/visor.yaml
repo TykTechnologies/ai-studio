@@ -19,7 +19,7 @@ jobs:
     # Reserve five minutes for setup and cleanup outside the 30-minute review.
     timeout-minutes: 35
     steps:
-      - uses: probelabs/visor/prepare@327d896d3034d5c1f03741432a90bd9c13a022f6 # Visor review pilot
+      - uses: probelabs/visor/prepare@3da27efc5fdebe0f138ce21fe005280ee6aaf95d # Visor review pilot
         id: review
         with:
           provider: ${{ vars.VISOR_PROVIDER || 'tyk-bedrock' }}
@@ -42,7 +42,7 @@ jobs:
         run: |
           printf '\n# Visor - generated files\ndocs/swagger/\n' >> .gitignore
       - id: visor
-        uses: probelabs/visor@327d896d3034d5c1f03741432a90bd9c13a022f6 # Visor review pilot
+        uses: probelabs/visor@3da27efc5fdebe0f138ce21fe005280ee6aaf95d # Visor review pilot
         if: steps.review.outputs.allowed == 'true'
         timeout-minutes: 30
         with:
@@ -82,13 +82,11 @@ jobs:
       # The pinned action creates a private directory under runner.temp. The
       # timeline excludes payloads, credentials, headers and raw error messages.
       - name: Attach Visor review timeline
-        if: >-
-          ${{ !cancelled() && startsWith(steps.visor.outputs.review-trace-path, format('{0}/visor-review-', runner.temp))
-          && endsWith(steps.visor.outputs.review-trace-path, '/review.jsonl')
-          && !contains(steps.visor.outputs.review-trace-path, '..') }}
+        if: ${{ !cancelled() && steps.visor.outputs.review-trace-path != '' }}
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: visor-review-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ steps.visor.outputs.review-trace-path }}
+          path: ${{ runner.temp }}/visor-review-${{ github.run_id }}-${{ github.run_attempt }}/review.jsonl
           retention-days: 3
           if-no-files-found: warn
