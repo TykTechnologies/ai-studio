@@ -91,7 +91,7 @@ All segments except Provider are gateway time. They are colored apart from the p
 - **The table** under the bar shows each segment at the selected percentile and its share of the total.
 - **The verdict line** sums it up, for example "Gateway overhead: 118 ms (2%) at p95".
 - **Streaming responses:** the part of the response filter hold that delays the first token also shows as the difference between TTFT and provider TTFT.
-- **Response filter holds and provider timings:** provider TTFT and output speed leave out the time a response filter held the stream. The gateway can't tell whether the provider was still working during a hold, so provider TTFT can read low and output speed high, but neither includes guardrail time. The OpenTelemetry metrics still include the hold.
+- **Response filter holds and provider timings:** provider TTFT and output speed leave out the time a response filter held the stream. The gateway can't tell whether the provider was still working during a hold, so provider TTFT can read low and output speed high, but neither includes guardrail time. The OpenTelemetry provider time to first chunk (`gen_ai_client_inference_time_to_first_chunk_seconds`) and inference duration still include it.
 
 A period with requests but no phase timings (only requests from before the upgrade, for example) reads **No gateway phase timings in this period**.
 
