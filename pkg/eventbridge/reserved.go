@@ -49,17 +49,26 @@ func IsCredentialTopic(topic string) bool {
 	return topic == CredentialChangedTopic || topic == OAuthTokensRevokedTopic
 }
 
+// TokenUserProvisionTopic is the topic of an edge's request to provision a
+// user for a verified token subject (tokenauth.UserProvisionTopic, TAS-84
+// znqr.27). An edge writes it on its control stream itself, never on its
+// event bus, and the hub takes it off the stream before its bus; plugins
+// cannot publish it, so they cannot use up the hub's provisioning slots.
+const TokenUserProvisionTopic = "tokenauth.user.provision"
+
 // PluginPublishRefusal returns why a plugin may not publish an event on
 // topic, or "" when it may: guardrail alerts and outcomes, spend anomaly
 // events, credential.changed and oauth.tokens.revoked are raised by AI
-// Studio only. Both plugin event servers (Studio's and the gateway's)
-// refuse with it.
+// Studio only, and tokenauth.user.provision is sent by edges only. Both
+// plugin event servers (Studio's and the gateway's) refuse with it.
 func PluginPublishRefusal(topic string) string {
 	switch {
 	case IsCredentialTopic(topic):
 		return topic + " is raised by AI Studio only; plugins cannot publish it"
 	case IsGuardrailTopic(topic):
 		return "topics under " + GuardrailAlertTopicPrefix + " and " + GuardrailOutcomeTopicPrefix + " are raised by AI Studio only; plugins cannot publish them"
+	case topic == TokenUserProvisionTopic:
+		return topic + " is sent by the Microgateway only; plugins cannot publish it"
 	case IsCostAnomalyTopic(topic):
 		return "topics under " + CostAnomalyTopicPrefix + " are raised by AI Studio only; plugins cannot publish them"
 	}

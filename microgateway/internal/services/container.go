@@ -56,7 +56,9 @@ type ServiceContainer struct {
 	TokenClients TokenClientResolver
 	// UserProvision asks the control plane to provision a user for a
 	// verified token subject this edge has none for (TAS-84 znqr.27,
-	// tokenauth.UserProvisionTopic); nil off an edge.
+	// tokenauth.UserProvisionTopic); nil off an edge. It must write on the
+	// control stream, never on the edge's event bus: the request carries
+	// the user's token, and gateway plugins subscribe to the bus.
 	UserProvision func(tokenauth.UserProvisionRequest)
 	// AccessTokens asks the control plane about MCP OAuth access tokens
 	// minted after the edge's last snapshot (C-H1); nil off an edge.

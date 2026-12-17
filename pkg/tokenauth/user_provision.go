@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 )
 
 // UserProvisionTopic is the event an edge sends up to the hub (DirUp) when
@@ -16,7 +17,10 @@ import (
 // with the token binding table once the user has a project member App
 // there. Until then the edge refuses the subject with
 // subject_not_provisioned; the client retries.
-const UserProvisionTopic = "tokenauth.user.provision"
+// The edge writes it on its control stream directly, never on its event
+// bus, where gateway plugins would see the token; plugins cannot publish
+// it (eventbridge.PluginPublishRefusal).
+const UserProvisionTopic = eventbridge.TokenUserProvisionTopic
 
 // UserProvisionRequest is UserProvisionTopic's payload: the token whose
 // subject the edge has no user for, and the issuer the edge verified it

@@ -24,7 +24,6 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
-	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/filterscript"
 	"github.com/TykTechnologies/midsommar/v2/pkg/fipsinfo"
 	"github.com/TykTechnologies/midsommar/v2/pkg/pathcheck"
@@ -192,13 +191,10 @@ func main() {
 			serviceContainer.TokenClients = edgeClient
 			serviceContainer.AccessTokens = edgeClient
 			// Users for verified token subjects are provisioned on the
-			// hub, which this edge asks over the event bridge (TAS-84 znqr.27).
-			edgeBus, edgeID := edgeClient.GetEventBus(), cfg.HubSpoke.EdgeID
-			serviceContainer.UserProvision = func(req tokenauth.UserProvisionRequest) {
-				if err := eventbridge.PublishUp(edgeBus, edgeID, tokenauth.UserProvisionTopic, req); err != nil {
-					log.Warn().Err(err).Msg("Failed to ask the control plane to provision a token user")
-				}
-			}
+			// hub, which this edge asks on its control stream, never on
+			// the event bus plugins see: the request carries the token
+			// (TAS-84 znqr.27).
+			serviceContainer.UserProvision = edgeClient.RequestUserProvision
 		}
 		wirePluginLicensing(serviceContainer.PluginManager, licensingService)
 		

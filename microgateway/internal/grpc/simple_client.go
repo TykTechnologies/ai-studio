@@ -102,6 +102,10 @@ type SimpleEdgeClient struct {
 	tokenBindingsReady     chan struct{}
 	tokenBindingsReadyOnce sync.Once
 
+	// userProvisionSends holds a slot per provision request being sent
+	// (RequestUserProvision).
+	userProvisionSends chan struct{}
+
 	// Build information
 	version   string
 	buildHash string
@@ -181,6 +185,7 @@ func NewSimpleEdgeClient(cfg *config.Config, version, buildHash, buildTime strin
 		stopCh:            make(chan struct{}),
 
 		tokenBindingsReady: make(chan struct{}),
+		userProvisionSends: make(chan struct{}, userProvisionSendsMax),
 	}
 
 	// EDGE_RECONNECT_INTERVAL is the base of the reconnect backoff, which

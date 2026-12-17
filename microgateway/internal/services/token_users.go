@@ -73,10 +73,12 @@ func (u *userProvisionAsks) due(k userLinkKey, now time.Time) bool {
 }
 
 // SetUserProvisionRequester has the authenticator ask the hub, through
-// publish, to provision users for verified subjects it has none for
-// (tokenauth.UserProvisionTopic). Without one it does not ask.
-func (a *TokenAuthenticator) SetUserProvisionRequester(publish func(tokenauth.UserProvisionRequest)) {
-	a.requestUser = publish
+// request, to provision users for verified subjects it has none for
+// (tokenauth.UserProvisionTopic; the edge client's RequestUserProvision,
+// which writes on the control stream, never on the event bus). Without one
+// it does not ask.
+func (a *TokenAuthenticator) SetUserProvisionRequester(request func(tokenauth.UserProvisionRequest)) {
+	a.requestUser = request
 }
 
 // installedIssuer is the installed configuration of an issuer.
