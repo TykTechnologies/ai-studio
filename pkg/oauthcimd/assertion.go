@@ -60,6 +60,10 @@ type VerifiedAssertion struct {
 // without it a document naming private_key_jwt is refused.
 type ClientAssertionVerifier interface {
 	Verify(ctx context.Context, a ClientAssertion) (*VerifiedAssertion, error)
+	// SigningAlgorithms lists the JWS algorithms Verify accepts, for the
+	// authorization server metadata (RFC 8414
+	// token_endpoint_auth_signing_alg_values_supported).
+	SigningAlgorithms() []string
 }
 
 var (

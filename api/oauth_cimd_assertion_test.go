@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"testing"
@@ -23,6 +24,8 @@ type fakeVerifier struct {
 	got oauthcimd.ClientAssertion
 	exp time.Duration
 }
+
+func (v *fakeVerifier) SigningAlgorithms() []string { return []string{"ES256", "RS256"} }
 
 func (v *fakeVerifier) Verify(_ context.Context, a oauthcimd.ClientAssertion) (*oauthcimd.VerifiedAssertion, error) {
 	v.got = a
@@ -159,4 +162,30 @@ func TestOAuthToken_PrivateKeyJWTAssertion(t *testing.T) {
 		require.Equal(t, http.StatusUnauthorized, status, body)
 		require.Contains(t, oe.ErrorDescription, "registered token_endpoint_auth_method")
 	})
+}
+
+// The metadata offers private_key_jwt, with the verifier's algorithms, only
+// when a verifier is registered.
+func TestOAuthMetadata_PrivateKeyJWT(t *testing.T) {
+	_, router, _, _, _, _, _ := setupTestAPIWithMocks(t)
+	get := func() OAuthServerMetadata {
+		w := performOAuthRequest(router, "GET", "/.well-known/oauth-authorization-server", nil, nil)
+		require.Equal(t, http.StatusOK, w.Code)
+		var md OAuthServerMetadata
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &md))
+		return md
+	}
+
+	useAssertionVerifier(t, nil)
+	md := get()
+	require.NotContains(t, md.TokenEndpointAuthMethodsSupported, "private_key_jwt")
+	require.NotContains(t, md.RevocationEndpointAuthMethods, "private_key_jwt")
+	require.Empty(t, md.TokenEndpointAuthSigningAlgValuesSupported)
+
+	useAssertionVerifier(t, &fakeVerifier{})
+	md = get()
+	require.Contains(t, md.TokenEndpointAuthMethodsSupported, "private_key_jwt")
+	require.Contains(t, md.RevocationEndpointAuthMethods, "private_key_jwt")
+	require.Equal(t, []string{"ES256", "RS256"}, md.TokenEndpointAuthSigningAlgValuesSupported)
+	require.Equal(t, []string{"ES256", "RS256"}, md.RevocationEndpointAuthSigningAlgValuesSupported)
 }

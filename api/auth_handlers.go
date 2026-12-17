@@ -1919,6 +1919,10 @@ type OAuthServerMetadata struct {
 	// ClientIDMetadataDocumentSupported says an https client_id names a
 	// Client ID Metadata Document (MCP authorization 2026-07-28).
 	ClientIDMetadataDocumentSupported bool `json:"client_id_metadata_document_supported,omitempty"`
+	// The JWS algorithms a private_key_jwt client assertion may use at the
+	// token and revocation endpoints (RFC 8414); set with private_key_jwt.
+	TokenEndpointAuthSigningAlgValuesSupported      []string `json:"token_endpoint_auth_signing_alg_values_supported,omitempty"`
+	RevocationEndpointAuthSigningAlgValuesSupported []string `json:"revocation_endpoint_auth_signing_alg_values_supported,omitempty"`
 }
 
 // @Summary OAuth Authorization Server Metadata
@@ -1965,6 +1969,15 @@ func (a *API) handleOAuthMetadata(c *gin.Context) {
 		ClientIDMetadataDocumentSupported: true,
 		RevocationEndpoint:                resolve("/oauth/revoke"),
 		RevocationEndpointAuthMethods:     []string{"client_secret_post", "client_secret_basic", "none"},
+	}
+	// private_key_jwt (metadata document clients) needs the Enterprise
+	// verifier; the token and revocation endpoints both accept it.
+	if v := oauthcimd.ClientAssertionVerifierOf(); v != nil {
+		algs := v.SigningAlgorithms()
+		metadata.TokenEndpointAuthMethodsSupported = append(metadata.TokenEndpointAuthMethodsSupported, oauthcimd.AuthMethodPrivateKeyJWT)
+		metadata.RevocationEndpointAuthMethods = append(metadata.RevocationEndpointAuthMethods, oauthcimd.AuthMethodPrivateKeyJWT)
+		metadata.TokenEndpointAuthSigningAlgValuesSupported = algs
+		metadata.RevocationEndpointAuthSigningAlgValuesSupported = algs
 	}
 	if deviceGrantAvailable() {
 		metadata.DeviceAuthorizationEndpoint = resolve("/oauth/device_authorization")

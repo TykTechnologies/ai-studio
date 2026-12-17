@@ -176,6 +176,8 @@ func TestFetch_InternalRefused(t *testing.T) {
 
 type stubVerifier struct{}
 
+func (stubVerifier) SigningAlgorithms() []string { return []string{"ES256"} }
+
 func (stubVerifier) Verify(context.Context, ClientAssertion) (*VerifiedAssertion, error) {
 	return nil, ErrAssertion
 }
