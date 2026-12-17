@@ -63,7 +63,7 @@ jobs:
           VISOR_MODEL: ${{ steps.review.outputs.profile == 'bedrock-proxy' && 'us.amazon.ergo-1.0' || vars[steps.review.outputs.model_var] || (steps.review.outputs.profile == 'bedrock' && 'us.amazon.ergo-1.0') || '' }}
           VISOR_BEDROCK_PROXY_URL: https://ai-gateway.tyk.technology/llm/stream/amazon-bedrock-ergo
           VISOR_GOOGLE_API_URL: ${{ vars.VISOR_PROVIDER == 'google' && (vars.VISOR_GOOGLE_API_URL || secrets.GOOGLE_API_URL) || '' }}
-          VISOR_OPENAI_API_URL: ${{ vars.VISOR_PROVIDER == 'openai' && (vars.VISOR_OPENAI_API_URL == 'https://ai-gateway.tyk.technology/ai/fireworks-ai/v1' && 'https://ai-gateway.tyk.technology/llm/call/fireworks-ai/v1' || vars.VISOR_OPENAI_API_URL) || '' }}
+          VISOR_OPENAI_API_URL: ${{ vars.VISOR_PROVIDER == 'openai' && vars.VISOR_OPENAI_API_URL || '' }}
           AWS_REGION: ${{ vars.VISOR_AWS_REGION || 'us-west-2' }}
           PROBE_MAX_OUTPUT_TOKENS: ${{ vars.VISOR_TOOL_OUTPUT_TOKENS }}
           MAX_RESPONSE_TOKENS: ${{ vars.VISOR_MAX_RESPONSE_TOKENS }}
