@@ -494,8 +494,15 @@ func TestStreamLandmarks_ResponseFilterHold(t *testing.T) {
 		got := h.timingFor("/llm/stream/").landmarks()
 		require.False(t, got.ProviderFirstToken.IsZero())
 		require.False(t, got.CallerFirstToken.IsZero())
+		require.False(t, got.LastTokenAt.IsZero())
+		// The hold is counted: the caller gets the call only once the
+		// gateway has read its arguments. The upstream's pause is measured
+		// between its writes; under load the gateway can read the call's
+		// first event late, so the gap it sees between the two reads (and
+		// the hold) may come out a little under argsDelay.
+		assert.False(t, got.CallerFirstToken.Before(got.LastTokenAt), "the caller's first token waits for the arguments")
 		hold := got.CallerFirstToken.Sub(got.ProviderFirstToken)
-		assert.GreaterOrEqual(t, hold, argsDelay, "tool call hold")
+		assert.GreaterOrEqual(t, hold, argsDelay-100*time.Millisecond, "tool call hold")
 		assert.Less(t, hold, 3*argsDelay)
 	})
 }
