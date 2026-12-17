@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo, useRef } from "react";
 import { Link as RouterLink, useSearchParams } from "react-router-dom";
 import apiClient from "../utils/apiClient";
 import { formatBudgetDisplay } from "../utils/budgetFormatter";
@@ -68,7 +68,11 @@ ChartJS.register(
   Filler,
 );
 
-// While the analytics calls are still out, a chart shows a spinner rather
+const allAnalyticsPending = {
+  chats: true, cost: true, models: true, tools: true, users: true, budget: true, tokens: true,
+};
+
+// While its analytics call is still out, a chart shows a spinner rather
 // than "no data".
 const NoDataMessage = ({ message, loading }) => loading ? (
   <Box
@@ -188,8 +192,14 @@ const Dashboard = () => {
   // The analytics calls can take far longer than the lists on a big
   // database (budget-usage: 44 s on 10M records, midsommar-clean-yve1.80),
   // so the page and the panels that load their own data (Model
-  // performance, MCP traffic, team costs) don't wait for them.
-  const [analyticsLoading, setAnalyticsLoading] = useState(true);
+  // performance, MCP traffic, team costs) don't wait for them, and each
+  // chart shows its data as its own call answers. A run starts from an
+  // effect after the lists render, so the panels' requests go out first
+  // (HTTP/1.1 allows 6 connections a host). A new run aborts the one
+  // before and ignores its late answers.
+  const [analyticsRun, setAnalyticsRun] = useState(0);
+  const [analyticsPending, setAnalyticsPending] = useState(allAnalyticsPending);
+  const listRun = useRef(0);
 
   const [showGetStartedWidget, setShowGetStartedWidget] = useState(true);
 
@@ -239,112 +249,66 @@ const Dashboard = () => {
     setShowGetStartedWidget(shouldShowWidget);
   }, [chats.length]);
 
+  // fetchData reloads the lists, then the analytics (analyticsRun).
   const fetchData = async () => {
-    setAnalyticsLoading(true);
+    const run = ++listRun.current;
     try {
       const [llmResponse, chatResponse] = await Promise.all([
         listAll(apiClient, "/llms"),
         listAll(apiClient, "/chats"),
       ]);
+      if (run !== listRun.current) return;
       setLLMs(llmResponse.data.data || []);
       setChats(chatResponse.data.data || []);
-      setLLMsLoading(false);
-      setChatsLoading(false);
-
-      const [
-        chatDataResponse,
-        costResponse,
-        llmModelResponse,
-        toolUsageResponse,
-        userActivityResponse,
-        budgetUsageResponse,
-        tokenUsageResponse,
-      ] = await Promise.all([
-        apiClient.get("/analytics/chat-records-per-day", {
-          params: {
-            start_date: startDate,
-            end_date: endDate,
-            ...(interactionType && { interaction_type: interactionType }),
-          },
-        }),
-        apiClient.get("/analytics/cost-analysis", {
-          params: {
-            start_date: startDate,
-            end_date: endDate,
-            ...(interactionType && { interaction_type: interactionType }),
-          },
-        }),
-        apiClient.get("/analytics/most-used-llm-models", {
-          params: {
-            start_date: startDate,
-            end_date: endDate,
-            ...(interactionType && { interaction_type: interactionType }),
-          },
-        }),
-        apiClient.get("/analytics/tool-usage-statistics", {
-          params: {
-            start_date: startDate,
-            end_date: endDate,
-            ...(interactionType && { interaction_type: interactionType }),
-          },
-        }),
-        apiClient.get("/analytics/unique-users-per-day", {
-          params: {
-            start_date: startDate,
-            end_date: endDate,
-            ...(interactionType && { interaction_type: interactionType }),
-          },
-        }),
-        apiClient.get("/analytics/budget-usage", {
-          params: {
-            start_date: startDate,
-            end_date: endDate,
-          },
-        }),
-        apiClient.get("/analytics/usage", {
-          params: {
-            start_date: startDate,
-            end_date: endDate,
-            ...(link.appId && { app_id: link.appId }),
-            ...(link.llmId && { llm_id: link.llmId }),
-          },
-        }),
-      ]);
-
-      setChatData(chatDataResponse.data);
-      setCostData(costResponse.data);
-      setLLMModelData(llmModelResponse.data);
-      setToolUsageData(toolUsageResponse.data);
-      setUserActivityData(userActivityResponse.data);
-      setBudgetUsageData(budgetUsageResponse.data || []);
-      setTokenUsageData(tokenUsageResponse.data);
     } catch (error) {
+      if (run !== listRun.current) return;
       console.error("Error fetching data:", error);
-      if (error.response) {
-        console.error("Response data:", error.response.data);
-        console.error("Response status:", error.response.status);
-        console.error("Response headers:", error.response.headers);
-      } else if (error.request) {
-        console.error("No response received:", error.request);
-      } else {
-        console.error("Error setting up request:", error.message);
-      }
-      // Set default values for all state variables
       setLLMs([]);
       setChats([]);
-      setChatData(null);
-      setCostData({});
-      setLLMModelData(null);
-      setToolUsageData(null);
-      setUserActivityData(null);
-      setBudgetUsageData([]); // Ensure it's always an array
-      setTokenUsageData(null);
-    } finally {
-      setLLMsLoading(false);
-      setChatsLoading(false);
-      setAnalyticsLoading(false);
     }
+    setLLMsLoading(false);
+    setChatsLoading(false);
+    setAnalyticsRun((n) => n + 1);
   };
+
+  useEffect(() => {
+    if (analyticsRun === 0) return undefined;
+    const abort = new AbortController();
+    const range = { start_date: startDate, end_date: endDate };
+    const typed = { ...range, ...(interactionType && { interaction_type: interactionType }) };
+    const calls = [
+      ["chats", "/analytics/chat-records-per-day", typed, setChatData, null],
+      ["cost", "/analytics/cost-analysis", typed, setCostData, {}],
+      ["models", "/analytics/most-used-llm-models", typed, setLLMModelData, null],
+      ["tools", "/analytics/tool-usage-statistics", typed, setToolUsageData, null],
+      ["users", "/analytics/unique-users-per-day", typed, setUserActivityData, null],
+      ["budget", "/analytics/budget-usage", range, (d) => setBudgetUsageData(d || []), []],
+      ["tokens", "/analytics/usage", {
+        ...range,
+        ...(link.appId && { app_id: link.appId }),
+        ...(link.llmId && { llm_id: link.llmId }),
+      }, setTokenUsageData, null],
+    ];
+    setAnalyticsPending(allAnalyticsPending);
+    calls.forEach(([key, url, params, set, empty]) => {
+      apiClient
+        .get(url, { params, signal: abort.signal })
+        .then((response) => {
+          if (!abort.signal.aborted) set(response.data);
+        })
+        .catch((error) => {
+          if (abort.signal.aborted) return;
+          console.error(`Error fetching ${url}:`, error);
+          set(empty);
+        })
+        .finally(() => {
+          if (!abort.signal.aborted) setAnalyticsPending((p) => ({ ...p, [key]: false }));
+        });
+    });
+    return () => abort.abort();
+    // A run reads the range and scope as they are when it starts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [analyticsRun]);
 
   const handleDateChange = () => {
     fetchData();
@@ -689,7 +653,7 @@ const Dashboard = () => {
                       data={userActivityChartData}
                     />
                   ) : (
-                    <NoDataMessage loading={analyticsLoading} message="No user activity data available for the selected period." />
+                    <NoDataMessage loading={analyticsPending.users} message="No user activity data available for the selected period." />
                   )}
                 </ChartPaper>
               </Grid>
@@ -704,7 +668,7 @@ const Dashboard = () => {
                       data={chatInteractionsChartData}
                     />
                   ) : (
-                    <NoDataMessage loading={analyticsLoading} message="No chat interaction data available for the selected period." />
+                    <NoDataMessage loading={analyticsPending.chats} message="No chat interaction data available for the selected period." />
                   )}
                 </ChartPaper>
               </Grid>
@@ -730,7 +694,7 @@ const Dashboard = () => {
                       data={costAnalysisChartData}
                     />
                   ) : (
-                    <NoDataMessage loading={analyticsLoading} message="No cost analysis data available for the selected period." />
+                    <NoDataMessage loading={analyticsPending.cost} message="No cost analysis data available for the selected period." />
                   )}
                 </ChartPaper>
               </Grid>
@@ -802,7 +766,7 @@ const Dashboard = () => {
                       }}
                     />
                   ) : (
-                    <NoDataMessage loading={analyticsLoading} message="No token usage data available for the selected period." />
+                    <NoDataMessage loading={analyticsPending.tokens} message="No token usage data available for the selected period." />
                   )}
                 </ChartPaper>
               </Grid>
@@ -822,7 +786,7 @@ const Dashboard = () => {
                     )}
                   </>
                 ) : (
-                  <NoDataMessage loading={analyticsLoading} message="No budget usage data available." />
+                  <NoDataMessage loading={analyticsPending.budget} message="No budget usage data available." />
                 )}
                 <TeamCostsTable startDate={startDate} endDate={endDate} />
                 <DecisionUsagePanel startDate={startDate} endDate={endDate} />
@@ -850,7 +814,7 @@ const Dashboard = () => {
                       data={llmModelsChartData}
                     />
                   ) : (
-                    <NoDataMessage loading={analyticsLoading} message="No LLM model usage data available for the selected period." />
+                    <NoDataMessage loading={analyticsPending.models} message="No LLM model usage data available for the selected period." />
                   )}
                 </ChartPaper>
               </Grid>
@@ -865,7 +829,7 @@ const Dashboard = () => {
                       data={toolUsageChartData}
                     />
                   ) : (
-                    <NoDataMessage loading={analyticsLoading} message="No tool usage data available for the selected period." />
+                    <NoDataMessage loading={analyticsPending.tools} message="No tool usage data available for the selected period." />
                   )}
                 </ChartPaper>
               </Grid>

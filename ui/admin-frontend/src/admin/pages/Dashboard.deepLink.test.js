@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
@@ -14,7 +14,11 @@ import { listAll } from "../utils/listAll";
 
 jest.mock("../utils/apiClient", () => ({ __esModule: true, default: { get: jest.fn() } }));
 jest.mock("../utils/listAll", () => ({ listAll: jest.fn() }));
-jest.mock("../components/common/MemoizedChart", () => ({ MemoizedLineChart: () => null, MemoizedBarChart: () => null }));
+// A line chart shows as its first series' label.
+jest.mock("../components/common/MemoizedChart", () => ({
+  MemoizedLineChart: ({ data }) => <div data-testid={`chart-${data?.datasets?.[0]?.label || ""}`} />,
+  MemoizedBarChart: () => null,
+}));
 jest.mock("../components/common/DateRangePicker", () => ({ startDate, endDate }) => (
   <div data-testid="range">{`${startDate}..${endDate}`}</div>
 ));
@@ -134,5 +138,75 @@ describe("Dashboard Model performance", () => {
     await waitFor(() => expect(perfCalls().length).toBeGreaterThan(0));
     await waitFor(() => expect(screen.queryByTestId("dashboard-model-performance")).not.toBeInTheDocument());
     expect(screen.queryByText("Model performance")).not.toBeInTheDocument();
+  });
+});
+
+describe("Dashboard analytics loading (yve1.80)", () => {
+  const renderAt = (url) =>
+    render(
+      <ThemeProvider theme={testTheme}>
+        <MemoryRouter initialEntries={[url]}>
+          <Routes>
+            <Route path="/admin/dash" element={<Dashboard />} />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+  // Analytics calls wait until the test answers them; the rest answer {}.
+  let pending;
+  const answer = (url, run, data) => {
+    const call = pending.filter((c) => c.url === url)[run];
+    act(() => call.resolve({ data }));
+  };
+  const users = { labels: ["2026-12-01"], data: [4] };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    pending = [];
+    listAll.mockResolvedValue({ data: { data: [] } });
+    apiClient.get.mockImplementation((url, config) => {
+      if (!url.startsWith("/analytics/")) return Promise.resolve({ data: {} });
+      return new Promise((resolve) => pending.push({ url, signal: config.signal, resolve }));
+    });
+  });
+
+  it("shows each chart when its own call answers", async () => {
+    renderAt("/admin/dash");
+    await waitFor(() => expect(pending.length).toBe(7));
+    answer("/analytics/unique-users-per-day", 0, users);
+    expect(await screen.findByTestId("chart-Unique Users")).toBeInTheDocument();
+    // budget-usage is still out: its table shows a spinner, not "no data".
+    expect(screen.getAllByTestId("analytics-loading")).toHaveLength(6);
+    expect(screen.queryByText("No budget usage data available.")).not.toBeInTheDocument();
+    answer("/analytics/budget-usage", 0, []);
+    expect(await screen.findByText("No budget usage data available.")).toBeInTheDocument();
+  });
+
+  it("sends the panels' requests before the analytics calls", async () => {
+    renderAt("/admin/dash");
+    await waitFor(() => expect(pending.length).toBe(7));
+    const urls = apiClient.get.mock.calls.map(([url]) => url);
+    const perf = urls.indexOf("/performance/llms");
+    expect(perf).toBeGreaterThanOrEqual(0);
+    expect(perf).toBeLessThan(urls.findIndex((u) => u.startsWith("/analytics/")));
+  });
+
+  it("aborts a run that a new one replaces and ignores its late answers", async () => {
+    renderAt("/admin/dash?app_id=3");
+    await waitFor(() => expect(pending.length).toBe(7));
+    // Clearing the scope starts a second run.
+    await userEvent.click(await screen.findByTestId("CancelIcon"));
+    await waitFor(() => expect(pending.length).toBe(14));
+    expect(pending.slice(0, 7).every((c) => c.signal.aborted)).toBe(true);
+    expect(pending.slice(7).some((c) => c.signal.aborted)).toBe(false);
+
+    answer("/analytics/unique-users-per-day", 0, users);
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+    expect(screen.queryByTestId("chart-Unique Users")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId("analytics-loading")).toHaveLength(7);
+
+    answer("/analytics/unique-users-per-day", 1, users);
+    expect(await screen.findByTestId("chart-Unique Users")).toBeInTheDocument();
   });
 });
