@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	svctokenauth "github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -23,10 +24,8 @@ type TokenUserResolver interface {
 
 // TokenUserValidator validates the token an edge sends with a request to
 // provision a user, against the hub's own configuration of its issuer
-// (services/tokenauth.UserTokenValidator, Enterprise).
-type TokenUserValidator interface {
-	ValidateUserToken(ctx context.Context, token string, issuerID uint) (*tokenauth.Result, error)
-}
+// (Enterprise).
+type TokenUserValidator = svctokenauth.UserTokenValidator
 
 // tokenUserProvisionTimeout bounds one request: the token's validation
 // (its issuer's keys may be fetched) and the resolution.
@@ -41,6 +40,9 @@ type tokenUserProvisioner struct {
 	users  TokenUserResolver
 	tokens TokenUserValidator
 	slots  chan struct{}
+	// running holds the subjects being provisioned, so the requests of
+	// several edges for one subject run once.
+	running sync.Map
 }
 
 // SetTokenUserResolver has this replica provision the users edges ask for
@@ -58,11 +60,17 @@ func (s *ControlServer) SetTokenUserResolver(users TokenUserResolver, tokens Tok
 
 // handleTokenUserProvisionFrame handles an edge's request to provision a
 // user. It is taken off the edge's stream before the event bus: the token
-// it carries reaches no plugin, webhook or other replica.
-func (s *ControlServer) handleTokenUserProvisionFrame(edgeID string, payload []byte) {
+// it carries reaches no plugin, webhook or other replica. An edge in an
+// unlicensed namespace gets no issuers or user links, so its requests are
+// dropped too (as ProvisionTokenClient refuses it).
+func (s *ControlServer) handleTokenUserProvisionFrame(edgeID, namespace string, payload []byte) {
 	p := s.tokenUserProvision.Load()
 	if p == nil {
 		logger.Log.Debug().Str("edge_id", edgeID).Msg("Token user provisioning: not available on this control plane; request dropped")
+		return
+	}
+	if !s.namespaceLicensed(namespace) {
+		logger.Log.Warn().Str("edge_id", edgeID).Str("namespace", namespace).Msg("Token user provisioning: request from an edge in an unlicensed namespace; dropped")
 		return
 	}
 	var req tokenauth.UserProvisionRequest
@@ -81,10 +89,6 @@ func (s *ControlServer) handleTokenUserProvisionFrame(edgeID string, payload []b
 		s.provisionTokenUser(p, edgeID, req)
 	}()
 }
-
-// tokenUserProvisioning holds the subjects being provisioned, so the
-// requests of several edges for one subject run once.
-var tokenUserProvisioning sync.Map
 
 // provisionTokenUser handles an edge's request to provision a user for the
 // subject of a token. The hub validates the token itself, against its own
@@ -135,10 +139,10 @@ func (s *ControlServer) provisionTokenUser(p *tokenUserProvisioner, edgeID strin
 		issuer  uint
 		subject string
 	}{req.IssuerID, subject}
-	if _, busy := tokenUserProvisioning.LoadOrStore(key, true); busy {
+	if _, busy := p.running.LoadOrStore(key, true); busy {
 		return
 	}
-	defer tokenUserProvisioning.Delete(key)
+	defer p.running.Delete(key)
 
 	if _, err := models.FindExternalIdentity(s.db, req.IssuerID, subject); err == nil {
 		log.Debug().Msg("Token user provisioning: the subject is linked already; edges get the link with the token binding table")

@@ -1079,7 +1079,7 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 					// it is handled here and never reaches the event bus
 					// (its plugins, webhooks and the other replicas).
 					if m.Event.Topic == tokenauth.UserProvisionTopic {
-						s.handleTokenUserProvisionFrame(edgeID, m.Event.Payload)
+						s.handleTokenUserProvisionFrame(edgeID, edgeConnection.Namespace, m.Event.Payload)
 					} else {
 						// Enqueue the event for the bridge to process
 						edgeConnection.streamAdapter.EnqueueProtoEvent(m.Event)

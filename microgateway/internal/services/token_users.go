@@ -40,7 +40,10 @@ import (
 // subject: a client retrying while the user is created asks once.
 const userProvisionInterval = 30 * time.Second
 
-// userProvisionAsksMax bounds the subjects remembered; the oldest go first.
+// userProvisionAsksMax bounds the subjects remembered. At the bound the
+// subjects asked about longer than userProvisionInterval ago are dropped;
+// if every one is that recent (a burst of more new subjects in 30 s), all
+// are, and the hub's per-subject dedupe and slots bound the requests.
 const userProvisionAsksMax = 10000
 
 // userProvisionAsks is when the edge last asked about each subject.
@@ -150,14 +153,29 @@ func (a *TokenAuthenticator) authenticateUser(ctx context.Context, res *tokenaut
 // to provision one (at most once per subject per userProvisionInterval),
 // with the token: the hub validates it itself and reads the user's claims
 // from it, so it never takes this edge's word for them.
+//
+// A subject linked under another key of its issuer (the issuer's URL,
+// subject claim or adapter changed since) is not asked about: the hub
+// provisions only unlinked subjects, so it would never succeed.
 func (a *TokenAuthenticator) notProvisioned(res *tokenauth.Result, subject, credential string) error {
 	if is := installedIssuer(res.IssuerID); is != nil && is.JitProvisioning && a.requestUser != nil &&
+		!a.linkedElsewhere(res.IssuerID, subject) &&
 		a.userAsks.due(userLinkKey{uint32(res.IssuerID), subject}, time.Now()) {
 		a.requestUser(tokenauth.UserProvisionRequest{IssuerID: res.IssuerID, Token: tokenauth.BearerToken(credential)})
 		log.Info().Uint("issuer_id", res.IssuerID).Str("issuer", res.IssuerSlug).
 			Msg("Token auth: asked the control plane to provision a user for a verified subject")
 	}
 	return authidentity.NewError(authidentity.ErrSubjectNotProvisioned, "no user is linked to the subject on this gateway")
+}
+
+// linkedElsewhere reports whether subject has a link of the issuer on this
+// edge (tokenUser found it made under another key of the issuer).
+func (a *TokenAuthenticator) linkedElsewhere(issuerID uint, subject string) bool {
+	if a.bindings == nil {
+		return false
+	}
+	_, ok := a.bindings.LookupUser(uint32(issuerID), subject)
+	return ok
 }
 
 // installedPersonalKeysEnabled is the installed projects settings' personal

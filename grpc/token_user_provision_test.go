@@ -160,7 +160,7 @@ func TestEdgeTokenUserProvisioningRefusals(t *testing.T) {
 	ask := func(token string) {
 		payload, err := json.Marshal(tokenauth.UserProvisionRequest{IssuerID: issuer.ID, Token: token})
 		require.NoError(t, err)
-		server.handleTokenUserProvisionFrame("edge-1", payload)
+		server.handleTokenUserProvisionFrame("edge-1", "", payload)
 	}
 
 	ask("valid:00u-bob:cli-x")
@@ -203,4 +203,33 @@ func TestSnapshotTokenIssuersJITProvisioning(t *testing.T) {
 	require.Len(t, snap.TokenIssuers, 2)
 	assert.True(t, snap.TokenIssuers[0].JitProvisioning)
 	assert.False(t, snap.TokenIssuers[1].JitProvisioning)
+}
+
+// Visor on #1677: an edge in an unlicensed namespace gets no issuers or
+// user links, and its provision requests are dropped before the token is
+// validated (as ProvisionTokenClient refuses it).
+func TestEdgeTokenUserProvisioningUnlicensedNamespace(t *testing.T) {
+	server, db := licensedTestServer(t, 1)
+	t.Cleanup(server.Stop)
+	issuer := bindingIssuer(t, db)
+	require.NoError(t, db.Model(issuer).Updates(map[string]any{"jit_provisioning": true, "groups_claim": "groups"}).Error)
+	admitted, err := server.entitlementsService().AdmitNamespace(db, "team-a")
+	require.NoError(t, err)
+	require.True(t, admitted)
+	r := &fakeTokenUserResolver{}
+	tokens := &fakeUserTokens{}
+	server.SetTokenUserResolver(r, tokens)
+	ask := func(namespace, token string) {
+		payload, err := json.Marshal(tokenauth.UserProvisionRequest{IssuerID: issuer.ID, Token: token})
+		require.NoError(t, err)
+		server.handleTokenUserProvisionFrame("edge-1", namespace, payload)
+	}
+
+	ask("team-b", "valid:00u-bob:cli-x")
+	time.Sleep(100 * time.Millisecond)
+	assert.Empty(t, tokens.seen(), "unlicensed: not even validated")
+	assert.Empty(t, r.asked())
+
+	ask("team-a", "valid:00u-bob:cli-x")
+	require.Eventually(t, func() bool { return len(r.asked()) == 1 }, 5*time.Second, 10*time.Millisecond, "licensed: resolved")
 }

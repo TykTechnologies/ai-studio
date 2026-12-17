@@ -211,8 +211,10 @@ func TestTokenAuthenticator_TokenUsers(t *testing.T) {
 		assert.Empty(t, asks.all(), "none of them asks for a user")
 	})
 	t.Run("a link made under another key of the issuer is no user", func(t *testing.T) {
+		before := len(asks.all())
 		_, err := auth("user:stale:cli-x", "")
 		assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, err))
+		assert.Len(t, asks.all(), before, "the hub is not asked: it provisions only unlinked subjects (Visor on #1677)")
 	})
 	t.Run("an unlinked subject: subject_not_provisioned, and the hub is asked once", func(t *testing.T) {
 		before := len(asks.all())
