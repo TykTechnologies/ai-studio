@@ -35,6 +35,17 @@ var metricNames = [metricCount]string{
 	"overhead", "overhead_auth", "overhead_filters", "overhead_translate", "overhead_response",
 }
 
+// Indexes into metricNames of the metrics the reader picks out.
+const (
+	metricEndToEnd = iota
+	metricTTFT
+	metricFirstAnswer
+	metricProviderTTFT
+	metricOutputSpeed
+	metricProvider
+	metricOverhead
+)
+
 // metricFields are m's histograms in metricNames' order.
 func metricFields(m *models.PerformanceMetrics) [metricCount]**models.PerformanceHistogram {
 	return [metricCount]**models.PerformanceHistogram{

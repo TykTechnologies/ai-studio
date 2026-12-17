@@ -170,7 +170,8 @@ type agg struct {
 
 // add merges a rollup row, with d to read its metrics. The histograms of a
 // row with another bucket version are left out (they cannot be merged);
-// its counts are kept.
+// its counts are kept. A nil d merges the counts only, for readers that
+// use no histogram (the error-rate series): the metrics are not read.
 func (a *agg) add(d *decoder, row *rollupRow) error {
 	a.Requests += row.Requests
 	if row.Streaming {
@@ -180,14 +181,31 @@ func (a *agg) add(d *decoder, row *rollupRow) error {
 	a.ProviderErrors += row.ProviderErrors
 	a.RateLimited += row.RateLimited
 	a.Timeouts += row.Timeouts
+	if d == nil {
+		return nil
+	}
 	if err := d.add(&a.acc, row.Metrics, row.BucketVersion == models.PerformanceBucketVersion); err != nil {
 		return fmt.Errorf("reading the metrics of a performance rollup (LLM %d, %s): %w", row.LLMID, row.Hour.UTC().Format(time.RFC3339), err)
 	}
 	return nil
 }
 
-// finish sets M from the merged rows.
-func (a *agg) finish() { a.M = a.acc.metrics() }
+// finish sets M from the merged rows: every metric, or only those listed
+// (metricNames indexes; the others stay nil). It frees the merge buffers.
+func (a *agg) finish(only ...int) {
+	if len(only) == 0 {
+		a.M = a.acc.metrics()
+	} else {
+		fields := metricFields(&a.M)
+		for _, i := range only {
+			*fields[i] = a.acc[i].histogram()
+		}
+	}
+	a.acc = metricsAcc{}
+}
+
+// statsMetrics are the metrics stats reads.
+var statsMetrics = []int{metricTTFT, metricFirstAnswer, metricProviderTTFT, metricOutputSpeed, metricEndToEnd, metricOverhead}
 
 // Percentile interpolates the pct-th percentile from h's buckets: linear
 // within the bucket the rank falls in, so the error is under one bucket
@@ -413,14 +431,15 @@ type Series struct {
 
 // Series reads metric for f over w.
 func (r *Reader) Series(ctx context.Context, f Filter, w Window, metric string) (Series, error) {
-	pick := map[string]func(*models.PerformanceMetrics) *models.PerformanceHistogram{
-		MetricTTFT:        func(m *models.PerformanceMetrics) *models.PerformanceHistogram { return m.TTFT },
-		MetricFirstAnswer: func(m *models.PerformanceMetrics) *models.PerformanceHistogram { return m.FirstAnswer },
-		MetricOutputSpeed: func(m *models.PerformanceMetrics) *models.PerformanceHistogram { return m.OutputSpeed },
-		MetricEndToEnd:    func(m *models.PerformanceMetrics) *models.PerformanceHistogram { return m.EndToEnd },
-		MetricErrorRate:   nil,
+	// The histogram metric reads, or -1 for the error rate (counts only).
+	pick := map[string]int{
+		MetricTTFT:        metricTTFT,
+		MetricFirstAnswer: metricFirstAnswer,
+		MetricOutputSpeed: metricOutputSpeed,
+		MetricEndToEnd:    metricEndToEnd,
+		MetricErrorRate:   -1,
 	}
-	get, ok := pick[metric]
+	m, ok := pick[metric]
 	if !ok {
 		return Series{}, ErrBadMetric
 	}
@@ -434,7 +453,10 @@ func (r *Reader) Series(ctx context.Context, f Filter, w Window, metric string) 
 		return out, err
 	}
 	byTime := map[time.Time]*agg{}
-	var d decoder
+	var d *decoder
+	if m >= 0 {
+		d = &decoder{}
+	}
 	for i := range rows {
 		t := rows[i].Hour.UTC().Truncate(step)
 		a := byTime[t]
@@ -442,20 +464,20 @@ func (r *Reader) Series(ctx context.Context, f Filter, w Window, metric string) 
 			a = &agg{}
 			byTime[t] = a
 		}
-		if err := a.add(&d, &rows[i]); err != nil {
+		if err := a.add(d, &rows[i]); err != nil {
 			return out, err
 		}
 	}
 	for t, a := range byTime {
-		a.finish()
 		p := Point{Time: t}
-		if get == nil {
+		if m < 0 {
 			if a.Attempts == 0 {
 				continue
 			}
 			p.Value, p.N = Rate(a.ProviderErrors, a.Attempts), a.Attempts
 		} else {
-			h := get(&a.M)
+			a.finish(m)
+			h := *metricFields(&a.M)[m]
 			if h == nil || h.N == 0 {
 				continue
 			}
@@ -610,7 +632,7 @@ func (r *Reader) grouped(ctx context.Context, f Filter, w Window, key func(*roll
 		if a.empty() {
 			continue
 		}
-		a.finish()
+		a.finish(statsMetrics...)
 		out = append(out, Group{LLMID: k.llm, Model: k.model, Stats: r.stats(a, w.Percentile)})
 	}
 	sort.Slice(out, func(i, j int) bool {

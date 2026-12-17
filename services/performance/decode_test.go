@@ -157,6 +157,11 @@ func TestDecodeMetricsMatchModel(t *testing.T) {
 		*f = &models.PerformanceHistogram{N: int64(i + 1)}
 		assert.Equal(t, int64(i+1), reflect.ValueOf(m).Field(i).Interface().(*models.PerformanceHistogram).N, field.Name)
 	}
+	// The reader's named indexes point at their metrics.
+	for i, name := range map[int]string{metricEndToEnd: "e2e", metricTTFT: "ttft", metricFirstAnswer: "first_answer",
+		metricProviderTTFT: "provider_ttft", metricOutputSpeed: "output_speed", metricProvider: "provider", metricOverhead: "overhead"} {
+		assert.Equal(t, name, metricNames[i])
+	}
 	// With every metric set, the writer's output still takes the fast path.
 	text, err := json.Marshal(m)
 	require.NoError(t, err)
@@ -364,6 +369,23 @@ func TestReaderMatchesDecodedRows_Postgres(t *testing.T) {
 			require.NotNil(t, a)
 			assert.Equal(t, a.M.EndToEnd.N, p.N)
 			assert.Equal(t, r.At(a.M.EndToEnd, 95).Value, p.Value)
+		}
+
+		// The error-rate series reads the counts only.
+		rates, err := r.Series(ctx, Filter{LLMIDs: []uint{1}}, w, MetricErrorRate)
+		require.NoError(t, err)
+		want = 0
+		for _, a := range byDay {
+			if a.Attempts != 0 {
+				want++
+			}
+		}
+		require.Len(t, rates.Points, want)
+		for _, p := range rates.Points {
+			a := byDay[groupKey{model: p.Time.String()}]
+			require.NotNil(t, a)
+			assert.Equal(t, a.Attempts, p.N)
+			assert.Equal(t, Rate(a.ProviderErrors, a.Attempts), p.Value)
 		}
 	})
 }
