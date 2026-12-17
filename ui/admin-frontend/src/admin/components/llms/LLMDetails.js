@@ -102,15 +102,16 @@ const PROXY_LOGS_ANCHOR = "proxy-logs";
 
 export const PROXY_LOG_LATENCY_TOOLTIP =
   "End-to-end latency of the attempt's chat record, and TTFT for streamed requests. " +
-  "\u201c\u2013\u201d means the attempt has no chat record (a failed failover attempt or a refusal): it is not zero, and it sorts last.";
+  "\u201c\u2013\u201d means no latency was measured: the attempt has no chat record (a failed failover attempt or a refusal), " +
+  "or its record has no timing. It is not zero, and it sorts last.";
 
 // ProxyLogLatency is a proxy log row's latency: end-to-end, with TTFT
-// below for a stream; "–" without a chat record (never a zero).
+// below for a stream; "–" without a measured latency (never a zero).
 export const ProxyLogLatency = ({ attributes }) => {
   const latency = attributes?.latency_ms;
   if (latency === null || latency === undefined) {
     return (
-      <Tooltip title="No chat record for this attempt (a failed failover attempt or a refusal)">
+      <Tooltip title="No measured latency: no chat record for this attempt (a failed failover attempt or a refusal), or a record without a timing">
         <span>–</span>
       </Tooltip>
     );
