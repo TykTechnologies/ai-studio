@@ -56,8 +56,22 @@ const bestLabel = (key) => (key === "error_rate" ? "Lowest" : "Fastest");
 // HELD_NOTE explains the mark on a best value of a provider with response
 // filter time in the range. That time also counts the end-of-stream and
 // buffered checks, which are never taken out, so the note says "may".
+// UNCHECKED_NOTE is the mark's note when that could not be checked.
 export const HELD_NOTE =
   "This provider's response filters ran in this range and may have held its streams. A hold is taken out of provider TTFT and output speed, including any time the provider was still working, so these may read faster than the provider was.";
+export const UNCHECKED_NOTE =
+  "Whether this provider's response filters held its streams could not be checked. A hold is taken out of provider TTFT and output speed, including any time the provider was still working, so these may read faster than the provider was.";
+
+// heldCheckIds is the providers whose response filter time decides a mark:
+// those with a best value in a column that holds can make read faster.
+export const heldCheckIds = (rows, best) =>
+  [
+    ...new Set(
+      (rows || [])
+        .filter((r) => COLUMNS.some((col) => col.heldFaster && isNum(col.value(r)) && best[col.key] === col.value(r)))
+        .map((r) => String(r.llm.id)),
+    ),
+  ].sort();
 
 // hadResponseHolds: a breakdown (GET /llms/{id}/performance/breakdown) with
 // any response filter time.
@@ -102,26 +116,30 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
   const rows = useMemo(() => data?.llms || [], [data]);
   const best = useMemo(() => bestValues(rows), [rows]);
 
-  // held is the providers whose response filters held their streams in the
-  // range, from each row's breakdown, kept with the request it answers. A
-  // breakdown that fails to load marks nothing.
-  const [held, setHeld] = useState({ key: null, ids: new Set() });
+  // held says, for each provider with a best provider TTFT or output speed
+  // (at most two), whether its response filters ran in the range: true,
+  // false, or "unchecked" when its breakdown failed. It is read from that
+  // provider's breakdown, which does not depend on the percentile, and kept
+  // with the request it answers. A changed selection cancels the requests.
+  const checkIds = useMemo(() => heldCheckIds(rows, best), [rows, best]);
+  const holdParams = useMemo(() => llmPerformanceParams({ model, startDate, endDate }), [model, startDate, endDate]);
+  const holdKey = JSON.stringify([holdParams, checkIds]);
+  const [held, setHeld] = useState({ key: null, byId: {} });
   useEffect(() => {
-    if (!fresh || rows.length === 0) return undefined;
-    let live = true;
+    if (checkIds.length === 0) return undefined;
+    const abort = new AbortController();
     Promise.all(
-      rows.map((row) =>
+      checkIds.map((id) =>
         apiClient
-          .get(`/llms/${row.llm.id}/performance/breakdown`, { params })
-          .then((r) => (hadResponseHolds(r.data?.data) ? String(row.llm.id) : null))
-          .catch(() => null),
+          .get(`/llms/${id}/performance/breakdown`, { params: holdParams, signal: abort.signal })
+          .then((r) => [id, hadResponseHolds(r.data?.data)])
+          .catch(() => [id, "unchecked"]),
       ),
-    ).then((ids) => live && setHeld({ key, ids: new Set(ids.filter(Boolean)) }));
-    return () => {
-      live = false;
-    };
-  }, [fresh, rows, params, key]);
-  const heldIds = held.key === key ? held.ids : null;
+    ).then((pairs) => !abort.signal.aborted && setHeld({ key: holdKey, byId: Object.fromEntries(pairs) }));
+    return () => abort.abort();
+  }, [checkIds, holdParams, holdKey]);
+  // heldOf is a provider's check result, undefined while it is running.
+  const heldOf = (id) => (held.key === holdKey ? held.byId[String(id)] : undefined);
 
   if (!fresh) {
     return (
@@ -145,7 +163,11 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
   const cell = (row, col) => {
     const v = col.value(row);
     const isBest = isNum(v) && best[col.key] === v;
-    const heldBest = isBest && col.heldFaster && heldIds?.has(String(row.llm.id));
+    // A best value holds can make read faster is marked only once its
+    // provider's check is in: never a plain "Fastest" that turns into a
+    // qualified one.
+    const check = isBest && col.heldFaster ? heldOf(row.llm.id) : false;
+    const heldBest = check === true || check === "unchecked";
     const content =
       col.key === "error_rate" ? (
         <Tooltip title={`n = ${formatCount(row.attempts)} attempts`}>
@@ -158,7 +180,7 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
       <StyledTableCell align="right" key={col.key} data-testid={`comparison-${col.key}`} data-best={isBest || undefined}>
         <Box display="inline-flex" alignItems="center" gap={0.5} sx={isBest ? { fontWeight: 600 } : undefined}>
           {content}
-          {isBest && !heldBest && (
+          {isBest && check === false && (
             <Chip
               label={bestLabel(col.key)}
               size="small"
@@ -169,7 +191,7 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
             />
           )}
           {heldBest && (
-            <Tooltip title={HELD_NOTE}>
+            <Tooltip title={check === true ? HELD_NOTE : UNCHECKED_NOTE}>
               <Chip
                 label={`${bestLabel(col.key)}*`}
                 size="small"

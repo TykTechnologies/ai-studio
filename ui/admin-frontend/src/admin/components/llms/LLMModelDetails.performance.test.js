@@ -6,7 +6,14 @@ import { MemoryRouter, Routes, Route } from "react-router-dom";
 import testTheme from "../../utils/testTheme";
 import apiClient from "../../utils/apiClient";
 import LLMModelDetails from "./LLMModelDetails";
-import { HELD_NOTE, bestValues, hadResponseHolds, modelDetailsPath } from "../performance/ModelComparison";
+import {
+  HELD_NOTE,
+  UNCHECKED_NOTE,
+  bestValues,
+  hadResponseHolds,
+  heldCheckIds,
+  modelDetailsPath,
+} from "../performance/ModelComparison";
 import { PermissionsProvider } from "../../context/PermissionsContext";
 import { clearIdentity } from "../../utils/identityStore";
 
@@ -76,6 +83,12 @@ const mockGets = () => {
         },
       });
     }
+    if (url === "/llms/9/performance/breakdown") {
+      // No response filters on Azure EU.
+      return Promise.resolve({
+        data: { data: { window: windowOf, segments: [{ segment: "response_filter_hold", gateway: true, average: 0 }] } },
+      });
+    }
     if (url === "/llms/7/performance/series") return Promise.resolve({ data: { data: { window: windowOf, granularity: "day", points: [] } } });
     if (url === "/performance/model-comparison") {
       return Promise.resolve({ data: { data: { window: windowOf, model: MODEL, llms: comparison } } });
@@ -133,7 +146,6 @@ describe("LLMModelDetails performance", () => {
     expect(await screen.findByTestId("segment-link-auth_plugins")).toHaveAttribute("href", "/admin/llms/edit/7");
   });
 
-  // Azure EU's breakdown is not mocked here: a breakdown that fails marks no note.
   it("lists both providers, highlights this one and marks the best value per column", async () => {
     renderPage();
     const rows = await comparisonRows();
@@ -150,8 +162,10 @@ describe("LLMModelDetails performance", () => {
     expect([best(rows[0], "output_speed"), best(rows[1], "output_speed")]).toEqual([false, true]);
     expect([best(rows[0], "end_to_end"), best(rows[1], "end_to_end")]).toEqual([true, false]);
     expect([best(rows[0], "error_rate"), best(rows[1], "error_rate")]).toEqual([false, true]);
-    expect(within(rows[1]).getByTestId("best-provider_ttft")).toHaveTextContent("Fastest");
-    expect(within(rows[1]).getByTestId("best-error_rate")).toHaveTextContent("Lowest");
+    // The timing marks wait for Azure's response filter check (none ran).
+    expect(await within(rows[1]).findByTestId("best-provider_ttft")).toHaveTextContent(/^Fastest$/);
+    expect(within(rows[1]).getByTestId("best-provider_ttft")).not.toHaveAttribute("data-held");
+    expect(within(rows[1]).getByTestId("best-error_rate")).toHaveTextContent(/^Lowest$/);
 
     expect(within(rows[1]).getByTestId("comparison-provider_ttft")).toHaveTextContent("500 ms");
     expect(within(rows[1]).getByTestId("comparison-output_speed")).toHaveTextContent("90 tokens/sec");
@@ -160,11 +174,13 @@ describe("LLMModelDetails performance", () => {
     expect(rows[1]).toHaveTextContent("300");
   });
 
-  // Azure EU's breakdown, with response filter holds averaging holdAverage.
+  // Azure EU's breakdown, with response filter holds averaging holdAverage,
+  // or failing when holdAverage is null.
   const azureHolds = (holdAverage) => {
     const base = apiClient.get.getMockImplementation();
     apiClient.get.mockImplementation((url, cfg) => {
       if (url !== "/llms/9/performance/breakdown") return base(url, cfg);
+      if (holdAverage === null) return Promise.reject(new Error("unavailable"));
       return Promise.resolve({
         data: {
           data: {
@@ -184,27 +200,44 @@ describe("LLMModelDetails performance", () => {
     renderPage();
     const rows = await comparisonRows();
     for (const key of ["provider_ttft", "output_speed"]) {
-      await waitFor(() => expect(within(rows[1]).getByTestId(`best-${key}`)).toHaveAttribute("data-held"));
+      expect(await within(rows[1]).findByTestId(`best-${key}`)).toHaveAttribute("data-held");
       expect(within(rows[1]).getByTestId(`best-${key}`)).toHaveTextContent("Fastest*");
       expect(within(rows[1]).getByTestId(`best-${key}`)).toHaveAttribute("aria-label", HELD_NOTE);
     }
     // Error rate is not timing: no note.
     expect(within(rows[1]).getByTestId("best-error_rate")).toHaveTextContent(/^Lowest$/);
     expect(within(rows[1]).getByTestId("best-error_rate")).not.toHaveAttribute("data-held");
-    const call = apiClient.get.mock.calls.find(([u]) => u === "/llms/9/performance/breakdown");
-    expect(call[1].params).toMatchObject({ model: MODEL, percentile: 95 });
+    // Only the provider with a best timing value is checked, over the page's
+    // model and range; the hold does not depend on the percentile.
+    const calls = apiClient.get.mock.calls.filter(([u]) => /^\/llms\/\d+\/performance\/breakdown$/.test(u));
+    expect(calls.map(([u]) => u).filter((u) => u !== "/llms/7/performance/breakdown")).toEqual([
+      "/llms/9/performance/breakdown",
+    ]);
+    const call = calls.find(([u]) => u === "/llms/9/performance/breakdown");
+    expect(call[1].params).toEqual({ model: MODEL, start_date: expect.any(String), end_date: expect.any(String) });
+    const page = apiClient.get.mock.calls.find(([u]) => u === "/performance/model-comparison");
+    expect(call[1].params).toMatchObject({ start_date: page[1].params.start_date, end_date: page[1].params.end_date });
     expect(screen.getByText(/Response filters that hold a stream can make provider TTFT and output speed read faster/)).toBeInTheDocument();
     expect(screen.queryByText(/so one provider's filters and plugins don't skew/)).not.toBeInTheDocument();
   });
 
-  it("a provider whose response filters never held is plain Fastest", async () => {
-    azureHolds(0);
+  it("a provider whose response filter check fails is marked as unchecked, never plain Fastest", async () => {
+    azureHolds(null);
     renderPage();
     const rows = await comparisonRows();
-    await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith("/llms/9/performance/breakdown", expect.anything()));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(within(rows[1]).getByTestId("best-provider_ttft")).toHaveTextContent(/^Fastest$/);
-    expect(within(rows[1]).getByTestId("best-provider_ttft")).not.toHaveAttribute("data-held");
+    const chip = await within(rows[1]).findByTestId("best-provider_ttft");
+    expect(chip).toHaveTextContent("Fastest*");
+    expect(chip).toHaveAttribute("aria-label", UNCHECKED_NOTE);
+  });
+
+  it("heldCheckIds names only the providers with a best provider TTFT or output speed", () => {
+    const rows = [
+      row(1, "a", "openai", v(500, 1), v(80, 1), v(1000, 1), 0.01, 1),
+      row(2, "b", "openai", v(600, 1), v(90, 1), v(3000, 1), 0.02, 1),
+      row(3, "c", "openai", v(700, 1), v(70, 1), v(900, 1), 0.0, 1),
+    ];
+    expect(heldCheckIds(rows, bestValues(rows))).toEqual(["1", "2"]);
+    expect(heldCheckIds([rows[0]], bestValues([rows[0]]))).toEqual([]);
   });
 
   it("hadResponseHolds reads the response filter hold segment", () => {
