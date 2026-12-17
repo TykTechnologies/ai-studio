@@ -166,6 +166,26 @@ type AppMCPConnectionState struct {
 	CanMint        bool   `json:"can_mint"`
 	Reason         string `json:"reason,omitempty"`
 	CredentialID   string `json:"credential_id,omitempty"`
+	// AggregatorSupported says the connection's gateways run Tyk MCP
+	// aggregators (the probe found mcp_aggregator, Tyk 5.17+).
+	AggregatorSupported bool `json:"aggregator_supported"`
+	// Aggregator is the App's MCP aggregator on the connection, when on.
+	Aggregator *AppAggregatorView `json:"aggregator,omitempty"`
+}
+
+// AppAggregatorView is an App's Tyk MCP aggregator on one connection: one
+// MCP endpoint for the App's servers there. Removals apply immediately (a
+// server or tool the App's key no longer reaches leaves the aggregator);
+// new servers join on the next save.
+type AppAggregatorView struct {
+	ConnectionID uint                         `json:"connection_id"`
+	TykAPIID     string                       `json:"tyk_api_id"`
+	EndpointURL  string                       `json:"endpoint_url"`
+	Members      []models.MCPAggregatorMember `json:"members"`
+	// LeftOut lists the App's servers the aggregator does not include, and why.
+	LeftOut   []SkippedServer `json:"left_out"`
+	Warnings  []string        `json:"warnings,omitempty"`
+	UpdatedAt time.Time       `json:"updated_at"`
 }
 
 // MintInput names the App and connection to mint for.
@@ -703,6 +723,11 @@ type Service interface {
 	// AppMCPSummary describes, for the portal App page, the servers an App
 	// reaches and (in later milestones) its minted credentials.
 	AppMCPSummary(ctx context.Context, appID uint) (*AppMCPSummary, error)
+	// SetAppAggregator turns the App's Tyk MCP aggregator on a connection
+	// on (create, or re-push with the App's current servers) or off
+	// (remove). The App's keys on the connection are updated to match. The
+	// caller has checked ownership.
+	SetAppAggregator(ctx context.Context, actor Actor, appID, connectionID uint, enabled bool) (*AppAggregatorView, error)
 
 	// Credentials (broker)
 	// MintCredential mints a Tyk key for an App on one connection and

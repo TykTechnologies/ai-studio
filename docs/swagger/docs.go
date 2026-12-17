@@ -8664,6 +8664,93 @@ const docTemplate = `{
                 }
             }
         },
+        "/common/apps/{id}/mcp/aggregators/{connectionId}": {
+            "put": {
+                "description": "On creates one MCP endpoint on the connection for the App's servers there, or saves it again with the App's current servers; off removes it. The App's key on the connection is updated to match. Needs Tyk 5.17 (the mcp_aggregator capability).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "common"
+                ],
+                "summary": "Turn the Tyk MCP aggregator of one of my apps on or off",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "App ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Tyk connection ID",
+                        "name": "connectionId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "On or off",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.portalAggregatorInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/tykmcp.AppAggregatorView"
+                        }
+                    },
+                    "204": {
+                        "description": "Removed"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/common/apps/{id}/mcp/credentials": {
             "post": {
                 "description": "Mints a key for the App on the given connection. The key is shown once.",
@@ -46775,6 +46862,15 @@ const docTemplate = `{
                 }
             }
         },
+        "api.portalAggregatorInput": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "description": "Enabled turns the aggregator on or off; required.",
+                    "type": "boolean"
+                }
+            }
+        },
         "api.portalMintInput": {
             "type": "object",
             "properties": {
@@ -48698,6 +48794,29 @@ const docTemplate = `{
                 },
                 "token_endpoint": {
                     "description": "client_credentials",
+                    "type": "string"
+                }
+            }
+        },
+        "models.MCPAggregatorMember": {
+            "type": "object",
+            "properties": {
+                "alias": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "server_id": {
+                    "type": "integer"
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "tyk_api_id": {
                     "type": "string"
                 }
             }
@@ -52612,9 +52731,57 @@ const docTemplate = `{
                 }
             }
         },
+        "tykmcp.AppAggregatorView": {
+            "type": "object",
+            "properties": {
+                "connection_id": {
+                    "type": "integer"
+                },
+                "endpoint_url": {
+                    "type": "string"
+                },
+                "left_out": {
+                    "description": "LeftOut lists the App's servers the aggregator does not include, and why.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/tykmcp.SkippedServer"
+                    }
+                },
+                "members": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.MCPAggregatorMember"
+                    }
+                },
+                "tyk_api_id": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "tykmcp.AppMCPConnectionState": {
             "type": "object",
             "properties": {
+                "aggregator": {
+                    "description": "Aggregator is the App's MCP aggregator on the connection, when on.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/tykmcp.AppAggregatorView"
+                        }
+                    ]
+                },
+                "aggregator_supported": {
+                    "description": "AggregatorSupported says the connection's gateways run Tyk MCP\naggregators (the probe found mcp_aggregator, Tyk 5.17+).",
+                    "type": "boolean"
+                },
                 "can_mint": {
                     "type": "boolean"
                 },

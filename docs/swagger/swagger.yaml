@@ -6690,6 +6690,12 @@ definitions:
           type: integer
         type: array
     type: object
+  api.portalAggregatorInput:
+    properties:
+      enabled:
+        description: Enabled turns the aggregator on or off; required.
+        type: boolean
+    type: object
   api.portalMintInput:
     properties:
       connection_id:
@@ -8115,6 +8121,21 @@ definitions:
         type: boolean
       token_endpoint:
         description: client_credentials
+        type: string
+    type: object
+  models.MCPAggregatorMember:
+    properties:
+      alias:
+        type: string
+      name:
+        type: string
+      server_id:
+        type: integer
+      tools:
+        items:
+          type: string
+        type: array
+      tyk_api_id:
         type: string
     type: object
   models.MCPAuthDetails:
@@ -10855,8 +10876,43 @@ definitions:
       token_endpoint:
         type: string
     type: object
+  tykmcp.AppAggregatorView:
+    properties:
+      connection_id:
+        type: integer
+      endpoint_url:
+        type: string
+      left_out:
+        description: LeftOut lists the App's servers the aggregator does not include,
+          and why.
+        items:
+          $ref: '#/definitions/tykmcp.SkippedServer'
+        type: array
+      members:
+        items:
+          $ref: '#/definitions/models.MCPAggregatorMember'
+        type: array
+      tyk_api_id:
+        type: string
+      updated_at:
+        type: string
+      warnings:
+        items:
+          type: string
+        type: array
+    type: object
   tykmcp.AppMCPConnectionState:
     properties:
+      aggregator:
+        allOf:
+        - $ref: '#/definitions/tykmcp.AppAggregatorView'
+        description: Aggregator is the App's MCP aggregator on the connection, when
+          on.
+      aggregator_supported:
+        description: |-
+          AggregatorSupported says the connection's gateways run Tyk MCP
+          aggregators (the probe found mcp_aggregator, Tyk 5.17+).
+        type: boolean
       can_mint:
         type: boolean
       connection_id:
@@ -17722,6 +17778,67 @@ paths:
           schema:
             $ref: '#/definitions/api.ErrorResponse'
       summary: The MCP servers an App reaches and their grant state
+      tags:
+      - common
+  /common/apps/{id}/mcp/aggregators/{connectionId}:
+    put:
+      consumes:
+      - application/json
+      description: On creates one MCP endpoint on the connection for the App's servers
+        there, or saves it again with the App's current servers; off removes it. The
+        App's key on the connection is updated to match. Needs Tyk 5.17 (the mcp_aggregator
+        capability).
+      parameters:
+      - description: App ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Tyk connection ID
+        in: path
+        name: connectionId
+        required: true
+        type: integer
+      - description: On or off
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.portalAggregatorInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/tykmcp.AppAggregatorView'
+        "204":
+          description: Removed
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      summary: Turn the Tyk MCP aggregator of one of my apps on or off
       tags:
       - common
   /common/apps/{id}/mcp/credentials:

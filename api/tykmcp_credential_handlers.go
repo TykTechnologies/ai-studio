@@ -331,6 +331,57 @@ func (a *API) mintUserAppMCPCredential(c *gin.Context) {
 	c.JSON(http.StatusCreated, minted)
 }
 
+type portalAggregatorInput struct {
+	// Enabled turns the aggregator on or off; required.
+	Enabled *bool `json:"enabled"`
+}
+
+// setUserAppMCPAggregator godoc
+// @Summary Turn the Tyk MCP aggregator of one of my apps on or off
+// @Description On creates one MCP endpoint on the connection for the App's servers there, or saves it again with the App's current servers; off removes it. The App's key on the connection is updated to match. Needs Tyk 5.17 (the mcp_aggregator capability).
+// @Tags common
+// @Accept json
+// @Produce json
+// @Param id path int true "App ID"
+// @Param connectionId path int true "Tyk connection ID"
+// @Param body body portalAggregatorInput true "On or off"
+// @Success 200 {object} tykmcp.AppAggregatorView
+// @Success 204 "Removed"
+// @Failure 400 {object} models.ErrorResponse
+// @Failure 403 {object} models.ErrorResponse
+// @Failure 404 {object} models.ErrorResponse
+// @Failure 409 {object} models.ErrorResponse
+// @Failure 422 {object} models.ErrorResponse
+// @Failure 502 {object} models.ErrorResponse
+// @Router /common/apps/{id}/mcp/aggregators/{connectionId} [put]
+func (a *API) setUserAppMCPAggregator(c *gin.Context) {
+	app, user, ok := a.portalAppForMCP(c)
+	if !ok {
+		return
+	}
+	connectionID, err := strconv.ParseUint(c.Param("connectionId"), 10, 32)
+	if err != nil || connectionID == 0 {
+		simpleError(c, http.StatusBadRequest, "Bad Request", "Invalid connection ID")
+		return
+	}
+	var in portalAggregatorInput
+	if err := c.ShouldBindJSON(&in); err != nil || in.Enabled == nil {
+		simpleError(c, http.StatusBadRequest, "Bad Request", "enabled is required")
+		return
+	}
+	actor := tykmcp.Actor{UserID: user.ID, Email: user.Email, Name: user.Name}
+	view, err := a.tykMCPService().SetAppAggregator(c.Request.Context(), actor, app.ID, uint(connectionID), *in.Enabled)
+	if err != nil {
+		tykMCPErrorResponse(c, err, "Failed to update the MCP aggregator")
+		return
+	}
+	if view == nil {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	c.JSON(http.StatusOK, view)
+}
+
 // portalCredentialOwned checks the credential belongs to the caller's App.
 func (a *API) portalCredentialOwned(c *gin.Context, app *models.App) (string, bool) {
 	cid := c.Param("cid")
