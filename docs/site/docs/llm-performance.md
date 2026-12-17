@@ -21,7 +21,7 @@ The **Models in use** table gains TTFT, output speed, end-to-end and error rate 
 
 The current provider is highlighted, and the best value in each column is marked. Provider TTFT is compared rather than TTFT, so one provider's filters and plugins don't skew the comparison.
 
-**Slowest requests** (provider page): **View slowest requests**, under the percentile selector at the top of the Performance section, opens the page's **Proxy Logs** on the same period, slowest first. The Proxy Logs table has a **Latency** column you can sort: each attempt's end-to-end latency, with its TTFT below it on streamed requests. An attempt without a chat record, such as a failed failover attempt or a refusal, shows "–" rather than 0 and sorts last. Both need read access to proxy logs.
+**Slowest requests** (provider page): **View slowest requests**, under the percentile selector at the top of the Performance section, opens the page's **Proxy Logs** on the same period, slowest first. The Proxy Logs table has a **Latency** column you can sort: each attempt's end-to-end latency, with its TTFT below it on streamed requests. An attempt without a chat record, such as a failed failover attempt or a refusal, or whose latency was not measured, shows "–" rather than 0 and sorts last. Both need read access to proxy logs.
 
 **Model router page** (Enterprise; open a router under **Model routers**): the **Target performance** table shows, for each target in the router's pools:
 - its weight and its share of the router's traffic in the period, so you can see how the traffic was actually spread;
