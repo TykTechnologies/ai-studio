@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"math/rand"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -36,23 +37,77 @@ func realMetrics(t testing.TB) [][]byte {
 	return out
 }
 
+// oldMerge is the reader's histogram merge before yve1.72, kept as the
+// reference: map buckets, every key kept (out of range or zero).
+func oldMerge(dst **models.PerformanceHistogram, src *models.PerformanceHistogram) {
+	if src == nil || src.N == 0 {
+		return
+	}
+	if *dst == nil {
+		*dst = &models.PerformanceHistogram{Buckets: map[int]int64{}}
+	}
+	d := *dst
+	d.N += src.N
+	d.Sum += src.Sum
+	for i, c := range src.Buckets {
+		d.Buckets[i] += c
+	}
+}
+
 // referenceAdd is what the reader did before yve1.72: gorm's JSON
-// serializer (json.Unmarshal of non-empty text) and the merge of every
-// histogram with samples.
-func referenceAdd(acc *metricsAcc, text []byte, apply bool) error {
+// serializer (json.Unmarshal of non-empty text), then oldMerge of every
+// histogram into m.
+func referenceAdd(m *models.PerformanceMetrics, text []byte, apply bool) error {
 	if len(text) == 0 {
 		return nil
 	}
-	var m models.PerformanceMetrics
-	if err := json.Unmarshal(text, &m); err != nil {
+	var row models.PerformanceMetrics
+	if err := json.Unmarshal(text, &row); err != nil {
 		return err
 	}
 	if apply {
-		for i, f := range metricFields(&m) {
-			acc[i].merge(*f)
+		dst, src := metricFields(m), metricFields(&row)
+		for i := range dst {
+			oldMerge(dst[i], *src[i])
 		}
 	}
 	return nil
+}
+
+// histView is what readers can see of a histogram: whether it is there,
+// its count and sum, its average and its percentiles.
+type histView struct {
+	Present bool
+	N       int64
+	Sum     string
+	Average string
+	P       [4]string
+}
+
+// fmtFloat prints a float so that NaN equals NaN.
+func fmtFloat(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }
+
+func viewOf(h *models.PerformanceHistogram) histView {
+	if h == nil {
+		return histView{}
+	}
+	v := histView{Present: true, N: h.N, Sum: fmtFloat(h.Sum)}
+	if a := Average(h); a != nil {
+		v.Average = fmtFloat(*a)
+	}
+	for i, pct := range Percentiles {
+		v.P[i] = fmtFloat(Percentile(h, pct))
+	}
+	return v
+}
+
+// viewsOf is m's histograms as readers see them.
+func viewsOf(m *models.PerformanceMetrics) [metricCount]histView {
+	var out [metricCount]histView
+	for i, f := range metricFields(m) {
+		out[i] = viewOf(*f)
+	}
+	return out
 }
 
 // The writer's output takes the fast path: json.Marshal of random metrics
@@ -75,10 +130,12 @@ func TestDecodeWriterShape(t *testing.T) {
 		text, err := json.Marshal(m)
 		require.NoError(t, err)
 		require.True(t, d.parseMetrics(text), "the writer's output must parse: %s", text)
-		var got, want metricsAcc
+		var got metricsAcc
+		var want models.PerformanceMetrics
 		require.NoError(t, d.add(&got, text, true))
 		require.NoError(t, referenceAdd(&want, text, true))
-		require.Equal(t, want.metrics(), got.metrics())
+		gm := got.metrics()
+		require.Equal(t, want, gm, "the writer makes no zero or out-of-range buckets")
 	}
 	for _, text := range realMetrics(t) {
 		assert.True(t, d.parseMetrics(text), "a stored row must parse: %s", text)
@@ -96,14 +153,34 @@ func TestDecodeFallback(t *testing.T) {
 		`{"e2e":{"n":1,"sum":2,"b":{"5":1,"5":2}}}`, `{"e2e":{"n":1,"sum":2,"b":{"05":1}}}`, `{"e2e":{"n":1,"sum":2,"b":{"-1":1,"900":2}}}`,
 		`{"e2e":{"n":0,"sum":2,"b":{"3":1}}}`, `{"e2e":{"n":1,"sum":2,"b":{}}}`, `{"x":1}`, `{"e2e":{"n":1,"sum":2,"extra":1}}`,
 		`{"e\u0032e":{"n":1,"sum":2}}`, `{"e2e":{"n":99999999999999999999,"sum":2}}`, `[]`, `"text"`, `{`,
+		`{"e2e":{"n":3,"sum":9,"b":{"-1":1,"3":2,"90":1,"900":4,"5":-1,"7":0}}}`,
 	} {
 		var d decoder
-		var got, want metricsAcc
+		var got metricsAcc
+		var want models.PerformanceMetrics
 		gotErr := d.add(&got, []byte(text), true)
 		wantErr := referenceAdd(&want, []byte(text), true)
 		assert.Equal(t, wantErr != nil, gotErr != nil, "%s: error %v, want %v", text, gotErr, wantErr)
-		assert.Equal(t, want.metrics(), got.metrics(), text)
+		gm := got.metrics()
+		assert.Equal(t, viewsOf(&want), viewsOf(&gm), text)
 	}
+}
+
+// A histogram without samples is left out with its buckets, also when the
+// next row has samples for the same metric.
+func TestDecodeEmptyHistogramThenSamples(t *testing.T) {
+	rows := [][]byte{[]byte(`{"e2e":{"n":0,"sum":0,"b":{"3":1}}}`), []byte(`{"e2e":{"n":1,"sum":1,"b":{"5":1}}}`)}
+	var d decoder
+	var got metricsAcc
+	var want models.PerformanceMetrics
+	for _, text := range rows {
+		require.True(t, d.parseMetrics(text))
+		require.NoError(t, d.add(&got, text, true))
+		require.NoError(t, referenceAdd(&want, text, true))
+	}
+	gm := got.metrics()
+	assert.Equal(t, map[int]int64{5: 1}, gm.EndToEnd.Buckets)
+	assert.Equal(t, viewsOf(&want), viewsOf(&gm))
 }
 
 // FuzzDecode: for any text, the decoder gives what json.Unmarshal and the
@@ -116,9 +193,12 @@ func FuzzDecode(f *testing.F) {
 	f.Add([]byte(`{}`), []byte(`null`), false)
 	f.Add([]byte(`{"e2e":{"n":1,"sum":2,"b":{"5":1,"5":2}}}`), []byte(``), true)
 	f.Add([]byte(`{"ttft":{"n":1,"sum":1e3}}`), []byte(`{"ttft":{"n":1,"sum":1E+3,"b":{"0":1}}}`), true)
+	f.Add([]byte(`{"e2e":{"n":0,"sum":0,"b":{"3":1}}}`), []byte(`{"e2e":{"n":1,"sum":1,"b":{"5":1}}}`), true)
+	f.Add([]byte(`{"e2e":{"n":3,"sum":9,"b":{"-1":1,"3":2,"90":1,"900":4,"5":-1}}}`), []byte(`{"e2e":{"n":1,"sum":1,"b":{"89":1}}}`), true)
 	f.Fuzz(func(t *testing.T, a, b []byte, apply bool) {
 		var d decoder
-		var got, want metricsAcc
+		var got metricsAcc
+		var want models.PerformanceMetrics
 		for _, text := range [][]byte{a, b} {
 			gotErr := d.add(&got, text, apply)
 			wantErr := referenceAdd(&want, text, apply)
@@ -126,17 +206,16 @@ func FuzzDecode(f *testing.F) {
 				t.Fatalf("%q: error %v, want %v", text, gotErr, wantErr)
 			}
 		}
-		g, w := got.metrics(), want.metrics()
-		gj, _ := json.Marshal(g)
-		wj, _ := json.Marshal(w)
-		if string(gj) != string(wj) {
-			t.Fatalf("%q + %q:\n got %s\nwant %s", a, b, gj, wj)
+		g := got.metrics()
+		if gv, wv := viewsOf(&g), viewsOf(&want); gv != wv {
+			t.Fatalf("%q + %q:\n got %+v\nwant %+v", a, b, gv, wv)
 		}
 	})
 }
 
 // referenceAgg is the reader's merge before yve1.72: gorm's Find with the
-// JSON serializer into models.PerformanceRollupHour, then every row added.
+// JSON serializer into models.PerformanceRollupHour, then every row added
+// with oldMerge into M (no finish).
 func referenceAgg(t *testing.T, db *gorm.DB, f Filter, from, to time.Time, key func(*models.PerformanceRollupHour) groupKey) map[groupKey]*Agg {
 	t.Helper()
 	var rows []models.PerformanceRollupHour
@@ -166,13 +245,11 @@ func referenceAgg(t *testing.T, db *gorm.DB, f Filter, from, to time.Time, key f
 		a.RateLimited += row.RateLimited
 		a.Timeouts += row.Timeouts
 		if row.BucketVersion == models.PerformanceBucketVersion {
-			for j, h := range metricFields(&row.Metrics) {
-				a.acc[j].merge(*h)
+			dst, src := metricFields(&a.M), metricFields(&row.Metrics)
+			for j := range dst {
+				oldMerge(dst[j], *src[j])
 			}
 		}
-	}
-	for _, a := range out {
-		a.finish()
 	}
 	return out
 }
@@ -209,6 +286,12 @@ func TestReaderMatchesDecodedRows_Postgres(t *testing.T) {
 								*f = hist
 							}
 						}
+						if rng.Intn(12) == 0 {
+							// Not the writer's: buckets out of range,
+							// negative and zero counts (the fallback).
+							row.Metrics.EndToEnd = &models.PerformanceHistogram{N: 4, Sum: 900,
+								Buckets: map[int]int64{-1: 1, 3: 2, models.PerformanceBucketCount: 1, 900: 3, 40: -1, 41: 0, 50: 2}}
+						}
 						rows = append(rows, row)
 					}
 				}
@@ -226,8 +309,10 @@ func TestReaderMatchesDecodedRows_Postgres(t *testing.T) {
 			require.NoError(t, err)
 			want := referenceAgg(t, db, f, w.From, w.To, all)[groupKey{}]
 			require.NotNil(t, want)
-			assert.Equal(t, r.Stats(want, 95), r.Stats(got, 95))
-			assert.Equal(t, want.M, got.M)
+			for _, pct := range Percentiles {
+				assert.Equal(t, r.Stats(want, pct), r.Stats(got, pct))
+			}
+			assert.Equal(t, viewsOf(&want.M), viewsOf(&got.M))
 		}
 
 		groups, err := r.ByModel(ctx, Filter{}, w)
@@ -235,7 +320,9 @@ func TestReaderMatchesDecodedRows_Postgres(t *testing.T) {
 		ref := referenceAgg(t, db, Filter{}, w.From, w.To, func(row *models.PerformanceRollupHour) groupKey { return groupKey{row.LLMID, row.Model} })
 		require.Len(t, groups, len(ref))
 		for _, g := range groups {
-			assert.Equal(t, r.Stats(ref[groupKey{g.LLMID, g.Model}], 95), g.Stats, "LLM %d %s", g.LLMID, g.Model)
+			a := ref[groupKey{g.LLMID, g.Model}]
+			require.NotNil(t, a)
+			assert.Equal(t, r.Stats(a, 95), g.Stats, "LLM %d %s", g.LLMID, g.Model)
 		}
 
 		series, err := r.Series(ctx, Filter{LLMIDs: []uint{1}}, w, MetricEndToEnd)
@@ -273,9 +360,9 @@ func BenchmarkDecode(b *testing.B) {
 		}
 	})
 	b.Run("json.Unmarshal", func(b *testing.B) {
-		var acc metricsAcc
+		var m models.PerformanceMetrics
 		for i := 0; i < b.N; i++ {
-			if err := referenceAdd(&acc, texts[i%len(texts)], true); err != nil {
+			if err := referenceAdd(&m, texts[i%len(texts)], true); err != nil {
 				b.Fatal(err)
 			}
 		}
