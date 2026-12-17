@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
@@ -76,6 +76,12 @@ beforeEach(() => {
 
 const dialog = () => screen.getByTestId("agent-status-dialog");
 
+const cleanupAndRender = (setup) => {
+  cleanup();
+  setup();
+  renderDetail();
+};
+
 describe("AgentIdentityDetail", () => {
   it("offers the actions the status allows; revoked is final", () => {
     expect(actionsFor("active")).toEqual(["suspend", "revoke"]);
@@ -115,6 +121,16 @@ describe("AgentIdentityDetail", () => {
     // Traces and projects are Enterprise.
     expect(screen.queryByRole("link", { name: "Traces" })).not.toBeInTheDocument();
     expect(screen.queryByText("Project")).not.toBeInTheDocument();
+  });
+
+  it("shows the effective permissions panel only to callers who may read users", async () => {
+    renderDetail();
+    expect(await screen.findByTestId("agent-effective-permissions")).toBeInTheDocument();
+    cleanupAndRender(() => {
+      mockGranted = (p) => p !== "users:read";
+    });
+    await screen.findByText("release-bot");
+    expect(screen.queryByTestId("agent-effective-permissions")).not.toBeInTheDocument();
   });
 
   it("says when the agent has not been seen, and hides analytics without permission", async () => {
