@@ -233,7 +233,8 @@ func (s *Service) SetMemberAppBudget(_ context.Context, appID uint, monthlyBudge
 }
 
 // SetMemberAppActive turns a member App's credential on (clearing its
-// suspension reason) or off with reason.
+// suspension reason) or off with reason, through resumeAppCredential and
+// suspendAppCredential.
 func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool, reason string) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
@@ -259,14 +260,12 @@ func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool,
 			return err
 		}
 	}
-	if err := s.DB.Model(&models.Credential{}).Where("id = ?", app.CredentialID).
-		Update("suspended_reason", reason).Error; err != nil {
-		return err
-	}
+	// resumeAppCredential clears the reason only once the key is back on,
+	// so a refused activation keeps it and can be retried.
 	if active {
-		err = s.activateAppCredential(appID, true)
+		err = s.resumeAppCredential(app, true)
 	} else {
-		err = s.deactivateAppCredential(appID, true)
+		err = s.suspendAppCredential(app, reason, true)
 	}
 	if err != nil {
 		return err
@@ -290,11 +289,7 @@ func (s *Service) RevokeMemberAgent(_ context.Context, appID uint) error {
 	if err := models.SetAgentStatus(s.DB, appID, models.AgentStatusRevoked); err != nil {
 		return err
 	}
-	if err := s.DB.Model(&models.Credential{}).Where("id = ?", app.CredentialID).
-		Update("suspended_reason", models.CredentialSuspendedMembershipRemoved).Error; err != nil {
-		return err
-	}
-	if err := s.deactivateAppCredential(appID, true); err != nil {
+	if err := s.suspendAppCredential(app, models.CredentialSuspendedMembershipRemoved, true); err != nil {
 		return err
 	}
 	s.agentStatusChanged(appID)
