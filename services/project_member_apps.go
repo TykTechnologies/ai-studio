@@ -246,6 +246,7 @@ func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool,
 	if active && app.IsAgent() && app.AgentStatus == models.AgentStatusRevoked {
 		return models.ErrAgentRevoked
 	}
+	statusChanged := false
 	if app.IsAgent() && app.AgentStatus != models.AgentStatusRevoked {
 		// The agent status goes first when switching off (fail closed:
 		// token-bound calls are refused even if the key switch fails).
@@ -259,6 +260,11 @@ func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool,
 		// The key switch emits the App (system.app.approved on
 		// reactivation): it carries the new status.
 		app.AgentStatus = status
+		statusChanged = true
+	}
+	// A revoked agent's key keeps its final reason.
+	if !active && app.IsAgent() && app.AgentStatus == models.AgentStatusRevoked {
+		reason = models.CredentialSuspendedMembershipRemoved
 	}
 	// resumeAppCredential clears the reason only once the key is back on,
 	// so a refused activation keeps it and can be retried.
@@ -267,13 +273,12 @@ func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool,
 	} else {
 		err = s.suspendAppCredential(app, reason, true)
 	}
-	if err != nil {
-		return err
-	}
-	if app.IsAgent() && app.AgentStatus != models.AgentStatusRevoked {
+	// The stored status changed even if the key switch failed: the edges
+	// are told either way.
+	if statusChanged {
 		s.agentStatusChanged(appID)
 	}
-	return nil
+	return err
 }
 
 // RevokeMemberAgent revokes an agent member's App (agent_status revoked,
@@ -289,11 +294,13 @@ func (s *Service) RevokeMemberAgent(_ context.Context, appID uint) error {
 	if err := models.SetAgentStatus(s.DB, appID, models.AgentStatusRevoked); err != nil {
 		return err
 	}
-	if err := s.suspendAppCredential(app, models.CredentialSuspendedMembershipRemoved, true); err != nil {
-		return err
-	}
+	// The key switch emits the App: it carries the new status.
+	app.AgentStatus = models.AgentStatusRevoked
+	err = s.suspendAppCredential(app, models.CredentialSuspendedMembershipRemoved, true)
+	// The revocation is stored even if the key switch failed: the edges
+	// are told either way.
 	s.agentStatusChanged(appID)
-	return nil
+	return err
 }
 
 // agentStatusChanged emits system.app.updated after an agent member App's

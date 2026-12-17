@@ -217,16 +217,23 @@ func TestAgentMemberReactivationEventCarriesActiveStatus(t *testing.T) {
 	svc.SystemEvents = NewSystemEventEmitter(bus, "test")
 	var mu sync.Mutex
 	var statuses []string
+	var decodeErrs []error
+	// The subscriber runs on the bus goroutine: it only records, and the
+	// test goroutine asserts.
 	bus.Subscribe(TopicAppApproved, func(ev eventbridge.Event) {
 		var payload struct {
 			Object struct {
 				AgentStatus string `json:"agent_status"`
 			} `json:"object"`
 		}
-		assert.NoError(t, json.Unmarshal(ev.Payload, &payload)) // assert: this runs on the bus goroutine
+		err := json.Unmarshal(ev.Payload, &payload)
 		mu.Lock()
+		defer mu.Unlock()
+		if err != nil {
+			decodeErrs = append(decodeErrs, err)
+			return
+		}
 		statuses = append(statuses, payload.Object.AgentStatus)
-		mu.Unlock()
 	})
 	seen := func() []string {
 		mu.Lock()
@@ -250,4 +257,29 @@ func TestAgentMemberReactivationEventCarriesActiveStatus(t *testing.T) {
 	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, true, ""))
 	require.Eventually(t, func() bool { return len(seen()) == base+1 }, 2*time.Second, 10*time.Millisecond, "one approval on reactivation")
 	assert.Equal(t, models.AgentStatusActive, seen()[base])
+	mu.Lock()
+	assert.Empty(t, decodeErrs)
+	mu.Unlock()
+}
+
+// A revoked agent's key keeps its final reason when a suspend reaches it.
+func TestRevokedAgentMemberKeepsItsKeyReason(t *testing.T) {
+	svc, db := setupAppTest(t)
+	owner := createTestAppUser(t, svc, "agent-lead3@example.test", "Lead")
+	p := &models.Project{Name: "Fleet", BudgetCode: "FLT-RV", Status: models.ProjectStatusActive}
+	require.NoError(t, db.Create(p).Error)
+	ctx := context.Background()
+	app, err := svc.CreateMemberApp(ctx, projects.MemberAppSpec{
+		ProjectID: p.ID, OwnerID: owner.ID, Name: "Fleet: bot",
+		Agent: &projects.MemberAgent{AgentType: "coding"},
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, svc.RevokeMemberAgent(ctx, app.ID))
+	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, false, models.CredentialSuspendedMembership))
+	got, err := svc.GetAppByID(app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, models.AgentStatusRevoked, got.AgentStatus)
+	assert.False(t, got.Credential.Active)
+	assert.Equal(t, models.CredentialSuspendedMembershipRemoved, got.Credential.SuspendedReason)
 }
