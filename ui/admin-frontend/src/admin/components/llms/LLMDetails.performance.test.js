@@ -109,10 +109,10 @@ const scoped = (permissions) => ({
   attributes: { has_admin_access: true, rbac_enabled: true, permissions: [], workspaces: [{ id: 2, name: "W1", permissions }] },
 });
 
-const renderWith = (identity) =>
+const renderWith = (identity, url = "/admin/llms/7") =>
   render(
     <ThemeProvider theme={testTheme}>
-      <MemoryRouter initialEntries={["/admin/llms/7"]}>
+      <MemoryRouter initialEntries={[url]}>
         <PermissionsProvider identity={identity}>
           <Routes>
             <Route path="/admin/llms/:id" element={<LLMDetails />} />
@@ -142,6 +142,36 @@ describe("LLMDetails performance", () => {
     expect(await screen.findByTestId("value-ttft")).toHaveTextContent("840 ms");
     expect(await screen.findByTestId("breakdown-verdict")).toHaveTextContent("Gateway overhead: 120 ms (5%) at p95");
     expect(screen.queryByTestId("segment-link-auth_plugins")).not.toBeInTheDocument();
+  });
+
+  it("opens on the Performance section at #performance (Dashboard and router links)", async () => {
+    const scrolled = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function scrollIntoView() {
+      scrolled.push(this.id);
+    };
+    try {
+      renderWith(scoped(["llms:read"]), "/admin/llms/7#performance");
+      expect(await screen.findByTestId("performance-section")).toBeInTheDocument();
+      await waitFor(() => expect(scrolled).toEqual(["performance"]));
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("does not scroll without the anchor", async () => {
+    const scrolled = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function scrollIntoView() {
+      scrolled.push(this.id);
+    };
+    try {
+      renderWith(scoped(["llms:read"]));
+      expect(await screen.findByTestId("performance-section")).toBeInTheDocument();
+      expect(scrolled).toEqual([]);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
   });
 
   it("a Workspace-scoped writer gets the config links", async () => {
