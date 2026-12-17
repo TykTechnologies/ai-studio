@@ -133,16 +133,27 @@ func (s Settings) WithDefaults() Settings {
 
 // Config is everything the validator needs.
 type Config struct {
-	Issuers  []Issuer
-	Settings Settings
+	Issuers []Issuer
+	// TrustDomains are the SPIFFE trust domains whose JWT-SVIDs
+	// authenticate workloads (contract R10, TAS-84 znqr.49). They are
+	// global: every endpoint with token auth on accepts them, whatever
+	// issuers it names.
+	TrustDomains []TrustDomain
+	Settings     Settings
 }
 
 // Result is an authenticated token.
 type Result struct {
 	IssuerID   uint
 	IssuerSlug string
-	TenantID   string
-	ClientID   string
+	// TrustDomainID and SPIFFEID are set for a JWT-SVID (contract R10):
+	// the trust domain that vouched for it and the workload's SPIFFE ID,
+	// which is the verified actor. IssuerID is then 0 and there is no
+	// tenant or client.
+	TrustDomainID uint
+	SPIFFEID      string
+	TenantID      string
+	ClientID      string
 	// Identity is the token's identity context (contract section 4):
 	// subject, actor, prior actors and client, built by the issuer's
 	// adapter. Subject and Actor are its on_behalf_of and acting_agent
@@ -177,6 +188,11 @@ const (
 	ReasonJWKSUnavailable   Reason = "jwks_unavailable"
 	ReasonIssuerUnusable    Reason = "issuer_unusable"
 
+	// SPIFFE (contract R10): a JWT-SVID whose SPIFFE ID is in no
+	// configured trust domain, and one whose ID no Agent is bound to.
+	ReasonUntrustedDomain Reason = "untrusted_trust_domain"
+	ReasonUnboundSPIFFEID Reason = "unbound_spiffe_id"
+
 	ReasonUnknownClient   Reason = "unknown_client"
 	ReasonPendingApproval Reason = "pending_approval"
 	ReasonAppInactive     Reason = "app_inactive"
@@ -187,7 +203,11 @@ const (
 type RefusalError struct {
 	Reason     Reason
 	IssuerSlug string // empty when no issuer was matched
-	Err        error
+	// SPIFFE marks the refusal of a JWT-SVID (a spiffe:// subject that a
+	// trust domain, or none, was to vouch for): the client is answered
+	// with the contract's invalid_token (R10), not a plain 401.
+	SPIFFE bool
+	Err    error
 }
 
 func (e *RefusalError) Error() string {

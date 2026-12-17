@@ -1,0 +1,132 @@
+package models
+
+import (
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// SPIFFETrustDomain is a SPIFFE trust domain whose JWT-SVIDs Microgateways
+// accept (identity contract R10, TAS-84 znqr.49; Enterprise). A JWT-SVID
+// whose SPIFFE ID is in the trust domain, signed with a key of its bundle
+// and carrying one of its audiences, authenticates the Agent the SPIFFE ID
+// is bound to (AppBindingSPIFFE) at the attested assurance level. Trust
+// domains are global: every endpoint with token authentication on accepts
+// them. A bundle endpoint is fetched by each edge, refreshed and kept when
+// unreachable as issuers' JWKS are (TokenAuthSettings JWKS cache TTL and
+// max staleness).
+type SPIFFETrustDomain struct {
+	ID        uint      `json:"id" gorm:"primaryKey"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+
+	Name string `json:"name" gorm:"size:255;not null"`
+	// TrustDomain is the trust domain name (example.org), unique.
+	TrustDomain string `json:"trust_domain" gorm:"size:255;not null;uniqueIndex"`
+	// Audiences: a JWT-SVID's aud must include one of them.
+	Audiences []string `json:"audiences" gorm:"serializer:json"`
+	// BundleSource is static or https_web (tokenauth.BundleSources).
+	BundleSource string `json:"bundle_source" gorm:"size:16;not null;default:'static'"`
+	// StaticBundle is the SPIFFE bundle (JWKS JSON) of a static source.
+	StaticBundle string `json:"static_bundle" gorm:"type:text"`
+	// BundleEndpointURL is the https SPIFFE bundle endpoint of an
+	// https_web source; CABundle optional PEM certificates trusted for it.
+	BundleEndpointURL string `json:"bundle_endpoint_url" gorm:"type:text"`
+	CABundle          string `json:"ca_bundle" gorm:"type:text"`
+
+	Enabled bool `json:"enabled" gorm:"not null;default:false"`
+}
+
+// TableName is the table's name.
+func (SPIFFETrustDomain) TableName() string { return "spiffe_trust_domains" }
+
+// Normalize trims the fields, drops blank and repeated audiences, and
+// defaults the bundle source to static.
+func (d *SPIFFETrustDomain) Normalize() {
+	d.Name = strings.TrimSpace(d.Name)
+	d.TrustDomain = strings.TrimSpace(d.TrustDomain)
+	d.BundleSource = strings.TrimSpace(d.BundleSource)
+	if d.BundleSource == "" {
+		d.BundleSource = tokenauth.BundleSourceStatic
+	}
+	d.BundleEndpointURL = strings.TrimSpace(d.BundleEndpointURL)
+	var auds []string
+	for _, a := range d.Audiences {
+		if a = strings.TrimSpace(a); a != "" && !slices.Contains(auds, a) {
+			auds = append(auds, a)
+		}
+	}
+	d.Audiences = auds
+}
+
+// Validate checks the trust domain as written (after Normalize): a name; a
+// trust domain name (lower case, no scheme or path); at least one
+// audience; a known bundle source with its fields: a static bundle with at
+// least one JWT-SVID key, or an https bundle endpoint and a CA bundle of
+// PEM certificates, if any.
+func (d *SPIFFETrustDomain) Validate() error {
+	if d.Name == "" {
+		return errors.New("name is required")
+	}
+	if !tokenauth.ValidTrustDomainName(d.TrustDomain) {
+		return errors.New("trust domain must be a trust domain name such as example.org: lower case letters, digits, dots, dashes and underscores, without spiffe:// or a path")
+	}
+	if len(d.Audiences) == 0 {
+		return errors.New("at least one audience is required")
+	}
+	switch d.BundleSource {
+	case tokenauth.BundleSourceStatic:
+		if err := ValidateSPIFFEBundle(d.StaticBundle); err != nil {
+			return fmt.Errorf("static bundle: %w", err)
+		}
+	case tokenauth.BundleSourceHTTPSWeb:
+		if err := ValidateTokenIssuerURL(d.BundleEndpointURL); err != nil {
+			return fmt.Errorf("bundle endpoint URL %w", err)
+		}
+		if strings.TrimSpace(d.CABundle) != "" && !x509.NewCertPool().AppendCertsFromPEM([]byte(d.CABundle)) {
+			return errors.New("CA bundle holds no PEM certificate")
+		}
+	case tokenauth.BundleSourceHTTPSSPIFFE:
+		return errors.New("bundle source https_spiffe (a bundle endpoint authenticated by its own SPIFFE ID) is not supported yet: it comes with X.509-SVID support; use https_web or a static bundle")
+	default:
+		return fmt.Errorf("bundle source must be one of %s", strings.Join(tokenauth.BundleSources, ", "))
+	}
+	return nil
+}
+
+// ValidateSPIFFEBundle checks that bundle is a SPIFFE bundle (a JWKS
+// document) holding at least one JWT-SVID signing key: use jwt-svid, kty
+// RSA or EC, and a kid. The keys themselves are checked by the edge's
+// validator.
+func ValidateSPIFFEBundle(bundle string) error {
+	var doc struct {
+		Keys []struct {
+			Kty string `json:"kty"`
+			Use string `json:"use"`
+			Kid string `json:"kid"`
+		} `json:"keys"`
+	}
+	if err := json.Unmarshal([]byte(bundle), &doc); err != nil {
+		return errors.New("must be a SPIFFE bundle (JWKS JSON)")
+	}
+	for _, k := range doc.Keys {
+		if k.Use == "jwt-svid" && (k.Kty == "RSA" || k.Kty == "EC") && k.Kid != "" {
+			return nil
+		}
+	}
+	return errors.New("holds no JWT-SVID key (use jwt-svid, kty RSA or EC, with a kid)")
+}
+
+// ListSPIFFETrustDomains returns every trust domain, by name.
+func ListSPIFFETrustDomains(db *gorm.DB) ([]SPIFFETrustDomain, error) {
+	var out []SPIFFETrustDomain
+	err := db.Order("name, id").Find(&out).Error
+	return out, err
+}

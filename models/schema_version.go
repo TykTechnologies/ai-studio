@@ -380,7 +380,11 @@ const (
 	//     true: that App awaits approval too. The window left is an admin
 	//     editing the mapping in an older UI during a rollback, who can set
 	//     it false; that takes an admin's action, so it is accepted.
-	SchemaVersion          = 78
+	// 79: spiffe_trust_domains (new table): the SPIFFE trust domains whose
+	//     JWT-SVIDs authenticate Agents on Microgateways (contract R10,
+	//     midsommar-clean-znqr.49). Additive; the minimum reader stays 77:
+	//     older code ignores the table and accepts no JWT-SVIDs.
+	SchemaVersion          = 79
 	MinReaderSchemaVersion = 77
 )
 
