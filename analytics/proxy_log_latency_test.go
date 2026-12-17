@@ -102,9 +102,23 @@ func runProxyLogLatencySuite(t *testing.T, db *gorm.DB) {
 	}
 }
 
-// The slowest-first page is read narrow first (proxyLogsSlowestPage); its
-// rows, latencies and order must be the plain join's on every page,
-// including ties and the rows without a latency, which come last.
+// plainJoinPage is the reference for both orders: the range's proxy logs
+// joined to their chat record (one per key) in one query, ordered, paged.
+func plainJoinPage(t *testing.T, db *gorm.DB, from, to time.Time, llm uint, order string, offset, limit int) []ProxyLogLatency {
+	t.Helper()
+	var rows []ProxyLogLatency
+	require.NoError(t, proxyLogsForLLM(db, from, to, llm, "").
+		Joins(proxyLogChatRecordJoin, proxyLogChatRecords(db, llm)).
+		Select("proxy_logs.*, r.total_time_ms AS latency_ms, r.ttft_ms AS ttft_ms").
+		Order(order).Offset(offset).Limit(limit).Scan(&rows).Error)
+	return rows
+}
+
+// Both orders are read in steps: slowest first narrow first
+// (proxyLogsSlowestPage), newest first from proxy_logs and then the page's
+// latencies (proxyLogsNewestPage). Their rows, latencies and order must be
+// the plain join's on every page, including ties and the rows without a
+// latency, which come last when slowest first.
 func runSlowestPageMatchesJoinSuite(t *testing.T, db *gorm.DB) {
 	require.NoError(t, models.InitModels(db))
 	require.NoError(t, Migrate(db))
@@ -151,11 +165,15 @@ func runSlowestPageMatchesJoinSuite(t *testing.T, db *gorm.DB) {
 	}
 	for _, size := range []int{1, 4, 10, 30} {
 		for page := 1; (page-1)*size < 23; page++ {
-			want, err := proxyLogsJoinedPage(db, proxyLogsForLLM(db, from, to, llm, ""), llm, proxyLogSlowestOrder("r.total_time_ms", "proxy_logs"), (page-1)*size, size)
-			require.NoError(t, err)
-			got, _, err := GetProxyLogsWithLatencyForLLM(db, from, to, llm, page, size, "", ProxyLogSortLatency)
-			require.NoError(t, err)
-			require.Equal(t, keys(want), keys(got), "page %d of %d", page, size)
+			for sort, order := range map[string]string{
+				ProxyLogSortLatency: proxyLogSlowestOrder("r.total_time_ms", "proxy_logs"),
+				ProxyLogSortTime:    proxyLogNewestOrder("proxy_logs"),
+			} {
+				want := plainJoinPage(t, db, from, to, llm, order, (page-1)*size, size)
+				got, _, err := GetProxyLogsWithLatencyForLLM(db, from, to, llm, page, size, "", sort)
+				require.NoError(t, err)
+				require.Equal(t, keys(want), keys(got), "sort %s, page %d of %d", sort, page, size)
+			}
 		}
 	}
 	all, _, err := GetProxyLogsWithLatencyForLLM(db, from, to, llm, 1, 30, "", ProxyLogSortLatency)
