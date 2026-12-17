@@ -225,9 +225,23 @@ describe("LLMModelDetails performance", () => {
     azureHolds(null);
     renderPage();
     const rows = await comparisonRows();
-    const chip = await within(rows[1]).findByTestId("best-provider_ttft");
-    expect(chip).toHaveTextContent("Fastest*");
-    expect(chip).toHaveAttribute("aria-label", UNCHECKED_NOTE);
+    for (const key of ["provider_ttft", "output_speed"]) {
+      const chip = await within(rows[1]).findByTestId(`best-${key}`);
+      expect(chip).toHaveTextContent("Fastest*");
+      expect(chip).toHaveAttribute("aria-label", UNCHECKED_NOTE);
+    }
+  });
+
+  it("checks once per range: a percentile change does not check again", async () => {
+    azureHolds(1003);
+    renderPage();
+    let rows = await comparisonRows();
+    expect(await within(rows[1]).findByTestId("best-provider_ttft")).toHaveTextContent("Fastest*");
+    fireEvent.click(screen.getByRole("button", { name: "p50" }));
+    expect(await screen.findByText("Provider TTFT (p50)")).toBeInTheDocument();
+    rows = await comparisonRows();
+    expect(await within(rows[1]).findByTestId("best-provider_ttft")).toHaveTextContent("Fastest*");
+    expect(apiClient.get.mock.calls.filter(([u]) => u === "/llms/9/performance/breakdown")).toHaveLength(1);
   });
 
   it("shows no timing mark while the response filter check is pending", async () => {

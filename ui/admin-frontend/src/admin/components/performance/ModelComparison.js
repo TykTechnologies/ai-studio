@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -120,24 +120,31 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
   // (at most two), whether its response filters ran in the range: true,
   // false, or "unchecked" when its breakdown failed. It is read from that
   // provider's breakdown, which does not depend on the percentile, and kept
-  // with the request it answers. A changed selection cancels the requests.
-  const checkIds = useMemo(() => heldCheckIds(rows, best), [rows, best]);
+  // with the request it answers (holdKey). A changed selection cancels the
+  // requests; a check already made (checked) is not made again, so a
+  // percentile change refetches nothing unless the best providers change.
+  const checkIdsKey = heldCheckIds(rows, best).join(",");
   const holdParams = useMemo(() => llmPerformanceParams({ model, startDate, endDate }), [model, startDate, endDate]);
-  const holdKey = JSON.stringify([holdParams, checkIds]);
+  const holdKey = JSON.stringify([holdParams, checkIdsKey]);
   const [held, setHeld] = useState({ key: null, byId: {} });
+  const checked = useRef(null);
   useEffect(() => {
-    if (checkIds.length === 0) return undefined;
+    if (checkIdsKey === "" || checked.current === holdKey) return undefined;
     const abort = new AbortController();
     Promise.all(
-      checkIds.map((id) =>
+      checkIdsKey.split(",").map((id) =>
         apiClient
           .get(`/llms/${id}/performance/breakdown`, { params: holdParams, signal: abort.signal })
           .then((r) => [id, hadResponseHolds(r.data?.data)])
           .catch(() => [id, "unchecked"]),
       ),
-    ).then((pairs) => !abort.signal.aborted && setHeld({ key: holdKey, byId: Object.fromEntries(pairs) }));
+    ).then((pairs) => {
+      if (abort.signal.aborted) return;
+      checked.current = holdKey;
+      setHeld({ key: holdKey, byId: Object.fromEntries(pairs) });
+    });
     return () => abort.abort();
-  }, [checkIds, holdParams, holdKey]);
+  }, [checkIdsKey, holdParams, holdKey]);
   // heldOf is a provider's check result, undefined while it is running.
   const heldOf = (id) => (held.key === holdKey ? held.byId[String(id)] : undefined);
 
@@ -255,8 +262,8 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
       <Typography variant="caption" color="text.secondary" display="block" mt={1}>
         Provider TTFT is compared, not TTFT, so one provider's request filters and plugins don't skew the comparison.
         Response filters that hold a stream can make provider TTFT and output speed read faster than the provider was:
-        a best value marked * is a provider whose response filters ran in this period. Only providers you can see are
-        listed.
+        a best value marked * is a provider whose response filters ran in this period, or could not be checked. Only
+        providers you can see are listed.
       </Typography>
     </TableContainer>
   );
