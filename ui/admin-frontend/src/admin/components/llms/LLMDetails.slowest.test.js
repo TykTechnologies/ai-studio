@@ -1,0 +1,150 @@
+import React from "react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import "@testing-library/jest-dom";
+import { ThemeProvider } from "@mui/material/styles";
+import { MemoryRouter, Routes, Route } from "react-router-dom";
+import testTheme from "../../utils/testTheme";
+import apiClient from "../../utils/apiClient";
+import LLMDetails, { PROXY_LOG_LATENCY_TOOLTIP } from "./LLMDetails";
+import { PermissionsProvider } from "../../context/PermissionsContext";
+import { clearIdentity } from "../../utils/identityStore";
+
+// TAS-135 LP11: the provider page's Proxy Logs latency column and "View
+// slowest requests", for users who can read proxy logs only.
+
+jest.mock("../../utils/apiClient", () => ({
+  __esModule: true,
+  default: { get: jest.fn(), post: jest.fn(), patch: jest.fn() },
+}));
+jest.mock("../../utils/pubClient", () => ({ __esModule: true, default: { get: jest.fn() } }));
+jest.mock("react-chartjs-2", () => ({ Line: () => <div data-testid="chart" /> }));
+jest.mock("../../context/EditionContext", () => ({ useEdition: () => ({ isEnterprise: true }) }));
+jest.mock("../metadata/GovernedMetadataSummary", () => ({ __esModule: true, default: () => null }));
+jest.mock("../common/UsedBySection", () => ({ __esModule: true, default: () => null }));
+jest.mock("../common/ExportProxyLogsModal", () => ({ __esModule: true, default: () => null }));
+
+const v = (value, n) => ({ value, n });
+const windowOf = { percentile: 95, retention_days: 35, timings_recorded_from: null };
+const stats = {
+  requests: 600,
+  streaming_requests: 600,
+  attempts: 600,
+  error_rate: 0.01,
+  metrics: { ttft: v(840, 600), first_answer: v(900, 600), output_speed: v(80, 600), end_to_end: v(2345, 600) },
+};
+const logRow = (id, attrs) => ({
+  id: String(id),
+  type: "proxy_log",
+  attributes: { llm_id: 7, vendor: "openai", response_code: 200, time_stamp: "2026-12-14T10:00:00Z", request_id: `req-${id}`, ...attrs },
+});
+
+const mockGets = () => {
+  apiClient.get.mockImplementation((url) => {
+    if (url === "/llms/7") {
+      return Promise.resolve({
+        data: { data: { id: "7", attributes: { name: "OpenAI Prod", vendor: "openai", active: true, workspace_id: 2, credential_status: "ok" } } },
+      });
+    }
+    if (url === "/analytics/proxy-logs-for-llm") {
+      return Promise.resolve({
+        data: {
+          data: [logRow(1, { latency_ms: 2345, ttft_ms: 450 }), logRow(2, { latency_ms: 840 }), logRow(3, { response_code: 503 })],
+          meta: { total_count: 3, total_pages: 1 },
+        },
+      });
+    }
+    if (url === "/analytics/usage") return Promise.resolve({ data: { labels: [], datasets: [] } });
+    if (url === "/analytics/budget-usage") return Promise.resolve({ data: [] });
+    if (url === "/analytics/total-cost-per-vendor-and-model") return Promise.resolve({ data: [] });
+    if (url === "/llms/7/performance") return Promise.resolve({ data: { data: { window: windowOf, current: stats, previous: null } } });
+    if (url === "/llms/7/performance/models") return Promise.resolve({ data: { data: { window: windowOf, models: [] } } });
+    if (url === "/llms/7/performance/breakdown") return Promise.resolve({ data: { data: { window: windowOf, segments: [] } } });
+    if (url === "/llms/7/performance/series") return Promise.resolve({ data: { data: { window: windowOf, granularity: "day", points: [] } } });
+    return Promise.resolve({ data: { data: [] } });
+  });
+};
+
+// LLM read in Workspace 2; proxy-log read globally or not at all.
+const identity = (globalPermissions) => ({
+  id: "9",
+  attributes: {
+    has_admin_access: true,
+    rbac_enabled: true,
+    permissions: globalPermissions,
+    workspaces: [{ id: 2, name: "W1", permissions: ["llms:read"] }],
+  },
+});
+
+const renderWith = (id) =>
+  render(
+    <ThemeProvider theme={testTheme}>
+      <MemoryRouter initialEntries={["/admin/llms/7"]}>
+        <PermissionsProvider identity={id}>
+          <Routes>
+            <Route path="/admin/llms/:id" element={<LLMDetails />} />
+          </Routes>
+        </PermissionsProvider>
+      </MemoryRouter>
+    </ThemeProvider>,
+  );
+
+const logCalls = () => apiClient.get.mock.calls.filter(([url]) => url === "/analytics/proxy-logs-for-llm");
+const lastLogParams = () => logCalls()[logCalls().length - 1][1].params;
+
+describe("LLMDetails slowest requests", () => {
+  let scrolled;
+  const original = Element.prototype.scrollIntoView;
+  beforeEach(() => {
+    jest.clearAllMocks();
+    clearIdentity();
+    window.localStorage.clear();
+    mockGets();
+    scrolled = [];
+    Element.prototype.scrollIntoView = function scrollIntoView() {
+      scrolled.push(this.id);
+    };
+  });
+  afterEach(() => {
+    Element.prototype.scrollIntoView = original;
+  });
+
+  it("shows each attempt's latency, TTFT for streams and “–” without a chat record", async () => {
+    renderWith(identity(["proxy-logs:read"]));
+    await waitFor(() => expect(screen.getAllByTestId("proxy-log-latency")).toHaveLength(3));
+    const cells = screen.getAllByTestId("proxy-log-latency");
+    expect(cells[0]).toHaveTextContent("2.35 s");
+    expect(cells[0]).toHaveTextContent("TTFT 450 ms");
+    expect(cells[1]).toHaveTextContent("840 ms");
+    expect(cells[1]).not.toHaveTextContent("TTFT");
+    expect(cells[2]).toHaveTextContent("–");
+    expect(PROXY_LOG_LATENCY_TOOLTIP).toMatch(/not zero, and it sorts last/);
+  });
+
+  it("View slowest requests opens Proxy Logs on the range, slowest first, from page 1", async () => {
+    renderWith(identity(["proxy-logs:read"]));
+    await waitFor(() => expect(logCalls().length).toBeGreaterThan(0));
+    const section = await screen.findByTestId("performance-section");
+    const range = within(section).getAllByDisplayValue(/^\d{4}-\d{2}-\d{2}$/).map((i) => i.value);
+    expect(lastLogParams().sort).toBeUndefined();
+    fireEvent.click(await screen.findByTestId("view-slowest-requests"));
+    await waitFor(() => expect(lastLogParams().sort).toBe("latency"));
+    expect(lastLogParams()).toMatchObject({ start_date: range[0], end_date: range[1], page: 1 });
+    expect(scrolled).toContain("proxy-logs");
+    // The latency header toggles back to newest first.
+    fireEvent.click(screen.getByTestId("proxy-log-latency-sort"));
+    await waitFor(() => expect(lastLogParams().sort).toBeUndefined());
+  });
+
+  it("without proxy-log read: no link, no column, no proxy-log request", async () => {
+    renderWith(identity([]));
+    expect(await screen.findByTestId("performance-section")).toBeInTheDocument();
+    await screen.findByTestId("value-ttft");
+    expect(screen.queryByTestId("view-slowest-requests")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("proxy-log-latency-sort")).not.toBeInTheDocument();
+    expect(screen.queryAllByTestId("proxy-log-latency")).toHaveLength(0);
+    // The usage fetch runs in the same render as the proxy-log effect, so
+    // once it has been made the proxy logs would have been asked for too.
+    await waitFor(() => expect(apiClient.get.mock.calls.some(([url]) => url === "/analytics/usage")).toBe(true));
+    expect(logCalls()).toHaveLength(0);
+  });
+});

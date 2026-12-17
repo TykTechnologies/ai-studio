@@ -354,6 +354,11 @@ type ProxyLogAttributes struct {
 	ActingAgent       string    `json:"acting_agent,omitempty"`
 	RequestID         string    `json:"request_id,omitempty"`
 	ClientRequestID   string    `json:"client_request_id,omitempty"`
+	// LatencyMS and TTFTMS are the end-to-end latency and time to first
+	// token of the attempt's chat record, on the LLM proxy logs (TAS-135);
+	// absent for an attempt without a chat record and on other endpoints.
+	LatencyMS *int64 `json:"latency_ms,omitempty"`
+	TTFTMS    *int64 `json:"ttft_ms,omitempty"`
 }
 
 // NewProxyLogResponse serialises one ProxyLog row for the proxy-log

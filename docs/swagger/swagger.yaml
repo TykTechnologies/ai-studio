@@ -8671,6 +8671,12 @@ definitions:
         type: integer
       failover_from_llm_id:
         type: integer
+      latency_ms:
+        description: |-
+          LatencyMS and TTFTMS are the end-to-end latency and time to first
+          token of the attempt's chat record, on the LLM proxy logs (TAS-135);
+          absent for an attempt without a chat record and on other endpoints.
+        type: integer
       llm_id:
         type: integer
       model_name:
@@ -8707,6 +8713,8 @@ definitions:
         type: string
       time_stamp:
         type: string
+      ttft_ms:
+        type: integer
       user_id:
         type: integer
       vendor:
@@ -13548,8 +13556,11 @@ paths:
     get:
       consumes:
       - application/json
-      description: Get paginated proxy logs for a specific LLM by joining with chat
-        records
+      description: Get paginated proxy logs for a specific LLM, each with the end-to-end
+        latency (latency_ms) and time to first token (ttft_ms) of its chat record,
+        joined by request id and LLM. An attempt without a chat record (a failed failover
+        rung, a refusal) has neither. sort=latency lists the slowest first, attempts
+        without a latency last.
       parameters:
       - description: Start date (YYYY-MM-DD)
         in: query
@@ -13577,6 +13588,10 @@ paths:
       - description: Search term (searches request and response bodies)
         in: query
         name: search
+        type: string
+      - description: time (newest first, default) or latency (slowest first)
+        in: query
+        name: sort
         type: string
       produces:
       - application/json

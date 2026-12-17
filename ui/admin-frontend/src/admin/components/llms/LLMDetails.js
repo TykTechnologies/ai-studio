@@ -94,7 +94,37 @@ import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "..
 import PerformanceSection, { llmPerformanceParams } from "../performance/PerformanceSection";
 import usePercentile from "../performance/usePercentile";
 import { MetricValue } from "../performance/PerformanceParts";
-import { METRICS, PERFORMANCE_ANCHOR, formatRate } from "../performance/performanceFormat";
+import { METRICS, PERFORMANCE_ANCHOR, formatLatency, formatRate } from "../performance/performanceFormat";
+
+// PROXY_LOGS_ANCHOR is the id of the Proxy Logs section ("View slowest
+// requests" scrolls to it).
+const PROXY_LOGS_ANCHOR = "proxy-logs";
+
+export const PROXY_LOG_LATENCY_TOOLTIP =
+  "End-to-end latency of the attempt's chat record, and TTFT for streamed requests. " +
+  "\u201c\u2013\u201d means no latency was measured: the attempt has no chat record (a failed failover attempt or a refusal), " +
+  "or its record has no timing. It is not zero, and it sorts last.";
+
+// ProxyLogLatency is a proxy log row's latency: end-to-end, with TTFT
+// below for a stream; "–" without a measured latency (never a zero).
+export const ProxyLogLatency = ({ attributes }) => {
+  const latency = attributes?.latency_ms;
+  if (latency === null || latency === undefined) {
+    return (
+      <Tooltip title="No measured latency: no chat record for this attempt (a failed failover attempt or a refusal), or a record without a timing">
+        <span>–</span>
+      </Tooltip>
+    );
+  }
+  return (
+    <>
+      {formatLatency(latency)}
+      {attributes.ttft_ms !== null && attributes.ttft_ms !== undefined && (
+        <div style={{ fontSize: "0.85em", color: "gray" }}>TTFT {formatLatency(attributes.ttft_ms)}</div>
+      )}
+    </>
+  );
+};
 
 // Column types drive sort behaviour for the "Models in use" table.
 const MODEL_COLUMN_TYPES = {
@@ -201,7 +231,12 @@ const LLMDetails = () => {
   const [vendorModelCostData, setVendorModelCostData] = useState([]);
   const [modelSort, setModelSort] = useState({ field: "lastUsed", direction: "desc" });
   const [percentile, setPercentile] = usePercentile();
-  const { canIn } = usePermissions();
+  const { can, canIn } = usePermissions();
+  // The latency column, its sort and "View slowest requests" (TAS-135) are
+  // for users who can read proxy logs; the API refuses the rest.
+  const canReadProxyLogs = can(P.PROXY_LOGS_READ);
+  // Proxy Logs order: "time" (newest first) or "latency" (slowest first).
+  const [proxyLogSort, setProxyLogSort] = useState("time");
   const [modelPerformance, setModelPerformance] = useState([]);
   const [modelPerformanceError, setModelPerformanceError] = useState(false);
   const [proxyLogs, setProxyLogs] = useState([]);
@@ -248,6 +283,8 @@ const LLMDetails = () => {
 
   // Define fetchProxyLogs before the useEffect that uses it
   const fetchProxyLogs = useCallback(async () => {
+    // Without proxy-logs:read the API answers 403: don't ask.
+    if (!canReadProxyLogs) return;
     try {
       const params = {
         start_date: startDate,
@@ -261,6 +298,7 @@ const LLMDetails = () => {
       if (debouncedProxyLogSearch && debouncedProxyLogSearch.length >= 2) {
         params.search = debouncedProxyLogSearch;
       }
+      if (proxyLogSort === "latency") params.sort = "latency";
 
       const response = await apiClient.get(`/analytics/proxy-logs-for-llm`, { params });
       setProxyLogs(response.data.data);
@@ -271,7 +309,7 @@ const LLMDetails = () => {
     } catch (error) {
       console.error("Error fetching proxy logs", error);
     }
-  }, [startDate, endDate, id, page, pageSize, debouncedProxyLogSearch, updatePaginationData]);
+  }, [startDate, endDate, id, page, pageSize, debouncedProxyLogSearch, proxyLogSort, updatePaginationData, canReadProxyLogs]);
 
   useEffect(() => {
     fetchLLMDetails();
@@ -355,6 +393,20 @@ const LLMDetails = () => {
     if (!hasLLM || hash !== `#${PERFORMANCE_ANCHOR}`) return;
     document.getElementById(PERFORMANCE_ANCHOR)?.scrollIntoView?.({ block: "start" });
   }, [hasLLM, hash]);
+
+  // "View slowest requests" (Performance section): Proxy Logs on the
+  // section's range, slowest first, from the first page.
+  const viewSlowestRequests = ({ startDate: from, endDate: to }) => {
+    if (from) setStartDate(from);
+    if (to) setEndDate(to);
+    setProxyLogSort("latency");
+    handlePageChange(1);
+    document.getElementById(PROXY_LOGS_ANCHOR)?.scrollIntoView?.({ block: "start" });
+  };
+  const toggleProxyLogSort = () => {
+    setProxyLogSort((s) => (s === "latency" ? "time" : "latency"));
+    handlePageChange(1);
+  };
 
   const toggleTableExpansion = () => {
     setIsTableExpanded(!isTableExpanded);
@@ -600,6 +652,7 @@ const LLMDetails = () => {
             percentile={percentile}
             onPercentileChange={setPercentile}
             configPath={canIn(llm.attributes.workspace_id, P.LLMS_WRITE) ? `/admin/llms/edit/${id}` : undefined}
+            onViewSlowest={canReadProxyLogs ? viewSlowestRequests : undefined}
           />
         </Section>
 
@@ -1082,6 +1135,8 @@ const LLMDetails = () => {
         />
 
         <Section
+          id={PROXY_LOGS_ANCHOR}
+          sx={{ scrollMarginTop: "calc(var(--studio-header-height, 64px) + 96px)" }}
           title="Proxy Logs"
           actions={
             isEnterprise && (
@@ -1124,10 +1179,27 @@ const LLMDetails = () => {
                   <StyledTableHeaderCell sx={{ verticalAlign: "top", width: "12%" }}>
                     Failover
                   </StyledTableHeaderCell>
-                  <StyledTableHeaderCell sx={{ verticalAlign: "top", width: "26.5%" }}>
+                  {canReadProxyLogs && (
+                    <StyledTableHeaderCell
+                      sx={{ verticalAlign: "top", width: "10%" }}
+                      sortDirection={proxyLogSort === "latency" ? "desc" : false}
+                    >
+                      <Tooltip title={PROXY_LOG_LATENCY_TOOLTIP}>
+                        <TableSortLabel
+                          active={proxyLogSort === "latency"}
+                          direction="desc"
+                          onClick={toggleProxyLogSort}
+                          data-testid="proxy-log-latency-sort"
+                        >
+                          Latency
+                        </TableSortLabel>
+                      </Tooltip>
+                    </StyledTableHeaderCell>
+                  )}
+                  <StyledTableHeaderCell sx={{ verticalAlign: "top", width: canReadProxyLogs ? "21.5%" : "26.5%" }}>
                     Request
                   </StyledTableHeaderCell>
-                  <StyledTableHeaderCell sx={{ verticalAlign: "top", width: "26.5%" }}>
+                  <StyledTableHeaderCell sx={{ verticalAlign: "top", width: canReadProxyLogs ? "21.5%" : "26.5%" }}>
                     Response
                   </StyledTableHeaderCell>
                 </TableRow>
@@ -1135,7 +1207,7 @@ const LLMDetails = () => {
             <TableBody>
               {proxyLogs?.length === 0 && debouncedProxyLogSearch ? (
                 <TableRow>
-                  <StyledTableCell colSpan={6} align="center">
+                  <StyledTableCell colSpan={canReadProxyLogs ? 7 : 6} align="center">
                     No proxy logs found matching "{debouncedProxyLogSearch}"
                   </StyledTableCell>
                 </TableRow>
@@ -1156,6 +1228,11 @@ const LLMDetails = () => {
                     <StyledTableCell sx={{ verticalAlign: "top" }}>
                       <FailoverCell attributes={log.attributes} />
                     </StyledTableCell>
+                    {canReadProxyLogs && (
+                      <StyledTableCell sx={{ verticalAlign: "top" }} data-testid="proxy-log-latency">
+                        <ProxyLogLatency attributes={log.attributes} />
+                      </StyledTableCell>
+                    )}
                     <StyledTableCell sx={{ verticalAlign: "top", overflow: "hidden" }}>
                       <Box sx={{ overflow: "auto", maxHeight: 200 }}>
                         <pre style={{ margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>

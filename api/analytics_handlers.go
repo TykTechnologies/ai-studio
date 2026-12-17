@@ -974,7 +974,7 @@ func (a *API) getAppsForModel(c *gin.Context) {
 
 // getProxyLogsForLLM godoc
 // @Summary Get proxy logs for a specific LLM
-// @Description Get paginated proxy logs for a specific LLM by joining with chat records
+// @Description Get paginated proxy logs for a specific LLM, each with the end-to-end latency (latency_ms) and time to first token (ttft_ms) of its chat record, joined by request id and LLM. An attempt without a chat record (a failed failover rung, a refusal) has neither. sort=latency lists the slowest first, attempts without a latency last.
 // @Tags Analytics
 // @Accept json
 // @Produce json
@@ -984,6 +984,7 @@ func (a *API) getAppsForModel(c *gin.Context) {
 // @Param page query int false "Page number (default: 1)"
 // @Param page_size query int false "Page size (default: 10)"
 // @Param search query string false "Search term (searches request and response bodies)"
+// @Param sort query string false "time (newest first, default) or latency (slowest first)"
 // @Success 200 {object} models.PaginatedProxyLogs
 // @Failure 400 {object} models.ErrorResponse
 // @Failure 500 {object} models.ErrorResponse
@@ -1022,8 +1023,18 @@ func (a *API) getProxyLogsForLLM(c *gin.Context) {
 	}
 
 	search := c.Query("search")
+	sort := c.Query("sort")
+	if !analytics.ValidProxyLogSort(sort) {
+		c.JSON(http.StatusBadRequest, models.ErrorResponse{
+			Errors: []struct {
+				Title  string `json:"title"`
+				Detail string `json:"detail"`
+			}{{Title: "Bad Request", Detail: "sort must be time or latency"}},
+		})
+		return
+	}
 
-	logs, totalCount, err := analytics.GetProxyLogsForLLM(a.service.DB, startDate, endDate, uint(llmID), page, pageSize, search)
+	logs, totalCount, err := analytics.GetProxyLogsWithLatencyForLLM(a.service.DB, startDate, endDate, uint(llmID), page, pageSize, search, sort)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {
@@ -1052,7 +1063,9 @@ func (a *API) getProxyLogsForLLM(c *gin.Context) {
 	}
 
 	for i, log := range logs {
-		response.Data[i] = models.NewProxyLogResponse(log)
+		response.Data[i] = models.NewProxyLogResponse(log.ProxyLog)
+		response.Data[i].Attributes.LatencyMS = log.LatencyMS
+		response.Data[i].Attributes.TTFTMS = log.TTFTMS
 	}
 
 	c.JSON(http.StatusOK, response)
