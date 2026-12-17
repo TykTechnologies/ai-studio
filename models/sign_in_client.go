@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
@@ -53,8 +54,8 @@ var signInClientNames = map[string]string{
 }
 
 // SignInScope is the scope a sign-in client registers and is issued: LLM
-// access through the gateway.
-const SignInScope = "llm"
+// access through the gateway (oauthscope.LLM).
+const SignInScope = oauthscope.LLM
 
 // SignInGrantTypes are the grants a sign-in client registers.
 var SignInGrantTypes = []string{"urn:ietf:params:oauth:grant-type:device_code", "refresh_token", "authorization_code"}

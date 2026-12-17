@@ -12,7 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/corsutil"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/gin-gonic/gin"
 )
 
@@ -54,9 +54,8 @@ func (a *API) resolveSignInClient() gin.HandlerFunc {
 		if !requireDeviceGrant(c) {
 			return
 		}
-		var client models.OAuthClient
-		err := a.config.DB.Where("agent_type = ?", agentType).First(&client).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		client, err := services.NewSignInClientService(a.config.DB).Get(agentType)
+		if errors.Is(err, services.ErrSignInClientNotFound) {
 			c.AbortWithStatusJSON(http.StatusNotFound, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "The sign-in client of this agent type was removed."})
 			return
 		}
@@ -81,7 +80,7 @@ func (a *API) resolveSignInClient() gin.HandlerFunc {
 				return
 			}
 		}
-		c.Set(ctxSignInClient, &client)
+		c.Set(ctxSignInClient, client)
 		c.Next()
 	}
 }
