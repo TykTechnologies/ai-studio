@@ -57,15 +57,23 @@ type IdentityUsageRow struct {
 	Cost           float64 `json:"cost"`
 }
 
+// identityUsageMaxRows caps a report: agent types are declared by clients,
+// so a dimension can have any number of values. The most expensive are
+// kept.
+var identityUsageMaxRows = 1000
+
 // IdentityUsage is chat-record traffic grouped by one identity dimension.
+// Truncated is set when there were more rows than a report holds (the most
+// expensive are kept): narrow the window or filter.
 type IdentityUsage struct {
-	GroupBy string             `json:"group_by"`
-	Rows    []IdentityUsageRow `json:"rows"`
+	GroupBy   string             `json:"group_by"`
+	Rows      []IdentityUsageRow `json:"rows"`
+	Truncated bool               `json:"truncated,omitempty"`
 }
 
 // GetIdentityUsage reports chat-record traffic between startDate and endDate
 // grouped by groupBy (an Identity* dimension) and currency, most expensive
-// first, narrowed by f. Edge traffic is included: the pulse carries the
+// first, narrowed by f, at most identityUsageMaxRows rows. Edge traffic is included: the pulse carries the
 // identity context.
 func GetIdentityUsage(db *gorm.DB, startDate, endDate time.Time, groupBy string, f IdentityUsageFilter) (*IdentityUsage, error) {
 	col, ok := identityGroupColumns[groupBy]
@@ -110,11 +118,16 @@ func GetIdentityUsage(db *gorm.DB, startDate, endDate time.Time, groupBy string,
 			"COALESCE(SUM(total_tokens), 0) AS total_tokens, COALESCE(SUM(cost), 0) AS cost").
 		Group(key + ", currency").
 		Order("cost DESC, group_key").
+		Limit(identityUsageMaxRows + 1).
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}
 
-	out := &IdentityUsage{GroupBy: groupBy, Rows: make([]IdentityUsageRow, 0, len(rows))}
+	out := &IdentityUsage{GroupBy: groupBy}
+	if len(rows) > identityUsageMaxRows {
+		rows, out.Truncated = rows[:identityUsageMaxRows], true
+	}
+	out.Rows = make([]IdentityUsageRow, 0, len(rows))
 	for _, r := range rows {
 		currency := r.Currency
 		if currency == "" {

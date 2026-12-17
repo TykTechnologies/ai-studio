@@ -261,6 +261,38 @@ func assertIdentityFieldsStored(t *testing.T, db *gorm.DB) {
 	assert.Error(t, err)
 }
 
+// A report holds at most identityUsageMaxRows rows, the most expensive,
+// and says when it dropped some: agent types are declared by clients, so
+// their number has no bound.
+func TestIdentityUsageIsCapped(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&models.LLMChatRecord{}))
+	old := identityUsageMaxRows
+	identityUsageMaxRows = 2
+	t.Cleanup(func() { identityUsageMaxRows = old })
+
+	day := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	for i, typ := range []string{"cheap", "dear", "middle"} {
+		rec := models.LLMChatRecord{AppID: 7, Cost: float64([]int{1, 3, 2}[i]) * 10000, Currency: "USD", TimeStamp: day}
+		rec.AgentTypeID = typ
+		require.NoError(t, db.Create(&rec).Error)
+	}
+	from, to := day.Add(-time.Hour), day.Add(time.Hour)
+	got, err := GetIdentityUsage(db, from, to, IdentityGroupAgentType, IdentityUsageFilter{})
+	require.NoError(t, err)
+	require.Len(t, got.Rows, 2)
+	assert.Equal(t, "dear", *got.Rows[0].Key)
+	assert.Equal(t, "middle", *got.Rows[1].Key)
+	assert.True(t, got.Truncated)
+
+	identityUsageMaxRows = 3
+	got, err = GetIdentityUsage(db, from, to, IdentityGroupAgentType, IdentityUsageFilter{})
+	require.NoError(t, err)
+	assert.Len(t, got.Rows, 3)
+	assert.False(t, got.Truncated)
+}
+
 func TestIdentityFieldsStored(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
