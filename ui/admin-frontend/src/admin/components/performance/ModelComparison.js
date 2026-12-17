@@ -53,13 +53,14 @@ export const modelDetailsPath = (llmId, model) => `/admin/llms/${llmId}/models?m
 
 const bestLabel = (key) => (key === "error_rate" ? "Lowest" : "Fastest");
 
-// HELD_NOTE explains the mark on a best value of a provider whose response
-// filters held its streams in the range.
+// HELD_NOTE explains the mark on a best value of a provider with response
+// filter time in the range. That time also counts the end-of-stream and
+// buffered checks, which are never taken out, so the note says "may".
 export const HELD_NOTE =
-  "This provider's response filters held its streams in this range. The hold is taken out of provider TTFT and output speed, including any time the provider was still working, so these can read faster than the provider was.";
+  "This provider's response filters ran in this range and may have held its streams. A hold is taken out of provider TTFT and output speed, including any time the provider was still working, so these may read faster than the provider was.";
 
-// hadResponseHolds: a breakdown (GET /llms/{id}/performance/breakdown) in
-// which response filters held the requests for any time.
+// hadResponseHolds: a breakdown (GET /llms/{id}/performance/breakdown) with
+// any response filter time.
 export const hadResponseHolds = (breakdown) =>
   (breakdown?.segments || []).some((s) => s.segment === "response_filter_hold" && s.average > 0);
 
@@ -232,7 +233,7 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
       <Typography variant="caption" color="text.secondary" display="block" mt={1}>
         Provider TTFT is compared, not TTFT, so one provider's request filters and plugins don't skew the comparison.
         Response filters that hold a stream can make provider TTFT and output speed read faster than the provider was:
-        a best value marked * is a provider whose response filters held its streams. Only providers you can see are
+        a best value marked * is a provider whose response filters ran in this period. Only providers you can see are
         listed.
       </Typography>
     </TableContainer>
