@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"math/rand"
 	"os"
+	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,6 +144,26 @@ func TestDecodeWriterShape(t *testing.T) {
 	}
 }
 
+// metricNames and metricFields follow models.PerformanceMetrics: every
+// field, in order, with its JSON name. A field added, renamed or moved
+// there fails here, rather than sending every stored row to the slow path.
+func TestDecodeMetricsMatchModel(t *testing.T) {
+	typ := reflect.TypeOf(models.PerformanceMetrics{})
+	require.Equal(t, metricCount, typ.NumField())
+	var m models.PerformanceMetrics
+	for i, f := range metricFields(&m) {
+		field := typ.Field(i)
+		assert.Equal(t, metricNames[i], strings.Split(field.Tag.Get("json"), ",")[0], field.Name)
+		*f = &models.PerformanceHistogram{N: int64(i + 1)}
+		assert.Equal(t, int64(i+1), reflect.ValueOf(m).Field(i).Interface().(*models.PerformanceHistogram).N, field.Name)
+	}
+	// With every metric set, the writer's output still takes the fast path.
+	text, err := json.Marshal(m)
+	require.NoError(t, err)
+	var d decoder
+	assert.True(t, d.parseMetrics(text), "%s", text)
+}
+
 // Texts the fast path must leave to json.Unmarshal, with the same result
 // or the same failure.
 func TestDecodeFallback(t *testing.T) {
@@ -216,7 +238,7 @@ func FuzzDecode(f *testing.F) {
 // referenceAgg is the reader's merge before yve1.72: gorm's Find with the
 // JSON serializer into models.PerformanceRollupHour, then every row added
 // with oldMerge into M (no finish).
-func referenceAgg(t *testing.T, db *gorm.DB, f Filter, from, to time.Time, key func(*models.PerformanceRollupHour) groupKey) map[groupKey]*Agg {
+func referenceAgg(t *testing.T, db *gorm.DB, f Filter, from, to time.Time, key func(*models.PerformanceRollupHour) groupKey) map[groupKey]*agg {
 	t.Helper()
 	var rows []models.PerformanceRollupHour
 	q := db.Where("hour >= ? AND hour < ?", from.Truncate(time.Hour), to)
@@ -227,13 +249,13 @@ func referenceAgg(t *testing.T, db *gorm.DB, f Filter, from, to time.Time, key f
 		q = q.Where("model = ?", *f.Model)
 	}
 	require.NoError(t, q.Find(&rows).Error)
-	out := map[groupKey]*Agg{}
+	out := map[groupKey]*agg{}
 	for i := range rows {
 		row := &rows[i]
 		k := key(row)
 		a := out[k]
 		if a == nil {
-			a = &Agg{}
+			a = &agg{}
 			out[k] = a
 		}
 		a.Requests += row.Requests
@@ -310,7 +332,7 @@ func TestReaderMatchesDecodedRows_Postgres(t *testing.T) {
 			want := referenceAgg(t, db, f, w.From, w.To, all)[groupKey{}]
 			require.NotNil(t, want)
 			for _, pct := range Percentiles {
-				assert.Equal(t, r.Stats(want, pct), r.Stats(got, pct))
+				assert.Equal(t, r.stats(want, pct), r.stats(got, pct))
 			}
 			assert.Equal(t, viewsOf(&want.M), viewsOf(&got.M))
 		}
@@ -322,7 +344,7 @@ func TestReaderMatchesDecodedRows_Postgres(t *testing.T) {
 		for _, g := range groups {
 			a := ref[groupKey{g.LLMID, g.Model}]
 			require.NotNil(t, a)
-			assert.Equal(t, r.Stats(a, 95), g.Stats, "LLM %d %s", g.LLMID, g.Model)
+			assert.Equal(t, r.stats(a, 95), g.Stats, "LLM %d %s", g.LLMID, g.Model)
 		}
 
 		series, err := r.Series(ctx, Filter{LLMIDs: []uint{1}}, w, MetricEndToEnd)

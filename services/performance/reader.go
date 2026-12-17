@@ -153,8 +153,10 @@ func (r *Reader) load(ctx context.Context, f Filter, from, to time.Time) ([]roll
 	return rows, err
 }
 
-// Agg is merged rollup rows. M is valid after finish.
-type Agg struct {
+// agg is merged rollup rows: add each row, then finish once, which sets M.
+// Unexported (yve1.72): every reader of M is in this file and calls
+// finish first.
+type agg struct {
 	Requests          int64
 	StreamingRequests int64
 	Attempts          int64
@@ -169,7 +171,7 @@ type Agg struct {
 // add merges a rollup row, with d to read its metrics. The histograms of a
 // row with another bucket version are left out (they cannot be merged);
 // its counts are kept.
-func (a *Agg) add(d *decoder, row *rollupRow) error {
+func (a *agg) add(d *decoder, row *rollupRow) error {
 	a.Requests += row.Requests
 	if row.Streaming {
 		a.StreamingRequests += row.Requests
@@ -185,7 +187,7 @@ func (a *Agg) add(d *decoder, row *rollupRow) error {
 }
 
 // finish sets M from the merged rows.
-func (a *Agg) finish() { a.M = a.acc.metrics() }
+func (a *agg) finish() { a.M = a.acc.metrics() }
 
 // Percentile interpolates the pct-th percentile from h's buckets: linear
 // within the bucket the rank falls in, so the error is under one bucket
@@ -287,14 +289,14 @@ type Counts struct {
 	TimeoutRate       *float64 `json:"timeout_rate"`
 }
 
-// Stats are an Agg's metrics and counts.
+// Stats are an agg's metrics and counts.
 type Stats struct {
 	Metrics Metrics `json:"metrics"`
 	Counts
 }
 
-// Stats reads a at percentile pct.
-func (r *Reader) Stats(a *Agg, pct int) Stats {
+// stats reads a at percentile pct.
+func (r *Reader) stats(a *agg, pct int) Stats {
 	return Stats{
 		Metrics: Metrics{
 			TTFT: r.At(a.M.TTFT, pct), FirstAnswer: r.At(a.M.FirstAnswer, pct),
@@ -310,7 +312,7 @@ func (r *Reader) Stats(a *Agg, pct int) Stats {
 	}
 }
 
-func (a *Agg) empty() bool { return a.Requests == 0 && a.Attempts == 0 }
+func (a *agg) empty() bool { return a.Requests == 0 && a.Attempts == 0 }
 
 // Summary is the headline of an LLM (or one of its models) over a window,
 // and the previous window of the same length (null when it has no data).
@@ -327,7 +329,7 @@ func (r *Reader) Summary(ctx context.Context, f Filter, w Window) (Summary, erro
 	if err != nil {
 		return Summary{}, err
 	}
-	out := Summary{Window: w, Current: r.Stats(cur, w.Percentile)}
+	out := Summary{Window: w, Current: r.stats(cur, w.Percentile)}
 	// The rollups are hourly: the current period reads the whole hours
 	// from w.From's to w.To's, so the previous one is as many whole hours
 	// right before them (never sharing an hour).
@@ -345,7 +347,7 @@ func (r *Reader) Summary(ctx context.Context, f Filter, w Window) (Summary, erro
 				return out, err
 			}
 			if !prev.empty() {
-				s := r.Stats(prev, w.Percentile)
+				s := r.stats(prev, w.Percentile)
 				out.Previous = &s
 			}
 		}
@@ -362,12 +364,12 @@ func hourCeil(t time.Time) time.Time {
 	return h.Add(time.Hour)
 }
 
-func (r *Reader) aggregate(ctx context.Context, f Filter, from, to time.Time) (*Agg, error) {
+func (r *Reader) aggregate(ctx context.Context, f Filter, from, to time.Time) (*agg, error) {
 	rows, err := r.load(ctx, f, from, to)
 	if err != nil {
 		return nil, err
 	}
-	var a Agg
+	var a agg
 	var d decoder
 	for i := range rows {
 		if err := a.add(&d, &rows[i]); err != nil {
@@ -431,13 +433,13 @@ func (r *Reader) Series(ctx context.Context, f Filter, w Window, metric string) 
 	if err != nil {
 		return out, err
 	}
-	byTime := map[time.Time]*Agg{}
+	byTime := map[time.Time]*agg{}
 	var d decoder
 	for i := range rows {
 		t := rows[i].Hour.UTC().Truncate(step)
 		a := byTime[t]
 		if a == nil {
-			a = &Agg{}
+			a = &agg{}
 			byTime[t] = a
 		}
 		if err := a.add(&d, &rows[i]); err != nil {
@@ -590,13 +592,13 @@ func (r *Reader) grouped(ctx context.Context, f Filter, w Window, key func(*roll
 	if err != nil {
 		return nil, err
 	}
-	aggs := map[groupKey]*Agg{}
+	aggs := map[groupKey]*agg{}
 	var d decoder
 	for i := range rows {
 		k := key(&rows[i])
 		a := aggs[k]
 		if a == nil {
-			a = &Agg{}
+			a = &agg{}
 			aggs[k] = a
 		}
 		if err := a.add(&d, &rows[i]); err != nil {
@@ -609,7 +611,7 @@ func (r *Reader) grouped(ctx context.Context, f Filter, w Window, key func(*roll
 			continue
 		}
 		a.finish()
-		out = append(out, Group{LLMID: k.llm, Model: k.model, Stats: r.Stats(a, w.Percentile)})
+		out = append(out, Group{LLMID: k.llm, Model: k.model, Stats: r.stats(a, w.Percentile)})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Requests != out[j].Requests {
