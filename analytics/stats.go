@@ -1351,7 +1351,7 @@ func GetProxyLogsForAppID(db *gorm.DB, startDate, endDate time.Time, appID uint,
 	return proxyLogs, totalCount, nil
 }
 
-// Proxy log orders for GetProxyLogsForLLM.
+// Proxy log orders for GetProxyLogsWithLatencyForLLM.
 const (
 	// ProxyLogSortTime is newest first (the default).
 	ProxyLogSortTime = "time"
@@ -1377,11 +1377,50 @@ type ProxyLogLatency struct {
 	TTFTMS    *int64 `gorm:"column:ttft_ms"`
 }
 
-// GetProxyLogsForLLM returns paginated proxy logs for a specific LLM, each
-// with the latency of its chat record, newest first or, with
-// ProxyLogSortLatency, slowest first.
+// GetProxyLogsForLLM returns paginated proxy logs for a specific LLM by filtering on vendor
+// Optional search parameter searches request_body and response_body fields
+func GetProxyLogsForLLM(db *gorm.DB, startDate, endDate time.Time, llmID uint, page, pageSize int, search string) ([]models.ProxyLog, int64, error) {
+	var proxyLogs []models.ProxyLog
+	var totalCount int64
+
+	// Filter by the specific LLM entry that handled the request, not by vendor
+	// type — two LLM entries can share a vendor (e.g. two Anthropic entries
+	// with different API keys) and must remain isolated in the detail view.
+	query := db.Model(&models.ProxyLog{}).
+		Where("llm_id = ? AND time_stamp >= ? AND time_stamp < ?", llmID, startDate, endDate)
+
+	// Add search filter if provided
+	if search != "" {
+		query = proxyLogSearch(query, search)
+	}
+
+	// Count total records
+	err := query.Count(&totalCount).Error
+	if err != nil {
+		return nil, 0, err
+	}
+
+	// Retrieve paginated records
+	offset := (page - 1) * pageSize
+	err = query.Order("time_stamp DESC").
+		Offset(offset).
+		Limit(pageSize).
+		Find(&proxyLogs).Error
+
+	if err != nil {
+		return nil, 0, err
+	}
+
+	return proxyLogs, totalCount, nil
+}
+
+// GetProxyLogsWithLatencyForLLM returns paginated proxy logs for a specific
+// LLM, each with the latency of its chat record, newest first or, with
+// ProxyLogSortLatency, slowest first (TAS-135 LP11). GetProxyLogsForLLM is
+// the same list without the latency, for callers that page through the
+// logs (log export).
 // Optional search parameter: a request id, or text in request_body or response_body
-func GetProxyLogsForLLM(db *gorm.DB, startDate, endDate time.Time, llmID uint, page, pageSize int, search, sort string) ([]ProxyLogLatency, int64, error) {
+func GetProxyLogsWithLatencyForLLM(db *gorm.DB, startDate, endDate time.Time, llmID uint, page, pageSize int, search, sort string) ([]ProxyLogLatency, int64, error) {
 	// Filter by the specific LLM entry that handled the request, not by vendor
 	// type — two LLM entries can share a vendor (e.g. two Anthropic entries
 	// with different API keys) and must remain isolated in the detail view.

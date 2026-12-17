@@ -58,7 +58,7 @@ func runProxyLogLatencySuite(t *testing.T, db *gorm.DB) {
 		return out
 	}
 
-	rows, total, err := GetProxyLogsForLLM(db, from, to, llm, 1, 10, "", "")
+	rows, total, err := GetProxyLogsWithLatencyForLLM(db, from, to, llm, 1, 10, "", "")
 	require.NoError(t, err)
 	assert.Equal(t, int64(4), total)
 	assert.Equal(t, []string{"no request id", "failed rung", "fast", "slow"}, bodies(rows), "newest first by default")
@@ -77,25 +77,25 @@ func runProxyLogLatencySuite(t *testing.T, db *gorm.DB) {
 	assert.Nil(t, byBody["failed rung"].LatencyMS, "a failed rung has no latency of its own")
 	assert.Nil(t, byBody["no request id"].LatencyMS)
 
-	rows, total, err = GetProxyLogsForLLM(db, from, to, llm, 1, 10, "", ProxyLogSortLatency)
+	rows, total, err = GetProxyLogsWithLatencyForLLM(db, from, to, llm, 1, 10, "", ProxyLogSortLatency)
 	require.NoError(t, err)
 	assert.Equal(t, int64(4), total)
 	assert.Equal(t, []string{"slow", "fast", "no request id", "failed rung"}, bodies(rows),
 		"slowest first, rows without a latency last (newest first)")
 
 	// Pages follow the order.
-	rows, _, err = GetProxyLogsForLLM(db, from, to, llm, 2, 2, "", ProxyLogSortLatency)
+	rows, _, err = GetProxyLogsWithLatencyForLLM(db, from, to, llm, 2, 2, "", ProxyLogSortLatency)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"no request id", "failed rung"}, bodies(rows))
 
 	// Search still works on the joined query (qualified columns).
-	rows, total, err = GetProxyLogsForLLM(db, from, to, llm, 1, 10, "req-fast", ProxyLogSortLatency)
+	rows, total, err = GetProxyLogsWithLatencyForLLM(db, from, to, llm, 1, 10, "req-fast", ProxyLogSortLatency)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), total)
 	assert.Equal(t, []string{"fast"}, bodies(rows))
 
 	// The other LLM's rung keeps its own latency.
-	rows, _, err = GetProxyLogsForLLM(db, from, to, other, 1, 10, "", ProxyLogSortLatency)
+	rows, _, err = GetProxyLogsWithLatencyForLLM(db, from, to, other, 1, 10, "", ProxyLogSortLatency)
 	require.NoError(t, err)
 	if assert.Len(t, rows, 1) && assert.NotNil(t, rows[0].LatencyMS) {
 		assert.Equal(t, int64(9000), *rows[0].LatencyMS)
@@ -152,12 +152,12 @@ func runSlowestPageMatchesJoinSuite(t *testing.T, db *gorm.DB) {
 		for page := 1; (page-1)*size < 23; page++ {
 			want, err := proxyLogsJoinedPage(base(), proxyLogSlowestOrder, (page-1)*size, size)
 			require.NoError(t, err)
-			got, _, err := GetProxyLogsForLLM(db, from, to, llm, page, size, "", ProxyLogSortLatency)
+			got, _, err := GetProxyLogsWithLatencyForLLM(db, from, to, llm, page, size, "", ProxyLogSortLatency)
 			require.NoError(t, err)
 			require.Equal(t, keys(want), keys(got), "page %d of %d", page, size)
 		}
 	}
-	all, _, err := GetProxyLogsForLLM(db, from, to, llm, 1, 30, "", ProxyLogSortLatency)
+	all, _, err := GetProxyLogsWithLatencyForLLM(db, from, to, llm, 1, 30, "", ProxyLogSortLatency)
 	require.NoError(t, err)
 	require.Len(t, all, 23)
 	assert.Nil(t, all[len(all)-1].LatencyMS, "rows without a latency come last")

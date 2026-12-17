@@ -1034,7 +1034,7 @@ func (a *API) getProxyLogsForLLM(c *gin.Context) {
 		return
 	}
 
-	logs, totalCount, err := analytics.GetProxyLogsForLLM(a.service.DB, startDate, endDate, uint(llmID), page, pageSize, search, sort)
+	logs, totalCount, err := analytics.GetProxyLogsWithLatencyForLLM(a.service.DB, startDate, endDate, uint(llmID), page, pageSize, search, sort)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, models.ErrorResponse{
 			Errors: []struct {

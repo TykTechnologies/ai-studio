@@ -951,7 +951,7 @@ func TestGetProxyLogsForLLM(t *testing.T) {
 		startDate := now.AddDate(0, 0, -1)
 		endDate := now.AddDate(0, 0, 1)
 
-		logs, total, err := GetProxyLogsForLLM(db, startDate, endDate, llm.ID, 1, 10, "", "")
+		logs, total, err := GetProxyLogsForLLM(db, startDate, endDate, llm.ID, 1, 10, "")
 
 		assert.NoError(t, err)
 		assert.Equal(t, 3, len(logs))
@@ -990,7 +990,7 @@ func TestGetProxyLogsForLLM(t *testing.T) {
 		startDate := now.AddDate(0, 0, -1)
 		endDate := now.AddDate(0, 0, 1)
 
-		personalLogs, personalTotal, err := GetProxyLogsForLLM(db, startDate, endDate, personal.ID, 1, 50, "", "")
+		personalLogs, personalTotal, err := GetProxyLogsForLLM(db, startDate, endDate, personal.ID, 1, 50, "")
 		assert.NoError(t, err)
 		assert.Equal(t, int64(4), personalTotal, "personal LLM should only see its own 4 logs, not the work LLM's 2")
 		assert.Equal(t, 4, len(personalLogs))
@@ -998,7 +998,7 @@ func TestGetProxyLogsForLLM(t *testing.T) {
 			assert.Equal(t, personal.ID, l.LLMID, "log returned for personal LLM was attributed to a different LLM")
 		}
 
-		workLogs, workTotal, err := GetProxyLogsForLLM(db, startDate, endDate, work.ID, 1, 50, "", "")
+		workLogs, workTotal, err := GetProxyLogsForLLM(db, startDate, endDate, work.ID, 1, 50, "")
 		assert.NoError(t, err)
 		assert.Equal(t, int64(2), workTotal, "work LLM should only see its own 2 logs, not the personal LLM's 4")
 		assert.Equal(t, 2, len(workLogs))
