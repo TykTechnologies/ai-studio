@@ -19,7 +19,7 @@ jobs:
     # Reserve five minutes for setup and cleanup outside the 30-minute review.
     timeout-minutes: 35
     steps:
-      - uses: probelabs/visor/prepare@3da27efc5fdebe0f138ce21fe005280ee6aaf95d # Visor review pilot
+      - uses: probelabs/visor/prepare@732b86e5c2d1fe9648aaf8f034853602b65eeadf # Visor review pilot
         id: review
         with:
           provider: ${{ vars.VISOR_PROVIDER || 'tyk-bedrock' }}
@@ -42,7 +42,7 @@ jobs:
         run: |
           printf '\n# Visor - generated files\ndocs/swagger/\n' >> .gitignore
       - id: visor
-        uses: probelabs/visor@3da27efc5fdebe0f138ce21fe005280ee6aaf95d # Visor review pilot
+        uses: probelabs/visor@732b86e5c2d1fe9648aaf8f034853602b65eeadf # Visor review pilot
         if: steps.review.outputs.allowed == 'true'
         timeout-minutes: 30
         with:
