@@ -163,7 +163,10 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 	a.feed()
 	res, err := a.validator.Validate(ctx, credential, setting.IssuerIDs)
 	if err != nil {
-		return nil, err
+		return nil, workloadRefusal(err)
+	}
+	if res.SPIFFEID != "" {
+		return a.authenticateWorkload(res)
 	}
 	// A client bound to a suspended or revoked agent App is refused as the
 	// agent (TAS-84 znqr.135): the hub takes it off the binding table, so

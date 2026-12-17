@@ -133,3 +133,27 @@ func snapshotEndpointTokenAuth(db *gorm.DB) (map[endpointKey]*pb.EndpointTokenAu
 	}
 	return out, nil
 }
+
+// snapshotSPIFFETrustDomains returns the enabled SPIFFE trust domains for
+// edges (contract R10, TAS-84 znqr.49). They hold no secret: a bundle is
+// public keys, a bundle endpoint a public URL.
+func snapshotSPIFFETrustDomains(db *gorm.DB) ([]*pb.SPIFFETrustDomainConfig, error) {
+	var domains []models.SPIFFETrustDomain
+	if err := db.Where("enabled = ?", true).Order("id").Find(&domains).Error; err != nil {
+		return nil, err
+	}
+	out := make([]*pb.SPIFFETrustDomainConfig, 0, len(domains))
+	for _, d := range domains {
+		out = append(out, &pb.SPIFFETrustDomainConfig{
+			Id:                uint32(d.ID),
+			Name:              d.Name,
+			TrustDomain:       d.TrustDomain,
+			Audiences:         d.Audiences,
+			BundleSource:      d.BundleSource,
+			StaticBundle:      d.StaticBundle,
+			BundleEndpointUrl: d.BundleEndpointURL,
+			CaBundle:          d.CABundle,
+		})
+	}
+	return out, nil
+}

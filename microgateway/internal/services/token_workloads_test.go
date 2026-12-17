@@ -1,0 +1,72 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+)
+
+// TAS-84 znqr.49 (contract R10): a JWT-SVID a trust domain vouched for
+// authenticates the Agent its SPIFFE ID is bound to; every other outcome
+// is invalid_token, a suspended agent agent_suspended.
+func TestTokenAuthenticator_Workloads(t *testing.T) {
+	resetInstalledTokenAuth(t)
+	t.Cleanup(func() { installAgentApps(nil) })
+	db := setupEdgeSyncTestDB(t)
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
+	tokenauth.Register(func() tokenauth.Validator { return &stubValidator{} })
+	t.Cleanup(func() { tokenauth.Register(nil) })
+	store, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
+	held := &database.App{Name: "support-bot", IsActive: true}
+	require.NoError(t, db.Create(held).Error)
+	botApp := uint32(held.ID)
+
+	const bot, idle, absent = "spiffe://example.org/bot", "spiffe://example.org/idle", "spiffe://example.org/absent"
+	installAgentApps([]*pb.AgentAppConfig{
+		{AppId: botApp, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: bot}}},
+		{AppId: botApp + 1, Status: models.AgentStatusSuspended, Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: idle}}},
+		{AppId: botApp + 2, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: absent}}},
+	})
+	auth := func(credential string) (*TokenAuthentication, error) {
+		return a.Authenticate(context.Background(), "Bearer "+credential, EndpointTokenAuthSetting{IssuerIDs: []uint{7}})
+	}
+	code := func(t *testing.T, err error) string {
+		t.Helper()
+		var e *authidentity.Error
+		require.True(t, errors.As(err, &e), "want a contract error, got %v", err)
+		return e.Code
+	}
+
+	got, err := auth("svid:" + bot)
+	require.NoError(t, err)
+	assert.EqualValues(t, botApp, got.AppID)
+	assert.Equal(t, bot, got.SPIFFEID)
+
+	_, err = auth("svid:spiffe://example.org/stranger")
+	assert.Equal(t, authidentity.ErrInvalidToken, code(t, err), "unbound SPIFFE ID")
+	assert.Contains(t, err.Error(), "unbound_spiffe_id")
+
+	_, err = auth("svid:" + absent)
+	assert.Equal(t, authidentity.ErrInvalidToken, code(t, err), "an agent App this edge does not hold")
+
+	_, err = auth("svid:" + idle)
+	assert.Equal(t, authidentity.ErrAgentSuspended, code(t, err))
+
+	_, err = auth("svid-refused")
+	assert.Equal(t, authidentity.ErrInvalidToken, code(t, err), "a refused JWT-SVID")
+	assert.Contains(t, err.Error(), "untrusted_trust_domain", "the reason, for the log")
+
+	_, err = auth("bad")
+	assert.Equal(t, tokenauth.ReasonUnknownIssuer, tokenauth.ReasonOf(err), "other refusals are unchanged")
+}
