@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
@@ -31,6 +32,7 @@ type fakeAuthenticator struct {
 	err         error
 	asked       []string
 	issuersSeen []uint
+	projects    []string
 }
 
 func (f *fakeAuthenticator) Endpoint(objectType string, id uint) (services.EndpointTokenAuthSetting, bool, error) {
@@ -41,8 +43,9 @@ func (f *fakeAuthenticator) Endpoint(objectType string, id uint) (services.Endpo
 	return s, ok, nil
 }
 
-func (f *fakeAuthenticator) Authenticate(_ context.Context, credential string, setting services.EndpointTokenAuthSetting) (*services.TokenAuthentication, error) {
+func (f *fakeAuthenticator) AuthenticateRequest(_ context.Context, credential string, setting services.EndpointTokenAuthSetting, project string) (*services.TokenAuthentication, error) {
 	f.asked = append(f.asked, credential)
+	f.projects = append(f.projects, project)
 	f.issuersSeen = setting.IssuerIDs
 	return f.auth, f.err
 }
@@ -64,6 +67,19 @@ func TestTokenAuthHook(t *testing.T) {
 		assert.Equal(t, proxy.TokenAuthResult{Outcome: proxy.TokenAuthAccepted, AppID: 9, IssuerSlug: "idp", TenantID: "t", ClientID: "c", Subject: "s", Actor: "a", Identity: ident}, res)
 		assert.Equal(t, []string{testJWT}, f.asked)
 		assert.Equal(t, []uint{4}, f.issuersSeen, "the endpoint's accepted issuers")
+	})
+	t.Run("a token acting as its user: the request's project, the user and its resolution", func(t *testing.T) {
+		project := &projects.Resolution{ProjectID: 2, BudgetCode: "PROJ-B"}
+		user := &services.TokenAuthentication{AppID: 12, Result: accepted.Result, UserID: 42, Project: project}
+		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": {}}, auth: user}
+		r := req.Clone(req.Context())
+		r.Header.Set(projects.HeaderProject, "  PROJ-B ")
+		res := newTokenAuthHook(f)(r, llm, testJWT)
+		assert.Equal(t, proxy.TokenAuthAccepted, res.Outcome)
+		assert.EqualValues(t, 12, res.AppID)
+		assert.EqualValues(t, 42, res.UserID)
+		assert.Same(t, project, res.Project)
+		assert.Equal(t, []string{"PROJ-B"}, f.projects)
 	})
 	t.Run("refused carries the reason and issuer", func(t *testing.T) {
 		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": {}},

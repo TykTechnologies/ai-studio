@@ -162,6 +162,7 @@ func autoMigrate(db *gorm.DB) error {
 		&EndpointAuthPlugin{},
 		&EndpointTokenAuth{},
 		&TokenBinding{},
+		&TokenUserLink{},
 		&PluginKV{},
 		// Hub-and-Spoke models
 		&EdgeInstance{},

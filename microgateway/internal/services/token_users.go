@@ -1,0 +1,173 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/rs/zerolog/log"
+)
+
+// Tokens that act as their user (TAS-84 znqr.27, identity contract R12).
+//
+// A validated token whose client the binding table does not name, and
+// whose verified subject is linked to a Studio user (the token user links
+// the control plane sends with the table, token_user_links.go), is that
+// user's own access: it follows the rules of the user's personal key
+// (resolveMemberApp): the user's project member App in the project
+// X-Tyk-Project names, or in the user's default project, charged and
+// attributed to the user. A client the table names keeps its App (TAS-51);
+// an asserted subject and a client id are never a user.
+//
+// A verified subject with no link here is refused with
+// subject_not_provisioned (403), unless the unbound client is
+// auto-provisioned an App (TAS-51) instead. When its issuer has
+// just-in-time provisioning on, the edge also asks the hub to provision the
+// user (tokenauth.UserProvisionTopic, with the token, which the hub
+// validates itself), once per subject per userProvisionInterval; the hub
+// creates and links it, and the link
+// reaches this edge with the table once the user has a project member App
+// the edge may serve. The client's retry then succeeds. Until the user is
+// a member of a project, the subject stays not provisioned here.
+
+// userProvisionInterval is how often the edge asks the hub to provision one
+// subject: a client retrying while the user is created asks once.
+const userProvisionInterval = 30 * time.Second
+
+// userProvisionAsksMax bounds the subjects remembered; the oldest go first.
+const userProvisionAsksMax = 10000
+
+// userProvisionAsks is when the edge last asked about each subject.
+type userProvisionAsks struct {
+	mu   sync.Mutex
+	last map[userLinkKey]time.Time
+}
+
+// due reports whether the subject may be asked about now, and records it.
+func (u *userProvisionAsks) due(k userLinkKey, now time.Time) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if t, ok := u.last[k]; ok && now.Sub(t) < userProvisionInterval {
+		return false
+	}
+	if u.last == nil || len(u.last) >= userProvisionAsksMax {
+		next := map[userLinkKey]time.Time{}
+		for key, t := range u.last {
+			if now.Sub(t) < userProvisionInterval {
+				next[key] = t
+			}
+		}
+		if len(next) >= userProvisionAsksMax {
+			next = map[userLinkKey]time.Time{}
+		}
+		u.last = next
+	}
+	u.last[k] = now
+	return true
+}
+
+// SetUserProvisionRequester has the authenticator ask the hub, through
+// publish, to provision users for verified subjects it has none for
+// (tokenauth.UserProvisionTopic). Without one it does not ask.
+func (a *TokenAuthenticator) SetUserProvisionRequester(publish func(tokenauth.UserProvisionRequest)) {
+	a.requestUser = publish
+}
+
+// installedIssuer is the installed configuration of an issuer.
+func installedIssuer(id uint) *pb.TokenIssuerConfig {
+	snap := installedTokenAuth.Load()
+	if snap == nil {
+		return nil
+	}
+	for _, is := range snap.issuers {
+		if uint(is.Id) == id {
+			return is
+		}
+	}
+	return nil
+}
+
+// tokenUser is the user a validated token's subject is linked to, under
+// the key of the issuer this edge verified it against; ok false when it
+// has none (no verified subject, no link, or a link made under another
+// key of the issuer).
+func (a *TokenAuthenticator) tokenUser(res *tokenauth.Result) (subject string, link UserLink, ok bool) {
+	if res == nil {
+		return "", UserLink{}, false
+	}
+	subject, ok = tokenauth.UserSubject(res.Identity, res.ClientID)
+	if !ok || a.bindings == nil {
+		return subject, UserLink{}, false
+	}
+	link, ok = a.bindings.LookupUser(uint32(res.IssuerID), subject)
+	if !ok {
+		return subject, UserLink{}, false
+	}
+	is := installedIssuer(res.IssuerID)
+	if is == nil {
+		return subject, UserLink{}, false
+	}
+	key := models.TokenIssuerLinkKey(is.IssuerUrl, is.SubjectClaim, is.Adapter)
+	if key == "" || key != link.IssuerKey {
+		log.Debug().Uint("issuer_id", res.IssuerID).Msg("Token auth: the subject's link was made under another key of its issuer; not a user here")
+		return subject, UserLink{}, false
+	}
+	return subject, link, true
+}
+
+// authenticateUser serves a token as its user: the user's member App in
+// the project code names, or in the user's default project. A refusal is a
+// *projects.Error.
+func (a *TokenAuthenticator) authenticateUser(ctx context.Context, res *tokenauth.Result, link UserLink, code string) (*TokenAuthentication, error) {
+	if !installedPersonalKeysEnabled() {
+		return nil, projects.ErrProjectNotAllowed.WithMessage("personal access is turned off")
+	}
+	if a.db == nil {
+		return nil, projects.ErrProjectNotAllowed
+	}
+	app, err := resolveMemberApp(ctx, a.db, link.UserID, link.DefaultProjectID, code, "you have no default project")
+	if err != nil {
+		return nil, err
+	}
+	return &TokenAuthentication{
+		AppID:   app.ID,
+		Result:  res,
+		UserID:  link.UserID,
+		Project: &projects.Resolution{ProjectID: app.ProjectID, BudgetCode: app.ProjectCode},
+	}, nil
+}
+
+// notProvisioned is the refusal of a verified subject this edge has no user
+// for. When its issuer has just-in-time provisioning on, the hub is asked
+// to provision one (at most once per subject per userProvisionInterval),
+// with the token: the hub validates it itself and reads the user's claims
+// from it, so it never takes this edge's word for them.
+func (a *TokenAuthenticator) notProvisioned(res *tokenauth.Result, subject, credential string) error {
+	if is := installedIssuer(res.IssuerID); is != nil && is.JitProvisioning && a.requestUser != nil &&
+		a.userAsks.due(userLinkKey{uint32(res.IssuerID), subject}, time.Now()) {
+		a.requestUser(tokenauth.UserProvisionRequest{IssuerID: res.IssuerID, Token: tokenauth.BearerToken(credential)})
+		log.Info().Uint("issuer_id", res.IssuerID).Str("issuer", res.IssuerSlug).
+			Msg("Token auth: asked the control plane to provision a user for a verified subject")
+	}
+	return authidentity.NewError(authidentity.ErrSubjectNotProvisioned, "no user is linked to the subject on this gateway")
+}
+
+// installedPersonalKeysEnabled is the installed projects settings' personal
+// keys switch, which turns a user's own access by token off with it.
+func installedPersonalKeysEnabled() bool {
+	s := installedProjectSettings.Load()
+	return s != nil && s.PersonalKeysEnabled
+}
+
+// isUnknownClient reports whether err refuses a client as unknown (not
+// bound, not provisioned), the case a verified subject answers instead.
+func isUnknownClient(err error) bool {
+	var r *tokenauth.RefusalError
+	return errors.As(err, &r) && r.Reason == tokenauth.ReasonUnknownClient
+}

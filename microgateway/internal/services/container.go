@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ociplugins"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services/plugin_security"
 	"github.com/rs/zerolog/log"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -53,6 +54,10 @@ type ServiceContainer struct {
 	// TokenClients asks the control plane about token clients the edge
 	// cannot serve itself (TAS-51 auto-provisioning); nil off an edge.
 	TokenClients TokenClientResolver
+	// UserProvision asks the control plane to provision a user for a
+	// verified token subject this edge has none for (TAS-84 znqr.27,
+	// tokenauth.UserProvisionTopic); nil off an edge.
+	UserProvision func(tokenauth.UserProvisionRequest)
 	// AccessTokens asks the control plane about MCP OAuth access tokens
 	// minted after the edge's last snapshot (C-H1); nil off an edge.
 	AccessTokens AccessTokenResolver

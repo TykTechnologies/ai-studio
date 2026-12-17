@@ -35,6 +35,9 @@ func CreateAuthHooks(serviceContainer *services.ServiceContainer, pluginManager 
 	if serviceContainer.TokenClients != nil {
 		tokens.SetTokenClientResolver(serviceContainer.TokenClients)
 	}
+	if serviceContainer.UserProvision != nil {
+		tokens.SetUserProvisionRequester(serviceContainer.UserProvision)
+	}
 	return &proxy.AuthHooks{
 		PreAuth:    createPreAuthHook(serviceContainer, pluginManager, llms),
 		TokenAuth:  newTokenAuthHook(tokens),

@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/rs/zerolog/log"
 )
@@ -55,6 +56,11 @@ type TokenAuthenticator struct {
 	// clients resolves clients the table does not name, or whose App this
 	// edge does not hold, with the control plane (auto-provisioning).
 	clients tokenClients
+
+	// requestUser asks the hub to provision a user (token_users.go); nil:
+	// it is not asked. userAsks rate-limits it per subject.
+	requestUser func(tokenauth.UserProvisionRequest)
+	userAsks    userProvisionAsks
 }
 
 // fedTokenAuth names the installed snapshot the validator was fed (from
@@ -125,10 +131,13 @@ func (a *TokenAuthenticator) Endpoint(objectType string, id uint) (setting Endpo
 }
 
 // TokenAuthentication is a token that authenticated: who it is for, and
-// the App its client is bound to.
+// the App its client is bound to, or for a token that acts as its user
+// (token_users.go) the user and the member App and project it resolved to.
 type TokenAuthentication struct {
 	AppID uint
 	*tokenauth.Result
+	UserID  uint
+	Project *projects.Resolution
 }
 
 // Authenticate validates credential (an Authorization value) against the
@@ -136,6 +145,14 @@ type TokenAuthentication struct {
 // table. A refusal is a *tokenauth.RefusalError; ErrTokenAuthUnavailable
 // when this edge has no validator.
 func (a *TokenAuthenticator) Authenticate(ctx context.Context, credential string, setting EndpointTokenAuthSetting) (*TokenAuthentication, error) {
+	return a.AuthenticateRequest(ctx, credential, setting, "")
+}
+
+// AuthenticateRequest is Authenticate for a request that names project (its
+// X-Tyk-Project, "" for none), which a token acting as its user resolves
+// with (token_users.go). A refusal is also an *authidentity.Error
+// (subject_not_provisioned) or a *projects.Error.
+func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential string, setting EndpointTokenAuthSetting, project string) (*TokenAuthentication, error) {
 	if a.validator == nil {
 		return nil, ErrTokenAuthUnavailable
 	}
@@ -165,10 +182,21 @@ func (a *TokenAuthenticator) Authenticate(ctx context.Context, credential string
 			return &TokenAuthentication{AppID: uint(appID), Result: res}, nil
 		}
 	}
+	// Not bound: a token whose verified subject is linked to a user acts
+	// as that user (TAS-84 znqr.27).
+	subject, link, isUser := a.tokenUser(res)
+	if !ok && isUser {
+		return a.authenticateUser(ctx, res, link, project)
+	}
 	// Not bound here (auto-provisioning), or bound to an App this edge
 	// does not hold yet: the control plane resolves it.
 	appID, err = a.resolveClient(ctx, res, key, ok, appID)
 	if err != nil {
+		// An unbound client the hub does not provision either: a verified
+		// subject is a user this edge has none for.
+		if !ok && subject != "" && isUnknownClient(err) {
+			return nil, a.notProvisioned(res, subject, credential)
+		}
 		return nil, err
 	}
 	return &TokenAuthentication{AppID: uint(appID), Result: res}, nil

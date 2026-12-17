@@ -34,3 +34,21 @@ type TokenBinding struct {
 }
 
 func (TokenBinding) TableName() string { return "token_bindings" }
+
+// TokenUserLink is one token user link the control plane sends with the
+// binding table (TAS-84 znqr.27, services.TokenBindingStore): the Studio
+// user a verified subject of an issuer is. Stored, like the binding table,
+// so a restarted edge serves its users before the control plane answers,
+// and keeps serving them while it is unreachable.
+type TokenUserLink struct {
+	IssuerID uint32 `gorm:"primaryKey;autoIncrement:false" json:"issuer_id"`
+	Subject  string `gorm:"primaryKey;size:255" json:"subject"`
+	// IssuerKey is the issuer's key when the subject was linked
+	// (models.TokenIssuer.LinkKey); the link resolves only while the
+	// installed issuer has the same key.
+	IssuerKey        string `gorm:"size:64;not null;default:''" json:"issuer_key"`
+	UserID           uint32 `gorm:"not null" json:"user_id"`
+	DefaultProjectID uint32 `gorm:"not null;default:0" json:"default_project_id"`
+}
+
+func (TokenUserLink) TableName() string { return "token_user_links" }

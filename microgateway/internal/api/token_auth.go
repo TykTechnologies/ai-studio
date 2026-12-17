@@ -4,17 +4,19 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 )
 
 // tokenAuthenticator is what the token auth hook needs
 // (services.TokenAuthenticator).
 type tokenAuthenticator interface {
 	Endpoint(objectType string, id uint) (services.EndpointTokenAuthSetting, bool, error)
-	Authenticate(ctx context.Context, credential string, setting services.EndpointTokenAuthSetting) (*services.TokenAuthentication, error)
+	AuthenticateRequest(ctx context.Context, credential string, setting services.EndpointTokenAuthSetting, project string) (*services.TokenAuthentication, error)
 }
 
 // newTokenAuthHook is the gateway's AuthHooks.TokenAuth (TAS-51): for an
@@ -34,7 +36,7 @@ func newTokenAuthHook(a tokenAuthenticator) func(*http.Request, proxy.AuthTarget
 		if setting.AllowAppKeys && !tokenauth.LooksLikeJWT(authorization) {
 			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthAppKeys}
 		}
-		auth, err := a.Authenticate(r.Context(), authorization, setting)
+		auth, err := a.AuthenticateRequest(r.Context(), authorization, setting, strings.TrimSpace(r.Header.Get(projects.HeaderProject)))
 		if errors.Is(err, services.ErrTokenAuthUnavailable) {
 			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthUnavailable, Err: err}
 		}
@@ -55,6 +57,8 @@ func newTokenAuthHook(a tokenAuthenticator) func(*http.Request, proxy.AuthTarget
 			Subject:    auth.Subject,
 			Actor:      auth.Actor,
 			Identity:   auth.Identity,
+			UserID:     auth.UserID,
+			Project:    auth.Project,
 		}
 	}
 }
