@@ -59,6 +59,7 @@ func newTokenAuthHook(a tokenAuthenticator) func(*http.Request, proxy.AuthTarget
 			Identity:   auth.Identity,
 			UserID:     auth.UserID,
 			Project:    auth.Project,
+			ForUserID:  auth.ForUserID,
 		}
 	}
 }

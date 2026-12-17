@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/pkg/delegation"
 	"github.com/TykTechnologies/midsommar/v2/pkg/lrucache"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/universalclient"
@@ -49,6 +50,9 @@ type GatewayServiceAdapter struct {
 	// after the edge's last snapshot (SetAccessTokenResolver); nil off an
 	// edge.
 	accessTokens *accessTokenLookup
+	// userEntitlements holds the token user links and their users'
+	// entitlements (SetUserEntitlements); nil refuses delegated requests.
+	userEntitlements *TokenBindingStore
 
 	// nativeStore is the edge's native API resource ledger (message
 	// batches), set by server.New; nil leaves native operations off (501).
@@ -1201,4 +1205,24 @@ func identityRequirementsModel(r database.IdentityRequirements) models.IdentityR
 		MaxDelegationDepth: r.MaxDelegationDepth,
 		RequiredACR:        r.RequiredACR,
 	}
+}
+
+// SetUserEntitlements has the adapter answer the gateway's entitlement
+// lookups (services.UserEntitlementsSource, TAS-84 znqr.25) from the token
+// user links the control plane sent.
+func (a *GatewayServiceAdapter) SetUserEntitlements(store *TokenBindingStore) {
+	a.userEntitlements = store
+}
+
+// UserEntitlements returns the entitlements of a user this edge holds a
+// link of; nil (refused) for one it holds none of, or with no store.
+func (a *GatewayServiceAdapter) UserEntitlements(_ context.Context, userID uint) (*delegation.Entitlements, error) {
+	if a.userEntitlements == nil {
+		return nil, nil
+	}
+	e, ok := a.userEntitlements.EntitlementsOf(userID)
+	if !ok {
+		return nil, nil
+	}
+	return e, nil
 }

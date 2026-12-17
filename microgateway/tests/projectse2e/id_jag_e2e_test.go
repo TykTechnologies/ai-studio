@@ -48,6 +48,12 @@ func TestE2E_IDJAGTokenOnTheEdge(t *testing.T) {
 	tool, err = s.svc.GetToolByID(tool.ID)
 	require.NoError(t, err)
 
+	// The Agent acts for Alice, so her entitlements narrow it (TAS-84
+	// znqr.25): with group filtering (ENT) she needs a group holding the tool.
+	tools := &models.ToolCatalogue{Name: "Alice's tools", Tools: []models.Tool{*tool}}
+	require.NoError(t, s.db.Create(tools).Error)
+	require.NoError(t, s.db.Create(&models.Group{Name: "Alice's group", Users: []models.User{*alice}, ToolCatalogues: []models.ToolCatalogue{*tools}}).Error)
+
 	agent, err := s.svc.CreateApp("Support bot", "", owner.ID, nil, nil, []uint{tool.ID}, nil, nil, nil, coresvc.WithAgent(coresvc.AgentSpec{}))
 	require.NoError(t, err)
 	require.NoError(t, s.svc.ActivateAppCredential(agent.ID))

@@ -1,0 +1,220 @@
+package services
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/proxy"
+)
+
+// agentUserLink links subject to user with the given entitlements and no
+// project member App: only an agent can act for the user.
+func agentUserLink(subject string, user uint32, e *pb.UserEntitlements) *pb.TokenUserLink {
+	l := tokenUserLink(subject, user, 0)
+	l.HasMemberApp = false
+	l.Entitlements = e
+	return l
+}
+
+// TAS-84 znqr.25: a client bound to an agent App acts for the user its
+// verified subject is linked to: the agent App is kept, the user recorded
+// for the policy. An unlinked verified subject is refused with
+// subject_not_provisioned (the behaviour change: such tokens were served as
+// the agent before); a token with no verified user subject is the agent's
+// own; a client bound to an ordinary App is not affected.
+func TestTokenAuthenticator_AgentsActForUsers(t *testing.T) {
+	resetInstalledTokenAuth(t)
+	db := setupEdgeSyncTestDB(t)
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
+	installUserIssuer(t, true)
+	tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
+	t.Cleanup(func() { tokenauth.Register(nil) })
+	t.Cleanup(func() { installAgentApps(nil) })
+	installAgentApps([]*pb.AgentAppConfig{{AppId: 20, Status: models.AgentStatusActive}})
+	for _, id := range []uint{20, 21} {
+		a := &database.App{Name: "app", IsActive: true}
+		a.ID = id
+		require.NoError(t, db.Create(a).Error)
+	}
+
+	store, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: 20,
+		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:   21,
+	})))
+	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{
+		agentUserLink("alice", 42, &pb.UserEntitlements{LlmIds: []uint32{1}}),
+		{IssuerId: 7, IssuerKey: "another-key", Subject: "stale", UserId: 43},
+	}))
+	a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
+	asks := &provisionRequests{}
+	a.SetUserProvisionRequester(asks.publish)
+	auth := func(token string) (*TokenAuthentication, error) {
+		return a.AuthenticateRequest(context.Background(), "Bearer "+token, EndpointTokenAuthSetting{}, "")
+	}
+
+	got, err := auth("user:alice:agent-cli")
+	require.NoError(t, err)
+	assert.EqualValues(t, 20, got.AppID, "the agent App is kept")
+	assert.EqualValues(t, 42, got.ForUserID, "acting for alice")
+	assert.Zero(t, got.UserID, "not the user's own access")
+	assert.Nil(t, got.Project)
+
+	for _, own := range []string{"cc:agent-cli", "asserted:alice:agent-cli", "user:agent-cli:agent-cli"} {
+		got, err = auth(own)
+		require.NoError(t, err, own)
+		assert.EqualValues(t, 20, got.AppID, own)
+		assert.Zero(t, got.ForUserID, "%s: the agent's own access (R12: an asserted subject is never resolved)", own)
+	}
+
+	got, err = auth("user:alice:app-cli")
+	require.NoError(t, err)
+	assert.EqualValues(t, 21, got.AppID)
+	assert.Zero(t, got.ForUserID, "a client bound to an ordinary App keeps its App's access")
+
+	_, err = auth("user:carol:agent-cli")
+	assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, err), "an unlinked user: refused, fail closed")
+	require.Len(t, asks.all(), 1, "and the hub asked to provision the user")
+	assert.Equal(t, tokenauth.UserProvisionRequest{IssuerID: 7, Token: "user:carol:agent-cli"}, asks.all()[0])
+	_, err = auth("user:stale:agent-cli")
+	assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, err), "a link under another key")
+	assert.Len(t, asks.all(), 1, "not asked about")
+
+	// A linked user with no member App is no user of its own here: an
+	// unbound client's token is not served as alice.
+	_, err = auth("user:alice:cli-x")
+	assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, err))
+
+	ents, ok := store.EntitlementsOf(42)
+	require.True(t, ok)
+	assert.True(t, ents.HasLLM(1))
+	assert.False(t, ents.HasLLM(2))
+	_, ok = store.EntitlementsOf(99)
+	assert.False(t, ok, "a user with no link: no entitlements")
+}
+
+// The acceptance test of TAS-84 znqr.25, on an edge: an agent App granted
+// LLMs alpha and beta acts for alice, who is entitled to alpha only. Its
+// token for alice reaches alpha and is refused beta with 403
+// subject_not_entitled; once alice is entitled to beta (the hub's next
+// links), the same token reaches it. The agent's own token is not
+// narrowed.
+func TestEdgeGateway_DelegationPolicy(t *testing.T) {
+	resetInstalledTokenAuth(t)
+	db := setupEdgeSyncTestDB(t)
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
+	e := newSyncedEdge(t, db, time.Hour)
+	installUserIssuer(t, false)
+	tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
+	t.Cleanup(func() { tokenauth.Register(nil) })
+	t.Cleanup(func() { installAgentApps(nil) })
+	installAgentApps([]*pb.AgentAppConfig{{AppId: 20, Status: models.AgentStatusActive}})
+
+	agent := &database.App{Name: "Agent", IsActive: true}
+	agent.ID = 20
+	require.NoError(t, db.Create(agent).Error)
+	llms := map[string]*database.LLM{}
+	for _, slug := range []string{"alpha", "beta"} {
+		llm := &database.LLM{Name: slug, Slug: slug, Vendor: "openai", Endpoint: "http://127.0.0.1:1", DefaultModel: "gpt-4", IsActive: true}
+		require.NoError(t, db.Create(llm).Error)
+		require.NoError(t, db.Create(&database.EndpointTokenAuth{ObjectType: database.EndpointTypeLLM, ObjectID: llm.ID}).Error)
+		require.NoError(t, db.Create(&database.AppLLM{AppID: agent.ID, LLMID: llm.ID, IsActive: true}).Error)
+		llms[slug] = llm
+	}
+	store, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: 20})))
+	entitle := func(slugs ...string) {
+		var ids []uint32
+		for _, s := range slugs {
+			ids = append(ids, uint32(llms[s].ID))
+		}
+		require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{agentUserLink("alice", 42, &pb.UserEntitlements{LlmIds: ids})}))
+	}
+	entitle("alpha")
+	tokens := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
+
+	repo := database.NewRepository(db)
+	adapter := NewGatewayServiceAdapter(e.h, NewManagementService(db, repo, &noopCryptoService{}), nil, &noopCryptoService{},
+		NewFilterService(db, repo), NewPluginService(db, repo), nil, db).(*GatewayServiceAdapter)
+	adapter.SetUserEntitlements(store)
+	p := proxy.New(adapter, nil, &proxy.Config{})
+	require.NoError(t, p.Reload())
+	cv := proxy.NewCredentialValidator(adapter, p)
+	// As the Microgateway's hook (api.newTokenAuthHook) does.
+	cv.SetAuthHooks(&proxy.AuthHooks{TokenAuth: func(r *http.Request, target proxy.AuthTarget, authorization string) proxy.TokenAuthResult {
+		setting, on, err := tokens.Endpoint(target.Kind, target.ID)
+		if err != nil || !on {
+			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthOff}
+		}
+		auth, err := tokens.AuthenticateRequest(r.Context(), authorization, setting, "")
+		if err != nil {
+			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthRefused, Reason: tokenauth.ReasonOf(err), Err: err}
+		}
+		return proxy.TokenAuthResult{Outcome: proxy.TokenAuthAccepted, AppID: auth.AppID, IssuerSlug: auth.IssuerSlug,
+			ClientID: auth.ClientID, Subject: auth.Subject, Identity: auth.Identity, UserID: auth.UserID, Project: auth.Project,
+			ForUserID: auth.ForUserID}
+	}})
+	var who *proxy.AuthIdentity
+	h := cv.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		who = proxy.AuthIdentityFromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	}))
+	call := func(token, llm string) (int, string) {
+		who = nil
+		r := httptest.NewRequest(http.MethodPost, "/llm/rest/"+llm+"/v1/chat/completions",
+			strings.NewReader(`{"model":"gpt-4","messages":[{"role":"user","content":"hi"}]}`))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var body struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &body)
+		return w.Code, body.Error
+	}
+
+	status, code := call("user:alice:agent-cli", "alpha")
+	require.Equal(t, http.StatusOK, status, code)
+	require.NotNil(t, who)
+	assert.EqualValues(t, 20, who.AppID)
+	assert.EqualValues(t, 42, who.UserID)
+	assert.True(t, who.Delegated)
+
+	status, code = call("user:alice:agent-cli", "beta")
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Equal(t, authidentity.ErrSubjectNotEntitled, code, "the agent holds beta, alice may not use it")
+
+	status, _ = call("cc:agent-cli", "beta")
+	assert.Equal(t, http.StatusOK, status, "the agent's own token: its App's grants")
+
+	entitle("alpha", "beta")
+	status, code = call("user:alice:agent-cli", "beta")
+	assert.Equal(t, http.StatusOK, status, code)
+
+	status, code = call("user:carol:agent-cli", "alpha")
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Equal(t, authidentity.ErrSubjectNotProvisioned, code)
+
+	// No entitlements for the user here (an older control plane's links):
+	// refused, never let through.
+	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{agentUserLink("alice", 42, nil)}))
+	status, code = call("user:alice:agent-cli", "alpha")
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Equal(t, authidentity.ErrSubjectNotEntitled, code)
+}

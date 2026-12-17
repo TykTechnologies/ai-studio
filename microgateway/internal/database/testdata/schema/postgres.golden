@@ -635,6 +635,8 @@ TABLE token_user_links
   column issuer_key character varying(varchar) nullable=NO len=64 default=''::character varying
   column user_id bigint(int8) nullable=NO precision=64 scale=0
   column default_project_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column has_member_app boolean(bool) nullable=NO default=false
+  column entitlements text(text) nullable=NO default=''::text
 TABLE tool_filters
   constraint tool_filters_pkey PRIMARY KEY (tool_id, filter_id)
   index CREATE UNIQUE INDEX tool_filters_pkey ON tool_filters USING btree (tool_id, filter_id)
