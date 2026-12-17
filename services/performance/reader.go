@@ -3,6 +3,7 @@ package performance
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"sort"
 	"time"
@@ -117,24 +118,42 @@ type Filter struct {
 	Model  *string
 }
 
+// rollupRow is a performance_rollup_hours row as the reader reads it: the
+// metrics stay JSON text until they are merged (decode.go).
+type rollupRow struct {
+	LLMID          uint `gorm:"column:llm_id"`
+	Model          string
+	Hour           time.Time
+	Streaming      bool
+	BucketVersion  int
+	Requests       int64
+	Attempts       int64
+	ProviderErrors int64
+	RateLimited    int64
+	Timeouts       int64
+	Metrics        []byte
+}
+
 // load reads the rollup rows of f in [from, to).
-func (r *Reader) load(ctx context.Context, f Filter, from, to time.Time) ([]models.PerformanceRollupHour, error) {
-	var rows []models.PerformanceRollupHour
+func (r *Reader) load(ctx context.Context, f Filter, from, to time.Time) ([]rollupRow, error) {
+	var rows []rollupRow
 	if f.LLMIDs != nil && len(f.LLMIDs) == 0 {
 		return rows, nil
 	}
-	q := r.db.WithContext(ctx).Where("hour >= ? AND hour < ?", from.Truncate(time.Hour), to)
+	q := r.db.WithContext(ctx).Model(&models.PerformanceRollupHour{}).
+		Select("llm_id, model, hour, streaming, bucket_version, requests, attempts, provider_errors, rate_limited, timeouts, metrics").
+		Where("hour >= ? AND hour < ?", from.Truncate(time.Hour), to)
 	if f.LLMIDs != nil {
 		q = q.Where("llm_id IN ?", f.LLMIDs)
 	}
 	if f.Model != nil {
 		q = q.Where("model = ?", *f.Model)
 	}
-	err := q.Find(&rows).Error
+	err := q.Scan(&rows).Error
 	return rows, err
 }
 
-// Agg is merged rollup rows.
+// Agg is merged rollup rows. M is valid after finish.
 type Agg struct {
 	Requests          int64
 	StreamingRequests int64
@@ -143,11 +162,14 @@ type Agg struct {
 	RateLimited       int64
 	Timeouts          int64
 	M                 models.PerformanceMetrics
+
+	acc metricsAcc
 }
 
-// Add merges a rollup row. The histograms of a row with another bucket
-// version are left out (they cannot be merged); its counts are kept.
-func (a *Agg) Add(row *models.PerformanceRollupHour) {
+// add merges a rollup row, with d to read its metrics. The histograms of a
+// row with another bucket version are left out (they cannot be merged);
+// its counts are kept.
+func (a *Agg) add(d *decoder, row *rollupRow) error {
 	a.Requests += row.Requests
 	if row.Streaming {
 		a.StreamingRequests += row.Requests
@@ -156,37 +178,14 @@ func (a *Agg) Add(row *models.PerformanceRollupHour) {
 	a.ProviderErrors += row.ProviderErrors
 	a.RateLimited += row.RateLimited
 	a.Timeouts += row.Timeouts
-	if row.BucketVersion != models.PerformanceBucketVersion {
-		return
+	if err := d.add(&a.acc, row.Metrics, row.BucketVersion == models.PerformanceBucketVersion); err != nil {
+		return fmt.Errorf("reading the metrics of a performance rollup (LLM %d, %s): %w", row.LLMID, row.Hour.UTC().Format(time.RFC3339), err)
 	}
-	m, s := &a.M, &row.Metrics
-	for _, p := range []struct {
-		dst **models.PerformanceHistogram
-		src *models.PerformanceHistogram
-	}{
-		{&m.EndToEnd, s.EndToEnd}, {&m.TTFT, s.TTFT}, {&m.FirstAnswer, s.FirstAnswer},
-		{&m.ProviderTTFT, s.ProviderTTFT}, {&m.OutputSpeed, s.OutputSpeed}, {&m.Provider, s.Provider},
-		{&m.Overhead, s.Overhead}, {&m.OverheadAuth, s.OverheadAuth}, {&m.OverheadFilters, s.OverheadFilters},
-		{&m.OverheadTranslate, s.OverheadTranslate}, {&m.OverheadResponse, s.OverheadResponse},
-	} {
-		merge(p.dst, p.src)
-	}
+	return nil
 }
 
-func merge(dst **models.PerformanceHistogram, src *models.PerformanceHistogram) {
-	if src == nil || src.N == 0 {
-		return
-	}
-	if *dst == nil {
-		*dst = &models.PerformanceHistogram{Buckets: map[int]int64{}}
-	}
-	d := *dst
-	d.N += src.N
-	d.Sum += src.Sum
-	for i, c := range src.Buckets {
-		d.Buckets[i] += c
-	}
-}
+// finish sets M from the merged rows.
+func (a *Agg) finish() { a.M = a.acc.metrics() }
 
 // Percentile interpolates the pct-th percentile from h's buckets: linear
 // within the bucket the rank falls in, so the error is under one bucket
@@ -369,9 +368,13 @@ func (r *Reader) aggregate(ctx context.Context, f Filter, from, to time.Time) (*
 		return nil, err
 	}
 	var a Agg
+	var d decoder
 	for i := range rows {
-		a.Add(&rows[i])
+		if err := a.add(&d, &rows[i]); err != nil {
+			return nil, err
+		}
 	}
+	a.finish()
 	return &a, nil
 }
 
@@ -429,6 +432,7 @@ func (r *Reader) Series(ctx context.Context, f Filter, w Window, metric string) 
 		return out, err
 	}
 	byTime := map[time.Time]*Agg{}
+	var d decoder
 	for i := range rows {
 		t := rows[i].Hour.UTC().Truncate(step)
 		a := byTime[t]
@@ -436,9 +440,12 @@ func (r *Reader) Series(ctx context.Context, f Filter, w Window, metric string) 
 			a = &Agg{}
 			byTime[t] = a
 		}
-		a.Add(&rows[i])
+		if err := a.add(&d, &rows[i]); err != nil {
+			return out, err
+		}
 	}
 	for t, a := range byTime {
+		a.finish()
 		p := Point{Time: t}
 		if get == nil {
 			if a.Attempts == 0 {
@@ -565,12 +572,12 @@ type Group struct {
 
 // ByModel reads f's stats per model, most requests first.
 func (r *Reader) ByModel(ctx context.Context, f Filter, w Window) ([]Group, error) {
-	return r.grouped(ctx, f, w, func(row *models.PerformanceRollupHour) groupKey { return groupKey{row.LLMID, row.Model} })
+	return r.grouped(ctx, f, w, func(row *rollupRow) groupKey { return groupKey{row.LLMID, row.Model} })
 }
 
 // ByLLM reads f's stats per LLM, most requests first.
 func (r *Reader) ByLLM(ctx context.Context, f Filter, w Window) ([]Group, error) {
-	return r.grouped(ctx, f, w, func(row *models.PerformanceRollupHour) groupKey { return groupKey{llm: row.LLMID} })
+	return r.grouped(ctx, f, w, func(row *rollupRow) groupKey { return groupKey{llm: row.LLMID} })
 }
 
 type groupKey struct {
@@ -578,12 +585,13 @@ type groupKey struct {
 	model string
 }
 
-func (r *Reader) grouped(ctx context.Context, f Filter, w Window, key func(*models.PerformanceRollupHour) groupKey) ([]Group, error) {
+func (r *Reader) grouped(ctx context.Context, f Filter, w Window, key func(*rollupRow) groupKey) ([]Group, error) {
 	rows, err := r.load(ctx, f, w.From, w.To)
 	if err != nil {
 		return nil, err
 	}
 	aggs := map[groupKey]*Agg{}
+	var d decoder
 	for i := range rows {
 		k := key(&rows[i])
 		a := aggs[k]
@@ -591,13 +599,16 @@ func (r *Reader) grouped(ctx context.Context, f Filter, w Window, key func(*mode
 			a = &Agg{}
 			aggs[k] = a
 		}
-		a.Add(&rows[i])
+		if err := a.add(&d, &rows[i]); err != nil {
+			return nil, err
+		}
 	}
 	out := make([]Group, 0, len(aggs))
 	for k, a := range aggs {
 		if a.empty() {
 			continue
 		}
+		a.finish()
 		out = append(out, Group{LLMID: k.llm, Model: k.model, Stats: r.Stats(a, w.Percentile)})
 	}
 	sort.Slice(out, func(i, j int) bool {
