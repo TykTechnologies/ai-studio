@@ -1,5 +1,5 @@
 import React from "react";
-import { Box, Typography, TextField } from "@mui/material";
+import { Box, CircularProgress, Typography, TextField } from "@mui/material";
 import { PrimaryButton } from "../../styles/sharedStyles";
 
 const DateRangePicker = ({
@@ -13,6 +13,9 @@ const DateRangePicker = ({
   // minDate and maxDate (YYYY-MM-DD) bound both inputs; optional.
   minDate,
   maxDate,
+  // updating disables Update and labels it "Loading…" while the last
+  // update's data is still loading; optional.
+  updating = false,
 }) => {
   const bounds = { min: minDate, max: maxDate };
   return (
@@ -63,8 +66,10 @@ const DateRangePicker = ({
           variant="contained"
           onClick={onUpdate}
           size="small"
+          disabled={updating}
+          startIcon={updating ? <CircularProgress size={14} color="inherit" /> : undefined}
         >
-          Update
+          {updating ? "Loading…" : "Update"}
         </PrimaryButton>
       )}
     </Box>

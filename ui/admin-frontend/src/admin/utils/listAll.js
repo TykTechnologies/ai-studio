@@ -45,11 +45,15 @@ const emitListTruncated = (detail) => {
  * Resolves to a response shaped like a single page of the same endpoint
  * (`{ data: { data: rows } }`, or `{ data: rows }` for bare-array endpoints)
  * holding all the rows, so callers read it the way they read one page.
- * `truncated` is true when the cap cut the list short.
+ * `truncated` is true when the cap cut the list short. An optional `signal`
+ * (AbortSignal) is passed to every page request.
  */
-export const listAll = async (client, path, params = {}) => {
+export const listAll = async (client, path, params = {}, { signal } = {}) => {
   const fetchPage = (page) =>
-    client.get(path, { params: { ...params, page, page_size: LIST_ALL_PAGE_SIZE } });
+    client.get(path, {
+      params: { ...params, page, page_size: LIST_ALL_PAGE_SIZE },
+      ...(signal && { signal }),
+    });
 
   const first = await fetchPage(1);
   const bare = Array.isArray(first?.data);
