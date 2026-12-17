@@ -18,6 +18,10 @@ TABLE access_tokens
   column family_id character varying(varchar) nullable=YES len=36
   column grant_type character varying(varchar) nullable=NO len=32 default=''::character varying
   column identity text(text) nullable=NO default=''::text
+  column agent_type character varying(varchar) nullable=NO len=64 default=''::character varying
+  column project_id bigint(int8) nullable=YES precision=64 scale=0
+  column policy_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column policy_version character varying(varchar) nullable=NO len=64 default=''::character varying
 TABLE agent_configs
   constraint agent_configs_pkey PRIMARY KEY (id)
   constraint fk_agent_configs_app FOREIGN KEY (app_id) REFERENCES apps(id)
@@ -50,6 +54,21 @@ TABLE agent_groups
   index CREATE UNIQUE INDEX agent_groups_pkey ON agent_groups USING btree (agent_config_id, group_id)
   column agent_config_id bigint(int8) nullable=NO precision=64 scale=0
   column group_id bigint(int8) nullable=NO precision=64 scale=0
+TABLE agent_policy_assignments
+  constraint agent_policy_assignments_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX agent_policy_assignments_pkey ON agent_policy_assignments USING btree (id)
+  index CREATE INDEX idx_agent_policy_assignments_agent_type ON agent_policy_assignments USING btree (agent_type)
+  index CREATE UNIQUE INDEX idx_agent_policy_assignments_default ON agent_policy_assignments USING btree (agent_type) WHERE (project_id IS NULL)
+  index CREATE UNIQUE INDEX idx_agent_policy_assignments_project ON agent_policy_assignments USING btree (agent_type, project_id) WHERE (project_id IS NOT NULL)
+  index CREATE INDEX idx_agent_policy_assignments_project_id ON agent_policy_assignments USING btree (project_id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('agent_policy_assignments_id_seq'::regclass)
+  column agent_type character varying(varchar) nullable=NO len=64
+  column project_id bigint(int8) nullable=YES precision=64 scale=0
+  column pack_id character varying(varchar) nullable=NO len=255
+  column pack_version character varying(varchar) nullable=NO len=64
+  column checksum character varying(varchar) nullable=NO len=128 default=''::character varying
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE agent_trace_agents
   constraint agent_trace_agents_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX agent_trace_agents_pkey ON agent_trace_agents USING btree (id)
@@ -496,6 +515,7 @@ TABLE auth_codes
   column used boolean(bool) nullable=YES default=false
   column app_id bigint(int8) nullable=YES precision=64 scale=0
   column family_id character varying(varchar) nullable=YES len=36
+  column project_id bigint(int8) nullable=YES precision=64 scale=0
 TABLE branding_assets
   constraint branding_assets_pkey PRIMARY KEY (kind)
   index CREATE UNIQUE INDEX branding_assets_pkey ON branding_assets USING btree (kind)
@@ -838,6 +858,7 @@ TABLE device_authorizations
   column last_polled_at timestamp with time zone(timestamptz) nullable=YES
   column user_id bigint(int8) nullable=YES precision=64 scale=0
   column app_id bigint(int8) nullable=YES precision=64 scale=0
+  column project_id bigint(int8) nullable=YES precision=64 scale=0
   column created_at timestamp with time zone(timestamptz) nullable=YES
 TABLE edge_analytics_batches
   constraint edge_analytics_batches_pkey PRIMARY KEY (key)
@@ -1773,6 +1794,7 @@ TABLE notifications
 TABLE o_auth_clients
   constraint fk_o_auth_clients_user FOREIGN KEY (user_id) REFERENCES users(id)
   constraint o_auth_clients_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_o_auth_clients_agent_type ON o_auth_clients USING btree (agent_type) WHERE (((agent_type)::text <> ''::text) AND (deleted_at IS NULL))
   index CREATE UNIQUE INDEX idx_o_auth_clients_client_id ON o_auth_clients USING btree (client_id)
   index CREATE INDEX idx_o_auth_clients_deleted_at ON o_auth_clients USING btree (deleted_at)
   index CREATE INDEX idx_o_auth_clients_user_id ON o_auth_clients USING btree (user_id)
@@ -1789,6 +1811,10 @@ TABLE o_auth_clients
   column scope character varying(varchar) nullable=YES len=255
   column token_endpoint_auth_method character varying(varchar) nullable=NO len=32 default=''::character varying
   column grant_types character varying(varchar) nullable=NO len=255 default=''::character varying
+  column self_registered boolean(bool) nullable=NO default=false
+  column agent_type character varying(varchar) nullable=NO len=64 default=''::character varying
+  column token_ttl_seconds bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column default_project_id bigint(int8) nullable=YES precision=64 scale=0
 TABLE object_metadata
   constraint object_metadata_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_object_metadata_deleted_at ON object_metadata USING btree (deleted_at)
@@ -2294,6 +2320,10 @@ TABLE refresh_tokens
   column expires_at timestamp with time zone(timestamptz) nullable=NO
   column used_at timestamp with time zone(timestamptz) nullable=YES
   column revoked_at timestamp with time zone(timestamptz) nullable=YES
+  column agent_type character varying(varchar) nullable=NO len=64 default=''::character varying
+  column project_id bigint(int8) nullable=YES precision=64 scale=0
+  column policy_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column policy_version character varying(varchar) nullable=NO len=64 default=''::character varying
   column created_at timestamp with time zone(timestamptz) nullable=YES
 TABLE registered_plugins
   constraint fk_registered_plugins_plugin FOREIGN KEY (plugin_id) REFERENCES plugins(id)
