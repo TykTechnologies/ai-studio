@@ -51,21 +51,22 @@ func phaseSum(t *testing.T, rec models.LLMChatRecord) time.Duration {
 }
 
 // phasesSlack is the gateway work outside the timed phases (routing,
-// relaying, the loopback hop) a test tolerates: 5% of the total plus
-// 50 ms, which that work can take on a loaded machine (-race, parallel
-// packages). The phases the tests hold (the provider, the slow filters)
-// take hundreds of ms, so a record that leaves one out still fails.
+// relaying, the loopback hop) a test tolerates: a fixed amount, which that
+// work can reach on a loaded machine (-race, parallel packages). Every test
+// that checks the phases holds a phase (the provider, a filter) of at least
+// 100 ms, so a record that leaves one out still fails.
 const phasesSlack = 50 * time.Millisecond
 
 // assertPhasesAddUp: the phases sum to the end-to-end latency, never more,
-// and at most 5% + phasesSlack less.
+// and at most phasesSlack less. The total must be well above the slack, or
+// the check would prove nothing.
 func assertPhasesAddUp(t *testing.T, rec models.LLMChatRecord) {
 	t.Helper()
 	total := time.Duration(rec.TotalTimeMS) * time.Millisecond
-	require.Positive(t, total)
+	require.Greater(t, total, 2*phasesSlack, "too short a request to check its phases against")
 	sum := phaseSum(t, rec)
 	assert.LessOrEqual(t, sum, total+2*time.Millisecond, "phases %v exceed the total %v", sum, total)
-	assert.GreaterOrEqual(t, sum, total-total/20-phasesSlack, "phases %v, total %v", sum, total)
+	assert.GreaterOrEqual(t, sum, total-phasesSlack, "phases %v, total %v", sum, total)
 }
 
 // slowGuardrail is a guardrail that holds each evaluation for delay and
