@@ -57,6 +57,28 @@ describe('OAuthConsentPage redirect target', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  test('names the host of a metadata document client', async () => {
+    axios.get.mockResolvedValue(details({
+      client_host: 'agent.example.com',
+      redirect_uri: 'https://client.example.com/oauth/callback',
+      redirect_host: 'client.example.com',
+      redirect_kind: 'https',
+    }));
+    renderPage();
+    expect(await screen.findByTestId('oauth-consent-client-host')).toHaveTextContent('described by agent.example.com');
+  });
+
+  test('no client host for a registered client', async () => {
+    axios.get.mockResolvedValue(details({
+      redirect_uri: 'https://client.example.com/oauth/callback',
+      redirect_host: 'client.example.com',
+      redirect_kind: 'https',
+    }));
+    renderPage();
+    expect(await screen.findByText('client.example.com')).toBeInTheDocument();
+    expect(screen.queryByTestId('oauth-consent-client-host')).not.toBeInTheDocument();
+  });
+
   test('warns about a loopback redirect', async () => {
     axios.get.mockResolvedValue(details({
       redirect_uri: 'http://127.0.0.1:33418/callback',

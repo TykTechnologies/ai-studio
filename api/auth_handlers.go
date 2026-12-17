@@ -19,6 +19,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/corsutil"
+	"github.com/TykTechnologies/midsommar/v2/pkg/oauthcimd"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthredirect"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
 	tokenauthpkg "github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
@@ -830,14 +831,34 @@ func (a *API) handleOAuthAuthorize(c *gin.Context) {
 		return
 	}
 
-	oauthClientService := services.NewOAuthClientService(a.config.DB)
-	client, err := oauthClientService.GetClient(clientID)
-	if err != nil {
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			log.Printf("Error fetching client %s: %v", clientID, err)
-		}
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "Invalid client_id or server error."})
+	userCtx, exists := c.Get("user")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "access_denied", "error_description": "User not authenticated"})
 		return
+	}
+	currentUser, ok := userCtx.(*models.User)
+	if !ok || currentUser == nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "server_error", "error_description": "Invalid user session type"})
+		return
+	}
+
+	oauthClientService := services.NewOAuthClientService(a.config.DB)
+	var client *models.OAuthClient
+	if oauthcimd.IsClientIDURL(clientID) {
+		// A client_id URL names a Client ID Metadata Document.
+		if client = a.resolveCIMDClient(c, oauthClientService, clientID, currentUser); client == nil {
+			return
+		}
+	} else {
+		var err error
+		client, err = oauthClientService.GetClient(clientID)
+		if err != nil {
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				log.Printf("Error fetching client %s: %v", clientID, err)
+			}
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "Invalid client_id or server error."})
+			return
+		}
 	}
 
 	validRedirect, err := oauthClientService.ValidateRedirectURI(client, redirectURI)
@@ -870,17 +891,6 @@ func (a *API) handleOAuthAuthorize(c *gin.Context) {
 	scope, scopeErr := clientScope(client, requestedScope)
 	if scopeErr != "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_scope", "error_description": scopeErr})
-		return
-	}
-
-	userCtx, exists := c.Get("user")
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "access_denied", "error_description": "User not authenticated"})
-		return
-	}
-	currentUser, ok := userCtx.(*models.User)
-	if !ok || currentUser == nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "server_error", "error_description": "Invalid user session type"})
 		return
 	}
 
@@ -1084,6 +1094,7 @@ func (a *API) handleGetConsentDetails(c *gin.Context) {
 		Scopes:          scopesList,
 		AvailableApps:   availableApps,
 		NoAppsMessage:   noAppsMessage,
+		ClientHost:      cimdClientHost(clientDetails.ClientID),
 		RedirectURI:     pendingRequest.RedirectURI,
 		RedirectHost:    redirectHost,
 		RedirectKind:    string(redirectKind),
@@ -1126,6 +1137,10 @@ type ConsentDetailsResponse struct {
 	Projects         []models.SignInProject `json:"projects,omitempty"`
 	DefaultProjectID *uint                  `json:"default_project_id,omitempty"`
 	ProjectRequired  bool                   `json:"project_required,omitempty"`
+	// ClientHost is set for a client identified by a metadata document
+	// URL: the host serving it, which is what vouches for the client (its
+	// name is whatever the document says).
+	ClientHost string `json:"client_host,omitempty"`
 }
 
 type AppWithTools struct {
@@ -1860,6 +1875,9 @@ type OAuthServerMetadata struct {
 	OpPolicyURI                           string   `json:"op_policy_uri,omitempty"`
 	OpTosURI                              string   `json:"op_tos_uri,omitempty"`
 	JwksURI                               string   `json:"jwks_uri,omitempty"`
+	// ClientIDMetadataDocumentSupported says an https client_id names a
+	// Client ID Metadata Document (MCP authorization 2026-07-28).
+	ClientIDMetadataDocumentSupported bool `json:"client_id_metadata_document_supported,omitempty"`
 }
 
 // @Summary OAuth Authorization Server Metadata
@@ -1903,6 +1921,7 @@ func (a *API) handleOAuthMetadata(c *gin.Context) {
 		GrantTypesSupported:               []string{"authorization_code", "refresh_token"},
 		TokenEndpointAuthMethodsSupported: []string{"client_secret_post", "client_secret_basic", "none"},
 		CodeChallengeMethodsSupported:     []string{"S256"},
+		ClientIDMetadataDocumentSupported: true,
 		RevocationEndpoint:                resolve("/oauth/revoke"),
 		RevocationEndpointAuthMethods:     []string{"client_secret_post", "client_secret_basic", "none"},
 	}
