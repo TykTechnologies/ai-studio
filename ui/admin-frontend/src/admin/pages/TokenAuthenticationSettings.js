@@ -25,6 +25,7 @@ import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import IssuerDialog from "../components/token-auth/IssuerDialog";
 import MappingDialog from "../components/token-auth/MappingDialog";
 import { listProjects } from "../services/projectsService";
+import TrustDomainDialog, { bundleSourceLabel } from "../components/token-auth/TrustDomainDialog";
 import { apiErrorText, approvalLabel } from "../components/token-auth/tokenAuthApi";
 import { useUnsavedChangesGuard } from "../../components/unsaved-changes";
 import { ContentBox, PrimaryButton, StyledPaper, TitleBox } from "../styles/sharedStyles";
@@ -72,6 +73,7 @@ const TokenAuthenticationSettings = () => {
   const [issuers, setIssuers] = useState(null);
   const [settings, setSettings] = useState(null);
   const [mappings, setMappings] = useState(null);
+  const [trustDomains, setTrustDomains] = useState(null);
   const [users, setUsers] = useState([]);
   const [apps, setApps] = useState([]);
   const [projects, setProjects] = useState([]);
@@ -84,6 +86,7 @@ const TokenAuthenticationSettings = () => {
 
   const [editingIssuer, setEditingIssuer] = useState(undefined); // undefined: closed; null: new
   const [editingMapping, setEditingMapping] = useState(undefined);
+  const [editingTrustDomain, setEditingTrustDomain] = useState(undefined);
   const [deleting, setDeleting] = useState(null); // { kind, item }
   const [testing, setTesting] = useState(null);
 
@@ -97,6 +100,10 @@ const TokenAuthenticationSettings = () => {
     const res = await apiClient.get("/token-auth/template-mappings");
     setMappings(res.data?.data || []);
   }, []);
+  const loadTrustDomains = useCallback(async () => {
+    const res = await apiClient.get("/token-auth/trust-domains");
+    setTrustDomains(res.data?.data || []);
+  }, []);
   const loadSettings = useCallback(async () => {
     const res = await apiClient.get("/token-auth/settings");
     const s = res.data?.data || {};
@@ -106,7 +113,7 @@ const TokenAuthenticationSettings = () => {
   }, []);
 
   useEffect(() => {
-    Promise.all([loadIssuers(), loadMappings(), loadSettings()]).catch((err) =>
+    Promise.all([loadIssuers(), loadMappings(), loadSettings(), loadTrustDomains()]).catch((err) =>
       setLoadError(apiErrorText(err, "Failed to load the token authentication settings.")),
     );
     listAll(apiClient, "/users")
@@ -119,7 +126,7 @@ const TokenAuthenticationSettings = () => {
     listProjects({ status: "active", page_size: 500 })
       .then((res) => setProjects(res.data))
       .catch(() => setProjects([]));
-  }, [loadIssuers, loadMappings, loadSettings]);
+  }, [loadIssuers, loadMappings, loadSettings, loadTrustDomains]);
 
   const dirty =
     !!settings &&
@@ -128,7 +135,7 @@ const TokenAuthenticationSettings = () => {
   useUnsavedChangesGuard(dirty);
 
   if (loadError) return <Alert severity="error">{loadError}</Alert>;
-  if (!issuers || !settings || !mappings) return <CircularProgress />;
+  if (!issuers || !settings || !mappings || !trustDomains) return <CircularProgress />;
 
   // Each section saves its own fields over the stored settings.
   const saveSettings = async (section, fields) => {
@@ -173,12 +180,15 @@ const TokenAuthenticationSettings = () => {
   const confirmDelete = async () => {
     const { kind, item } = deleting;
     setDeleting(null);
-    const section = kind === "issuer" ? "issuers" : "mappings";
+    const section = { issuer: "issuers", trustDomain: "trustDomains" }[kind] || "mappings";
     say(section, null, null);
     try {
       if (kind === "issuer") {
         await apiClient.delete(`/token-auth/issuers/${item.id}`);
         await loadIssuers();
+      } else if (kind === "trustDomain") {
+        await apiClient.delete(`/token-auth/trust-domains/${item.id}`);
+        await loadTrustDomains();
       } else {
         await apiClient.delete(`/token-auth/template-mappings/${item.id}`);
         await loadMappings();
@@ -262,6 +272,53 @@ const TokenAuthenticationSettings = () => {
                     </TableRow>
                   );
                 })}
+              </TableBody>
+            </Table>
+          )}
+        </Section>
+
+        <Section
+          title="SPIFFE trust domains"
+          description="Workloads present a JWT-SVID from one of these trust domains to authenticate as the Agent their SPIFFE ID is bound to. Trust domains apply to every endpoint with token authentication on. Bundles from an endpoint are refreshed like issuer JWKS and kept for the JWKS max staleness when the endpoint is unreachable."
+          sx={{ mb: 2 }}
+          data-testid="token-auth-trust-domains"
+          actions={<Button onClick={() => setEditingTrustDomain(null)}>Add trust domain</Button>}
+        >
+          <SectionMessage message={messages.trustDomains} onClose={() => say("trustDomains", null, null)} />
+          {trustDomains.length === 0 ? (
+            <Typography variant="body2" color="text.secondary">
+              No trust domains yet.
+            </Typography>
+          ) : (
+            <Table size="small" aria-label="SPIFFE trust domains">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Name</TableCell>
+                  <TableCell>Trust domain</TableCell>
+                  <TableCell>Bundle source</TableCell>
+                  <TableCell>Enabled</TableCell>
+                  <TableCell align="right">Actions</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {trustDomains.map((td) => (
+                  <TableRow key={td.id}>
+                    <TableCell>{td.name}</TableCell>
+                    <TableCell sx={{ wordBreak: "break-all" }}>{td.trust_domain}</TableCell>
+                    <TableCell>{bundleSourceLabel(td.bundle_source)}</TableCell>
+                    <TableCell>
+                      <Chip size="small" label={td.enabled ? "Enabled" : "Disabled"} color={td.enabled ? "success" : "default"} />
+                    </TableCell>
+                    <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                      <Button size="small" onClick={() => setEditingTrustDomain(td)}>
+                        Edit
+                      </Button>
+                      <Button size="small" color="error" onClick={() => setDeleting({ kind: "trustDomain", item: td })}>
+                        Delete
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
               </TableBody>
             </Table>
           )}
@@ -416,6 +473,16 @@ const TokenAuthenticationSettings = () => {
           }}
         />
       )}
+      {editingTrustDomain !== undefined && (
+        <TrustDomainDialog
+          trustDomain={editingTrustDomain}
+          onClose={() => setEditingTrustDomain(undefined)}
+          onSaved={() => {
+            setEditingTrustDomain(undefined);
+            loadTrustDomains();
+          }}
+        />
+      )}
       {editingMapping !== undefined && (
         <MappingDialog
           mapping={editingMapping}
@@ -430,13 +497,15 @@ const TokenAuthenticationSettings = () => {
       )}
       <ConfirmationDialog
         open={!!deleting}
-        title={deleting?.kind === "issuer" ? "Delete issuer" : "Remove template mapping"}
+        title={{ issuer: "Delete issuer", trustDomain: "Delete trust domain" }[deleting?.kind] || "Remove template mapping"}
         message={
           deleting?.kind === "issuer"
             ? `Delete the issuer "${deleting.item.name}"? Tokens from it stop being accepted.`
-            : `Remove the mapping for "${deleting?.item.permission_tag}"?`
+            : deleting?.kind === "trustDomain"
+              ? `Delete the trust domain "${deleting.item.name}"? JWT-SVIDs from it stop being accepted.`
+              : `Remove the mapping for "${deleting?.item.permission_tag}"?`
         }
-        buttonLabel={deleting?.kind === "issuer" ? "Delete" : "Remove"}
+        buttonLabel={deleting?.kind === "mapping" ? "Remove" : "Delete"}
         primaryButtonComponent="danger"
         onConfirm={confirmDelete}
         onCancel={() => setDeleting(null)}
