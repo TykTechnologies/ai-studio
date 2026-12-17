@@ -37,16 +37,21 @@ func stampChatTimings(rec *models.LLMChatRecord, r *http.Request) {
 	streaming := caller.streaming.Load()
 	rec.Streaming = &streaming
 	// The provider's time: upstream sent to done, less the response filter
-	// evaluation the read loop waited for meanwhile (gateway time).
-	if provider := spanMS(lm.UpstreamSentAt, lm.UpstreamDoneAt); provider != nil {
-		*provider = max(*provider-time.Duration(t.responseFiltersInProvider.Load()).Milliseconds(), 0)
-		rec.ProviderMS = provider
-	}
+	// evaluation the read loop waited for meanwhile (gateway time). The
+	// provider TTFT and the generation time leave out the part of it before
+	// their reads, so provider = provider TTFT + generation (+ the events
+	// after the last token). The read loop cannot tell a hold that kept an
+	// arrived event back from one during which the provider was still
+	// working, so it leaves out both: the values can undercount the
+	// provider, never overcount it with guardrail time. Stamping the
+	// arrival of each read ahead of the filters would make them exact
+	// (midsommar-clean-yve1.77).
+	rec.ProviderMS = netSpanMS(lm.UpstreamSentAt, lm.UpstreamDoneAt, lm.HeldInProvider)
 	if streaming {
 		rec.TTFTMS = spanMS(lm.Start, lm.CallerFirstToken)
 		rec.FirstAnswerMS = spanMS(lm.Start, lm.CallerFirstAnswerToken)
-		rec.ProviderTTFTMS = spanMS(lm.UpstreamSentAt, lm.ProviderFirstToken)
-		rec.GenerationMS = spanMS(lm.ProviderFirstToken, lm.LastTokenAt)
+		rec.ProviderTTFTMS = netSpanMS(lm.UpstreamSentAt, lm.ProviderFirstToken, lm.HeldBeforeFirstToken)
+		rec.GenerationMS = netSpanMS(lm.ProviderFirstToken, lm.LastTokenAt, lm.HeldBeforeLastToken-lm.HeldBeforeFirstToken)
 	}
 	// Response filters: the time the gateway spent evaluating them, on a
 	// stream every pass (the ones that held the first token, those later
@@ -93,10 +98,16 @@ func phaseMS(t *streamTiming, phase func(*streamTiming) *phaseClock, onlyIfRan b
 
 // spanMS is the time from a to b in ms, nil unless both were measured.
 func spanMS(a, b time.Time) *int64 {
+	return netSpanMS(a, b, 0)
+}
+
+// netSpanMS is the time from a to b less held (gateway time within it) in
+// ms, nil unless both were measured.
+func netSpanMS(a, b time.Time, held time.Duration) *int64 {
 	if a.IsZero() || b.IsZero() {
 		return nil
 	}
-	ms := max(b.Sub(a).Milliseconds(), 0)
+	ms := max((b.Sub(a) - held).Milliseconds(), 0)
 	return &ms
 }
 

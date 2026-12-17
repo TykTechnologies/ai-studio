@@ -60,6 +60,12 @@ type streamTiming struct {
 	authStart                                 atomic.Int64
 	auth, filters, translate, responseFilters phaseClock
 	responseFiltersInProvider                 atomic.Int64
+	// heldAtFirstToken and heldAtLastToken are responseFiltersInProvider
+	// as it stood at the reads of providerFirstToken and lastTokenAt: the
+	// filter time the read loop waited for before each, which delayed the
+	// read. The provider TTFT and the generation time leave it out, as the
+	// provider time does.
+	heldAtFirstToken, heldAtLastToken atomic.Int64
 	// doneAt: the hop's handler chain has returned (requestStartMiddleware);
 	// done is closed then, for an inner loopback hop's analytics to wait on.
 	doneAt   atomic.Int64
@@ -233,10 +239,17 @@ func (t *streamTiming) markProvider(k tokenMask, at time.Time) {
 		return
 	}
 	ns := at.UnixNano()
-	t.providerFirstToken.CompareAndSwap(0, ns)
+	// Each hold is stored before its landmark, so a reader that sees the
+	// landmark sees its hold. One read loop marks the provider side.
+	held := t.responseFiltersInProvider.Load()
+	if t.providerFirstToken.Load() == 0 {
+		t.heldAtFirstToken.Store(held)
+		t.providerFirstToken.Store(ns)
+	}
 	if k&tokAnswer != 0 {
 		t.providerFirstAnswerToken.CompareAndSwap(0, ns)
 	}
+	t.heldAtLastToken.Store(held)
 	t.lastTokenAt.Store(ns)
 }
 
@@ -287,6 +300,13 @@ type streamLandmarkTimes struct {
 	CallerFirstToken         time.Time
 	CallerFirstAnswerToken   time.Time
 	LastTokenAt              time.Time
+	// The response filter time the upstream read loop waited for: before
+	// the provider's first token, before its last token, and in all while
+	// the upstream response was read (gateway time inside the provider's
+	// sent-to-done window).
+	HeldBeforeFirstToken time.Duration
+	HeldBeforeLastToken  time.Duration
+	HeldInProvider       time.Duration
 }
 
 // landmarks returns the request's landmarks; nil timing gives none.
@@ -314,6 +334,9 @@ func (t *streamTiming) landmarks() streamLandmarkTimes {
 		CallerFirstToken:         at(&caller.callerFirstToken),
 		CallerFirstAnswerToken:   at(&caller.callerFirstAnswerToken),
 		LastTokenAt:              at(&t.lastTokenAt),
+		HeldBeforeFirstToken:     time.Duration(t.heldAtFirstToken.Load()),
+		HeldBeforeLastToken:      time.Duration(t.heldAtLastToken.Load()),
+		HeldInProvider:           time.Duration(t.responseFiltersInProvider.Load()),
 	}
 }
 
