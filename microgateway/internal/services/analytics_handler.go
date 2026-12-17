@@ -136,6 +136,7 @@ func (h *MicrogatewaAnalyticsHandler) processChatRecordsBatchSync(records []*mod
 			TimeStamp:              record.TimeStamp,
 			CreatedAt:              record.TimeStamp,
 		}
+		applyRecordIdentity(event, record)
 		events[i] = event
 	}
 
@@ -176,6 +177,10 @@ func (h *MicrogatewaAnalyticsHandler) processProxyLogsBatchSync(logs []*models.P
 
 			// NO PARSED DATA - batch ProxyLogs don't have corresponding ChatRecords
 			// If this is from pulse reception, the control server will have the full data
+
+			OnBehalfOf:        proxyLog.OnBehalfOf,
+			ActingAgent:       proxyLog.ActingAgent,
+			AnalyticsIdentity: proxyLog.AnalyticsIdentity,
 		}
 
 		// Add request/response bodies if configured
@@ -549,6 +554,23 @@ func applyChatRecord(event *database.AnalyticsEvent, record *models.LLMChatRecor
 	// Keep the latency the row already has when the record carries none.
 	if record.TotalTimeMS > 0 {
 		event.TotalTimeMS = record.TotalTimeMS
+	}
+	applyRecordIdentity(event, record)
+}
+
+// applyRecordIdentity copies the chat record's identity (contract section 9)
+// onto the row, keeping what the proxy log already put there when the record
+// carries none. A standalone chat record has no proxy log, so its identity
+// is only on the record.
+func applyRecordIdentity(event *database.AnalyticsEvent, record *models.LLMChatRecord) {
+	if record.OnBehalfOf != "" {
+		event.OnBehalfOf = record.OnBehalfOf
+	}
+	if record.ActingAgent != "" {
+		event.ActingAgent = record.ActingAgent
+	}
+	if record.AnalyticsIdentity.Recorded() {
+		event.AnalyticsIdentity = record.AnalyticsIdentity
 	}
 }
 
