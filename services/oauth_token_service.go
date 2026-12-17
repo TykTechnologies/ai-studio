@@ -22,6 +22,12 @@ const RefreshTokenPrefix = "mcprt_"
 // expired or issued to another client. invalid_grant; nothing is revoked.
 var ErrRefreshTokenInvalid = errors.New("refresh token unknown, expired or issued to another client")
 
+// ErrRefreshProjectMembershipEnded is returned for a refresh token bound to a
+// project (a sign-in token, znqr.32) whose user is no longer an active
+// member of it, or whose project is archived or deleted. Its token family
+// is revoked: the binding must not outlive the membership.
+var ErrRefreshProjectMembershipEnded = errors.New("the user is no longer a member of the token's project; its token family is revoked")
+
 // ErrRefreshTokenReused is returned for a refresh token that was already
 // exchanged or revoked. Its family has been revoked. invalid_grant.
 var ErrRefreshTokenReused = errors.New("refresh token already used; its token family is revoked")
@@ -68,6 +74,9 @@ type tokenGrant struct {
 	userID   uint
 	appID    *uint
 	scope    string
+	// projectID is the project a sign-in client's tokens are bound to
+	// (znqr.32); issue reads the agent type and policy itself.
+	projectID *uint
 }
 
 // RedeemAuthCode redeems code (looked up and checked by the caller as
@@ -82,6 +91,8 @@ func (s *OAuthTokenService) RedeemAuthCode(codeValue string, authCode *models.Au
 		userID:   authCode.UserID,
 		appID:    authCode.AppID,
 		scope:    authCode.Scope,
+
+		projectID: authCode.ProjectID,
 	}
 	var issued *IssuedTokens
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -147,6 +158,18 @@ func (s *OAuthTokenService) Refresh(refreshValue string, rt *models.RefreshToken
 	if !now.Before(rt.ExpiresAt) {
 		return nil, ErrRefreshTokenInvalid
 	}
+	if rt.ProjectID != nil {
+		member, err := models.IsSignInProjectMember(s.db, rt.UserID, *rt.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		if !member {
+			if _, err := s.RevokeFamily(rt.FamilyID); err != nil {
+				return nil, fmt.Errorf("revoking the token family of a refresh token whose project membership ended: %w", err)
+			}
+			return nil, ErrRefreshProjectMembershipEnded
+		}
+	}
 	var issued *IssuedTokens
 	errLostRace := errors.New("refresh token exchanged concurrently")
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -166,6 +189,8 @@ func (s *OAuthTokenService) Refresh(refreshValue string, rt *models.RefreshToken
 			userID:   rt.UserID,
 			appID:    rt.AppID,
 			scope:    rt.Scope,
+
+			projectID: rt.ProjectID,
 		})
 		return err
 	})
@@ -325,14 +350,28 @@ func (s *OAuthTokenService) publishRevoked(hexHashes []string) {
 }
 
 // issue stores a new access token and refresh token for grant on tx.
+//
+// A sign-in client's tokens (znqr.32) are bound to its agent type, the
+// grant's project and the policy pack assigned to both now (so a refresh
+// picks up a changed assignment), and the access token lives as long as
+// the client says.
 func (s *OAuthTokenService) issue(tx *gorm.DB, grant tokenGrant) (*IssuedTokens, error) {
+	accessTTL := s.accessTTL
+	binding, signIn, err := signInBinding(tx, grant)
+	if err != nil {
+		return nil, err
+	}
+	if signIn != nil {
+		accessTTL = signIn.AccessTokenTTL()
+	}
 	_, accessValue, err := NewAccessTokenService(tx).CreateAccessToken(CreateAccessTokenArgs{
 		ClientID:  grant.clientID,
 		UserID:    grant.userID,
 		Scope:     grant.scope,
-		ExpiresIn: s.accessTTL,
+		ExpiresIn: accessTTL,
 		AppID:     grant.appID,
 		FamilyID:  grant.familyID,
+		SignIn:    binding,
 	})
 	if err != nil {
 		return nil, err
@@ -350,13 +389,41 @@ func (s *OAuthTokenService) issue(tx *gorm.DB, grant tokenGrant) (*IssuedTokens,
 		AppID:     grant.appID,
 		Scope:     grant.scope,
 		ExpiresAt: time.Now().Add(s.refreshTTL),
+
+		SignInBinding: binding,
 	}).Error; err != nil {
 		return nil, err
 	}
 	return &IssuedTokens{
 		AccessToken:  accessValue,
 		RefreshToken: refreshValue,
-		ExpiresIn:    s.accessTTL,
+		ExpiresIn:    accessTTL,
 		Scope:        grant.scope,
 	}, nil
+}
+
+// signInBinding is the binding of grant's tokens when its client is a
+// sign-in client (returned too), else the zero binding and nil. The policy
+// is the assignment that applies now; none leaves it empty.
+func signInBinding(tx *gorm.DB, grant tokenGrant) (models.SignInBinding, *models.OAuthClient, error) {
+	var client models.OAuthClient
+	err := tx.Where("client_id = ?", grant.clientID).Take(&client).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return models.SignInBinding{}, nil, nil
+	}
+	if err != nil {
+		return models.SignInBinding{}, nil, err
+	}
+	if !client.IsSignInClient() {
+		return models.SignInBinding{}, nil, nil
+	}
+	b := models.SignInBinding{AgentType: client.AgentType, ProjectID: grant.projectID}
+	policy, err := models.ResolveAgentPolicy(tx, client.AgentType, grant.projectID)
+	switch {
+	case err == nil:
+		b.PolicyID, b.PolicyVersion = policy.PackID, policy.PackVersion
+	case !errors.Is(err, models.ErrAgentPolicyAssignmentNotFound):
+		return models.SignInBinding{}, nil, err
+	}
+	return b, &client, nil
 }

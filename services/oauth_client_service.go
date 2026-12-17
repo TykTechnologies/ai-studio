@@ -83,6 +83,9 @@ func (s *OAuthClientService) CreateClientWithAuthMethod(name string, redirectURI
 
 		TokenEndpointAuthMethod: authMethod,
 		GrantTypes:              strings.Join(grantTypes, " "),
+		// A client without an owner registered itself (or nothing vouches
+		// for it): fail closed for the device grant.
+		SelfRegistered: userID == nil,
 	}
 	if len(grantTypes) == 0 {
 		client.GrantTypes = strings.Join(models.OAuthGrantTypesDefault, " ")

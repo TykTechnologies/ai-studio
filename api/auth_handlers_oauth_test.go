@@ -225,6 +225,12 @@ func setupTestAPIWithMocks(t *testing.T) (*API, *gin.Engine, *MockOAuthClientSer
 	router.GET("/auth/device_details", mockAuthSvc.AuthMiddleware(), apiInstance.handleDeviceDetails)
 	router.POST("/auth/device_decision", mockAuthSvc.AuthMiddleware(), apiInstance.handleDeviceDecision)
 	router.GET("/.well-known/oauth-authorization-server", apiInstance.handleOAuthMetadata)
+	signIn := router.Group(signInPrefix+"/:agentType", apiInstance.resolveSignInClient())
+	signIn.GET("/.well-known/oauth-authorization-server", apiInstance.handleSignInMetadata)
+	signIn.GET("/oauth/authorize", mockAuthSvc.AuthMiddleware(), apiInstance.handleOAuthAuthorize)
+	signIn.POST("/oauth/device_authorization", apiInstance.handleDeviceAuthorization)
+	signIn.POST("/oauth/token", apiInstance.handleOAuthToken)
+	signIn.POST("/oauth/revoke", apiInstance.handleOAuthRevoke)
 
 	return apiInstance, router, mockOAuthClientSvc, mockAuthCodeSvc, mockAccessTokenSvc, mockPendingAuthReqSvc, mockAuthSvc
 }
@@ -726,6 +732,7 @@ func TestOAuthMetadataAdvertisesEnforcedScopes(t *testing.T) {
 
 	var metadata OAuthServerMetadata
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &metadata))
-	require.Equal(t, oauthscope.Supported, metadata.ScopesSupported)
+	require.Equal(t, oauthscope.Advertised, metadata.ScopesSupported)
+	require.NotContains(t, metadata.ScopesSupported, oauthscope.LLM, "only the /x/{agent-type} metadata lists llm")
 	require.Contains(t, metadata.ScopesSupported, oauthscope.MCP)
 }

@@ -513,6 +513,21 @@ func (a *API) setupRoutes() error {
 		oauthGroup.POST("/revoke", a.authThrottle.perIP(limitOAuthPerIP), a.handleOAuthRevoke)
 		oauthGroup.OPTIONS("/revoke", a.handleOAuthRevoke)
 	}
+	// Sign-in clients of coding agents (znqr.32; Enterprise): one path per
+	// agent type, which names the client (Claude Code sends no client_id).
+	signIn := public.Group(signInPrefix+"/:agentType", a.resolveSignInClient())
+	{
+		signIn.GET("/.well-known/oauth-authorization-server", a.handleSignInMetadata)
+		signIn.OPTIONS("/.well-known/oauth-authorization-server", a.handleSignInMetadata)
+		signIn.GET("/oauth/authorize", a.auth.AuthMiddleware(), refuseServiceAccount(), a.handleOAuthAuthorize)
+		signIn.OPTIONS("/oauth/authorize", a.handleOAuthAuthorize)
+		signIn.POST("/oauth/device_authorization", a.authThrottle.perIP(limitOAuthPerIP), a.handleDeviceAuthorization)
+		signIn.OPTIONS("/oauth/device_authorization", a.handleDeviceAuthorization)
+		signIn.POST("/oauth/token", a.authThrottle.perIP(limitOAuthPerIP), a.handleOAuthToken)
+		signIn.OPTIONS("/oauth/token", a.handleOAuthToken)
+		signIn.POST("/oauth/revoke", a.authThrottle.perIP(limitOAuthPerIP), a.handleOAuthRevoke)
+		signIn.OPTIONS("/oauth/revoke", a.handleOAuthRevoke)
+	}
 	// AS Metadata - public
 	public.GET("/.well-known/oauth-authorization-server", a.handleOAuthMetadata)
 	public.OPTIONS("/.well-known/oauth-authorization-server", a.handleOAuthMetadata)
@@ -1186,6 +1201,15 @@ func (a *API) setupRoutes() error {
 	// names for the picker to whoever can write some endpoint); an
 	// endpoint's attachment under the endpoint's permissions; an App's
 	// client binding under the apps permissions.
+	// Sign-in clients of coding agents (znqr.32, Enterprise; 402
+	// otherwise): full administrators.
+	sic := a.requireSignInClients
+	v1.GET("/sign-in-clients", authz.FullAdmin, sic, a.listSignInClients)
+	v1.GET("/sign-in-clients/:agentType", authz.FullAdmin, sic, a.getSignInClient)
+	v1.PUT("/sign-in-clients/:agentType", authz.FullAdmin, sic, a.updateSignInClient)
+	v1.PUT("/sign-in-clients/:agentType/policies", authz.FullAdmin, sic, a.assignSignInPolicy)
+	v1.DELETE("/sign-in-clients/:agentType/policies", authz.FullAdmin, sic, a.removeSignInPolicy)
+
 	ta := a.requireTokenAuth
 	v1.GET("/token-auth/issuer-options", authz.AnyAdmin, ta, a.listTokenIssuerOptions)
 	v1.GET("/token-auth/issuers", authz.FullAdmin, ta, a.listTokenIssuers)

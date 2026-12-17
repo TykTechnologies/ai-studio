@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/gosimple/slug"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -69,7 +70,8 @@ func InitModels(db *gorm.DB) error {
 		&AccessToken{},
 		&RefreshToken{}, // Rotating MCP OAuth refresh tokens (hash only)
 		&PendingOAuthRequest{},
-		&DeviceAuthorization{}, // RFC 8628 device grant (hashes only)
+		&DeviceAuthorization{},   // RFC 8628 device grant (hashes only)
+		&AgentPolicyAssignment{}, // Policy packs of sign-in agent types (znqr.32)
 		// Hub-and-Spoke Models
 		&EdgeInstance{},       // Edge instance tracking
 		&EdgeToken{},          // Namespace-bound edge credentials (hash only)
@@ -217,6 +219,21 @@ func InitModels(db *gorm.DB) error {
 	}
 	if err := ensureAppBindingIndexes(db); err != nil {
 		return err
+	}
+	// Sign-in clients (znqr.32): self_registered replaces "no owner". Runs
+	// on every start, so a start interrupted after the column was added
+	// still marks the clients written before it (fail closed).
+	if err := BackfillSelfRegistered(db); err != nil {
+		return err
+	}
+	if err := ensureSignInIndexes(db); err != nil {
+		return err
+	}
+	// Sign-in clients are Enterprise: Community Edition seeds none.
+	if config.IsEnterprise() {
+		if err := EnsureSignInClients(db); err != nil {
+			return err
+		}
 	}
 
 	// Migration: member Apps written before App kinds are project_member

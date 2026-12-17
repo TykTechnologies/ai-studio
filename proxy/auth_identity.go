@@ -158,8 +158,41 @@ func applyIdentitySources(r *http.Request) {
 	if id == nil {
 		return
 	}
-	id.ApplySources(authidentity.Sources{Header: r.Header})
+	src := authidentity.Sources{Header: r.Header}
+	if b, ok := r.Context().Value(signInBindingKey{}).(models.SignInBinding); ok {
+		src.Token, src.TokenPolicy = signInSources(b)
+	}
+	id.ApplySources(src)
 	markIdentityConflicts(r, id)
+}
+
+// signInBindingKey is the context key of the binding of the sign-in token
+// that authenticated a request (withSignInBinding).
+type signInBindingKey struct{}
+
+// withSignInBinding records the binding of a sign-in token (znqr.32) for
+// applyIdentitySources. A token without one records nothing.
+func withSignInBinding(ctx context.Context, b models.SignInBinding) context.Context {
+	if b.AgentType == "" && b.PolicyID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, signInBindingKey{}, b)
+}
+
+// signInSources are the verified sources a sign-in token's binding gives:
+// its agent type, and the policy pack assigned when it was issued. The pack
+// reference carries no checksum until the pack catalog backs it
+// (midsommar-clean-z1yp).
+func signInSources(b models.SignInBinding) (*authidentity.AgentType, *authidentity.ManagedPolicy) {
+	var t *authidentity.AgentType
+	var p *authidentity.ManagedPolicy
+	if b.AgentType != "" {
+		t = &authidentity.AgentType{ID: b.AgentType}
+	}
+	if b.PolicyID != "" {
+		p = &authidentity.ManagedPolicy{ID: b.PolicyID, Version: b.PolicyVersion}
+	}
+	return t, p
 }
 
 // markIdentityConflicts marks id's conflicts on the auth span, only when

@@ -31,8 +31,12 @@ type DeviceAuthorization struct {
 	LastPolledAt    *time.Time
 	// UserID and AppID are set when the user approves: who the tokens are
 	// for and the App they are bound to.
-	UserID    *uint
-	AppID     *uint `gorm:"column:app_id"`
+	UserID *uint
+	AppID  *uint `gorm:"column:app_id"`
+	// ProjectID is set at approval for a sign-in client (znqr.32): the
+	// project the user chose, or the default one. The tokens' agent type and
+	// policy are read when they are issued.
+	ProjectID *uint `gorm:"column:project_id"`
 	CreatedAt time.Time
 }
 

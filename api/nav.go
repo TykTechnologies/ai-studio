@@ -199,6 +199,9 @@ func adminNav(in navInputs) []NavItem {
 			// Token issuers, validation and auto-provisioning (TAS-51,
 			// Enterprise); its API is for full administrators.
 			when(in.enterprise, page("token-authentication", "Token authentication", "/admin/token-authentication", authz.FullAdmin)),
+			// Coding agent sign-in clients and their policy packs (znqr.32,
+			// Enterprise); its API is for full administrators.
+			when(in.enterprise, page("sign-in-clients", "Coding agent sign-in", "/admin/sign-in-clients", authz.FullAdmin)),
 			// Personal keys and require project (projects, Enterprise); the
 			// entry carries no permission since the anywhere rule would let
 			// Workspace grants through.

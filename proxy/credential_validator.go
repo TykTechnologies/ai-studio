@@ -511,6 +511,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					return
 				}
 				ctx = WithAuthIdentity(ctx, oauthID)
+				ctx = withSignInBinding(ctx, accessToken.SignInBinding)
 
 				// Tool requests do not fire the post-auth hook, matching the app-secret
 				// branch below, which returns before reaching it.

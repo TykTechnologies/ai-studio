@@ -318,6 +318,18 @@ definitions:
       token_type:
         type: string
     type: object
+  api.AgentPolicyInput:
+    properties:
+      pack_id:
+        type: string
+      pack_version:
+        type: string
+      project_id:
+        type: integer
+    required:
+    - pack_id
+    - pack_version
+    type: object
   api.AgentStatusResponse:
     properties:
       data:
@@ -1674,6 +1686,12 @@ definitions:
     type: object
   api.ConsentDetailsResponse:
     properties:
+      agent_type:
+        description: |-
+          AgentType is set for a coding agent's sign-in client (znqr.32), and
+          with it the projects the sign-in can be bound to, as on the device
+          sign-in page (DeviceDetailsResponse).
+        type: string
       auth_req_id:
         type: string
       available_apps:
@@ -1682,8 +1700,16 @@ definitions:
         type: array
       client_name:
         type: string
+      default_project_id:
+        type: integer
       no_apps_message:
         type: string
+      project_required:
+        type: boolean
+      projects:
+        items:
+          $ref: '#/definitions/models.SignInProject'
+        type: array
       redirect_host:
         type: string
       redirect_kind:
@@ -2134,6 +2160,11 @@ definitions:
       decision:
         description: '"approve" or "deny"'
         type: string
+      project_id:
+        description: |-
+          ProjectID binds a sign-in client's tokens to one of the user's
+          projects; omitted, the default project (DeviceDetailsResponse).
+        type: integer
       user_code:
         type: string
     required:
@@ -2142,6 +2173,13 @@ definitions:
     type: object
   api.DeviceDetailsResponse:
     properties:
+      agent_type:
+        description: |-
+          AgentType is set for a sign-in client (znqr.32): the coding agent
+          signing in. Projects are then the user's projects the sign-in can be
+          bound to, DefaultProjectID the one it binds to when the approval
+          names none, and ProjectRequired says the approval must name one.
+        type: string
       apps:
         items:
           $ref: '#/definitions/api.DeviceApp'
@@ -2150,8 +2188,16 @@ definitions:
         type: string
       client_name:
         type: string
+      default_project_id:
+        type: integer
       expires_at:
         type: string
+      project_required:
+        type: boolean
+      projects:
+        items:
+          $ref: '#/definitions/models.SignInProject'
+        type: array
       scope:
         type: string
       self_registered:
@@ -5302,6 +5348,56 @@ definitions:
             type: string
         type: object
     type: object
+  api.SignInClientResponse:
+    properties:
+      agent_type:
+        type: string
+      client_id:
+        type: string
+      client_name:
+        type: string
+      default_project_id:
+        type: integer
+      gateway_url:
+        type: string
+      grant_types:
+        items:
+          type: string
+        type: array
+      policies:
+        description: |-
+          Policies are the pack assignments of the agent type: the
+          Studio-wide one (no project_id) and the per-project overrides.
+        items:
+          $ref: '#/definitions/models.AgentPolicyAssignment'
+        type: array
+      redirect_uris:
+        items:
+          type: string
+        type: array
+      scope:
+        type: string
+      slug:
+        description: |-
+          Slug is the path segment: the client's gateway URL is
+          {studio}/x/{slug} (Claude Code's forceLoginGatewayUrl).
+        type: string
+      token_ttl_seconds:
+        type: integer
+    type: object
+  api.SignInClientUpdateInput:
+    properties:
+      client_name:
+        type: string
+      default_project_id:
+        type: integer
+      redirect_uris:
+        items:
+          type: string
+        type: array
+      token_ttl_seconds:
+        type: integer
+    type: object
   api.SimplifiedDataSourceResponse:
     properties:
       id:
@@ -5665,6 +5761,11 @@ definitions:
         type: string
       decision:
         type: string
+      project_id:
+        description: |-
+          ProjectID binds a coding agent's sign-in to one of the user's
+          projects; omitted, the default project (ConsentDetailsResponse).
+        type: integer
       selected_app_id:
         type: integer
     required:
@@ -7805,6 +7906,26 @@ definitions:
       title:
         type: string
     type: object
+  models.AgentPolicyAssignment:
+    properties:
+      agent_type:
+        type: string
+      checksum:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: integer
+      pack_id:
+        type: string
+      pack_version:
+        type: string
+      project_id:
+        description: ProjectID nil is the Studio-wide assignment for the agent type.
+        type: integer
+      updated_at:
+        type: string
+    type: object
   models.AppBudgetUsageResponse:
     properties:
       current_usage:
@@ -8767,6 +8888,15 @@ definitions:
       id:
         type: string
       type:
+        type: string
+    type: object
+  models.SignInProject:
+    properties:
+      budget_code:
+        type: string
+      id:
+        type: integer
+      name:
         type: string
     type: object
   models.SpendAnomalyBudget:
@@ -31067,6 +31197,160 @@ paths:
       summary: Test a draft semantic router
       tags:
       - semantic-routers
+  /sign-in-clients:
+    get:
+      description: One public client per agent type, with its gateway URL and policy
+        packs (Enterprise; full administrators).
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              items:
+                $ref: '#/definitions/api.SignInClientResponse'
+              type: array
+            type: object
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List the sign-in clients of coding agents
+      tags:
+      - sign-in-clients
+  /sign-in-clients/{agentType}:
+    get:
+      parameters:
+      - description: Agent type (claude_code or claude-code)
+        in: path
+        name: agentType
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/api.SignInClientResponse'
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a sign-in client
+      tags:
+      - sign-in-clients
+    put:
+      consumes:
+      - application/json
+      description: Name, loopback redirect URIs, access token lifetime (300 to 86400
+        s) and default project. Its client_id, scope and grants are fixed.
+      parameters:
+      - description: Agent type
+        in: path
+        name: agentType
+        required: true
+        type: string
+      - description: Changes
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.SignInClientUpdateInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/api.SignInClientResponse'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Update a sign-in client
+      tags:
+      - sign-in-clients
+  /sign-in-clients/{agentType}/policies:
+    delete:
+      description: The Studio-wide one without project_id, else the project's.
+      parameters:
+      - description: Agent type
+        in: path
+        name: agentType
+        required: true
+        type: string
+      - description: Project ID
+        in: query
+        name: project_id
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Remove a policy pack assignment
+      tags:
+      - sign-in-clients
+    put:
+      consumes:
+      - application/json
+      description: Studio-wide (no project_id) or for one project, which overrides
+        the Studio-wide one. The pack reference is not validated yet; tokens issued
+        afterwards carry it.
+      parameters:
+      - description: Agent type
+        in: path
+        name: agentType
+        required: true
+        type: string
+      - description: Assignment
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.AgentPolicyInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/api.SignInClientResponse'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Assign a policy pack to an agent type
+      tags:
+      - sign-in-clients
   /spend-anomalies:
     get:
       description: 'Anomalies the caller may see, newest opened first: App anomalies
@@ -36930,6 +37214,36 @@ paths:
       summary: Count a Workspace's objects
       tags:
       - workspaces
+  /x/{agentType}/.well-known/oauth-authorization-server:
+    get:
+      description: RFC 8414 metadata of a coding agent's sign-in client, served at
+        {gateway URL}/.well-known/oauth-authorization-server where the gateway URL
+        is /x/{agent-type} (Enterprise). The endpoints are under the same path and
+        need no client_id.
+      parameters:
+      - description: 'Agent type: claude-code, codex, opencode or generic'
+        in: path
+        name: agentType
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.OAuthServerMetadata'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+      summary: Sign-in client authorization server metadata
+      tags:
+      - oauth
 securityDefinitions:
   BearerAuth:
     in: header

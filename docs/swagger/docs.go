@@ -28720,6 +28720,243 @@ const docTemplate = `{
                 }
             }
         },
+        "/sign-in-clients": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One public client per agent type, with its gateway URL and policy packs (Enterprise; full administrators).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sign-in-clients"
+                ],
+                "summary": "List the sign-in clients of coding agents",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/definitions/api.SignInClientResponse"
+                                }
+                            }
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/sign-in-clients/{agentType}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sign-in-clients"
+                ],
+                "summary": "Get a sign-in client",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Agent type (claude_code or claude-code)",
+                        "name": "agentType",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/api.SignInClientResponse"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Name, loopback redirect URIs, access token lifetime (300 to 86400 s) and default project. Its client_id, scope and grants are fixed.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sign-in-clients"
+                ],
+                "summary": "Update a sign-in client",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Agent type",
+                        "name": "agentType",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Changes",
+                        "name": "input",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SignInClientUpdateInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/api.SignInClientResponse"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/sign-in-clients/{agentType}/policies": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Studio-wide (no project_id) or for one project, which overrides the Studio-wide one. The pack reference is not validated yet; tokens issued afterwards carry it.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "sign-in-clients"
+                ],
+                "summary": "Assign a policy pack to an agent type",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Agent type",
+                        "name": "agentType",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Assignment",
+                        "name": "input",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.AgentPolicyInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/api.SignInClientResponse"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The Studio-wide one without project_id, else the project's.",
+                "tags": [
+                    "sign-in-clients"
+                ],
+                "summary": "Remove a policy pack assignment",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Agent type",
+                        "name": "agentType",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/spend-anomalies": {
             "get": {
                 "security": [
@@ -37565,6 +37802,47 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "/x/{agentType}/.well-known/oauth-authorization-server": {
+            "get": {
+                "description": "RFC 8414 metadata of a coding agent's sign-in client, served at {gateway URL}/.well-known/oauth-authorization-server where the gateway URL is /x/{agent-type} (Enterprise). The endpoints are under the same path and need no client_id.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "oauth"
+                ],
+                "summary": "Sign-in client authorization server metadata",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Agent type: claude-code, codex, opencode or generic",
+                        "name": "agentType",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthServerMetadata"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
@@ -38046,6 +38324,24 @@ const docTemplate = `{
                 },
                 "token_type": {
                     "type": "string"
+                }
+            }
+        },
+        "api.AgentPolicyInput": {
+            "type": "object",
+            "required": [
+                "pack_id",
+                "pack_version"
+            ],
+            "properties": {
+                "pack_id": {
+                    "type": "string"
+                },
+                "pack_version": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "integer"
                 }
             }
         },
@@ -39900,6 +40196,10 @@ const docTemplate = `{
         "api.ConsentDetailsResponse": {
             "type": "object",
             "properties": {
+                "agent_type": {
+                    "description": "AgentType is set for a coding agent's sign-in client (znqr.32), and\nwith it the projects the sign-in can be bound to, as on the device\nsign-in page (DeviceDetailsResponse).",
+                    "type": "string"
+                },
                 "auth_req_id": {
                     "type": "string"
                 },
@@ -39912,8 +40212,20 @@ const docTemplate = `{
                 "client_name": {
                     "type": "string"
                 },
+                "default_project_id": {
+                    "type": "integer"
+                },
                 "no_apps_message": {
                     "type": "string"
+                },
+                "project_required": {
+                    "type": "boolean"
+                },
+                "projects": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.SignInProject"
+                    }
                 },
                 "redirect_host": {
                     "type": "string"
@@ -40541,6 +40853,10 @@ const docTemplate = `{
                     "description": "\"approve\" or \"deny\"",
                     "type": "string"
                 },
+                "project_id": {
+                    "description": "ProjectID binds a sign-in client's tokens to one of the user's\nprojects; omitted, the default project (DeviceDetailsResponse).",
+                    "type": "integer"
+                },
                 "user_code": {
                     "type": "string"
                 }
@@ -40549,6 +40865,10 @@ const docTemplate = `{
         "api.DeviceDetailsResponse": {
             "type": "object",
             "properties": {
+                "agent_type": {
+                    "description": "AgentType is set for a sign-in client (znqr.32): the coding agent\nsigning in. Projects are then the user's projects the sign-in can be\nbound to, DefaultProjectID the one it binds to when the approval\nnames none, and ProjectRequired says the approval must name one.",
+                    "type": "string"
+                },
                 "apps": {
                     "type": "array",
                     "items": {
@@ -40561,8 +40881,20 @@ const docTemplate = `{
                 "client_name": {
                     "type": "string"
                 },
+                "default_project_id": {
+                    "type": "integer"
+                },
                 "expires_at": {
                     "type": "string"
+                },
+                "project_required": {
+                    "type": "boolean"
+                },
+                "projects": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.SignInProject"
+                    }
                 },
                 "scope": {
                     "type": "string"
@@ -45018,6 +45350,75 @@ const docTemplate = `{
                 }
             }
         },
+        "api.SignInClientResponse": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "type": "string"
+                },
+                "client_id": {
+                    "type": "string"
+                },
+                "client_name": {
+                    "type": "string"
+                },
+                "default_project_id": {
+                    "type": "integer"
+                },
+                "gateway_url": {
+                    "type": "string"
+                },
+                "grant_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "policies": {
+                    "description": "Policies are the pack assignments of the agent type: the\nStudio-wide one (no project_id) and the per-project overrides.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.AgentPolicyAssignment"
+                    }
+                },
+                "redirect_uris": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "scope": {
+                    "type": "string"
+                },
+                "slug": {
+                    "description": "Slug is the path segment: the client's gateway URL is\n{studio}/x/{slug} (Claude Code's forceLoginGatewayUrl).",
+                    "type": "string"
+                },
+                "token_ttl_seconds": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.SignInClientUpdateInput": {
+            "type": "object",
+            "properties": {
+                "client_name": {
+                    "type": "string"
+                },
+                "default_project_id": {
+                    "type": "integer"
+                },
+                "redirect_uris": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "token_ttl_seconds": {
+                    "type": "integer"
+                }
+            }
+        },
         "api.SimplifiedDataSourceResponse": {
             "type": "object",
             "properties": {
@@ -45532,6 +45933,10 @@ const docTemplate = `{
                 },
                 "decision": {
                     "type": "string"
+                },
+                "project_id": {
+                    "description": "ProjectID binds a coding agent's sign-in to one of the user's\nprojects; omitted, the default project (ConsentDetailsResponse).",
+                    "type": "integer"
                 },
                 "selected_app_id": {
                     "type": "integer"
@@ -48394,6 +48799,36 @@ const docTemplate = `{
                 }
             }
         },
+        "models.AgentPolicyAssignment": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "type": "string"
+                },
+                "checksum": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "pack_id": {
+                    "type": "string"
+                },
+                "pack_version": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "description": "ProjectID nil is the Studio-wide assignment for the agent type.",
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
         "models.AppBudgetUsageResponse": {
             "type": "object",
             "properties": {
@@ -49734,6 +50169,20 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.SignInProject": {
+            "type": "object",
+            "properties": {
+                "budget_code": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
                     "type": "string"
                 }
             }

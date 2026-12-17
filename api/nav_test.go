@@ -162,6 +162,9 @@ func TestFilterNavByPermission(t *testing.T) {
 	require.NotNil(t, find(ent, "token-authentication"))
 	assert.Equal(t, "/admin/token-authentication", find(ent, "token-authentication").Path)
 	assert.Nil(t, find(full, "token-authentication"), "Community Edition")
+	require.NotNil(t, find(ent, "sign-in-clients"))
+	assert.Equal(t, "/admin/sign-in-clients", find(ent, "sign-in-clients").Path)
+	assert.Nil(t, find(full, "sign-in-clients"), "Community Edition")
 	assert.Nil(t, find(filterNav(adminNav(navInputs{features: features(allFeatures()), enterprise: true}), func(it NavItem) bool {
 		return it.Permission == "llms:read"
 	}), "token-authentication"))

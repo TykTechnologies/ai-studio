@@ -34,6 +34,8 @@ type deviceFixture struct {
 func newDeviceFixture(t *testing.T) *deviceFixture {
 	t.Helper()
 	f := newTokenFixture(t)
+	// The sign-in clients, which only the Enterprise Edition seeds.
+	require.NoError(t, models.EnsureSignInClients(f.db))
 	client, _, err := services.NewOAuthClientService(f.db).CreateClientWithAuthMethod("Coding CLI", []string{fixtureRedirect}, &f.user.ID, "mcp",
 		"none", []string{services.DeviceCodeGrantType, "refresh_token"})
 	require.NoError(t, err)
@@ -259,7 +261,7 @@ func TestDeviceGrant_SelfRegisteredClientsRefused(t *testing.T) {
 	selfRegistered, _, err := services.NewOAuthClientService(f.db).CreateClientWithAuthMethod("Claude Code", []string{fixtureRedirect}, nil, "mcp",
 		"none", []string{services.DeviceCodeGrantType})
 	require.NoError(t, err)
-	require.True(t, selfRegistered.SelfRegistered())
+	require.True(t, selfRegistered.SelfRegistered)
 	code, _, oe := f.start(t, url.Values{"client_id": {selfRegistered.ClientID}})
 	assert.Equal(t, http.StatusBadRequest, code)
 	assert.Equal(t, "unauthorized_client", oe.Error)

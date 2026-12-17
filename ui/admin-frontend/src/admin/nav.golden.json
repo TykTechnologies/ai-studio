@@ -294,6 +294,12 @@
           "permission": "*"
         },
         {
+          "id": "sign-in-clients",
+          "text": "Coding agent sign-in",
+          "path": "/admin/sign-in-clients",
+          "permission": "*"
+        },
+        {
           "id": "project-settings",
           "text": "Projects",
           "path": "/admin/project-settings"

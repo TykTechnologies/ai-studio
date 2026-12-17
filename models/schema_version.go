@@ -335,7 +335,15 @@ const (
 	//     keeps for an App on a connection (midsommar-clean-znqr.48).
 	//     Older code ignores it; an aggregator it does not know keeps
 	//     working on the gateway until removed.
-	SchemaVersion          = 74
+	// 75: sign-in clients for coding agents (midsommar-clean-znqr.32,
+	//     TAS-122): o_auth_clients self_registered, agent_type (unique when
+	//     set), token_ttl_seconds and default_project_id; access_tokens and
+	//     refresh_tokens agent_type, project_id, policy_id and
+	//     policy_version; auth_codes and device_authorizations project_id;
+	//     agent_policy_assignments (new table). All nullable or defaulted;
+	//     additive. Older code ignores them; the agent type and policy
+	//     sources of a sign-in token are then missing from its identity.
+	SchemaVersion          = 75
 	MinReaderSchemaVersion = 66
 )
 

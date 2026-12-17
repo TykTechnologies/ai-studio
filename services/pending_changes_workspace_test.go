@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -27,7 +26,7 @@ type wsFixture struct {
 
 func newWSFixture(t *testing.T) *wsFixture {
 	t.Helper()
-	db := apitest.SetupTestDB(t)
+	db := pendingChangesTestDB(t)
 	def, err := models.EnsureDefaultWorkspace(db)
 	require.NoError(t, err)
 	w1 := &models.Workspace{Name: "W1"}

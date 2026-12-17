@@ -87,6 +87,7 @@ import RateLimitingSettings from "./pages/RateLimitingSettings";
 import SpendAnomalies from "./pages/SpendAnomalies";
 import AnomalyLinkRedirect from "./components/spend-anomalies/AnomalyLinkRedirect";
 import TokenAuthenticationSettings from "./pages/TokenAuthenticationSettings";
+import SignInClientsSettings from "./pages/SignInClientsSettings";
 import License from "./pages/License";
 import RequireOwner from "./components/rbac/RequireOwner";
 
@@ -292,6 +293,8 @@ const ssoRoutes = [
 // Full administrators only, as its API.
 const tokenAuthRoutes = [
   { path: "token-authentication", element: <TokenAuthenticationSettings />, permission: FULL_ADMIN },
+  // Coding agent sign-in clients (znqr.32), also Enterprise and full administrators.
+  { path: "sign-in-clients", element: <SignInClientsSettings />, permission: FULL_ADMIN },
 ];
 
 // Group routes that will be conditionally rendered based on features.feature_groups (ENT only)

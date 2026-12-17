@@ -7,6 +7,7 @@ import AuthLayout from './AuthLayout';
 import { PrimaryButton, DangerOutlineButton } from '../../admin/styles/sharedStyles';
 import { FormLabel, FormText, StyledTextField } from '../styles/authStyles';
 import { withBase } from '../../runtimeConfig';
+import SignInProjectSelect, { initialSignInProject } from '../components/SignInProjectSelect';
 
 // Why a redirect target deserves a second look: anything on this machine,
 // or any app that claims the scheme, receives the access.
@@ -30,6 +31,8 @@ function OAuthConsentPage() {
   const [availableApps, setAvailableApps] = useState([]);
   const [selectedAppId, setSelectedAppId] = useState('');
   const [noAppsMessage, setNoAppsMessage] = useState('');
+  const [signIn, setSignIn] = useState(null);
+  const [projectId, setProjectId] = useState('');
   const [redirect, setRedirect] = useState({ uri: '', host: '', kind: '', warning: false });
   const location = useLocation();
   const navigate = useNavigate();
@@ -53,6 +56,13 @@ function OAuthConsentPage() {
         setScopes(response.data.scopes || []);
         setAvailableApps(response.data.available_apps || []);
         setNoAppsMessage(response.data.no_apps_message || '');
+        if (response.data.agent_type) {
+          setSignIn({
+            projects: response.data.projects || [],
+            required: Boolean(response.data.project_required),
+          });
+          setProjectId(initialSignInProject(response.data));
+        }
         setRedirect({
           uri: response.data.redirect_uri || '',
           host: response.data.redirect_host || '',
@@ -112,6 +122,13 @@ function OAuthConsentPage() {
       appIdField.value = selectedAppId;
       form.appendChild(appIdField);
     }
+    if (decision === 'approved' && signIn && projectId) {
+      const projectField = document.createElement('input');
+      projectField.type = 'hidden';
+      projectField.name = 'project_id';
+      projectField.value = projectId;
+      form.appendChild(projectField);
+    }
     
     // Add CSRF token if needed
     try {
@@ -164,7 +181,7 @@ function OAuthConsentPage() {
     );
   }
 
-  const canApprove = selectedAppId || availableApps.length === 0;
+  const canApprove = (selectedAppId || availableApps.length === 0) && !(signIn?.required && !projectId);
 
   return (
     <AuthLayout>
@@ -190,7 +207,7 @@ function OAuthConsentPage() {
           )) : (
             <ListItem sx={{ py: 0.5, px: 0 }}>
               <ListItemText 
-                primary="Use the tools of the app you select, over MCP"
+                primary={signIn ? 'Use the LLMs of the app you select' : 'Use the tools of the app you select, over MCP'}
                 primaryTypographyProps={{ 
                   color: theme.palette.text.primary,
                   variant: 'bodyMediumDefault'
@@ -308,6 +325,15 @@ function OAuthConsentPage() {
           </>
         )}
       </Box>
+
+      {signIn && (
+        <SignInProjectSelect
+          projects={signIn.projects}
+          value={projectId}
+          onChange={setProjectId}
+          required={signIn.required}
+        />
+      )}
         
       <FormText sx={{ mt: 3, mb: 3, textAlign: 'center', fontSize: '0.875rem' }}>
         By clicking "Allow", you allow this application to access your data as specified above.
