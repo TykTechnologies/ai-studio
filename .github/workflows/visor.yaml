@@ -19,7 +19,7 @@ jobs:
     # Reserve five minutes for setup and cleanup outside the 30-minute review.
     timeout-minutes: 35
     steps:
-      - uses: probelabs/visor/prepare@3d83755e792126381767f763c14002892a7b7bc3 # Visor review pilot
+      - uses: probelabs/visor/prepare@fa206028e59fec8c910f5d6a6e42d7174400d9d8 # Visor review pilot
         id: review
         with:
           provider: ${{ vars.VISOR_PROVIDER || 'tyk-bedrock' }}
@@ -41,18 +41,19 @@ jobs:
         if: steps.review.outputs.allowed == 'true'
         run: |
           printf '\n# Visor - generated files\ndocs/swagger/\n' >> .gitignore
-      - uses: probelabs/visor@3d83755e792126381767f763c14002892a7b7bc3 # Visor review pilot
+      - id: visor
+        uses: probelabs/visor@fa206028e59fec8c910f5d6a6e42d7174400d9d8 # Visor review pilot
         if: steps.review.outputs.allowed == 'true'
         timeout-minutes: 30
         with:
           # Give each of the four specialist checks a model slot after the overview.
           review-concurrency: '4'
+          review-trace: 'true'
           review-profile: ${{ steps.review.outputs.profile }}
           app-id: ${{ secrets.PROBE_APP_ID }}
           private-key: ${{ secrets.PROBE_APP_PRIVATE_KEY }}
           installation-id: ${{ secrets.PROBE_APP_INSTALLATION_ID }}
         env:
-          VISOR_REVIEW_METRICS: 'true'
           VISOR_API_KEY: >-
             ${{ ((vars.VISOR_PROVIDER || 'tyk-bedrock') == 'tyk-bedrock' && secrets.VISOR_TYK_APP_KEY) ||
                 (vars.VISOR_PROVIDER == 'bedrock' && secrets.VISOR_BEDROCK_API_KEY) ||
@@ -77,3 +78,12 @@ jobs:
           # .gitignore edit above. Off, the checks read the checkout, which
           # is the PR merged into main.
           VISOR_WORKSPACE_ENABLED: 'false'
+
+      - name: Attach Visor review timeline
+        if: ${{ !cancelled() && steps.visor.outputs.review-trace-path != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: visor-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.visor.outputs.review-trace-path }}
+          retention-days: 3
+          if-no-files-found: warn
