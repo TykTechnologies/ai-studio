@@ -6,7 +6,7 @@ import { MemoryRouter, Routes, Route } from "react-router-dom";
 import testTheme from "../../utils/testTheme";
 import apiClient from "../../utils/apiClient";
 import LLMModelDetails from "./LLMModelDetails";
-import { bestValues, modelDetailsPath } from "../performance/ModelComparison";
+import { HELD_NOTE, bestValues, hadResponseHolds, modelDetailsPath } from "../performance/ModelComparison";
 import { PermissionsProvider } from "../../context/PermissionsContext";
 import { clearIdentity } from "../../utils/identityStore";
 
@@ -133,6 +133,7 @@ describe("LLMModelDetails performance", () => {
     expect(await screen.findByTestId("segment-link-auth_plugins")).toHaveAttribute("href", "/admin/llms/edit/7");
   });
 
+  // Azure EU's breakdown is not mocked here: a breakdown that fails marks no note.
   it("lists both providers, highlights this one and marks the best value per column", async () => {
     renderPage();
     const rows = await comparisonRows();
@@ -157,6 +158,60 @@ describe("LLMModelDetails performance", () => {
     expect(within(rows[1]).getByTestId("comparison-end_to_end")).toHaveTextContent("3.50 s");
     expect(within(rows[1]).getByTestId("comparison-error_rate")).toHaveTextContent("1.0%");
     expect(rows[1]).toHaveTextContent("300");
+  });
+
+  // Azure EU's breakdown, with response filter holds averaging holdAverage.
+  const azureHolds = (holdAverage) => {
+    const base = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url, cfg) => {
+      if (url !== "/llms/9/performance/breakdown") return base(url, cfg);
+      return Promise.resolve({
+        data: {
+          data: {
+            window: windowOf,
+            segments: [
+              { segment: "provider", gateway: false, average: 1, at_percentile: v(1, 300), share: 0.01 },
+              { segment: "response_filter_hold", gateway: true, average: holdAverage, at_percentile: v(holdAverage, 300), share: 0.99 },
+            ],
+          },
+        },
+      });
+    });
+  };
+
+  it("a best provider TTFT or output speed of a provider whose response filters held carries a note", async () => {
+    azureHolds(1003);
+    renderPage();
+    const rows = await comparisonRows();
+    for (const key of ["provider_ttft", "output_speed"]) {
+      await waitFor(() => expect(within(rows[1]).getByTestId(`best-${key}`)).toHaveAttribute("data-held"));
+      expect(within(rows[1]).getByTestId(`best-${key}`)).toHaveTextContent("Fastest*");
+      expect(within(rows[1]).getByTestId(`best-${key}`)).toHaveAttribute("aria-label", HELD_NOTE);
+    }
+    // Error rate is not timing: no note.
+    expect(within(rows[1]).getByTestId("best-error_rate")).toHaveTextContent(/^Lowest$/);
+    expect(within(rows[1]).getByTestId("best-error_rate")).not.toHaveAttribute("data-held");
+    const call = apiClient.get.mock.calls.find(([u]) => u === "/llms/9/performance/breakdown");
+    expect(call[1].params).toMatchObject({ model: MODEL, percentile: 95 });
+    expect(screen.getByText(/Response filters that hold a stream can make provider TTFT and output speed read faster/)).toBeInTheDocument();
+    expect(screen.queryByText(/so one provider's filters and plugins don't skew/)).not.toBeInTheDocument();
+  });
+
+  it("a provider whose response filters never held is plain Fastest", async () => {
+    azureHolds(0);
+    renderPage();
+    const rows = await comparisonRows();
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith("/llms/9/performance/breakdown", expect.anything()));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(within(rows[1]).getByTestId("best-provider_ttft")).toHaveTextContent(/^Fastest$/);
+    expect(within(rows[1]).getByTestId("best-provider_ttft")).not.toHaveAttribute("data-held");
+  });
+
+  it("hadResponseHolds reads the response filter hold segment", () => {
+    expect(hadResponseHolds({ segments: [{ segment: "response_filter_hold", average: 0.4 }] })).toBe(true);
+    expect(hadResponseHolds({ segments: [{ segment: "response_filter_hold", average: 0 }] })).toBe(false);
+    expect(hadResponseHolds({ segments: [{ segment: "request_filters", average: 300 }] })).toBe(false);
+    expect(hadResponseHolds(null)).toBe(false);
   });
 
   it("rows link to that provider's model page", async () => {

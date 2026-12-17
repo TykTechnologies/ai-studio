@@ -23,10 +23,13 @@ import { METRICS, NO_REQUESTS_TEXT, formatCount, formatRate, tooltipFor } from "
 
 // COLUMNS are the compared values of a provider row. Provider TTFT (not
 // TTFT) is compared, so one LLM's request filters or plugins don't skew the
-// comparison. value reads the number the best value is picked on.
+// comparison. value reads the number the best value is picked on. A column
+// with heldFaster can read faster than the provider was when response
+// filters held the stream: the gateway takes the whole hold out of the
+// provider's time, also where the provider was still working meanwhile.
 const COLUMNS = [
-  { key: "provider_ttft", kind: "latency", value: (r) => r.metrics?.provider_ttft?.value },
-  { key: "output_speed", kind: "speed", value: (r) => r.metrics?.output_speed?.value },
+  { key: "provider_ttft", kind: "latency", value: (r) => r.metrics?.provider_ttft?.value, heldFaster: true },
+  { key: "output_speed", kind: "speed", value: (r) => r.metrics?.output_speed?.value, heldFaster: true },
   { key: "end_to_end", kind: "latency", value: (r) => r.metrics?.end_to_end?.value },
   { key: "error_rate", kind: "rate", value: (r) => (r.attempts > 0 ? r.error_rate : null) },
 ];
@@ -49,6 +52,16 @@ export const bestValues = (rows) => {
 export const modelDetailsPath = (llmId, model) => `/admin/llms/${llmId}/models?model=${encodeURIComponent(model)}`;
 
 const bestLabel = (key) => (key === "error_rate" ? "Lowest" : "Fastest");
+
+// HELD_NOTE explains the mark on a best value of a provider whose response
+// filters held its streams in the range.
+export const HELD_NOTE =
+  "This provider's response filters held its streams in this range. The hold is taken out of provider TTFT and output speed, including any time the provider was still working, so these can read faster than the provider was.";
+
+// hadResponseHolds: a breakdown (GET /llms/{id}/performance/breakdown) in
+// which response filters held the requests for any time.
+export const hadResponseHolds = (breakdown) =>
+  (breakdown?.segments || []).some((s) => s.segment === "response_filter_hold" && s.average > 0);
 
 // ModelComparison is the "Same model, other providers" table: every LLM the
 // caller can read that served model in the range (GET
@@ -88,6 +101,27 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
   const rows = useMemo(() => data?.llms || [], [data]);
   const best = useMemo(() => bestValues(rows), [rows]);
 
+  // held is the providers whose response filters held their streams in the
+  // range, from each row's breakdown, kept with the request it answers. A
+  // breakdown that fails to load marks nothing.
+  const [held, setHeld] = useState({ key: null, ids: new Set() });
+  useEffect(() => {
+    if (!fresh || rows.length === 0) return undefined;
+    let live = true;
+    Promise.all(
+      rows.map((row) =>
+        apiClient
+          .get(`/llms/${row.llm.id}/performance/breakdown`, { params })
+          .then((r) => (hadResponseHolds(r.data?.data) ? String(row.llm.id) : null))
+          .catch(() => null),
+      ),
+    ).then((ids) => live && setHeld({ key, ids: new Set(ids.filter(Boolean)) }));
+    return () => {
+      live = false;
+    };
+  }, [fresh, rows, params, key]);
+  const heldIds = held.key === key ? held.ids : null;
+
   if (!fresh) {
     return (
       <Box display="flex" justifyContent="center" py={4}>
@@ -110,6 +144,7 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
   const cell = (row, col) => {
     const v = col.value(row);
     const isBest = isNum(v) && best[col.key] === v;
+    const heldBest = isBest && col.heldFaster && heldIds?.has(String(row.llm.id));
     const content =
       col.key === "error_rate" ? (
         <Tooltip title={`n = ${formatCount(row.attempts)} attempts`}>
@@ -122,7 +157,7 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
       <StyledTableCell align="right" key={col.key} data-testid={`comparison-${col.key}`} data-best={isBest || undefined}>
         <Box display="inline-flex" alignItems="center" gap={0.5} sx={isBest ? { fontWeight: 600 } : undefined}>
           {content}
-          {isBest && (
+          {isBest && !heldBest && (
             <Chip
               label={bestLabel(col.key)}
               size="small"
@@ -131,6 +166,19 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
               sx={{ height: 18, fontSize: "0.65rem" }}
               data-testid={`best-${col.key}`}
             />
+          )}
+          {heldBest && (
+            <Tooltip title={HELD_NOTE}>
+              <Chip
+                label={`${bestLabel(col.key)}*`}
+                size="small"
+                color="warning"
+                variant="outlined"
+                sx={{ height: 18, fontSize: "0.65rem" }}
+                data-testid={`best-${col.key}`}
+                data-held
+              />
+            </Tooltip>
           )}
         </Box>
       </StyledTableCell>
@@ -182,8 +230,10 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
         </TableBody>
       </Table>
       <Typography variant="caption" color="text.secondary" display="block" mt={1}>
-        Provider TTFT is compared, not TTFT, so one provider's filters and plugins don't skew the comparison. Only
-        providers you can see are listed.
+        Provider TTFT is compared, not TTFT, so one provider's request filters and plugins don't skew the comparison.
+        Response filters that hold a stream can make provider TTFT and output speed read faster than the provider was:
+        a best value marked * is a provider whose response filters held its streams. Only providers you can see are
+        listed.
       </Typography>
     </TableContainer>
   );
