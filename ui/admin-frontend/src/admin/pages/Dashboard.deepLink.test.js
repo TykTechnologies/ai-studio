@@ -19,8 +19,13 @@ jest.mock("../components/common/MemoizedChart", () => ({
   MemoizedLineChart: ({ data }) => <div data-testid={`chart-${data?.datasets?.[0]?.label || ""}`} />,
   MemoizedBarChart: () => null,
 }));
-jest.mock("../components/common/DateRangePicker", () => ({ startDate, endDate }) => (
-  <div data-testid="range">{`${startDate}..${endDate}`}</div>
+jest.mock("../components/common/DateRangePicker", () => ({ startDate, endDate, onUpdate, updating }) => (
+  <>
+    <div data-testid="range">{`${startDate}..${endDate}`}</div>
+    <button type="button" onClick={onUpdate} disabled={updating}>
+      Update
+    </button>
+  </>
 ));
 jest.mock("../components/wizards/ChatRoomWizard", () => () => null);
 // The MCP traffic panel counts its mounts; it shows when mockMCP.enabled.
@@ -219,6 +224,22 @@ describe("Dashboard analytics loading (yve1.80)", () => {
     } finally {
       mockMCP.enabled = false;
     }
+  });
+
+  it("keeps Update disabled until every analytics call of the load has answered", async () => {
+    renderAt("/admin/dash");
+    await waitFor(() => expect(pending.length).toBe(7));
+    const update = screen.getByRole("button", { name: "Update" });
+    for (const c of pending.slice(0, 6)) {
+      act(() => c.resolve({ data: {} }));
+    }
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+    expect(update).toBeDisabled();
+    act(() => pending[6].resolve({ data: {} }));
+    await waitFor(() => expect(update).toBeEnabled());
+    await userEvent.click(update);
+    await waitFor(() => expect(pending.length).toBe(14));
+    expect(update).toBeDisabled();
   });
 
   it("aborts a run that a new one replaces and ignores its late answers", async () => {

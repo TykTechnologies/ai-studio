@@ -273,6 +273,10 @@ const Dashboard = () => {
   const [analyticsRun, setAnalyticsRun] = useState(0);
   const [analyticsPending, setAnalyticsPending] = useState(allAnalyticsPending);
   const listRun = useRef(0);
+  // Update waits for the current load: an aborted call's query still runs
+  // on the server (midsommar-clean-7hvz.4), so presses mid-load would stack
+  // 44 s queries.
+  const analyticsBusy = Object.values(analyticsPending).some(Boolean);
 
   const [showGetStartedWidget, setShowGetStartedWidget] = useState(true);
 
@@ -623,6 +627,7 @@ const Dashboard = () => {
                   onEndDateChange={setEndDate}
                   onUpdate={handleDateChange}
                   updateMode="manual"
+                  updating={analyticsBusy}
                   label=""
                 />
                 <ToggleButtonGroup
