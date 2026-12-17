@@ -1447,11 +1447,16 @@ func GetProxyLogsWithLatencyForLLM(db *gorm.DB, startDate, endDate time.Time, ll
 // request, both records match), and a failover chain naming the same LLM
 // twice writes a record per answering attempt. Judge records are left out
 // (their latency is the judge's, not the request's), and of the rest the
-// latest by id is taken.
+// latest by id is taken. A total_time_ms or ttft_ms of 0 or less was not
+// measured (older rows, native batch, async results): it reads as NULL, so
+// it shows "–" and sorts last like an attempt without a record, never as
+// the fastest.
 func proxyLogChatRecords(db *gorm.DB) *gorm.DB {
 	const notJudge = "(%[1]s.interaction_type IS NULL OR %[1]s.interaction_type <> ?)"
 	return db.Session(&gorm.Session{NewDB: true}).Table("llm_chat_records c").
-		Select("c.request_id, c.llm_id, c.total_time_ms, c.ttft_ms").
+		Select("c.request_id, c.llm_id, "+
+			"CASE WHEN c.total_time_ms > 0 THEN c.total_time_ms END AS total_time_ms, "+
+			"CASE WHEN c.ttft_ms > 0 THEN c.ttft_ms END AS ttft_ms").
 		Where("c.deleted_at IS NULL AND "+fmt.Sprintf(notJudge, "c"), models.GuardrailJudgeInteraction).
 		Where("NOT EXISTS (SELECT 1 FROM llm_chat_records c2 WHERE c2.request_id = c.request_id AND c2.llm_id = c.llm_id"+
 			" AND c2.deleted_at IS NULL AND "+fmt.Sprintf(notJudge, "c2")+" AND c2.id > c.id)", models.GuardrailJudgeInteraction)

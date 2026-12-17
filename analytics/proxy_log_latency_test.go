@@ -123,7 +123,7 @@ func runSlowestPageMatchesJoinSuite(t *testing.T, db *gorm.DB) {
 		default:
 			require.NoError(t, db.Create(&models.LLMChatRecord{LLMID: llm, RequestID: id, TimeStamp: at, TotalTimeMS: 100 * i}).Error)
 		}
-		if i%4 == 1 { // a judge record and a second attempt's record on the same key
+		if i%4 == 1 && i%5 != 0 { // a judge record and a second attempt's record on the same key
 			require.NoError(t, db.Create(&models.LLMChatRecord{LLMID: llm, RequestID: id, TimeStamp: at, TotalTimeMS: 5,
 				InteractionType: models.GuardrailJudgeInteraction}).Error)
 			require.NoError(t, db.Create(&models.LLMChatRecord{LLMID: llm, RequestID: id, TimeStamp: at, TotalTimeMS: 100*i + 7}).Error)
@@ -189,7 +189,7 @@ func runProxyLogOneRecordSuite(t *testing.T, db *gorm.DB) {
 		require.NoError(t, db.Create(&models.LLMChatRecord{LLMID: llm, RequestID: requestID, TimeStamp: now,
 			TotalTimeMS: totalMS, InteractionType: kind}).Error)
 	}
-	for i, id := range []string{"req-twice", "req-once", "req-judged-only"} {
+	for i, id := range []string{"req-twice", "req-once", "req-judged-only", "req-unmeasured"} {
 		require.NoError(t, db.Create(&models.ProxyLog{LLMID: llm, RequestID: id, TimeStamp: now.Add(-time.Duration(i) * time.Minute),
 			ResponseCode: 200, RequestBody: id}).Error)
 	}
@@ -198,17 +198,30 @@ func runProxyLogOneRecordSuite(t *testing.T, db *gorm.DB) {
 	record("req-twice", 40, models.GuardrailJudgeInteraction)
 	record("req-once", 1000, models.ProxyInteraction)
 	record("req-judged-only", 30, models.GuardrailJudgeInteraction)
+	// 0 is "not measured" (older rows, native batch, async results), never
+	// the fastest request.
+	zero := int64(0)
+	require.NoError(t, db.Create(&models.LLMChatRecord{LLMID: llm, RequestID: "req-unmeasured", TimeStamp: now,
+		TotalTimeMS: 0, TTFTMS: &zero, InteractionType: models.ProxyInteraction}).Error)
 
 	from, to := now.Add(-time.Hour), now.Add(time.Hour)
 	for _, sort := range []string{"", ProxyLogSortLatency} {
 		rows, total, err := GetProxyLogsWithLatencyForLLM(db, from, to, llm, 1, 10, "", sort)
 		require.NoError(t, err)
-		assert.Equal(t, int64(3), total, sort)
-		require.Len(t, rows, 3, "one row per proxy log (sort %q)", sort)
-		latency := map[string]*int64{}
-		for _, r := range rows {
-			latency[r.RequestBody] = r.LatencyMS
+		assert.Equal(t, int64(4), total, sort)
+		require.Len(t, rows, 4, "one row per proxy log (sort %q)", sort)
+		latency, ttft := map[string]*int64{}, map[string]*int64{}
+		order := make([]string, len(rows))
+		for i, r := range rows {
+			latency[r.RequestBody], ttft[r.RequestBody] = r.LatencyMS, r.TTFTMS
+			order[i] = r.RequestBody
 		}
+		if sort == ProxyLogSortLatency {
+			assert.Equal(t, []string{"req-twice", "req-once", "req-judged-only", "req-unmeasured"}, order,
+				"unmeasured and judge-only rows sort last, newest first")
+		}
+		assert.Nil(t, latency["req-unmeasured"], "a latency of 0 was not measured (sort %q)", sort)
+		assert.Nil(t, ttft["req-unmeasured"], "a TTFT of 0 was not measured (sort %q)", sort)
 		if assert.NotNil(t, latency["req-twice"], sort) {
 			assert.Equal(t, int64(2500), *latency["req-twice"], "the latest attempt's record, not the judge's (sort %q)", sort)
 		}

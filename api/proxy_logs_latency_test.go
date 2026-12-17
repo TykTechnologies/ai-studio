@@ -35,6 +35,12 @@ func TestProxyLogsForLLM_Latency(t *testing.T) {
 				TotalTimeMS: r.total, TTFTMS: r.ttft}).Error)
 		}
 	}
+	// req-d's chat record has no measured latency (0: older rows, native
+	// batch, async results): it reads like no record, never as 0 ms.
+	zero := int64(0)
+	require.NoError(t, db.Create(&models.ProxyLog{LLMID: 5, RequestID: "req-d", TimeStamp: now.Add(-30 * time.Minute), ResponseCode: 200}).Error)
+	require.NoError(t, db.Create(&models.LLMChatRecord{LLMID: 5, RequestID: "req-d", TimeStamp: now.Add(-30 * time.Minute),
+		TotalTimeMS: 0, TTFTMS: &zero}).Error)
 
 	get := func(sort string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -73,15 +79,18 @@ func TestProxyLogsForLLM_Latency(t *testing.T) {
 
 	w := get("")
 	rows := decode(w)
-	assert.Equal(t, []string{"req-c", "req-b", "req-a"}, ids(rows), "newest first by default")
-	assert.Nil(t, rows[0].Attributes.LatencyMS, "no chat record: no latency")
-	if assert.NotNil(t, rows[2].Attributes.LatencyMS) && assert.NotNil(t, rows[2].Attributes.TTFTMS) {
-		assert.Equal(t, int64(800), *rows[2].Attributes.LatencyMS)
-		assert.Equal(t, int64(450), *rows[2].Attributes.TTFTMS)
+	assert.Equal(t, []string{"req-d", "req-c", "req-b", "req-a"}, ids(rows), "newest first by default")
+	assert.Nil(t, rows[0].Attributes.LatencyMS, "latency 0 was not measured")
+	assert.Nil(t, rows[0].Attributes.TTFTMS, "TTFT 0 was not measured")
+	assert.NotContains(t, w.Body.String(), `"latency_ms":0`)
+	assert.Nil(t, rows[1].Attributes.LatencyMS, "no chat record: no latency")
+	if assert.NotNil(t, rows[3].Attributes.LatencyMS) && assert.NotNil(t, rows[3].Attributes.TTFTMS) {
+		assert.Equal(t, int64(800), *rows[3].Attributes.LatencyMS)
+		assert.Equal(t, int64(450), *rows[3].Attributes.TTFTMS)
 	}
 
 	rows = decode(get("latency"))
-	assert.Equal(t, []string{"req-b", "req-a", "req-c"}, ids(rows), "slowest first, no latency last")
+	assert.Equal(t, []string{"req-b", "req-a", "req-d", "req-c"}, ids(rows), "slowest first, no latency (unmeasured or no record) last")
 
 	assert.Equal(t, http.StatusBadRequest, get("cost").Code)
 }

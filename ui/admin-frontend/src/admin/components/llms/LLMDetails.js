@@ -282,6 +282,8 @@ const LLMDetails = () => {
 
   // Define fetchProxyLogs before the useEffect that uses it
   const fetchProxyLogs = useCallback(async () => {
+    // Without proxy-logs:read the API answers 403: don't ask.
+    if (!canReadProxyLogs) return;
     try {
       const params = {
         start_date: startDate,
@@ -306,7 +308,7 @@ const LLMDetails = () => {
     } catch (error) {
       console.error("Error fetching proxy logs", error);
     }
-  }, [startDate, endDate, id, page, pageSize, debouncedProxyLogSearch, proxyLogSort, updatePaginationData]);
+  }, [startDate, endDate, id, page, pageSize, debouncedProxyLogSearch, proxyLogSort, updatePaginationData, canReadProxyLogs]);
 
   useEffect(() => {
     fetchLLMDetails();

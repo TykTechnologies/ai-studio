@@ -135,13 +135,16 @@ describe("LLMDetails slowest requests", () => {
     await waitFor(() => expect(lastLogParams().sort).toBeUndefined());
   });
 
-  it("without proxy-log read: no link, no column, no latency sort", async () => {
+  it("without proxy-log read: no link, no column, no proxy-log request", async () => {
     renderWith(identity([]));
     expect(await screen.findByTestId("performance-section")).toBeInTheDocument();
     await screen.findByTestId("value-ttft");
     expect(screen.queryByTestId("view-slowest-requests")).not.toBeInTheDocument();
     expect(screen.queryByTestId("proxy-log-latency-sort")).not.toBeInTheDocument();
     expect(screen.queryAllByTestId("proxy-log-latency")).toHaveLength(0);
-    logCalls().forEach(([, cfg]) => expect(cfg.params.sort).toBeUndefined());
+    // The usage fetch runs in the same render as the proxy-log effect, so
+    // once it has been made the proxy logs would have been asked for too.
+    await waitFor(() => expect(apiClient.get.mock.calls.some(([url]) => url === "/analytics/usage")).toBe(true));
+    expect(logCalls()).toHaveLength(0);
   });
 });
