@@ -59,7 +59,7 @@ func TestRollupMoreThanOneBatch_Postgres(t *testing.T) {
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cancel()
-				require.NoError(t, testRoller(db, config.PerformanceConfig{}).recompute(ctx, hour, hour.Add(time.Hour)))
+				require.NoError(t, testRoller(db, config.PerformanceConfig{}).recompute(ctx, hour, hour.Add(time.Hour), time.Time{}))
 				want := map[uint]int64{}
 				for id, n := range tc.seed {
 					want[id] = int64(n)
@@ -115,7 +115,7 @@ func TestForEachChatBatch_Postgres(t *testing.T) {
 			// test binary's timeout.
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			require.NoError(t, forEachChatBatch(db.WithContext(ctx), hour, hour.Add(time.Hour), size, func(b []chatRow) {
+			require.NoError(t, forEachChatBatch(db.WithContext(ctx), hour, hour.Add(time.Hour), size, time.Time{}, func(b []chatRow) {
 				pages++
 				assert.LessOrEqual(t, len(b), size)
 				for _, c := range b {
@@ -128,5 +128,123 @@ func TestForEachChatBatch_Postgres(t *testing.T) {
 			}
 			assert.LessOrEqual(t, pages, 50/size+1, "size %d", size)
 		}
+	})
+}
+
+// seedProxyLogs adds n proxy logs of llmID one second apart from at: every
+// tenth a 500, every other one routed by model router 7.
+func seedProxyLogs(t *testing.T, db *gorm.DB, llmID uint, at time.Time, n int) {
+	t.Helper()
+	router := uint(7)
+	logs := make([]models.ProxyLog, 0, n)
+	for i := 0; i < n; i++ {
+		l := models.ProxyLog{LLMID: llmID, ModelName: "LLM", RequestedModel: str("m"), TimeStamp: at.Add(time.Duration(i%3600) * time.Second), ResponseCode: 200, RequestBody: "{}"}
+		if i%10 == 0 {
+			l.ResponseCode = 500
+		}
+		if i%2 == 0 {
+			l.RouterKind, l.RouterID = "model_router", &router
+		}
+		logs = append(logs, l)
+	}
+	require.NoError(t, db.CreateInBatches(logs, 500).Error)
+}
+
+// An hour with more than logReadBatch proxy logs counts every attempt,
+// error and routed attempt once over its pages (yve1.68).
+func TestRollupLogsMoreThanOnePage_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateAnalytics(t, db)
+		hour := rollNow.Truncate(time.Hour).Add(-2 * time.Hour)
+		n := logReadBatch + 300
+		seedProxyLogs(t, db, 3, hour, n)
+		require.NoError(t, testRoller(db, config.PerformanceConfig{}).recompute(context.Background(), hour, hour.Add(time.Hour), time.Time{}))
+		var attempts, errs int64
+		for k, r := range rollups(t, db) {
+			assert.Equal(t, uint(3), k.llmID)
+			attempts += r.Attempts
+			errs += r.ProviderErrors
+		}
+		assert.Equal(t, int64(n), attempts)
+		assert.Equal(t, int64((n+9)/10), errs)
+		var routed []models.PerformanceRouterHour
+		require.NoError(t, db.Find(&routed).Error)
+		var routedAttempts, routedErrs int64
+		for _, r := range routed {
+			routedAttempts += r.Attempts
+			routedErrs += r.ProviderErrors
+		}
+		assert.Equal(t, int64((n+1)/2), routedAttempts)
+		assert.Equal(t, int64((n+9)/10), routedErrs, "every 500 is on an even row")
+	})
+}
+
+// Proxy log pages hold every row in the window exactly once, also with
+// tied time stamps and ids out of time order.
+func TestForEachLogPage_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateAnalytics(t, db)
+		hour := rollNow.Truncate(time.Hour).Add(-time.Hour)
+		var logs []models.ProxyLog
+		for s := 4; s >= 0; s-- {
+			for i := 0; i < 10; i++ {
+				logs = append(logs, models.ProxyLog{LLMID: 1, TimeStamp: hour.Add(time.Duration(s) * time.Minute), ResponseCode: 200})
+			}
+		}
+		logs = append(logs,
+			models.ProxyLog{LLMID: 1, TimeStamp: hour.Add(-time.Second), ResponseCode: 200},
+			models.ProxyLog{LLMID: 1, TimeStamp: hour.Add(time.Hour), ResponseCode: 200})
+		require.NoError(t, db.Create(&logs).Error)
+
+		for _, size := range []int{1, 7, 10, 50, 51} {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			seen := map[uint]int{}
+			require.NoError(t, forEachLogPage(db.WithContext(ctx), hour, hour.Add(time.Hour), size, time.Time{}, func(page *gorm.DB) error {
+				var ids []uint
+				if err := db.WithContext(ctx).Table("(?) AS p", page).Pluck("id", &ids).Error; err != nil {
+					return err
+				}
+				assert.LessOrEqual(t, len(ids), size)
+				for _, id := range ids {
+					seen[id]++
+				}
+				return nil
+			}))
+			assert.Len(t, seen, 50, "size %d", size)
+			for id, n := range seen {
+				assert.Equal(t, 1, n, "size %d: id %d read %d times", size, id, n)
+			}
+		}
+	})
+}
+
+// A backfill chunk that runs past the cycle's budget is dropped unwritten
+// and the chunks are halved, down to one hour, which always finishes: the
+// backfill completes with every record counted once (yve1.68).
+func TestRollupBackfillChunkOverBudget_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateAnalytics(t, db)
+		old := rollNow.Truncate(time.Hour).Add(-2 * 24 * time.Hour)
+		seedChatRecords(t, db, 3, old, readBatch+100)
+		seedProxyLogs(t, db, 3, old, logReadBatch+100)
+		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+		defer cancel()
+		r := testRoller(db, config.PerformanceConfig{RetentionDays: 3})
+		r.backfillBudget = time.Nanosecond
+		var st models.PerformanceRollupState
+		for i := 0; i < 200 && st.BackfillDoneAt == nil; i++ {
+			require.NoError(t, r.Cycle(ctx))
+			require.NoError(t, db.First(&st, models.PerformanceRollupStateID).Error)
+		}
+		require.NotNil(t, st.BackfillDoneAt)
+		assert.Equal(t, time.Hour, r.chunk, "6 h, 3 h, then 1 h")
+		var requests, attempts int64
+		for _, row := range rollups(t, db) {
+			requests += row.Requests
+			attempts += row.Attempts
+		}
+		assert.Equal(t, int64(readBatch+100), requests)
+		assert.Equal(t, int64(logReadBatch+100), attempts)
 	})
 }

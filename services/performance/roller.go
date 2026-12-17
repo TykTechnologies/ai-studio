@@ -37,6 +37,8 @@ const (
 	defaultBackfillBudget = 20 * time.Second
 	// readBatch is how many chat records are read at a time.
 	readBatch = 2000
+	// logReadBatch is how many proxy logs one aggregate reads at a time.
+	logReadBatch = 5000
 	// pruneEvery is how often rollups past retention are deleted.
 	pruneEvery = time.Hour
 	// insertBatch bounds one INSERT of rollup rows.
@@ -69,6 +71,9 @@ type Roller struct {
 	// pause is the sleep after each backfill chunk.
 	backfillBudget time.Duration
 	pause          time.Duration
+	// chunk is the backfill's current span: backfillChunk, halved (to
+	// whole hours, at least one) each time a chunk runs past the budget.
+	chunk time.Duration
 
 	// mu serializes cycles.
 	mu sync.Mutex
@@ -97,6 +102,7 @@ func NewRoller(db *gorm.DB, conf config.PerformanceConfig) *Roller {
 		interval:       DefaultRollInterval,
 		backfillBudget: defaultBackfillBudget,
 		pause:          backfillPause,
+		chunk:          backfillChunk,
 	}
 }
 
@@ -287,7 +293,7 @@ func (r *Roller) rollNew(ctx context.Context, st *models.PerformanceRollupState)
 			continue
 		}
 		seen[h] = true
-		if err := r.recompute(ctx, h, h.Add(time.Hour)); err != nil {
+		if err := r.recompute(ctx, h, h.Add(time.Hour), time.Time{}); err != nil {
 			return err
 		}
 	}
@@ -310,7 +316,10 @@ func (r *Roller) rollNew(ctx context.Context, st *models.PerformanceRollupState)
 
 // backfill recomputes the retention backfillChunk at a time, newest first,
 // within the cycle's budget, and marks it done when it reaches the
-// retention.
+// retention. A chunk also gets the budget for itself, checked between two
+// pages: a chunk still reading when it runs out is dropped unwritten, and
+// the chunks are halved from the next cycle on, so the backfill still moves on
+// a busy install. A one-hour chunk always runs to its end.
 func (r *Roller) backfill(ctx context.Context, st *models.PerformanceRollupState, now time.Time, budget time.Duration) error {
 	if st.BackfillDoneAt != nil || st.BackfillFrom == nil {
 		return nil
@@ -326,11 +335,26 @@ func (r *Roller) backfill(ctx context.Context, st *models.PerformanceRollupState
 			logger.Log.Info().Msg("Performance rollups: backfill complete")
 			return db.Model(st).Updates(map[string]any{"backfill_done_at": done, "updated_at": done}).Error
 		}
-		from := to.Add(-backfillChunk)
+		chunk := r.chunk
+		if chunk <= 0 {
+			chunk = backfillChunk
+		}
+		from := to.Add(-chunk)
 		if from.Before(limit) {
 			from = limit
 		}
-		if err := r.recompute(ctx, from, to); err != nil {
+		// A chunk starts only with budget left, and may itself take up
+		// to the budget: one cycle takes less than twice the budget.
+		var deadline time.Time
+		if budget > 0 && chunk > time.Hour {
+			deadline = time.Now().Add(budget)
+		}
+		if err := r.recompute(ctx, from, to, deadline); err != nil {
+			if errors.Is(err, errOverBudget) {
+				r.chunk = max(chunk/time.Hour/2, 1) * time.Hour
+				logger.Log.Info().Dur("chunk", r.chunk).Msg("Performance rollups: backfill chunk over the cycle's budget, halving it")
+				return nil
+			}
 			return err
 		}
 		st.BackfillFrom = &from

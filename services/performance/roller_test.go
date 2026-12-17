@@ -254,11 +254,11 @@ func TestRollupIdempotent_Postgres(t *testing.T) {
 		require.Len(t, first, 1, "the error is the model's, by requested_model")
 
 		for i := 0; i < 3; i++ {
-			require.NoError(t, r.recompute(ctx, h, h.Add(time.Hour)))
+			require.NoError(t, r.recompute(ctx, h, h.Add(time.Hour), time.Time{}))
 		}
 		other := testRoller(db, config.PerformanceConfig{})
 		require.NoError(t, other.Cycle(ctx))
-		require.NoError(t, other.recompute(ctx, h, h.Add(time.Hour)))
+		require.NoError(t, other.recompute(ctx, h, h.Add(time.Hour), time.Time{}))
 		again := rollups(t, db)
 		require.Len(t, again, 1)
 		for k, v := range first {
