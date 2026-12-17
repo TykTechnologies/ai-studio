@@ -19,7 +19,7 @@ jobs:
     # Reserve five minutes for setup and cleanup outside the 30-minute review.
     timeout-minutes: 35
     steps:
-      - uses: probelabs/visor/prepare@4c8c2a6e99053ffa6243c41c9e3e67bfbecd8413 # Visor review pilot
+      - uses: probelabs/visor/prepare@3d83755e792126381767f763c14002892a7b7bc3 # Visor review pilot
         id: review
         with:
           provider: ${{ vars.VISOR_PROVIDER || 'tyk-bedrock' }}
@@ -41,7 +41,7 @@ jobs:
         if: steps.review.outputs.allowed == 'true'
         run: |
           printf '\n# Visor - generated files\ndocs/swagger/\n' >> .gitignore
-      - uses: probelabs/visor@4c8c2a6e99053ffa6243c41c9e3e67bfbecd8413 # Visor review pilot
+      - uses: probelabs/visor@3d83755e792126381767f763c14002892a7b7bc3 # Visor review pilot
         if: steps.review.outputs.allowed == 'true'
         timeout-minutes: 30
         with:
@@ -53,8 +53,6 @@ jobs:
           installation-id: ${{ secrets.PROBE_APP_INSTALLATION_ID }}
         env:
           VISOR_REVIEW_METRICS: 'true'
-          # Pilot only. Public encryption key for this branch, remove before merge.
-          VISOR_TRACE_PUBLIC_KEY: ${{ github.head_ref == 'codex/visor-review-pilot' && github.actor == 'buger' && github.event.pull_request.head.repo.full_name == 'TykTechnologies/ai-studio' && 'MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAx5pMom8u+DEZ2F31H/OrIQCNq0ajuURWgAaBc8F3gF/BXMNbGNdUOgCdiBhmaS0dESWqGxtwp80JQkm5UnOr0LNU+2tu73ZmxErb2WjY/b6XRxaAS/pN4gBBdPVLKkASzsYXW6hwA2RleKYOfWDEfuIQKVxFXXehWvYMhZNSS7ne1kmlEHLfFps1WZAZ9d9/golS4Cz9mS9KdMm+M2gG7fzlVuiZGQ7gDgS4TE6Eim+GawaNLoAnQ9R5PF8ejzbwMb9SNmdirwwRPEXpmwsbZP1NnkcgrIzusNKbc1U6jOwmaGjfWwFCbqYBEnaaXPIgYXy0yFxFVznk32AwI0etgyV0Iu+qjZOT0IwGJLIuiNyEBrnpyWQhgSBtQpskRbG8ewV0UAmyOqBSro1/ekBpTDbCXWgXynKQ4NKRoh+xLc6NNnnOpjcmufG78RPlJWiIlJpLboKlz1fNMwCCaYmedDE1HcUIq+RNbKFQeoHydiqjfZFu18LW/mPrTI18S/JDAgMBAAE=' || '' }}
           VISOR_API_KEY: >-
             ${{ ((vars.VISOR_PROVIDER || 'tyk-bedrock') == 'tyk-bedrock' && secrets.VISOR_TYK_APP_KEY) ||
                 (vars.VISOR_PROVIDER == 'bedrock' && secrets.VISOR_BEDROCK_API_KEY) ||
@@ -79,12 +77,3 @@ jobs:
           # .gitignore edit above. Off, the checks read the checkout, which
           # is the PR merged into main.
           VISOR_WORKSPACE_ENABLED: 'false'
-
-      - name: Save encrypted pilot evidence
-        if: ${{ !cancelled() && github.head_ref == 'codex/visor-review-pilot' && github.actor == 'buger' && github.event.pull_request.head.repo.full_name == 'TykTechnologies/ai-studio' && steps.review.outputs.allowed == 'true' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: visor-trace-${{ github.run_id }}
-          path: ${{ runner.temp }}/visor-tool-trace.enc
-          retention-days: 1
-          if-no-files-found: warn
