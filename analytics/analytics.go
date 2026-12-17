@@ -58,6 +58,10 @@ func stampIdentity(ctx context.Context, log *models.ProxyLog, rec *models.LLMCha
 			if log == nil && !rec.AnalyticsIdentity.Recorded() {
 				rec.AnalyticsIdentity = models.NewAnalyticsIdentity(&id.IdentityContext)
 			}
+			if log == nil && rec.Identity == nil {
+				ic := id.IdentityContext
+				rec.Identity = &ic
+			}
 		}
 	}
 	if log != nil {

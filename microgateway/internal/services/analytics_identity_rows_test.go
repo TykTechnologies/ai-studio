@@ -7,6 +7,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -89,4 +90,17 @@ func TestAnalyticsRowsKeepTheRecordIdentity(t *testing.T) {
 		require.Len(t, events, 1)
 		assertRowIdentity(t, events[0])
 	})
+}
+
+// A standalone chat record (a guardrail judge's call) hands its identity
+// to the data collection plugins, so the hub's copy has it too.
+func TestStandaloneAnalyticsDataCarriesTheIdentity(t *testing.T) {
+	ic := &authidentity.IdentityContext{AppID: 7, AgentID: "7"}
+	data := standaloneAnalyticsData(&models.LLMChatRecord{
+		AppID: 7, OnBehalfOf: "alice", ActingAgent: "agent-1", Identity: ic,
+	}, "req-1")
+	assert.Equal(t, "alice", data.OnBehalfOf)
+	assert.Equal(t, "agent-1", data.ActingAgent)
+	assert.Same(t, ic, data.Identity)
+	assert.Equal(t, "req-1", data.RequestID)
 }

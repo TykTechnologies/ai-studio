@@ -92,6 +92,10 @@ type LLMChatRecord struct {
 	// or azp). UserID stays the App owner. Audit only.
 	OnBehalfOf  string `gorm:"size:255"`
 	ActingAgent string `gorm:"size:255"`
+	// Identity is the request's identity context for a chat record recorded
+	// without a proxy log (a guardrail judge's call on the edge), carried to
+	// the edge pulse; not stored itself (AnalyticsIdentity is).
+	Identity *authidentity.IdentityContext `gorm:"-" json:"-"`
 	// AnalyticsIdentity is the rest of the request's identity (contract
 	// section 9).
 	AnalyticsIdentity

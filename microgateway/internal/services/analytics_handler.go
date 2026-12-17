@@ -378,35 +378,7 @@ func (h *MicrogatewaAnalyticsHandler) RecordChatRecord(_ context.Context, record
 
 	// Execute analytics data collection plugins
 	if h.pluginManager != nil {
-		analyticsData := &interfaces.AnalyticsData{
-			LLMID:                  record.LLMID,
-			ModelName:              record.Name,
-			Vendor:                 record.Vendor,
-			PromptTokens:           record.PromptTokens,
-			ResponseTokens:         record.ResponseTokens,
-			TotalTokens:            record.TotalTokens,
-			CacheWritePromptTokens: record.CacheWritePromptTokens,
-			CacheReadPromptTokens:  record.CacheReadPromptTokens,
-			CacheWrite1hPromptTokens: record.CacheWrite1hPromptTokens,
-			Cost:                   record.Cost,
-			Currency:               record.Currency,
-			AppID:                  record.AppID,
-			UserID:                 record.UserID,
-			Timestamp:              record.TimeStamp,
-			ToolCalls:              record.ToolCalls,
-			Choices:                record.Choices,
-			TotalTimeMS:            record.TotalTimeMS,
-			RequestID:              requestID,
-			StatusCode:             200, // Standalone chat interactions are successful by definition
-			RequestKind:            string(record.RequestKind),
-			DecisionQuestions:      record.DecisionQuestions,
-			DecisionRefusals:       record.DecisionRefusals,
-			ServiceTier:            record.ServiceTier,
-			RequestedModel:         record.RequestedModel,
-			PriceMultiplier:        record.PriceMultiplier,
-			InteractionType:        string(record.InteractionType),
-			Performance:            performanceOf(nil, record),
-		}
+		analyticsData := standaloneAnalyticsData(record, requestID)
 
 		// Execute analytics plugins
 		if err := h.pluginManager.ExecuteDataCollectionPlugins("analytics", analyticsData); err != nil {
@@ -523,6 +495,45 @@ func (h *MicrogatewaAnalyticsHandler) eventFromProxyLog(proxyLog *models.ProxyLo
 	event.GatewayRequestID = proxyLog.RequestID
 	event.ClientRequestID = proxyLog.ClientRequestID
 	return event
+}
+
+// standaloneAnalyticsData is what the data collection plugins (the hub
+// pulse among them) get for a chat record recorded without a proxy log.
+func standaloneAnalyticsData(record *models.LLMChatRecord, requestID string) *interfaces.AnalyticsData {
+	return &interfaces.AnalyticsData{
+		LLMID:                  record.LLMID,
+		ModelName:              record.Name,
+		Vendor:                 record.Vendor,
+		PromptTokens:           record.PromptTokens,
+		ResponseTokens:         record.ResponseTokens,
+		TotalTokens:            record.TotalTokens,
+		CacheWritePromptTokens: record.CacheWritePromptTokens,
+		CacheReadPromptTokens:  record.CacheReadPromptTokens,
+		CacheWrite1hPromptTokens: record.CacheWrite1hPromptTokens,
+		Cost:                   record.Cost,
+		Currency:               record.Currency,
+		AppID:                  record.AppID,
+		UserID:                 record.UserID,
+		Timestamp:              record.TimeStamp,
+		ToolCalls:              record.ToolCalls,
+		Choices:                record.Choices,
+		TotalTimeMS:            record.TotalTimeMS,
+		RequestID:              requestID,
+		StatusCode:             200, // Standalone chat interactions are successful by definition
+		RequestKind:            string(record.RequestKind),
+		DecisionQuestions:      record.DecisionQuestions,
+		DecisionRefusals:       record.DecisionRefusals,
+		ServiceTier:            record.ServiceTier,
+		RequestedModel:         record.RequestedModel,
+		PriceMultiplier:        record.PriceMultiplier,
+		InteractionType:        string(record.InteractionType),
+		Performance:            performanceOf(nil, record),
+		// The request's identity (a guardrail judge's call carries the
+		// judged request's), as RecordExchange forwards it.
+		OnBehalfOf:  record.OnBehalfOf,
+		ActingAgent: record.ActingAgent,
+		Identity:    record.Identity,
+	}
 }
 
 // applyChatRecord fills the row's parsed usage from the chat record. The chat

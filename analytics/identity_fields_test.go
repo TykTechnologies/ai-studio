@@ -114,6 +114,8 @@ func TestRecordChatRecord_IdentityFields(t *testing.T) {
 	RecordChatRecord(identityCtx(authidentity.IdentityContext{AppID: 7, AgentID: "7", CredentialType: authidentity.CredentialAppSecret}), rec)
 	require.NotNil(t, rec.AgentID)
 	assert.Equal(t, uint(7), *rec.AgentID)
+	require.NotNil(t, rec.Identity, "the context travels with it to the edge pulse")
+	assert.Equal(t, "7", rec.Identity.AgentID)
 }
 
 // on_behalf_of and acting_agent have no length limit in a token: they are
