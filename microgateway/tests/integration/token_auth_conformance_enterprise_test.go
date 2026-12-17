@@ -707,7 +707,9 @@ func TestTokenAuthConformance(t *testing.T) {
 			{"expired beyond the 30 s leeway", "expired", "main", main.token(map[string]any{"exp": time.Now().Add(-45 * time.Second).Unix()})},
 			{"not yet valid", "not_yet_valid", "main", main.token(map[string]any{"nbf": time.Now().Add(time.Hour).Unix()})},
 			{"required claim differs", "claim_mismatch", "main", main.token(map[string]any{"env": "dev"})},
-			{"unbound client", "unknown_client", "main", main.token(map[string]any{"azp": "client-z"})},
+			// The subject is the client: no user subject (R12 answers a
+			// verified user subject with subject_not_provisioned instead).
+			{"unbound client", "unknown_client", "main", main.token(map[string]any{"azp": "client-z", "sub": "client-z"})},
 			{"awaiting approval", "pending_approval", "main", main.token(map[string]any{"azp": "client-pending", "permissions": []string{"support"}})},
 			{"inactive App", "app_inactive", "main", main.token(map[string]any{"azp": "client-off"})},
 			{"JWKS unreachable, nothing cached", "jwks_unavailable", "down", e.idps[confIssuerDown].token(nil)},

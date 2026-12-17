@@ -255,7 +255,9 @@ func TestTokenAuth_EndToEnd(t *testing.T) {
 	refused := map[string]string{
 		"expired":        idp.token(t, map[string]any{"exp": time.Now().Add(-time.Hour).Unix(), "iat": time.Now().Add(-2 * time.Hour).Unix()}),
 		"wrong audience": idp.token(t, map[string]any{"aud": "api://other"}),
-		"unbound client": idp.token(t, map[string]any{"azp": "client-z"}),
+		// The subject is the client: no user subject, so unknown_client
+		// (a verified user subject is subject_not_provisioned, R12).
+		"unbound client": idp.token(t, map[string]any{"azp": "client-z", "sub": "client-z"}),
 		"inactive App":   idp.token(t, map[string]any{"azp": "client-off"}),
 		"tampered":       valid[:len(valid)-4] + "AAAA",
 		"App key":        tokenAuthAppKey,
@@ -270,6 +272,16 @@ func TestTokenAuth_EndToEnd(t *testing.T) {
 			assert.Equal(t, before, edge.backend.GetRequestCount(), "nothing went upstream")
 		})
 	}
+
+	// Contract R12 (znqr.27): an unbound client whose token has a verified
+	// user subject with no user on the edge is refused as not provisioned.
+	t.Run("refuses: unbound client, unlinked user subject", func(t *testing.T) {
+		before := edge.backend.GetRequestCount()
+		status, body := gatewayPost(t, edge.baseURL+"/llm/rest/tok-only/v1/chat/completions", idp.token(t, map[string]any{"azp": "client-z"}), chat)
+		assert.Equal(t, http.StatusForbidden, status, "%s", body)
+		assert.Contains(t, string(body), "subject_not_provisioned")
+		assert.Equal(t, before, edge.backend.GetRequestCount(), "nothing went upstream")
+	})
 
 	t.Run("an endpoint that accepts App keys serves both", func(t *testing.T) {
 		for _, credential := range []string{tokenAuthAppKey, valid} {
