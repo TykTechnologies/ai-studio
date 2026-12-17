@@ -2,6 +2,7 @@ package performance
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -59,9 +60,16 @@ type logCounts struct {
 	Timeouts       int64
 }
 
+// errOverBudget is recompute's answer when its deadline passed between two
+// pages: nothing of the window was written.
+var errOverBudget = errors.New("performance rollups: over the cycle's budget")
+
 // recompute replaces the rollups of the hours in [from, to) with the chat
-// records and proxy logs in them, in one transaction.
-func (r *Roller) recompute(ctx context.Context, from, to time.Time) error {
+// records and proxy logs in them, in one transaction. The reads are paged
+// (forEachChatBatch, forEachLogPage), so no statement reads more than a
+// page; with a non-zero deadline, a read that is still going when it
+// passes stops between two pages with errOverBudget and writes nothing.
+func (r *Roller) recompute(ctx context.Context, from, to, deadline time.Time) error {
 	db := r.db.WithContext(ctx)
 	rows := map[rollupKey]*models.PerformanceRollupHour{}
 	row := func(k rollupKey) *models.PerformanceRollupHour {
@@ -76,7 +84,7 @@ func (r *Roller) recompute(ctx context.Context, from, to time.Time) error {
 		return p
 	}
 
-	err := forEachChatBatch(db, from, to, readBatch, func(batch []chatRow) {
+	err := forEachChatBatch(db, from, to, readBatch, deadline, func(batch []chatRow) {
 		for i := range batch {
 			c := &batch[i]
 			k := rollupKey{llmID: c.LLMID, model: clipName(c.Name), hour: c.TimeStamp.UTC().Truncate(time.Hour), streaming: c.Streaming != nil && *c.Streaming}
@@ -88,8 +96,23 @@ func (r *Roller) recompute(ctx context.Context, from, to time.Time) error {
 	}
 
 	var counts []logCounts
-	if err := logQuery(db, from, to).Scan(&counts).Error; err != nil {
-		return fmt.Errorf("rolling up proxy log errors: %w", err)
+	var routed []routerCounts
+	err = forEachLogPage(db, from, to, logReadBatch, deadline, func(page *gorm.DB) error {
+		var c []logCounts
+		if err := logQuery(db, page).Scan(&c).Error; err != nil {
+			return fmt.Errorf("rolling up proxy log errors: %w", err)
+		}
+		var rc []routerCounts
+		if err := routerQuery(db, page).Scan(&rc).Error; err != nil {
+			return fmt.Errorf("rolling up router attempts: %w", err)
+		}
+		// Pages are added up below: a key in two pages adds its counts.
+		counts = append(counts, c...)
+		routed = append(routed, rc...)
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	for _, c := range counts {
 		h, err := parseHourBucket(c.Hour)
@@ -113,10 +136,6 @@ func (r *Roller) recompute(ctx context.Context, from, to time.Time) error {
 		out = append(out, *p)
 	}
 
-	var routed []routerCounts
-	if err := routerQuery(db, from, to).Scan(&routed).Error; err != nil {
-		return fmt.Errorf("rolling up router attempts: %w", err)
-	}
 	// Clipping can make two keys one: their counts are added. A row whose
 	// router could not be told (routerIDSQL) is left out.
 	byRouter := map[models.PerformanceRouterHour]*models.PerformanceRouterHour{}
@@ -242,8 +261,9 @@ func chatQuery(db *gorm.DB, from, to time.Time) *gorm.DB {
 // window (9.5 s for a 6-hour backfill window 7 days back). On SQLite,
 // where time_stamp is text that may carry different UTC offsets, the key
 // is id. The key strictly increases from page to page, or the read fails,
-// so the loop always ends.
-func forEachChatBatch(db *gorm.DB, from, to time.Time, size int, fn func([]chatRow)) error {
+// so the loop always ends. With a non-zero deadline it stops between two
+// pages once the deadline has passed, with errOverBudget.
+func forEachChatBatch(db *gorm.DB, from, to time.Time, size int, deadline time.Time, fn func([]chatRow)) error {
 	byTime := db.Dialector.Name() == "postgres"
 	order := "id"
 	if byTime {
@@ -273,6 +293,9 @@ func forEachChatBatch(db *gorm.DB, from, to time.Time, size int, fn func([]chatR
 		fn(batch)
 		if len(batch) < size {
 			return nil
+		}
+		if !deadline.IsZero() && time.Now().After(deadline) {
+			return errOverBudget
 		}
 		last = &next
 	}
@@ -345,22 +368,28 @@ func nativeSQL(db *gorm.DB) string {
 // requested_model (older rows, an older edge) an error with no chat record
 // outside a router has the model "" and counts only in the LLM's totals;
 // model_name is no use, as on the embedded gateway it is the LLM's name.
-const logModelSQL = "COALESCE(NULLIF((SELECT MIN(c.name) FROM llm_chat_records c WHERE proxy_logs.request_id <> '' " +
-	"AND c.request_id = proxy_logs.request_id AND c.llm_id = proxy_logs.llm_id AND c.deleted_at IS NULL), ''), " +
+//
+// (request id, LLM) is not unique in llm_chat_records: a guardrail judge
+// call records its usage under the judge LLM with the judged request's id
+// (both match when the judge LLM served the request), and a failover chain
+// naming the same LLM twice writes a record per answering attempt. So, as
+// the proxy log latency join (TAS-135 LP11), judge records
+// are left out and the latest of the rest by id is taken: never the judge's
+// model, the same answer every time, and a few index rows per lookup.
+const logModelSQL = "COALESCE(NULLIF((SELECT c.name FROM llm_chat_records c WHERE proxy_logs.request_id <> '' " +
+	"AND c.request_id = proxy_logs.request_id AND c.llm_id = proxy_logs.llm_id AND c.deleted_at IS NULL " +
+	"AND (c.interaction_type IS NULL OR c.interaction_type <> '" + string(models.GuardrailJudgeInteraction) + "') " +
+	"ORDER BY c.id DESC LIMIT 1), ''), " +
 	"NULLIF(proxy_logs.requested_model, ''), NULLIF(proxy_logs.route_target_model, ''), '')"
 
 // logQuery counts the proxy log attempts and provider errors per LLM,
-// model and hour in [from, to).
-func logQuery(db *gorm.DB, from, to time.Time) *gorm.DB {
-	q := db.Model(&models.ProxyLog{})
-	if db.Dialector.Name() != "postgres" {
-		q = db.Unscoped().Model(&models.ProxyLog{}).Where("+proxy_logs.deleted_at IS NULL")
-	}
-	return q.Select(hourBucketSQL(db)+" AS hour, llm_id, "+logModelSQL+" AS model, COUNT(*) AS attempts, "+
-		"SUM(CASE WHEN response_code >= 400 THEN 1 ELSE 0 END) AS provider_errors, "+
-		"SUM(CASE WHEN response_code = 429 THEN 1 ELSE 0 END) AS rate_limited, "+
-		"SUM(CASE WHEN response_code = 504 THEN 1 ELSE 0 END) AS timeouts").
-		Where(hourRangeSQL(db), hourRangeArgs(db, from, to)...).
+// model and hour of page (one of forEachLogPage's pages).
+func logQuery(db *gorm.DB, page *gorm.DB) *gorm.DB {
+	return db.Table("(?) AS proxy_logs", page).
+		Select(hourBucketSQL(db) + " AS hour, llm_id, " + logModelSQL + " AS model, COUNT(*) AS attempts, " +
+			"SUM(CASE WHEN response_code >= 400 THEN 1 ELSE 0 END) AS provider_errors, " +
+			"SUM(CASE WHEN response_code = 429 THEN 1 ELSE 0 END) AS rate_limited, " +
+			"SUM(CASE WHEN response_code = 504 THEN 1 ELSE 0 END) AS timeouts").
 		Where("llm_id > 0 AND " + refusalSQL + " = 0 AND " + nativeSQL(db) + " = 0").
 		Group("1, 2, 3")
 }
@@ -377,18 +406,95 @@ const routerIDSQL = "COALESCE(proxy_logs.router_id, CASE proxy_logs.router_kind 
 	"END)"
 
 // routerQuery counts the attempts routers sent per router, LLM, model and
-// hour in [from, to): the same attempts as logQuery, those addressed to a
-// router. The model is the attempt's (logModelSQL), so it matches the
-// target's performance_rollup_hours row.
-func routerQuery(db *gorm.DB, from, to time.Time) *gorm.DB {
-	q := db.Model(&models.ProxyLog{})
-	if db.Dialector.Name() != "postgres" {
-		q = db.Unscoped().Model(&models.ProxyLog{}).Where("+proxy_logs.deleted_at IS NULL")
-	}
-	return q.Select(hourBucketSQL(db)+" AS hour, router_kind, "+routerIDSQL+" AS router_id, llm_id, "+logModelSQL+" AS model, "+
-		"COUNT(*) AS attempts, SUM(CASE WHEN response_code >= 400 THEN 1 ELSE 0 END) AS provider_errors").
-		Where(hourRangeSQL(db), hourRangeArgs(db, from, to)...).
+// hour of page (one of forEachLogPage's pages): the same attempts as
+// logQuery, those addressed to a router. The model is the attempt's
+// (logModelSQL), so it matches the target's performance_rollup_hours row.
+func routerQuery(db *gorm.DB, page *gorm.DB) *gorm.DB {
+	return db.Table("(?) AS proxy_logs", page).
+		Select(hourBucketSQL(db) + " AS hour, router_kind, " + routerIDSQL + " AS router_id, llm_id, " + logModelSQL + " AS model, " +
+			"COUNT(*) AS attempts, SUM(CASE WHEN response_code >= 400 THEN 1 ELSE 0 END) AS provider_errors").
 		Where("llm_id > 0 AND COALESCE(router_kind, '') <> '' AND (proxy_logs.router_id IS NOT NULL OR COALESCE(router_slug, '') <> '') AND " +
 			refusalSQL + " = 0 AND " + nativeSQL(db) + " = 0").
 		Group("1, 2, 3, 4, 5")
+}
+
+// logKey is a proxy log's paging key.
+type logKey struct {
+	ID        uint
+	TimeStamp time.Time
+}
+
+// logPages is the proxy logs in the hours [from, to) after the key after
+// (nil: from the first) up to and including upTo (nil: to the last), in
+// paging order: on Postgres (time_stamp, id), on
+// SQLite id (as forEachChatBatch). The caller adds the LIMIT.
+func logPages(db *gorm.DB, from, to time.Time, after, upTo *logKey) *gorm.DB {
+	byTime := db.Dialector.Name() == "postgres"
+	q := db.Table("proxy_logs").Where("proxy_logs.deleted_at IS NULL")
+	order := "proxy_logs.id"
+	if !byTime {
+		q = db.Table("proxy_logs").Where("+proxy_logs.deleted_at IS NULL")
+	} else {
+		order = "proxy_logs.time_stamp, proxy_logs.id"
+	}
+	q = q.Where(hourRangeSQL(db), hourRangeArgs(db, from, to)...)
+	if after != nil {
+		if byTime {
+			q = q.Where("proxy_logs.time_stamp >= ? AND (proxy_logs.time_stamp > ? OR proxy_logs.id > ?)", after.TimeStamp, after.TimeStamp, after.ID)
+		} else {
+			q = q.Where("proxy_logs.id > ?", after.ID)
+		}
+	}
+	if upTo != nil {
+		if byTime {
+			q = q.Where("proxy_logs.time_stamp <= ? AND (proxy_logs.time_stamp < ? OR proxy_logs.id <= ?)", upTo.TimeStamp, upTo.TimeStamp, upTo.ID)
+		} else {
+			q = q.Where("proxy_logs.id <= ?", upTo.ID)
+		}
+	}
+	return q.Order(order)
+}
+
+// forEachLogPage hands fn the proxy logs in the hours [from, to) a page of
+// at most size rows at a time, as a subquery for logQuery and routerQuery,
+// so each aggregate reads one page (TAS-135 yve1.68). A page is the next
+// size rows in paging order (logPages): its last key is read first, then
+// the page is the rows up to it, still with ORDER BY and a LIMIT, which only
+// an index on time_stamp can serve in order. The LIMIT (twice the page) only
+// keeps that plan: rows written into the page between the two reads are
+// still in it. Aggregating the whole window
+// in one statement left the plan to the row estimate, which the refusal
+// and native batch filters make tiny: on a window past the last ANALYZE,
+// Postgres walked all of idx_proxy_logs_app_time (424 s on 10M rows).
+// The key strictly increases from page to page, so the loop always ends.
+// With a non-zero deadline it stops between two pages once the deadline
+// has passed, with errOverBudget.
+func forEachLogPage(db *gorm.DB, from, to time.Time, size int, deadline time.Time, fn func(page *gorm.DB) error) error {
+	var after *logKey
+	for {
+		var ends []logKey
+		if err := logPages(db, from, to, after, nil).Select("proxy_logs.id, proxy_logs.time_stamp").
+			Offset(size - 1).Limit(1).Scan(&ends).Error; err != nil {
+			return fmt.Errorf("paging proxy logs: %w", err)
+		}
+		var upTo *logKey
+		if len(ends) > 0 {
+			upTo = &ends[0]
+		}
+		if err := fn(logPages(db, from, to, after, upTo).Select("proxy_logs.*").Limit(2 * size)); err != nil {
+			return err
+		}
+		if upTo == nil {
+			// Fewer than size rows were left: that page was the last.
+			return nil
+		}
+		end := *upTo
+		if after != nil && end.ID == after.ID && end.TimeStamp.Equal(after.TimeStamp) {
+			return fmt.Errorf("proxy log page did not advance (id %d)", end.ID)
+		}
+		if !deadline.IsZero() && time.Now().After(deadline) {
+			return errOverBudget
+		}
+		after = &end
+	}
 }
