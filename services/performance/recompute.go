@@ -368,8 +368,18 @@ func nativeSQL(db *gorm.DB) string {
 // requested_model (older rows, an older edge) an error with no chat record
 // outside a router has the model "" and counts only in the LLM's totals;
 // model_name is no use, as on the embedded gateway it is the LLM's name.
-const logModelSQL = "COALESCE(NULLIF((SELECT MIN(c.name) FROM llm_chat_records c WHERE proxy_logs.request_id <> '' " +
-	"AND c.request_id = proxy_logs.request_id AND c.llm_id = proxy_logs.llm_id AND c.deleted_at IS NULL), ''), " +
+//
+// (request id, LLM) is not unique in llm_chat_records: a guardrail judge
+// call records its usage under the judge LLM with the judged request's id
+// (both match when the judge LLM served the request), and a failover chain
+// naming the same LLM twice writes a record per answering attempt. So, as
+// the proxy log latency join (TAS-135 LP11), judge records
+// are left out and the latest of the rest by id is taken: never the judge's
+// model, the same answer every time, and a few index rows per lookup.
+const logModelSQL = "COALESCE(NULLIF((SELECT c.name FROM llm_chat_records c WHERE proxy_logs.request_id <> '' " +
+	"AND c.request_id = proxy_logs.request_id AND c.llm_id = proxy_logs.llm_id AND c.deleted_at IS NULL " +
+	"AND (c.interaction_type IS NULL OR c.interaction_type <> '" + string(models.GuardrailJudgeInteraction) + "') " +
+	"ORDER BY c.id DESC LIMIT 1), ''), " +
 	"NULLIF(proxy_logs.requested_model, ''), NULLIF(proxy_logs.route_target_model, ''), '')"
 
 // logQuery counts the proxy log attempts and provider errors per LLM,

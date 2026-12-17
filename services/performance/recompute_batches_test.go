@@ -248,3 +248,38 @@ func TestRollupBackfillChunkOverBudget_Postgres(t *testing.T) {
 		assert.Equal(t, int64(logReadBatch+100), attempts)
 	})
 }
+
+// A proxy log's model comes from its attempt's chat record: never from a
+// guardrail judge record that shares the request id and LLM, and, of
+// several records (a failover chain naming the LLM twice), the latest.
+func TestRollupLogModelSkipsJudgeTakesLatest_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		migrateAnalytics(t, db)
+		hour := rollNow.Truncate(time.Hour).Add(-time.Hour)
+		at := hour.Add(5 * time.Minute)
+		judge := models.GuardrailJudgeInteraction
+		recs := []models.LLMChatRecord{
+			{Name: "older", LLMID: 1, RequestID: "req-a", TimeStamp: at},
+			{Name: "newer", LLMID: 1, RequestID: "req-a", TimeStamp: at},
+			{Name: "judge-model", LLMID: 1, RequestID: "req-a", TimeStamp: at, InteractionType: judge},
+			{Name: "judge-model", LLMID: 1, RequestID: "req-b", TimeStamp: at, InteractionType: judge},
+		}
+		for i := range recs {
+			require.NoError(t, db.Create(&recs[i]).Error)
+		}
+		logs := []models.ProxyLog{
+			{LLMID: 1, RequestID: "req-a", RequestedModel: str("requested"), TimeStamp: at, ResponseCode: 500, RequestBody: "{}"},
+			{LLMID: 1, RequestID: "req-b", RequestedModel: str("requested"), TimeStamp: at, ResponseCode: 500, RequestBody: "{}"},
+		}
+		require.NoError(t, db.Create(&logs).Error)
+		require.NoError(t, testRoller(db, config.PerformanceConfig{}).recompute(context.Background(), hour, hour.Add(time.Hour), time.Time{}))
+		attempts := map[string]int64{}
+		for k, r := range rollups(t, db) {
+			if r.Attempts > 0 {
+				attempts[k.model] += r.Attempts
+			}
+		}
+		assert.Equal(t, map[string]int64{"newer": 1, "requested": 1}, attempts,
+			"req-a: the latest non-judge record; req-b: only a judge record, so the requested model")
+	})
+}
