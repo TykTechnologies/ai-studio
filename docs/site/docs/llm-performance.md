@@ -21,16 +21,16 @@ The **Models in use** table gains TTFT, output speed, end-to-end and error rate 
 
 The current provider is highlighted, and the best value in each column is marked. Provider TTFT is compared rather than TTFT, so one provider's filters and plugins don't skew the comparison.
 
-**Slowest requests** (provider page): **View slowest requests**, under the Performance cards, opens the page's **Proxy Logs** on the same period, slowest first. The Proxy Logs table has a **Latency** column you can sort: each attempt's end-to-end latency, with its TTFT below it on streamed requests. An attempt without a chat record, such as a failed failover attempt or a refusal, shows "–" rather than 0 and sorts last. Both need read access to proxy logs.
+**Slowest requests** (provider page): **View slowest requests**, under the percentile selector at the top of the Performance section, opens the page's **Proxy Logs** on the same period, slowest first. The Proxy Logs table has a **Latency** column you can sort: each attempt's end-to-end latency, with its TTFT below it on streamed requests. An attempt without a chat record, such as a failed failover attempt or a refusal, shows "–" rather than 0 and sorts last. Both need read access to proxy logs.
 
 **Model router page** (Enterprise; open a router under **Model routers**): the **Target performance** table shows, for each target in the router's pools:
 - its weight and its share of the router's traffic in the period, so you can see how the traffic was actually spread;
 - the requests, provider TTFT and end-to-end latency of the target (model provider and model) over all its traffic, not only the router's;
 - the error rate of the router's attempts to that target. Only provider errors count (status 400 or above, or an upstream timeout); requests the gateway refused don't.
 
-Inactive targets are marked **Inactive**. The table has its own percentile and date range. Click a row to open that provider's Performance section.
+A provider the router sent traffic to in the period but that is no longer in any pool is still listed, as **Not in a pool**, with no weight. Inactive targets are marked **Inactive**. The table has its own percentile and date range. Click a provider's name to open its Performance section.
 
-**Dashboard:** the **Model performance** panel lists every model provider you can read that had traffic in the Dashboard's period, most requests first. It shows requests, provider TTFT, output speed, end-to-end latency and error rate, and you can sort by any of them. It shows the top 10; **Show all** lists the rest. When you open the Dashboard from a link scoped to one LLM, the panel shows only that provider until you clear the scope. Click a row to open that provider's Performance section.
+**Dashboard:** the **Model performance** panel lists every model provider you can read that had traffic in the Dashboard's period, most requests first. It shows requests, provider TTFT, output speed, end-to-end latency and error rate, and you can sort by any of them. It shows the top 10; **Show all** lists the rest. When you open the Dashboard from a link scoped to one LLM, the panel shows only that provider until you clear the scope. Click a provider's name to open its Performance section.
 
 ## Reading the numbers
 

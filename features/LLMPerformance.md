@@ -178,19 +178,20 @@ Shared components are in `ui/admin-frontend/src/admin/components/performance`.
 - The same section, scoped to the model.
 - A "Same model, other providers" table compares provider TTFT, output speed, end-to-end and error rate. The current provider is highlighted, and the best value per column is marked when at least two providers have one. LLMs the user can't read are never listed.
 
-**"View slowest requests"** (provider details only): a link under the Performance section's headline cards, for users who can read proxy logs and only when the period has requests. It sets the page's Proxy Logs to the section's shown range, sorts them slowest first, goes to page 1 and scrolls to them. The Proxy Logs table gains a sortable **Latency** column for the same users: end-to-end latency with TTFT below it for streams, and "–" for an attempt without a chat record (never 0; it sorts last). The column header toggles between newest first and slowest first.
+**"View slowest requests"** (provider details only): a link under the section's percentile selector and retention notes, above the headline cards, for users who can read proxy logs and only when the period has requests. It sets the page's Proxy Logs to the section's shown range, sorts them slowest first, goes to page 1 and scrolls to them. The Proxy Logs table gains a sortable **Latency** column for the same users: end-to-end latency with TTFT below it for streams, and "–" for an attempt without a chat record (never 0; it sorts last). The column header toggles between newest first and slowest first. Slowest first sorts every proxy log of the LLM in the range by its joined latency, with no index to help: about 3 s on Postgres at 3M rows over 35 days (read narrow first, then the page's rows whole; recorded in the epic DESIGN).
 
 **Model router details** (`/admin/model-routers/:id`, Enterprise): a **Target performance** section lists each pool target: model provider, model, pool, weight, share of traffic (the target's share of the router's attempts in the period), requests, and provider TTFT, end-to-end and error rate at the percentile.
 - The error rate is the share of the router's attempts to the target that ended with a provider error (status ≥ 400 or upstream timeout). Gateway refusals are not provider errors.
 - Provider TTFT, end-to-end and requests are the target's (model provider and model) over all its traffic, not only the router's. A caption says so.
+- An LLM the router sent attempts to in the period but that is no longer in any pool is listed too, with "Not in a pool" as its pool and "–" as its weight.
 - Inactive targets carry an "Inactive" chip. A target with no requests at all shows "–", not "Not enough data".
-- The section has its own percentile selector and date range, capped at retention. Rows open the provider's Performance section (`#performance`).
+- The section has its own percentile selector and date range, capped at retention. The provider name links to the provider's Performance section (`#performance`).
 - It is hidden in the Community Edition (402). On 403 it reads "Target performance needs read access to model providers.", on other errors "Target performance could not be loaded."
 
 **Dashboard** (`/admin/dash`, which needs `analytics:read`): a **Model performance** panel lists every model provider the user can read with traffic in the Dashboard's applied range, most requests first: model provider, vendor, requests, and provider TTFT, output speed, end-to-end and error rate at the percentile.
 - Columns sort; values without enough data sort last. It shows the top 10, with "Show all (N)" and "Show top 10".
 - It has its own percentile selector (the same remembered setting) and the retention notes. The Dashboard's `llm_id` deep link scopes it to that provider, with an "LLM #N only" chip to clear the scope.
-- Rows open the provider's Performance section. Users who cannot read model providers (403) don't see the panel at all, heading included.
+- The provider name links to the provider's Performance section. Users who cannot read model providers (403) don't see the panel at all, heading included.
 
 **Display rules:**
 - **Units:** under 1 s as whole ms ("840 ms"), otherwise seconds with two decimals ("2.35 s"). Output speed in whole tokens/sec. Rates as % with one decimal.
