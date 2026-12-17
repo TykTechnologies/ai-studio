@@ -675,6 +675,7 @@ func (s *Service) SetEventBus(bus eventbridge.Bus) {
 			return s.PluginService.ConfigSecretsForCommands(commands)
 		})
 		s.SubscribeResourceInstanceChanges(bus)
+		watchEntitlementChanges(s.DB, s.SystemEvents)
 		logger.Debug("Initialized system event emitter")
 	}
 }

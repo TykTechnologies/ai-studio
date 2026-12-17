@@ -1,0 +1,98 @@
+package services
+
+import (
+	"path/filepath"
+	"strconv"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// TAS-84 znqr.25: every write that can change a user's entitlements
+// publishes TopicEntitlementsChanged, whichever path makes it: group
+// membership (either side), a group's catalogues, a catalogue's contents
+// and routers, deletes. A burst of writes is one event; other writes
+// publish nothing.
+func TestEntitlementChangesPublish(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, models.InitModels(db))
+
+	mk := func(v any) { t.Helper(); require.NoError(t, db.Create(v).Error) }
+	alice := &models.User{Email: "alice@example.test", Name: "Alice"}
+	mk(alice)
+	llm := &models.LLM{Name: "One", Vendor: models.OPENAI}
+	mk(llm)
+	ds := &models.Datasource{Name: "Docs"}
+	mk(ds)
+	tool := &models.Tool{Name: "Search"}
+	mk(tool)
+	mr := &models.ModelRouter{Name: "Router", Slug: "router"}
+	mk(mr)
+	cat := &models.Catalogue{Name: "Main"}
+	mk(cat)
+	dcat := &models.DataCatalogue{Name: "Data"}
+	mk(dcat)
+	tcat := &models.ToolCatalogue{Name: "Tools", Tools: []models.Tool{*tool}}
+	mk(tcat)
+	group := &models.Group{Name: "Engineering"}
+	mk(group)
+
+	bus := eventbridge.NewBus()
+	var events atomic.Int32
+	bus.Subscribe(TopicEntitlementsChanged, func(eventbridge.Event) { events.Add(1) })
+	watchEntitlementChanges(db, NewSystemEventEmitter(bus, "test"))
+
+	// publishes runs write and waits for exactly one event.
+	publishes := func(what string, write func() error) {
+		t.Helper()
+		before := events.Load()
+		require.NoError(t, write(), what)
+		require.Eventually(t, func() bool { return events.Load() == before+1 }, 2*time.Second, 10*time.Millisecond, "%s publishes", what)
+		time.Sleep(2 * entitlementsEmitDelay)
+		assert.Equal(t, before+1, events.Load(), "%s is one event", what)
+	}
+	silent := func(what string, write func() error) {
+		t.Helper()
+		before := events.Load()
+		require.NoError(t, write(), what)
+		time.Sleep(3 * entitlementsEmitDelay)
+		assert.Equal(t, before, events.Load(), "%s publishes nothing", what)
+	}
+
+	publishes("user joins a group", func() error { return group.AddUser(db, alice) })
+	publishes("user leaves a group", func() error { return group.RemoveUser(db, alice) })
+	publishes("user's groups replaced (SSO sync)", func() error {
+		return alice.UpdateGroupMemberships(db, strconv.FormatUint(uint64(group.ID), 10))
+	})
+	publishes("catalogue joins a group", func() error { return group.AddCatalogue(db, cat) })
+	publishes("data catalogue joins a group", func() error { return group.AddDataCatalogue(db, dcat) })
+	publishes("tool catalogue joins a group", func() error { return group.AddToolCatalogue(db, tcat) })
+	publishes("tool catalogue leaves a group", func() error { return group.RemoveToolCatalogue(db, tcat) })
+	publishes("model joins a catalogue", func() error { return cat.AddLLM(db, llm) })
+	publishes("model leaves a catalogue", func() error { return cat.RemoveLLM(db, llm) })
+	publishes("router joins a catalogue", func() error {
+		return db.Model(cat).Association("ModelRouters").Replace([]models.ModelRouter{*mr})
+	})
+	publishes("datasource joins a data catalogue", func() error { return dcat.AddDatasource(db, ds) })
+	publishes("tool leaves a tool catalogue", func() error { return tcat.RemoveTool(db, tool) })
+	publishes("catalogue deleted", func() error { return db.Delete(cat).Error })
+	publishes("group deleted", func() error { return db.Delete(group).Error })
+	publishes("a group saved with members and catalogues", func() error {
+		return db.Create(&models.Group{Name: "Ops", Users: []models.User{*alice}, DataCatalogues: []models.DataCatalogue{*dcat}}).Error
+	})
+
+	// A user saved with its Groups loaded has GORM upsert the memberships
+	// again (ON CONFLICT DO NOTHING), which publishes: a push that finds
+	// nothing changed sends nothing.
+	silent("a user renamed", func() error { return db.Model(&models.User{ID: alice.ID}).Update("name", "Alice A").Error })
+	silent("an LLM renamed", func() error { return db.Model(llm).Update("name", "Uno").Error })
+}

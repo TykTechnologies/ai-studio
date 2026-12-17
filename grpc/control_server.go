@@ -3566,12 +3566,19 @@ var tokenBindingTopics = []string{
 	eventbridge.CredentialChangedTopic,
 	topicUserUpdated, topicUserDeleted,
 	topicTokenAuthChanged,
-	// The links carry each user's entitlements (TAS-84 znqr.25): a group's
-	// members or catalogues changing reaches edges within the push. A
-	// change to a catalogue's contents has no event; the cache's max age
-	// bounds it.
+	// The links carry each user's entitlements (TAS-84 znqr.25): a group,
+	// its members or catalogues, or a catalogue's contents changing reaches
+	// edges within the push. TopicEntitlementsChanged is subscribed to on
+	// its own (entitlementsRecheck).
 	services.TopicGroupCreated, services.TopicGroupUpdated, services.TopicGroupDeleted,
 }
+
+// entitlementsRecheck is how long after TopicEntitlementsChanged the token
+// binding tables are pushed once more: the event is published when the
+// statement runs, which inside a transaction is before the commit, so the
+// first push may read the tables as they were. A push that finds nothing
+// changed sends nothing.
+const entitlementsRecheck = 5 * time.Second
 
 // subscribeToConfigChanges sets up event subscriptions for configuration changes.
 // When any relevant config change occurs, checksums are recomputed for all namespaces.
@@ -3619,6 +3626,10 @@ func (s *ControlServer) subscribeToConfigChanges() {
 	for _, topic := range tokenBindingTopics {
 		s.eventBus.Subscribe(topic, func(eventbridge.Event) { s.tokenBindingsChanged() })
 	}
+	s.eventBus.Subscribe(services.TopicEntitlementsChanged, func(eventbridge.Event) {
+		s.tokenBindingsChanged()
+		time.AfterFunc(entitlementsRecheck, s.tokenBindingsChanged)
+	})
 
 	logger.Log.Info().Int("topic_count", len(configTopics)).Msg("Subscribed to configuration change events for sync status tracking")
 }
