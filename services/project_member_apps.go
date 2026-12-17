@@ -243,11 +243,8 @@ func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool,
 	if !app.ManagedByProject {
 		return fmt.Errorf("%w: App %d is not a member App", projects.ErrConflict, appID)
 	}
-	if active {
-		reason = ""
-		if app.IsAgent() && app.AgentStatus == models.AgentStatusRevoked {
-			return models.ErrAgentRevoked
-		}
+	if active && app.IsAgent() && app.AgentStatus == models.AgentStatusRevoked {
+		return models.ErrAgentRevoked
 	}
 	if app.IsAgent() && app.AgentStatus != models.AgentStatusRevoked {
 		// The agent status goes first when switching off (fail closed:
@@ -259,6 +256,9 @@ func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool,
 		if err := models.SetAgentStatus(s.DB, appID, status); err != nil {
 			return err
 		}
+		// The key switch emits the App (system.app.approved on
+		// reactivation): it carries the new status.
+		app.AgentStatus = status
 	}
 	// resumeAppCredential clears the reason only once the key is back on,
 	// so a refused activation keeps it and can be retried.

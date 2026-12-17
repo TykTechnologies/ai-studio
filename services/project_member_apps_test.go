@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"sync"
 	"testing"
@@ -204,4 +205,49 @@ func TestAgentMemberStatusEmitsAppUpdated(t *testing.T) {
 	assert.Eventually(t, func() bool { return count() == base+2 }, 2*time.Second, 10*time.Millisecond, "reactivate")
 	require.NoError(t, svc.RevokeMemberAgent(ctx, app.ID))
 	assert.Eventually(t, func() bool { return count() == base+3 }, 2*time.Second, 10*time.Millisecond, "revoke")
+}
+
+// Reactivating an agent member emits system.app.approved (its key is
+// switched back on) with the App's new agent status, not the suspended
+// one it was loaded with.
+func TestAgentMemberReactivationEventCarriesActiveStatus(t *testing.T) {
+	svc, db := setupAppTest(t)
+	bus := eventbridge.NewBus()
+	svc.SetEventBus(bus)
+	svc.SystemEvents = NewSystemEventEmitter(bus, "test")
+	var mu sync.Mutex
+	var statuses []string
+	bus.Subscribe(TopicAppApproved, func(ev eventbridge.Event) {
+		var payload struct {
+			Object struct {
+				AgentStatus string `json:"agent_status"`
+			} `json:"object"`
+		}
+		assert.NoError(t, json.Unmarshal(ev.Payload, &payload)) // assert: this runs on the bus goroutine
+		mu.Lock()
+		statuses = append(statuses, payload.Object.AgentStatus)
+		mu.Unlock()
+	})
+	seen := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), statuses...)
+	}
+
+	owner := createTestAppUser(t, svc, "agent-lead2@example.test", "Lead")
+	p := &models.Project{Name: "Fleet", BudgetCode: "FLT-N1", Status: models.ProjectStatusActive}
+	require.NoError(t, db.Create(p).Error)
+	ctx := context.Background()
+	app, err := svc.CreateMemberApp(ctx, projects.MemberAppSpec{
+		ProjectID: p.ID, OwnerID: owner.ID, Name: "Fleet: bot",
+		Agent: &projects.MemberAgent{AgentType: "coding"},
+	})
+	require.NoError(t, err)
+	time.Sleep(50 * time.Millisecond) // creation events, if any, have landed
+	base := len(seen())
+
+	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, false, models.CredentialSuspendedMembership))
+	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, true, ""))
+	require.Eventually(t, func() bool { return len(seen()) == base+1 }, 2*time.Second, 10*time.Millisecond, "one approval on reactivation")
+	assert.Equal(t, models.AgentStatusActive, seen()[base])
 }
