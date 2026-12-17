@@ -108,6 +108,47 @@ func TestTokenAuthenticator_AgentsActForUsers(t *testing.T) {
 	assert.False(t, ok, "a user with no link: no entitlements")
 }
 
+// Entitlements fail closed on the edge: stored ones that do not decode
+// entitle to nothing (not everything), and the gateway's lookup for a user
+// the edge holds no link of, or with no store, is nil, which the policy
+// refuses.
+func TestEdgeUserEntitlementsFailClosed(t *testing.T) {
+	db := setupEdgeSyncTestDB(t)
+	store, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{
+		agentUserLink("alice", 42, &pb.UserEntitlements{LlmIds: []uint32{1}}),
+		agentUserLink("root", 43, &pb.UserEntitlements{Unrestricted: true}),
+	}))
+
+	adapter := &GatewayServiceAdapter{}
+	got, err := adapter.UserEntitlements(context.Background(), 42)
+	require.NoError(t, err)
+	assert.Nil(t, got, "no store: refused")
+	adapter.SetUserEntitlements(store)
+	got, err = adapter.UserEntitlements(context.Background(), 42)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.True(t, got.HasLLM(1))
+	assert.False(t, got.Unrestricted)
+	got, err = adapter.UserEntitlements(context.Background(), 99)
+	require.NoError(t, err)
+	assert.Nil(t, got, "a user with no link: refused")
+
+	// Read back from the database: the unrestricted user stays so, and
+	// alice's corrupt entitlements entitle her to nothing.
+	require.NoError(t, db.Model(&database.TokenUserLink{}).Where("user_id = ?", 42).Update("entitlements", "{not json").Error)
+	reloaded, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	ents, ok := reloaded.EntitlementsOf(43)
+	require.True(t, ok)
+	assert.True(t, ents.Unrestricted)
+	ents, ok = reloaded.EntitlementsOf(42)
+	require.True(t, ok, "alice is still linked")
+	assert.False(t, ents.Unrestricted, "undecodable entitlements are not everything")
+	assert.False(t, ents.HasLLM(1))
+}
+
 // The acceptance test of TAS-84 znqr.25, on an edge: an agent App granted
 // LLMs alpha and beta acts for alice, who is entitled to alpha only. Its
 // token for alice reaches alpha and is refused beta with 403

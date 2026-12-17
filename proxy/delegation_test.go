@@ -238,6 +238,20 @@ func TestResolveRoute_Delegated(t *testing.T) {
 	assert.ErrorIs(t, err, ErrRouteNoCandidates, "the router may not pick an LLM the user does not hold")
 	assert.Equal(t, http.StatusForbidden, status)
 
+	// Deprecated: an App reaching the router through its own LLMs, for a
+	// user who does not hold the router either: the pick must be an LLM
+	// both hold.
+	routed := app
+	app = &models.App{ID: 10, LLMs: []models.LLM{*f.p.llms["fast"], *f.p.llms["big"]}}
+	_, err = route(&delegation.Entitlements{LLMs: []uint{1}}, "fast")
+	assert.NoError(t, err, "both hold fast")
+	_, err = route(&delegation.Entitlements{LLMs: []uint{1}}, "big")
+	assert.ErrorIs(t, err, ErrRouteNoCandidates, "the App holds big, the user does not")
+	app.LLMs = []models.LLM{*f.p.llms["fast"]}
+	_, err = route(&delegation.Entitlements{LLMs: []uint{2}}, "big")
+	assert.ErrorIs(t, err, ErrRouteNoCandidates, "the user holds big, the App does not")
+	app = routed
+
 	f.p.SetRouteResolver(&fakeResolver{ref: RouterRef{Kind: RouterKindSemantic, ID: 8, Slug: "sem"}, routes: map[string]fakeRoute{"x": {llmID: 1}}})
 	app.SemanticRouters = []models.SemanticRouter{{ID: 8}}
 	r := httptest.NewRequest(http.MethodPost, "/ai/sem/v1/chat/completions", nil)
