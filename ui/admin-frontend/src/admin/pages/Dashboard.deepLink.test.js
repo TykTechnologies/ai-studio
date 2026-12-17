@@ -270,6 +270,36 @@ describe("Dashboard analytics loading (yve1.80)", () => {
     expect(await screen.findByTestId("chart-Unique Users")).toBeInTheDocument();
   });
 
+  it("aborts the last load as a new one starts, before its lists are back", async () => {
+    // Update is disabled mid-load; clearing the link scope starts the new load.
+    renderAt("/admin/dash?app_id=3");
+    await waitFor(() => expect(pending.length).toBe(7));
+    // The next load's lists wait.
+    let listsBack;
+    const lists = new Promise((resolve) => {
+      listsBack = resolve;
+    });
+    listAll.mockImplementation(() => lists);
+    await userEvent.click(await screen.findByTestId("CancelIcon"));
+    expect(pending.every((c) => c.signal.aborted)).toBe(true);
+    const listSignal = listAll.mock.calls[listAll.mock.calls.length - 1][3].signal;
+    expect(listSignal.aborted).toBe(false);
+
+    // The old run's calls answer while the lists are out: nothing changes.
+    for (const c of [...pending]) {
+      act(() => c.resolve({ data: c.url === "/analytics/unique-users-per-day" ? users : {} }));
+    }
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+    expect(screen.queryByTestId("chart-Unique Users")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId("analytics-loading")).toHaveLength(7);
+    expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
+
+    act(() => listsBack({ data: { data: [] } }));
+    await waitFor(() => expect(pending.length).toBe(14));
+    answer("/analytics/unique-users-per-day", 1, users);
+    expect(await screen.findByTestId("chart-Unique Users")).toBeInTheDocument();
+  });
+
   it("aborts a run that a new one replaces and ignores its late answers", async () => {
     renderAt("/admin/dash?app_id=3");
     await waitFor(() => expect(pending.length).toBe(7));

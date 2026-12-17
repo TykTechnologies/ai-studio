@@ -81,6 +81,7 @@ const analyticsCalls = [
   ["tokens", "/analytics/usage", "scoped", null],
 ];
 const allAnalyticsPending = Object.fromEntries(analyticsCalls.map(([key]) => [key, true]));
+const emptyAnalyticsData = Object.fromEntries(analyticsCalls.map(([key, , , empty]) => [key, empty]));
 
 // While its analytics call is still out, a chart shows a spinner rather
 // than "no data".
@@ -260,13 +261,17 @@ const Dashboard = () => {
     fetchData();
   };
 
-  const [chatData, setChatData] = useState(null);
-  const [costData, setCostData] = useState({});
-  const [llmModelData, setLLMModelData] = useState(null);
-  const [toolUsageData, setToolUsageData] = useState(null);
-  const [userActivityData, setUserActivityData] = useState(null);
-  const [budgetUsageData, setBudgetUsageData] = useState([]);
-  const [tokenUsageData, setTokenUsageData] = useState(null);
+  // Each analytics chart's data, by analyticsCalls key.
+  const [analyticsData, setAnalyticsData] = useState(emptyAnalyticsData);
+  const {
+    chats: chatData,
+    cost: costData,
+    models: llmModelData,
+    tools: toolUsageData,
+    users: userActivityData,
+    budget: budgetUsageData,
+    tokens: tokenUsageData,
+  } = analyticsData;
 
   const [llms, setLLMs] = useState([]);
   const [llmsLoading, setLLMsLoading] = useState(true);
@@ -276,13 +281,15 @@ const Dashboard = () => {
   // database (budget-usage: 44 s on 10M records, midsommar-clean-yve1.80),
   // so the page and the panels that load their own data (Model
   // performance, MCP traffic, team costs) don't wait for them, and each
-  // chart shows its data as its own call answers. A run starts from an
-  // effect after the lists render, so the panels' requests go out first
-  // (HTTP/1.1 allows 6 connections a host). A new run aborts the one
-  // before and ignores its late answers.
+  // chart shows its data as its own call answers. The analytics calls start
+  // from an effect after the lists render, so the panels' requests go out
+  // first (HTTP/1.1 allows 6 connections a host). A load (load.current) has
+  // one AbortController and the params read when it started; a new load
+  // aborts the last one's lists and analytics at once and ignores their
+  // late answers.
   const [analyticsRun, setAnalyticsRun] = useState(0);
   const [analyticsPending, setAnalyticsPending] = useState(allAnalyticsPending);
-  const listRun = useRef(0);
+  const load = useRef(null);
   // Update waits for the current load: an aborted call's query still runs
   // on the server (midsommar-clean-7hvz.4), so presses mid-load would stack
   // 44 s queries.
@@ -336,34 +343,37 @@ const Dashboard = () => {
     setShowGetStartedWidget(shouldShowWidget);
   }, [chats.length]);
 
-  // State setters (stable) of each analytics chart, by analyticsCalls key.
-  const analyticsSetters = {
-    chats: setChatData,
-    cost: setCostData,
-    models: setLLMModelData,
-    tools: setToolUsageData,
-    users: setUserActivityData,
-    budget: (d) => setBudgetUsageData(d || []),
-    tokens: setTokenUsageData,
-  };
-
   // fetchData reloads the lists, then the analytics (analyticsRun). The
   // charts drop the last load's data and show spinners (and Update is
   // disabled) from the start, not only once the lists are back.
   const fetchData = async () => {
-    const run = ++listRun.current;
+    load.current?.abort.abort();
+    const abort = new AbortController();
+    const range = { start_date: startDate, end_date: endDate };
+    load.current = {
+      abort,
+      params: {
+        range,
+        typed: { ...range, ...(interactionType && { interaction_type: interactionType }) },
+        scoped: {
+          ...range,
+          ...(link.appId && { app_id: link.appId }),
+          ...(link.llmId && { llm_id: link.llmId }),
+        },
+      },
+    };
     setAnalyticsPending(allAnalyticsPending);
-    analyticsCalls.forEach(([key, , , empty]) => analyticsSetters[key](empty));
+    setAnalyticsData(emptyAnalyticsData);
     try {
       const [llmResponse, chatResponse] = await Promise.all([
-        listAll(apiClient, "/llms"),
-        listAll(apiClient, "/chats"),
+        listAll(apiClient, "/llms", {}, { signal: abort.signal }),
+        listAll(apiClient, "/chats", {}, { signal: abort.signal }),
       ]);
-      if (run !== listRun.current) return;
+      if (abort.signal.aborted) return;
       setLLMs(llmResponse.data.data || []);
       setChats(chatResponse.data.data || []);
     } catch (error) {
-      if (run !== listRun.current) return;
+      if (abort.signal.aborted) return;
       console.error("Error fetching data:", error);
       setLLMs([]);
       setChats([]);
@@ -374,20 +384,10 @@ const Dashboard = () => {
   };
 
   useEffect(() => {
-    if (analyticsRun === 0) return undefined;
-    const abort = new AbortController();
-    const range = { start_date: startDate, end_date: endDate };
-    const params = {
-      range,
-      typed: { ...range, ...(interactionType && { interaction_type: interactionType }) },
-      scoped: {
-        ...range,
-        ...(link.appId && { app_id: link.appId }),
-        ...(link.llmId && { llm_id: link.llmId }),
-      },
-    };
+    if (analyticsRun === 0) return;
+    const { abort, params } = load.current;
     analyticsCalls.forEach(([key, url, kind, empty]) => {
-      const set = analyticsSetters[key];
+      const set = (value) => setAnalyticsData((d) => ({ ...d, [key]: value ?? empty }));
       apiClient
         .get(url, { params: params[kind], signal: abort.signal })
         .then((response) => {
@@ -402,10 +402,10 @@ const Dashboard = () => {
           if (!abort.signal.aborted) setAnalyticsPending((p) => ({ ...p, [key]: false }));
         });
     });
-    return () => abort.abort();
-    // A run reads the range and scope as they are when it starts.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [analyticsRun]);
+
+  // Leaving the page aborts the load in flight.
+  useEffect(() => () => load.current?.abort.abort(), []);
 
   const handleDateChange = () => {
     fetchData();

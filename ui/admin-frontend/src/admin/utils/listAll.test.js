@@ -24,6 +24,14 @@ describe('listAll', () => {
     expect(client.get).toHaveBeenCalledWith('/tools', { params: { page: 1, page_size: LIST_ALL_PAGE_SIZE } });
   });
 
+  it('passes a signal to every page request', async () => {
+    const client = pagedClient(LIST_ALL_PAGE_SIZE * 2 + 5);
+    const { signal } = new AbortController();
+    await listAll(client, '/tools', {}, { signal });
+    expect(client.get).toHaveBeenCalledTimes(3);
+    client.get.mock.calls.forEach(([, config]) => expect(config.signal).toBe(signal));
+  });
+
   it('walks every page, past the default page size of 10', async () => {
     const total = LIST_ALL_PAGE_SIZE * 2 + 5;
     const client = pagedClient(total);
