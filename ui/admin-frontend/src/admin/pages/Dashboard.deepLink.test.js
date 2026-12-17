@@ -182,7 +182,7 @@ describe("Dashboard analytics loading (yve1.80)", () => {
     listAll.mockResolvedValue({ data: { data: [] } });
     apiClient.get.mockImplementation((url, config) => {
       if (!url.startsWith("/analytics/")) return Promise.resolve({ data: {} });
-      return new Promise((resolve) => pending.push({ url, signal: config.signal, resolve }));
+      return new Promise((resolve, reject) => pending.push({ url, signal: config.signal, resolve, reject }));
     });
   });
 
@@ -242,6 +242,34 @@ describe("Dashboard analytics loading (yve1.80)", () => {
     expect(update).toBeDisabled();
   });
 
+  it("empties only the chart whose call failed", async () => {
+    renderAt("/admin/dash");
+    await waitFor(() => expect(pending.length).toBe(7));
+    act(() => pending.find((c) => c.url === "/analytics/unique-users-per-day").reject(new Error("boom")));
+    answer("/analytics/chat-records-per-day", 0, { labels: ["d"], data: [1] });
+    expect(await screen.findByText(/No user activity data/)).toBeInTheDocument();
+    expect(await screen.findByTestId("chart-Chat Interactions")).toBeInTheDocument();
+    expect(screen.getAllByTestId("analytics-loading")).toHaveLength(5);
+  });
+
+  it("drops the last load's charts and shows spinners when Update starts a new one", async () => {
+    renderAt("/admin/dash");
+    await waitFor(() => expect(pending.length).toBe(7));
+    for (const c of [...pending]) {
+      act(() => c.resolve({ data: c.url === "/analytics/unique-users-per-day" ? users : {} }));
+    }
+    expect(await screen.findByTestId("chart-Unique Users")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Update" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Update" }));
+    // At once, before the lists are back: no old chart, spinners, Update off.
+    expect(screen.queryByTestId("chart-Unique Users")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId("analytics-loading")).toHaveLength(7);
+    expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
+    await waitFor(() => expect(pending.length).toBe(14));
+    answer("/analytics/unique-users-per-day", 1, users);
+    expect(await screen.findByTestId("chart-Unique Users")).toBeInTheDocument();
+  });
+
   it("aborts a run that a new one replaces and ignores its late answers", async () => {
     renderAt("/admin/dash?app_id=3");
     await waitFor(() => expect(pending.length).toBe(7));
@@ -252,11 +280,23 @@ describe("Dashboard analytics loading (yve1.80)", () => {
     expect(pending.slice(7).some((c) => c.signal.aborted)).toBe(false);
 
     answer("/analytics/unique-users-per-day", 0, users);
+    // An aborted call that rejects (as axios does) changes nothing either.
+    act(() => pending.find((c) => c.url === "/analytics/chat-records-per-day").reject(new Error("canceled")));
     await act(() => new Promise((r) => setTimeout(r, 0)));
     expect(screen.queryByTestId("chart-Unique Users")).not.toBeInTheDocument();
+    expect(screen.queryByText(/No chat interaction data/)).not.toBeInTheDocument();
     expect(screen.getAllByTestId("analytics-loading")).toHaveLength(7);
 
     answer("/analytics/unique-users-per-day", 1, users);
     expect(await screen.findByTestId("chart-Unique Users")).toBeInTheDocument();
+
+    // The old run's call failing after the new run's answer leaves it.
+    answer("/analytics/most-used-llm-models", 1, { labels: ["m"], data: [1] });
+    answer("/analytics/tool-usage-statistics", 1, {});
+    answer("/analytics/cost-analysis", 1, { USD: { labels: ["d"], data: [1] } });
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+    act(() => pending.filter((c) => c.url === "/analytics/cost-analysis")[0].reject(new Error("canceled")));
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+    expect(screen.queryByText(/No cost analysis data/)).not.toBeInTheDocument();
   });
 });

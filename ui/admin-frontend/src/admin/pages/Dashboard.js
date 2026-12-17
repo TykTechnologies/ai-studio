@@ -68,9 +68,19 @@ ChartJS.register(
   Filler,
 );
 
-const allAnalyticsPending = {
-  chats: true, cost: true, models: true, tools: true, users: true, budget: true, tokens: true,
-};
+// The Dashboard's analytics calls: chart key, endpoint, the params it takes
+// ("typed": range and interaction type, "range", "scoped": range and the
+// link's App or LLM) and the value its chart holds without data.
+const analyticsCalls = [
+  ["chats", "/analytics/chat-records-per-day", "typed", null],
+  ["cost", "/analytics/cost-analysis", "typed", {}],
+  ["models", "/analytics/most-used-llm-models", "typed", null],
+  ["tools", "/analytics/tool-usage-statistics", "typed", null],
+  ["users", "/analytics/unique-users-per-day", "typed", null],
+  ["budget", "/analytics/budget-usage", "range", []],
+  ["tokens", "/analytics/usage", "scoped", null],
+];
+const allAnalyticsPending = Object.fromEntries(analyticsCalls.map(([key]) => [key, true]));
 
 // While its analytics call is still out, a chart shows a spinner rather
 // than "no data".
@@ -326,9 +336,24 @@ const Dashboard = () => {
     setShowGetStartedWidget(shouldShowWidget);
   }, [chats.length]);
 
-  // fetchData reloads the lists, then the analytics (analyticsRun).
+  // State setters (stable) of each analytics chart, by analyticsCalls key.
+  const analyticsSetters = {
+    chats: setChatData,
+    cost: setCostData,
+    models: setLLMModelData,
+    tools: setToolUsageData,
+    users: setUserActivityData,
+    budget: (d) => setBudgetUsageData(d || []),
+    tokens: setTokenUsageData,
+  };
+
+  // fetchData reloads the lists, then the analytics (analyticsRun). The
+  // charts drop the last load's data and show spinners (and Update is
+  // disabled) from the start, not only once the lists are back.
   const fetchData = async () => {
     const run = ++listRun.current;
+    setAnalyticsPending(allAnalyticsPending);
+    analyticsCalls.forEach(([key, , , empty]) => analyticsSetters[key](empty));
     try {
       const [llmResponse, chatResponse] = await Promise.all([
         listAll(apiClient, "/llms"),
@@ -352,24 +377,19 @@ const Dashboard = () => {
     if (analyticsRun === 0) return undefined;
     const abort = new AbortController();
     const range = { start_date: startDate, end_date: endDate };
-    const typed = { ...range, ...(interactionType && { interaction_type: interactionType }) };
-    const calls = [
-      ["chats", "/analytics/chat-records-per-day", typed, setChatData, null],
-      ["cost", "/analytics/cost-analysis", typed, setCostData, {}],
-      ["models", "/analytics/most-used-llm-models", typed, setLLMModelData, null],
-      ["tools", "/analytics/tool-usage-statistics", typed, setToolUsageData, null],
-      ["users", "/analytics/unique-users-per-day", typed, setUserActivityData, null],
-      ["budget", "/analytics/budget-usage", range, (d) => setBudgetUsageData(d || []), []],
-      ["tokens", "/analytics/usage", {
+    const params = {
+      range,
+      typed: { ...range, ...(interactionType && { interaction_type: interactionType }) },
+      scoped: {
         ...range,
         ...(link.appId && { app_id: link.appId }),
         ...(link.llmId && { llm_id: link.llmId }),
-      }, setTokenUsageData, null],
-    ];
-    setAnalyticsPending(allAnalyticsPending);
-    calls.forEach(([key, url, params, set, empty]) => {
+      },
+    };
+    analyticsCalls.forEach(([key, url, kind, empty]) => {
+      const set = analyticsSetters[key];
       apiClient
-        .get(url, { params, signal: abort.signal })
+        .get(url, { params: params[kind], signal: abort.signal })
         .then((response) => {
           if (!abort.signal.aborted) set(response.data);
         })
