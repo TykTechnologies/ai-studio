@@ -1,7 +1,6 @@
 package tokenauth
 
 import (
-	"net/url"
 	"strings"
 )
 
@@ -50,21 +49,39 @@ type TrustDomain struct {
 	Enabled           bool
 }
 
-// ParseSPIFFEID returns the trust domain of a SPIFFE ID
-// (spiffe://trust-domain/path): lower-case scheme and trust domain, a
-// non-empty path, no port, user info, query or fragment. ok is false for
-// anything else.
+// spiffeIDMaxLen is the longest SPIFFE ID accepted (the SPIFFE ID
+// specification's 2048 bytes).
+const spiffeIDMaxLen = 2048
+
+// ParseSPIFFEID returns the trust domain of a workload SPIFFE ID, checked
+// against the SPIFFE ID specification on the raw string (no URL decoding):
+// the lower-case scheme spiffe://, a trust domain name (ValidTrustDomainName:
+// so no port or user info), and a non-empty path of "/"-separated segments,
+// each non-empty, not "." or "..", of letters, digits, ".", "-" and "_" only
+// (so no percent-encoding, query, fragment, or trailing slash). At most
+// 2048 bytes. ok is false for anything else. Agent bindings
+// (models.AppBindingSPIFFE) are checked with it too.
 func ParseSPIFFEID(id string) (trustDomain string, ok bool) {
-	if !strings.HasPrefix(id, "spiffe://") {
+	rest, found := strings.CutPrefix(id, "spiffe://")
+	if !found || len(id) > spiffeIDMaxLen {
 		return "", false
 	}
-	u, err := url.Parse(id)
-	if err != nil || u.Scheme != "spiffe" || u.Host == "" || u.User != nil || u.Port() != "" ||
-		u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || u.Path == "" || u.Path == "/" ||
-		strings.HasSuffix(u.Path, "/") || u.Host != strings.ToLower(u.Host) {
+	td, path, found := strings.Cut(rest, "/")
+	if !found || !ValidTrustDomainName(td) {
 		return "", false
 	}
-	return u.Host, true
+	for _, seg := range strings.Split(path, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", false
+		}
+		for i := 0; i < len(seg); i++ {
+			c := seg[i]
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_') {
+				return "", false
+			}
+		}
+	}
+	return td, true
 }
 
 // ValidTrustDomainName reports whether name is a trust domain name: lower

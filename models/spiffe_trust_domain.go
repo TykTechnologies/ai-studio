@@ -21,7 +21,8 @@ import (
 // domains are global: every endpoint with token authentication on accepts
 // them. A bundle endpoint is fetched by each edge, refreshed and kept when
 // unreachable as issuers' JWKS are (TokenAuthSettings JWKS cache TTL and
-// max staleness).
+// max staleness); a bundle's spiffe_refresh_hint shortens the TTL, down
+// to 5 minutes.
 type SPIFFETrustDomain struct {
 	ID        uint      `json:"id" gorm:"primaryKey"`
 	CreatedAt time.Time `json:"created_at"`
