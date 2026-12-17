@@ -1430,9 +1430,9 @@ func GetProxyLogsWithLatencyForLLM(db *gorm.DB, startDate, endDate time.Time, ll
 	var proxyLogs []ProxyLogLatency
 	var err error
 	if sort == ProxyLogSortLatency {
-		proxyLogs, err = proxyLogsSlowestPage(db, q, offset, pageSize)
+		proxyLogs, err = proxyLogsSlowestPage(db, q, llmID, offset, pageSize)
 	} else {
-		proxyLogs, err = proxyLogsJoinedPage(db, q, proxyLogNewestOrder("proxy_logs"), offset, pageSize)
+		proxyLogs, err = proxyLogsJoinedPage(db, q, llmID, proxyLogNewestOrder("proxy_logs"), offset, pageSize)
 	}
 	if err != nil {
 		return nil, 0, err
@@ -1450,14 +1450,15 @@ func GetProxyLogsWithLatencyForLLM(db *gorm.DB, startDate, endDate time.Time, ll
 // latest by id is taken. A total_time_ms or ttft_ms of 0 or less was not
 // measured (older rows, native batch, async results): it reads as NULL, so
 // it shows "–" and sorts last like an attempt without a record, never as
-// the fastest.
-func proxyLogChatRecords(db *gorm.DB) *gorm.DB {
+// the fastest. It reads only llmID's records with a request id, the only
+// ones the join can match.
+func proxyLogChatRecords(db *gorm.DB, llmID uint) *gorm.DB {
 	const notJudge = "(%[1]s.interaction_type IS NULL OR %[1]s.interaction_type <> ?)"
 	return db.Session(&gorm.Session{NewDB: true}).Table("llm_chat_records c").
 		Select("c.request_id, c.llm_id, "+
 			"CASE WHEN c.total_time_ms > 0 THEN c.total_time_ms END AS total_time_ms, "+
 			"CASE WHEN c.ttft_ms > 0 THEN c.ttft_ms END AS ttft_ms").
-		Where("c.deleted_at IS NULL AND "+fmt.Sprintf(notJudge, "c"), models.GuardrailJudgeInteraction).
+		Where("c.llm_id = ? AND c.request_id <> '' AND c.deleted_at IS NULL AND "+fmt.Sprintf(notJudge, "c"), llmID, models.GuardrailJudgeInteraction).
 		Where("NOT EXISTS (SELECT 1 FROM llm_chat_records c2 WHERE c2.request_id = c.request_id AND c2.llm_id = c.llm_id"+
 			" AND c2.deleted_at IS NULL AND "+fmt.Sprintf(notJudge, "c2")+" AND c2.id > c.id)", models.GuardrailJudgeInteraction)
 }
@@ -1480,11 +1481,11 @@ func proxyLogSlowestOrder(latency, t string) string {
 	return "CASE WHEN " + latency + " IS NULL THEN 1 ELSE 0 END, " + latency + " DESC, " + proxyLogNewestOrder(t)
 }
 
-// proxyLogsJoinedPage is a page of q's rows in order, each joined to its
-// chat record's latency.
-func proxyLogsJoinedPage(db, q *gorm.DB, order string, offset, limit int) ([]ProxyLogLatency, error) {
+// proxyLogsJoinedPage is a page of q's rows (proxy logs of llmID) in order,
+// each joined to its chat record's latency.
+func proxyLogsJoinedPage(db, q *gorm.DB, llmID uint, order string, offset, limit int) ([]ProxyLogLatency, error) {
 	var rows []ProxyLogLatency
-	err := q.Joins(proxyLogChatRecordJoin, proxyLogChatRecords(db)).
+	err := q.Joins(proxyLogChatRecordJoin, proxyLogChatRecords(db, llmID)).
 		Select("proxy_logs.*, r.total_time_ms AS latency_ms, r.ttft_ms AS ttft_ms").
 		Order(order).Offset(offset).Limit(limit).
 		Scan(&rows).Error
@@ -1497,8 +1498,8 @@ func proxyLogsJoinedPage(db, q *gorm.DB, order string, offset, limit int) ([]Pro
 // are read whole. Sorting every row of the range with its bodies spilled
 // gigabytes to disk on Postgres (35 days, 3M rows: 6.5 s, against about 4 s
 // narrow first; LP11, recorded in the epic DESIGN).
-func proxyLogsSlowestPage(db, q *gorm.DB, offset, limit int) ([]ProxyLogLatency, error) {
-	top := q.Joins(proxyLogChatRecordJoin, proxyLogChatRecords(db)).
+func proxyLogsSlowestPage(db, q *gorm.DB, llmID uint, offset, limit int) ([]ProxyLogLatency, error) {
+	top := q.Joins(proxyLogChatRecordJoin, proxyLogChatRecords(db, llmID)).
 		Select("proxy_logs.id AS id, proxy_logs.time_stamp AS time_stamp, r.total_time_ms AS latency_ms, r.ttft_ms AS ttft_ms").
 		Order(proxyLogSlowestOrder("r.total_time_ms", "proxy_logs")).Offset(offset).Limit(limit)
 	var rows []ProxyLogLatency

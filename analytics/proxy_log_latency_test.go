@@ -151,7 +151,7 @@ func runSlowestPageMatchesJoinSuite(t *testing.T, db *gorm.DB) {
 	}
 	for _, size := range []int{1, 4, 10, 30} {
 		for page := 1; (page-1)*size < 23; page++ {
-			want, err := proxyLogsJoinedPage(db, proxyLogsForLLM(db, from, to, llm, ""), proxyLogSlowestOrder("r.total_time_ms", "proxy_logs"), (page-1)*size, size)
+			want, err := proxyLogsJoinedPage(db, proxyLogsForLLM(db, from, to, llm, ""), llm, proxyLogSlowestOrder("r.total_time_ms", "proxy_logs"), (page-1)*size, size)
 			require.NoError(t, err)
 			got, _, err := GetProxyLogsWithLatencyForLLM(db, from, to, llm, page, size, "", ProxyLogSortLatency)
 			require.NoError(t, err)
