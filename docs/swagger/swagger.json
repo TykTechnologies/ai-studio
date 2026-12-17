@@ -2277,7 +2277,7 @@
         },
         "/analytics/proxy-logs-for-llm": {
             "get": {
-                "description": "Get paginated proxy logs for a specific LLM by joining with chat records",
+                "description": "Get paginated proxy logs for a specific LLM, each with the end-to-end latency (latency_ms) and time to first token (ttft_ms) of its chat record, joined by request id and LLM. An attempt without a chat record (a failed failover rung, a refusal) has neither. sort=latency lists the slowest first, attempts without a latency last.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2326,6 +2326,12 @@
                         "type": "string",
                         "description": "Search term (searches request and response bodies)",
                         "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "time (newest first, default) or latency (slowest first)",
+                        "name": "sort",
                         "in": "query"
                     }
                 ],
@@ -49463,6 +49469,10 @@
                 "failover_from_llm_id": {
                     "type": "integer"
                 },
+                "latency_ms": {
+                    "description": "LatencyMS and TTFTMS are the end-to-end latency and time to first\ntoken of the attempt's chat record, on the LLM proxy logs (TAS-135);\nabsent for an attempt without a chat record and on other endpoints.",
+                    "type": "integer"
+                },
                 "llm_id": {
                     "type": "integer"
                 },
@@ -49516,6 +49526,9 @@
                 },
                 "time_stamp": {
                     "type": "string"
+                },
+                "ttft_ms": {
+                    "type": "integer"
                 },
                 "user_id": {
                     "type": "integer"
