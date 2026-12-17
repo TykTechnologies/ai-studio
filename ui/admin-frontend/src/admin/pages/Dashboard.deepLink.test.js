@@ -23,8 +23,18 @@ jest.mock("../components/common/DateRangePicker", () => ({ startDate, endDate })
   <div data-testid="range">{`${startDate}..${endDate}`}</div>
 ));
 jest.mock("../components/wizards/ChatRoomWizard", () => () => null);
-jest.mock("../components/mcp-analytics/MCPTrafficPanel", () => () => null);
-jest.mock("../components/mcp-analytics/useTykMCPEnabled", () => () => false);
+// The MCP traffic panel counts its mounts; it shows when mockMCP.enabled.
+const mockMCP = { enabled: false, mounts: 0 };
+jest.mock("../components/mcp-analytics/MCPTrafficPanel", () => {
+  const { useEffect } = require("react");
+  return function MCPTrafficPanel() {
+    useEffect(() => {
+      mockMCP.mounts += 1;
+    }, []);
+    return null;
+  };
+});
+jest.mock("../components/mcp-analytics/useTykMCPEnabled", () => () => mockMCP.enabled);
 jest.mock("../components/dashboard/TeamCostsTable", () => () => null);
 jest.mock("../components/dashboard/DecisionUsagePanel", () => () => null);
 jest.mock("../components/dashboard/ServiceTierUsagePanel", () => () => null);
@@ -190,6 +200,25 @@ describe("Dashboard analytics loading (yve1.80)", () => {
     const perf = urls.indexOf("/performance/llms");
     expect(perf).toBeGreaterThanOrEqual(0);
     expect(perf).toBeLessThan(urls.findIndex((u) => u.startsWith("/analytics/")));
+  });
+
+  it("does not remount the panels as the analytics calls answer", async () => {
+    // A panel inside a chart frame (MCP traffic) used to remount, and
+    // refetch, on every Dashboard render: once per analytics answer.
+    mockMCP.enabled = true;
+    mockMCP.mounts = 0;
+    try {
+      renderAt("/admin/dash");
+      await waitFor(() => expect(pending.length).toBe(7));
+      expect(mockMCP.mounts).toBe(1);
+      for (const c of [...pending]) {
+        act(() => c.resolve({ data: {} }));
+      }
+      expect(await screen.findByTestId("chart-Unique Users")).toBeInTheDocument();
+      expect(mockMCP.mounts).toBe(1);
+    } finally {
+      mockMCP.enabled = false;
+    }
   });
 
   it("aborts a run that a new one replaces and ignores its late answers", async () => {

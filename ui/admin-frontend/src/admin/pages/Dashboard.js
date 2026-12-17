@@ -162,6 +162,79 @@ export const analyticsLinkParams = (sp) => {
   return out;
 };
 
+// Defined once, outside Dashboard: a styled component made during render is
+// a new type each render, which remounts everything inside it (the
+// self-loading panels refetched on every analytics answer).
+const StyledSectionTitle = styled(Box)(({ theme }) => ({
+  marginBottom: theme.spacing(3),
+  padding: theme.spacing(2),
+  backgroundColor: theme.palette.background.default,
+  borderRadius: theme.shape.borderRadius,
+  border: `1px solid ${theme.palette.primary.main}`,
+}));
+
+const StyledTitle = styled(Typography)(({ theme }) => ({
+  fontWeight: "bold",
+  color: theme.palette.text.primary,
+  marginBottom: theme.spacing(1),
+}));
+
+const StyledHelpText = styled(Typography)(({ theme }) => ({
+  color: theme.palette.text.secondary,
+}));
+
+const StyledLink = styled(RouterLink)(({ theme }) => ({
+  color: "inherit",
+  textDecoration: "none",
+  cursor: "pointer",
+  "&:hover": {
+    textDecoration: "underline",
+  }
+}));
+
+const SectionTitle = ({ title, helpText }) => (
+  <StyledSectionTitle>
+    <StyledTitle variant="h5" gutterBottom>
+      {title}
+    </StyledTitle>
+    <StyledHelpText variant="body2">{helpText}</StyledHelpText>
+  </StyledSectionTitle>
+);
+
+const ChartPaper = styled(Paper)(({ theme }) => ({
+  backgroundColor: theme.palette.background.paper,
+  borderRadius: theme.shape.borderRadius * 3,
+  border: `1px solid rgba(0, 0, 0, 0.12)`,
+  boxShadow: "none",
+  overflow: "hidden",
+  padding: theme.spacing(3),
+  paddingBottom: theme.spacing(6), // Increased bottom padding
+  height: 450, // Increased height to accommodate the extra padding
+}));
+
+const StyledTableCell = styled(TableCell)(({ theme }) => ({
+  "&.MuiTableCell-head": {
+    backgroundColor: theme.palette.background.neutralDefault,
+    fontFamily: 'Inter-Semibold',
+    color: theme.palette.text.primary,
+    borderBottom: `1px solid ${theme.palette.border.neutralDefault}`
+  },
+  color: theme.palette.text.primary,
+  borderBottom: `1px solid ${theme.palette.border.neutralDefault}`
+}));
+
+const StyledTableRow = styled(TableRow)(({ theme }) => ({
+  "&:nth-of-type(odd)": {
+    backgroundColor: "transparent"
+  },
+  "& td": {
+    borderBottom: `1px solid ${theme.palette.border.neutralDefault}`
+  },
+  "&:hover": {
+    backgroundColor: theme.palette.background.secondaryExtraLight
+  }
+}));
+
 const Dashboard = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const link = useMemo(() => analyticsLinkParams(searchParams), [searchParams]);
@@ -459,76 +532,6 @@ const Dashboard = () => {
       ],
     };
   }, [toolUsageData]);
-
-  const StyledSectionTitle = styled(Box)(({ theme }) => ({
-    marginBottom: theme.spacing(3),
-    padding: theme.spacing(2),
-    backgroundColor: theme.palette.background.default,
-    borderRadius: theme.shape.borderRadius,
-    border: `1px solid ${theme.palette.primary.main}`,
-  }));
-
-  const StyledTitle = styled(Typography)(({ theme }) => ({
-    fontWeight: "bold",
-    color: theme.palette.text.primary,
-    marginBottom: theme.spacing(1),
-  }));
-
-  const StyledHelpText = styled(Typography)(({ theme }) => ({
-    color: theme.palette.text.secondary,
-  }));
-
-  const StyledLink = styled(RouterLink)(({ theme }) => ({
-    color: "inherit",
-    textDecoration: "none",
-    cursor: "pointer",
-    "&:hover": {
-      textDecoration: "underline",
-    }
-  }));
-
-  const SectionTitle = ({ title, helpText }) => (
-    <StyledSectionTitle>
-      <StyledTitle variant="h5" gutterBottom>
-        {title}
-      </StyledTitle>
-      <StyledHelpText variant="body2">{helpText}</StyledHelpText>
-    </StyledSectionTitle>
-  );
-
-  const ChartPaper = styled(Paper)(({ theme }) => ({
-    backgroundColor: theme.palette.background.paper,
-    borderRadius: theme.shape.borderRadius * 3,
-    border: `1px solid rgba(0, 0, 0, 0.12)`,
-    boxShadow: "none",
-    overflow: "hidden",
-    padding: theme.spacing(3),
-    paddingBottom: theme.spacing(6), // Increased bottom padding
-    height: 450, // Increased height to accommodate the extra padding
-  }));
-
-  const StyledTableCell = styled(TableCell)(({ theme }) => ({
-    "&.MuiTableCell-head": {
-      backgroundColor: theme.palette.background.neutralDefault,
-      fontFamily: 'Inter-Semibold',
-      color: theme.palette.text.primary,
-      borderBottom: `1px solid ${theme.palette.border.neutralDefault}`
-    },
-    color: theme.palette.text.primary,
-    borderBottom: `1px solid ${theme.palette.border.neutralDefault}`
-  }));
-
-  const StyledTableRow = styled(TableRow)(({ theme }) => ({
-    "&:nth-of-type(odd)": {
-      backgroundColor: "transparent"
-    },
-    "& td": {
-      borderBottom: `1px solid ${theme.palette.border.neutralDefault}`
-    },
-    "&:hover": {
-      backgroundColor: theme.palette.background.secondaryExtraLight
-    }
-  }));
 
   const renderBudgetTable = (items, title) => (
     <StyledPaper elevation={3} style={{ padding: "20px", marginBottom: "20px" }}>
