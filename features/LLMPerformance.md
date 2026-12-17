@@ -146,6 +146,7 @@ All endpoints are GET under `/api/v1`. They take `start_date` and `end_date` (`Y
 | `/performance/llms` | One row per readable LLM with traffic, most requests first. |
 | `/performance/model-comparison?model=` | One row per readable LLM that served the model, with provider TTFT for comparison. |
 | `/model-routers/{id}/performance` | The router's targets: LLM, model, pool, weight, active, attempts, share of the router's traffic, provider errors and error rate through the router, and the target's provider TTFT, end-to-end and requests (over all its traffic). Configured targets without traffic are listed with 0 attempts. Enterprise (402 in the Community Edition). |
+| `/analytics/proxy-logs-for-llm?llm_id=…[&sort=]` | The LLM's proxy logs (existing endpoint, `proxy-logs` read), each with `latency_ms` and `ttft_ms` from its attempt's chat record, joined on request id and LLM. At most one record per (request id, LLM) is joined, so no log row is repeated: guardrail judge records are left out (their latency is the judge's, and a judge on the same LLM shares the request id), and of the rest the latest is used (a failover chain that names the same LLM twice writes one per answering attempt). An attempt without a chat record (a failed failover attempt, a refusal, an older row without a request id) has neither field. A recorded time of 0 or less means it was not measured (older rows, native batch, async results) and is left out too, so such an attempt has no `latency_ms` or no `ttft_ms`. `sort=time` (default) is newest first: the page is read from `proxy_logs` alone (the time index), then its latencies are looked up for that page's request ids only, so it costs about what the list did before. `sort=latency` is slowest first, with attempts without a latency last, newest first. Any other `sort` gives 400. It reads the raw records, not the rollups, so it covers their retention, not the rollups'. |
 
 **Rules:**
 - **Percentiles:** interpolated within the bucket the rank falls in, so the error is under one bucket width. Below the sample-size rule, `value` is null and `n` is still returned.
@@ -158,6 +159,7 @@ All endpoints are GET under `/api/v1`. They take `start_date` and `end_date` (`Y
 
 - **LLM performance** follows read on the LLM (`llms:read`), not `analytics:read`. LLMs are read-global (see [Workspaces](./Workspaces.md)), so `llms:read` in any scope reads every LLM's performance. The lists and the comparison include only LLMs the caller can read.
 - **Router performance** follows read on the model router, which is Workspace-scoped: another Workspace's router gives 404. When the targets name LLMs, it also needs `llms:read`, as the router itself does.
+- **Latency on proxy logs** follows the proxy logs endpoint's existing read on `proxy-logs`; the latency adds no other check.
 - A caller without read gets 403 or 404 and no data.
 
 ## UI
@@ -175,6 +177,21 @@ Shared components are in `ui/admin-frontend/src/admin/components/performance`.
 **Model details** (`/admin/llms/:id/models?model=`):
 - The same section, scoped to the model.
 - A "Same model, other providers" table compares provider TTFT, output speed, end-to-end and error rate. The current provider is highlighted, and the best value per column is marked when at least two providers have one. LLMs the user can't read are never listed.
+
+**"View slowest requests"** (provider details only): a link under the section's percentile selector and retention notes, above the headline cards, for users who can read proxy logs and only when the period has requests. It sets the page's Proxy Logs to the section's shown range, sorts them slowest first, goes to page 1 and scrolls to them. The Proxy Logs table gains a sortable **Latency** column for the same users: end-to-end latency with TTFT below it for streams, and "–" for an attempt without a chat record or whose latency was not measured (never 0; it sorts last). The column header toggles between newest first and slowest first. Slowest first sorts every proxy log of the LLM in the range by its joined latency, with no index to help: about 4 s on Postgres at 3M rows over 35 days (read narrow first, then the page's rows whole; recorded in the epic DESIGN).
+
+**Model router details** (`/admin/model-routers/:id`, Enterprise): a **Target performance** section lists each pool target: model provider, model, pool, weight, share of traffic (the target's share of the router's attempts in the period), requests, and provider TTFT, end-to-end and error rate at the percentile.
+- The error rate is the share of the router's attempts to the target that ended with a provider error (status ≥ 400 or upstream timeout). Gateway refusals are not provider errors.
+- Provider TTFT, end-to-end and requests are the target's (model provider and model) over all its traffic, not only the router's. A caption says so.
+- An LLM the router sent attempts to in the period but that is no longer in any pool is listed too, with "Not in a pool" as its pool and "–" as its weight.
+- Inactive targets carry an "Inactive" chip. A target with no requests at all shows "–", not "Not enough data".
+- The section has its own percentile selector and date range, capped at retention. The provider name links to the provider's Performance section (`#performance`).
+- It is hidden in the Community Edition (402). On 403 it reads "Target performance needs read access to model providers.", on other errors "Target performance could not be loaded."
+
+**Dashboard** (`/admin/dash`, which needs `analytics:read`): a **Model performance** panel lists every model provider the user can read with traffic in the Dashboard's applied range, most requests first: model provider, vendor, requests, and provider TTFT, output speed, end-to-end and error rate at the percentile.
+- Columns sort; values without enough data sort last. It shows the top 10, with "Show all (N)" and "Show top 10".
+- It has its own percentile selector (the same remembered setting) and the retention notes. The Dashboard's `llm_id` deep link scopes it to that provider, with an "LLM #N only" chip to clear the scope.
+- The provider name links to the provider's Performance section. Users who cannot read model providers (403) don't see the panel at all, heading included.
 
 **Display rules:**
 - **Units:** under 1 s as whole ms ("840 ms"), otherwise seconds with two decimals ("2.35 s"). Output speed in whole tokens/sec. Rates as % with one decimal.
