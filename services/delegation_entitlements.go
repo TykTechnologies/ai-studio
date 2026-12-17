@@ -1,0 +1,187 @@
+package services
+
+import (
+	"context"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/delegation"
+	"github.com/TykTechnologies/midsommar/v2/services/group_access"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// Delegation entitlements (TAS-84 znqr.25, contract section 5): what each
+// user's groups entitle the user to, as resource ids, for the delegation
+// policy. They are what group_access.GetUserEntitlements reads (groups →
+// catalogues → resources), plus the routers of the LLM catalogues and the
+// MCP servers of the tool catalogues, read as ids in a few queries for many
+// users at once: the hub sends every linked user's to its edges, and the
+// Studio gateway and the preview read one user's.
+//
+// Without group filtering (Community Edition) every user is unrestricted.
+
+// entitlementsBatch bounds the user ids of one query.
+const entitlementsBatch = 500
+
+// entitlementJoin is one kind of resource a group reaches: the join from
+// the group to the catalogue (its table and catalogue column), the
+// catalogue table, and the join from the catalogue to the resource (its
+// table, catalogue column and resource column).
+type entitlementJoin struct {
+	groupJoin, groupCatalogueCol string
+	catalogues                   string
+	itemJoin, itemCatalogueCol   string
+	itemCol                      string
+	list                         func(*delegation.Entitlements) *[]uint
+}
+
+var entitlementJoins = []entitlementJoin{
+	{"group_catalogues", "catalogue_id", "catalogues", "catalogue_llms", "catalogue_id", "llm_id",
+		func(e *delegation.Entitlements) *[]uint { return &e.LLMs }},
+	{"group_catalogues", "catalogue_id", "catalogues", "catalogue_model_routers", "catalogue_id", "model_router_id",
+		func(e *delegation.Entitlements) *[]uint { return &e.ModelRouters }},
+	{"group_catalogues", "catalogue_id", "catalogues", "catalogue_semantic_routers", "catalogue_id", "semantic_router_id",
+		func(e *delegation.Entitlements) *[]uint { return &e.SemanticRouters }},
+	{"group_datacatalogues", "data_catalogue_id", "data_catalogues", "data_catalogue_data_sources", "data_catalogue_id", "datasource_id",
+		func(e *delegation.Entitlements) *[]uint { return &e.Datasources }},
+	{"group_toolcatalogues", "tool_catalogue_id", "tool_catalogues", "tool_catalogue_tools", "tool_catalogue_id", "tool_id",
+		func(e *delegation.Entitlements) *[]uint { return &e.Tools }},
+	{"group_toolcatalogues", "tool_catalogue_id", "tool_catalogues", "tool_catalogue_mcp_servers", "tool_catalogue_id", "mcp_server_id",
+		func(e *delegation.Entitlements) *[]uint { return &e.MCPServers }},
+}
+
+// DelegationEntitlements returns the entitlements of each of userIDs,
+// normalized. Every id has an entry: a user in no group (or not found) is
+// entitled to nothing, unless group filtering is off.
+func DelegationEntitlements(db *gorm.DB, userIDs []uint) (map[uint]*delegation.Entitlements, error) {
+	return delegationEntitlements(db, userIDs, group_access.IsFilteringEnabled())
+}
+
+// delegationEntitlements is DelegationEntitlements with group filtering on
+// or off.
+func delegationEntitlements(db *gorm.DB, userIDs []uint, filtering bool) (map[uint]*delegation.Entitlements, error) {
+	out := make(map[uint]*delegation.Entitlements, len(userIDs))
+	unrestricted := !filtering
+	for _, id := range userIDs {
+		if unrestricted {
+			out[id] = delegation.Unrestricted()
+		} else {
+			out[id] = &delegation.Entitlements{}
+		}
+	}
+	if unrestricted || len(userIDs) == 0 {
+		return out, nil
+	}
+	for start := 0; start < len(userIDs); start += entitlementsBatch {
+		end := min(start+entitlementsBatch, len(userIDs))
+		batch := userIDs[start:end]
+		for _, j := range entitlementJoins {
+			var rows []struct {
+				UserID uint
+				ItemID uint
+			}
+			// Soft-deleted groups and catalogues entitle to nothing, as
+			// GetUserEntitlements's preloads skip them.
+			if err := db.Table("user_groups").
+				Select("DISTINCT user_groups.user_id AS user_id, items."+j.itemCol+" AS item_id").
+				Joins("JOIN groups ON groups.id = user_groups.group_id AND groups.deleted_at IS NULL").
+				Joins("JOIN "+j.groupJoin+" gc ON gc.group_id = user_groups.group_id").
+				Joins("JOIN "+j.catalogues+" cat ON cat.id = gc."+j.groupCatalogueCol+" AND cat.deleted_at IS NULL").
+				Joins("JOIN "+j.itemJoin+" items ON items."+j.itemCatalogueCol+" = cat.id").
+				Where("user_groups.user_id IN ?", batch).
+				Scan(&rows).Error; err != nil {
+				return nil, err
+			}
+			for _, r := range rows {
+				if e := out[r.UserID]; e != nil {
+					l := j.list(e)
+					*l = append(*l, r.ItemID)
+				}
+			}
+		}
+	}
+	for _, e := range out {
+		e.Normalize()
+	}
+	return out, nil
+}
+
+// UserDelegationEntitlements returns one user's entitlements.
+func UserDelegationEntitlements(db *gorm.DB, userID uint) (*delegation.Entitlements, error) {
+	m, err := DelegationEntitlements(db, []uint{userID})
+	if err != nil {
+		return nil, err
+	}
+	return m[userID], nil
+}
+
+// UserEntitlementsSource gives the gateway a user's entitlements, for a
+// request narrowed to them (authidentity.Identity.Delegated). The proxy
+// asks its service for it; a service without it refuses such requests.
+type UserEntitlementsSource interface {
+	// UserEntitlements returns the user's entitlements; nil with no error
+	// when the user has none known here (refused like no entitlements).
+	UserEntitlements(ctx context.Context, userID uint) (*delegation.Entitlements, error)
+}
+
+// UserEntitlements is UserEntitlementsSource for Studio's gateway, read
+// from the database.
+func (s *Service) UserEntitlements(_ context.Context, userID uint) (*delegation.Entitlements, error) {
+	return UserDelegationEntitlements(s.DB, userID)
+}
+
+// GrantedResources lists what app is granted, for the delegation preview:
+// its LLMs, Model and Semantic Routers, data sources, tools and MCP
+// servers, from the associations Get preloads.
+func GrantedResources(app *models.App) []delegation.Resource {
+	var out []delegation.Resource
+	for _, l := range app.LLMs {
+		out = append(out, delegation.Resource{Kind: delegation.KindLLM, ID: l.ID, Name: l.Name})
+	}
+	for _, r := range app.ModelRouters {
+		out = append(out, delegation.Resource{Kind: delegation.KindModelRouter, ID: r.ID, Name: r.Name})
+	}
+	for _, r := range app.SemanticRouters {
+		out = append(out, delegation.Resource{Kind: delegation.KindSemanticRouter, ID: r.ID, Name: r.Name})
+	}
+	for _, d := range app.Datasources {
+		out = append(out, delegation.Resource{Kind: delegation.KindDatasource, ID: d.ID, Name: d.Name})
+	}
+	for _, t := range app.Tools {
+		out = append(out, delegation.Resource{Kind: delegation.KindTool, ID: t.ID, Name: t.Name})
+	}
+	for _, m := range app.MCPServers {
+		out = append(out, delegation.Resource{Kind: delegation.KindMCPServer, ID: m.ID, Name: m.Name})
+	}
+	return out
+}
+
+// EffectivePermissions is the delegation preview of an App for a user
+// (TAS-84 znqr.25): what an agent of the App acting for the user may
+// reach.
+type EffectivePermissions struct {
+	AppID  uint `json:"app_id"`
+	UserID uint `json:"user_id"`
+	// Unrestricted: no group filtering (Community Edition); the App's
+	// grants apply as they are.
+	Unrestricted bool `json:"unrestricted"`
+	// Linked: the user has a token identity an edge can resolve. A
+	// Microgateway refuses an agent token for a user without one
+	// (subject_not_provisioned) whatever the permissions.
+	Linked      bool                    `json:"linked"`
+	Permissions []delegation.Permission `json:"permissions"`
+}
+
+// AppEffectivePermissions previews the delegation policy for app (with
+// its grants loaded) acting for userID.
+func (s *Service) AppEffectivePermissions(app *models.App, userID uint) (*EffectivePermissions, error) {
+	e, err := UserDelegationEntitlements(s.DB, userID)
+	if err != nil {
+		return nil, err
+	}
+	var linked int64
+	if err := s.DB.Model(&models.UserExternalIdentity{}).Where("user_id = ?", userID).Count(&linked).Error; err != nil {
+		return nil, err
+	}
+	return &EffectivePermissions{AppID: app.ID, UserID: userID, Unrestricted: e.Unrestricted, Linked: linked > 0,
+		Permissions: delegation.Preview(GrantedResources(app), e)}, nil
+}

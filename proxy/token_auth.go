@@ -58,6 +58,11 @@ type TokenAuthResult struct {
 	// the user's default), as for the user's personal key.
 	UserID  uint
 	Project *projects.Resolution
+	// ForUserID is set for a token whose client is bound to an agent App
+	// and whose verified subject resolved to a user (TAS-84 znqr.25): the
+	// agent acts for that user. AppID stays the agent App, which is
+	// charged; access is narrowed to the user's entitlements.
+	ForUserID uint
 
 	// Reason is a tokenauth.Reason* for a refusal, for the log, the auth
 	// span and the refusal metric; never sent to the caller.
@@ -180,6 +185,15 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 			project.ProjectID, project.BudgetCode = res.Project.ProjectID, res.Project.BudgetCode
 		}
 		r = r.WithContext(withProjectResolved(r.Context(), project))
+	}
+	// A token acting as its user, or an agent's token acting for one, is
+	// narrowed to the user's entitlements (contract section 5).
+	switch {
+	case res.UserID != 0:
+		id.Delegated = true
+	case res.ForUserID != 0:
+		id.UserID = res.ForUserID
+		id.Delegated = true
 	}
 	cv.completeAuth(w, r, next, app, id)
 	return true

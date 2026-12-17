@@ -76,6 +76,9 @@ func oauthIdentity(app *models.App, userID uint, clientID string, token *models.
 	id.Subject = stored.Subject
 	id.Actor = stored.Actor
 	id.PriorActors = stored.PriorActors
+	// The agent acts for the identity's user: its access is narrowed to
+	// the user's entitlements (contract section 5).
+	id.Delegated = true
 	return id, nil
 }
 
@@ -243,6 +246,9 @@ const (
 	hdrAuthHandoffName     = "X-Tyk-Auth-Plugin-Name"
 	hdrAuthHandoffIdentity = "X-Tyk-Auth-Identity"
 	hdrAuthHandoffClaims   = "X-Tyk-Auth-Claims"
+	// hdrAuthHandoffDelegated carries Identity.Delegated: the inner hop
+	// narrows to the user's entitlements as the outer hop did.
+	hdrAuthHandoffDelegated = "X-Tyk-Auth-Delegated"
 )
 
 // authHandoffHeaders adds the hand-off for the identity on ctx to h, and
@@ -263,6 +269,9 @@ func authHandoffHeaders(ctx context.Context, h http.Header) bool {
 		if b, err := json.Marshal(id.Claims); err == nil {
 			h.Set(hdrAuthHandoffClaims, string(b))
 		}
+	}
+	if id.Delegated {
+		h.Set(hdrAuthHandoffDelegated, "1")
 	}
 	return true
 }
@@ -293,6 +302,7 @@ func (p *Proxy) parseAuthHandoff(r *http.Request) (*AuthIdentity, bool) {
 	if c := r.Header.Get(hdrAuthHandoffClaims); c != "" {
 		_ = json.Unmarshal([]byte(c), &id.Claims)
 	}
+	id.Delegated = r.Header.Get(hdrAuthHandoffDelegated) != ""
 	return id, true
 }
 
@@ -308,4 +318,5 @@ func stripAuthHandoffHeaders(h http.Header) {
 	// stripped so a client cannot pass it upstream.
 	h.Del("X-Tyk-Auth-Subject")
 	h.Del(hdrAuthHandoffClaims)
+	h.Del(hdrAuthHandoffDelegated)
 }

@@ -40,6 +40,13 @@ type Identity struct {
 	// Claims are the auth plugin's claims (or native token auth's), for
 	// post-auth plugins and audit. ClaimActor among them is also the actor.
 	Claims map[string]string
+	// Delegated: the request's access is narrowed to UserID's entitlements
+	// (contract section 5, the delegation policy, TAS-84 znqr.25): an
+	// agent token acting for a resolved user, a Studio ID-JAG token, or a
+	// token acting as its user (R12). Personal keys, sign-in tokens and
+	// OAuth consent tokens are not narrowed. Not part of the contract's
+	// JSON shape; the loopback hands it to the inner hop with the context.
+	Delegated bool
 }
 
 // OnBehalfOf is the subject the request was made for, as recorded in

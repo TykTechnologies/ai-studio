@@ -10,6 +10,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -161,12 +162,14 @@ func suspendedAgentApps(db *gorm.DB, namespace string) ([]uint32, error) {
 }
 
 // tokenUserLinks lists the token user links of a canonical namespace
-// (TAS-84 znqr.27, identity contract R12): the links of the users its
-// edges can serve, those with a project member App the namespace may serve
-// (a global one or its own, not deleted), who are not disabled and not
-// service accounts, under an enabled issuer. A link made under another key
-// of its issuer than the current one (TokenIssuer.LinkKey) resolves to no
-// user on the hub, so it is not sent. Sorted (tokenbinding.UserLinks).
+// (TAS-84 znqr.27, identity contract R12): the links of the users who are
+// not disabled and not service accounts, under an enabled issuer, each
+// with whether the user has a project member App the namespace may serve
+// (a global one or its own, not deleted: the user's own access by token
+// needs one) and the user's entitlements (znqr.25: what an agent acting
+// for the user may reach). A link made under another key of its issuer
+// than the current one (TokenIssuer.LinkKey) resolves to no user on the
+// hub, so it is not sent. Sorted (tokenbinding.UserLinks).
 func tokenUserLinks(db *gorm.DB, namespace string) ([]*pb.TokenUserLink, error) {
 	var rows []struct {
 		IssuerID         uint
@@ -175,14 +178,10 @@ func tokenUserLinks(db *gorm.DB, namespace string) ([]*pb.TokenUserLink, error) 
 		UserID           uint
 		DefaultProjectID *uint
 	}
-	member := db.Session(&gorm.Session{NewDB: true}).Model(&models.App{}).Select("1").
-		Where("apps.user_id = user_external_identities.user_id AND apps.managed_by_project = ? AND apps.deleted_at IS NULL", true).
-		Where("(apps.namespace = '' OR apps.namespace = ?)", namespace)
 	if err := db.Model(&models.UserExternalIdentity{}).
 		Joins("JOIN users ON users.id = user_external_identities.user_id AND users.deleted_at IS NULL").
 		Joins("JOIN token_issuers ON token_issuers.id = user_external_identities.issuer_id").
 		Where("token_issuers.enabled = ? AND users.disabled = ? AND users.account_type <> ?", true, false, models.AccountTypeService).
-		Where("EXISTS (?)", member).
 		Select("user_external_identities.issuer_id", "user_external_identities.issuer_key", "user_external_identities.subject",
 			"user_external_identities.user_id", "users.default_project_id").
 		Scan(&rows).Error; err != nil {
@@ -199,18 +198,55 @@ func tokenUserLinks(db *gorm.DB, namespace string) ([]*pb.TokenUserLink, error) 
 	for i := range issuers {
 		keys[issuers[i].ID] = issuers[i].LinkKey()
 	}
+	seen := map[uint]bool{}
+	var userIDs []uint
+	for _, r := range rows {
+		if !seen[r.UserID] {
+			seen[r.UserID] = true
+			userIDs = append(userIDs, r.UserID)
+		}
+	}
+	members, err := usersWithMemberApp(db, namespace, userIDs)
+	if err != nil {
+		return nil, err
+	}
+	ents, err := services.DelegationEntitlements(db, userIDs)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]*pb.TokenUserLink, 0, len(rows))
 	for _, r := range rows {
 		if k := keys[r.IssuerID]; k == "" || k != r.IssuerKey {
 			continue
 		}
-		l := &pb.TokenUserLink{IssuerId: uint32(r.IssuerID), IssuerKey: r.IssuerKey, Subject: r.Subject, UserId: uint32(r.UserID)}
+		l := &pb.TokenUserLink{IssuerId: uint32(r.IssuerID), IssuerKey: r.IssuerKey, Subject: r.Subject, UserId: uint32(r.UserID),
+			HasMemberApp: members[r.UserID], Entitlements: tokenbinding.EntitlementsPB(ents[r.UserID])}
 		if r.DefaultProjectID != nil {
 			l.DefaultProjectId = uint32(*r.DefaultProjectID)
 		}
 		out = append(out, l)
 	}
 	return tokenbinding.UserLinks(out), nil
+}
+
+// usersWithMemberApp reports which of userIDs have a project member App a
+// canonical namespace may serve (a global one or its own, not deleted).
+func usersWithMemberApp(db *gorm.DB, namespace string, userIDs []uint) (map[uint]bool, error) {
+	out := map[uint]bool{}
+	for start := 0; start < len(userIDs); start += 500 {
+		end := min(start+500, len(userIDs))
+		var ids []uint
+		if err := db.Model(&models.App{}).Distinct("user_id").
+			Where("managed_by_project = ? AND user_id IN ?", true, userIDs[start:end]).
+			Where("(namespace = '' OR namespace = ?)", namespace).
+			Pluck("user_id", &ids).Error; err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			out[id] = true
+		}
+	}
+	return out, nil
 }
 
 // tokenBindingMsgKey names a binding table message: a namespace's table

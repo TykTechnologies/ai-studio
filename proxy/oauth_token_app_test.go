@@ -11,6 +11,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
+	"github.com/TykTechnologies/midsommar/v2/services/group_access"
 )
 
 // TAS-84 znqr.39: which App an OAuth access token may be used as. A
@@ -97,8 +98,19 @@ func TestOAuthIDJAGTokenThroughTheValidator(t *testing.T) {
 			return nil
 		},
 	})
+	// The Agent acts for A, so A's entitlements narrow it (TAS-84 znqr.25):
+	// with group filtering (ENT), A needs a group holding B's tool.
+	if group_access.IsFilteringEnabled() {
+		assert.Equal(t, http.StatusForbidden, serve(idjag), "A is in no group")
+		assert.Nil(t, seen)
+	}
+	tools := &models.ToolCatalogue{Name: "A's tools", Tools: []models.Tool{*f.toolB}}
+	require.NoError(t, db.Create(tools).Error)
+	require.NoError(t, db.Create(&models.Group{Name: "A's group", Users: []models.User{*f.userA}, ToolCatalogues: []models.ToolCatalogue{*tools}}).Error)
+
 	require.Equal(t, http.StatusOK, serve(idjag))
 	require.NotNil(t, seen)
+	assert.True(t, seen.Delegated, "an ID-JAG token acts for its subject")
 	assert.Equal(t, f.userA.ID, seen.UserID, "the subject's Studio user")
 	assert.Equal(t, f.appB.ID, seen.AppID)
 	assert.Equal(t, agentID, seen.AgentID)

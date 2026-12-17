@@ -40,8 +40,10 @@ func memberApp(t *testing.T, db *gorm.DB, u *models.User, namespace string) *mod
 }
 
 // TAS-84 znqr.27: the links a namespace's edges get are those of the users
-// they can serve (a project member App they may serve), who may use Studio,
-// under an enabled issuer's current key.
+// who may use Studio, under an enabled issuer's current key, each saying
+// whether the user has a project member App the namespace may serve (the
+// user's own access by token needs one; an agent acting for the user does
+// not, znqr.25) and carrying the user's entitlements.
 func TestTokenUserLinksOfANamespace(t *testing.T) {
 	db := setupTestDB(t)
 	issuer := bindingIssuer(t, db)
@@ -71,23 +73,36 @@ func TestTokenUserLinksOfANamespace(t *testing.T) {
 
 	links, err := tokenUserLinks(db, models.DefaultNamespace)
 	require.NoError(t, err)
-	assert.Equal(t, []*pb.TokenUserLink{
-		{IssuerId: 1, IssuerKey: issuer.LinkKey(), Subject: "00u-alice", UserId: uint32(alice.ID), DefaultProjectId: 7},
-	}, links)
-
-	links, err = tokenUserLinks(db, "eu")
+	aliceEnts, err := services.UserDelegationEntitlements(db, alice.ID)
 	require.NoError(t, err)
+	member := map[string]bool{}
 	var subjects []string
 	for _, l := range links {
 		subjects = append(subjects, l.Subject)
+		member[l.Subject] = l.HasMemberApp
 	}
-	assert.Equal(t, []string{"00u-alice", "00u-carol"}, subjects, "a global member App serves every namespace")
+	assert.Equal(t, []string{"00u-alice", "00u-bob", "00u-carol", "00u-gone"}, subjects,
+		"not the disabled user, the service account, a link under another key, or one of a disabled issuer")
+	assert.Equal(t, map[string]bool{"00u-alice": true, "00u-bob": false, "00u-carol": false, "00u-gone": false}, member,
+		"carol's member App is another namespace's; gone's is deleted")
+	assert.Equal(t, &pb.TokenUserLink{IssuerId: 1, IssuerKey: issuer.LinkKey(), Subject: "00u-alice", UserId: uint32(alice.ID),
+		DefaultProjectId: 7, HasMemberApp: true, Entitlements: tokenbinding.EntitlementsPB(aliceEnts)}, links[0])
+
+	links, err = tokenUserLinks(db, "eu")
+	require.NoError(t, err)
+	member = map[string]bool{}
+	for _, l := range links {
+		member[l.Subject] = l.HasMemberApp
+	}
+	assert.True(t, member["00u-alice"], "a global member App serves every namespace")
+	assert.True(t, member["00u-carol"])
+	assert.False(t, member["00u-bob"])
 }
 
 // The links travel on the token binding stream: whole in every full table,
 // in a delta only when they changed, and their hash on every heartbeat. A
-// user who joins a project (a member App created) reaches the edge within
-// the push, as does an unlink.
+// user who joins a project (a member App created) has it reach the edge
+// within the push, as does an unlink.
 func TestTokenUserLinksOnTheTokenBindingStream(t *testing.T) {
 	db := setupTestDB(t)
 	server := tokenAuthServer(t, db)
@@ -108,8 +123,11 @@ func TestTokenUserLinksOnTheTokenBindingStream(t *testing.T) {
 	first := tokenBindingMessages(stream)[0]
 	assert.True(t, first.Full)
 	assert.True(t, first.UserLinksSet)
-	require.Len(t, first.UserLinks, 1)
+	require.Len(t, first.UserLinks, 2)
 	assert.Equal(t, "00u-alice", first.UserLinks[0].Subject)
+	assert.True(t, first.UserLinks[0].HasMemberApp)
+	assert.Equal(t, "00u-bob", first.UserLinks[1].Subject)
+	assert.False(t, first.UserLinks[1].HasMemberApp)
 
 	heartbeat(stream, "edge-1")
 	require.Eventually(t, func() bool {
@@ -128,12 +146,12 @@ func TestTokenUserLinksOnTheTokenBindingStream(t *testing.T) {
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		for _, m := range tokenBindingMessages(stream)[1:] {
-			if m.UserLinksSet && len(m.UserLinks) == 2 {
+			if m.UserLinksSet && len(m.UserLinks) == 2 && m.UserLinks[1].HasMemberApp {
 				return true
 			}
 		}
 		return false
-	}, 5*time.Second, 20*time.Millisecond, "bob's link reaches the edge within the push")
+	}, 5*time.Second, 20*time.Millisecond, "bob's member App reaches the edge within the push")
 	msgs := tokenBindingMessages(stream)
 	delta := msgs[len(msgs)-1]
 	assert.False(t, delta.Full)

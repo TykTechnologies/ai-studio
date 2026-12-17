@@ -3566,6 +3566,11 @@ var tokenBindingTopics = []string{
 	eventbridge.CredentialChangedTopic,
 	topicUserUpdated, topicUserDeleted,
 	topicTokenAuthChanged,
+	// The links carry each user's entitlements (TAS-84 znqr.25): a group's
+	// members or catalogues changing reaches edges within the push. A
+	// change to a catalogue's contents has no event; the cache's max age
+	// bounds it.
+	services.TopicGroupCreated, services.TopicGroupUpdated, services.TopicGroupDeleted,
 }
 
 // subscribeToConfigChanges sets up event subscriptions for configuration changes.
