@@ -280,6 +280,13 @@ func TestReaderBreakdownAndGroups_Postgres(t *testing.T) {
 		recs = append(recs,
 			models.LLMChatRecord{LLMID: 1, Name: "n", TimeStamp: at, TotalTimeMS: 100},
 			models.LLMChatRecord{LLMID: 2, Name: "m", TimeStamp: at, TotalTimeMS: 100})
+		// LLM 3: one 1 ms response filter evaluation in 30 requests, a
+		// mean that one-decimal rounding would make 0.
+		for i := 0; i < 30; i++ {
+			recs = append(recs, models.LLMChatRecord{LLMID: 3, Name: "m", TimeStamp: at, Streaming: yes(),
+				TotalTimeMS: 700, ProviderMS: i64(600), OverheadResponseMS: i64(0)})
+		}
+		recs[len(recs)-1].OverheadResponseMS = i64(1)
 		require.NoError(t, db.Create(&recs).Error)
 		rollAll(t, db)
 		r := testReader(db, config.PerformanceConfig{MinTailSamples: 1})
@@ -319,8 +326,8 @@ func TestReaderBreakdownAndGroups_Postgres(t *testing.T) {
 
 		llms, err := r.ByLLM(ctx, Filter{}, w)
 		require.NoError(t, err)
-		require.Len(t, llms, 2)
-		assert.Equal(t, uint(1), llms[0].LLMID)
+		require.Len(t, llms, 3)
+		assert.Equal(t, []uint{3, 1, 2}, []uint{llms[0].LLMID, llms[1].LLMID, llms[2].LLMID}, "most requests first")
 		assert.Empty(t, llms[0].Model)
 
 		// The response filter hold average (yve1.79), per LLM of a model as
@@ -328,13 +335,20 @@ func TestReaderBreakdownAndGroups_Postgres(t *testing.T) {
 		// timings each held 40 ms; LLM 2's request has no timings.
 		cmp, err := r.ByLLM(ctx, Filter{Model: &model}, w)
 		require.NoError(t, err)
-		require.Len(t, cmp, 2)
-		require.NotNil(t, cmp[0].Metrics.ResponseFilterHoldAverage)
-		assert.InDelta(t, 40, *cmp[0].Metrics.ResponseFilterHoldAverage, 0.5)
-		assert.Nil(t, cmp[1].Metrics.ResponseFilterHoldAverage, "no phase timings: null, not 0")
+		hold := map[uint]*float64{}
+		for _, g := range cmp {
+			hold[g.LLMID] = g.Metrics.ResponseFilterHoldAverage
+		}
+		require.Len(t, hold, 3)
+		require.NotNil(t, hold[1])
+		assert.InDelta(t, 40, *hold[1], 0.5)
+		assert.Nil(t, hold[2], "no phase timings: null, not 0")
+		require.NotNil(t, hold[3])
+		assert.Positive(t, *hold[3], "any response filter time reads above 0")
+		assert.InDelta(t, 1.0/30, *hold[3], 0.01)
 		sum1, err := r.Summary(ctx, Filter{LLMIDs: []uint{1}, Model: &model}, w)
 		require.NoError(t, err)
-		assert.Equal(t, cmp[0].Metrics.ResponseFilterHoldAverage, sum1.Current.Metrics.ResponseFilterHoldAverage, "the same in every stats")
+		assert.Equal(t, hold[1], sum1.Current.Metrics.ResponseFilterHoldAverage, "the same in every stats")
 	})
 }
 

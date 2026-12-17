@@ -51026,7 +51026,7 @@
                     "$ref": "#/definitions/performance.Value"
                 },
                 "response_filter_hold_average": {
-                    "description": "ResponseFilterHoldAverage is the average response filter time (ms)\nof the requests with phase timings, null without any. Above 0, the\nresponse filters may have held streams, which provider TTFT and\noutput speed leave out whole (so they can read faster than the\nprovider was).",
+                    "description": "ResponseFilterHoldAverage is not at a percentile: it is the mean\nresponse filter time (ms) per request with a response filter timing,\nunrounded so any filter time reads above 0, and null without any.\nAbove 0, the response filters may have held streams, which provider\nTTFT and output speed leave out whole (so they can read faster than\nthe provider was).",
                     "type": "number"
                 },
                 "ttft": {

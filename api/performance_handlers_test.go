@@ -202,7 +202,9 @@ func TestPerformanceLists(t *testing.T) {
 	// Each row carries its response filter hold average for the UI's note
 	// (yve1.79): a key, null without phase timings.
 	for _, r := range rows {
-		assert.Contains(t, r.(map[string]any)["metrics"].(map[string]any), "response_filter_hold_average")
+		m := r.(map[string]any)["metrics"].(map[string]any)
+		require.Contains(t, m, "response_filter_hold_average")
+		assert.Nil(t, m["response_filter_hold_average"], "the fixture has no phase timings")
 	}
 	code, body = f.get(t, readW1, "/api/v1/zz/performance/model-comparison?model=other&"+dates())
 	require.Equal(t, http.StatusOK, code)

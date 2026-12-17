@@ -160,15 +160,19 @@ describe("LLMModelDetails performance", () => {
     expect(rows[1]).toHaveTextContent("300");
   });
 
-  // twoProviders with Azure EU's response filter hold average set.
-  const azureHold = (average) => {
-    const azure = row(9, "Azure EU", "azure", v(500, 300), v(90, 300), v(3500, 300), 0.01, 300);
-    azure.metrics.response_filter_hold_average = average;
-    return [twoProviders[0], azure];
-  };
+  // HELD_MS is a response filter hold average that marks a provider: any
+  // value above 0 does.
+  const HELD_MS = 500;
+  // twoProviders with a response filter hold average on OpenAI Prod (row 0)
+  // and Azure EU (row 1, the best provider TTFT and output speed).
+  const withHolds = (openai, azure) =>
+    twoProviders.map((r, i) => ({
+      ...r,
+      metrics: { ...r.metrics, response_filter_hold_average: i === 0 ? openai : azure },
+    }));
 
   it("a best provider TTFT or output speed of a provider whose response filters ran carries a note", async () => {
-    comparison = azureHold(1003);
+    comparison = withHolds(null, HELD_MS);
     renderPage();
     const rows = await comparisonRows();
     for (const key of ["provider_ttft", "output_speed"]) {
@@ -189,18 +193,31 @@ describe("LLMModelDetails performance", () => {
 
   it("a hold average of 0 or null is plain Fastest", async () => {
     for (const average of [0, null]) {
-      comparison = azureHold(average);
+      comparison = withHolds(null, average);
       const { unmount } = renderPage();
       const rows = await comparisonRows();
-      expect(within(rows[1]).getByTestId("best-provider_ttft")).toHaveTextContent(/^Fastest$/);
-      expect(within(rows[1]).getByTestId("best-provider_ttft")).not.toHaveAttribute("data-held");
+      for (const key of ["provider_ttft", "output_speed"]) {
+        expect(within(rows[1]).getByTestId(`best-${key}`)).toHaveTextContent(/^Fastest$/);
+        expect(within(rows[1]).getByTestId(`best-${key}`)).not.toHaveAttribute("data-held");
+      }
       unmount();
     }
   });
 
+  it("a provider whose filters ran but that is not the best has no mark, and its best end to end is plain", async () => {
+    comparison = withHolds(HELD_MS, 0);
+    renderPage();
+    const rows = await comparisonRows();
+    expect(within(rows[0]).queryByTestId("best-provider_ttft")).not.toBeInTheDocument();
+    expect(within(rows[0]).queryByTestId("best-output_speed")).not.toBeInTheDocument();
+    expect(within(rows[0]).getByTestId("best-end_to_end")).toHaveTextContent(/^Fastest$/);
+    expect(within(rows[1]).getByTestId("best-provider_ttft")).toHaveTextContent(/^Fastest$/);
+  });
+
   it("hadResponseHolds reads the row's response filter hold average", () => {
     const withHold = (a) => ({ metrics: { response_filter_hold_average: a } });
-    expect(hadResponseHolds(withHold(0.4))).toBe(true);
+    expect(hadResponseHolds(withHold(0.01))).toBe(true); // any filter time
+
     expect(hadResponseHolds(withHold(0))).toBe(false);
     expect(hadResponseHolds(withHold(null))).toBe(false);
     expect(hadResponseHolds({ metrics: {} })).toBe(false);

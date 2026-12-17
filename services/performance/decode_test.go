@@ -159,7 +159,8 @@ func TestDecodeMetricsMatchModel(t *testing.T) {
 	}
 	// The reader's named indexes point at their metrics.
 	for i, name := range map[int]string{metricEndToEnd: "e2e", metricTTFT: "ttft", metricFirstAnswer: "first_answer",
-		metricProviderTTFT: "provider_ttft", metricOutputSpeed: "output_speed", metricProvider: "provider", metricOverhead: "overhead"} {
+		metricProviderTTFT: "provider_ttft", metricOutputSpeed: "output_speed", metricProvider: "provider", metricOverhead: "overhead",
+		metricOverheadResponse: "overhead_response"} {
 		assert.Equal(t, name, metricNames[i])
 	}
 	// With every metric set, the writer's output still takes the fast path.

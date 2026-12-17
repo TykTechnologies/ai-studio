@@ -137,26 +137,16 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
       <StyledTableCell align="right" key={col.key} data-testid={`comparison-${col.key}`} data-best={isBest || undefined}>
         <Box display="inline-flex" alignItems="center" gap={0.5} sx={isBest ? { fontWeight: 600 } : undefined}>
           {content}
-          {isBest && !heldBest && (
-            <Chip
-              label={bestLabel(col.key)}
-              size="small"
-              color="success"
-              variant="outlined"
-              sx={{ height: 18, fontSize: "0.65rem" }}
-              data-testid={`best-${col.key}`}
-            />
-          )}
-          {heldBest && (
-            <Tooltip title={HELD_NOTE}>
+          {isBest && (
+            <Tooltip title={heldBest ? HELD_NOTE : ""}>
               <Chip
-                label={`${bestLabel(col.key)}*`}
+                label={heldBest ? `${bestLabel(col.key)}*` : bestLabel(col.key)}
                 size="small"
-                color="warning"
+                color={heldBest ? "warning" : "success"}
                 variant="outlined"
                 sx={{ height: 18, fontSize: "0.65rem" }}
                 data-testid={`best-${col.key}`}
-                data-held
+                data-held={heldBest || undefined}
               />
             </Tooltip>
           )}

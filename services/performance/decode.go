@@ -44,9 +44,9 @@ const (
 	metricOutputSpeed
 	metricProvider
 	metricOverhead
-	metricOverheadAuth
-	metricOverheadFilters
-	metricOverheadTranslate
+	_ // overhead_auth
+	_ // overhead_filters
+	_ // overhead_translate
 	metricOverheadResponse
 )
 
