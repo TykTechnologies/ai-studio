@@ -123,12 +123,13 @@ func runSlowestPageMatchesJoinSuite(t *testing.T, db *gorm.DB) {
 		default:
 			require.NoError(t, db.Create(&models.LLMChatRecord{LLMID: llm, RequestID: id, TimeStamp: at, TotalTimeMS: 100 * i}).Error)
 		}
+		if i%4 == 1 { // a judge record and a second attempt's record on the same key
+			require.NoError(t, db.Create(&models.LLMChatRecord{LLMID: llm, RequestID: id, TimeStamp: at, TotalTimeMS: 5,
+				InteractionType: models.GuardrailJudgeInteraction}).Error)
+			require.NoError(t, db.Create(&models.LLMChatRecord{LLMID: llm, RequestID: id, TimeStamp: at, TotalTimeMS: 100*i + 7}).Error)
+		}
 	}
 	from, to := now.Add(-time.Hour), now.Add(time.Hour)
-	base := func() *gorm.DB {
-		return db.Model(&models.ProxyLog{}).
-			Where("proxy_logs.llm_id = ? AND proxy_logs.time_stamp >= ? AND proxy_logs.time_stamp < ?", llm, from, to)
-	}
 	type key struct {
 		ID      uint
 		Body    string
@@ -150,7 +151,7 @@ func runSlowestPageMatchesJoinSuite(t *testing.T, db *gorm.DB) {
 	}
 	for _, size := range []int{1, 4, 10, 30} {
 		for page := 1; (page-1)*size < 23; page++ {
-			want, err := proxyLogsJoinedPage(base(), proxyLogSlowestOrder, (page-1)*size, size)
+			want, err := proxyLogsJoinedPage(db, proxyLogsForLLM(db, from, to, llm, ""), proxyLogSlowestOrder("r.total_time_ms", "proxy_logs"), (page-1)*size, size)
 			require.NoError(t, err)
 			got, _, err := GetProxyLogsWithLatencyForLLM(db, from, to, llm, page, size, "", ProxyLogSortLatency)
 			require.NoError(t, err)
@@ -172,6 +173,63 @@ func TestSlowestPageMatchesJoin(t *testing.T) {
 
 func TestSlowestPageMatchesJoin_Postgres(t *testing.T) {
 	runSlowestPageMatchesJoinSuite(t, postgresSchemaDB(t))
+}
+
+// (request_id, llm_id) is not unique in llm_chat_records: a guardrail judge
+// call records its usage under the judge LLM with the judged request's id,
+// and a failover chain naming the same LLM twice writes a record per
+// answering attempt. Each proxy log row still comes once, with the latest
+// record that is not a judge call, and the count is the rows'.
+func runProxyLogOneRecordSuite(t *testing.T, db *gorm.DB) {
+	require.NoError(t, models.InitModels(db))
+	require.NoError(t, Migrate(db))
+	now := time.Now().UTC().Truncate(time.Second)
+	const llm = 5
+	record := func(requestID string, totalMS int, kind models.InteractionType) {
+		require.NoError(t, db.Create(&models.LLMChatRecord{LLMID: llm, RequestID: requestID, TimeStamp: now,
+			TotalTimeMS: totalMS, InteractionType: kind}).Error)
+	}
+	for i, id := range []string{"req-twice", "req-once", "req-judged-only"} {
+		require.NoError(t, db.Create(&models.ProxyLog{LLMID: llm, RequestID: id, TimeStamp: now.Add(-time.Duration(i) * time.Minute),
+			ResponseCode: 200, RequestBody: id}).Error)
+	}
+	record("req-twice", 2000, models.ProxyInteraction)
+	record("req-twice", 2500, models.ProxyInteraction) // the later attempt
+	record("req-twice", 40, models.GuardrailJudgeInteraction)
+	record("req-once", 1000, models.ProxyInteraction)
+	record("req-judged-only", 30, models.GuardrailJudgeInteraction)
+
+	from, to := now.Add(-time.Hour), now.Add(time.Hour)
+	for _, sort := range []string{"", ProxyLogSortLatency} {
+		rows, total, err := GetProxyLogsWithLatencyForLLM(db, from, to, llm, 1, 10, "", sort)
+		require.NoError(t, err)
+		assert.Equal(t, int64(3), total, sort)
+		require.Len(t, rows, 3, "one row per proxy log (sort %q)", sort)
+		latency := map[string]*int64{}
+		for _, r := range rows {
+			latency[r.RequestBody] = r.LatencyMS
+		}
+		if assert.NotNil(t, latency["req-twice"], sort) {
+			assert.Equal(t, int64(2500), *latency["req-twice"], "the latest attempt's record, not the judge's (sort %q)", sort)
+		}
+		if assert.NotNil(t, latency["req-once"], sort) {
+			assert.Equal(t, int64(1000), *latency["req-once"], sort)
+		}
+		assert.Nil(t, latency["req-judged-only"], "a judge record is not the request's latency (sort %q)", sort)
+	}
+
+	_, _, err := GetProxyLogsWithLatencyForLLM(db, from, to, llm, 1, 10, "", "cost")
+	assert.Error(t, err, "an unknown sort is an error")
+}
+
+func TestProxyLogOneRecordPerKey(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	runProxyLogOneRecordSuite(t, db)
+}
+
+func TestProxyLogOneRecordPerKey_Postgres(t *testing.T) {
+	runProxyLogOneRecordSuite(t, postgresSchemaDB(t))
 }
 
 func TestGetProxyLogsForLLM_Latency(t *testing.T) {
