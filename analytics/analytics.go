@@ -27,38 +27,74 @@ var (
 )
 
 // stampIdentity records on a proxy log and chat record who the request was
-// for and the agent that made it, and on the proxy log the identity context
-// (authidentity.Identity, put on the context by the credential validator).
-// Values a writer already set are kept.
+// for and the agent that made it, and the rest of its identity (contract
+// section 9, models.AnalyticsIdentity), and on the proxy log the identity
+// context (authidentity.Identity, put on the context by the credential
+// validator). Values a writer already set are kept; a proxy log that
+// carries an identity context with no stored fields (the hub ingesting an
+// edge's) gets them from it, and its chat record gets the log's.
+// on_behalf_of and acting_agent are stored bounded (BoundTraceIdentity).
 func stampIdentity(ctx context.Context, log *models.ProxyLog, rec *models.LLMChatRecord) {
-	id := authidentity.From(ctx)
-	if id == nil {
-		return
-	}
-	if log != nil && log.Identity == nil {
-		ic := id.IdentityContext
-		log.Identity = &ic
-	}
-	onBehalfOf, actingAgent := id.OnBehalfOf(), id.ActingAgent()
-	if onBehalfOf == "" && actingAgent == "" {
-		return
+	if id := authidentity.From(ctx); id != nil {
+		if log != nil && log.Identity == nil {
+			ic := id.IdentityContext
+			log.Identity = &ic
+		}
+		if log != nil {
+			if log.OnBehalfOf == "" {
+				log.OnBehalfOf = id.OnBehalfOf()
+			}
+			if log.ActingAgent == "" {
+				log.ActingAgent = id.ActingAgent()
+			}
+		}
+		if rec != nil {
+			if rec.OnBehalfOf == "" {
+				rec.OnBehalfOf = id.OnBehalfOf()
+			}
+			if rec.ActingAgent == "" {
+				rec.ActingAgent = id.ActingAgent()
+			}
+			if log == nil && !rec.AnalyticsIdentity.Recorded() {
+				rec.AnalyticsIdentity = models.NewAnalyticsIdentity(&id.IdentityContext)
+			}
+			if log == nil && rec.Identity == nil {
+				ic := id.IdentityContext
+				rec.Identity = &ic
+			}
+		}
 	}
 	if log != nil {
-		if log.OnBehalfOf == "" {
-			log.OnBehalfOf = onBehalfOf
+		if !log.AnalyticsIdentity.Recorded() && log.Identity != nil {
+			log.AnalyticsIdentity = models.NewAnalyticsIdentity(log.Identity)
 		}
-		if log.ActingAgent == "" {
-			log.ActingAgent = actingAgent
-		}
+		log.OnBehalfOf = models.BoundTraceIdentity(log.OnBehalfOf)
+		log.ActingAgent = models.BoundTraceIdentity(log.ActingAgent)
 	}
 	if rec != nil {
-		if rec.OnBehalfOf == "" {
-			rec.OnBehalfOf = onBehalfOf
+		if !rec.AnalyticsIdentity.Recorded() && log != nil {
+			rec.AnalyticsIdentity = log.AnalyticsIdentity
 		}
-		if rec.ActingAgent == "" {
-			rec.ActingAgent = actingAgent
-		}
+		rec.OnBehalfOf = models.BoundTraceIdentity(rec.OnBehalfOf)
+		rec.ActingAgent = models.BoundTraceIdentity(rec.ActingAgent)
 	}
+}
+
+// stampToolCallIdentity records on a tool call record the calling request's
+// App and identity (contract section 9), from the request context; nothing
+// for a call with no authenticated gateway request (chat).
+func stampToolCallIdentity(ctx context.Context, rec *models.ToolCallRecord) {
+	id := authidentity.From(ctx)
+	if id == nil || rec == nil {
+		return
+	}
+	if id.AppID != 0 {
+		appID := id.AppID
+		rec.AppID = &appID
+	}
+	rec.OnBehalfOf = models.BoundTraceIdentity(id.OnBehalfOf())
+	rec.ActingAgent = models.BoundTraceIdentity(id.ActingAgent())
+	rec.AnalyticsIdentity = models.NewAnalyticsIdentity(&id.IdentityContext)
 }
 
 // stampTraceSpan links a proxy log to its agent tracing span: the logical

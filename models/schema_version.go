@@ -343,7 +343,19 @@ const (
 	//     agent_policy_assignments (new table). All nullable or defaulted;
 	//     additive. Older code ignores them; the agent type and policy
 	//     sources of a sign-in token are then missing from its identity.
-	SchemaVersion          = 75
+	// 76: analytics identity fields (identity contract section 9,
+	//     midsommar-clean-znqr.16, TAS-119): proxy_logs, llm_chat_records
+	//     and tool_call_records gain on_behalf_of_issuer,
+	//     subject_verification, acting_agent_issuer, client_id, agent_id,
+	//     identity_user_id, delegation_mode, assurance, credential_type,
+	//     delegation_depth, agent_type_id/_version/_source,
+	//     managed_policy_id/_version/_verification, session_id and
+	//     identity_contract_version; tool_call_records also app_id,
+	//     on_behalf_of and acting_agent (all nullable, additive), and
+	//     idx_llm_chat_records_agent_time and
+	//     idx_llm_chat_records_identity_user_time (partial,
+	//     models.ConcurrentIndexes). Older code ignores them.
+	SchemaVersion          = 76
 	MinReaderSchemaVersion = 66
 )
 

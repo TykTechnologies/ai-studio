@@ -92,6 +92,13 @@ type LLMChatRecord struct {
 	// or azp). UserID stays the App owner. Audit only.
 	OnBehalfOf  string `gorm:"size:255"`
 	ActingAgent string `gorm:"size:255"`
+	// Identity is the request's identity context for a chat record recorded
+	// without a proxy log (a guardrail judge's call on the edge), carried to
+	// the edge pulse; not stored itself (AnalyticsIdentity is).
+	Identity *authidentity.IdentityContext `gorm:"-" json:"-"`
+	// AnalyticsIdentity is the rest of the request's identity (contract
+	// section 9).
+	AnalyticsIdentity
 	// RequestKind is the model class of the call ("" generative, "decision").
 	RequestKind RequestKind `gorm:"size:16;default:'';index:idx_llm_chat_records_kind_time,priority:1"`
 	// DecisionQuestions and DecisionRefusals count, for a decision call, the
@@ -187,6 +194,13 @@ type ToolCallRecord struct {
 	Name      string
 	ExecTime  int
 	TimeStamp time.Time
+	// AppID, OnBehalfOf, ActingAgent and AnalyticsIdentity are the calling
+	// request's identity (contract section 9), when the call came through
+	// an authenticated gateway request; NULL otherwise and on older rows.
+	AppID       *uint
+	OnBehalfOf  string `gorm:"size:255"`
+	ActingAgent string `gorm:"size:255"`
+	AnalyticsIdentity
 }
 
 // MCP call record sources.
@@ -359,6 +373,9 @@ type ProxyLogAttributes struct {
 	// absent for an attempt without a chat record and on other endpoints.
 	LatencyMS *int64 `json:"latency_ms,omitempty"`
 	TTFTMS    *int64 `json:"ttft_ms,omitempty"`
+	// Identity is the request's identity in the contract's section 9 field
+	// names; absent for a row written without an identity context.
+	Identity *IdentityExport `json:"identity,omitempty"`
 }
 
 // NewProxyLogResponse serialises one ProxyLog row for the proxy-log
@@ -393,6 +410,7 @@ func NewProxyLogResponse(log ProxyLog) ProxyLogResponse {
 			ActingAgent:       log.ActingAgent,
 			RequestID:         log.RequestID,
 			ClientRequestID:   log.ClientRequestID,
+			Identity:          log.AnalyticsIdentity.Export(log.OnBehalfOf, log.ActingAgent, log.AppID),
 		},
 	}
 }
@@ -463,9 +481,10 @@ type ProxyLog struct {
 	OnBehalfOf  string `gorm:"size:255"`
 	ActingAgent string `gorm:"size:255"`
 	// Identity is the request's identity context, carried from the gateway
-	// to the edge pulse and the hub; not stored (its columns come with
-	// midsommar-clean-znqr.16).
+	// to the edge pulse and the hub; not stored itself: the analytics writer
+	// stores its section 9 fields (AnalyticsIdentity).
 	Identity *authidentity.IdentityContext `gorm:"-" json:"-"`
+	AnalyticsIdentity
 	// RequestKind is the model class of the call ("" generative, "decision").
 	RequestKind RequestKind `gorm:"size:16;default:'';index"`
 	// ServiceTier is the vendor service tier of the call's usage, as on its

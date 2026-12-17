@@ -1454,12 +1454,13 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 			proxyLogs[i].RouteSelection = event.RouteSelection
 			proxyLogs[i].RouteScore = event.RouteScore
 			proxyLogs[i].ShadowRoute = event.ShadowRoute
-			// Who the call was for and the agent that made it, when an edge
-			// auth plugin said.
-			proxyLogs[i].OnBehalfOf = event.OnBehalfOf
-			proxyLogs[i].ActingAgent = event.ActingAgent
-			// The identity context, bounded (edge values are untrusted).
+			// Who the call was for and the agent that made it, and the rest
+			// of its identity (contract section 9), bounded (edge values are
+			// untrusted).
+			proxyLogs[i].OnBehalfOf = models.BoundTraceIdentity(event.OnBehalfOf)
+			proxyLogs[i].ActingAgent = models.BoundTraceIdentity(event.ActingAgent)
 			proxyLogs[i].Identity = authidentitypb.FromProto(event.Identity)
+			proxyLogs[i].AnalyticsIdentity = models.NewAnalyticsIdentity(proxyLogs[i].Identity)
 			// The agent tracing link, kept only when well-formed (edge
 			// values are untrusted).
 			proxyLogs[i].TraceSpanID = edgeTraceSpanID(event.TraceSpanId)
@@ -1484,8 +1485,9 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 				ChatID:                 "",                      // Not applicable for proxy
 				Choices:                1,                       // Default
 				ToolCalls:              0,                       // Default for proxy
-				OnBehalfOf:             event.OnBehalfOf,
-				ActingAgent:            event.ActingAgent,
+				OnBehalfOf:             proxyLogs[i].OnBehalfOf,
+				ActingAgent:            proxyLogs[i].ActingAgent,
+				AnalyticsIdentity:      proxyLogs[i].AnalyticsIdentity,
 			}
 			// The requested model and price multiplier let a price
 			// recalculation reach and reprice the row (kq3b.1/.7); edge

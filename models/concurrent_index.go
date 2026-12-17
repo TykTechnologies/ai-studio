@@ -41,7 +41,18 @@ var ConcurrentIndexes = []ConcurrentIndex{
 	{Name: ComplianceEventActionIndex, On: "ON compliance_events (action, time_stamp) WHERE deleted_at IS NULL"},
 	// A request's compliance events, by the id its proxy log row carries.
 	{Name: ComplianceEventRequestIDIndex, On: "ON compliance_events (request_id) WHERE deleted_at IS NULL"},
+	// Spend by agent App and by resolved user (the identity usage report,
+	// contract section 9); only rows that have one.
+	{Name: ChatRecordAgentIndex, On: "ON llm_chat_records (agent_id, time_stamp) WHERE agent_id IS NOT NULL"},
+	{Name: ChatRecordIdentityUserIndex, On: "ON llm_chat_records (identity_user_id, time_stamp) WHERE identity_user_id IS NOT NULL"},
 }
+
+// ChatRecordAgentIndex and ChatRecordIdentityUserIndex index the agent_id
+// and identity_user_id columns of llm_chat_records (AnalyticsIdentity).
+const (
+	ChatRecordAgentIndex        = "idx_llm_chat_records_agent_time"
+	ChatRecordIdentityUserIndex = "idx_llm_chat_records_identity_user_time"
+)
 
 // ComplianceEventActionIndex and ComplianceEventRequestIDIndex index the
 // action and request_id columns of compliance_events (ComplianceEvent).

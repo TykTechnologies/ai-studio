@@ -1113,6 +1113,24 @@ TABLE llm_chat_records
   column `budget_code` text
   column `on_behalf_of` text
   column `acting_agent` text
+  column `on_behalf_of_issuer` text
+  column `subject_verification` text
+  column `acting_agent_issuer` text
+  column `client_id` text
+  column `agent_id` integer
+  column `identity_user_id` integer
+  column `delegation_mode` text
+  column `assurance` text
+  column `credential_type` text
+  column `delegation_depth` integer
+  column `agent_type_id` text
+  column `agent_type_version` text
+  column `agent_type_source` text
+  column `managed_policy_id` text
+  column `managed_policy_version` text
+  column `managed_policy_verification` text
+  column `session_id` text
+  column `identity_contract_version` text
   column `request_kind` text DEFAULT ""
   column `decision_questions` integer
   column `decision_refusals` integer
@@ -1140,6 +1158,8 @@ TABLE llm_chat_records
   index CREATE INDEX `idx_llm_chat_records_team_time` ON `llm_chat_records`(`team_id`,`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_time` ON `llm_chat_records`(`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_user_id` ON `llm_chat_records`(`user_id`)
+  index CREATE INDEX idx_llm_chat_records_agent_time ON llm_chat_records (agent_id, time_stamp) WHERE agent_id IS NOT NULL
+  index CREATE INDEX idx_llm_chat_records_identity_user_time ON llm_chat_records (identity_user_id, time_stamp) WHERE identity_user_id IS NOT NULL
 TABLE llm_filters
   column `llm_id` integer
   column `filter_id` integer
@@ -2090,6 +2110,24 @@ TABLE proxy_logs
   column `shadow_route` text
   column `on_behalf_of` text
   column `acting_agent` text
+  column `on_behalf_of_issuer` text
+  column `subject_verification` text
+  column `acting_agent_issuer` text
+  column `client_id` text
+  column `agent_id` integer
+  column `identity_user_id` integer
+  column `delegation_mode` text
+  column `assurance` text
+  column `credential_type` text
+  column `delegation_depth` integer
+  column `agent_type_id` text
+  column `agent_type_version` text
+  column `agent_type_source` text
+  column `managed_policy_id` text
+  column `managed_policy_version` text
+  column `managed_policy_verification` text
+  column `session_id` text
+  column `identity_contract_version` text
   column `request_kind` text DEFAULT ""
   column `service_tier` text
   column `trace_span_id` text
@@ -2572,6 +2610,27 @@ TABLE tool_call_records
   column `name` text
   column `exec_time` integer
   column `time_stamp` datetime
+  column `app_id` integer
+  column `on_behalf_of` text
+  column `acting_agent` text
+  column `on_behalf_of_issuer` text
+  column `subject_verification` text
+  column `acting_agent_issuer` text
+  column `client_id` text
+  column `agent_id` integer
+  column `identity_user_id` integer
+  column `delegation_mode` text
+  column `assurance` text
+  column `credential_type` text
+  column `delegation_depth` integer
+  column `agent_type_id` text
+  column `agent_type_version` text
+  column `agent_type_source` text
+  column `managed_policy_id` text
+  column `managed_policy_version` text
+  column `managed_policy_verification` text
+  column `session_id` text
+  column `identity_contract_version` text
   index CREATE INDEX `idx_tool_call_records_deleted_at` ON `tool_call_records`(`deleted_at`)
 TABLE tool_catalogue_mcp_servers
   column `mcp_server_id` integer
