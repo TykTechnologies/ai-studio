@@ -230,6 +230,22 @@ describe("LLMModelDetails performance", () => {
     expect(chip).toHaveAttribute("aria-label", UNCHECKED_NOTE);
   });
 
+  it("shows no timing mark while the response filter check is pending", async () => {
+    const base = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url, cfg) =>
+      url === "/llms/9/performance/breakdown" ? new Promise(() => {}) : base(url, cfg),
+    );
+    renderPage();
+    const rows = await comparisonRows();
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith("/llms/9/performance/breakdown", expect.anything()));
+    // Marks that holds can't skew show at once; Azure's timing marks wait.
+    expect(within(rows[0]).getByTestId("best-end_to_end")).toBeInTheDocument();
+    expect(within(rows[1]).getByTestId("best-error_rate")).toBeInTheDocument();
+    expect(within(rows[1]).getByTestId("comparison-provider_ttft")).toHaveAttribute("data-best", "true");
+    expect(within(rows[1]).queryByTestId("best-provider_ttft")).not.toBeInTheDocument();
+    expect(within(rows[1]).queryByTestId("best-output_speed")).not.toBeInTheDocument();
+  });
+
   it("heldCheckIds names only the providers with a best provider TTFT or output speed", () => {
     const rows = [
       row(1, "a", "openai", v(500, 1), v(80, 1), v(1000, 1), 0.01, 1),
