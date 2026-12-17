@@ -422,11 +422,45 @@ func (a *API) removeProjectAgentMember(c *gin.Context) {
 	if !ok {
 		return
 	}
+	// Removing an agent awaiting approval rejects its token client, as the
+	// approvals list does: the App is revoked, its binding kept rejected,
+	// its awaiting-approval flag cleared and the edges told.
+	if pending, ok := a.pendingAgentOf(c, p, appID); !ok {
+		return
+	} else if pending {
+		if err := a.service.RejectTokenBinding(appID, currentUserID(c)); err != nil {
+			respondTokenBindingApprovalError(c, err)
+			return
+		}
+		c.Status(http.StatusNoContent)
+		return
+	}
 	if err := am.RemoveAgentMember(c.Request.Context(), actingUser(c), p.ID, appID); err != nil {
 		writeProjectError(c, err)
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+// pendingAgentOf reports whether appID is an agent of project p awaiting
+// approval; false with ok for any other App (the caller answers for it).
+// ok is false once a response was written.
+func (a *API) pendingAgentOf(c *gin.Context, p *models.Project, appID uint) (pending, ok bool) {
+	app, err := a.service.GetAppByID(appID)
+	if err != nil || app.ProjectID == nil || *app.ProjectID != p.ID {
+		return false, true
+	}
+	pm, err := projects.PendingAgentMembersOf(a.service.ProjectsService())
+	if err != nil {
+		writeProjectError(c, err)
+		return false, false
+	}
+	pending, err = pm.PendingAgentApp(c.Request.Context(), appID)
+	if err != nil {
+		writeProjectError(c, err)
+		return false, false
+	}
+	return pending, true
 }
 
 // portalProjectUser is the signed-in portal user, or a 401.

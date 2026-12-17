@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -175,4 +176,31 @@ func TestApproveTokenBinding_FailedKeyActivationStaysPending(t *testing.T) {
 	_, err = svc.ApproveTokenBinding(app.ID, 0)
 	require.NoError(t, err, "it can be approved once the failure is gone")
 	assertApproved(t, svc, app.ID)
+}
+
+// ceProjects is a projects service without pending agent members, as in
+// Community Edition.
+type ceProjects struct{ projects.Service }
+
+// A project's agent App whose projects service cannot say whether it
+// awaits approval is refused, not approved or deleted as a plain App
+// (znqr.15 review n2: fail closed).
+func TestTokenBindingApproval_ProjectAgentWithoutProjectsFailsClosed(t *testing.T) {
+	svc, _ := setupAppTest(t)
+	app := pendingTokenClientApp(t, svc)
+	require.NoError(t, svc.DB.Model(&models.App{}).Where("id = ?", app.ID).
+		UpdateColumns(map[string]interface{}{"managed_by_project": true, "kind": models.AppKindAgent}).Error)
+	svc.Projects = ceProjects{}
+
+	_, err := svc.ApproveTokenBinding(app.ID, 0)
+	assert.ErrorIs(t, err, projects.ErrEnterpriseFeature)
+	assert.ErrorIs(t, svc.RejectTokenBinding(app.ID, 0), projects.ErrEnterpriseFeature)
+
+	b, err := models.GetAppTokenBinding(svc.DB, app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, models.TokenBindingPending, b.ApprovalStatus, "not approved")
+	got, err := svc.GetAppByID(app.ID)
+	require.NoError(t, err, "not deleted")
+	assert.False(t, got.IsActive)
+	assert.False(t, got.Credential.Active)
 }

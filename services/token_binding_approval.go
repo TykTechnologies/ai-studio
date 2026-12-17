@@ -167,9 +167,12 @@ func (s *Service) pendingAgentMember(app *models.App) (projects.PendingAgentMemb
 	if !app.ManagedByProject || !app.IsAgent() {
 		return nil, false, nil
 	}
+	// A project-managed agent App needs the projects service to tell
+	// whether it awaits approval: without it, fail closed rather than
+	// treat it as a plain App.
 	pm, err := projects.PendingAgentMembersOf(s.ProjectsService())
 	if err != nil {
-		return nil, false, nil
+		return nil, false, fmt.Errorf("App %d is a project's agent: %w", app.ID, err)
 	}
 	ok, err := pm.PendingAgentApp(context.Background(), app.ID)
 	if err != nil {

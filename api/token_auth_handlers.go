@@ -953,6 +953,9 @@ func (a *API) deleteAppTokenBinding(c *gin.Context) {
 // respondTokenBindingApprovalError maps an approve or reject failure.
 func respondTokenBindingApprovalError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, projects.ErrEnterpriseFeature):
+		// A project's agent App without the projects service (402).
+		writeProjectError(c, err)
 	case errors.Is(err, services.ErrTokenBindingNotPending), errors.Is(err, projects.ErrConflict):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 	case errors.Is(err, gorm.ErrRecordNotFound):

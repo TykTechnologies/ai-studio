@@ -124,7 +124,7 @@ const MappingDialog = ({ mapping, apps, projects = [], onClose, onSaved }) => {
               label="Project"
               value={draft.project_id === "" ? "" : Number(draft.project_id)}
               onChange={(e) => set("project_id", e.target.value)}
-              helperText="Optional. The new App joins this project as an agent member and waits for an approver in the project's workspace before its client can use it. If a token matches mappings for two different projects, it is refused; mappings without a project go with the project of the others."
+              helperText="Optional. The new App joins this project as an agent member and waits for an approver in the project's workspace before its client can use it; its allocation is reserved in the project's budget while it waits. If a token matches mappings for two different projects, it is refused; mappings without a project go with the project of the others."
               inputProps={{ "data-testid": "mapping-project" }}
             >
               <MenuItem value="">No project</MenuItem>
