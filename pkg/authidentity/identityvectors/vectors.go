@@ -4,7 +4,8 @@
 // request) and the context, or the refusal, it must yield.
 //
 // The vectors live in vectors/ (contract-v1.json holds the contract's own;
-// entra-live-v11.json the Entra tokens captured live for contract v11 R3),
+// entra-live-v11.json the Entra tokens captured live for contract v11 R3;
+// r12-user-resolution.json the resolution of subjects to users, R12),
 // embedded so core, enterprise and Microgateway tests share one copy. A
 // test registers a Deriver per adapter it implements; Run skips a vector
 // whose adapter is not registered, naming the bead that adds it.
@@ -39,6 +40,16 @@ type Vector struct {
 	IssuerConfig map[string]any `json:"issuer_config,omitempty"`
 	// Request is a request vector's input: a credential and its headers.
 	Request *Request `json:"request,omitempty"`
+	// Users, when present (even empty), makes a user-resolution vector
+	// (R12): the Studio users and the subjects linked to them before the
+	// input arrives. The issuer configuration's jit_provisioning says
+	// whether an unlinked subject gets a new user. Expect's user_id is the
+	// id of the user the subject resolves to.
+	Users []User `json:"users,omitempty"`
+	// NewUser is the email of the user the resolution must create (just-in-
+	// time provisioning), whose id no vector can know; "" when it must
+	// create none.
+	NewUser string `json:"new_user,omitempty"`
 	// Expect is the identity context the input yields, in the contract's
 	// JSON shape; only the fields it names are compared, and a null field
 	// must be absent. A refusal is {"error": <code>, "http": <status>}.
@@ -56,6 +67,16 @@ type Request struct {
 	MayAssertSubject string            `json:"may_assert_subject,omitempty"`
 }
 
+// User is a Studio user of a user-resolution vector, and the subject
+// linked to it: Iss and Subject, the issuer and the subject id its adapter
+// yields (sub, or oid for Entra). A user with no Subject is linked to none.
+type User struct {
+	Iss     string `json:"iss,omitempty"`
+	Subject string `json:"subject,omitempty"`
+	UserID  uint   `json:"user_id"`
+	Email   string `json:"email,omitempty"`
+}
+
 // Adapters: the Deriver a vector runs with.
 const (
 	// AdapterRequest derives a context from a request vector's credential
@@ -66,16 +87,23 @@ const (
 	AdapterGeneric = "generic"
 	// AdapterEntra is the Entra token adapter (R3).
 	AdapterEntra = "entra"
+	// AdapterUser derives a user-resolution vector's context (its token or
+	// request adapter's) and resolves its subject to a user (R12).
+	AdapterUser = "user"
 )
 
 // enabledBy names the bead that adds each adapter, for a skipped vector.
 var enabledBy = map[string]string{
 	AdapterGeneric: "midsommar-clean-znqr.22 (token auth adapters: R2, R4)",
 	AdapterEntra:   "midsommar-clean-znqr.23 (Entra adapter: R3)",
+	AdapterUser:    "midsommar-clean-znqr.27 (user tokens on the Microgateway: R12)",
 }
 
 // Adapter is the adapter v runs with.
 func (v Vector) Adapter() string {
+	if v.Users != nil {
+		return AdapterUser
+	}
 	if v.Request != nil {
 		return AdapterRequest
 	}
