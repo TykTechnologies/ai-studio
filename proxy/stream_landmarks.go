@@ -452,6 +452,9 @@ func (l *streamLandmarks) finish(body []byte, at time.Time) tokenMask {
 					break
 				}
 			}
+			// The pass-through path runs no response filters, so
+			// nothing was held before this read.
+			l.timing.heldAtLastToken.Store(l.timing.responseFiltersInProvider.Load())
 			l.timing.lastTokenAt.Store(readAt.UnixNano())
 			break
 		}

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -165,6 +166,145 @@ func TestPerformanceRecord_FinalResponseCheck(t *testing.T) {
 	assert.Less(t, msOf(t, rec.TTFTMS, "ttft")-msOf(t, rec.ProviderTTFTMS, "provider ttft"), 50*time.Millisecond, "no hold at the first token")
 	assertNear(t, 500*time.Millisecond, msOf(t, rec.OverheadResponseMS, "response filters"), 80*time.Millisecond, "the final check")
 	assert.Less(t, msOf(t, rec.ProviderMS, "provider"), 300*time.Millisecond, "the check is not the provider's")
+	assertPhasesAddUp(t, rec)
+}
+
+// assertProviderSplit: the provider time is its TTFT plus its generation
+// time, plus the few events after the last token (within tail).
+func assertProviderSplit(t *testing.T, rec models.LLMChatRecord, tail time.Duration) {
+	t.Helper()
+	provider := msOf(t, rec.ProviderMS, "provider")
+	split := msOf(t, rec.ProviderTTFTMS, "provider ttft") + msOf(t, rec.GenerationMS, "generation")
+	assert.LessOrEqual(t, split, provider+2*time.Millisecond, "provider ttft + generation %v exceed the provider time %v", split, provider)
+	assert.GreaterOrEqual(t, split, provider-tail-2*time.Millisecond, "provider ttft + generation %v, provider %v", split, provider)
+}
+
+// stampFromReads stamps a record from a stream as its read loop takes it:
+// each step is a read at its offset from the send carrying k, or (hold) a
+// response filter evaluation of that length the loop waits for before its
+// next read. The upstream ends at done.
+func stampFromReads(t *testing.T, done time.Duration, steps ...any) models.LLMChatRecord {
+	t.Helper()
+	sent := time.Now().Add(-time.Hour)
+	timing := newStreamTiming(sent)
+	timing.markStreaming()
+	timing.markUpstreamSent(sent)
+	for _, s := range steps {
+		switch v := s.(type) {
+		case time.Duration: // a hold
+			timing.endResponseFilters(time.Now().Add(-v))
+		case upstreamRead:
+			timing.markFirstChunk(sent.Add(v.at))
+			timing.markProvider(v.k, sent.Add(v.at))
+		}
+	}
+	timing.markUpstreamDone(sent.Add(done))
+	r := httptest.NewRequest(http.MethodPost, "/llm/stream/x/v1/chat/completions", nil)
+	rec := models.LLMChatRecord{}
+	stampChatTimings(&rec, r.WithContext(withStreamTiming(r.Context(), timing)))
+	return rec
+}
+
+// upstreamRead is a step of stampFromReads: a read at offset at carrying k.
+type upstreamRead struct {
+	at time.Duration
+	k  tokenMask
+}
+
+func read(at time.Duration, k tokenMask) upstreamRead { return upstreamRead{at, k} }
+
+// Response filter holds are gateway time: the provider TTFT leaves out
+// those before the first token's read, the generation time those after it,
+// as the provider time leaves out both (yve1.75). The values are those LP13
+// recorded with the holds counted in.
+func TestPerformanceRecord_HoldsNotProviderLandmarks(t *testing.T) {
+	const hold = 500 * time.Millisecond
+	t.Run("one hold on the first text pass", func(t *testing.T) {
+		// The text starts at 200 ms and the rest follows at once, but is
+		// read only once the hold ends.
+		rec := stampFromReads(t, 702*time.Millisecond,
+			read(time.Millisecond, 0), read(200*time.Millisecond, tokAnswerAll), hold,
+			read(701*time.Millisecond, tokAnswerAll))
+		assertNear(t, 200*time.Millisecond, msOf(t, rec.ProviderTTFTMS, "provider ttft"), 2*time.Millisecond, "provider ttft")
+		assert.LessOrEqual(t, msOf(t, rec.GenerationMS, "generation"), 2*time.Millisecond, "the rest came at once; was 501 ms")
+		assertNear(t, 202*time.Millisecond, msOf(t, rec.ProviderMS, "provider"), 2*time.Millisecond, "provider")
+		assertProviderSplit(t, rec, time.Millisecond)
+	})
+	t.Run("holds on chunk 0, the role chunk and the first text", func(t *testing.T) {
+		// chunk_index stays 0 until bytes are released, so the filter
+		// holds on the role chunk and again on the first text.
+		rec := stampFromReads(t, 1003*time.Millisecond,
+			read(time.Millisecond, 0), hold, read(501*time.Millisecond, tokAnswerAll), hold,
+			read(1002*time.Millisecond, tokAnswerAll))
+		assert.LessOrEqual(t, msOf(t, rec.ProviderTTFTMS, "provider ttft"), 2*time.Millisecond, "the hold before the text's read; was 501 ms")
+		assert.LessOrEqual(t, msOf(t, rec.GenerationMS, "generation"), 2*time.Millisecond, "was 501 ms")
+		assert.LessOrEqual(t, msOf(t, rec.ProviderMS, "provider"), 4*time.Millisecond, "provider")
+		assertProviderSplit(t, rec, time.Millisecond)
+	})
+}
+
+// holdOnceFlagger holds its first evaluation after holdOnceArmed is set for
+// holdOnceDelay, and passes every evaluation.
+type holdOnceFlagger struct{}
+
+var (
+	holdOnceArmed    atomic.Bool
+	registerHoldOnce sync.Once
+)
+
+const holdOnceDelay = 500 * time.Millisecond
+
+func (holdOnceFlagger) Capabilities() guardrails.Capabilities { return guardrails.Capabilities{} }
+
+func (holdOnceFlagger) Classify(context.Context, guardrails.Input) (guardrails.Verdict, error) {
+	if holdOnceArmed.CompareAndSwap(true, false) {
+		time.Sleep(holdOnceDelay)
+	}
+	return guardrails.Verdict{}, nil
+}
+
+// Through the proxy: a response guardrail that holds once, 500 ms, on the
+// first pass carrying text, of a stream whose text starts at 200 ms and
+// then comes at once. The hold is response filter time, not the provider's
+// generation time (it was ~500 ms: output speed read 38 tok/s for 20
+// tokens).
+func TestPerformanceRecord_HoldNotGeneration(t *testing.T) {
+	registerHoldOnce.Do(func() {
+		guardrails.RegisterSpec(guardrails.Spec{Name: "test_hold_once", DisplayName: "hold once", OpenDetectors: true})
+		guardrails.RegisterFactory("test_hold_once", func(guardrails.Config) (guardrails.Provider, error) {
+			return holdOnceFlagger{}, nil
+		})
+	})
+	events := []any{
+		"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"content\":[],\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n",
+		"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+		200 * time.Millisecond,
+	}
+	for range 20 {
+		events = append(events, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"tok \"}}\n\n")
+	}
+	events = append(events,
+		"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+		"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":20}}\n\n",
+		"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+	h := newFailoverHarness(t, pacedSSE("text/event-stream", events...), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+		primary.Vendor = models.ANTHROPIC
+		primary.Failover = models.LLMFailover{}
+		primary.Filters = []*models.Filter{{Name: "hold-once", Kind: models.FilterKindGuardrail, ResponseFilter: true, Config: models.JSONMap{
+			"provider": "test_hold_once", "detectors": []any{map[string]any{"name": "x"}}, "on_detect": "block",
+			"stream": map[string]any{"evaluate_every_chars": 1},
+		}}}
+	})
+	holdOnceArmed.Store(true)
+	resp, body := h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	rec, _ := h.recordedExchange()
+
+	assertNear(t, 200*time.Millisecond, msOf(t, rec.ProviderTTFTMS, "provider ttft"), 60*time.Millisecond, "provider ttft")
+	assert.Less(t, msOf(t, rec.GenerationMS, "generation"), 100*time.Millisecond, "the hold is not generation time")
+	assert.GreaterOrEqual(t, msOf(t, rec.OverheadResponseMS, "response filters"), holdOnceDelay-50*time.Millisecond, "the hold")
+	assert.GreaterOrEqual(t, msOf(t, rec.TTFTMS, "ttft")-msOf(t, rec.ProviderTTFTMS, "provider ttft"), holdOnceDelay-50*time.Millisecond, "the caller waited for the hold")
+	assertProviderSplit(t, rec, 50*time.Millisecond)
 	assertPhasesAddUp(t, rec)
 }
 
