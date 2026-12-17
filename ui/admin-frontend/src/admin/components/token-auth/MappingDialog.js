@@ -18,15 +18,17 @@ import useGuardedClose from "./useGuardedClose";
 import { APPROVAL_OPTIONS, apiErrorText, approvalApi, approvalValue } from "./tokenAuthApi";
 
 // Add or edit a template mapping (TAS-51): a client whose token carries the
-// permission is provisioned an App cloned from the template App.
+// permission is provisioned an App cloned from the template App. With a
+// project (Enterprise), the App joins the project as a pending agent member.
 
-const MappingDialog = ({ mapping, apps, onClose, onSaved }) => {
+const MappingDialog = ({ mapping, apps, projects = [], onClose, onSaved }) => {
   const initial = useMemo(
     () => ({
       permission_tag: mapping?.permission_tag || "",
       template_app_id: mapping?.template_app_id || null,
       description: mapping?.description || "",
       approval: approvalValue(mapping?.require_approval),
+      project_id: mapping?.project_id || "",
     }),
     [mapping],
   );
@@ -52,6 +54,7 @@ const MappingDialog = ({ mapping, apps, onClose, onSaved }) => {
       template_app_id: draft.template_app_id,
       description: draft.description,
       require_approval: approvalApi(draft.approval),
+      project_id: draft.project_id === "" ? null : Number(draft.project_id),
     };
     try {
       if (mapping) await apiClient.put(`/token-auth/template-mappings/${mapping.id}`, body);
@@ -64,6 +67,12 @@ const MappingDialog = ({ mapping, apps, onClose, onSaved }) => {
   };
 
   const selectedApp = apps.find((a) => a.id === draft.template_app_id) || null;
+  // A mapping's project may since have been archived; keep it selectable so
+  // the dialog does not silently clear it.
+  const projectOptions = projects.map((p) => ({ id: Number(p.id), name: p.attributes?.name || `Project ${p.id}` }));
+  if (draft.project_id !== "" && !projectOptions.some((p) => p.id === Number(draft.project_id))) {
+    projectOptions.push({ id: Number(draft.project_id), name: `Project ${draft.project_id}` });
+  }
 
   return (
     <Dialog open onClose={requestClose} maxWidth="sm" fullWidth aria-labelledby="mapping-dialog-title">
@@ -109,6 +118,23 @@ const MappingDialog = ({ mapping, apps, onClose, onSaved }) => {
             minRows={2}
             helperText="For administrators only: what this mapping is for."
           />
+          {projectOptions.length > 0 && (
+            <TextField
+              select
+              label="Project"
+              value={draft.project_id === "" ? "" : Number(draft.project_id)}
+              onChange={(e) => set("project_id", e.target.value)}
+              helperText="Optional. The new App joins this project as an agent member and waits for an approver in the project's workspace before its client can use it. If a token matches mappings for two different projects, it is refused; mappings without a project go with the project of the others."
+              inputProps={{ "data-testid": "mapping-project" }}
+            >
+              <MenuItem value="">No project</MenuItem>
+              {projectOptions.map((p) => (
+                <MenuItem key={p.id} value={p.id}>
+                  {p.name}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
           <TextField
             select
             label="Approval"

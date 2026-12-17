@@ -24,6 +24,7 @@ import Section from "../components/common/Section";
 import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import IssuerDialog from "../components/token-auth/IssuerDialog";
 import MappingDialog from "../components/token-auth/MappingDialog";
+import { listProjects } from "../services/projectsService";
 import { apiErrorText, approvalLabel } from "../components/token-auth/tokenAuthApi";
 import { useUnsavedChangesGuard } from "../../components/unsaved-changes";
 import { ContentBox, PrimaryButton, StyledPaper, TitleBox } from "../styles/sharedStyles";
@@ -73,6 +74,7 @@ const TokenAuthenticationSettings = () => {
   const [mappings, setMappings] = useState(null);
   const [users, setUsers] = useState([]);
   const [apps, setApps] = useState([]);
+  const [projects, setProjects] = useState([]);
   const [loadError, setLoadError] = useState(null);
 
   const [validation, setValidation] = useState(null);
@@ -113,6 +115,10 @@ const TokenAuthenticationSettings = () => {
     listAll(apiClient, "/apps")
       .then((res) => setApps(rowsOf(res)))
       .catch(() => setApps([]));
+    // Projects a mapping can add its agents to (Enterprise; none otherwise).
+    listProjects({ status: "active", page_size: 500 })
+      .then((res) => setProjects(res.data))
+      .catch(() => setProjects([]));
   }, [loadIssuers, loadMappings, loadSettings]);
 
   const dirty =
@@ -414,6 +420,7 @@ const TokenAuthenticationSettings = () => {
         <MappingDialog
           mapping={editingMapping}
           apps={apps}
+          projects={projects}
           onClose={() => setEditingMapping(undefined)}
           onSaved={() => {
             setEditingMapping(undefined);

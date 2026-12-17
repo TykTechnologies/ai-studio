@@ -441,7 +441,7 @@ describe("Template mappings", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(apiClient.post).toHaveBeenCalledWith("/token-auth/template-mappings", {
-        permission_tag: "reports.read", template_app_id: 6, description: "", require_approval: true,
+        permission_tag: "reports.read", template_app_id: 6, description: "", require_approval: true, project_id: null,
       }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -454,7 +454,7 @@ describe("Template mappings", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(apiClient.put).toHaveBeenCalledWith("/token-auth/template-mappings/9", {
-        permission_tag: "billing.read", template_app_id: 2, description: "Billing", require_approval: false,
+        permission_tag: "billing.read", template_app_id: 2, description: "Billing", require_approval: false, project_id: null,
       }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -463,6 +463,56 @@ describe("Template mappings", () => {
     fireEvent.click(within(within(section).getByRole("row", { name: /billing\.read/ })).getByRole("button", { name: "Remove" }));
     fireEvent.click(await screen.findByRole("button", { name: "Remove", hidden: false }));
     await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith("/token-auth/template-mappings/9"));
+  });
+
+  it("offers no project choice without projects (Community Edition)", async () => {
+    renderPage();
+    const section = await screen.findByTestId("token-auth-mappings");
+    fireEvent.click(within(section).getByRole("button", { name: "Add mapping" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByRole("combobox", { name: "Project" })).not.toBeInTheDocument();
+  });
+
+  it("adds a mapping's agents to a project, explains the two-project rule, and clears it again", async () => {
+    state.mappings = [{ ...mapping, project_id: 12 }];
+    const base = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url, opts) => {
+      if (url === "/projects") return ok([{ id: "12", attributes: { name: "Payments" } }, { id: "13", attributes: { name: "Risk" } }]);
+      return base(url, opts);
+    });
+    renderPage();
+    const section = await screen.findByTestId("token-auth-mappings");
+
+    // Add, with a project.
+    fireEvent.click(within(section).getByRole("button", { name: "Add mapping" }));
+    let dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/two different projects, it is refused/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/joins this project as an agent member and waits for an approver/)).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("Permission"), { target: { value: "risk.read" } });
+    fireEvent.mouseDown(within(dialog).getByRole("combobox", { name: "Template App" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Reports template" }));
+    fireEvent.mouseDown(within(dialog).getByRole("combobox", { name: "Project" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Risk" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(apiClient.post).toHaveBeenCalledWith("/token-auth/template-mappings", {
+        permission_tag: "risk.read", template_app_id: 6, description: "", require_approval: null, project_id: 13,
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    // Edit: the stored project shows, and choosing no project clears it.
+    fireEvent.click(within(within(section).getByRole("row", { name: /billing\.read/ })).getByRole("button", { name: "Edit" }));
+    dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("combobox", { name: "Project" })).toHaveTextContent("Payments");
+    fireEvent.mouseDown(within(dialog).getByRole("combobox", { name: "Project" }));
+    fireEvent.click(await screen.findByRole("option", { name: "No project" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(apiClient.put).toHaveBeenCalledWith("/token-auth/template-mappings/9", {
+        permission_tag: "billing.read", template_app_id: 2, description: "Billing", require_approval: null, project_id: null,
+      }),
+    );
   });
 
   it("asks for the permission and the template App instead of sending an empty mapping", async () => {
