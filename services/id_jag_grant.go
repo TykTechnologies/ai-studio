@@ -160,8 +160,23 @@ func (s *Service) IssueIDJAGToken(ctx context.Context, tokens *OAuthTokenService
 
 // idjagScope is the scope of an ID-JAG token: the ID-JAG's scope (mcp
 // when it names none), narrowed to the request's scope parameter when one
-// is given.
+// is given. An ID-JAG token is never a sign-in client's, so it is refused
+// llm (CheckLLMScope) before anything is written.
 func idjagScope(granted, requested string) (string, *IDJAGRefusal) {
+	scope, refusal := idjagNarrowScope(granted, requested)
+	if refusal != nil {
+		return "", refusal
+	}
+	if err := CheckLLMScope(scope, models.SignInBinding{}); err != nil {
+		return "", &IDJAGRefusal{Status: 400, Code: "invalid_scope",
+			Description: "Scope llm is issued only to the sign-in clients of coding agents.",
+			Reason:      "the llm scope was asked of the jwt-bearer grant"}
+	}
+	return scope, nil
+}
+
+// idjagNarrowScope is idjagScope without the llm rule.
+func idjagNarrowScope(granted, requested string) (string, *IDJAGRefusal) {
 	if strings.TrimSpace(granted) == "" {
 		granted = oauthscope.Default
 	}

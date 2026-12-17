@@ -5,8 +5,25 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
+
+// ErrLLMScopeNotSignIn refuses the llm scope to a token that is not a
+// sign-in client's (CheckLLMScope).
+var ErrLLMScopeNotSignIn = errors.New("the llm scope is issued only to the sign-in clients of coding agents")
+
+// CheckLLMScope is the one rule for the llm scope (znqr.32): only a
+// sign-in client's token, which carries its sign-in binding, may hold it.
+// CreateAccessToken applies it to every token minted, whatever the grant
+// (authorization code, refresh, device, jwt-bearer); a grant may also
+// apply it earlier, to refuse before it changes anything.
+func CheckLLMScope(scope string, signIn models.SignInBinding) error {
+	if oauthscope.Grants(scope, oauthscope.LLM) && signIn.AgentType == "" {
+		return ErrLLMScopeNotSignIn
+	}
+	return nil
+}
 
 // AccessTokenService handles business logic for access tokens.
 type AccessTokenService struct {
@@ -46,6 +63,9 @@ const AccessTokenPrefix = "mcpat_"
 // CreateAccessToken generates, stores, and returns a new access token.
 // The actual token value is also returned for immediate use.
 func (s *AccessTokenService) CreateAccessToken(args CreateAccessTokenArgs) (*models.AccessToken, string, error) {
+	if err := CheckLLMScope(args.Scope, args.SignIn); err != nil {
+		return nil, "", err
+	}
 	// Generate a secure random string for the token value.
 	// Length can be adjusted; e.g., 32 bytes for a 64-character hex string.
 	tokenValue, err := GenerateSecureRandomString(32)

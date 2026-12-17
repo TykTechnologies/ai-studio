@@ -1518,6 +1518,9 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 	// one marks it used and gets tokens; the others get invalid_grant and
 	// revoke what it issued (the code has been presented twice).
 	issued, err := tokens.RedeemAuthCode(code, storedAuthCode)
+	if llmScopeRefused(c, err, clientID) {
+		return
+	}
 	if errors.Is(err, services.ErrAuthCodeNotRedeemable) {
 		log.Printf("Token endpoint: auth code for client %s was already redeemed or expired", clientID)
 		a.revokeReusedAuthCode(tokens, code, clientID)
@@ -1568,6 +1571,9 @@ func (a *API) refreshOAuthToken(c *gin.Context, tokens *services.OAuthTokenServi
 	}
 
 	issued, err := tokens.Refresh(refreshToken, rt)
+	if llmScopeRefused(c, err, clientID) {
+		return
+	}
 	switch {
 	case errors.Is(err, services.ErrRefreshTokenReused):
 		log.Printf("Token endpoint: reused refresh token presented by client %s; token family %s revoked", clientID, rt.FamilyID)
@@ -1587,6 +1593,18 @@ func (a *API) refreshOAuthToken(c *gin.Context, tokens *services.OAuthTokenServi
 		return
 	}
 	writeIssuedTokens(c, issued)
+}
+
+// llmScopeRefused answers invalid_scope, and reports true, when a grant
+// was refused the llm scope (services.CheckLLMScope: only a sign-in
+// client's token may hold it).
+func llmScopeRefused(c *gin.Context, err error, clientID string) bool {
+	if !errors.Is(err, services.ErrLLMScopeNotSignIn) {
+		return false
+	}
+	log.Printf("Token endpoint: client %s is not a sign-in client and was refused the llm scope", clientID)
+	c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_scope", ErrorDescription: "Scope llm is issued only to the sign-in clients of coding agents."})
+	return true
 }
 
 // checkOAuthGrantApp checks the App a grant is bound to: it must be set,
