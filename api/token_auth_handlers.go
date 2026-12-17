@@ -10,6 +10,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
@@ -485,6 +486,13 @@ type TokenAuthTemplateMappingInput struct {
 	// RequireApproval overrides the settings' require_approval; null
 	// follows it.
 	RequireApproval *bool `json:"require_approval"`
+	// ProjectID, when set, makes an unknown client matching this mapping
+	// join that project as an agent member awaiting approval, with the
+	// project's assets and allocation, instead of getting an App cloned
+	// from the template (which then only names it). Matched mappings that
+	// name different projects refuse the client; a project mapping matched
+	// with mappings that name none wins. Enterprise.
+	ProjectID *uint `json:"project_id"`
 }
 
 func bindTokenAuthMapping(c *gin.Context) (*models.TokenAuthTemplateMapping, bool) {
@@ -496,6 +504,7 @@ func bindTokenAuthMapping(c *gin.Context) (*models.TokenAuthTemplateMapping, boo
 	return &models.TokenAuthTemplateMapping{
 		PermissionTag: in.PermissionTag, TemplateAppID: in.TemplateAppID,
 		Description: in.Description, RequireApproval: in.RequireApproval,
+		ProjectID: in.ProjectID,
 	}, true
 }
 
@@ -944,7 +953,7 @@ func (a *API) deleteAppTokenBinding(c *gin.Context) {
 // respondTokenBindingApprovalError maps an approve or reject failure.
 func respondTokenBindingApprovalError(c *gin.Context, err error) {
 	switch {
-	case errors.Is(err, services.ErrTokenBindingNotPending):
+	case errors.Is(err, services.ErrTokenBindingNotPending), errors.Is(err, projects.ErrConflict):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		jsonError(c, http.StatusNotFound, "Not Found", "Not found")

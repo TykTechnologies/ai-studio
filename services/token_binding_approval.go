@@ -1,11 +1,13 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -15,6 +17,13 @@ import (
 // authenticates nothing until an approver accepts it (ApproveTokenBinding,
 // or activating the App: SetAppActive) or rejects it (RejectTokenBinding,
 // which deletes it).
+//
+// An auto-provisioned agent member awaiting approval (a mapping that names
+// a project, znqr.15) is held by its project instead: its App stays active
+// with its key off, and approve and reject go through the projects
+// service (projects.PendingAgentMembers). A rejected one keeps its App,
+// revoked, and its binding, rejected, so the client is refused and never
+// provisioned again.
 
 // TokenClientPendingApprovalFlag is the governance flag an auto-provisioned
 // App carries while it awaits an approver.
@@ -48,8 +57,14 @@ func (s *Service) setTokenBindingStatus(appID uint, from, to string) (bool, erro
 // pending. It is all or nothing: if any step fails, the binding is pending
 // again and the App inactive and flagged, so it stays in the approvals list.
 func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
-	if _, err := s.GetAppByID(appID); err != nil {
+	app, err := s.GetAppByID(appID)
+	if err != nil {
 		return nil, err
+	}
+	if pm, ok, err := s.pendingAgentMember(app); err != nil {
+		return nil, err
+	} else if ok {
+		return s.approvePendingAgentMember(pm, appID, userID)
 	}
 	moved, err := s.setTokenBindingStatus(appID, models.TokenBindingPending, models.TokenBindingApproved)
 	if err != nil {
@@ -58,7 +73,7 @@ func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
 	if !moved {
 		return nil, ErrTokenBindingNotPending
 	}
-	app, err := s.activateApprovedTokenClient(appID, true)
+	app, err = s.activateApprovedTokenClient(appID, true)
 	if err != nil {
 		// The binding first, so the client authenticates nothing, then the
 		// App as it was: activation may have stopped after clearing the flag
@@ -122,11 +137,17 @@ func (s *Service) approveTokenBindingOnActivation(appID, userID uint) {
 // RejectTokenBinding refuses an App awaiting approval of its token client:
 // it is deleted, with its bindings.
 func (s *Service) RejectTokenBinding(appID, userID uint) error {
-	if _, err := s.GetAppByID(appID); err != nil {
+	app, err := s.GetAppByID(appID)
+	if err != nil {
 		return err
 	}
+	if pm, ok, err := s.pendingAgentMember(app); err != nil {
+		return err
+	} else if ok {
+		return s.rejectPendingAgentMember(pm, appID, userID)
+	}
 	var b models.AppTokenBinding
-	err := s.DB.Where("app_id = ? AND kind = ? AND approval_status = ?", appID, models.AppBindingTokenClient, models.TokenBindingPending).First(&b).Error
+	err = s.DB.Where("app_id = ? AND kind = ? AND approval_status = ?", appID, models.AppBindingTokenClient, models.TokenBindingPending).First(&b).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return ErrTokenBindingNotPending
 	}
@@ -135,6 +156,64 @@ func (s *Service) RejectTokenBinding(appID, userID uint) error {
 	}
 	if err := s.DeleteApp(appID); err != nil {
 		return err
+	}
+	s.emitTokenBindingChanged(appID, userID)
+	return nil
+}
+
+// pendingAgentMember reports whether app is a pending agent member's App
+// (held by its project), with the projects service that holds it.
+func (s *Service) pendingAgentMember(app *models.App) (projects.PendingAgentMembers, bool, error) {
+	if !app.ManagedByProject || !app.IsAgent() {
+		return nil, false, nil
+	}
+	pm, err := projects.PendingAgentMembersOf(s.ProjectsService())
+	if err != nil {
+		return nil, false, nil
+	}
+	ok, err := pm.PendingAgentApp(context.Background(), app.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	return pm, ok, nil
+}
+
+// approvePendingAgentMember approves a pending agent member: its binding
+// first (the agent stays suspended and its key off, so the client is
+// still refused), then the membership, which switches the key on. If the
+// membership cannot be approved, the binding goes back to pending.
+func (s *Service) approvePendingAgentMember(pm projects.PendingAgentMembers, appID, userID uint) (*models.App, error) {
+	moved, err := s.setTokenBindingStatus(appID, models.TokenBindingPending, models.TokenBindingApproved)
+	if err != nil {
+		return nil, err
+	}
+	if !moved {
+		return nil, ErrTokenBindingNotPending
+	}
+	if err := pm.ApprovePendingAgentMember(context.Background(), appID); err != nil {
+		if _, rerr := s.setTokenBindingStatus(appID, models.TokenBindingApproved, models.TokenBindingPending); rerr != nil {
+			logger.Error(fmt.Sprintf("App %d could not be marked pending again after a failed approval: %v", appID, rerr))
+		}
+		return nil, fmt.Errorf("approving the agent member of App %d: %w", appID, err)
+	}
+	if _, _, err := s.SetAppGovernanceState(appID, nil, map[string]string{TokenClientPendingApprovalFlag: ""}, "Approved", tokenClientFlagSetter); err != nil {
+		logger.Error(fmt.Sprintf("App %d was approved, but its awaiting-approval flag could not be cleared: %v", appID, err))
+	}
+	s.emitTokenBindingChanged(appID, userID)
+	return s.GetAppByID(appID)
+}
+
+// rejectPendingAgentMember rejects a pending agent member: the projects
+// service revokes its App (fail closed, first), removes the membership and
+// keeps the binding as rejected, so the client is refused and not
+// provisioned again. Deleting the revoked App drops the binding and lets
+// the client be provisioned anew.
+func (s *Service) rejectPendingAgentMember(pm projects.PendingAgentMembers, appID, userID uint) error {
+	if err := pm.RejectPendingAgentMember(context.Background(), appID); err != nil {
+		return err
+	}
+	if _, _, err := s.SetAppGovernanceState(appID, nil, map[string]string{TokenClientPendingApprovalFlag: ""}, "Rejected", tokenClientFlagSetter); err != nil {
+		logger.Error(fmt.Sprintf("App %d was rejected, but its awaiting-approval flag could not be cleared: %v", appID, err))
 	}
 	s.emitTokenBindingChanged(appID, userID)
 	return nil

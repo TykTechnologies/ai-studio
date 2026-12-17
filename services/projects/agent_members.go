@@ -67,3 +67,35 @@ func AgentMembersOf(s Service) (AgentMembers, error) {
 	}
 	return nil, ErrEnterpriseFeature
 }
+
+// PendingAgentMembers holds auto-provisioned agents for approval (TAS-51,
+// znqr.15): an unknown token client matching a template mapping that names
+// a project joins it as an agent member in status pending. Its App has the
+// project's assets and allocation but its key is off (suspended_reason
+// pending_approval) until an approver accepts it. The token binding
+// approve and reject calls route here for such an App. The Enterprise
+// service implements it.
+type PendingAgentMembers interface {
+	// AddPendingAgentMember creates the agent App, key off, and its
+	// membership in status pending. actor owns the App (the auto-
+	// provisioning system user).
+	AddPendingAgentMember(ctx context.Context, actor *models.User, projectID uint, in AgentMemberInput) (*AgentMember, error)
+	// PendingAgentApp reports whether appID is the App of a pending agent
+	// member.
+	PendingAgentApp(ctx context.Context, appID uint) (bool, error)
+	// ApprovePendingAgentMember makes a pending agent member active and
+	// switches its App's key on. ErrConflict when it is not pending.
+	ApprovePendingAgentMember(ctx context.Context, appID uint) error
+	// RejectPendingAgentMember removes a pending agent member and revokes
+	// its App (final). ErrConflict when it is not pending.
+	RejectPendingAgentMember(ctx context.Context, appID uint) error
+}
+
+// PendingAgentMembersOf is the service's PendingAgentMembers, or
+// ErrEnterpriseFeature.
+func PendingAgentMembersOf(s Service) (PendingAgentMembers, error) {
+	if pm, ok := s.(PendingAgentMembers); ok && s.Enabled() {
+		return pm, nil
+	}
+	return nil, ErrEnterpriseFeature
+}

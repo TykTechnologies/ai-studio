@@ -385,6 +385,9 @@ func (a *API) updateProjectAgentMember(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if !a.approvePendingAgentByPatch(c, p, appID, &body.Data) {
+		return
+	}
 	m, err := am.UpdateAgentMember(c.Request.Context(), actingUser(c), p.ID, appID, body.Data)
 	if writeAgentError(c, err) {
 		return
@@ -711,4 +714,44 @@ func (a *API) registerProjectMemberRoutes(ws *permRouter) {
 	coordinator.POST("/projects/:id/members/agents", authz.Write("projects"), a.addProjectAgentMember)
 	coordinator.PATCH("/projects/:id/members/agents/:app_id", authz.Write("projects"), a.updateProjectAgentMember)
 	coordinator.DELETE("/projects/:id/members/agents/:app_id", authz.Write("projects"), a.removeProjectAgentMember)
+}
+
+// approvePendingAgentByPatch handles a PATCH that sets an auto-provisioned
+// agent awaiting approval (znqr.15) active: that approves its token client,
+// so it needs what approving a token binding needs (publish on apps in the
+// project's Workspace); a project role is not enough. Approved, the status
+// is dropped from the update so the rest (an allocation) applies as usual.
+// False when it answered the request.
+func (a *API) approvePendingAgentByPatch(c *gin.Context, p *models.Project, appID uint, in *projects.MemberUpdate) bool {
+	if in.Status == nil || *in.Status != models.ProjectMemberActive {
+		return true
+	}
+	pm, err := projects.PendingAgentMembersOf(a.service.ProjectsService())
+	if err != nil {
+		return true
+	}
+	app, err := a.service.GetAppByID(appID)
+	if err != nil || app.ProjectID == nil || *app.ProjectID != p.ID {
+		return true // not this project's: the update answers 404
+	}
+	pending, err := pm.PendingAgentApp(c.Request.Context(), appID)
+	if err != nil {
+		writeProjectError(c, err)
+		return false
+	}
+	if !pending {
+		return true
+	}
+	if !a.holdsIn(c, p.WorkspaceID, authz.Publish("apps")) {
+		if !c.IsAborted() {
+			projectRoleLimit(c, "this agent was auto-provisioned for a token client and awaits approval: approving it needs the publish permission on apps, as approving a token client does; a project role is not enough")
+		}
+		return false
+	}
+	if _, err := a.service.ApproveTokenBinding(appID, currentUserID(c)); err != nil {
+		respondTokenBindingApprovalError(c, err)
+		return false
+	}
+	in.Status = nil
+	return true
 }
