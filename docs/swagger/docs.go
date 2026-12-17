@@ -1420,6 +1420,99 @@ const docTemplate = `{
                 }
             }
         },
+        "/analytics/identity-usage": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Spend and tokens for a period grouped by one identity dimension (identity contract section 9): agent_id (the agent App), user_id (the Studio user the request's subject resolved to, or the owner of a personal key or OAuth token; not the App owner) or agent_type_id. key is null for records without the dimension, including records written before identity fields were stored. Edge traffic is included.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Get usage by agent, user or agent type",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD)",
+                        "name": "end_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "agent_id, user_id or agent_type_id",
+                        "name": "group_by",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this agent App",
+                        "name": "agent_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this resolved user",
+                        "name": "user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only this agent type",
+                        "name": "agent_type_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only agent types from this source: registry, token, declared or detected (registry and token are verified)",
+                        "name": "agent_type_source",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this App",
+                        "name": "app_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/analytics.IdentityUsage"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/analytics/mcp/apps/{id}": {
             "get": {
                 "description": "The App's calls to each MCP server, busiest first.",
@@ -37992,6 +38085,49 @@ const docTemplate = `{
                 }
             }
         },
+        "analytics.IdentityUsage": {
+            "type": "object",
+            "properties": {
+                "group_by": {
+                    "type": "string"
+                },
+                "rows": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/analytics.IdentityUsageRow"
+                    }
+                },
+                "truncated": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "analytics.IdentityUsageRow": {
+            "type": "object",
+            "properties": {
+                "cost": {
+                    "type": "number"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "prompt_tokens": {
+                    "type": "integer"
+                },
+                "requests": {
+                    "type": "integer"
+                },
+                "response_tokens": {
+                    "type": "integer"
+                },
+                "total_tokens": {
+                    "type": "integer"
+                }
+            }
+        },
         "analytics.MCPAppRow": {
             "type": "object",
             "properties": {
@@ -49130,6 +49266,74 @@ const docTemplate = `{
                 "ExportStatusExpired"
             ]
         },
+        "models.IdentityExport": {
+            "type": "object",
+            "properties": {
+                "acting_agent": {
+                    "type": "string"
+                },
+                "acting_agent_issuer": {
+                    "type": "string"
+                },
+                "agent_id": {
+                    "type": "string"
+                },
+                "agent_type_id": {
+                    "type": "string"
+                },
+                "agent_type_source": {
+                    "type": "string"
+                },
+                "agent_type_version": {
+                    "type": "string"
+                },
+                "app_id": {
+                    "type": "string"
+                },
+                "assurance": {
+                    "type": "string"
+                },
+                "client_id": {
+                    "type": "string"
+                },
+                "credential_type": {
+                    "type": "string"
+                },
+                "delegation_depth": {
+                    "type": "integer"
+                },
+                "delegation_mode": {
+                    "type": "string"
+                },
+                "identity_contract_version": {
+                    "type": "string"
+                },
+                "managed_policy_id": {
+                    "type": "string"
+                },
+                "managed_policy_verification": {
+                    "type": "string"
+                },
+                "managed_policy_version": {
+                    "type": "string"
+                },
+                "on_behalf_of": {
+                    "type": "string"
+                },
+                "on_behalf_of_issuer": {
+                    "type": "string"
+                },
+                "session_id": {
+                    "type": "string"
+                },
+                "subject_verification": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "string"
+                }
+            }
+        },
         "models.IdentityRequirements": {
             "type": "object",
             "properties": {
@@ -50028,6 +50232,14 @@ const docTemplate = `{
                 },
                 "failover_from_llm_id": {
                     "type": "integer"
+                },
+                "identity": {
+                    "description": "Identity is the request's identity in the contract's section 9 field\nnames; absent for a row written without an identity context.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.IdentityExport"
+                        }
+                    ]
                 },
                 "latency_ms": {
                     "description": "LatencyMS and TTFTMS are the end-to-end latency and time to first\ntoken of the attempt's chat record, on the LLM proxy logs (TAS-135);\nabsent for an attempt without a chat record and on other endpoints.",
