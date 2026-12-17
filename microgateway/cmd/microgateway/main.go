@@ -190,6 +190,11 @@ func main() {
 		if edgeClient != nil {
 			serviceContainer.TokenClients = edgeClient
 			serviceContainer.AccessTokens = edgeClient
+			// Users for verified token subjects are provisioned on the
+			// hub, which this edge asks on its control stream, never on
+			// the event bus plugins see: the request carries the token
+			// (TAS-84 znqr.27).
+			serviceContainer.UserProvision = edgeClient.RequestUserProvision
 		}
 		wirePluginLicensing(serviceContainer.PluginManager, licensingService)
 		

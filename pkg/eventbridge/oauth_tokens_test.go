@@ -32,3 +32,10 @@ func TestOAuthTokensRevokedIsReserved(t *testing.T) {
 	assert.Contains(t, PluginPublishRefusal(OAuthTokensRevokedTopic), OAuthTokensRevokedTopic)
 	assert.Contains(t, PluginPublishRefusal(CredentialChangedTopic), CredentialChangedTopic)
 }
+
+// TAS-84 znqr.198: plugins cannot send provision requests (they carry a
+// token, and use up the hub's provisioning slots).
+func TestPluginPublishRefusal_TokenUserProvision(t *testing.T) {
+	assert.Contains(t, PluginPublishRefusal(TokenUserProvisionTopic), "Microgateway only")
+	assert.Equal(t, "tokenauth.user.provision", TokenUserProvisionTopic)
+}

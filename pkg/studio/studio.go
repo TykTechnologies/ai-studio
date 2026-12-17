@@ -963,6 +963,12 @@ func (s *Studio) wireControlPlane(version string, tlsConfig *tls.Config) error {
 	// here (Enterprise, TAS-51).
 	if ta := tokenauth.NewService(tokenauth.DepsFor(service)); ta != nil {
 		control.SetTokenClientProvisioner(ta)
+		// Users an edge asks for, for verified token subjects it has no
+		// user for (just-in-time provisioning, TAS-84 znqr.27); the hub
+		// validates each request's token itself.
+		if v := tokenauth.UserTokenValidatorOf(ta); v != nil {
+			control.SetTokenUserResolver(service, v)
+		}
 	}
 
 	if service.AIStudioPluginManager != nil {

@@ -151,6 +151,11 @@ type Result struct {
 	Subject     string
 	Actor       string
 	Permissions []string
+	// Claims are the token's verified claims, for the issuer's email, name
+	// and groups claims when a subject is provisioned a user (rule R12).
+	// Nil from a validator that does not keep them: such a subject is
+	// provisioned without an email, which just-in-time provisioning refuses.
+	Claims map[string]any
 }
 
 // Reason is why a request was refused, logged as the structured field

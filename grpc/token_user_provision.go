@@ -1,0 +1,170 @@
+package grpc
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+	"github.com/TykTechnologies/midsommar/v2/services"
+	svctokenauth "github.com/TykTechnologies/midsommar/v2/services/tokenauth"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// TokenUserResolver resolves verified token subjects to Studio users
+// (services.Service.ResolveTokenUser, identity contract R12).
+type TokenUserResolver interface {
+	ResolveTokenUser(ctx context.Context, req services.TokenUserRequest) (*services.TokenUserResult, error)
+}
+
+// TokenUserValidator validates the token an edge sends with a request to
+// provision a user, against the hub's own configuration of its issuer
+// (Enterprise).
+type TokenUserValidator = svctokenauth.UserTokenValidator
+
+// tokenUserProvisionTimeout bounds one request: the token's validation
+// (its issuer's keys may be fetched) and the resolution.
+const tokenUserProvisionTimeout = 30 * time.Second
+
+// tokenUserProvisionsMax bounds the requests handled at once on this
+// replica; more are dropped (the edge asks again after a while).
+const tokenUserProvisionsMax = 8
+
+// tokenUserProvisioner is what this replica provisions users with.
+type tokenUserProvisioner struct {
+	users  TokenUserResolver
+	tokens TokenUserValidator
+	slots  chan struct{}
+	// running holds the subjects being provisioned, so the requests of
+	// several edges for one subject run once.
+	running sync.Map
+}
+
+// SetTokenUserResolver has this replica provision the users edges ask for
+// (tokenauth.UserProvisionTopic, TAS-84 znqr.27): users resolves the
+// subjects, after tokens has validated the token the edge sent. Without
+// both the requests are dropped, and the subjects stay not provisioned:
+// a user is never created from claims the hub has not verified.
+func (s *ControlServer) SetTokenUserResolver(users TokenUserResolver, tokens TokenUserValidator) {
+	if users == nil || tokens == nil {
+		s.tokenUserProvision.Store(nil)
+		return
+	}
+	s.tokenUserProvision.Store(&tokenUserProvisioner{users: users, tokens: tokens, slots: make(chan struct{}, tokenUserProvisionsMax)})
+}
+
+// handleTokenUserProvisionFrame handles an edge's request to provision a
+// user. It is taken off the edge's stream before the event bus: the token
+// it carries reaches no plugin, webhook or other replica. An edge in an
+// unlicensed namespace gets no issuers or user links, so its requests are
+// dropped too (as ProvisionTokenClient refuses it).
+func (s *ControlServer) handleTokenUserProvisionFrame(edgeID, namespace string, payload []byte) {
+	p := s.tokenUserProvision.Load()
+	if p == nil {
+		logger.Log.Debug().Str("edge_id", edgeID).Msg("Token user provisioning: not available on this control plane; request dropped")
+		return
+	}
+	if !s.namespaceLicensed(namespace) {
+		logger.Log.Warn().Str("edge_id", edgeID).Str("namespace", namespace).Msg("Token user provisioning: request from an edge in an unlicensed namespace; dropped")
+		return
+	}
+	var req tokenauth.UserProvisionRequest
+	if err := json.Unmarshal(payload, &req); err != nil {
+		logger.Log.Warn().Str("edge_id", edgeID).Msg("Token user provisioning: unreadable request from an edge")
+		return
+	}
+	select {
+	case p.slots <- struct{}{}:
+	default:
+		logger.Log.Warn().Str("edge_id", edgeID).Uint("issuer_id", req.IssuerID).Msg("Token user provisioning: busy; request dropped")
+		return
+	}
+	go func() {
+		defer func() { <-p.slots }()
+		s.provisionTokenUser(p, edgeID, req)
+	}()
+}
+
+// provisionTokenUser handles an edge's request to provision a user for the
+// subject of a token. The hub validates the token itself, against its own
+// configuration of the issuer, which must have just-in-time provisioning
+// on; the subject, email, name and groups are read from the claims it
+// verified, never from the edge. Only an unlinked subject is resolved: an
+// edge asks because it holds no link, and a subject linked here already
+// reaches it with the next table. So a request never changes a linked user
+// (its groups follow the claims only on the hub's own resolutions).
+// Whether a user is created is ResolveTokenUser's decision (the account
+// rules); it audits the creation.
+func (s *ControlServer) provisionTokenUser(p *tokenUserProvisioner, edgeID string, req tokenauth.UserProvisionRequest) {
+	token := tokenauth.BearerToken(req.Token)
+	if req.IssuerID == 0 || token == "" {
+		return
+	}
+	log := logger.Log.With().Str("edge_id", edgeID).Uint("issuer_id", req.IssuerID).Logger()
+	var issuer models.TokenIssuer
+	if err := s.db.First(&issuer, req.IssuerID).Error; err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			log.Warn().Err(err).Msg("Token user provisioning: could not read the issuer")
+		}
+		return
+	}
+	if !issuer.Enabled || !issuer.JITProvisioning {
+		log.Debug().Msg("Token user provisioning: the issuer is disabled or has just-in-time provisioning off")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), tokenUserProvisionTimeout)
+	defer cancel()
+	res, err := p.tokens.ValidateUserToken(ctx, token, req.IssuerID)
+	if err != nil {
+		log.Warn().Str("reason", string(tokenauth.ReasonOf(err))).Msg("Token user provisioning: the hub refused the token an edge sent; no user is provisioned")
+		return
+	}
+	if res == nil || res.IssuerID != req.IssuerID {
+		log.Warn().Msg("Token user provisioning: the token is not the issuer's; no user is provisioned")
+		return
+	}
+	subject, ok := tokenauth.UserSubject(res.Identity, res.ClientID)
+	if !ok {
+		log.Info().Msg("Token user provisioning: the token has no verified user subject")
+		return
+	}
+
+	key := struct {
+		issuer  uint
+		subject string
+	}{req.IssuerID, subject}
+	if _, busy := p.running.LoadOrStore(key, true); busy {
+		return
+	}
+	defer p.running.Delete(key)
+
+	if _, err := models.FindExternalIdentity(s.db, req.IssuerID, subject); err == nil {
+		log.Debug().Msg("Token user provisioning: the subject is linked already; edges get the link with the token binding table")
+		return
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		log.Warn().Err(err).Msg("Token user provisioning: could not read the subject's link")
+		return
+	}
+	issuer.ApplyDefaults()
+	r, err := p.users.ResolveTokenUser(ctx, services.TokenUserRequest{
+		IssuerID: req.IssuerID,
+		Subject:  subject,
+		Email:    strings.TrimSpace(tokenauth.ClaimText(res.Claims, issuer.EmailClaim)),
+		Name:     strings.TrimSpace(tokenauth.ClaimText(res.Claims, issuer.NameClaim)),
+		Groups:   tokenauth.ClaimTexts(res.Claims, issuer.GroupsClaim),
+	})
+	switch {
+	case err != nil:
+		log.Error().Err(err).Msg("Token user provisioning failed")
+	case r.Status == services.TokenUserResolved && r.Created:
+		log.Info().Uint("user_id", r.User.ID).Msg("Token user provisioned at an edge's request")
+	case r.Status != services.TokenUserResolved:
+		log.Info().Str("reason", r.Reason).Msg("Token user not provisioned at an edge's request")
+	}
+}

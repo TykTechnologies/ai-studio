@@ -32,6 +32,8 @@ type TokenBindingStore struct {
 	// version counts the tables applied, so an answer given under one can
 	// tell any change since, even one back to the same table.
 	version uint64
+	// users is the token user links (token_user_links.go), under mu.
+	users userLinks
 }
 
 // NewTokenBindingStore loads the stored table.
@@ -44,7 +46,11 @@ func NewTokenBindingStore(db *gorm.DB) (*TokenBindingStore, error) {
 	for _, r := range rows {
 		t[tokenbinding.Key{IssuerID: r.IssuerID, TenantID: r.TenantID, ClientID: r.ClientID}] = r.AppID
 	}
-	return &TokenBindingStore{db: db, table: t, hash: t.Hash()}, nil
+	users, err := loadUserLinks(db)
+	if err != nil {
+		return nil, err
+	}
+	return &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users}, nil
 }
 
 // Hash is the hash of the table held.

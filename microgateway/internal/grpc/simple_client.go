@@ -102,6 +102,10 @@ type SimpleEdgeClient struct {
 	tokenBindingsReady     chan struct{}
 	tokenBindingsReadyOnce sync.Once
 
+	// userProvisionSends holds a slot per provision request being sent
+	// (RequestUserProvision).
+	userProvisionSends chan struct{}
+
 	// Build information
 	version   string
 	buildHash string
@@ -181,6 +185,7 @@ func NewSimpleEdgeClient(cfg *config.Config, version, buildHash, buildTime strin
 		stopCh:            make(chan struct{}),
 
 		tokenBindingsReady: make(chan struct{}),
+		userProvisionSends: make(chan struct{}, userProvisionSendsMax),
 	}
 
 	// EDGE_RECONNECT_INTERVAL is the base of the reconnect backoff, which
@@ -523,6 +528,17 @@ type AgentStatusSink interface {
 	AgentStatusHash() string
 }
 
+// UserLinksSink is a TokenBindingSink that also holds the token user links
+// the control plane sends with the table (TAS-84 znqr.27,
+// services.TokenBindingStore).
+type UserLinksSink interface {
+	// ApplyUserLinks holds the links of a table message (set false: a full
+	// table from a control plane that sends none).
+	ApplyUserLinks(set bool, links []*pb.TokenUserLink) error
+	// UserLinksHash is the hash of the links held, "" when none were sent.
+	UserLinksHash() string
+}
+
 // SetTokenBindings makes the edge keep sink's token binding table current:
 // it applies the tables and deltas the control plane sends, and asks for
 // the full table when a delta does not apply or a heartbeat announces
@@ -550,6 +566,13 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 	// from an older control plane: the snapshot's statuses hold again.
 	if as, ok := sink.(AgentStatusSink); ok && (msg.AgentStatusSet || msg.Full) {
 		as.ApplyAgentStatus(msg.AgentStatusSet, msg.SuspendedAgentApps)
+	}
+	// The token user links come whole when they changed, and in every full
+	// table; a delta without them leaves those held.
+	if us, ok := sink.(UserLinksSink); ok && (msg.UserLinksSet || msg.Full) {
+		if err := us.ApplyUserLinks(msg.UserLinksSet, msg.UserLinks); err != nil {
+			log.Error().Err(err).Msg("Token user links from the control plane")
+		}
 	}
 	err := sink.Apply(msg)
 	if err == nil && msg.Full {
@@ -1199,9 +1222,15 @@ func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) e
 		if as, ok := sink.(AgentStatusSink); ok && resp.AgentStatusHash != "" && resp.AgentStatusHash != as.AgentStatusHash() {
 			agentsDiffer = true
 		}
-		if tableDiffers || agentsDiffer {
+		// And the token user links (TAS-84 znqr.27).
+		linksDiffer := false
+		if us, ok := sink.(UserLinksSink); ok && resp.UserLinksHash != "" && resp.UserLinksHash != us.UserLinksHash() {
+			linksDiffer = true
+		}
+		if tableDiffers || agentsDiffer || linksDiffer {
 			log.Info().Str("expected", resp.TokenBindingHash).Str("held", sink.Hash()).Bool("agent_status_differs", agentsDiffer).
-				Msg("Token binding table or suspended agents differ from the control plane's; asking for the full table")
+				Bool("user_links_differ", linksDiffer).
+				Msg("Token binding table, suspended agents or token user links differ from the control plane's; asking for the full table")
 			if err := c.requestTokenBindings(sink.Hash()); err != nil {
 				log.Warn().Err(err).Msg("Failed to ask for the token binding table; asking again at the next heartbeat")
 			}

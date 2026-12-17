@@ -1,0 +1,187 @@
+package grpc
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// linkUser links subject of issuer to a new user, under the issuer's key
+// unless key is given.
+func linkUser(t *testing.T, db *gorm.DB, issuer *models.TokenIssuer, email, subject string, key ...string) *models.User {
+	t.Helper()
+	u := &models.User{Email: email, Name: email}
+	require.NoError(t, db.Create(u).Error)
+	k := issuer.LinkKey()
+	if len(key) > 0 {
+		k = key[0]
+	}
+	require.NoError(t, db.Create(&models.UserExternalIdentity{UserID: u.ID, IssuerID: issuer.ID, Subject: subject,
+		Source: models.ExternalIdentityLinkedByAdmin, IssuerKey: k}).Error)
+	return u
+}
+
+// memberApp gives the user a project member App in namespace.
+func memberApp(t *testing.T, db *gorm.DB, u *models.User, namespace string) *models.App {
+	t.Helper()
+	a := &models.App{Name: "member " + u.Email, UserID: u.ID, Namespace: namespace, IsActive: true, ManagedByProject: true}
+	require.NoError(t, db.Create(a).Error)
+	return a
+}
+
+// TAS-84 znqr.27: the links a namespace's edges get are those of the users
+// they can serve (a project member App they may serve), who may use Studio,
+// under an enabled issuer's current key.
+func TestTokenUserLinksOfANamespace(t *testing.T) {
+	db := setupTestDB(t)
+	issuer := bindingIssuer(t, db)
+	off := &models.TokenIssuer{ID: 2, Name: "Off", Slug: "off", IssuerURL: "https://off.example.com", Enabled: true}
+	require.NoError(t, db.Create(off).Error)
+
+	alice := linkUser(t, db, issuer, "alice@example.test", "00u-alice")
+	require.NoError(t, db.Model(alice).UpdateColumn("default_project_id", 7).Error)
+	memberApp(t, db, alice, "")
+	linkUser(t, db, issuer, "bob@example.test", "00u-bob") // no member App
+	carol := linkUser(t, db, issuer, "carol@example.test", "00u-carol")
+	memberApp(t, db, carol, "eu")
+	dave := linkUser(t, db, issuer, "dave@example.test", "00u-dave")
+	memberApp(t, db, dave, "")
+	require.NoError(t, db.Model(dave).UpdateColumn("disabled", true).Error)
+	bot := linkUser(t, db, issuer, "bot@example.test", "00u-bot")
+	memberApp(t, db, bot, "")
+	require.NoError(t, db.Model(bot).UpdateColumn("account_type", models.AccountTypeService).Error)
+	erin := linkUser(t, db, issuer, "erin@example.test", "00u-erin", "another-key")
+	memberApp(t, db, erin, "")
+	frank := linkUser(t, db, off, "frank@example.test", "00u-frank")
+	memberApp(t, db, frank, "")
+	require.NoError(t, db.Model(off).UpdateColumn("enabled", false).Error)
+	gone := linkUser(t, db, issuer, "gone@example.test", "00u-gone")
+	deleted := memberApp(t, db, gone, "")
+	require.NoError(t, db.Delete(deleted).Error)
+
+	links, err := tokenUserLinks(db, models.DefaultNamespace)
+	require.NoError(t, err)
+	assert.Equal(t, []*pb.TokenUserLink{
+		{IssuerId: 1, IssuerKey: issuer.LinkKey(), Subject: "00u-alice", UserId: uint32(alice.ID), DefaultProjectId: 7},
+	}, links)
+
+	links, err = tokenUserLinks(db, "eu")
+	require.NoError(t, err)
+	var subjects []string
+	for _, l := range links {
+		subjects = append(subjects, l.Subject)
+	}
+	assert.Equal(t, []string{"00u-alice", "00u-carol"}, subjects, "a global member App serves every namespace")
+}
+
+// The links travel on the token binding stream: whole in every full table,
+// in a delta only when they changed, and their hash on every heartbeat. A
+// user who joins a project (a member App created) reaches the edge within
+// the push, as does an unlink.
+func TestTokenUserLinksOnTheTokenBindingStream(t *testing.T) {
+	db := setupTestDB(t)
+	server := tokenAuthServer(t, db)
+	t.Cleanup(server.Stop)
+	server.pushReadyGrace = 0
+	require.NoError(t, db.Create(&models.EdgeInstance{EdgeID: "edge-1", Namespace: "default", Status: models.EdgeStatusRegistered}).Error)
+	issuer := bindingIssuer(t, db)
+	svc := services.NewService(db)
+	svc.SystemEvents = services.NewSystemEventEmitter(server.eventBus, "hub")
+
+	alice := linkUser(t, db, issuer, "alice@example.test", "00u-alice")
+	memberApp(t, db, alice, "")
+	bob := linkUser(t, db, issuer, "bob@example.test", "00u-bob")
+
+	stream, stop := connect(t, server, "edge-1", "default")
+	defer stop()
+	require.Eventually(t, func() bool { return len(tokenBindingMessages(stream)) == 1 }, 5*time.Second, 10*time.Millisecond)
+	first := tokenBindingMessages(stream)[0]
+	assert.True(t, first.Full)
+	assert.True(t, first.UserLinksSet)
+	require.Len(t, first.UserLinks, 1)
+	assert.Equal(t, "00u-alice", first.UserLinks[0].Subject)
+
+	heartbeat(stream, "edge-1")
+	require.Eventually(t, func() bool {
+		for _, m := range stream.sent() {
+			if hb := m.GetHeartbeatResponse(); hb != nil {
+				return hb.UserLinksHash == tokenbinding.UserLinksHash(first.UserLinks)
+			}
+		}
+		return false
+	}, 5*time.Second, 10*time.Millisecond)
+
+	// Bob joins a project: his member App is created (system.app.created).
+	project := &models.Project{Name: "Apollo", BudgetCode: "APOLLO"}
+	require.NoError(t, db.Create(project).Error)
+	_, err := svc.CreateMemberApp(context.Background(), projects.MemberAppSpec{ProjectID: project.ID, OwnerID: bob.ID, Name: "Apollo: bob"})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		for _, m := range tokenBindingMessages(stream)[1:] {
+			if m.UserLinksSet && len(m.UserLinks) == 2 {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 20*time.Millisecond, "bob's link reaches the edge within the push")
+	msgs := tokenBindingMessages(stream)
+	delta := msgs[len(msgs)-1]
+	assert.False(t, delta.Full)
+	assert.Equal(t, first.Hash, delta.Hash, "the binding table is unchanged")
+
+	// Nothing changed: nothing is sent.
+	n := len(tokenBindingMessages(stream))
+	<-server.pushTokenBindings()
+	assert.Len(t, tokenBindingMessages(stream), n)
+
+	// Unlinked: the links go again, without bob's.
+	links, err := models.ListUserExternalIdentities(db, bob.ID)
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	require.NoError(t, svc.UnlinkUserExternalIdentity(bob.ID, links[0].ID))
+	require.Eventually(t, func() bool {
+		m := tokenBindingMessages(stream)
+		last := m[len(m)-1]
+		return len(m) > n && last.UserLinksSet && len(last.UserLinks) == 1
+	}, 5*time.Second, 20*time.Millisecond, "the unlink reaches the edge within the push")
+
+	// Asked for: the full table carries them.
+	stream.in <- &pb.EdgeMessage{Message: &pb.EdgeMessage_TokenBindingRequest{TokenBindingRequest: &pb.TokenBindingTableRequest{Hash: "stale"}}}
+	require.Eventually(t, func() bool {
+		m := tokenBindingMessages(stream)
+		last := m[len(m)-1]
+		return last.Full && last.UserLinksSet && len(last.UserLinks) == 1
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
+// An unlicensed namespace's edges get no links: no token acts as a user
+// there.
+func TestTokenUserLinksNotForUnlicensedNamespaces(t *testing.T) {
+	server, db := licensedTestServer(t, 1)
+	t.Cleanup(server.Stop)
+	issuer := bindingIssuer(t, db)
+	alice := linkUser(t, db, issuer, "alice@example.test", "00u-alice")
+	memberApp(t, db, alice, "")
+	admitted, err := server.entitlementsService().AdmitNamespace(db, "team-a")
+	require.NoError(t, err)
+	require.True(t, admitted)
+	require.False(t, server.namespaceLicensed("team-b"))
+
+	e, err := server.namespaceTokenState("team-a")
+	require.NoError(t, err)
+	assert.Len(t, e.links, 1)
+	e, err = server.namespaceTokenState("team-b")
+	require.NoError(t, err)
+	assert.Empty(t, e.links)
+	assert.Equal(t, tokenbinding.UserLinksHash(nil), server.userLinksHash("team-b"))
+}

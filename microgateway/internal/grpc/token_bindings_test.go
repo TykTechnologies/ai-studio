@@ -230,3 +230,42 @@ func TestEdgeClient_SuspendedAgentApps(t *testing.T) {
 	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: store.Hash()}))
 	assert.Len(t, stream.tableRequests(), 1, "no hash: nothing asked")
 }
+
+// The token user links sent with the table (TAS-84 znqr.27): whole in a
+// full table and in a delta that carries them, kept by a delta that does
+// not, and dropped by a full table from an older control plane; a
+// heartbeat announcing another links hash asks for the full table.
+func TestEdgeClient_TokenUserLinks(t *testing.T) {
+	c, store, stream := edgeWithTokenBindings(t)
+	alice := &pb.TokenUserLink{IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 1}
+	bob := &pb.TokenUserLink{IssuerId: 1, IssuerKey: "k", Subject: "bob", UserId: 43}
+	table := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: 1}
+	full := tokenbinding.Full(table)
+	full.UserLinks, full.UserLinksSet = []*pb.TokenUserLink{alice}, true
+	require.NoError(t, c.processControlMessage(bindingsMessage(full)))
+	assert.Equal(t, tokenbinding.UserLinksHash([]*pb.TokenUserLink{alice}), store.UserLinksHash())
+
+	// A delta without links keeps them; one with links replaces them.
+	require.NoError(t, c.processControlMessage(bindingsMessage(tokenbinding.Delta(table, table.Hash(), table))))
+	_, ok := store.LookupUser(1, "alice")
+	assert.True(t, ok)
+	delta := tokenbinding.Delta(table, table.Hash(), table)
+	delta.UserLinks, delta.UserLinksSet = []*pb.TokenUserLink{alice, bob}, true
+	require.NoError(t, c.processControlMessage(bindingsMessage(delta)))
+	_, ok = store.LookupUser(1, "bob")
+	assert.True(t, ok)
+	assert.Empty(t, stream.tableRequests())
+
+	// A missed change: another hash on the heartbeat asks for the table.
+	held := store.UserLinksHash()
+	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: store.Hash(), UserLinksHash: held}))
+	assert.Empty(t, stream.tableRequests(), "the same links: no request")
+	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: store.Hash(), UserLinksHash: tokenbinding.UserLinksHash(nil)}))
+	assert.Equal(t, []string{store.Hash()}, stream.tableRequests(), "other links: the full table is asked for")
+
+	// An older control plane: a full table without links drops them.
+	require.NoError(t, c.processControlMessage(bindingsMessage(tokenbinding.Full(table))))
+	_, ok = store.LookupUser(1, "alice")
+	assert.False(t, ok)
+	assert.Empty(t, store.UserLinksHash())
+}

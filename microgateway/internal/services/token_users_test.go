@@ -1,0 +1,374 @@
+package services
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/proxy"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// userValidator authenticates, for issuer 7:
+//
+//	user:<subject>:<client>     a token with a verified subject
+//	asserted:<subject>:<client> the same subject, asserted
+//	cc:<client>                 a client-credentials token (no subject)
+type userValidator struct{}
+
+func (userValidator) Update(tokenauth.Config) {}
+
+func (userValidator) Validate(_ context.Context, credential string, _ []uint) (*tokenauth.Result, error) {
+	parts := strings.Split(tokenauth.BearerToken(credential), ":")
+	res := &tokenauth.Result{IssuerID: 7, IssuerSlug: "idp", TenantID: "t"}
+	switch {
+	case len(parts) == 3 && (parts[0] == "user" || parts[0] == "asserted"):
+		v := authidentity.VerificationVerified
+		if parts[0] == "asserted" {
+			v = authidentity.VerificationAsserted
+		}
+		res.ClientID = parts[2]
+		res.Identity = &authidentity.IdentityContext{Subject: &authidentity.Principal{ID: parts[1], Verification: v}, Client: &authidentity.Client{ID: parts[2]}}
+		res.Subject = parts[1]
+	case len(parts) == 2 && parts[0] == "cc":
+		res.ClientID = parts[1]
+		res.Identity = &authidentity.IdentityContext{Actor: &authidentity.Principal{ID: parts[1], Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: parts[1]}}
+	default:
+		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonUnknownIssuer}
+	}
+	return res, nil
+}
+
+const tokenUserIssuerURL = "https://idp.example.test"
+
+// installUserIssuer installs issuer 7, with just-in-time provisioning as
+// given, and the personal keys switch on.
+func installUserIssuer(t *testing.T, jit bool) {
+	t.Helper()
+	is := &pb.TokenIssuerConfig{Id: 7, Slug: "idp", IssuerUrl: tokenUserIssuerURL, SubjectClaim: "sub", Adapter: "generic", Enabled: true}
+	if jit {
+		is.JitProvisioning = true
+	}
+	installTokenAuth([]*pb.TokenIssuerConfig{is}, nil)
+	installProjectSettings(&pb.ProjectSettingsConfig{PersonalKeysEnabled: true})
+	t.Cleanup(func() { installTokenAuth(nil, nil); installProjectSettings(nil) })
+}
+
+// tokenUserLink links subject to user under issuer 7's key.
+func tokenUserLink(subject string, user, defaultProject uint32) *pb.TokenUserLink {
+	return &pb.TokenUserLink{IssuerId: 7, IssuerKey: models.TokenIssuerLinkKey(tokenUserIssuerURL, "sub", "generic"),
+		Subject: subject, UserId: user, DefaultProjectId: defaultProject}
+}
+
+// The links are held with the table: applied whole, hashed as the hub
+// does, stored, loaded at start, and dropped by a full table from a hub
+// that sends none.
+func TestTokenBindingStore_UserLinks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "edge.db")
+	store, err := NewTokenBindingStore(openFileDB(t, path))
+	require.NoError(t, err)
+	assert.Empty(t, store.UserLinksHash(), "none sent yet")
+
+	links := []*pb.TokenUserLink{tokenUserLink("bob", 43, 0), tokenUserLink("alice", 42, 1)}
+	require.NoError(t, store.ApplyUserLinks(true, links))
+	assert.Equal(t, tokenbinding.UserLinksHash(links), store.UserLinksHash())
+	l, ok := store.LookupUser(7, "alice")
+	require.True(t, ok)
+	assert.Equal(t, UserLink{IssuerKey: links[1].IssuerKey, UserID: 42, DefaultProjectID: 1}, l)
+	_, ok = store.LookupUser(8, "alice")
+	assert.False(t, ok, "another issuer's subject")
+
+	restarted, err := NewTokenBindingStore(openFileDB(t, path))
+	require.NoError(t, err)
+	assert.Equal(t, store.UserLinksHash(), restarted.UserLinksHash(), "stored and loaded")
+	_, ok = restarted.LookupUser(7, "bob")
+	assert.True(t, ok)
+
+	require.NoError(t, restarted.ApplyUserLinks(false, nil))
+	_, ok = restarted.LookupUser(7, "alice")
+	assert.False(t, ok)
+	again, err := NewTokenBindingStore(openFileDB(t, path))
+	require.NoError(t, err)
+	_, ok = again.LookupUser(7, "alice")
+	assert.False(t, ok, "dropped from the store too")
+}
+
+// provisionRequests records the requests to provision users.
+type provisionRequests struct {
+	mu   sync.Mutex
+	reqs []tokenauth.UserProvisionRequest
+}
+
+func (p *provisionRequests) publish(req tokenauth.UserProvisionRequest) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.reqs = append(p.reqs, req)
+}
+
+func (p *provisionRequests) all() []tokenauth.UserProvisionRequest {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]tokenauth.UserProvisionRequest(nil), p.reqs...)
+}
+
+func identityCode(t *testing.T, err error) string {
+	t.Helper()
+	var ie *authidentity.Error
+	require.ErrorAs(t, err, &ie)
+	return ie.Code
+}
+
+// TAS-84 znqr.27: a token of an unbound client whose verified subject is
+// linked to a user is that user's own access, with the rules of the user's
+// personal key; a bound client keeps its App; an unlinked subject is
+// subject_not_provisioned, and asks the hub to provision it when its
+// issuer has just-in-time provisioning on.
+func TestTokenAuthenticator_TokenUsers(t *testing.T) {
+	resetInstalledTokenAuth(t)
+	db := setupEdgeSyncTestDB(t)
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
+	newEdgeProjectsFixture(t, db, 1) // user 42: member Apps 1 (A), 2 (B), 3 (C archived), 4 (D suspended)
+	installUserIssuer(t, true)
+	tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
+	t.Cleanup(func() { tokenauth.Register(nil) })
+	store, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "bound-cli"}: 5, {IssuerID: 7, TenantID: "t", ClientID: "pending-cli"}: 99})))
+	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{
+		tokenUserLink("alice", edgeUser, 1),
+		tokenUserLink("nodefault", edgeUser, 0),
+		{IssuerId: 7, IssuerKey: "another-key", Subject: "stale", UserId: edgeUser},
+		tokenUserLink("cli", edgeUser, 1), // the client id, linked as a subject
+	}))
+	a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
+	asks := &provisionRequests{}
+	a.SetUserProvisionRequester(asks.publish)
+	auth := func(token, project string) (*TokenAuthentication, error) {
+		return a.AuthenticateRequest(context.Background(), "Bearer "+token, EndpointTokenAuthSetting{}, project)
+	}
+
+	t.Run("the user's member App in the default project, or the one named", func(t *testing.T) {
+		for project, want := range map[string]uint{"": 1, "PROJ-A": 1, "proj-b": 2} {
+			got, err := auth("user:alice:cli-x", project)
+			require.NoError(t, err, project)
+			assert.Equal(t, want, got.AppID, project)
+			assert.EqualValues(t, edgeUser, got.UserID)
+			require.NotNil(t, got.Project)
+			assert.Equal(t, want, got.Project.ProjectID)
+		}
+	})
+	t.Run("projects the user may not use are refused", func(t *testing.T) {
+		for project, want := range map[string]projects.Code{
+			"NOT-MINE": projects.CodeProjectNotAllowed,
+			"PROJ-C":   projects.CodeProjectArchived,
+			"PROJ-D":   projects.CodeMembershipSuspended,
+		} {
+			_, err := auth("user:alice:cli-x", project)
+			assert.Equal(t, want, projectCode(t, err), project)
+		}
+		_, err := auth("user:nodefault:cli-x", "")
+		assert.Equal(t, projects.CodeProjectRequired, projectCode(t, err), "no default project and no header")
+		got, err := auth("user:nodefault:cli-x", "PROJ-B")
+		require.NoError(t, err)
+		assert.EqualValues(t, 2, got.AppID)
+	})
+	t.Run("a bound client keeps its App", func(t *testing.T) {
+		got, err := auth("user:alice:bound-cli", "")
+		require.NoError(t, err)
+		assert.EqualValues(t, 5, got.AppID)
+		assert.Zero(t, got.UserID)
+		assert.Nil(t, got.Project)
+		// Bound to an App this edge does not hold yet: still the App's,
+		// which the control plane resolves (here, with none to ask, the
+		// proxy refuses it if it stays missing).
+		got, err = auth("user:alice:pending-cli", "")
+		require.NoError(t, err)
+		assert.EqualValues(t, 99, got.AppID)
+		assert.Zero(t, got.UserID)
+	})
+	t.Run("asserted subjects and client ids are never users", func(t *testing.T) {
+		_, err := auth("asserted:alice:cli-x", "")
+		assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err))
+		_, err = auth("user:cli:cli", "")
+		assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err), "the subject is the client id")
+		_, err = auth("cc:cli", "")
+		assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err))
+		assert.Empty(t, asks.all(), "none of them asks for a user")
+	})
+	t.Run("a link made under another key of the issuer is no user", func(t *testing.T) {
+		before := len(asks.all())
+		_, err := auth("user:stale:cli-x", "")
+		assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, err))
+		assert.Len(t, asks.all(), before, "the hub is not asked: it provisions only unlinked subjects (Visor on #1677)")
+	})
+	t.Run("an unlinked subject: subject_not_provisioned, and the hub is asked once", func(t *testing.T) {
+		before := len(asks.all())
+		_, err := auth("user:carol:cli-x", "")
+		assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, err))
+		var ie *authidentity.Error
+		require.ErrorAs(t, err, &ie)
+		assert.Equal(t, http.StatusForbidden, ie.Status())
+		_, err = auth("user:carol:cli-x", "")
+		assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, err))
+		got := asks.all()[before:]
+		require.Len(t, got, 1, "a retry within the interval does not ask again")
+		assert.Equal(t, tokenauth.UserProvisionRequest{IssuerID: 7, Token: "user:carol:cli-x"}, got[0],
+			"the hub gets the token to validate, not this edge's reading of it")
+
+		// The hub links the user and the link arrives: the retry succeeds.
+		require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1), tokenUserLink("carol", edgeUser, 2)}))
+		user, err := auth("user:carol:cli-x", "")
+		require.NoError(t, err)
+		assert.EqualValues(t, 2, user.AppID)
+	})
+	t.Run("without just-in-time provisioning the hub is not asked", func(t *testing.T) {
+		installTokenAuth([]*pb.TokenIssuerConfig{{Id: 7, Slug: "idp", IssuerUrl: tokenUserIssuerURL, SubjectClaim: "sub", Adapter: "generic", Enabled: true}}, nil)
+		before := len(asks.all())
+		_, err := auth("user:dave:cli-x", "")
+		assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, err))
+		assert.Len(t, asks.all(), before)
+		got, err := auth("user:alice:cli-x", "")
+		require.NoError(t, err, "the issuer's key is the same")
+		assert.EqualValues(t, 1, got.AppID)
+	})
+	t.Run("personal keys off: a user's own access is off too", func(t *testing.T) {
+		installProjectSettings(&pb.ProjectSettingsConfig{PersonalKeysEnabled: false})
+		_, err := auth("user:alice:cli-x", "")
+		assert.Equal(t, projects.CodeProjectNotAllowed, projectCode(t, err))
+		installProjectSettings(&pb.ProjectSettingsConfig{PersonalKeysEnabled: true})
+	})
+}
+
+// userProvisionAsks bounds the subjects it remembers and lets one be asked
+// about again after the interval.
+func TestUserProvisionAsks(t *testing.T) {
+	var u userProvisionAsks
+	now := time.Now()
+	k := userLinkKey{7, "carol"}
+	assert.True(t, u.due(k, now))
+	assert.False(t, u.due(k, now.Add(userProvisionInterval-time.Second)))
+	assert.True(t, u.due(k, now.Add(userProvisionInterval)))
+	for i := 0; i < userProvisionAsksMax+5; i++ {
+		u.due(userLinkKey{7, fmt.Sprint(i)}, now)
+	}
+	assert.LessOrEqual(t, len(u.last), userProvisionAsksMax)
+}
+
+// The proxy's credential check on an edge with token auth on an LLM: a
+// user's token is served as the user's member App, attributed to the user
+// and charged to the project it resolved to; refusals are the project's
+// error envelope and 403 subject_not_provisioned.
+func TestEdgeGateway_TokenUsers(t *testing.T) {
+	resetInstalledTokenAuth(t)
+	db := setupEdgeSyncTestDB(t)
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
+	e := newSyncedEdge(t, db, time.Hour)
+	installUserIssuer(t, true)
+	tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
+	t.Cleanup(func() { tokenauth.Register(nil) })
+
+	llm := &database.LLM{Name: "Mock", Slug: "mock", Vendor: "openai", Endpoint: "http://127.0.0.1:1", DefaultModel: "gpt-4", IsActive: true}
+	require.NoError(t, db.Create(llm).Error)
+	require.NoError(t, db.Create(&database.EndpointTokenAuth{ObjectType: database.EndpointTypeLLM, ObjectID: llm.ID}).Error)
+	now := time.Now()
+	for id, code := range map[uint]string{1: "PROJ-A", 2: "PROJ-B"} {
+		a := &database.App{Name: code, UserID: edgeUser, IsActive: true, ProjectID: id, ProjectCode: code, ManagedByProject: true}
+		a.ID = id
+		require.NoError(t, db.Create(a).Error)
+		require.NoError(t, db.Create(&database.AppLLM{AppID: id, LLMID: llm.ID, IsActive: true}).Error)
+		require.NoError(t, db.Create(&database.SyncedCredential{CredentialID: 100 + id, SecretHash: fmt.Sprintf("h%d", id),
+			AppID: id, Active: true, UpdatedAt: now, SyncedAt: now}).Error)
+	}
+	store, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1)}))
+	tokens := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
+
+	repo := database.NewRepository(db)
+	adapter := NewGatewayServiceAdapter(e.h, NewManagementService(db, repo, &noopCryptoService{}), nil, &noopCryptoService{},
+		NewFilterService(db, repo), NewPluginService(db, repo), nil, db).(*GatewayServiceAdapter)
+	adapter.SetProjects(NewEdgeProjects(db, adapter.GetAppByCredentialID))
+	p := proxy.New(adapter, nil, &proxy.Config{})
+	require.NoError(t, p.Reload())
+	cv := proxy.NewCredentialValidator(adapter, p)
+	// As the Microgateway's hook (api.newTokenAuthHook) does.
+	cv.SetAuthHooks(&proxy.AuthHooks{TokenAuth: func(r *http.Request, target proxy.AuthTarget, authorization string) proxy.TokenAuthResult {
+		setting, on, err := tokens.Endpoint(target.Kind, target.ID)
+		if err != nil || !on {
+			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthOff}
+		}
+		auth, err := tokens.AuthenticateRequest(r.Context(), authorization, setting, r.Header.Get("X-Tyk-Project"))
+		if err != nil {
+			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthRefused, Reason: tokenauth.ReasonOf(err), Err: err}
+		}
+		return proxy.TokenAuthResult{Outcome: proxy.TokenAuthAccepted, AppID: auth.AppID, IssuerSlug: auth.IssuerSlug,
+			ClientID: auth.ClientID, Subject: auth.Subject, Identity: auth.Identity, UserID: auth.UserID, Project: auth.Project}
+	}})
+	var reached *models.App
+	var who *proxy.AuthIdentity
+	h := cv.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached, _ = r.Context().Value("app").(*models.App)
+		who = proxy.AuthIdentityFromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	}))
+	call := func(token, project string) (int, string, http.Header) {
+		reached, who = nil, nil
+		r := httptest.NewRequest(http.MethodPost, "/llm/rest/mock/v1/chat/completions",
+			strings.NewReader(`{"model":"gpt-4","messages":[{"role":"user","content":"hi"}]}`))
+		r.Header.Set("Authorization", "Bearer "+token)
+		if project != "" {
+			r.Header.Set("X-Tyk-Project", project)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var body struct {
+			Error json.RawMessage `json:"error"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &body)
+		var code struct {
+			Code string `json:"code"`
+		}
+		if json.Unmarshal(body.Error, &code) != nil || code.Code == "" {
+			code.Code = strings.Trim(string(body.Error), `"`)
+		}
+		return w.Code, code.Code, w.Header()
+	}
+
+	status, errCode, hdr := call("user:alice:cli-x", "")
+	require.Equal(t, http.StatusOK, status, errCode)
+	require.NotNil(t, reached)
+	assert.EqualValues(t, 1, reached.ID, "the user's member App in the default project")
+	require.NotNil(t, who)
+	assert.EqualValues(t, edgeUser, who.UserID, "attributed to the user")
+	assert.Equal(t, "alice", who.Subject.ID)
+	assert.Equal(t, "PROJ-A", hdr.Get("X-Tyk-Project"), "charged to the user's project")
+
+	status, _, hdr = call("user:alice:cli-x", "PROJ-B")
+	require.Equal(t, http.StatusOK, status)
+	assert.EqualValues(t, 2, reached.ID)
+	assert.Equal(t, "PROJ-B", hdr.Get("X-Tyk-Project"))
+
+	status, errCode, _ = call("user:alice:cli-x", "NOT-MINE")
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Equal(t, "project_not_allowed", errCode)
+
+	status, errCode, _ = call("user:carol:cli-x", "")
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Equal(t, authidentity.ErrSubjectNotProvisioned, errCode)
+	assert.Nil(t, reached)
+}

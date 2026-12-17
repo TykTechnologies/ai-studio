@@ -172,3 +172,44 @@ func AgentStatusHash(ids []uint32) string {
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
+
+// UserLinks sorts a namespace's token user links
+// (TokenBindingTable.user_links, TAS-84 znqr.27) by issuer and subject,
+// dropping nil entries and repeats of an issuer's subject (the first
+// kept), so both sides hash the same list.
+func UserLinks(links []*pb.TokenUserLink) []*pb.TokenUserLink {
+	out := make([]*pb.TokenUserLink, 0, len(links))
+	for _, l := range links {
+		if l != nil {
+			out = append(out, l)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.IssuerId != b.IssuerId {
+			return a.IssuerId < b.IssuerId
+		}
+		return a.Subject < b.Subject
+	})
+	n := 0
+	for i, l := range out {
+		if i > 0 && l.IssuerId == out[n-1].IssuerId && l.Subject == out[n-1].Subject {
+			continue
+		}
+		out[n] = l
+		n++
+	}
+	return out[:n]
+}
+
+// UserLinksHash is the hash of a token user link list
+// (HeartbeatResponse.user_links_hash), in any order. It is never empty: an
+// edge that holds no list has "", which differs from every hash.
+func UserLinksHash(links []*pb.TokenUserLink) string {
+	h := sha256.New()
+	h.Write([]byte("user-links\n"))
+	for _, l := range UserLinks(links) {
+		fmt.Fprintf(h, "%d %q %q %d %d\n", l.IssuerId, l.IssuerKey, l.Subject, l.UserId, l.DefaultProjectId)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}

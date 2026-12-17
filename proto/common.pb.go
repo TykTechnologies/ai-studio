@@ -3556,8 +3556,14 @@ type TokenIssuerConfig struct {
 	Enabled                 bool                   `protobuf:"varint,14,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	Adapter                 string                 `protobuf:"bytes,15,opt,name=adapter,proto3" json:"adapter,omitempty"`                            // identity adapter; empty (older hubs): generic
 	SubjectMode             string                 `protobuf:"bytes,16,opt,name=subject_mode,json=subjectMode,proto3" json:"subject_mode,omitempty"` // auto | always | never; empty (older hubs): auto
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// Just-in-time user provisioning (identity contract R12, TAS-84
+	// znqr.27): on, an edge that has no user for a verified subject asks the
+	// hub to provision one (topic tokenauth.user.provision, with the token,
+	// which the hub validates itself). Set only while it is on, so an issuer
+	// without it keeps its checksum.
+	JitProvisioning bool `protobuf:"varint,17,opt,name=jit_provisioning,json=jitProvisioning,proto3" json:"jit_provisioning,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *TokenIssuerConfig) Reset() {
@@ -3700,6 +3706,13 @@ func (x *TokenIssuerConfig) GetSubjectMode() string {
 		return x.SubjectMode
 	}
 	return ""
+}
+
+func (x *TokenIssuerConfig) GetJitProvisioning() bool {
+	if x != nil {
+		return x.JitProvisioning
+	}
+	return false
 }
 
 // TokenAuthSettingsConfig is the validation and provisioning settings
@@ -5099,7 +5112,7 @@ const file_proto_common_proto_rawDesc = "" +
 	"\x05value\x18\x04 \x01(\tR\x05value\"t\n" +
 	"\x15ProjectSettingsConfig\x12'\n" +
 	"\x0frequire_project\x18\x01 \x01(\bR\x0erequireProject\x122\n" +
-	"\x15personal_keys_enabled\x18\x02 \x01(\bR\x13personalKeysEnabled\"\xa1\x06\n" +
+	"\x15personal_keys_enabled\x18\x02 \x01(\bR\x13personalKeysEnabled\"\xcc\x06\n" +
 	"\x11TokenIssuerConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x12\n" +
@@ -5118,7 +5131,8 @@ const file_proto_common_proto_rawDesc = "" +
 	"\tca_bundle\x18\r \x01(\tR\bcaBundle\x12\x18\n" +
 	"\aenabled\x18\x0e \x01(\bR\aenabled\x12\x18\n" +
 	"\aadapter\x18\x0f \x01(\tR\aadapter\x12!\n" +
-	"\fsubject_mode\x18\x10 \x01(\tR\vsubjectMode\x1aC\n" +
+	"\fsubject_mode\x18\x10 \x01(\tR\vsubjectMode\x12)\n" +
+	"\x10jit_provisioning\x18\x11 \x01(\bR\x0fjitProvisioning\x1aC\n" +
 	"\x15AdditionalClaimsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aJ\n" +

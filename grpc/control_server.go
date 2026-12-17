@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
@@ -28,6 +29,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	"github.com/TykTechnologies/midsommar/v2/pkg/snapshotguard"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services/pushes"
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
@@ -180,6 +182,10 @@ type ControlServer struct {
 
 	// Event bridge: local event bus for control node
 	eventBus eventbridge.Bus
+
+	// tokenUserProvision provisions the users edges ask for for verified
+	// token subjects (TAS-84 znqr.27); nil drops their requests.
+	tokenUserProvision atomic.Pointer[tokenUserProvisioner]
 
 	// Budget sync service for multi-edge budget synchronization
 	budgetSyncService *BudgetSyncService
@@ -1004,6 +1010,7 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 								RequestFullSync:  requestFullSync,
 								TokenBindingHash: s.tokenBindingHash(edgeConnection.Namespace),
 								AgentStatusHash:  s.agentStatusHash(edgeConnection.Namespace),
+								UserLinksHash:    s.userLinksHash(edgeConnection.Namespace),
 							},
 						},
 					}
@@ -1068,8 +1075,15 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 						Str("edge_id", edgeID).
 						Msg("Received event from edge")
 
-					// Enqueue the event for the bridge to process
-					edgeConnection.streamAdapter.EnqueueProtoEvent(m.Event)
+					// A request to provision a user carries a bearer token:
+					// it is handled here and never reaches the event bus
+					// (its plugins, webhooks and the other replicas).
+					if m.Event.Topic == tokenauth.UserProvisionTopic {
+						s.handleTokenUserProvisionFrame(edgeID, edgeConnection.Namespace, m.Event.Payload)
+					} else {
+						// Enqueue the event for the bridge to process
+						edgeConnection.streamAdapter.EnqueueProtoEvent(m.Event)
+					}
 				}
 			}
 		}
@@ -3525,6 +3539,8 @@ const (
 	// The token binding table is not in the snapshot: each replica pushes
 	// it to the edges it holds (token_bindings.go).
 	topicTokenBindingsChanged = "system.token_bindings.changed"
+	// A token subject was linked to a user or unlinked (services.TopicTokenUserLinksChanged).
+	topicTokenUserLinksChanged = "system.token_user_links.changed"
 
 	// Users: disabling or deleting an App's owner revokes its bindings.
 	topicUserUpdated = "system.user.updated"
@@ -3540,7 +3556,11 @@ const (
 // topics and credential.changed are relayed).
 var tokenBindingTopics = []string{
 	topicTokenBindingsChanged,
-	topicAppUpdated, topicAppDeleted, topicAppApproved,
+	// The token user links (TAS-84 znqr.27) depend on the links and on the
+	// users' member Apps: a user joining a project (a member App created)
+	// reaches edges within the push.
+	topicTokenUserLinksChanged,
+	topicAppCreated, topicAppUpdated, topicAppDeleted, topicAppApproved,
 	eventbridge.CredentialChangedTopic,
 	topicUserUpdated, topicUserDeleted,
 	topicTokenAuthChanged,

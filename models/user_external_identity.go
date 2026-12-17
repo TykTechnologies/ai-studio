@@ -88,11 +88,19 @@ func dropIssuerExternalIdentities(db *gorm.DB, issuerID uint) (int64, error) {
 // subject of another issuer and resolves to no user. It is empty when the
 // issuer URL does not resolve; such an issuer cannot be linked to.
 func (i *TokenIssuer) LinkKey() string {
-	iss := strings.TrimSpace(secrets.ResolveRef(i.IssuerURL))
+	return TokenIssuerLinkKey(secrets.ResolveRef(i.IssuerURL), i.SubjectClaim, i.Adapter)
+}
+
+// TokenIssuerLinkKey is TokenIssuer.LinkKey of an issuer whose URL is
+// already resolved: an edge computes it from the issuer configuration it
+// verifies tokens against (TokenIssuerConfig), to match the links it is
+// sent. A blank subject claim or adapter is the default one.
+func TokenIssuerLinkKey(issuerURL, subjectClaim, adapter string) string {
+	iss := strings.TrimSpace(issuerURL)
 	if iss == "" || secrets.IsReference(iss) {
 		return ""
 	}
-	c := *i
+	c := TokenIssuer{SubjectClaim: subjectClaim, Adapter: adapter}
 	c.ApplyDefaults()
 	sum := sha256.Sum256([]byte(iss + "\x00" + c.SubjectClaim + "\x00" + c.Adapter))
 	return hex.EncodeToString(sum[:])

@@ -117,25 +117,49 @@ func (e *EdgeProjects) resolvePersonal(ctx context.Context, cred *models.Credent
 		return nil, projects.ErrProjectNotAllowed.WithMessage("personal keys are turned off")
 	}
 	userID := *cred.UserID
-	db := e.db.WithContext(ctx)
-	noDefault := projects.ErrProjectRequired.WithMessage(
-		"this personal key has no default project: send X-Tyk-Project with a budget code")
-	notAllowed := func(code string) error {
-		return projects.ErrProjectNotAllowed.WithMessage(fmt.Sprintf("you are not an active member of project %s", quoteCode(code)))
-	}
-
-	q := db.Where("user_id = ? AND project_id <> 0 AND managed_by_project = ?", userID, true)
+	var def uint
 	if code == "" {
 		// The default project the hub sent with this key.
 		var key database.SyncedCredential
-		if err := db.Where("credential_id = ? AND kind = ? AND user_id = ? AND deleted = ?", cred.ID, models.CredentialKindPersonal, userID, false).
+		if err := e.db.WithContext(ctx).Where("credential_id = ? AND kind = ? AND user_id = ? AND deleted = ?", cred.ID, models.CredentialKindPersonal, userID, false).
 			Limit(1).Find(&key).Error; err != nil {
 			return nil, err
 		}
-		if key.DefaultProjectID == 0 {
-			return nil, noDefault
+		def = key.DefaultProjectID
+	}
+	a, err := resolveMemberApp(ctx, e.db, userID, def, code, "this personal key has no default project")
+	if err != nil {
+		return nil, err
+	}
+	app, err := e.app(a.ID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, memberNotAllowed(a.ProjectCode)
 		}
-		q = q.Where("project_id = ?", key.DefaultProjectID)
+		return nil, err
+	}
+	return &projects.Resolution{ProjectID: a.ProjectID, BudgetCode: a.ProjectCode, App: app}, nil
+}
+
+func memberNotAllowed(code string) error {
+	return projects.ErrProjectNotAllowed.WithMessage(fmt.Sprintf("you are not an active member of project %s", quoteCode(code)))
+}
+
+// resolveMemberApp is the user's active member App (a synced App row) in
+// the project the code names, or with no code in defaultProjectID: the
+// rules of a personal key (DESIGN section 7), which a token that acts as
+// its user follows too (TAS-84 znqr.27). noDefault starts the refusal
+// when there is no default project to use. A refusal is a
+// *projects.Error; anything else is an error reading the database.
+func resolveMemberApp(ctx context.Context, db *gorm.DB, userID, defaultProjectID uint, code, noDefault string) (*database.App, error) {
+	db = db.WithContext(ctx)
+	noDefaultErr := projects.ErrProjectRequired.WithMessage(noDefault + ": send X-Tyk-Project with a budget code")
+	q := db.Where("user_id = ? AND project_id <> 0 AND managed_by_project = ?", userID, true)
+	if code == "" {
+		if defaultProjectID == 0 {
+			return nil, noDefaultErr
+		}
+		q = q.Where("project_id = ?", defaultProjectID)
 	} else {
 		q = q.Where("LOWER(project_code) = ?", models.BudgetCodeKey(code))
 	}
@@ -145,9 +169,9 @@ func (e *EdgeProjects) resolvePersonal(ctx context.Context, cred *models.Credent
 	}
 	if len(found) == 0 {
 		if code == "" {
-			return nil, noDefault
+			return nil, noDefaultErr
 		}
-		return nil, notAllowed(code)
+		return nil, memberNotAllowed(code)
 	}
 	a := found[0]
 	if a.ProjectArchived {
@@ -162,14 +186,7 @@ func (e *EdgeProjects) resolvePersonal(ctx context.Context, cred *models.Credent
 	if live == 0 {
 		return nil, projects.ErrMembershipSuspended.WithMessage(fmt.Sprintf("your membership of project %q is suspended", a.ProjectCode))
 	}
-	app, err := e.app(a.ID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, notAllowed(a.ProjectCode)
-		}
-		return nil, err
-	}
-	return &projects.Resolution{ProjectID: a.ProjectID, BudgetCode: a.ProjectCode, App: app}, nil
+	return &a, nil
 }
 
 // quoteCode quotes a client's X-Tyk-Project value for a refusal message,

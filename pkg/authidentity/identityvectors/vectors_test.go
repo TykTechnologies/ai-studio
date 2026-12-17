@@ -30,7 +30,7 @@ func deriveRequest(v Vector) (*authidentity.IdentityContext, error) {
 func TestContractVectors(t *testing.T) {
 	vectors, err := Contract()
 	require.NoError(t, err)
-	require.Len(t, vectors, 14)
+	require.Len(t, vectors, 24)
 	Run(t, vectors, map[string]Deriver{AdapterRequest: deriveRequest})
 }
 
@@ -56,9 +56,20 @@ func TestAdapterAndPending(t *testing.T) {
 		"entra-live-agent-user":                             AdapterEntra,
 		"entra-live-agent-obo":                              AdapterEntra,
 		"entra-live-human-user-no-agent":                    AdapterEntra,
+		"r12-generic-subject-linked":                        AdapterUser,
+		"r12-entra-keyed-by-oid":                            AdapterUser,
+		"r12-key-includes-issuer":                           AdapterUser,
+		"r12-unlinked-subject-without-jit":                  AdapterUser,
+		"r12-email-never-the-key":                           AdapterUser,
+		"r12-jit-never-takes-over-by-email":                 AdapterUser,
+		"r12-jit-creates-user":                              AdapterUser,
+		"r12-jit-needs-email":                               AdapterUser,
+		"r12-client-id-never-a-user":                        AdapterUser,
+		"r12-asserted-subject-never-resolved":               AdapterUser,
 	}, got)
 	assert.Contains(t, pending(AdapterGeneric), "znqr.22")
 	assert.Contains(t, pending(AdapterEntra), "znqr.23")
+	assert.Contains(t, pending(AdapterUser), "znqr.27")
 	assert.Equal(t, "an unplanned bead", pending("spiffe"))
 }
 

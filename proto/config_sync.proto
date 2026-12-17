@@ -190,6 +190,11 @@ message HeartbeatResponse {
   // TAS-124). An edge holding another asks for the full table. Empty from
   // an older control plane.
   string agent_status_hash = 8;
+  // The hash of the namespace's token user links
+  // (TokenBindingTable.user_links, tokenbinding.UserLinksHash; TAS-84
+  // znqr.27). An edge holding another asks for the full table. Empty from
+  // an older control plane.
+  string user_links_hash = 9;
 }
 
 // TokenBinding maps an issuer's client to the App it authenticates as
@@ -220,6 +225,30 @@ message TokenBindingTable {
   // agent_status_set: suspended_agent_apps was filled (an older control
   // plane leaves it false, and the edge keeps the snapshot's statuses).
   bool agent_status_set = 7;
+  // The token user links of the namespace (identity contract R12, TAS-84
+  // znqr.27): which Studio user each verified token subject is, for the
+  // users the namespace's edges can serve (those with a project member App
+  // there). Whole on every full table, and on a delta when they changed
+  // since the table this replica last sent the edge (user_links_set);
+  // absent from a delta otherwise, and the edge keeps what it holds. Not
+  // part of hash (user_links_hash on the heartbeat covers it), so older
+  // edges ignore it.
+  repeated TokenUserLink user_links = 8;
+  bool user_links_set = 9;
+}
+
+// TokenUserLink is a verified token subject linked to a Studio user
+// (models.UserExternalIdentity): the subject id the issuer's adapter yields
+// (sub, or oid for Entra) under the issuer, and the key the issuer had
+// when it was linked (models.TokenIssuer.LinkKey). An edge resolves a
+// subject only through a link whose key is the one of the issuer it
+// verified the token against.
+message TokenUserLink {
+  uint32 issuer_id = 1;
+  string issuer_key = 2;
+  string subject = 3;
+  uint32 user_id = 4;
+  uint32 default_project_id = 5;  // the user's default project; 0: none
 }
 
 // TokenBindingTableRequest asks for the full token binding table.
