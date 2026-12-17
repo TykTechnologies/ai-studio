@@ -205,7 +205,7 @@ func (a *agg) finish(only ...int) {
 }
 
 // statsMetrics are the metrics stats reads.
-var statsMetrics = []int{metricTTFT, metricFirstAnswer, metricProviderTTFT, metricOutputSpeed, metricEndToEnd, metricOverhead}
+var statsMetrics = []int{metricTTFT, metricFirstAnswer, metricProviderTTFT, metricOutputSpeed, metricEndToEnd, metricOverhead, metricOverheadResponse}
 
 // Percentile interpolates the pct-th percentile from h's buckets: linear
 // within the bucket the rank falls in, so the error is under one bucket
@@ -292,6 +292,12 @@ type Metrics struct {
 	OutputSpeed  Value `json:"output_speed"`
 	EndToEnd     Value `json:"end_to_end"`
 	Overhead     Value `json:"gateway_overhead"`
+	// ResponseFilterHoldAverage is the average response filter time (ms)
+	// of the requests with phase timings, null without any. Above 0, the
+	// response filters may have held streams, which provider TTFT and
+	// output speed leave out whole (so they can read faster than the
+	// provider was).
+	ResponseFilterHoldAverage *float64 `json:"response_filter_hold_average"`
 }
 
 // Counts are request counts and provider error rates (of attempts).
@@ -320,6 +326,7 @@ func (r *Reader) stats(a *agg, pct int) Stats {
 			TTFT: r.At(a.M.TTFT, pct), FirstAnswer: r.At(a.M.FirstAnswer, pct),
 			ProviderTTFT: r.At(a.M.ProviderTTFT, pct), OutputSpeed: r.At(a.M.OutputSpeed, pct),
 			EndToEnd: r.At(a.M.EndToEnd, pct), Overhead: r.At(a.M.Overhead, pct),
+			ResponseFilterHoldAverage: Average(a.M.OverheadResponse),
 		},
 		Counts: Counts{
 			Requests: a.Requests, StreamingRequests: a.StreamingRequests, Attempts: a.Attempts,

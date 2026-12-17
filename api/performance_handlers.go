@@ -278,7 +278,7 @@ func (a *API) listLLMPerformance(c *gin.Context) {
 
 // compareModelPerformance godoc
 // @Summary Compare a model across providers
-// @Description Each LLM the caller can read that served the model in the range, most requests first: provider TTFT (the comparable TTFT across providers), output speed, end-to-end latency, error rate and requests. Needs read on LLMs.
+// @Description Each LLM the caller can read that served the model in the range, most requests first: provider TTFT (the comparable TTFT across providers), output speed, end-to-end latency, error rate and requests. metrics.response_filter_hold_average is the LLM's average response filter time in ms (null without phase timings): above 0, its response filters may have held streams, and provider TTFT and output speed, which leave a hold out whole, can read faster than the provider was. Needs read on LLMs.
 // @Tags performance
 // @Produce json
 // @Param model query string true "Model name"

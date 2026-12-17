@@ -9470,6 +9470,14 @@ definitions:
         $ref: '#/definitions/performance.Value'
       provider_ttft:
         $ref: '#/definitions/performance.Value'
+      response_filter_hold_average:
+        description: |-
+          ResponseFilterHoldAverage is the average response filter time (ms)
+          of the requests with phase timings, null without any. Above 0, the
+          response filters may have held streams, which provider TTFT and
+          output speed leave out whole (so they can read faster than the
+          provider was).
+        type: number
       ttft:
         $ref: '#/definitions/performance.Value'
     type: object
@@ -27752,7 +27760,11 @@ paths:
     get:
       description: 'Each LLM the caller can read that served the model in the range,
         most requests first: provider TTFT (the comparable TTFT across providers),
-        output speed, end-to-end latency, error rate and requests. Needs read on LLMs.'
+        output speed, end-to-end latency, error rate and requests. metrics.response_filter_hold_average
+        is the LLM''s average response filter time in ms (null without phase timings):
+        above 0, its response filters may have held streams, and provider TTFT and
+        output speed, which leave a hold out whole, can read faster than the provider
+        was. Needs read on LLMs.'
       parameters:
       - description: Model name
         in: query

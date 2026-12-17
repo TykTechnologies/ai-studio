@@ -197,7 +197,13 @@ func TestPerformanceLists(t *testing.T) {
 
 	code, body = f.get(t, readW1, "/api/v1/zz/performance/model-comparison?model=gpt-4o&"+dates())
 	require.Equal(t, http.StatusOK, code)
-	assert.Len(t, body["data"].(map[string]any)["llms"].([]any), 2)
+	rows := body["data"].(map[string]any)["llms"].([]any)
+	assert.Len(t, rows, 2)
+	// Each row carries its response filter hold average for the UI's note
+	// (yve1.79): a key, null without phase timings.
+	for _, r := range rows {
+		assert.Contains(t, r.(map[string]any)["metrics"].(map[string]any), "response_filter_hold_average")
+	}
 	code, body = f.get(t, readW1, "/api/v1/zz/performance/model-comparison?model=other&"+dates())
 	require.Equal(t, http.StatusOK, code)
 	assert.Empty(t, body["data"].(map[string]any)["llms"].([]any))

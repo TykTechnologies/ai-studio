@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Box,
@@ -56,27 +56,13 @@ const bestLabel = (key) => (key === "error_rate" ? "Lowest" : "Fastest");
 // HELD_NOTE explains the mark on a best value of a provider with response
 // filter time in the range. That time also counts the end-of-stream and
 // buffered checks, which are never taken out, so the note says "may".
-// UNCHECKED_NOTE is the mark's note when that could not be checked.
 export const HELD_NOTE =
   "This provider's response filters ran in this range and may have held its streams. A hold is taken out of provider TTFT and output speed, including any time the provider was still working, so these may read faster than the provider was.";
-export const UNCHECKED_NOTE =
-  "Whether this provider's response filters held its streams could not be checked. A hold is taken out of provider TTFT and output speed, including any time the provider was still working, so these may read faster than the provider was.";
 
-// heldCheckIds is the providers whose response filter time decides a mark:
-// those with a best value in a column that holds can make read faster.
-export const heldCheckIds = (rows, best) =>
-  [
-    ...new Set(
-      (rows || [])
-        .filter((r) => COLUMNS.some((col) => col.heldFaster && isNum(col.value(r)) && best[col.key] === col.value(r)))
-        .map((r) => String(r.llm.id)),
-    ),
-  ].sort();
-
-// hadResponseHolds: a breakdown (GET /llms/{id}/performance/breakdown) with
-// any response filter time.
-export const hadResponseHolds = (breakdown) =>
-  (breakdown?.segments || []).some((s) => s.segment === "response_filter_hold" && s.average > 0);
+// hadResponseHolds: a comparison row whose response filters took any time
+// in the range (metrics.response_filter_hold_average, null without phase
+// timings).
+export const hadResponseHolds = (row) => (row?.metrics?.response_filter_hold_average ?? 0) > 0;
 
 // ModelComparison is the "Same model, other providers" table: every LLM the
 // caller can read that served model in the range (GET
@@ -116,38 +102,6 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
   const rows = useMemo(() => data?.llms || [], [data]);
   const best = useMemo(() => bestValues(rows), [rows]);
 
-  // held says, for each provider with a best provider TTFT or output speed
-  // (at most two), whether its response filters ran in the range: true,
-  // false, or "unchecked" when its breakdown failed. It is read from that
-  // provider's breakdown, which does not depend on the percentile, and kept
-  // with the request it answers (holdKey). A changed selection cancels the
-  // requests; a check already made (checked) is not made again, so a
-  // percentile change refetches nothing unless the best providers change.
-  const checkIdsKey = heldCheckIds(rows, best).join(",");
-  const holdParams = useMemo(() => llmPerformanceParams({ model, startDate, endDate }), [model, startDate, endDate]);
-  const holdKey = JSON.stringify([holdParams, checkIdsKey]);
-  const [held, setHeld] = useState({ key: null, byId: {} });
-  const checked = useRef(null);
-  useEffect(() => {
-    if (checkIdsKey === "" || checked.current === holdKey) return undefined;
-    const abort = new AbortController();
-    Promise.all(
-      checkIdsKey.split(",").map((id) =>
-        apiClient
-          .get(`/llms/${id}/performance/breakdown`, { params: holdParams, signal: abort.signal })
-          .then((r) => [id, hadResponseHolds(r.data?.data)])
-          .catch(() => [id, "unchecked"]),
-      ),
-    ).then((pairs) => {
-      if (abort.signal.aborted) return;
-      checked.current = holdKey;
-      setHeld({ key: holdKey, byId: Object.fromEntries(pairs) });
-    });
-    return () => abort.abort();
-  }, [checkIdsKey, holdParams, holdKey]);
-  // heldOf is a provider's check result, undefined while it is running.
-  const heldOf = (id) => (held.key === holdKey ? held.byId[String(id)] : undefined);
-
   if (!fresh) {
     return (
       <Box display="flex" justifyContent="center" py={4}>
@@ -170,11 +124,7 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
   const cell = (row, col) => {
     const v = col.value(row);
     const isBest = isNum(v) && best[col.key] === v;
-    // A best value holds can make read faster is marked only once its
-    // provider's check is in: never a plain "Fastest" that turns into a
-    // qualified one.
-    const check = isBest && col.heldFaster ? heldOf(row.llm.id) : false;
-    const heldBest = check === true || check === "unchecked";
+    const heldBest = isBest && col.heldFaster && hadResponseHolds(row);
     const content =
       col.key === "error_rate" ? (
         <Tooltip title={`n = ${formatCount(row.attempts)} attempts`}>
@@ -187,7 +137,7 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
       <StyledTableCell align="right" key={col.key} data-testid={`comparison-${col.key}`} data-best={isBest || undefined}>
         <Box display="inline-flex" alignItems="center" gap={0.5} sx={isBest ? { fontWeight: 600 } : undefined}>
           {content}
-          {isBest && check === false && (
+          {isBest && !heldBest && (
             <Chip
               label={bestLabel(col.key)}
               size="small"
@@ -198,7 +148,7 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
             />
           )}
           {heldBest && (
-            <Tooltip title={check === true ? HELD_NOTE : UNCHECKED_NOTE}>
+            <Tooltip title={HELD_NOTE}>
               <Chip
                 label={`${bestLabel(col.key)}*`}
                 size="small"
@@ -262,8 +212,8 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
       <Typography variant="caption" color="text.secondary" display="block" mt={1}>
         Provider TTFT is compared, not TTFT, so one provider's request filters and plugins don't skew the comparison.
         Response filters that hold a stream can make provider TTFT and output speed read faster than the provider was:
-        a best value marked * is a provider whose response filters ran in this period, or could not be checked. Only
-        providers you can see are listed.
+        a best value marked * is a provider whose response filters ran in this period. Only providers you can see are
+        listed.
       </Typography>
     </TableContainer>
   );
