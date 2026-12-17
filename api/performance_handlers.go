@@ -350,7 +350,7 @@ type routerTarget struct {
 
 // getModelRouterPerformance godoc
 // @Summary Get a model router's target performance
-// @Description For each target of the router (LLM and model): its pool weight, the router's attempts to it and their share of the router's traffic, its error rate through the router, and the target's provider TTFT, end-to-end latency and requests at the percentile. Configured targets without traffic are listed with 0 attempts. Needs read on the model router (Enterprise).
+// @Description For each target of the router (LLM and model): its pool weight, the router's attempts to it and their share of the router's traffic, its error rate through the router, and the target's provider TTFT, end-to-end latency and requests at the percentile. Configured targets without traffic are listed with 0 attempts. Needs read on the model router (Enterprise), and llms:read when the targets name LLMs.
 // @Tags performance
 // @Produce json
 // @Param id path int true "Model router ID"
