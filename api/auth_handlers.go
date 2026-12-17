@@ -1727,8 +1727,32 @@ func writeIssuedTokens(c *gin.Context, issued *services.IssuedTokens) {
 // header). A client uses one authentication method per request. It answers
 // the request and reports false for credentials that do not parse or mix
 // methods.
+//
+// A client_assertion (RFC 7523 section 2.2, private_key_jwt) is returned in
+// place of the secret, with authMethod private_key_jwt; without a
+// client_id, the client is the assertion's (unverified) sub, which
+// authenticateOAuthClient then verifies against that client's own keys.
 func oauthClientCredentials(c *gin.Context, clientID, clientSecret string) (string, string, string, bool) {
 	authMethod := "none"
+	if assertionType, assertion := c.PostForm("client_assertion_type"), c.PostForm("client_assertion"); assertionType != "" || assertion != "" {
+		if assertionType != oauthcimd.ClientAssertionType || assertion == "" {
+			invalidClient(c, "client_assertion_type must be "+oauthcimd.ClientAssertionType+", with a client_assertion.")
+			return "", "", "", false
+		}
+		if clientSecret != "" || strings.HasPrefix(strings.ToLower(c.GetHeader("Authorization")), "basic ") {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Use one client authentication method: a client assertion or a client secret, not both."})
+			return "", "", "", false
+		}
+		if clientID == "" {
+			sub, ok := oauthcimd.UnverifiedSubject(assertion)
+			if !ok {
+				invalidClient(c, "Client authentication failed (malformed client assertion).")
+				return "", "", "", false
+			}
+			clientID = sub
+		}
+		return clientID, assertion, oauthcimd.AuthMethodPrivateKeyJWT, true
+	}
 	if basicID, basicSecret, ok, err := clientSecretBasic(c.Request); err != nil {
 		invalidClient(c, "Malformed Basic client credentials.")
 		return "", "", "", false
@@ -1759,6 +1783,23 @@ func (a *API) authenticateOAuthClient(c *gin.Context, where, clientID, clientSec
 		log.Printf("%s: Client not found %s: %v", where, clientID, err)
 		invalidClient(c, "Client authentication failed.")
 		return nil, false
+	}
+
+	// A private_key_jwt client authenticates with an assertion and nothing
+	// else, and only it may send one. It has no secret, so the public
+	// client path below must never see it: older code (schema < 80) does
+	// let one through with empty Basic credentials, hence MinReader 80.
+	pkJWT := authMethod == oauthcimd.AuthMethodPrivateKeyJWT
+	if pkJWT != (client.TokenEndpointAuthMethod == oauthcimd.AuthMethodPrivateKeyJWT) {
+		log.Printf(where+": client %s authenticated with %s, registered %s", clientID, authMethod, client.TokenEndpointAuthMethod)
+		invalidClient(c, "Client authentication failed (the client must use its registered token_endpoint_auth_method).")
+		return nil, false
+	}
+	if pkJWT {
+		if !a.verifyClientAssertion(c, where, client, clientSecret) {
+			return nil, false
+		}
+		return client, true
 	}
 
 	// A public client (registered with none) never authenticates with a

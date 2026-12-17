@@ -3,6 +3,7 @@ package oauthcimd
 import (
 	"context"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -97,14 +98,16 @@ func TestParse(t *testing.T) {
 		"long name":             func(d map[string]any) { d["client_name"] = strings.Repeat("n", 256) },
 		"control in name":       func(d map[string]any) { d["client_name"] = "Agent‮evil" },
 		"no redirects":          func(d map[string]any) { d["redirect_uris"] = []string{} },
-		"comma in redirect":     func(d map[string]any) { d["redirect_uris"] = []string{"https://a.example.com/cb,https://b.example.com/cb"} },
-		"policy refuses":        func(d map[string]any) { d["redirect_uris"] = []string{"javascript:alert(1)"} },
-		"secret auth method":    func(d map[string]any) { d["token_endpoint_auth_method"] = "client_secret_basic" },
-		"private_key_jwt":       func(d map[string]any) { d["token_endpoint_auth_method"] = "private_key_jwt" },
-		"unknown grant":         func(d map[string]any) { d["grant_types"] = []string{"authorization_code", "password"} },
-		"no code grant":         func(d map[string]any) { d["grant_types"] = []string{"refresh_token"} },
-		"no code response":      func(d map[string]any) { d["response_types"] = []string{"token"} },
-		"wrong type":            func(d map[string]any) { d["redirect_uris"] = "https://app.example.com/cb" },
+		"comma in redirect": func(d map[string]any) {
+			d["redirect_uris"] = []string{"https://a.example.com/cb,https://b.example.com/cb"}
+		},
+		"policy refuses":     func(d map[string]any) { d["redirect_uris"] = []string{"javascript:alert(1)"} },
+		"secret auth method": func(d map[string]any) { d["token_endpoint_auth_method"] = "client_secret_basic" },
+		"private_key_jwt":    func(d map[string]any) { d["token_endpoint_auth_method"] = "private_key_jwt" },
+		"unknown grant":      func(d map[string]any) { d["grant_types"] = []string{"authorization_code", "password"} },
+		"no code grant":      func(d map[string]any) { d["grant_types"] = []string{"refresh_token"} },
+		"no code response":   func(d map[string]any) { d["response_types"] = []string{"token"} },
+		"wrong type":         func(d map[string]any) { d["redirect_uris"] = "https://app.example.com/cb" },
 	}
 	for name, mutate := range refused {
 		_, err := Parse(testID, docJSON(t, mutate), openRedirects(t))
@@ -169,4 +172,78 @@ func TestFetch_InternalRefused(t *testing.T) {
 	_, err := f.Fetch(context.Background(), srv.URL+"/client.json")
 	require.ErrorIs(t, err, ErrFetch)
 	assert.True(t, errors.Is(err, ErrFetch))
+}
+
+type stubVerifier struct{}
+
+func (stubVerifier) Verify(context.Context, ClientAssertion) (*VerifiedAssertion, error) {
+	return nil, ErrAssertion
+}
+
+func withVerifier(t *testing.T) {
+	prev := ClientAssertionVerifierOf()
+	RegisterClientAssertionVerifier(stubVerifier{})
+	t.Cleanup(func() { RegisterClientAssertionVerifier(prev) })
+}
+
+const testJWKS = `{"keys":[{"kty":"EC","crv":"P-256","kid":"k1","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}]}`
+
+func TestParse_PrivateKeyJWT(t *testing.T) {
+	pk := func(extra func(map[string]any)) []byte {
+		return docJSON(t, func(d map[string]any) {
+			d["token_endpoint_auth_method"] = "private_key_jwt"
+			if extra != nil {
+				extra(d)
+			}
+		})
+	}
+	withJWKS := func(d map[string]any) { d["jwks"] = json.RawMessage(testJWKS) }
+
+	t.Run("community edition refuses it", func(t *testing.T) {
+		_, err := Parse(testID, pk(withJWKS), openRedirects(t))
+		require.ErrorIs(t, err, ErrInvalidDocument)
+		assert.Contains(t, err.Error(), "Enterprise Edition")
+	})
+
+	withVerifier(t)
+	doc, err := Parse(testID, pk(withJWKS), openRedirects(t))
+	require.NoError(t, err)
+	assert.Equal(t, AuthMethodPrivateKeyJWT, doc.TokenEndpointAuthMethod)
+	assert.JSONEq(t, testJWKS, string(doc.JWKS))
+
+	doc, err = Parse(testID, pk(func(d map[string]any) { d["jwks_uri"] = "https://app.example.com/jwks.json" }), openRedirects(t))
+	require.NoError(t, err)
+	assert.Equal(t, "https://app.example.com/jwks.json", doc.JWKSURI)
+
+	refused := map[string]func(map[string]any){
+		"both":           func(d map[string]any) { withJWKS(d); d["jwks_uri"] = "https://app.example.com/jwks.json" },
+		"neither":        nil,
+		"http jwks_uri":  func(d map[string]any) { d["jwks_uri"] = "http://app.example.com/jwks.json" },
+		"jwks_uri frag":  func(d map[string]any) { d["jwks_uri"] = "https://app.example.com/jwks.json#x" },
+		"empty jwks":     func(d map[string]any) { d["jwks"] = json.RawMessage(`{"keys":[]}`) },
+		"jwks not a set": func(d map[string]any) { d["jwks"] = json.RawMessage(`[1]`) },
+		"private key":    func(d map[string]any) { d["jwks"] = json.RawMessage(`{"keys":[{"kty":"EC","d":"secret"}]}`) },
+		"symmetric key":  func(d map[string]any) { d["jwks"] = json.RawMessage(`{"keys":[{"kty":"oct","k":"secret"}]}`) },
+		"secret as well": func(d map[string]any) { withJWKS(d); d["client_secret"] = "s" },
+	}
+	for name, mutate := range refused {
+		_, err := Parse(testID, pk(mutate), openRedirects(t))
+		assert.ErrorIs(t, err, ErrInvalidDocument, name)
+	}
+
+	// A public client's keys are dropped.
+	doc, err = Parse(testID, docJSON(t, withJWKS), openRedirects(t))
+	require.NoError(t, err)
+	assert.Nil(t, doc.JWKS)
+}
+
+func TestUnverifiedSubject(t *testing.T) {
+	enc := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+	sub, ok := UnverifiedSubject(enc(`{"alg":"ES256"}`) + "." + enc(`{"sub":"`+testID+`"}`) + ".sig")
+	require.True(t, ok)
+	assert.Equal(t, testID, sub)
+	for _, bad := range []string{"", "a.b", enc(`{}`) + "." + enc(`{}`) + ".s", "a.!!.c"} {
+		_, ok := UnverifiedSubject(bad)
+		assert.False(t, ok, bad)
+	}
 }

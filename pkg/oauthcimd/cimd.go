@@ -39,10 +39,10 @@ const (
 	FetchTimeout = 5 * time.Second
 	// maxClientNameLength is the oauth_clients.client_name column.
 	maxClientNameLength = 255
-	// AuthMethodNone is the only token endpoint auth method a document may
-	// name for now (a public client); an omitted one means it too.
+	// AuthMethodNone is a public client; an omitted method means it too.
 	AuthMethodNone = "none"
-	// AuthMethodPrivateKeyJWT is recognised so its refusal can say why.
+	// AuthMethodPrivateKeyJWT is a client authenticating with a signed
+	// assertion (RFC 7523) under its document's keys (Enterprise).
 	AuthMethodPrivateKeyJWT = "private_key_jwt"
 )
 
@@ -115,6 +115,10 @@ type Document struct {
 	GrantTypes              []string `json:"grant_types"`
 	ResponseTypes           []string `json:"response_types"`
 	TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method"`
+	// JWKS and JWKSURI are the keys of a private_key_jwt client: exactly
+	// one is set (checkKeys). Unused by a public client.
+	JWKS    json.RawMessage `json:"jwks"`
+	JWKSURI string          `json:"jwks_uri"`
 }
 
 // supportedGrantTypes are the grants a document client may name.
@@ -171,10 +175,16 @@ func Parse(clientID string, body []byte, checkRedirects func([]string) error) (*
 	switch doc.TokenEndpointAuthMethod {
 	case "", AuthMethodNone:
 		doc.TokenEndpointAuthMethod = AuthMethodNone
+		doc.JWKS, doc.JWKSURI = nil, ""
 	case AuthMethodPrivateKeyJWT:
-		return nil, fmt.Errorf("%w: token_endpoint_auth_method private_key_jwt is not supported yet; use none (a public client with PKCE)", ErrInvalidDocument)
+		if ClientAssertionVerifierOf() == nil {
+			return nil, fmt.Errorf("%w: token_endpoint_auth_method private_key_jwt needs the Enterprise Edition; use none (a public client with PKCE)", ErrInvalidDocument)
+		}
+		if err := checkKeys(doc.JWKS, doc.JWKSURI); err != nil {
+			return nil, err
+		}
 	default:
-		return nil, fmt.Errorf("%w: token_endpoint_auth_method must be none", ErrInvalidDocument)
+		return nil, fmt.Errorf("%w: token_endpoint_auth_method must be none or private_key_jwt", ErrInvalidDocument)
 	}
 	if len(doc.GrantTypes) == 0 {
 		doc.GrantTypes = slices.Clone(supportedGrantTypes)

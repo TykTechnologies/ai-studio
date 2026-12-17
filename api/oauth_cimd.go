@@ -82,3 +82,57 @@ func cimdClientHost(clientID string) string {
 	}
 	return u.Host
 }
+
+// verifyClientAssertion authenticates a private_key_jwt document client
+// (where names the endpoint in the log): the Enterprise verifier checks
+// the assertion against the keys the client's document published, with
+// the token endpoint as audience, and its jti is then used once across
+// every replica (models.ConsumeClientAssertionJTI). It answers the request
+// and reports false on a refusal.
+func (a *API) verifyClientAssertion(c *gin.Context, where string, client *models.OAuthClient, assertion string) bool {
+	verifier := oauthcimd.ClientAssertionVerifierOf()
+	if verifier == nil {
+		log.Printf("%s: private_key_jwt client %s, and no assertion verifier (Community Edition)", where, client.ClientID)
+		invalidClient(c, "Client authentication with private_key_jwt needs the Enterprise Edition.")
+		return false
+	}
+	audience, err := a.publicURL(config.Get("").AuthServerURL, "/oauth/token")
+	if err != nil {
+		log.Printf("%s: AuthServerURL: %v", where, err)
+		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Invalid authorization server URL configured."})
+		return false
+	}
+	in := oauthcimd.ClientAssertion{
+		Assertion: assertion,
+		ClientID:  client.ClientID,
+		Audience:  audience.String(),
+		JWKSURI:   client.JWKSURI,
+	}
+	if client.JWKS != "" {
+		in.JWKS = []byte(client.JWKS)
+	}
+	verified, err := verifier.Verify(c.Request.Context(), in)
+	if err != nil {
+		log.Printf("%s: client assertion of %s refused: %v", where, client.ClientID, err)
+		invalidClient(c, "Client authentication failed (invalid client assertion).")
+		return false
+	}
+	now := time.Now()
+	if verified.JTI == "" || len(verified.JTI) > models.MaxAssertionJTILength ||
+		!verified.ExpiresAt.After(now) || verified.ExpiresAt.After(now.Add(oauthcimd.MaxAssertionLifetime+time.Minute)) {
+		log.Printf("%s: client assertion of %s refused: jti or exp out of bounds", where, client.ClientID)
+		invalidClient(c, "Client authentication failed (invalid client assertion).")
+		return false
+	}
+	switch err := models.ConsumeClientAssertionJTI(a.config.DB, client.ClientID, verified.JTI, verified.ExpiresAt, now); {
+	case errors.Is(err, models.ErrAssertionReplayed):
+		log.Printf("%s: client assertion of %s replayed", where, client.ClientID)
+		invalidClient(c, "Client authentication failed (client assertion already used).")
+		return false
+	case err != nil:
+		log.Printf("%s: recording the client assertion of %s: %v", where, client.ClientID, err)
+		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Could not record the client assertion."})
+		return false
+	}
+	return true
+}
