@@ -43,7 +43,9 @@ func stampChatTimings(rec *models.LLMChatRecord, r *http.Request) {
 	// after the last token). The read loop cannot tell a hold that kept an
 	// arrived event back from one during which the provider was still
 	// working, so it leaves out both: the values can undercount the
-	// provider, never count the guardrail.
+	// provider, never overcount it with guardrail time. Stamping the
+	// arrival of each read ahead of the filters would make them exact
+	// (midsommar-clean-yve1.77).
 	rec.ProviderMS = netSpanMS(lm.UpstreamSentAt, lm.UpstreamDoneAt, lm.HeldInProvider)
 	if streaming {
 		rec.TTFTMS = spanMS(lm.Start, lm.CallerFirstToken)

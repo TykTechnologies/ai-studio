@@ -232,11 +232,19 @@ func TestPerformanceRecord_HoldsNotProviderLandmarks(t *testing.T) {
 	})
 	t.Run("holds on chunk 0, the role chunk and the first text", func(t *testing.T) {
 		// chunk_index stays 0 until bytes are released, so the filter
-		// holds on the role chunk and again on the first text.
+		// holds on the role chunk and again on the first text. The text
+		// arrives at 200 ms, during the first hold, and is read when the
+		// hold ends (501 ms). The read loop cannot see when it arrived, so
+		// the whole hold is left out and the provider TTFT reads ~1 ms,
+		// not the true 200 ms: an undercount, never the hold
+		// (midsommar-clean-yve1.77 would make it exact).
 		rec := stampFromReads(t, 1003*time.Millisecond,
 			read(time.Millisecond, 0), hold, read(501*time.Millisecond, tokAnswerAll), hold,
 			read(1002*time.Millisecond, tokAnswerAll))
-		assert.LessOrEqual(t, msOf(t, rec.ProviderTTFTMS, "provider ttft"), 2*time.Millisecond, "the hold before the text's read; was 501 ms")
+		providerTTFT := msOf(t, rec.ProviderTTFTMS, "provider ttft")
+		assert.LessOrEqual(t, providerTTFT, 200*time.Millisecond, "at most the true provider TTFT")
+		assert.Less(t, providerTTFT, hold, "the hold is not in the provider TTFT; was 501 ms")
+		assert.LessOrEqual(t, providerTTFT, 2*time.Millisecond, "the hold before the text's read is left out")
 		assert.LessOrEqual(t, msOf(t, rec.GenerationMS, "generation"), 2*time.Millisecond, "was 501 ms")
 		assert.LessOrEqual(t, msOf(t, rec.ProviderMS, "provider"), 4*time.Millisecond, "provider")
 		assertProviderSplit(t, rec, time.Millisecond)
