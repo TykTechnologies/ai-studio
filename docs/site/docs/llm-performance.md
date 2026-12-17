@@ -19,7 +19,9 @@ The **Models in use** table gains TTFT, output speed, end-to-end and error rate 
 - end-to-end latency;
 - error rate.
 
-The current provider is highlighted, and the best value in each column is marked. Provider TTFT is compared rather than TTFT, so one provider's filters and plugins don't skew the comparison.
+The current provider is highlighted, and the best value in each column is marked. Provider TTFT is compared rather than TTFT, so one provider's request filters and plugins don't skew the comparison.
+
+Response filters can still skew it. While a response filter evaluates a stream, the gateway cannot tell whether the provider was still working or its output was already waiting, so it takes the whole hold out of provider TTFT and output speed. A provider whose response filters held its streams can therefore read faster than it was. When a provider whose response filters ran in the period has the best provider TTFT or output speed, the mark reads **Fastest\*** and its tooltip explains why. The mark is cautious: it also appears when the only response filter is the end-of-stream check, which never holds a stream.
 
 **Slowest requests** (provider page): **View slowest requests**, under the percentile selector at the top of the Performance section, opens the page's **Proxy Logs** on the same period, slowest first. The Proxy Logs table has a **Latency** column you can sort: each attempt's end-to-end latency, with its TTFT below it on streamed requests. An attempt without a chat record, such as a failed failover attempt or a refusal, or whose latency was not measured, shows "–" rather than 0 and sorts last. Both need read access to proxy logs.
 
