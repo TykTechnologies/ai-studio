@@ -76,15 +76,13 @@ func (r *Roller) recompute(ctx context.Context, from, to time.Time) error {
 		return p
 	}
 
-	var batch []chatRow
-	err := chatQuery(db, from, to).FindInBatches(&batch, readBatch, func(*gorm.DB, int) error {
+	err := forEachChatBatch(db, from, to, readBatch, func(batch []chatRow) {
 		for i := range batch {
 			c := &batch[i]
 			k := rollupKey{llmID: c.LLMID, model: clipName(c.Name), hour: c.TimeStamp.UTC().Truncate(time.Hour), streaming: c.Streaming != nil && *c.Streaming}
 			r.observe(row(k), c)
 		}
-		return nil
-	}).Error
+	})
 	if err != nil {
 		return fmt.Errorf("rolling up chat record timings: %w", err)
 	}
@@ -229,6 +227,63 @@ func chatQuery(db *gorm.DB, from, to time.Time) *gorm.DB {
 		"provider_ttft_ms, provider_ms, generation_ms, overhead_auth_ms, overhead_filters_ms, overhead_translate_ms, overhead_response_ms").
 		Where(hourRangeSQL(db), hourRangeArgs(db, from, to)...).
 		Where("llm_id > 0 AND COALESCE(service_tier, '') <> ?", "batch")
+}
+
+// forEachChatBatch hands chatQuery's records in [from, to) to fn, at most
+// size at a time, each record once. It pages by keyset, not with
+// FindInBatches: FindInBatches takes its cursor from the query model's
+// primary key field, by index, and applies it to the destination, so into a
+// chatRow (a different type from LLMChatRecord) it read llm_id as the
+// cursor and repeated the same page forever (TAS-135 yve1.65).
+//
+// On Postgres the key is (time_stamp, id), so every page is a range of
+// idx_llm_chat_records_time: paging by id alone let the planner walk the
+// primary key from the oldest id and filter out every row before the
+// window (9.5 s for a 6-hour backfill window 7 days back). On SQLite,
+// where time_stamp is text that may carry different UTC offsets, the key
+// is id. The key strictly increases from page to page, or the read fails,
+// so the loop always ends.
+func forEachChatBatch(db *gorm.DB, from, to time.Time, size int, fn func([]chatRow)) error {
+	byTime := db.Dialector.Name() == "postgres"
+	order := "id"
+	if byTime {
+		order = "time_stamp, id"
+	}
+	var last *chatRow
+	for {
+		q := chatQuery(db, from, to)
+		if last != nil {
+			if byTime {
+				q = q.Where("time_stamp >= ? AND (time_stamp > ? OR id > ?)", last.TimeStamp, last.TimeStamp, last.ID)
+			} else {
+				q = q.Where("id > ?", last.ID)
+			}
+		}
+		var batch []chatRow
+		if err := q.Order(order).Limit(size).Scan(&batch).Error; err != nil {
+			return err
+		}
+		if len(batch) == 0 {
+			return nil
+		}
+		next := batch[len(batch)-1]
+		if last != nil && !chatKeyAfter(next, *last, byTime) {
+			return fmt.Errorf("chat record page did not advance (id %d after id %d)", next.ID, last.ID)
+		}
+		fn(batch)
+		if len(batch) < size {
+			return nil
+		}
+		last = &next
+	}
+}
+
+// chatKeyAfter reports whether a's paging key is after b's.
+func chatKeyAfter(a, b chatRow, byTime bool) bool {
+	if !byTime || a.TimeStamp.Equal(b.TimeStamp) {
+		return a.ID > b.ID
+	}
+	return a.TimeStamp.After(b.TimeStamp)
 }
 
 // Proxy log classification. An attempt is a proxy_logs row of an LLM that
