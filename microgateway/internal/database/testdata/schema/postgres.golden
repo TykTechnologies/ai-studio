@@ -609,6 +609,14 @@ TABLE token_bindings
   column tenant_id character varying(varchar) nullable=NO len=255
   column client_id character varying(varchar) nullable=NO len=255
   column app_id bigint(int8) nullable=NO precision=64 scale=0
+TABLE token_user_links
+  constraint token_user_links_pkey PRIMARY KEY (issuer_id, subject)
+  index CREATE UNIQUE INDEX token_user_links_pkey ON token_user_links USING btree (issuer_id, subject)
+  column issuer_id bigint(int8) nullable=NO precision=64 scale=0
+  column subject character varying(varchar) nullable=NO len=255
+  column issuer_key character varying(varchar) nullable=NO len=64 default=''::character varying
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column default_project_id bigint(int8) nullable=NO precision=64 scale=0 default=0
 TABLE tool_filters
   constraint tool_filters_pkey PRIMARY KEY (tool_id, filter_id)
   index CREATE UNIQUE INDEX tool_filters_pkey ON tool_filters USING btree (tool_id, filter_id)

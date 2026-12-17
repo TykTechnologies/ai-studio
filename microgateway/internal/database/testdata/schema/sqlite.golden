@@ -561,6 +561,14 @@ TABLE token_bindings
   column `app_id` integer NOT NULL
   constraint PRIMARY KEY (`issuer_id`,`tenant_id`,`client_id`)
   autoindex origin=pk unique=1 (issuer_id, tenant_id, client_id)
+TABLE token_user_links
+  column `issuer_id` integer
+  column `subject` text
+  column `issuer_key` text NOT NULL DEFAULT ""
+  column `user_id` integer NOT NULL
+  column `default_project_id` integer NOT NULL DEFAULT 0
+  constraint PRIMARY KEY (`issuer_id`,`subject`)
+  autoindex origin=pk unique=1 (issuer_id, subject)
 TABLE tool_filters
   column `tool_id` integer
   column `filter_id` integer
