@@ -52,6 +52,9 @@ const (
 	// Bindings reach edges in the binding table, not the snapshot. Payload
 	// object: nil; object_id is the App.
 	TopicTokenBindingsChanged = "system.token_bindings.changed"
+	// TopicTokenUserLinksChanged: a token subject was linked to a user or
+	// unlinked (TAS-84 znqr.27); edges get the namespace's links again.
+	TopicTokenUserLinksChanged = "system.token_user_links.changed"
 
 	// Datasource events
 	TopicDatasourceCreated = "system.datasource.created"
@@ -351,6 +354,12 @@ func (e *SystemEventEmitter) EmitTokenAuthChanged(what string, objectID, userID 
 // set or removed.
 func (e *SystemEventEmitter) EmitTokenBindingChanged(appID, userID uint) {
 	e.EmitObjectEvent(TopicTokenBindingsChanged, "app", "token_binding_changed", appID, userID, nil)
+}
+
+// EmitTokenUserLinksChanged emits an event when a token subject is linked to
+// userID or unlinked from it.
+func (e *SystemEventEmitter) EmitTokenUserLinksChanged(userID, actorID uint) {
+	e.EmitObjectEvent(TopicTokenUserLinksChanged, "user", "token_user_link_changed", userID, actorID, nil)
 }
 
 // EmitAppPluginResourcesChanged emits an event when plugin resources on an App change.

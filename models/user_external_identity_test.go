@@ -132,3 +132,18 @@ func TestTokenUserGroups(t *testing.T) {
 	assert.Equal(t, []uint{2}, i.TokenUserGroups([]string{"eng"}), "the default only when nothing matched")
 	assert.Equal(t, []uint{2, 3, 9}, i.TokenUserGroupIDs())
 }
+
+// An edge computes an issuer's link key from the configuration it is sent
+// (TAS-84 znqr.27): the same key the hub computes, blank claims and
+// adapter being the defaults; an unresolved URL has none.
+func TestTokenIssuerLinkKey(t *testing.T) {
+	issuer := &models.TokenIssuer{IssuerURL: "https://idp.example.test"}
+	key := issuer.LinkKey()
+	assert.NotEmpty(t, key)
+	assert.Equal(t, key, models.TokenIssuerLinkKey("https://idp.example.test", "", ""))
+	assert.Equal(t, key, models.TokenIssuerLinkKey(" https://idp.example.test ", models.DefaultTokenSubjectClaim, "generic"))
+	assert.NotEqual(t, key, models.TokenIssuerLinkKey("https://idp.example.test", "oid", ""))
+	assert.NotEqual(t, key, models.TokenIssuerLinkKey("https://idp.example.test", "", "entra"))
+	assert.Empty(t, models.TokenIssuerLinkKey("$ENV/", "", ""))
+	assert.Empty(t, models.TokenIssuerLinkKey("", "", ""))
+}

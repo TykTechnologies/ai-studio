@@ -234,6 +234,7 @@ func (s *Service) provisionTokenUser(ctx context.Context, issuer *models.TokenIs
 		}
 		return existing, "", nil
 	}
+	s.emitTokenUserLinksChanged(user.ID)
 	if err := s.DB.Preload("Groups").First(user, user.ID).Error; err != nil {
 		return nil, "", err
 	}
@@ -407,6 +408,7 @@ func (s *Service) LinkUserExternalIdentity(userID, issuerID uint, subject string
 		}
 		return nil, err
 	}
+	s.emitTokenUserLinksChanged(userID)
 	return link, nil
 }
 
@@ -420,5 +422,15 @@ func (s *Service) UnlinkUserExternalIdentity(userID, linkID uint) error {
 	if res.RowsAffected == 0 {
 		return gorm.ErrRecordNotFound
 	}
+	s.emitTokenUserLinksChanged(userID)
 	return nil
+}
+
+// emitTokenUserLinksChanged tells every replica that a subject was linked
+// to userID or unlinked, so edges get their namespace's links again
+// (TAS-84 znqr.27).
+func (s *Service) emitTokenUserLinksChanged(userID uint) {
+	if s.SystemEvents != nil {
+		s.SystemEvents.EmitTokenUserLinksChanged(userID, 0)
+	}
 }

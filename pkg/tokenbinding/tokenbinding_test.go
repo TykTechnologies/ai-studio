@@ -86,3 +86,23 @@ func TestAgentStatusHash(t *testing.T) {
 	assert.NotEmpty(t, AgentStatusHash(nil))
 	assert.NotEqual(t, AgentStatusHash(nil), AgentStatusHash([]uint32{0}))
 }
+
+// Both sides hash the user links the same in any order; nil entries and a
+// repeated subject do not count, and every field does.
+func TestUserLinksHash(t *testing.T) {
+	a := &pb.TokenUserLink{IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 1}
+	b := &pb.TokenUserLink{IssuerId: 1, IssuerKey: "k", Subject: "bob", UserId: 43}
+	c := &pb.TokenUserLink{IssuerId: 2, IssuerKey: "k2", Subject: "alice", UserId: 44}
+	h := UserLinksHash([]*pb.TokenUserLink{a, b, c})
+	assert.Equal(t, h, UserLinksHash([]*pb.TokenUserLink{c, nil, b, a, a}))
+	assert.NotEmpty(t, UserLinksHash(nil))
+	assert.NotEqual(t, UserLinksHash(nil), h)
+	for name, changed := range map[string]*pb.TokenUserLink{
+		"key":     {IssuerId: 1, IssuerKey: "other", Subject: "alice", UserId: 42, DefaultProjectId: 1},
+		"user":    {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 99, DefaultProjectId: 1},
+		"project": {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 2},
+	} {
+		assert.NotEqual(t, h, UserLinksHash([]*pb.TokenUserLink{changed, b, c}), name)
+	}
+	assert.Equal(t, []*pb.TokenUserLink{a, b, c}, UserLinks([]*pb.TokenUserLink{c, b, nil, a}))
+}

@@ -61,6 +61,12 @@ func (s *ControlServer) snapshotTokenIssuers() ([]*pb.TokenIssuerConfig, error) 
 			CaBundle:                i.CABundle,
 			Enabled:                 true,
 		})
+		// Just-in-time provisioning (TAS-84 znqr.27): the edge asks the hub
+		// to provision users for this issuer's verified subjects. Set only
+		// while it is on, so an issuer without it keeps its checksum.
+		if i.JITProvisioning {
+			out[len(out)-1].JitProvisioning = true
+		}
 	}
 	return out, nil
 }

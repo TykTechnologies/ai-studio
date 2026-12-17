@@ -607,6 +607,12 @@ message TokenIssuerConfig {
   bool enabled = 14;
   string adapter = 15;         // identity adapter; empty (older hubs): generic
   string subject_mode = 16;    // auto | always | never; empty (older hubs): auto
+  // Just-in-time user provisioning (identity contract R12, TAS-84
+  // znqr.27): on, an edge that has no user for a verified subject asks the
+  // hub to provision one (topic tokenauth.user.provision, with the token,
+  // which the hub validates itself). Set only while it is on, so an issuer
+  // without it keeps its checksum.
+  bool jit_provisioning = 17;
 }
 
 // TokenAuthSettingsConfig is the validation and provisioning settings

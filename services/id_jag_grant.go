@@ -111,9 +111,9 @@ func (s *Service) IssueIDJAGToken(ctx context.Context, tokens *OAuthTokenService
 	resolved, err := s.ResolveTokenUser(ctx, TokenUserRequest{
 		IssuerID: issuer.ID,
 		Subject:  a.Identity.Subject.ID,
-		Email:    claimText(a.Claims, firstNonEmpty(issuer.EmailClaim, models.DefaultTokenEmailClaim)),
-		Name:     claimText(a.Claims, firstNonEmpty(issuer.NameClaim, models.DefaultTokenNameClaim)),
-		Groups:   claimTexts(a.Claims, issuer.GroupsClaim),
+		Email:    ta.ClaimText(a.Claims, firstNonEmpty(issuer.EmailClaim, models.DefaultTokenEmailClaim)),
+		Name:     ta.ClaimText(a.Claims, firstNonEmpty(issuer.NameClaim, models.DefaultTokenNameClaim)),
+		Groups:   ta.ClaimTexts(a.Claims, issuer.GroupsClaim),
 	})
 	if err != nil {
 		return nil, nil, err
@@ -197,53 +197,6 @@ func idjagNarrowScope(granted, requested string) (string, *IDJAGRefusal) {
 		}
 	}
 	return strings.Join(strings.Fields(requested), " "), nil
-}
-
-// claimAt returns the value at a dot path of claims, or nil.
-func claimAt(claims map[string]any, path string) any {
-	if path == "" {
-		return nil
-	}
-	if v, ok := claims[path]; ok {
-		return v
-	}
-	var cur any = claims
-	for _, part := range strings.Split(path, ".") {
-		m, ok := cur.(map[string]any)
-		if !ok {
-			return nil
-		}
-		if cur, ok = m[part]; !ok {
-			return nil
-		}
-	}
-	return cur
-}
-
-// claimText is the string at a dot path of claims, or "".
-func claimText(claims map[string]any, path string) string {
-	s, _ := claimAt(claims, path).(string)
-	return s
-}
-
-// claimTexts is the list of strings at a dot path of claims (a string is a
-// list of one), or nil.
-func claimTexts(claims map[string]any, path string) []string {
-	switch v := claimAt(claims, path).(type) {
-	case string:
-		return []string{v}
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, e := range v {
-			if s, ok := e.(string); ok {
-				out = append(out, s)
-			}
-		}
-		return out
-	case []string:
-		return v
-	}
-	return nil
 }
 
 func firstNonEmpty(values ...string) string {

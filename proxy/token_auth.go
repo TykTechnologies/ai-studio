@@ -9,6 +9,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel/attribute"
@@ -51,13 +52,21 @@ type TokenAuthResult struct {
 	// Identity is the token's identity context, built by the issuer's
 	// adapter (tokenauth.Result.Identity).
 	Identity *authidentity.IdentityContext
+	// UserID is set for a token that acts as its user (TAS-84 znqr.27,
+	// identity contract R12): AppID is then the user's project member App,
+	// and Project the project the request resolved to (X-Tyk-Project or
+	// the user's default), as for the user's personal key.
+	UserID  uint
+	Project *projects.Resolution
 
 	// Reason is a tokenauth.Reason* for a refusal, for the log, the auth
 	// span and the refusal metric; never sent to the caller.
 	Reason tokenauth.Reason
 	// Err is the detail behind a refusal or unavailability, for the log. A
 	// refusal whose Err is an *authidentity.Error is answered with its code
-	// (403 agent_suspended) instead of a 401.
+	// (403 agent_suspended, subject_not_provisioned) instead of a 401, and
+	// one whose Err is a *projects.Error (a token acting as its user) with
+	// the project refusal.
 	Err error
 }
 
@@ -118,8 +127,17 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 		return true
 	case TokenAuthAccepted:
 	default:
+		// A project refusal of a token acting as its user (X-Tyk-Project
+		// names a project the user is not an active member of, no default
+		// project, personal access off).
+		if pe, ok := projects.AsError(res.Err); ok {
+			tokenAuthSpan(r, res.IssuerSlug, "")
+			cv.refuseProject(w, r, pe)
+			return true
+		}
 		// An identity refusal (a client bound to a suspended or revoked
-		// agent App, TAS-84 znqr.135) is answered with its code.
+		// agent App, TAS-84 znqr.135; a subject with no user,
+		// subject_not_provisioned) is answered with its code.
 		var ie *authidentity.Error
 		if errors.As(res.Err, &ie) {
 			tokenAuthSpan(r, res.IssuerSlug, "")
@@ -151,8 +169,19 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 	claims := TokenAuthClaims(res)
 	tokenAuthSpan(r, res.IssuerSlug, "")
 	log.Debug().Ctx(r.Context()).Uint("app_id", app.ID).Str("issuer", res.IssuerSlug).Str("client_id", res.ClientID).
-		Msg("Token auth: authenticated")
-	cv.completeAuth(w, r, next, app, tokenIdentity(app.ID, res, claims))
+		Uint("user_id", res.UserID).Msg("Token auth: authenticated")
+	id := tokenIdentity(app.ID, res, claims)
+	if res.UserID != 0 {
+		// The user's own access: the request is the user's, charged to the
+		// project it resolved to (resolveProject keeps it).
+		id.UserID = res.UserID
+		project := &projects.Resolution{App: app}
+		if res.Project != nil {
+			project.ProjectID, project.BudgetCode = res.Project.ProjectID, res.Project.BudgetCode
+		}
+		r = r.WithContext(withProjectResolved(r.Context(), project))
+	}
+	cv.completeAuth(w, r, next, app, id)
 	return true
 }
 
