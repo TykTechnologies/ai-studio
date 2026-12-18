@@ -107,6 +107,9 @@ type ControlServer struct {
 	// (tokenBindingsChanged), under tokenBindingsPushMu.
 	tokenBindingsPushMu    sync.Mutex
 	tokenBindingsPushTimer *time.Timer
+	// entitlementsRecheckTimer is the push entitlementsRecheck after the
+	// last TopicEntitlementsChanged, under tokenBindingsPushMu.
+	entitlementsRecheckTimer *time.Timer
 	// configCoalesce coalesces bursts of configuration changes into few
 	// checksum recomputes (config_change_coalesce.go).
 	configCoalesce configChangeCoalescer
@@ -3626,10 +3629,7 @@ func (s *ControlServer) subscribeToConfigChanges() {
 	for _, topic := range tokenBindingTopics {
 		s.eventBus.Subscribe(topic, func(eventbridge.Event) { s.tokenBindingsChanged() })
 	}
-	s.eventBus.Subscribe(services.TopicEntitlementsChanged, func(eventbridge.Event) {
-		s.tokenBindingsChanged()
-		time.AfterFunc(entitlementsRecheck, s.tokenBindingsChanged)
-	})
+	s.eventBus.Subscribe(services.TopicEntitlementsChanged, func(eventbridge.Event) { s.entitlementsChanged() })
 
 	logger.Log.Info().Int("topic_count", len(configTopics)).Msg("Subscribed to configuration change events for sync status tracking")
 }

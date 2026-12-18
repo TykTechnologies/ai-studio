@@ -51,7 +51,7 @@ type GatewayServiceAdapter struct {
 	// edge.
 	accessTokens *accessTokenLookup
 	// userEntitlements holds the token user links and their users'
-	// entitlements (SetUserEntitlements); nil refuses delegated requests.
+	// entitlements (SetUserEntitlements); nil answers delegated requests 503.
 	userEntitlements *TokenBindingStore
 
 	// nativeStore is the edge's native API resource ledger (message
@@ -1214,11 +1214,15 @@ func (a *GatewayServiceAdapter) SetUserEntitlements(store *TokenBindingStore) {
 	a.userEntitlements = store
 }
 
+// errNoUserEntitlements: no token user links store is attached, so the
+// gateway answers 503 rather than refusing the user as not entitled.
+var errNoUserEntitlements = errors.New("no token user links store is attached")
+
 // UserEntitlements returns the entitlements of a user this edge holds a
-// link of; nil (refused) for one it holds none of, or with no store.
+// link of; nil (refused) for one it holds none of. With no store it fails.
 func (a *GatewayServiceAdapter) UserEntitlements(_ context.Context, userID uint) (*delegation.Entitlements, error) {
 	if a.userEntitlements == nil {
-		return nil, nil
+		return nil, errNoUserEntitlements
 	}
 	e, ok := a.userEntitlements.EntitlementsOf(userID)
 	if !ok {

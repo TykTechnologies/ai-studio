@@ -120,9 +120,15 @@ func (s *TokenBindingStore) ApplyUserLinks(set bool, links []*pb.TokenUserLink) 
 			return nil
 		}
 		rows := make([]database.TokenUserLink, 0, len(next.links))
+		encoded := make(map[uint]string, len(next.entitlements)) // once per user, not per link
 		for k, l := range next.links {
+			e, ok := encoded[l.UserID]
+			if !ok {
+				e = encodeEntitlements(next.entitlements[l.UserID])
+				encoded[l.UserID] = e
+			}
 			rows = append(rows, database.TokenUserLink{IssuerID: k.issuerID, Subject: k.subject, IssuerKey: l.IssuerKey, UserID: uint32(l.UserID), DefaultProjectID: uint32(l.DefaultProjectID),
-				HasMemberApp: l.HasMemberApp, Entitlements: encodeEntitlements(next.entitlements[l.UserID])})
+				HasMemberApp: l.HasMemberApp, Entitlements: e})
 		}
 		return tx.CreateInBatches(rows, 100).Error
 	})

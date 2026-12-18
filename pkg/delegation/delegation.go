@@ -15,7 +15,10 @@
 // Entitlements through the methods here, so they cannot drift.
 package delegation
 
-import "sort"
+import (
+	"encoding/json"
+	"sort"
+)
 
 // Entitlements is what a user's groups entitle the user to.
 //
@@ -48,6 +51,19 @@ func (e *Entitlements) Normalize() *Entitlements {
 		*l = sortedSet(*l)
 	}
 	return e
+}
+
+// UnmarshalJSON decodes normalized entitlements: the lookups search
+// sorted lists, so decoded ones must be.
+func (e *Entitlements) UnmarshalJSON(b []byte) error {
+	type plain Entitlements
+	var p plain
+	if err := json.Unmarshal(b, &p); err != nil {
+		return err
+	}
+	*e = Entitlements(p)
+	e.Normalize()
+	return nil
 }
 
 func sortedSet(ids []uint) []uint {

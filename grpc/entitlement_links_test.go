@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/group_access"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // TAS-84 znqr.25: what takes a user's access away reaches the edges as a
@@ -136,4 +138,49 @@ func sameIDs(a, b []uint32) bool {
 		}
 	}
 	return true
+}
+
+// A burst of TopicEntitlementsChanged leaves one recheck pending, timed from
+// the last event, and Stop cancels it.
+func TestEntitlementsRecheckCoalesced(t *testing.T) {
+	s := &ControlServer{stopping: make(chan struct{})}
+	s.entitlementsChanged()
+	first := s.entitlementsRecheckTimer
+	require.NotNil(t, first)
+	s.entitlementsChanged()
+	s.entitlementsChanged()
+	assert.NotSame(t, first, s.entitlementsRecheckTimer, "timed from the last event")
+	assert.False(t, first.Stop(), "the earlier recheck was cancelled")
+
+	s.stopTokenBindingsPush()
+	assert.Nil(t, s.entitlementsRecheckTimer, "Stop cancels the recheck")
+	close(s.stopping)
+	s.entitlementsChanged()
+	assert.Nil(t, s.entitlementsRecheckTimer, "none after Stop")
+}
+
+// The users' links and entitlements do not depend on the namespace: they
+// are read once for every namespace's table, and again after a change.
+func TestUserLinkSourcesReadOncePerChange(t *testing.T) {
+	db := setupTestDB(t)
+	// Registered before the server's goroutines use db. Scan runs the row
+	// callbacks.
+	var reads atomic.Int32
+	require.NoError(t, db.Callback().Row().Before("gorm:row").Register("test:count_identity_reads", func(tx *gorm.DB) {
+		if tx.Statement.Table == "user_external_identities" {
+			reads.Add(1)
+		}
+	}))
+	server := tokenAuthServer(t, db)
+	t.Cleanup(server.Stop)
+	_, err := server.readTokenState("default")
+	require.NoError(t, err)
+	_, err = server.readTokenState("eu")
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), reads.Load(), "one read for both namespaces")
+
+	server.tokenBindingTables.invalidate()
+	_, err = server.readTokenState("eu")
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), reads.Load(), "read again after a change")
 }

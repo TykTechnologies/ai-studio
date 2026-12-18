@@ -127,8 +127,8 @@ func TestEdgeUserEntitlementsFailClosed(t *testing.T) {
 
 	adapter := &GatewayServiceAdapter{}
 	got, err := adapter.UserEntitlements(context.Background(), 42)
-	require.NoError(t, err)
-	assert.Nil(t, got, "no store: refused")
+	require.ErrorIs(t, err, errNoUserEntitlements, "no store: unavailable (503), not a refusal")
+	assert.Nil(t, got)
 	adapter.SetUserEntitlements(store)
 	got, err = adapter.UserEntitlements(context.Background(), 42)
 	require.NoError(t, err)

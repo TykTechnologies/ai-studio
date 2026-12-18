@@ -40,3 +40,15 @@ func TestPreview(t *testing.T) {
 		assert.False(t, p.Effective, "no entitlements: nothing")
 	}
 }
+
+// Decoded entitlements are normalized, so the lookups find what an
+// unsorted encoding lists.
+func TestEntitlementsDecodeNormalized(t *testing.T) {
+	var e Entitlements
+	require.NoError(t, json.Unmarshal([]byte(`{"llms":[9,3,3,1],"tools":[5,2]}`), &e))
+	assert.Equal(t, []uint{1, 3, 9}, e.LLMs)
+	assert.True(t, e.HasLLM(1))
+	assert.True(t, e.HasTool(2))
+	assert.False(t, e.Unrestricted)
+	require.Error(t, json.Unmarshal([]byte(`{"llms":"x"}`), &e))
+}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -44,7 +45,7 @@ func (a *API) getAppEffectivePermissions(c *gin.Context) {
 	}
 	// A user's entitlements are the user's: reading them needs users:read.
 	if !a.holds(c, authz.Read("users")) {
-		jsonError(c, http.StatusForbidden, "Forbidden", "reading a user's entitlements needs users:read")
+		c.AbortWithStatusJSON(http.StatusForbidden, authz.Denied(authz.Read("users")))
 		return
 	}
 	app, err := a.service.GetAppByID(uint(id))
@@ -53,7 +54,7 @@ func (a *API) getAppEffectivePermissions(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		jsonError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		effectivePermissionsFailed(c, err)
 		return
 	}
 	if _, err := a.service.GetUserByID(uint(userID)); err != nil {
@@ -61,13 +62,20 @@ func (a *API) getAppEffectivePermissions(c *gin.Context) {
 			jsonError(c, http.StatusNotFound, "Not Found", "User not found")
 			return
 		}
-		jsonError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		effectivePermissionsFailed(c, err)
 		return
 	}
 	out, err := a.service.AppEffectivePermissions(app, uint(userID))
 	if err != nil {
-		jsonError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		effectivePermissionsFailed(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, EffectivePermissionsResponse{Data: *out})
+}
+
+// effectivePermissionsFailed answers 500 without the database's error,
+// which is logged.
+func effectivePermissionsFailed(c *gin.Context, err error) {
+	logger.Errorf("Effective permissions preview: %v", err)
+	jsonError(c, http.StatusInternalServerError, "Internal Server Error", "could not compute effective permissions")
 }

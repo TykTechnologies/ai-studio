@@ -99,6 +99,8 @@ func TestAppEffectivePermissionsAPI(t *testing.T) {
 	c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(agent.ID)}}
 	api.getAppEffectivePermissions(c)
 	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Contains(t, w.Body.String(), `"permission_denied"`, "the standard denial, naming users:read")
+	assert.Contains(t, w.Body.String(), "users:read")
 	g = authz.GlobalGrants(authz.NewSet(authz.Read("apps"), authz.Read("users")))
 	c, w = f.ctx(&g, fmt.Sprintf("user_id=%d", member.ID))
 	c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(agent.ID)}}
