@@ -19,7 +19,7 @@ jobs:
     # Reserve five minutes for setup and cleanup outside the 30-minute review.
     timeout-minutes: 35
     steps:
-      - uses: probelabs/visor/prepare@732b86e5c2d1fe9648aaf8f034853602b65eeadf # Visor review pilot
+      - uses: probelabs/visor/prepare@732b86e5c2d1fe9648aaf8f034853602b65eeadf # Visor native review candidate
         id: review
         with:
           provider: ${{ vars.VISOR_PROVIDER || 'tyk-bedrock' }}
@@ -42,7 +42,7 @@ jobs:
         run: |
           printf '\n# Visor - generated files\ndocs/swagger/\n' >> .gitignore
       - id: visor
-        uses: probelabs/visor@732b86e5c2d1fe9648aaf8f034853602b65eeadf # Visor review pilot
+        uses: probelabs/visor@732b86e5c2d1fe9648aaf8f034853602b65eeadf # Visor native review candidate
         if: steps.review.outputs.allowed == 'true'
         timeout-minutes: 30
         with:
@@ -64,6 +64,7 @@ jobs:
           VISOR_BEDROCK_PROXY_URL: https://ai-gateway.tyk.technology/llm/stream/amazon-bedrock-ergo
           VISOR_GOOGLE_API_URL: ${{ vars.VISOR_PROVIDER == 'google' && (vars.VISOR_GOOGLE_API_URL || secrets.GOOGLE_API_URL) || '' }}
           VISOR_OPENAI_API_URL: ${{ vars.VISOR_PROVIDER == 'openai' && vars.VISOR_OPENAI_API_URL || '' }}
+          VISOR_REVIEW_THINKING_EFFORT: ${{ vars.VISOR_PROVIDER == 'openai' && vars.VISOR_OPENAI_REASONING_EFFORT || '' }}
           AWS_REGION: ${{ vars.VISOR_AWS_REGION || 'us-west-2' }}
           PROBE_MAX_OUTPUT_TOKENS: ${{ vars.VISOR_TOOL_OUTPUT_TOKENS }}
           MAX_RESPONSE_TOKENS: ${{ vars.VISOR_MAX_RESPONSE_TOKENS }}
