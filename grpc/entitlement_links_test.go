@@ -15,8 +15,8 @@ import (
 
 // TAS-84 znqr.25: what takes a user's access away reaches the edges as a
 // token user link delta within the push, well inside the 30 s revocation
-// bound: a model leaving one of the user's catalogues, and the user leaving
-// the group. A change made in a transaction that commits after the first
+// bound: a model leaving one of the user's catalogues, the user leaving
+// the group, and an admin demoted (an admin is unrestricted). A change made in a transaction that commits after the first
 // push is pushed again (entitlementsRecheck). Without group filtering
 // (Community Edition) every user is unrestricted, so nothing changes.
 func TestEntitlementChangesReachEdgesAsLinkDeltas(t *testing.T) {
@@ -95,6 +95,30 @@ func TestEntitlementChangesReachEdgesAsLinkDeltas(t *testing.T) {
 	require.NoError(t, svc.RemoveUserFromGroup(alice.ID, group.ID))
 	within("the user leaving the group", 5*time.Second, n, nil)
 	t.Logf("membership change on the edge after %s", time.Since(start).Round(time.Millisecond))
+
+	// An admin is unrestricted: made one and demoted again by a targeted
+	// write of the flag, as Enterprise RBAC does when a role binding
+	// changes (no user event), each reaches the edge within the push.
+	unrestricted := func(what string, n int, want bool) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			m := tokenBindingMessages(stream)
+			for i := len(m) - 1; i >= n; i-- {
+				if m[i].UserLinksSet {
+					return m[i].UserLinks[0].GetEntitlements().GetUnrestricted() == want
+				}
+			}
+			return false
+		}, 5*time.Second, 20*time.Millisecond, "%s reaches the edge", what)
+	}
+	n = len(tokenBindingMessages(stream))
+	require.NoError(t, db.Model(&models.User{}).Where("id = ?", alice.ID).Update("is_admin", true).Error)
+	unrestricted("the user made an admin", n, true)
+	start = time.Now()
+	n = len(tokenBindingMessages(stream))
+	require.NoError(t, db.Model(&models.User{}).Where("id = ?", alice.ID).Update("is_admin", false).Error)
+	unrestricted("the admin demoted", n, false)
+	t.Logf("demotion on the edge after %s", time.Since(start).Round(time.Millisecond))
 }
 
 // sameIDs reports whether a and b hold the same ids, in any order.

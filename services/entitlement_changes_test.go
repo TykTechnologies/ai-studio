@@ -90,6 +90,43 @@ func TestEntitlementChangesPublish(t *testing.T) {
 		return db.Create(&models.Group{Name: "Ops", Users: []models.User{*alice}, DataCatalogues: []models.DataCatalogue{*dcat}}).Error
 	})
 
+	// An admin is unrestricted, so the flag is watched, however it is
+	// written; and the role bindings that decide it in Enterprise.
+	role := &models.Role{Slug: "custom-admin", Name: "Custom admin"}
+	mk(role)
+	binding := &models.RoleBinding{SubjectType: "user", SubjectID: alice.ID, RoleID: role.ID, ScopeType: "global"}
+	publishes("a role bound", func() error { return db.Create(binding).Error })
+	publishes("a role binding removed", func() error { return db.Delete(binding).Error })
+	publishes("is_admin set by a targeted update (RBAC's sync)", func() error {
+		return db.Model(&models.User{}).Where("id = ?", alice.ID).Update("is_admin", true).Error
+	})
+	publishes("is_admin cleared by UpdateColumn", func() error {
+		return db.Model(&models.User{ID: alice.ID}).UpdateColumn("is_admin", false).Error
+	})
+	stored := func() *models.User {
+		u := &models.User{}
+		require.NoError(t, db.First(u, alice.ID).Error)
+		return u
+	}
+	publishes("a whole-user save that makes the user an admin", func() error {
+		u := stored()
+		u.IsAdmin = true
+		return db.Save(u).Error
+	})
+	silent("a whole-user save that stamps a login", func() error {
+		u := stored()
+		u.StampLogin(models.LoginMethodPassword)
+		return db.Save(u).Error
+	})
+	silent("a targeted login stamp", func() error {
+		return db.Model(&models.User{}).Where("id = ?", alice.ID).Update("last_login_method", models.LoginMethodSSO).Error
+	})
+	publishes("a whole-user save that demotes the admin", func() error {
+		u := stored()
+		u.IsAdmin = false
+		return db.Save(u).Error
+	})
+
 	// A user saved with its Groups loaded has GORM upsert the memberships
 	// again (ON CONFLICT DO NOTHING), which publishes: a push that finds
 	// nothing changed sends nothing.
