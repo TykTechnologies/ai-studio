@@ -77,8 +77,10 @@ const AgentEffectivePermissions = ({ appId }) => {
       {result && !loading && (
         <>
           {result.unrestricted && (
-            <Alert severity="info" sx={{ mb: 2 }}>
-              Group-based access is not enabled, so the user is entitled to everything: the agent reaches what its App is granted.
+            <Alert severity="info" sx={{ mb: 2 }} data-testid="effective-permissions-unrestricted">
+              {result.admin
+                ? "Unrestricted (admin): admins are entitled to everything, so the agent reaches what its App is granted."
+                : "Group-based access is not enabled, so the user is entitled to everything: the agent reaches what its App is granted."}
             </Alert>
           )}
           {!result.linked && (

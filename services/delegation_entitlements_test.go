@@ -75,6 +75,21 @@ func TestDelegationEntitlements(t *testing.T) {
 	assert.Equal(t, &delegation.Entitlements{}, got[999], "an unknown user is entitled to nothing")
 	assert.False(t, got[carol.ID].HasLLM(llm1.ID))
 
+	// An admin is unrestricted whatever their groups, as Studio treats
+	// admins where a user uses a resource; alice's groups are not read.
+	require.NoError(t, db.Model(carol).Update("is_admin", true).Error)
+	got, err = delegationEntitlements(db, []uint{alice.ID, carol.ID}, true)
+	require.NoError(t, err)
+	assert.Equal(t, delegation.Unrestricted(), got[carol.ID], "an admin")
+	assert.True(t, got[carol.ID].HasLLM(llm3.ID))
+	assert.False(t, got[alice.ID].Unrestricted)
+	require.NoError(t, db.Model(alice).Update("is_admin", true).Error)
+	got, err = delegationEntitlements(db, []uint{alice.ID}, true)
+	require.NoError(t, err)
+	assert.Equal(t, delegation.Unrestricted(), got[alice.ID], "an admin in groups: unrestricted, not their groups' lists")
+	require.NoError(t, db.Model(alice).Update("is_admin", false).Error)
+	require.NoError(t, db.Model(carol).Update("is_admin", false).Error)
+
 	got, err = delegationEntitlements(db, []uint{alice.ID, carol.ID}, false)
 	require.NoError(t, err)
 	assert.True(t, got[carol.ID].Unrestricted, "no group filtering: everything")

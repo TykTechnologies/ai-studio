@@ -51,7 +51,8 @@ var entitlementJoins = []entitlementJoin{
 
 // DelegationEntitlements returns the entitlements of each of userIDs,
 // normalized. Every id has an entry: a user in no group (or not found) is
-// entitled to nothing, unless group filtering is off.
+// entitled to nothing, unless group filtering is off. An admin is
+// unrestricted.
 func DelegationEntitlements(db *gorm.DB, userIDs []uint) (map[uint]*delegation.Entitlements, error) {
 	return delegationEntitlements(db, userIDs, group_access.IsFilteringEnabled())
 }
@@ -74,6 +75,16 @@ func delegationEntitlements(db *gorm.DB, userIDs []uint, filtering bool) (map[ui
 	for start := 0; start < len(userIDs); start += entitlementsBatch {
 		end := min(start+entitlementsBatch, len(userIDs))
 		batch := userIDs[start:end]
+		// Admins are unrestricted, as Studio treats them where a user
+		// uses a resource (UserEntitlements.HasToolAccess and the like):
+		// one rule. The agent App's grants still bound them.
+		var admins []uint
+		if err := db.Model(&models.User{}).Where("id IN ? AND is_admin = ?", batch, true).Pluck("id", &admins).Error; err != nil {
+			return nil, err
+		}
+		for _, id := range admins {
+			out[id] = delegation.Unrestricted()
+		}
 		for _, j := range entitlementJoins {
 			var rows []struct {
 				UserID uint
@@ -92,7 +103,7 @@ func delegationEntitlements(db *gorm.DB, userIDs []uint, filtering bool) (map[ui
 				return nil, err
 			}
 			for _, r := range rows {
-				if e := out[r.UserID]; e != nil {
+				if e := out[r.UserID]; e != nil && !e.Unrestricted {
 					l := j.list(e)
 					*l = append(*l, r.ItemID)
 				}
@@ -161,9 +172,11 @@ func GrantedResources(app *models.App) []delegation.Resource {
 type EffectivePermissions struct {
 	AppID  uint `json:"app_id"`
 	UserID uint `json:"user_id"`
-	// Unrestricted: no group filtering (Community Edition); the App's
-	// grants apply as they are.
+	// Unrestricted: no group filtering (Community Edition), or the user is
+	// an admin (Admin); the App's grants apply as they are.
 	Unrestricted bool `json:"unrestricted"`
+	// Admin: the user is an admin, unrestricted whatever their groups.
+	Admin bool `json:"admin"`
 	// Linked: the user has a token identity an edge can resolve. A
 	// Microgateway refuses an agent token for a user without one
 	// (subject_not_provisioned) whatever the permissions.
@@ -178,10 +191,14 @@ func (s *Service) AppEffectivePermissions(app *models.App, userID uint) (*Effect
 	if err != nil {
 		return nil, err
 	}
+	var user models.User
+	if err := s.DB.Select("id", "is_admin").First(&user, userID).Error; err != nil {
+		return nil, err
+	}
 	var linked int64
 	if err := s.DB.Model(&models.UserExternalIdentity{}).Where("user_id = ?", userID).Count(&linked).Error; err != nil {
 		return nil, err
 	}
-	return &EffectivePermissions{AppID: app.ID, UserID: userID, Unrestricted: e.Unrestricted, Linked: linked > 0,
+	return &EffectivePermissions{AppID: app.ID, UserID: userID, Unrestricted: e.Unrestricted, Admin: user.IsAdmin, Linked: linked > 0,
 		Permissions: delegation.Preview(GrantedResources(app), e)}, nil
 }

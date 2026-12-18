@@ -58,6 +58,7 @@ func TestAppEffectivePermissionsAPI(t *testing.T) {
 			assert.Equal(t, delegation.ReasonNotEntitled, p.Reason)
 		}
 	}
+	assert.False(t, resp.Data.Admin)
 	if group_access.IsFilteringEnabled() {
 		assert.False(t, resp.Data.Unrestricted)
 		assert.Equal(t, map[string]bool{"llm:Fast": true, "llm:Big": false, "tool:Search": false}, effective,
@@ -72,6 +73,12 @@ func TestAppEffectivePermissionsAPI(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, string(body))
 	require.NoError(t, json.Unmarshal(body, &resp))
 	assert.False(t, resp.Data.Linked, "no token identity")
+	assert.True(t, resp.Data.Admin)
+	assert.True(t, resp.Data.Unrestricted, "an admin is unrestricted, in either edition")
+	for _, p := range resp.Data.Permissions {
+		assert.True(t, p.Effective, "%s: the App's grants bound an admin", p.Name)
+	}
+	assert.Len(t, resp.Data.Permissions, 3, "but only the App's grants")
 
 	code, _ = get(member, path)
 	assert.Equal(t, http.StatusForbidden, code, "no apps:read")

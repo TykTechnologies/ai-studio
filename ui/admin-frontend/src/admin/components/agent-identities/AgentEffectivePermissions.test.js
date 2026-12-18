@@ -18,7 +18,13 @@ beforeEach(() => {
   apiClient.get.mockImplementation((url, opts) => {
     if (url === "/users") {
       return Promise.resolve({
-        data: { data: [{ id: 5, attributes: { name: "Alice" } }, { id: 6, attributes: { email: "bob@example.com" } }] },
+        data: {
+          data: [
+            { id: 5, attributes: { name: "Alice" } },
+            { id: 6, attributes: { email: "bob@example.com" } },
+            { id: 7, attributes: { name: "Root" } },
+          ],
+        },
       });
     }
     if (url === "/apps/9/effective-permissions" && opts?.params?.user_id === "5") {
@@ -34,6 +40,14 @@ beforeEach(() => {
     }
     if (url === "/apps/9/effective-permissions" && opts?.params?.user_id === "6") {
       return preview({ unrestricted: true, linked: false, permissions: [] });
+    }
+    if (url === "/apps/9/effective-permissions" && opts?.params?.user_id === "7") {
+      return preview({
+        unrestricted: true,
+        admin: true,
+        linked: true,
+        permissions: [{ kind: "llm", id: 1, name: "Fast", entitled: true, effective: true }],
+      });
     }
     return Promise.reject(new Error(url));
   });
@@ -77,6 +91,14 @@ describe("AgentEffectivePermissions", () => {
     expect(await screen.findByText(/Group-based access is not enabled/)).toBeInTheDocument();
     expect(screen.getByTestId("effective-permissions-unlinked")).toBeInTheDocument();
     expect(screen.getByText("This agent's App is granted nothing.")).toBeInTheDocument();
+  });
+
+  it("says an admin is unrestricted", async () => {
+    renderPanel();
+    await pick("Root");
+    expect(await screen.findByTestId("effective-permissions-unrestricted")).toHaveTextContent(/^Unrestricted \(admin\)/);
+    expect(screen.queryByText(/Group-based access is not enabled/)).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("effective-llm-1")).getByText("Allowed")).toBeInTheDocument();
   });
 
   it("shows the API's error", async () => {
