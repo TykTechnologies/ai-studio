@@ -546,10 +546,12 @@ func ensureProjectIndexes(db *gorm.DB) error {
 		{"idx_project_invites_pending_email", "CREATE UNIQUE INDEX IF NOT EXISTS idx_project_invites_pending_email ON project_invites (project_id, email) WHERE status = 'pending' AND email <> ''"},
 		// One membership per project and user, and per project and agent
 		// App. They replace the unique index on (project_id, user_id) of
-		// schema 71 and earlier, which agent members (user_id 0) break.
-		{"idx_project_members_unique", "DROP INDEX IF EXISTS idx_project_members_unique"},
+		// schema 76 and earlier, which agent members (user_id 0) break:
+		// created first, so memberships are never without a unique index
+		// if a start stops between the statements.
 		{"idx_project_members_user", "CREATE UNIQUE INDEX IF NOT EXISTS idx_project_members_user ON project_members (project_id, user_id) WHERE kind = 'user'"},
 		{"idx_project_members_agent", "CREATE UNIQUE INDEX IF NOT EXISTS idx_project_members_agent ON project_members (project_id, app_id) WHERE kind = 'agent'"},
+		{"idx_project_members_unique", "DROP INDEX IF EXISTS idx_project_members_unique"},
 		// One live personal key per user.
 		{"idx_credentials_personal_user", "CREATE UNIQUE INDEX IF NOT EXISTS idx_credentials_personal_user ON credentials (user_id) WHERE kind = 'personal' AND deleted_at IS NULL"},
 	}
