@@ -1,9 +1,11 @@
 package services
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/pkg/delegation"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -14,7 +16,9 @@ import (
 // edge can serve. The control plane sends them with the token binding
 // table (TokenBindingTable.user_links): whole in a full table, and in a
 // delta when they changed. They are held with the table, stored before
-// use and loaded at start.
+// use and loaded at start. Each carries the user's entitlements (TAS-84
+// znqr.25), which narrow what an agent acting for the user, or the user's
+// own token, may reach (EntitlementsOf).
 
 // userLinkKey names a subject of an issuer.
 type userLinkKey struct {
@@ -27,13 +31,18 @@ type UserLink struct {
 	IssuerKey        string
 	UserID           uint
 	DefaultProjectID uint
+	// HasMemberApp: the user has a project member App this edge may
+	// serve, so a token can act as the user (R12).
+	HasMemberApp bool
 }
 
 // userLinks is the links held, and their hash ("" when none were ever
 // sent: an edge that has not heard from a control plane that sends them).
 type userLinks struct {
 	links map[userLinkKey]UserLink
-	hash  string
+	// entitlements is each linked user's entitlements.
+	entitlements map[uint]*delegation.Entitlements
+	hash         string
 }
 
 // loadUserLinks reads the stored links.
@@ -47,18 +56,45 @@ func loadUserLinks(db *gorm.DB) (userLinks, error) {
 	}
 	pbs := make([]*pb.TokenUserLink, 0, len(rows))
 	for _, r := range rows {
-		pbs = append(pbs, &pb.TokenUserLink{IssuerId: r.IssuerID, IssuerKey: r.IssuerKey, Subject: r.Subject, UserId: r.UserID, DefaultProjectId: r.DefaultProjectID})
+		pbs = append(pbs, &pb.TokenUserLink{IssuerId: r.IssuerID, IssuerKey: r.IssuerKey, Subject: r.Subject, UserId: r.UserID, DefaultProjectId: r.DefaultProjectID,
+			HasMemberApp: r.HasMemberApp, Entitlements: decodeEntitlements(r.Entitlements)})
 	}
 	return newUserLinks(pbs), nil
+}
+
+// decodeEntitlements reads stored entitlements; none, or ones that do not
+// decode, entitle to nothing.
+func decodeEntitlements(s string) *pb.UserEntitlements {
+	var e delegation.Entitlements
+	if s == "" || json.Unmarshal([]byte(s), &e) != nil {
+		return nil
+	}
+	return tokenbinding.EntitlementsPB(&e)
+}
+
+// encodeEntitlements is e as stored.
+func encodeEntitlements(e *delegation.Entitlements) string {
+	if e == nil {
+		return ""
+	}
+	b, err := json.Marshal(e)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 func newUserLinks(links []*pb.TokenUserLink) userLinks {
 	links = tokenbinding.UserLinks(links)
 	m := make(map[userLinkKey]UserLink, len(links))
+	ents := make(map[uint]*delegation.Entitlements, len(links))
 	for _, l := range links {
-		m[userLinkKey{l.IssuerId, l.Subject}] = UserLink{IssuerKey: l.IssuerKey, UserID: uint(l.UserId), DefaultProjectID: uint(l.DefaultProjectId)}
+		m[userLinkKey{l.IssuerId, l.Subject}] = UserLink{IssuerKey: l.IssuerKey, UserID: uint(l.UserId), DefaultProjectID: uint(l.DefaultProjectId), HasMemberApp: l.HasMemberApp}
+		if _, ok := ents[uint(l.UserId)]; !ok {
+			ents[uint(l.UserId)] = tokenbinding.Entitlements(l.Entitlements)
+		}
 	}
-	return userLinks{links: m, hash: tokenbinding.UserLinksHash(links)}
+	return userLinks{links: m, entitlements: ents, hash: tokenbinding.UserLinksHash(links)}
 }
 
 // ApplyUserLinks holds the token user links sent with a table
@@ -84,8 +120,15 @@ func (s *TokenBindingStore) ApplyUserLinks(set bool, links []*pb.TokenUserLink) 
 			return nil
 		}
 		rows := make([]database.TokenUserLink, 0, len(next.links))
+		encoded := make(map[uint]string, len(next.entitlements)) // once per user, not per link
 		for k, l := range next.links {
-			rows = append(rows, database.TokenUserLink{IssuerID: k.issuerID, Subject: k.subject, IssuerKey: l.IssuerKey, UserID: uint32(l.UserID), DefaultProjectID: uint32(l.DefaultProjectID)})
+			e, ok := encoded[l.UserID]
+			if !ok {
+				e = encodeEntitlements(next.entitlements[l.UserID])
+				encoded[l.UserID] = e
+			}
+			rows = append(rows, database.TokenUserLink{IssuerID: k.issuerID, Subject: k.subject, IssuerKey: l.IssuerKey, UserID: uint32(l.UserID), DefaultProjectID: uint32(l.DefaultProjectID),
+				HasMemberApp: l.HasMemberApp, Entitlements: e})
 		}
 		return tx.CreateInBatches(rows, 100).Error
 	})
@@ -109,4 +152,14 @@ func (s *TokenBindingStore) LookupUser(issuerID uint32, subject string) (UserLin
 	defer s.mu.RUnlock()
 	l, ok := s.users.links[userLinkKey{issuerID, subject}]
 	return l, ok
+}
+
+// EntitlementsOf returns the entitlements of a linked user (TAS-84
+// znqr.25). ok is false for a user this edge holds no link of: the caller
+// refuses, never lets the request through.
+func (s *TokenBindingStore) EntitlementsOf(userID uint) (e *delegation.Entitlements, ok bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	e, ok = s.users.entitlements[userID]
+	return e, ok
 }

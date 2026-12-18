@@ -4414,6 +4414,65 @@ const docTemplate = `{
                 }
             }
         },
+        "/apps/{id}/effective-permissions": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "What an agent of the App, acting for the user, may reach at the gateway: each LLM, router, data source, tool and MCP server the App is granted, whether the user is entitled to it through their groups' catalogues, and whether it is effective (both). The gateway enforces the same rule: a request for a resource that is not effective is refused with 403 subject_not_entitled. A router both hold reaches its LLMs, and an LLM both may use reaches its failover rungs. In the Community Edition there is no group filtering, and an admin is entitled to everything (admin); either way the user is unrestricted and the App's grants apply as they are. linked is false when the user has no token identity: a Microgateway then refuses agent tokens for the user (subject_not_provisioned). Needs users:read as well as apps:read.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "apps"
+                ],
+                "summary": "Preview what an agent may reach for a user",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "App ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "User ID",
+                        "name": "user_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.EffectivePermissionsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/apps/{id}/guardrail-capability": {
             "get": {
                 "security": [
@@ -41251,6 +41310,14 @@ const docTemplate = `{
                 }
             }
         },
+        "api.EffectivePermissionsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/services.EffectivePermissions"
+                }
+            }
+        },
         "api.EmbedderAttributes": {
             "type": "object",
             "properties": {
@@ -48353,6 +48420,48 @@ const docTemplate = `{
                 }
             }
         },
+        "delegation.Kind": {
+            "type": "string",
+            "enum": [
+                "llm",
+                "model_router",
+                "semantic_router",
+                "datasource",
+                "tool",
+                "mcp_server"
+            ],
+            "x-enum-varnames": [
+                "KindLLM",
+                "KindModelRouter",
+                "KindSemanticRouter",
+                "KindDatasource",
+                "KindTool",
+                "KindMCPServer"
+            ]
+        },
+        "delegation.Permission": {
+            "type": "object",
+            "properties": {
+                "effective": {
+                    "type": "boolean"
+                },
+                "entitled": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "kind": {
+                    "$ref": "#/definitions/delegation.Kind"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                }
+            }
+        },
         "entitlements.Feature": {
             "type": "object",
             "properties": {
@@ -52750,6 +52859,35 @@ const docTemplate = `{
                 },
                 "total": {
                     "description": "Total counts every dependent, including Hidden ones.",
+                    "type": "integer"
+                }
+            }
+        },
+        "services.EffectivePermissions": {
+            "type": "object",
+            "properties": {
+                "admin": {
+                    "description": "Admin: the user is an admin, unrestricted whatever their groups.",
+                    "type": "boolean"
+                },
+                "app_id": {
+                    "type": "integer"
+                },
+                "linked": {
+                    "description": "Linked: the user has a token identity an edge can resolve. A\nMicrogateway refuses an agent token for a user without one\n(subject_not_provisioned) whatever the permissions.",
+                    "type": "boolean"
+                },
+                "permissions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/delegation.Permission"
+                    }
+                },
+                "unrestricted": {
+                    "description": "Unrestricted: no group filtering (Community Edition), or the user is\nan admin (Admin); the App's grants apply as they are.",
+                    "type": "boolean"
+                },
+                "user_id": {
                     "type": "integer"
                 }
             }

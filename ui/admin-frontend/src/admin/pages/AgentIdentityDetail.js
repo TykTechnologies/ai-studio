@@ -5,6 +5,7 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import apiClient from "../utils/apiClient";
 import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import AgentBindings from "../components/agent-identities/AgentBindings";
+import AgentEffectivePermissions from "../components/agent-identities/AgentEffectivePermissions";
 import { lastSeenText, money, spendAmount, spendPercent } from "../components/agent-identities/agentFormat";
 import { AgentStatusChip } from "./AgentIdentities";
 import { useIsEnterprise } from "../context/EditionContext";
@@ -79,6 +80,8 @@ const AgentIdentityDetail = () => {
   const canAnalytics = can(P.ANALYTICS_READ);
   const canLogs = can(P.PROXY_LOGS_READ);
   const canTraces = isEnterprise && can(P.TRACES_READ);
+  // The preview reads the user's entitlements.
+  const canUsers = can(P.USERS_READ);
 
   const load = useCallback(async () => {
     try {
@@ -206,6 +209,12 @@ const AgentIdentityDetail = () => {
         </Box>
         <Divider sx={{ mb: 3 }} />
         <AgentBindings app={app} isEnterprise={isEnterprise} canWrite={canWrite && at.agent_status !== "revoked"} />
+        {canUsers && (
+          <>
+            <Divider sx={{ my: 3 }} />
+            <AgentEffectivePermissions appId={app.id} />
+          </>
+        )}
       </ContentBox>
       <ConfirmationDialog
         open={Boolean(pending)}

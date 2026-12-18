@@ -125,6 +125,14 @@ func attachAccessTokenResolver(adapter aiservices.ServiceInterface, sc *services
 	}
 }
 
+// attachUserEntitlements has the adapter read users' entitlements from the
+// token user links (TAS-84 znqr.25), for requests narrowed to them.
+func attachUserEntitlements(adapter aiservices.ServiceInterface, sc *services.ServiceContainer) {
+	if a, ok := adapter.(*services.GatewayServiceAdapter); ok && sc.TokenBindings != nil {
+		a.SetUserEntitlements(sc.TokenBindings)
+	}
+}
+
 // New creates a new server instance
 func New(cfg *config.Config, serviceContainer *services.ServiceContainer, version, buildHash, buildTime string) (*Server, error) {
 	// Set gin mode based on log level
@@ -149,6 +157,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 	attachNativeResourceStore(gatewayServiceAdapter, serviceContainer)
 	attachProjects(gatewayServiceAdapter, serviceContainer)
 	attachAccessTokenResolver(gatewayServiceAdapter, serviceContainer)
+	attachUserEntitlements(gatewayServiceAdapter, serviceContainer)
 	attachLLMBudgetChecker(gatewayServiceAdapter, serviceContainer.BudgetService)
 
 	budgetServiceAdapter := services.NewBudgetServiceAdapter(

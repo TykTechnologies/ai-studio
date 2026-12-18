@@ -585,6 +585,8 @@ TABLE token_user_links
   column `issuer_key` text NOT NULL DEFAULT ""
   column `user_id` integer NOT NULL
   column `default_project_id` integer NOT NULL DEFAULT 0
+  column `has_member_app` numeric NOT NULL DEFAULT false
+  column `entitlements` text NOT NULL DEFAULT ""
   constraint PRIMARY KEY (`issuer_id`,`subject`)
   autoindex origin=pk unique=1 (issuer_id, subject)
 TABLE tool_filters

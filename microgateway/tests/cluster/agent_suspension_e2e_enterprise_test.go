@@ -187,6 +187,7 @@ func TestE2E_AgentSuspensionReachesEdgesWithin30s(t *testing.T) {
 			relayed(t, writer)
 		}
 		studio := newRevocationStudio(t, a.db, idp)
+		agentTokensOnly(t, a.db, studio)
 		svc := studioWriter(writer)
 
 		// An agent App with its own key and a bound token client.
@@ -284,6 +285,7 @@ func TestE2E_AgentStatusMissedPushRecoversByHeartbeat(t *testing.T) {
 		idp := newRevocationIDP(t)
 		a := startReplica(t, sdb, "node-a")
 		studio := newRevocationStudio(t, a.db, idp)
+		agentTokensOnly(t, a.db, studio)
 		agent, _ := studio.bind(t, "agent")
 		require.NoError(t, a.db.Model(agent).UpdateColumns(map[string]any{"kind": models.AppKindAgent, "agent_status": models.AgentStatusActive}).Error)
 		edge := startAgentEdge(t, "edge-1", newForwarder(t, a.addr), false, 0, 300*time.Millisecond)
@@ -319,4 +321,13 @@ func TestE2E_AgentStatusMissedPushRecoversByHeartbeat(t *testing.T) {
 			"%s: the heartbeat repairs the missed suspension", sdb.name)
 		t.Logf("%s: missed suspension repaired %s after the loss", sdb.name, time.Since(start).Round(time.Millisecond))
 	})
+}
+
+// agentTokensOnly has the IdP's tokens name no human (subject mode never):
+// they are the agent's own. In auto mode their sub, which differs from the
+// client, is a user the agent acts for, refused until linked (TAS-84
+// znqr.25).
+func agentTokensOnly(t *testing.T, db *gorm.DB, studio *revocationStudio) {
+	t.Helper()
+	require.NoError(t, db.Model(studio.issuer).Update("subject_mode", tokenauth.SubjectModeNever).Error)
 }

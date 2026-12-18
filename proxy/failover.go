@@ -376,7 +376,12 @@ func (p *Proxy) parseFailoverMarker(r *http.Request) (failoverMarker, bool) {
 // must list the target. All three are things only the proxy itself can
 // arrange.
 func (p *Proxy) failoverGrantsAccess(r *http.Request, app *models.App, target *models.LLM) bool {
-	if app == nil || target == nil || !p.tokenMatches(r) {
+	return p.failoverGrants(r, appHolder{app}, target)
+}
+
+// failoverGrants is failoverGrantsAccess for any holder of grants.
+func (p *Proxy) failoverGrants(r *http.Request, h grantHolder, target *models.LLM) bool {
+	if target == nil || !p.tokenMatches(r) {
 		return false
 	}
 	origin, ok := p.GetLLM(r.Header.Get(hdrFailoverOrigin))
@@ -385,7 +390,7 @@ func (p *Proxy) failoverGrantsAccess(r *http.Request, app *models.App, target *m
 	}
 	// The origin may itself have been reached through a router the App
 	// holds: a router-chosen primary fails over like a directly granted one.
-	if !p.appAllowedLLM(r, app, origin) {
+	if !p.allowedLLM(r, h, origin) {
 		return false
 	}
 	for _, t := range origin.Failover.Targets {

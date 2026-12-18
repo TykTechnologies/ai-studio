@@ -226,9 +226,8 @@ message TokenBindingTable {
   // plane leaves it false, and the edge keeps the snapshot's statuses).
   bool agent_status_set = 7;
   // The token user links of the namespace (identity contract R12, TAS-84
-  // znqr.27): which Studio user each verified token subject is, for the
-  // users the namespace's edges can serve (those with a project member App
-  // there). Whole on every full table, and on a delta when they changed
+  // znqr.27): which Studio user each verified token subject is, with the
+  // user's entitlements (znqr.25). Whole on every full table, and on a delta when they changed
   // since the table this replica last sent the edge (user_links_set);
   // absent from a delta otherwise, and the edge keeps what it holds. Not
   // part of hash (user_links_hash on the heartbeat covers it), so older
@@ -249,6 +248,25 @@ message TokenUserLink {
   string subject = 3;
   uint32 user_id = 4;
   uint32 default_project_id = 5;  // the user's default project; 0: none
+  // has_member_app: the user has a project member App the namespace may
+  // serve, so a token acting as its user (R12) can be served; without
+  // one, the link serves only agents acting for the user (TAS-84 znqr.25).
+  bool has_member_app = 6;
+  // The user's entitlements (contract section 5, TAS-84 znqr.25), which
+  // narrow what an agent acting for the user, or the user's own token,
+  // may reach. Absent: entitled to nothing.
+  UserEntitlements entitlements = 7;
+}
+
+// UserEntitlements is what a user's groups entitle the user to, through
+// their catalogues (pkg/delegation.Entitlements). Sorted ids.
+message UserEntitlements {
+  bool unrestricted = 1;  // no group filtering: entitled to everything
+  repeated uint32 llm_ids = 2;
+  repeated uint32 datasource_ids = 3;
+  repeated uint32 tool_ids = 4;
+  repeated uint32 model_router_ids = 5;
+  repeated uint32 semantic_router_ids = 6;
 }
 
 // TokenBindingTableRequest asks for the full token binding table.

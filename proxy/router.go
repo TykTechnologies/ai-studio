@@ -200,6 +200,20 @@ func (p *Proxy) resolveRoute(r *http.Request, ref RouterRef, model string, body 
 		return nil, http.StatusUnauthorized, err
 	}
 	req := RouteRequest{Router: ref, App: app, Model: model, Body: body, Header: r.Header}
+	// An agent acting for a user (the delegation policy, TAS-84 znqr.25)
+	// is held to the same rule as the App, with the user's entitlements:
+	// the user must hold the router too, or, for a Model Router, the
+	// router may pick only from the LLMs the user holds directly (the
+	// inner hop checks the pick again).
+	if e, ok := delegatedEntitlementsFrom(r.Context()); ok {
+		user := entitledHolder{e}
+		if !user.holdsRouter(ref) {
+			if ref.Kind != RouterKindModel {
+				return nil, http.StatusForbidden, ErrRouteNoCandidates
+			}
+			req.Allow = func(llmID uint) bool { return user.holdsLLM(llmID) }
+		}
+	}
 	if !appHoldsRouter(app, ref) {
 		if ref.Kind != RouterKindModel {
 			return nil, http.StatusForbidden, ErrRouteNoCandidates
@@ -212,7 +226,10 @@ func (p *Proxy) resolveRoute(r *http.Request, ref RouterRef, model string, body 
 			log.Warn().Ctx(r.Context()).Uint("app_id", app.ID).Str("router", ref.Slug).
 				Msg("App called a Model Router it has not been granted; routing to its own LLMs only (deprecated; grant the router to the app)")
 		}
-		req.Allow = func(llmID uint) bool { return appHoldsLLM(app, llmID) }
+		userAllow := req.Allow
+		req.Allow = func(llmID uint) bool {
+			return appHoldsLLM(app, llmID) && (userAllow == nil || userAllow(llmID))
+		}
 	}
 	d, err := res.Resolve(r.Context(), req)
 	if err != nil {
@@ -432,11 +449,16 @@ func (p *Proxy) parseRouterMarker(r *http.Request) (routerMarker, bool) {
 // the request carries a trusted marker naming a router, the App holds that
 // router, and the router can reach the LLM.
 func (p *Proxy) routerGrantsAccess(r *http.Request, app *models.App, target *models.LLM) bool {
-	if app == nil || target == nil {
+	return p.routerGrants(r, appHolder{app}, target)
+}
+
+// routerGrants is routerGrantsAccess for any holder of grants.
+func (p *Proxy) routerGrants(r *http.Request, h grantHolder, target *models.LLM) bool {
+	if target == nil {
 		return false
 	}
 	m, ok := p.parseRouterMarker(r)
-	if !ok || !appHoldsRouter(app, m.Ref) {
+	if !ok || !h.holdsRouter(m.Ref) {
 		return false
 	}
 	res := p.resolver()
@@ -446,7 +468,12 @@ func (p *Proxy) routerGrantsAccess(r *http.Request, app *models.App, target *mod
 // appAllowedLLM is the inner hop's full LLM access rule short of failover: a
 // direct grant, or one inherited through a router.
 func (p *Proxy) appAllowedLLM(r *http.Request, app *models.App, llm *models.LLM) bool {
-	return appHoldsLLM(app, llm.ID) || p.routerGrantsAccess(r, app, llm)
+	return p.allowedLLM(r, appHolder{app}, llm)
+}
+
+// allowedLLM is appAllowedLLM for any holder of grants.
+func (p *Proxy) allowedLLM(r *http.Request, h grantHolder, llm *models.LLM) bool {
+	return h.holdsLLM(llm.ID) || p.routerGrants(r, h, llm)
 }
 
 // stripRouterHeaders removes the router marker before a request leaves for

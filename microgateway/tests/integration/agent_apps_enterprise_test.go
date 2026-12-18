@@ -73,11 +73,30 @@ func TestAgentApps_EndToEnd(t *testing.T) {
 		return status, string(body), edge.backend.GetRequestCount() - before
 	}
 
-	status, body, upstream := send(agentAppKey)
+	// alice's token through client-a is App 7 acting for alice (TAS-84
+	// znqr.25): refused until alice is linked to a user, then narrowed to
+	// her entitlements.
+	link := func(e *pb.UserEntitlements) {
+		t.Helper()
+		require.NoError(t, edge.store.ApplyUserLinks(true, []*pb.TokenUserLink{{IssuerId: 4,
+			IssuerKey: models.TokenIssuerLinkKey(tokenAuthIssuerURL, "", ""), Subject: "alice@example.test", UserId: 42, Entitlements: e}}))
+	}
+	status, body, upstream := send(token)
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Contains(t, body, "subject_not_provisioned", "an agent token for a user the edge has no link of")
+	assert.Zero(t, upstream)
+	link(&pb.UserEntitlements{LlmIds: []uint32{1}})
+	status, body, upstream = send(token)
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Contains(t, body, "subject_not_entitled", "the agent holds tok-keys, alice may not use it")
+	assert.Zero(t, upstream)
+	link(&pb.UserEntitlements{LlmIds: []uint32{1, 2}})
+
+	status, body, upstream = send(agentAppKey)
 	require.Equal(t, http.StatusOK, status, "the agent App's own key: %s", body)
 	assert.EqualValues(t, 1, upstream)
 	status, body, _ = send(token)
-	require.Equal(t, http.StatusOK, status, "a token client bound to an agent App: %s", body)
+	require.Equal(t, http.StatusOK, status, "a token client bound to an agent App, acting for an entitled user: %s", body)
 
 	// The analytics rows name the agent App each request was resolved to
 	// (contract section 9 agent_id): the agent App's own key, and the token

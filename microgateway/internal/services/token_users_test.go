@@ -69,10 +69,12 @@ func installUserIssuer(t *testing.T, jit bool) {
 	t.Cleanup(func() { installTokenAuth(nil, nil); installProjectSettings(nil) })
 }
 
-// tokenUserLink links subject to user under issuer 7's key.
+// tokenUserLink links subject to user under issuer 7's key: a user with a
+// project member App, entitled to everything (no group filtering).
 func tokenUserLink(subject string, user, defaultProject uint32) *pb.TokenUserLink {
 	return &pb.TokenUserLink{IssuerId: 7, IssuerKey: models.TokenIssuerLinkKey(tokenUserIssuerURL, "sub", "generic"),
-		Subject: subject, UserId: user, DefaultProjectId: defaultProject}
+		Subject: subject, UserId: user, DefaultProjectId: defaultProject, HasMemberApp: true,
+		Entitlements: &pb.UserEntitlements{Unrestricted: true}}
 }
 
 // The links are held with the table: applied whole, hashed as the hub
@@ -89,7 +91,7 @@ func TestTokenBindingStore_UserLinks(t *testing.T) {
 	assert.Equal(t, tokenbinding.UserLinksHash(links), store.UserLinksHash())
 	l, ok := store.LookupUser(7, "alice")
 	require.True(t, ok)
-	assert.Equal(t, UserLink{IssuerKey: links[1].IssuerKey, UserID: 42, DefaultProjectID: 1}, l)
+	assert.Equal(t, UserLink{IssuerKey: links[1].IssuerKey, UserID: 42, DefaultProjectID: 1, HasMemberApp: true}, l)
 	_, ok = store.LookupUser(8, "alice")
 	assert.False(t, ok, "another issuer's subject")
 
@@ -303,6 +305,7 @@ func TestEdgeGateway_TokenUsers(t *testing.T) {
 	adapter := NewGatewayServiceAdapter(e.h, NewManagementService(db, repo, &noopCryptoService{}), nil, &noopCryptoService{},
 		NewFilterService(db, repo), NewPluginService(db, repo), nil, db).(*GatewayServiceAdapter)
 	adapter.SetProjects(NewEdgeProjects(db, adapter.GetAppByCredentialID))
+	adapter.SetUserEntitlements(store)
 	p := proxy.New(adapter, nil, &proxy.Config{})
 	require.NoError(t, p.Reload())
 	cv := proxy.NewCredentialValidator(adapter, p)

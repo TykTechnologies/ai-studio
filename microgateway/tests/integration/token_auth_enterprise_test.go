@@ -108,7 +108,8 @@ type tokenAuthEdge struct {
 	baseURL  string
 	db       *gorm.DB
 	backend  *mockllm.MockLLMBackend
-	snapshot *pb.ConfigurationSnapshot // the snapshot the edge booted from
+	snapshot *pb.ConfigurationSnapshot   // the snapshot the edge booted from
+	store    *services.TokenBindingStore // the binding table and token user links
 }
 
 // setupTokenAuthEdge boots the microgateway from a snapshot with two LLMs:
@@ -198,7 +199,7 @@ func setupTokenAuthEdge(t *testing.T, idp *testIDP, extend ...func(*pb.Configura
 		defer cancel()
 		_ = srv.Shutdown(ctx)
 	})
-	edge := &tokenAuthEdge{baseURL: fmt.Sprintf("http://127.0.0.1:%d", port), db: db, backend: backend, snapshot: snapshot}
+	edge := &tokenAuthEdge{baseURL: fmt.Sprintf("http://127.0.0.1:%d", port), db: db, backend: backend, snapshot: snapshot, store: store}
 	waitForHealthy(t, edge.baseURL)
 	return edge
 }

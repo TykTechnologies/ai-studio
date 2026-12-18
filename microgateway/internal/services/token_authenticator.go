@@ -138,6 +138,10 @@ type TokenAuthentication struct {
 	*tokenauth.Result
 	UserID  uint
 	Project *projects.Resolution
+	// ForUserID: the client is bound to an agent App and the token's
+	// verified subject is linked to this user, for whom the agent acts
+	// (TAS-84 znqr.25); AppID is the agent App.
+	ForUserID uint
 }
 
 // Authenticate validates credential (an Authorization value) against the
@@ -179,13 +183,16 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 			return nil, err
 		}
 		if held {
-			return &TokenAuthentication{AppID: uint(appID), Result: res}, nil
+			return a.bound(res, appID, credential)
 		}
 	}
-	// Not bound: a token whose verified subject is linked to a user acts
-	// as that user (TAS-84 znqr.27).
+	// Not bound: a token whose verified subject is linked to a user with a
+	// project member App acts as that user (TAS-84 znqr.27). A linked user
+	// with none is not one this edge can serve as its own access: the
+	// client may still be auto-provisioned an App, else the subject is not
+	// provisioned here.
 	subject, link, isUser := a.tokenUser(res)
-	if !ok && isUser {
+	if !ok && isUser && link.HasMemberApp {
 		return a.authenticateUser(ctx, res, link, project)
 	}
 	// Not bound here (auto-provisioning), or bound to an App this edge
@@ -199,7 +206,7 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 		}
 		return nil, err
 	}
-	return &TokenAuthentication{AppID: uint(appID), Result: res}, nil
+	return a.bound(res, appID, credential)
 }
 
 // feed gives the validator the installed issuers and settings when they

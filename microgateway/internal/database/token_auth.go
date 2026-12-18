@@ -49,6 +49,13 @@ type TokenUserLink struct {
 	IssuerKey        string `gorm:"size:64;not null;default:''" json:"issuer_key"`
 	UserID           uint32 `gorm:"not null" json:"user_id"`
 	DefaultProjectID uint32 `gorm:"not null;default:0" json:"default_project_id"`
+	// HasMemberApp: the user has a project member App this edge may serve
+	// (TokenUserLink.has_member_app, TAS-84 znqr.25).
+	HasMemberApp bool `gorm:"not null;default:false" json:"has_member_app"`
+	// Entitlements is the user's entitlements as JSON
+	// (pkg/delegation.Entitlements); "" or one that does not decode
+	// entitles to nothing.
+	Entitlements string `gorm:"type:text;not null;default:''" json:"entitlements"`
 }
 
 func (TokenUserLink) TableName() string { return "token_user_links" }

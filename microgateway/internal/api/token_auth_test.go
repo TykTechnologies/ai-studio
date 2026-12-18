@@ -89,6 +89,19 @@ func TestTokenAuthHook(t *testing.T) {
 		assert.Equal(t, tokenauth.ReasonExpired, res.Reason)
 		assert.Equal(t, "idp", res.IssuerSlug)
 	})
+	t.Run("a bound client's refusal names the client and its App", func(t *testing.T) {
+		refusal := authidentity.NewError(authidentity.ErrSubjectNotProvisioned, "no user is linked to the subject on this gateway")
+		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": {}},
+			err: &services.BoundRefusal{ClientID: "agent-cli", AppID: 20, IssuerSlug: "idp", Err: refusal}}
+		res := newTokenAuthHook(f)(req, llm, testJWT)
+		assert.Equal(t, proxy.TokenAuthRefused, res.Outcome)
+		assert.Equal(t, "agent-cli", res.ClientID)
+		assert.EqualValues(t, 20, res.AppID)
+		assert.Equal(t, "idp", res.IssuerSlug)
+		var ie *authidentity.Error
+		require.ErrorAs(t, res.Err, &ie, "still answered with its code")
+		assert.Same(t, refusal, ie)
+	})
 	t.Run("app keys allowed: a key goes to them, a JWT does not", func(t *testing.T) {
 		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": {AllowAppKeys: true}},
 			err: &tokenauth.RefusalError{Reason: tokenauth.ReasonBadSignature}}

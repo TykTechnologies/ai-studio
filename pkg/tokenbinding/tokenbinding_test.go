@@ -101,8 +101,35 @@ func TestUserLinksHash(t *testing.T) {
 		"key":     {IssuerId: 1, IssuerKey: "other", Subject: "alice", UserId: 42, DefaultProjectId: 1},
 		"user":    {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 99, DefaultProjectId: 1},
 		"project": {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 2},
+		"member":  {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 1, HasMemberApp: true},
+		"unrestricted": {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 1,
+			Entitlements: &pb.UserEntitlements{Unrestricted: true}},
+		"llms": {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 1,
+			Entitlements: &pb.UserEntitlements{LlmIds: []uint32{1}}},
+		"datasources": {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 1,
+			Entitlements: &pb.UserEntitlements{DatasourceIds: []uint32{1}}},
+		"tools": {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 1,
+			Entitlements: &pb.UserEntitlements{ToolIds: []uint32{1}}},
+		"model routers": {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 1,
+			Entitlements: &pb.UserEntitlements{ModelRouterIds: []uint32{1}}},
+		"semantic routers": {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 1,
+			Entitlements: &pb.UserEntitlements{SemanticRouterIds: []uint32{1}}},
 	} {
 		assert.NotEqual(t, h, UserLinksHash([]*pb.TokenUserLink{changed, b, c}), name)
 	}
 	assert.Equal(t, []*pb.TokenUserLink{a, b, c}, UserLinks([]*pb.TokenUserLink{c, b, nil, a}))
+}
+
+// A link's entitlements convert both ways, normalized; none entitle to
+// nothing, and the same entitlements in another order hash the same.
+func TestUserLinkEntitlements(t *testing.T) {
+	e := Entitlements(&pb.UserEntitlements{LlmIds: []uint32{3, 1, 3}, ToolIds: []uint32{7}})
+	assert.Equal(t, []uint{1, 3}, e.LLMs)
+	assert.Equal(t, &pb.UserEntitlements{LlmIds: []uint32{1, 3}, ToolIds: []uint32{7}}, EntitlementsPB(e))
+	assert.False(t, Entitlements(nil).HasLLM(1))
+	assert.False(t, Entitlements(nil).Unrestricted)
+	assert.Nil(t, EntitlementsPB(nil))
+	a := &pb.TokenUserLink{IssuerId: 1, Subject: "alice", Entitlements: &pb.UserEntitlements{LlmIds: []uint32{2, 1}}}
+	b := &pb.TokenUserLink{IssuerId: 1, Subject: "alice", Entitlements: &pb.UserEntitlements{LlmIds: []uint32{1, 2}}}
+	assert.Equal(t, UserLinksHash([]*pb.TokenUserLink{a}), UserLinksHash([]*pb.TokenUserLink{b}))
 }

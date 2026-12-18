@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/pkg/delegation"
 	"github.com/TykTechnologies/midsommar/v2/pkg/lrucache"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/universalclient"
@@ -49,6 +50,9 @@ type GatewayServiceAdapter struct {
 	// after the edge's last snapshot (SetAccessTokenResolver); nil off an
 	// edge.
 	accessTokens *accessTokenLookup
+	// userEntitlements holds the token user links and their users'
+	// entitlements (SetUserEntitlements); nil answers delegated requests 503.
+	userEntitlements *TokenBindingStore
 
 	// nativeStore is the edge's native API resource ledger (message
 	// batches), set by server.New; nil leaves native operations off (501).
@@ -1201,4 +1205,28 @@ func identityRequirementsModel(r database.IdentityRequirements) models.IdentityR
 		MaxDelegationDepth: r.MaxDelegationDepth,
 		RequiredACR:        r.RequiredACR,
 	}
+}
+
+// SetUserEntitlements has the adapter answer the gateway's entitlement
+// lookups (services.UserEntitlementsSource, TAS-84 znqr.25) from the token
+// user links the control plane sent.
+func (a *GatewayServiceAdapter) SetUserEntitlements(store *TokenBindingStore) {
+	a.userEntitlements = store
+}
+
+// errNoUserEntitlements: no token user links store is attached, so the
+// gateway answers 503 rather than refusing the user as not entitled.
+var errNoUserEntitlements = errors.New("no token user links store is attached")
+
+// UserEntitlements returns the entitlements of a user this edge holds a
+// link of; nil (refused) for one it holds none of. With no store it fails.
+func (a *GatewayServiceAdapter) UserEntitlements(_ context.Context, userID uint) (*delegation.Entitlements, error) {
+	if a.userEntitlements == nil {
+		return nil, errNoUserEntitlements
+	}
+	e, ok := a.userEntitlements.EntitlementsOf(userID)
+	if !ok {
+		return nil, nil
+	}
+	return e, nil
 }
