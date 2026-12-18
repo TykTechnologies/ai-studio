@@ -19,7 +19,7 @@ jobs:
     # Reserve five minutes for setup and cleanup outside the 30-minute review.
     timeout-minutes: 35
     steps:
-      - uses: probelabs/visor/prepare@732b86e5c2d1fe9648aaf8f034853602b65eeadf # Visor native review candidate
+      - uses: probelabs/visor/prepare@732b86e5c2d1fe9648aaf8f034853602b65eeadf # Visor 0.1.202 + native review diagnostics (732b86e5)
         id: review
         with:
           provider: ${{ vars.VISOR_PROVIDER || 'tyk-bedrock' }}
@@ -41,8 +41,7 @@ jobs:
         if: steps.review.outputs.allowed == 'true'
         run: |
           printf '\n# Visor - generated files\ndocs/swagger/\n' >> .gitignore
-      - id: visor
-        uses: probelabs/visor@732b86e5c2d1fe9648aaf8f034853602b65eeadf # Visor native review candidate
+      - uses: probelabs/visor@732b86e5c2d1fe9648aaf8f034853602b65eeadf # Visor 0.1.202 + native review diagnostics (732b86e5)
         if: steps.review.outputs.allowed == 'true'
         timeout-minutes: 30
         with:
@@ -80,10 +79,9 @@ jobs:
           # is the PR merged into main.
           VISOR_WORKSPACE_ENABLED: 'false'
 
-      # The pinned action creates a private directory under runner.temp. The
-      # timeline excludes payloads, credentials, headers and raw error messages.
+      # Step outputs can disappear on timeout. Read only the runner-scoped timeline.
       - name: Attach Visor review timeline
-        if: ${{ !cancelled() && steps.visor.outputs.review-trace-path != '' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.review.outputs.allowed == 'true' }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
