@@ -159,7 +159,7 @@ func (a *API) checkMemberAppUpdate(c *gin.Context, stored *models.App, moveTo *u
 }
 
 // @Summary List a project's members
-// @Description Every membership (active, suspended, removed) with the effective allocation, whether it is the project's default, and when the member's key was last used. Enterprise.
+// @Description Every user membership (active, suspended, removed; agents are listed by GET /projects/{id}/members/agents) with the effective allocation, whether it is the project's default, and when the member's key was last used. Enterprise.
 // @Tags projects
 // @Produce json
 // @Param id path int true "Project ID"
@@ -245,6 +245,181 @@ func (a *API) removeProjectMember(c *gin.Context) {
 		return
 	}
 	if err := a.service.ProjectsService().RemoveMember(c.Request.Context(), actingUser(c), p.ID, userID); err != nil {
+		writeProjectError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// ProjectAgentMembersBody is a project's agent members.
+type ProjectAgentMembersBody struct {
+	Data []projects.AgentMember `json:"data"`
+}
+
+// ProjectAgentMemberBody is one agent member.
+type ProjectAgentMemberBody struct {
+	Data projects.AgentMember `json:"data"`
+}
+
+// ProjectAgentMemberInputBody is the body of POST
+// /projects/:id/members/agents.
+type ProjectAgentMemberInputBody struct {
+	Data projects.AgentMemberInput `json:"data"`
+}
+
+// agentMembers is the projects service's AgentMembers, or a 402.
+func (a *API) agentMembers(c *gin.Context) (projects.AgentMembers, bool) {
+	am, err := projects.AgentMembersOf(a.service.ProjectsService())
+	if err != nil {
+		writeProjectError(c, err)
+		return nil, false
+	}
+	return am, true
+}
+
+// @Summary List a project's agent members
+// @Description Every agent membership (active, suspended, removed): the agent App (app_id, name, agent_type, agent_status), the effective allocation and whether it is the project's default. Users are listed by GET /projects/{id}/members. Enterprise.
+// @Tags projects
+// @Produce json
+// @Param id path int true "Project ID"
+// @Success 200 {object} ProjectAgentMembersBody
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /projects/{id}/members/agents [get]
+// @Security BearerAuth
+func (a *API) listProjectAgentMembers(c *gin.Context) {
+	p, _, ok := a.loadProjectFor(c, authz.Read("projects"), authz.ProjectCoordinator)
+	if !ok {
+		return
+	}
+	am, ok := a.agentMembers(c)
+	if !ok {
+		return
+	}
+	members, err := am.ListAgentMembers(c.Request.Context(), actingUser(c), p.ID)
+	if err != nil {
+		writeProjectError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, ProjectAgentMembersBody{Data: members})
+}
+
+// @Summary Add an agent member to a project
+// @Description Creates an agent App (kind agent, owned by the project) with the project's assets, the allocation (or the project's default) as its budget and the project's period, and makes it a member. Add identity bindings with POST /apps/{app_id}/bindings. An allocation needs a Project Lead or projects write. Enterprise.
+// @Tags projects
+// @Accept json
+// @Produce json
+// @Param id path int true "Project ID"
+// @Param body body ProjectAgentMemberInputBody true "Agent"
+// @Success 201 {object} ProjectAgentMemberBody
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
+// @Router /projects/{id}/members/agents [post]
+// @Security BearerAuth
+func (a *API) addProjectAgentMember(c *gin.Context) {
+	p, full, ok := a.loadProjectFor(c, authz.Write("projects"), authz.ProjectCoordinator)
+	if !ok {
+		return
+	}
+	var body ProjectAgentMemberInputBody
+	if err := c.ShouldBindJSON(&body); err != nil {
+		simpleError(c, http.StatusBadRequest, "Bad Request", "malformed request body: "+err.Error())
+		return
+	}
+	if !full && body.Data.Allocation != nil && !authz.ProjectRoleSatisfies(authz.ProjectRoleOf(c, p.ID), authz.ProjectLead) {
+		projectRoleLimit(c, "a Project Coordinator adds agents on the project's default allocation; an allocation of its own needs a Project Lead or projects write")
+		return
+	}
+	am, ok := a.agentMembers(c)
+	if !ok {
+		return
+	}
+	m, err := am.AddAgentMember(c.Request.Context(), actingUser(c), p.ID, body.Data)
+	if writeAgentError(c, err) {
+		return
+	}
+	if err != nil {
+		writeProjectError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, ProjectAgentMemberBody{Data: *m})
+}
+
+// @Summary Change a project's agent member
+// @Description status suspends (the agent's status becomes suspended and its key stops working) or reactivates an agent member; allocation sets its own allocation and use_default drops it. A member's allocation needs a Project Lead or projects write. Enterprise.
+// @Tags projects
+// @Accept json
+// @Produce json
+// @Param id path int true "Project ID"
+// @Param app_id path int true "Agent App ID"
+// @Param body body ProjectMemberUpdateBody true "Change"
+// @Success 200 {object} ProjectAgentMemberBody
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
+// @Router /projects/{id}/members/agents/{app_id} [patch]
+// @Security BearerAuth
+func (a *API) updateProjectAgentMember(c *gin.Context) {
+	p, full, ok := a.loadProjectFor(c, authz.Write("projects"), authz.ProjectCoordinator)
+	if !ok {
+		return
+	}
+	appID, ok := parseUintParam(c, "app_id")
+	if !ok {
+		return
+	}
+	var body ProjectMemberUpdateBody
+	if err := c.ShouldBindJSON(&body); err != nil {
+		simpleError(c, http.StatusBadRequest, "Bad Request", "malformed request body: "+err.Error())
+		return
+	}
+	if !full && (body.Data.Allocation != nil || body.Data.UseDefault) &&
+		!authz.ProjectRoleSatisfies(authz.ProjectRoleOf(c, p.ID), authz.ProjectLead) {
+		projectRoleLimit(c, "a Project Coordinator suspends and reactivates members; a member's allocation needs a Project Lead or projects write")
+		return
+	}
+	am, ok := a.agentMembers(c)
+	if !ok {
+		return
+	}
+	m, err := am.UpdateAgentMember(c.Request.Context(), actingUser(c), p.ID, appID, body.Data)
+	if writeAgentError(c, err) {
+		return
+	}
+	if err != nil {
+		writeProjectError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, ProjectAgentMemberBody{Data: *m})
+}
+
+// @Summary Remove a project's agent member
+// @Description The agent App is revoked (final) and its key switched off; the App and its history stay for reports. Enterprise.
+// @Tags projects
+// @Param id path int true "Project ID"
+// @Param app_id path int true "Agent App ID"
+// @Success 204 "No Content"
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /projects/{id}/members/agents/{app_id} [delete]
+// @Security BearerAuth
+func (a *API) removeProjectAgentMember(c *gin.Context) {
+	p, _, ok := a.loadProjectFor(c, authz.Write("projects"), authz.ProjectCoordinator)
+	if !ok {
+		return
+	}
+	appID, ok := parseUintParam(c, "app_id")
+	if !ok {
+		return
+	}
+	am, ok := a.agentMembers(c)
+	if !ok {
+		return
+	}
+	if err := am.RemoveAgentMember(c.Request.Context(), actingUser(c), p.ID, appID); err != nil {
 		writeProjectError(c, err)
 		return
 	}
@@ -531,4 +706,9 @@ func (a *API) registerProjectMemberRoutes(ws *permRouter) {
 	coordinator.GET("/projects/:id/members", authz.Read("projects"), a.listProjectMembers)
 	coordinator.PATCH("/projects/:id/members/:user_id", authz.Write("projects"), a.updateProjectMember)
 	coordinator.DELETE("/projects/:id/members/:user_id", authz.Write("projects"), a.removeProjectMember)
+	// Agent members (D1 option D), named by their agent App.
+	coordinator.GET("/projects/:id/members/agents", authz.Read("projects"), a.listProjectAgentMembers)
+	coordinator.POST("/projects/:id/members/agents", authz.Write("projects"), a.addProjectAgentMember)
+	coordinator.PATCH("/projects/:id/members/agents/:app_id", authz.Write("projects"), a.updateProjectAgentMember)
+	coordinator.DELETE("/projects/:id/members/agents/:app_id", authz.Write("projects"), a.removeProjectAgentMember)
 }

@@ -355,8 +355,17 @@ const (
 	//     idx_llm_chat_records_agent_time and
 	//     idx_llm_chat_records_identity_user_time (partial,
 	//     models.ConcurrentIndexes). Older code ignores them.
-	SchemaVersion          = 76
-	MinReaderSchemaVersion = 66
+	// 77: project_members.kind (defaulted 'user', additive): agents join
+	//     projects as members (TAS-118, D1 option D), with user_id 0 and
+	//     their agent App as app_id. The unique index on (project_id,
+	//     user_id) gives way to partial unique ones, on (project_id,
+	//     user_id) for users and (project_id, app_id) for agents. Raises
+	//     the minimum reader to 77: older code would recreate its unique
+	//     (project_id, user_id) index at start, which fails once a project
+	//     has two agent members, and it would take agent members for users
+	//     (user 0) in its member lists and reports.
+	SchemaVersion          = 77
+	MinReaderSchemaVersion = 77
 )
 
 // studioSchemaRowID is the one row of studio_schema.

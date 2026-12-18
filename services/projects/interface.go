@@ -163,6 +163,9 @@ type PersonalKey struct {
 
 // MemberBudget is one member's position in a budget report.
 type MemberBudget struct {
+	// Kind is user or agent (models.ProjectMemberKind*); an agent member
+	// has no user (UserID 0) and its Name is its agent App's.
+	Kind   string `json:"kind"`
 	UserID uint   `json:"user_id"`
 	Name   string `json:"name"`
 	Email  string `json:"email"`

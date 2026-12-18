@@ -97,6 +97,9 @@ func memberAppOptions(spec projects.MemberAppSpec, set memberAppAssets) ([]AppOp
 }
 
 func memberAppDescription(spec projects.MemberAppSpec) string {
+	if spec.Agent != nil {
+		return fmt.Sprintf("Managed by project %d: created when the agent was added to the project.", spec.ProjectID)
+	}
 	return fmt.Sprintf("Managed by project %d: created when its owner joined the project.", spec.ProjectID)
 }
 
@@ -116,6 +119,10 @@ func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec
 		return nil, err
 	}
 	opts = append(opts, WithAppWorkspace(spec.WorkspaceID), asMemberApp(spec.ProjectID))
+	if spec.Agent != nil {
+		agentType, minAssurance := spec.Agent.AgentType, spec.Agent.MinAssurance
+		opts = append(opts, WithAgent(AgentSpec{AgentType: &agentType, MinAssurance: &minAssurance, OwnedByProject: true}))
+	}
 	app, err := s.CreateAppWithResources(spec.Name, memberAppDescription(spec), spec.OwnerID,
 		set.datasources, set.llms, set.tools, spec.MonthlyBudget, spec.BudgetStartDate, nil, set.plugins, opts...)
 	if err != nil {
@@ -226,7 +233,8 @@ func (s *Service) SetMemberAppBudget(_ context.Context, appID uint, monthlyBudge
 }
 
 // SetMemberAppActive turns a member App's credential on (clearing its
-// suspension reason) or off with reason.
+// suspension reason) or off with reason, through resumeAppCredential and
+// suspendAppCredential.
 func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool, reason string) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
@@ -235,17 +243,95 @@ func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool,
 	if !app.ManagedByProject {
 		return fmt.Errorf("%w: App %d is not a member App", projects.ErrConflict, appID)
 	}
-	if active {
-		reason = ""
+	if active && app.IsAgent() && app.AgentStatus == models.AgentStatusRevoked {
+		return models.ErrAgentRevoked
 	}
-	if err := s.DB.Model(&models.Credential{}).Where("id = ?", app.CredentialID).
-		Update("suspended_reason", reason).Error; err != nil {
+	agent := app.IsAgent() && app.AgentStatus != models.AgentStatusRevoked
+	if active {
+		// Reactivating: the key first, and the agent status only once the
+		// key is on, so a failed activation leaves the agent suspended
+		// (fail closed: edges resolve bindings by agent status). The key
+		// switch emits the App (system.app.approved): it carries the new
+		// status. resumeAppCredential clears the reason only once the key
+		// is back on, so a refused activation keeps it and can be retried.
+		prevReason := app.Credential.SuspendedReason
+		if agent {
+			app.AgentStatus = models.AgentStatusActive
+		}
+		if err := s.resumeAppCredential(app, true); err != nil {
+			return err
+		}
+		if !agent {
+			return nil
+		}
+		if err := models.SetAgentStatus(s.DB, appID, models.AgentStatusActive); err != nil {
+			// The key is on but the agent is still suspended: switch the
+			// key back off with its reason, so the two agree again (a gateway
+			// that serves the key without reading the agent status would
+			// otherwise serve a suspended agent). A retry starts over.
+			app.AgentStatus = models.AgentStatusSuspended
+			if rerr := s.suspendAppCredential(app, prevReason, true); rerr != nil {
+				return errors.Join(err, rerr)
+			}
+			return err
+		}
+		s.agentStatusChanged(appID)
+		return nil
+	}
+	// Suspending: the agent status first (fail closed: token-bound calls
+	// are refused even if the key switch fails), and the edges are told
+	// even if the key switch then fails.
+	if agent {
+		if err := models.SetAgentStatus(s.DB, appID, models.AgentStatusSuspended); err != nil {
+			return err
+		}
+		app.AgentStatus = models.AgentStatusSuspended
+	} else if app.IsAgent() {
+		// A revoked agent's key keeps its final reason.
+		reason = models.CredentialSuspendedMembershipRemoved
+	}
+	err = s.suspendAppCredential(app, reason, true)
+	if agent {
+		s.agentStatusChanged(appID)
+	}
+	return err
+}
+
+// RevokeMemberAgent revokes an agent member's App (agent_status revoked,
+// final) and switches its credential off (membership_removed).
+func (s *Service) RevokeMemberAgent(_ context.Context, appID uint) error {
+	app, err := s.GetAppByID(appID)
+	if err != nil {
 		return err
 	}
-	if active {
-		return s.activateAppCredential(appID, true)
+	if !app.ManagedByProject || !app.IsAgent() {
+		return fmt.Errorf("%w: App %d is not an agent member App", projects.ErrConflict, appID)
 	}
-	return s.deactivateAppCredential(appID, true)
+	if err := models.SetAgentStatus(s.DB, appID, models.AgentStatusRevoked); err != nil {
+		return err
+	}
+	// The key switch emits the App: it carries the new status.
+	app.AgentStatus = models.AgentStatusRevoked
+	err = s.suspendAppCredential(app, models.CredentialSuspendedMembershipRemoved, true)
+	// The revocation is stored even if the key switch failed: the edges
+	// are told either way.
+	s.agentStatusChanged(appID)
+	return err
+}
+
+// agentStatusChanged emits system.app.updated after an agent member App's
+// agent_status changed, as SetAgentStatus does: the snapshot's agent
+// registry is recomputed on it, so edges see the new status (and are
+// marked pending) at once.
+func (s *Service) agentStatusChanged(appID uint) {
+	if s.SystemEvents == nil {
+		return
+	}
+	app, err := s.GetAppByID(appID)
+	if err != nil {
+		return
+	}
+	s.SystemEvents.EmitAppUpdated(app, app.ID, 0)
 }
 
 // RotateMemberAppKey gives a member App's credential a new secret; the old
