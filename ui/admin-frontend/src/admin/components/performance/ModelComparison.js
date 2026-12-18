@@ -23,10 +23,13 @@ import { METRICS, NO_REQUESTS_TEXT, formatCount, formatRate, tooltipFor } from "
 
 // COLUMNS are the compared values of a provider row. Provider TTFT (not
 // TTFT) is compared, so one LLM's request filters or plugins don't skew the
-// comparison. value reads the number the best value is picked on.
+// comparison. value reads the number the best value is picked on. A column
+// with heldFaster can read faster than the provider was when response
+// filters held the stream: the gateway takes the whole hold out of the
+// provider's time, also where the provider was still working meanwhile.
 const COLUMNS = [
-  { key: "provider_ttft", kind: "latency", value: (r) => r.metrics?.provider_ttft?.value },
-  { key: "output_speed", kind: "speed", value: (r) => r.metrics?.output_speed?.value },
+  { key: "provider_ttft", kind: "latency", value: (r) => r.metrics?.provider_ttft?.value, heldFaster: true },
+  { key: "output_speed", kind: "speed", value: (r) => r.metrics?.output_speed?.value, heldFaster: true },
   { key: "end_to_end", kind: "latency", value: (r) => r.metrics?.end_to_end?.value },
   { key: "error_rate", kind: "rate", value: (r) => (r.attempts > 0 ? r.error_rate : null) },
 ];
@@ -49,6 +52,17 @@ export const bestValues = (rows) => {
 export const modelDetailsPath = (llmId, model) => `/admin/llms/${llmId}/models?model=${encodeURIComponent(model)}`;
 
 const bestLabel = (key) => (key === "error_rate" ? "Lowest" : "Fastest");
+
+// HELD_NOTE explains the mark on a best value of a provider with response
+// filter time in the range. That time also counts the end-of-stream and
+// buffered checks, which are never taken out, so the note says "may".
+export const HELD_NOTE =
+  "This provider's response filters ran in this range and may have held its streams. A hold is taken out of provider TTFT and output speed, including any time the provider was still working, so these may read faster than the provider was.";
+
+// hadResponseHolds: a comparison row whose response filters took any time
+// in the range (metrics.response_filter_hold_average, null without phase
+// timings).
+export const hadResponseHolds = (row) => (row?.metrics?.response_filter_hold_average ?? 0) > 0;
 
 // ModelComparison is the "Same model, other providers" table: every LLM the
 // caller can read that served model in the range (GET
@@ -110,6 +124,7 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
   const cell = (row, col) => {
     const v = col.value(row);
     const isBest = isNum(v) && best[col.key] === v;
+    const heldBest = isBest && col.heldFaster && hadResponseHolds(row);
     const content =
       col.key === "error_rate" ? (
         <Tooltip title={`n = ${formatCount(row.attempts)} attempts`}>
@@ -123,14 +138,17 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
         <Box display="inline-flex" alignItems="center" gap={0.5} sx={isBest ? { fontWeight: 600 } : undefined}>
           {content}
           {isBest && (
-            <Chip
-              label={bestLabel(col.key)}
-              size="small"
-              color="success"
-              variant="outlined"
-              sx={{ height: 18, fontSize: "0.65rem" }}
-              data-testid={`best-${col.key}`}
-            />
+            <Tooltip title={heldBest ? HELD_NOTE : ""}>
+              <Chip
+                label={heldBest ? `${bestLabel(col.key)}*` : bestLabel(col.key)}
+                size="small"
+                color={heldBest ? "warning" : "success"}
+                variant="outlined"
+                sx={{ height: 18, fontSize: "0.65rem" }}
+                data-testid={`best-${col.key}`}
+                data-held={heldBest || undefined}
+              />
+            </Tooltip>
           )}
         </Box>
       </StyledTableCell>
@@ -182,8 +200,10 @@ const ModelComparison = ({ model, currentLlmId, startDate, endDate, percentile }
         </TableBody>
       </Table>
       <Typography variant="caption" color="text.secondary" display="block" mt={1}>
-        Provider TTFT is compared, not TTFT, so one provider's filters and plugins don't skew the comparison. Only
-        providers you can see are listed.
+        Provider TTFT is compared, not TTFT, so one provider's request filters and plugins don't skew the comparison.
+        Response filters that hold a stream can make provider TTFT and output speed read faster than the provider was:
+        a best value marked * is a provider whose response filters ran in this period. Only providers you can see are
+        listed.
       </Typography>
     </TableContainer>
   );

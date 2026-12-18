@@ -44,6 +44,10 @@ const (
 	metricOutputSpeed
 	metricProvider
 	metricOverhead
+	_ // overhead_auth
+	_ // overhead_filters
+	_ // overhead_translate
+	metricOverheadResponse
 )
 
 // metricFields are m's histograms in metricNames' order.
