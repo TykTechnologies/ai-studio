@@ -297,6 +297,15 @@ Flags spend that runs well above a scope's usual level (TAS-64), in Community an
 *   Notifications (`SPEND_ANOMALIES_NOTIFICATIONS`): default `true`. `false` stops in-app and email notifications for anomalies; the events are still published to plugins and webhooks.
 *   Test harness (`SPEND_ANOMALIES_TEST_HARNESS`): default `false`. For QA and development only, never in production: it adds an endpoint that evaluates at a given instant and stops the background evaluation, so runs are deterministic.
 
+### LLM Performance Analytics
+Hourly performance rollups (TTFT, output speed, end-to-end latency, gateway overhead and error rates per LLM, model and router; TAS-135), in Community and Enterprise Edition. The leader replica recomputes them every minute from the chat records and proxy logs. On first start it backfills end-to-end latency and errors for the retention period in the background; TTFT, output speed and the overhead breakdown are recorded from the upgrade on. Invalid values (not a number, or below 1) log a warning at start-up and fall back to the default.
+
+*   Retention (`PERFORMANCE_ROLLUP_RETENTION_DAYS`): default `35`. How long the hourly rollups are kept, and how far back the performance views and their date pickers reach.
+*   Minimum samples (`PERFORMANCE_MIN_TAIL_SAMPLES`): default `10`. A percentile p is shown only with at least this many ÷ (1 − p) samples (by default p50 20, p90 100, p95 200, p99 1,000); below that the views show "Not enough data (n = …)".
+*   Minimum output tokens (`PERFORMANCE_MIN_OUTPUT_TOKENS`): default `10`. Requests with fewer output tokens are left out of output speed.
+
+A setting applies to hours rolled up after the change; hours already rolled up keep their values. See [LLM Performance](./llm-performance.md) for the views these settings drive.
+
 ### Message Queue Configuration
 *   Queue Type (`QUEUE_TYPE`): `inmemory` (default), `nats`, or `postgres`
 *   Buffer Size (`QUEUE_BUFFER_SIZE`): Default 100

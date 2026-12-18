@@ -101,7 +101,7 @@ Data sealed under either key stays readable. Nothing re-encrypts old content, so
 
 The default Viewer, Editor and Auditor roles do not include `trace-content:read`. Grant it deliberately.
 
-End users and external session ids are client-declared and may be personal data (an email address). Callers without `trace-content:read` see each one as a pseudonym: 32 hex characters from a keyed HMAC, stable for the same id. This applies to the list, session detail, search results and both export formats; the OTel export shows the same end-user pseudonym. Filtering by `end_user` or `external_id` still takes the real id and finds its sessions, and the answer stays pseudonymised. A pseudonym is not accepted as a filter. Studio users (`user_id`, the user's name) are the organisation's own accounts and are shown as they are.
+End users, on-behalf-of subjects and external session ids may be personal data (an email address). Callers without `trace-content:read` see each one as a pseudonym: 32 hex characters from a keyed HMAC, stable for the same id. This applies to the list, session detail, search results and both export formats; the OTel export shows the same end-user pseudonym. Filtering by `end_user` or `external_id` still takes the real id and finds its sessions, and the answer stays pseudonymised. A pseudonym is not accepted as a filter. Studio users (`user_id`, the user's name) are the organisation's own accounts and are shown as they are.
 
 ### Content access needs the audit trail
 
@@ -279,6 +279,8 @@ Changing any tracing setting needs `traces:write`. Without it the sections are r
 - **Inferred:** without a declared id, calls are grouped by the App's credential, or else by the user. This is one rolling session per credential, ending after the session idle timeout. Concurrent agents on the same App credential share it, so declare sessions when several agents share an App.
 
 A session closes after its idle timeout, and a later call reopens it.
+
+**Who a call was for.** When the gateway authenticates a call with a token that names a subject and an actor (RFC 8693 `sub` and `act.sub`, set by an auth plugin or token authentication), the span records them as `on_behalf_of` (the user the call was for) and `acting_agent` (the agent that made it). The session keeps the first pair it sees, as it keeps the first end user. The session detail shows both next to the user, and the span drawer shows each span's own. `on_behalf_of` is personal data and is treated like the end user (see [Privacy and erasure](#privacy-and-erasure)); `acting_agent` is an agent id and is shown as stored.
 
 An agent that is never idle for that long (a bot working through a queue) would stay in one inferred session indefinitely. So an inferred session that reaches `AGENT_TRACING_SESSION_MAX_DURATION` (4 hours) or `AGENT_TRACING_SESSION_MAX_SPANS` (5,000 spans) closes at its next turn, and the following calls start a new inferred session. A turn is never split. The session detail links each part to the one before and after it (**Continued from** / **Continues in**). Declared sessions are never split: the client chose their id.
 
@@ -771,11 +773,11 @@ The table gives the Prometheus names. Over OTLP the same instruments arrive unde
   - captured content after the payload retention: the global value, or the App's **Keep captured content**.
 - **Sampling.** `AGENT_TRACING_STORE_SAMPLE_RATE` stores a share of sessions, decided per session. Unsampled sessions keep their summary row, with counts and cost, but no spans or content.
 - **Purge a session.** `DELETE /api/v1/agent-tracing/sessions/{id}` removes its spans, links, content and correlation keys, and the captures still waiting to be assembled for a declared session. An inferred session's waiting captures carry no session id, so they are not deleted: the call that completes the session may re-create it. A purge never races the assembler: calls it already read are not written back.
-- **Erase an end user.** `POST /api/v1/agent-tracing/purge` with `{"end_user": "..."}` removes every session declared for that end user, and their captures still waiting to be assembled. This is the complete path for a data subject. The audit trail records the session ids and an HMAC of the end user, not the value itself.
+- **Erase an end user.** `POST /api/v1/agent-tracing/purge` with `{"end_user": "..."}` removes every session declared for that end user or with a call made on their behalf (`on_behalf_of`), and their captures still waiting to be assembled. This is the complete path for a data subject. The audit trail records the session ids and an HMAC of the end user, not the value itself.
 
 ### Privacy and erasure
 
-- The end user (`X-Tyk-User-Id`, baggage `user.id`, the body `user` field, the IdP subject, or else the Studio user) reaches **every** OTel exporter as `user.id`, including third parties such as Langfuse or Datadog. `AGENT_TRACING_EXPORT_USER_ID_MODE` decides how:
+- The end user (the on-behalf-of subject of a delegated token, else `X-Tyk-User-Id`, baggage `user.id`, the body `user` field, the IdP subject, or else the Studio user) reaches **every** OTel exporter as `user.id`, including third parties such as Langfuse or Datadog. `AGENT_TRACING_EXPORT_USER_ID_MODE` decides how:
   - `hashed` (default): a pseudonym, an HMAC-SHA-256 of the end user under a key derived from `AGENT_TRACING_KEY` for this purpose only, 32 hex characters. It is the same on every replica and after restarts, so a backend can still group a user's sessions; it changes when the key is rotated. **A pseudonym is still personal data**: anyone who holds the key, or can guess and hash candidate values, can link it back.
   - `raw`: the end user as declared, which may be an email address.
   - `off`: no `user.id`.

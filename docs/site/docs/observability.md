@@ -72,14 +72,55 @@ Labelled with `gen_ai_provider_name`, `gen_ai_request_model`,
 | Metric | Description |
 |---|---|
 | `gen_ai_server_request_duration_seconds` | End-to-end request latency |
-| `gen_ai_server_time_to_first_token_seconds` | Streaming responsiveness |
-| `gen_ai_server_time_per_output_token_seconds` | Streaming throughput |
+| `gen_ai_server_time_to_first_token_seconds` | Streaming: from receiving the request to sending the caller the first chunk that carries output |
+| `gen_ai_server_time_per_output_token_seconds` | Streaming throughput after the first token |
+| `gen_ai_client_inference_time_to_first_chunk_seconds` | Streaming: from sending the request to the provider to receiving its first chunk that carries output |
+| `gen_ai_client_inference_duration_seconds` | From sending the request to the provider to the end of its response; `error_type` on failures |
 | `gen_ai_client_token_usage` | Input and output tokens per request |
 | `gen_ai_client_operation_duration_seconds` | Tool execution duration |
 
-The two streaming metrics are emitted for streaming requests only — a
-non-streaming request records duration and tokens but no first-token or
-per-token latency.
+`gen_ai_client_inference_duration_seconds` is recorded for streaming and
+non-streaming requests. The other streaming metrics are emitted for
+streaming requests only: a non-streaming request records durations and
+tokens but no first-token or per-token latency.
+
+#### What counts as the first token
+
+A chunk counts as a token when it carries new output: text, a refusal,
+reasoning (including opaque or redacted reasoning), audio, an image, or a
+tool call's name or arguments. Start, role-only, usage-only, signature-only,
+keep-alive and end events do not count. So the first token is usually
+later than the first byte of the stream: a vendor that sends a start event
+straight away and the first text a second later reports about a second.
+
+The two sides are measured separately. The caller side
+(`gen_ai_server_time_to_first_token_seconds`) is taken when the gateway
+writes the chunk to the caller, from when the gateway received the request,
+so it includes the gateway's own work and any time a response filter or a
+tool-call hold kept the chunk back. The provider side
+(`gen_ai_client_inference_time_to_first_chunk_seconds`) is taken when the
+chunk arrives from the vendor, from when the gateway sent the request.
+On the `/ai/` and `/anthropic/` endpoints and the Bedrock bridge, which
+reach the vendor through the gateway itself, the caller side is recorded
+once, for the hop that writes to the caller.
+
+Time per output token follows the conventions:
+(request duration − time to first token) / (output tokens − 1). It is not
+recorded for a stream with fewer than two output tokens.
+
+`gen_ai_request_model` on `gen_ai_server_time_to_first_token_seconds`,
+`aistudio_llm_time_to_first_answer_token_seconds`,
+`gen_ai_client_inference_time_to_first_chunk_seconds` and
+`gen_ai_client_inference_duration_seconds` is the model the gateway asked
+the LLM for, after any model router mapping. On
+`gen_ai_server_time_per_output_token_seconds` it is the model the vendor
+reported, and on `gen_ai_server_request_duration_seconds` it is the LLM's
+configured name.
+
+Streaming requests to the vendor do not carry the caller's
+`Accept-Encoding`, so the gateway can read the stream as it arrives. A
+streaming caller gets an uncompressed stream. Non-streaming requests are
+unchanged.
 
 Vendors are reported under their registered convention values, so dashboards
 built against other gateways line up:
@@ -104,6 +145,7 @@ conventions, and keep their own names:
 | `aistudio_llm_requests_total` | `app_id`, `vendor`, `model`, `status_code` | Proxied requests |
 | `aistudio_llm_cost_total` | `vendor`, `model`, `app_id` | Cumulative cost |
 | `aistudio_llm_inflight_requests` | `vendor` | Requests in flight |
+| `aistudio_llm_time_to_first_answer_token_seconds` | `gen_ai_provider_name`, `gen_ai_request_model`, `gen_ai_operation_name` | Streaming: like `gen_ai_server_time_to_first_token_seconds`, but to the first chunk of the answer, reasoning left out. The conventions have no reasoning split |
 | `aistudio_llm_estimated_usage_total` | `vendor`, `reason` | Streamed exchanges charged from estimated tokens because the vendor's usage never arrived; `reason` is `blocked`, `upstream_error`, `client_gone` or `no_usage` (the stream ended but reported no usage, such as an OpenAI stream without `stream_options.include_usage`). See [Streams cut short](./budgeting.md#streams-cut-short) |
 | `aistudio_llm_unpriced_usage_total` | `vendor`, `llm` | Exchanges with tokens recorded at zero cost because the model has no price; `llm` is the LLM's name. See [Models without a price](./budgeting.md#models-without-a-price) |
 | `aistudio_policy_blocks_total` | `rule_name`, `block_type` | Blocked requests. `block_type` is `budget` (spend limit), `rate_limit` (a [rate limit](rate-limiting.md) rule, Microgateways), `firewall` (request filter) or `filter` (response or tool filter) |
@@ -165,6 +207,18 @@ a histogram, so use `gen_ai_client_token_usage_sum` where you previously used th
 counter. Once your dashboards are migrated, set `METRICS_LEGACY_NAMES=false`
 (`microgateway.metrics.legacyNames: false`) to stop emitting the old series.
 
+`gen_ai_server_time_to_first_token_seconds` used to be taken at the first
+read of the vendor's stream, which was often a start or role event. It is
+now taken at the first chunk that carries output, as
+[described above](#what-counts-as-the-first-token), so its values read
+higher than before for the same traffic. Its `gen_ai_request_model` is now
+the model the gateway asked the LLM for (after any model router mapping),
+not the LLM's configured name. `gen_ai_server_time_per_output_token_seconds`
+values change too: they are now measured from the caller's first output
+chunk, and divided by output tokens − 1 as the conventions define. Check
+alert thresholds on both after the upgrade. For the old first-byte view, use
+`aistudio.upstream.time_to_first_byte` on the vendor call span.
+
 > The GenAI conventions are still marked *Development* upstream, not Stable.
 > These names may shift in future releases; that is why the legacy series is kept
 > available rather than removed outright.
@@ -179,6 +233,10 @@ histogram_quantile(0.95,
 # P95 time to first token — the number users actually feel
 histogram_quantile(0.95,
   sum by (le) (rate(gen_ai_server_time_to_first_token_seconds_bucket[5m])))
+
+# P95 time to first chunk at the provider, by model (gateway time left out)
+histogram_quantile(0.95,
+  sum by (le, gen_ai_request_model) (rate(gen_ai_client_inference_time_to_first_chunk_seconds_bucket[5m])))
 
 # Output tokens per second by provider
 sum by (gen_ai_provider_name) (

@@ -76,6 +76,10 @@ Administrators typically access analytics data via dashboards within the Tyk AI 
 *   **Detailed Logs:** Access to raw or near-raw event logs for specific interactions (useful for debugging).
 *   **Spend by service tier:** `GET /api/v1/analytics/service-tier-usage?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD` breaks requests, tokens and cost down by service tier and by model, optionally for one LLM (`llm_id`), App (`app_id`) or tier (`service_tier`; `none` selects list-price traffic). Costs are already at each tier's price, and usage recorded on edge gateways is included. Usage recorded before this version has no tier. On the admin dashboard, the **Service Tiers** panel shows the same breakdown for the selected date range, with untiered traffic shown as "Untiered (list price)" and a tier filter for the per-model table. It appears once some usage ran at a tier other than list price.
 
+### LLM performance
+
+The provider and model pages have a **Performance** section. It shows time to first token, output speed, end-to-end latency, error rates and where the time goes (gateway or provider), at a percentile you choose. See [LLM Performance](./llm-performance.md).
+
 ## Integration with Other Systems
 
 *   **[Budget Control](./llm-management.md#budget-control-system):** Analytics data (specifically cost) is likely used by the Budget Control system to track spending against defined limits.
