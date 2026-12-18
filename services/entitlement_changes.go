@@ -1,6 +1,7 @@
 package services
 
 import (
+	"fmt"
 	"sync"
 	"time"
 
@@ -123,39 +124,84 @@ func entitlementTables() map[string]bool {
 }
 
 // entitlementsNotifier publishes TopicEntitlementsChanged once per burst of
-// writes.
+// writes, through the emitter of the last Service on the database.
 type entitlementsNotifier struct {
 	mu      sync.Mutex
-	emit    func()
+	emitter *SystemEventEmitter
 	pending bool
+	// emitting is held while an event is published, so detaching the
+	// emitter waits for one in flight (the bus may be torn down next).
+	emitting sync.Mutex
 }
 
 func (n *entitlementsNotifier) changed() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.pending || n.emit == nil {
+	if n.pending || n.emitter == nil {
 		return
 	}
 	n.pending = true
 	time.AfterFunc(entitlementsEmitDelay, func() {
+		n.emitting.Lock()
+		defer n.emitting.Unlock()
 		n.mu.Lock()
 		n.pending = false
-		emit := n.emit
+		emitter := n.emitter
 		n.mu.Unlock()
-		emit()
+		if emitter != nil {
+			emitter.EmitObjectEvent(TopicEntitlementsChanged, "entitlements", "changed", 0, 0, nil)
+		}
 	})
 }
 
-// watchEntitlementChanges registers the callback on db, publishing through
-// emitter. A later call (another Service on the same database) replaces
-// the publisher.
-func watchEntitlementChanges(db *gorm.DB, emitter *SystemEventEmitter) {
-	if db == nil || emitter == nil {
-		return
+func (n *entitlementsNotifier) setEmitter(e *SystemEventEmitter) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.emitter = e
+}
+
+// detach stops publishing through e, if it is the publisher, once an
+// event in flight has been published.
+func (n *entitlementsNotifier) detach(e *SystemEventEmitter) {
+	n.mu.Lock()
+	if n.emitter == e {
+		n.emitter = nil
 	}
-	n := &entitlementsNotifier{emit: func() {
-		emitter.EmitObjectEvent(TopicEntitlementsChanged, "entitlements", "changed", 0, 0, nil)
-	}}
+	n.mu.Unlock()
+	n.emitting.Lock()
+	n.emitting.Unlock() //nolint:staticcheck // waits for an emission in flight
+}
+
+// entitlementNotifiers holds each database's notifier, by its *gorm.Config:
+// every session of a database shares it, and its callbacks.
+var (
+	entitlementNotifiersMu sync.Mutex
+	entitlementNotifiers   = map[*gorm.Config]*entitlementsNotifier{}
+)
+
+// WatchEntitlementChanges registers the callbacks that publish
+// TopicEntitlementsChanged on db, once; they publish nothing until a
+// Service on db has an event bus (SetEventBus).
+//
+// Call it before db is shared between goroutines: GORM's callback
+// registration is not safe while statements run. studio.New calls it
+// first; SetEventBus registers them itself on a database nobody did, which
+// is only safe while nothing else uses it (tests).
+func WatchEntitlementChanges(db *gorm.DB) error {
+	_, err := entitlementsNotifierFor(db)
+	return err
+}
+
+func entitlementsNotifierFor(db *gorm.DB) (*entitlementsNotifier, error) {
+	if db == nil {
+		return nil, nil
+	}
+	entitlementNotifiersMu.Lock()
+	defer entitlementNotifiersMu.Unlock()
+	if n, ok := entitlementNotifiers[db.Config]; ok {
+		return n, nil
+	}
+	n := &entitlementsNotifier{}
 	tables := entitlementTables()
 	fn := func(tx *gorm.DB) {
 		if tx.Error == nil && tables[tx.Statement.Table] {
@@ -169,19 +215,48 @@ func watchEntitlementChanges(db *gorm.DB, emitter *SystemEventEmitter) {
 		}
 	}
 	cb := db.Callback()
-	register := func(err error) {
-		if err != nil {
-			logger.Warnf("Entitlement changes: cannot watch the entitlement tables; edges see changes within the token binding cache's max age: %v", err)
+	for _, register := range []func() error{
+		func() error { return cb.Create().After("gorm:create").Register(entitlementsCallback, fn) },
+		func() error {
+			return cb.Update().Before("gorm:update").Register(entitlementsAdminCallback, adminFlagBeforeUpdate)
+		},
+		func() error { return cb.Update().After("gorm:update").Register(entitlementsCallback, onUpdate) },
+		func() error { return cb.Delete().After("gorm:delete").Register(entitlementsCallback, fn) },
+	} {
+		if err := register(); err != nil {
+			return nil, fmt.Errorf("watch the entitlement tables: %w", err)
 		}
 	}
-	if cb.Create().Get(entitlementsCallback) != nil {
-		register(cb.Create().Replace(entitlementsCallback, fn))
-		register(cb.Update().Replace(entitlementsCallback, onUpdate))
-		register(cb.Delete().Replace(entitlementsCallback, fn))
+	entitlementNotifiers[db.Config] = n
+	return n, nil
+}
+
+// watchEntitlementChanges makes db's callbacks publish through emitter,
+// registering them if nobody has. A later call (another Service on the
+// same database) replaces the publisher.
+func watchEntitlementChanges(db *gorm.DB, emitter *SystemEventEmitter) {
+	if db == nil || emitter == nil {
 		return
 	}
-	register(cb.Create().After("gorm:create").Register(entitlementsCallback, fn))
-	register(cb.Update().Before("gorm:update").Register(entitlementsAdminCallback, adminFlagBeforeUpdate))
-	register(cb.Update().After("gorm:update").Register(entitlementsCallback, onUpdate))
-	register(cb.Delete().After("gorm:delete").Register(entitlementsCallback, fn))
+	n, err := entitlementsNotifierFor(db)
+	if err != nil {
+		logger.Warnf("Entitlement changes: edges see them within the token binding cache's max age: %v", err)
+		return
+	}
+	n.setEmitter(emitter)
+}
+
+// StopEntitlementEvents stops this Service's publishing of
+// TopicEntitlementsChanged, waiting for an event in flight: call it
+// before the event bus is torn down.
+func (s *Service) StopEntitlementEvents() {
+	if s.DB == nil || s.SystemEvents == nil {
+		return
+	}
+	entitlementNotifiersMu.Lock()
+	n := entitlementNotifiers[s.DB.Config]
+	entitlementNotifiersMu.Unlock()
+	if n != nil {
+		n.detach(s.SystemEvents)
+	}
 }

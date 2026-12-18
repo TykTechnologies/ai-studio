@@ -133,3 +133,71 @@ func TestEntitlementChangesPublish(t *testing.T) {
 	silent("a user renamed", func() error { return db.Model(&models.User{ID: alice.ID}).Update("name", "Alice A").Error })
 	silent("an LLM renamed", func() error { return db.Model(llm).Update("name", "Uno").Error })
 }
+
+// Registered once, before the database is shared: a Service that gets its
+// event bus while other goroutines write (Studio's background workers)
+// only swaps the publisher, so -race sees no callback registration racing
+// a statement, and the last bus publishes.
+func TestEntitlementChangesRegisteredOnce(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, models.InitModels(db))
+	require.NoError(t, WatchEntitlementChanges(db))
+	require.NoError(t, WatchEntitlementChanges(db), "a second call registers nothing")
+
+	group := &models.Group{Name: "Engineering"}
+	require.NoError(t, db.Create(group).Error)
+
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				db.Where("id = ?", 0).Delete(&models.Group{})
+			}
+		}
+	}()
+	var first, last atomic.Int32
+	busA, busB := eventbridge.NewBus(), eventbridge.NewBus()
+	busA.Subscribe(TopicEntitlementsChanged, func(eventbridge.Event) { first.Add(1) })
+	busB.Subscribe(TopicEntitlementsChanged, func(eventbridge.Event) { last.Add(1) })
+	watchEntitlementChanges(db, NewSystemEventEmitter(busA, "a"))
+	watchEntitlementChanges(db, NewSystemEventEmitter(busB, "b"))
+	close(stop)
+	<-done
+	time.Sleep(2 * entitlementsEmitDelay) // the deletes' event, through either bus
+
+	before := last.Load()
+	firstBefore := first.Load()
+	require.NoError(t, db.Model(group).Update("name", "Eng").Error)
+	require.Eventually(t, func() bool { return last.Load() == before+1 }, 2*time.Second, 10*time.Millisecond)
+	assert.Equal(t, firstBefore, first.Load(), "the replaced publisher publishes nothing")
+}
+
+// A stopped Service publishes nothing more, even an event already
+// scheduled, so nothing reaches a bus that is being torn down.
+func TestEntitlementEventsStop(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, models.InitModels(db))
+	bus := eventbridge.NewBus()
+	var events atomic.Int32
+	bus.Subscribe(TopicEntitlementsChanged, func(eventbridge.Event) { events.Add(1) })
+	s := &Service{DB: db, SystemEvents: NewSystemEventEmitter(bus, "test")}
+	watchEntitlementChanges(db, s.SystemEvents)
+
+	require.NoError(t, db.Create(&models.Group{Name: "Engineering"}).Error)
+	s.StopEntitlementEvents()
+	time.Sleep(3 * entitlementsEmitDelay)
+	assert.Zero(t, events.Load(), "the scheduled event is not published")
+
+	other := &Service{DB: db, SystemEvents: NewSystemEventEmitter(bus, "other")}
+	watchEntitlementChanges(db, other.SystemEvents)
+	s.StopEntitlementEvents() // not the publisher: changes nothing
+	require.NoError(t, db.Create(&models.Group{Name: "Sales"}).Error)
+	require.Eventually(t, func() bool { return events.Load() == 1 }, 2*time.Second, 10*time.Millisecond)
+}
