@@ -254,6 +254,7 @@ func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool,
 		// switch emits the App (system.app.approved): it carries the new
 		// status. resumeAppCredential clears the reason only once the key
 		// is back on, so a refused activation keeps it and can be retried.
+		prevReason := app.Credential.SuspendedReason
 		if agent {
 			app.AgentStatus = models.AgentStatusActive
 		}
@@ -264,6 +265,14 @@ func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool,
 			return nil
 		}
 		if err := models.SetAgentStatus(s.DB, appID, models.AgentStatusActive); err != nil {
+			// The key is on but the agent is still suspended: switch the
+			// key back off with its reason, so the two agree again (a gateway
+			// that serves the key without reading the agent status would
+			// otherwise serve a suspended agent). A retry starts over.
+			app.AgentStatus = models.AgentStatusSuspended
+			if rerr := s.suspendAppCredential(app, prevReason, true); rerr != nil {
+				return errors.Join(err, rerr)
+			}
 			return err
 		}
 		s.agentStatusChanged(appID)

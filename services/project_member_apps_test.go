@@ -352,3 +352,37 @@ func TestAgentMemberReactivationFailureStaysSuspended(t *testing.T) {
 	assert.Equal(t, models.AgentStatusActive, got.AgentStatus)
 	assert.True(t, got.Credential.Active)
 }
+
+// TestAgentMemberReactivationStatusFailureSwitchesKeyOff: the key is
+// switched on first; if the agent status write then fails, the key goes
+// back off with its reason, so a suspended agent never has a live key.
+func TestAgentMemberReactivationStatusFailureSwitchesKeyOff(t *testing.T) {
+	svc, db := setupAppTest(t)
+	app := agentMemberApp(t, svc, "agent-lead6@example.test", "FLT-SF")
+	ctx := context.Background()
+	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, false, models.CredentialSuspendedMembership))
+
+	boom := errors.New("agent status write refused")
+	require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:refuse_agent_status", func(tx *gorm.DB) {
+		if m, ok := tx.Statement.Dest.(map[string]interface{}); ok && tx.Statement.Table == "apps" {
+			if st, ok := m["agent_status"]; ok && st == models.AgentStatusActive {
+				_ = tx.AddError(boom)
+			}
+		}
+	}))
+	err := svc.SetMemberAppActive(ctx, app.ID, true, "")
+	require.NoError(t, db.Callback().Update().Remove("test:refuse_agent_status"))
+	require.ErrorIs(t, err, boom)
+
+	got, err := svc.GetAppByID(app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, models.AgentStatusSuspended, got.AgentStatus)
+	assert.False(t, got.Credential.Active, "the key is switched back off")
+	assert.Equal(t, models.CredentialSuspendedMembership, got.Credential.SuspendedReason, "with its reason")
+
+	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, true, ""), "a retry succeeds")
+	got, err = svc.GetAppByID(app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, models.AgentStatusActive, got.AgentStatus)
+	assert.True(t, got.Credential.Active)
+}
