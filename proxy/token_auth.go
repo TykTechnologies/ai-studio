@@ -146,8 +146,17 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 		var ie *authidentity.Error
 		if errors.As(res.Err, &ie) {
 			tokenAuthSpan(r, res.IssuerSlug, "")
-			log.Warn().Ctx(r.Context()).Str("code", ie.Code).Str("reason", ie.Detail).Str("issuer", res.IssuerSlug).
-				Msg("identity refusal")
+			// The client and the App it is bound to, when the gateway
+			// knows them, so an admin can tell whose tokens are refused;
+			// never the token.
+			ev := log.Warn().Ctx(r.Context()).Str("code", ie.Code).Str("reason", ie.Detail).Str("issuer", res.IssuerSlug)
+			if res.ClientID != "" {
+				ev = ev.Str("client_id", res.ClientID)
+			}
+			if res.AppID != 0 {
+				ev = ev.Uint("app_id", res.AppID)
+			}
+			ev.Msg("identity refusal")
 			respondIdentityError(w, r, ie)
 			return true
 		}

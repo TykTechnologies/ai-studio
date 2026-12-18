@@ -377,3 +377,30 @@ func TestTokenAuth_MarksDelegation(t *testing.T) {
 	code, body = through("for-user")
 	assert.Equal(t, http.StatusTeapot, code, body)
 }
+
+// An identity refusal of a bound client's token (a service-only issuer in
+// subject_mode auto is refused as an unlinked user) logs the client and
+// the App it is bound to, so an admin can tell whose tokens are refused;
+// never the token.
+func TestIdentityRefusalLogsClientAndApp(t *testing.T) {
+	logs := captureLogs(t)
+	f := newDelegationFixture(t)
+	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "fast")
+	tokens.results["Bearer secret-token-value"] = TokenAuthResult{Outcome: TokenAuthRefused, IssuerSlug: "idp", ClientID: "agent-cli", AppID: 20,
+		Err: authidentity.NewError(authidentity.ErrSubjectNotProvisioned, "no user is linked to the subject on this gateway")}
+	f.cv.SetAuthHooks(&AuthHooks{TokenAuth: tokens.hook})
+
+	r := httptest.NewRequest(http.MethodPost, "/llm/rest/fast/v1/chat/completions", nil)
+	r.Header.Set("Authorization", "Bearer secret-token-value")
+	w := httptest.NewRecorder()
+	require.True(t, f.cv.tokenAuth(w, r, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("served") })))
+	assert.Equal(t, http.StatusForbidden, w.Code)
+
+	line := logs.String()
+	assert.Contains(t, line, `"message":"identity refusal"`)
+	assert.Contains(t, line, `"code":"subject_not_provisioned"`)
+	assert.Contains(t, line, `"client_id":"agent-cli"`)
+	assert.Contains(t, line, `"app_id":20`)
+	assert.Contains(t, line, `"issuer":"idp"`)
+	assert.NotContains(t, line, "secret-token-value")
+}

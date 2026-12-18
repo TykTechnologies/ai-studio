@@ -89,6 +89,10 @@ func TestTokenAuthenticator_AgentsActForUsers(t *testing.T) {
 
 	_, err = auth("user:carol:agent-cli")
 	assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, err), "an unlinked user: refused, fail closed")
+	var bound *BoundRefusal
+	require.ErrorAs(t, err, &bound, "the refusal names the client and its App, for the log")
+	assert.Equal(t, "agent-cli", bound.ClientID)
+	assert.EqualValues(t, 20, bound.AppID)
 	require.Len(t, asks.all(), 1, "and the hub asked to provision the user")
 	assert.Equal(t, tokenauth.UserProvisionRequest{IssuerID: 7, Token: "user:carol:agent-cli"}, asks.all()[0])
 	_, err = auth("user:stale:agent-cli")

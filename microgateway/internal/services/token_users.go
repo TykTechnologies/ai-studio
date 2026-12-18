@@ -152,6 +152,21 @@ func (a *TokenAuthenticator) authenticateUser(ctx context.Context, res *tokenaut
 	}, nil
 }
 
+// BoundRefusal is a refusal of a token whose client is bound to an App,
+// with the client and the App, for the gateway's log: an admin can tell
+// which client's tokens are refused (a service-only issuer in subject_mode
+// auto, whose app tokens name a sub other than the client, is refused as
+// an unlinked user). Err is the refusal (an *authidentity.Error).
+type BoundRefusal struct {
+	ClientID   string
+	AppID      uint
+	IssuerSlug string
+	Err        error
+}
+
+func (e *BoundRefusal) Error() string { return e.Err.Error() }
+func (e *BoundRefusal) Unwrap() error { return e.Err }
+
 // notProvisioned is the refusal of a verified subject this edge has no user
 // for. When its issuer has just-in-time provisioning on, the hub is asked
 // to provision one (at most once per subject per userProvisionInterval),
@@ -215,7 +230,8 @@ func (a *TokenAuthenticator) bound(res *tokenauth.Result, appID uint32, credenti
 		return auth, nil
 	}
 	if !ok {
-		return nil, a.notProvisioned(res, subject, credential)
+		return nil, &BoundRefusal{ClientID: res.ClientID, AppID: uint(appID), IssuerSlug: res.IssuerSlug,
+			Err: a.notProvisioned(res, subject, credential)}
 	}
 	auth.ForUserID = link.UserID
 	return auth, nil
