@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
@@ -176,12 +175,21 @@ func TestAgentMemberStatusEmitsAppUpdated(t *testing.T) {
 	bus := eventbridge.NewBus()
 	svc.SetEventBus(bus)
 	svc.SystemEvents = NewSystemEventEmitter(bus, "test")
+	// The bus calls subscribers on the publisher's goroutine, so every
+	// event of a call has been delivered when the call returns: counting
+	// starts once the App is created, and the creation's events are not
+	// counted.
 	var mu sync.Mutex
+	var appID uint
 	updated := 0
-	bus.Subscribe(TopicAppUpdated, func(eventbridge.Event) {
+	bus.Subscribe(TopicAppUpdated, func(ev eventbridge.Event) {
+		var payload ObjectEventPayload
+		_ = json.Unmarshal(ev.Payload, &payload)
 		mu.Lock()
-		updated++
-		mu.Unlock()
+		defer mu.Unlock()
+		if appID != 0 && payload.ObjectID == appID {
+			updated++
+		}
 	})
 	count := func() int {
 		mu.Lock()
@@ -198,15 +206,16 @@ func TestAgentMemberStatusEmitsAppUpdated(t *testing.T) {
 		Agent: &projects.MemberAgent{AgentType: "coding"},
 	})
 	require.NoError(t, err)
-	time.Sleep(50 * time.Millisecond) // creation events, if any, have landed
-	base := count()
+	mu.Lock()
+	appID = app.ID
+	mu.Unlock()
 
 	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, false, models.CredentialSuspendedMembership))
-	assert.Eventually(t, func() bool { return count() == base+1 }, 2*time.Second, 10*time.Millisecond, "suspend")
+	assert.Equal(t, 1, count(), "suspend")
 	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, true, ""))
-	assert.Eventually(t, func() bool { return count() == base+2 }, 2*time.Second, 10*time.Millisecond, "reactivate")
+	assert.Equal(t, 2, count(), "reactivate")
 	require.NoError(t, svc.RevokeMemberAgent(ctx, app.ID))
-	assert.Eventually(t, func() bool { return count() == base+3 }, 2*time.Second, 10*time.Millisecond, "revoke")
+	assert.Equal(t, 3, count(), "revoke")
 }
 
 // Reactivating an agent member emits system.app.approved (its key is
@@ -217,14 +226,18 @@ func TestAgentMemberReactivationEventCarriesActiveStatus(t *testing.T) {
 	bus := eventbridge.NewBus()
 	svc.SetEventBus(bus)
 	svc.SystemEvents = NewSystemEventEmitter(bus, "test")
+	// The bus calls subscribers on the publisher's goroutine, so every
+	// event of a call has been delivered when the call returns: recording
+	// starts once the App is created, and a creation approval is not
+	// recorded. The subscriber only records; the test goroutine asserts.
 	var mu sync.Mutex
+	var appID uint
 	var statuses []string
 	var decodeErrs []error
-	// The subscriber runs on the bus goroutine: it only records, and the
-	// test goroutine asserts.
 	bus.Subscribe(TopicAppApproved, func(ev eventbridge.Event) {
 		var payload struct {
-			Object struct {
+			ObjectID uint `json:"object_id"`
+			Object   struct {
 				AgentStatus string `json:"agent_status"`
 			} `json:"object"`
 		}
@@ -235,7 +248,9 @@ func TestAgentMemberReactivationEventCarriesActiveStatus(t *testing.T) {
 			decodeErrs = append(decodeErrs, err)
 			return
 		}
-		statuses = append(statuses, payload.Object.AgentStatus)
+		if appID != 0 && payload.ObjectID == appID {
+			statuses = append(statuses, payload.Object.AgentStatus)
+		}
 	})
 	seen := func() []string {
 		mu.Lock()
@@ -252,13 +267,14 @@ func TestAgentMemberReactivationEventCarriesActiveStatus(t *testing.T) {
 		Agent: &projects.MemberAgent{AgentType: "coding"},
 	})
 	require.NoError(t, err)
-	time.Sleep(50 * time.Millisecond) // creation events, if any, have landed
-	base := len(seen())
+	mu.Lock()
+	appID = app.ID
+	mu.Unlock()
 
 	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, false, models.CredentialSuspendedMembership))
+	assert.Empty(t, seen(), "no approval on suspend")
 	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, true, ""))
-	require.Eventually(t, func() bool { return len(seen()) == base+1 }, 2*time.Second, 10*time.Millisecond, "one approval on reactivation")
-	assert.Equal(t, models.AgentStatusActive, seen()[base])
+	assert.Equal(t, []string{models.AgentStatusActive}, seen(), "one approval on reactivation, with the active status")
 	mu.Lock()
 	assert.Empty(t, decodeErrs)
 	mu.Unlock()
@@ -339,7 +355,7 @@ func TestAgentMemberReactivationFailureStaysSuspended(t *testing.T) {
 	}))
 	err := svc.SetMemberAppActive(ctx, app.ID, true, "")
 	require.NoError(t, db.Callback().Update().Remove("test:refuse_credentials"))
-	require.Error(t, err)
+	require.ErrorIs(t, err, boom)
 
 	got, err := svc.GetAppByID(app.ID)
 	require.NoError(t, err)
