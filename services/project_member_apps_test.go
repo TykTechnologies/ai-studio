@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"sync"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -282,4 +284,71 @@ func TestRevokedAgentMemberKeepsItsKeyReason(t *testing.T) {
 	assert.Equal(t, models.AgentStatusRevoked, got.AgentStatus)
 	assert.False(t, got.Credential.Active)
 	assert.Equal(t, models.CredentialSuspendedMembershipRemoved, got.Credential.SuspendedReason)
+}
+
+// agentMemberApp is an agent member's App in a new project.
+func agentMemberApp(t *testing.T, svc *Service, email, code string) *models.App {
+	t.Helper()
+	owner := createTestAppUser(t, svc, email, "Lead")
+	p := &models.Project{Name: "Fleet " + code, BudgetCode: code, Status: models.ProjectStatusActive}
+	require.NoError(t, svc.DB.Create(p).Error)
+	app, err := svc.CreateMemberApp(context.Background(), projects.MemberAppSpec{
+		ProjectID: p.ID, OwnerID: owner.ID, Name: "Fleet: bot",
+		Agent: &projects.MemberAgent{AgentType: "coding", MinAssurance: "attested"},
+	})
+	require.NoError(t, err)
+	return app
+}
+
+// A member agent's type and minimum assurance are the project's: an App
+// update outside the projects service cannot change them.
+func TestMemberAgentFieldsAreTheProjects(t *testing.T) {
+	svc, _ := setupAppTest(t)
+	app := agentMemberApp(t, svc, "agent-lead4@example.test", "FLT-AF")
+	app, err := svc.GetAppByID(app.ID)
+	require.NoError(t, err)
+	update := func(spec AgentSpec) error {
+		_, err := svc.UpdateApp(app.ID, app.Name, "described", app.UserID, nil, nil, nil, app.MonthlyBudget, app.BudgetStartDate, nil, WithAgent(spec))
+		return err
+	}
+	none, other := "", "support"
+	assert.ErrorIs(t, update(AgentSpec{MinAssurance: &none}), projects.ErrManagedByProject)
+	assert.ErrorIs(t, update(AgentSpec{AgentType: &other}), projects.ErrManagedByProject)
+	same, sameType := app.MinAssurance, app.AgentType
+	assert.NoError(t, update(AgentSpec{MinAssurance: &same, AgentType: &sameType}), "unchanged values pass")
+
+	got, err := svc.GetAppByID(app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "attested", got.MinAssurance)
+	assert.Equal(t, "coding", got.AgentType)
+}
+
+// A reactivation whose key switch fails leaves the agent suspended (fail
+// closed: edges resolve an agent's bindings by its status).
+func TestAgentMemberReactivationFailureStaysSuspended(t *testing.T) {
+	svc, db := setupAppTest(t)
+	app := agentMemberApp(t, svc, "agent-lead5@example.test", "FLT-RF")
+	ctx := context.Background()
+	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, false, models.CredentialSuspendedMembership))
+
+	boom := errors.New("credential write refused")
+	require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:refuse_credentials", func(tx *gorm.DB) {
+		if tx.Statement.Table == "credentials" {
+			_ = tx.AddError(boom)
+		}
+	}))
+	err := svc.SetMemberAppActive(ctx, app.ID, true, "")
+	require.NoError(t, db.Callback().Update().Remove("test:refuse_credentials"))
+	require.Error(t, err)
+
+	got, err := svc.GetAppByID(app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, models.AgentStatusSuspended, got.AgentStatus, "not active while its key is off")
+	assert.False(t, got.Credential.Active)
+
+	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, true, ""), "a retry succeeds")
+	got, err = svc.GetAppByID(app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, models.AgentStatusActive, got.AgentStatus)
+	assert.True(t, got.Credential.Active)
 }

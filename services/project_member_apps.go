@@ -246,36 +246,43 @@ func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool,
 	if active && app.IsAgent() && app.AgentStatus == models.AgentStatusRevoked {
 		return models.ErrAgentRevoked
 	}
-	statusChanged := false
-	if app.IsAgent() && app.AgentStatus != models.AgentStatusRevoked {
-		// The agent status goes first when switching off (fail closed:
-		// token-bound calls are refused even if the key switch fails).
-		status := models.AgentStatusSuspended
-		if active {
-			status = models.AgentStatusActive
+	agent := app.IsAgent() && app.AgentStatus != models.AgentStatusRevoked
+	if active {
+		// Reactivating: the key first, and the agent status only once the
+		// key is on, so a failed activation leaves the agent suspended
+		// (fail closed: edges resolve bindings by agent status). The key
+		// switch emits the App (system.app.approved): it carries the new
+		// status. resumeAppCredential clears the reason only once the key
+		// is back on, so a refused activation keeps it and can be retried.
+		if agent {
+			app.AgentStatus = models.AgentStatusActive
 		}
-		if err := models.SetAgentStatus(s.DB, appID, status); err != nil {
+		if err := s.resumeAppCredential(app, true); err != nil {
 			return err
 		}
-		// The key switch emits the App (system.app.approved on
-		// reactivation): it carries the new status.
-		app.AgentStatus = status
-		statusChanged = true
+		if !agent {
+			return nil
+		}
+		if err := models.SetAgentStatus(s.DB, appID, models.AgentStatusActive); err != nil {
+			return err
+		}
+		s.agentStatusChanged(appID)
+		return nil
 	}
-	// A revoked agent's key keeps its final reason.
-	if !active && app.IsAgent() && app.AgentStatus == models.AgentStatusRevoked {
+	// Suspending: the agent status first (fail closed: token-bound calls
+	// are refused even if the key switch fails), and the edges are told
+	// even if the key switch then fails.
+	if agent {
+		if err := models.SetAgentStatus(s.DB, appID, models.AgentStatusSuspended); err != nil {
+			return err
+		}
+		app.AgentStatus = models.AgentStatusSuspended
+	} else if app.IsAgent() {
+		// A revoked agent's key keeps its final reason.
 		reason = models.CredentialSuspendedMembershipRemoved
 	}
-	// resumeAppCredential clears the reason only once the key is back on,
-	// so a refused activation keeps it and can be retried.
-	if active {
-		err = s.resumeAppCredential(app, true)
-	} else {
-		err = s.suspendAppCredential(app, reason, true)
-	}
-	// The stored status changed even if the key switch failed: the edges
-	// are told either way.
-	if statusChanged {
+	err = s.suspendAppCredential(app, reason, true)
+	if agent {
 		s.agentStatusChanged(appID)
 	}
 	return err
