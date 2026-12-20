@@ -546,14 +546,18 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 					c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credential"})
 					return
 				case proxy.TokenAuthAccepted:
-					// An agent acting for a user (TAS-84 znqr.25) is
-					// narrowed to the user's entitlements, which name no
-					// plugin endpoints: refused, never served as the
-					// agent App's own access.
-					if res.ForUserID != 0 {
-						ie := authidentity.NewError(authidentity.ErrSubjectNotEntitled, "the user the agent acts for is not entitled to plugin endpoints")
+					// A token acting for a user, an agent's (TAS-84
+					// znqr.25) or the user's own (R12), is narrowed to the
+					// user's entitlements, which name no plugin endpoints:
+					// refused, never served as its App's own access.
+					if res.ForUserID != 0 || res.UserID != 0 {
+						user, detail := res.ForUserID, "the user the agent acts for is not entitled to plugin endpoints"
+						if user == 0 {
+							user, detail = res.UserID, "the user is not entitled to plugin endpoints"
+						}
+						ie := authidentity.NewError(authidentity.ErrSubjectNotEntitled, detail)
 						log.Warn().Str("code", ie.Code).Uint("plugin_id", route.PluginID).Uint("app_id", res.AppID).
-							Uint("user_id", res.ForUserID).Str("issuer", res.IssuerSlug).Msg("identity refusal")
+							Uint("user_id", user).Bool("agent", res.ForUserID != 0).Str("issuer", res.IssuerSlug).Msg("identity refusal")
 						c.JSON(ie.Status(), gin.H{"error": ie.Code})
 						return
 					}

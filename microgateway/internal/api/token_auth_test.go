@@ -233,10 +233,12 @@ func TestPluginEndpoint_TokenAuthDelegation(t *testing.T) {
 	assert.JSONEq(t, `{"error":"subject_not_entitled"}`, rr.Body.String())
 	assert.Nil(t, pm.got, "the plugin is not called")
 
+	// A user's own token (R12) is narrowed to the user's entitlements
+	// everywhere else, so it is refused here too.
 	rr, pm = serve(&services.TokenAuthentication{AppID: 7122, Result: result, UserID: 42})
-	require.Equal(t, http.StatusOK, rr.Code, "a user's own token: %s", rr.Body.String())
-	require.NotNil(t, pm.got)
-	assert.EqualValues(t, 7122, pm.got.App.Id)
+	require.Equal(t, http.StatusForbidden, rr.Code, "a user's own token: %s", rr.Body.String())
+	assert.JSONEq(t, `{"error":"subject_not_entitled"}`, rr.Body.String())
+	assert.Nil(t, pm.got, "the plugin is not called")
 
 	rr, pm = serve(&services.TokenAuthentication{AppID: 7121, Result: result})
 	require.Equal(t, http.StatusOK, rr.Code, "the agent's own token: %s", rr.Body.String())
