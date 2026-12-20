@@ -8,6 +8,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/delegation"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -253,7 +254,7 @@ func tokenUserLinks(db *gorm.DB, namespace string) ([]*pb.TokenUserLink, error) 
 type userLinkSources struct {
 	rows    []userLinkRow
 	userIDs []uint
-	ents    map[uint]*pb.UserEntitlements
+	ents    map[uint]*delegation.Entitlements
 	// restricted: some user's entitlements list resources, so they are
 	// narrowed per namespace (none are without group filtering).
 	restricted bool
@@ -284,9 +285,9 @@ func readUserLinkSources(db *gorm.DB) (*userLinkSources, error) {
 	if err != nil {
 		return nil, err
 	}
-	out.ents = make(map[uint]*pb.UserEntitlements, len(out.userIDs))
+	out.ents = make(map[uint]*delegation.Entitlements, len(out.userIDs))
 	for _, id := range out.userIDs {
-		e := tokenbinding.EntitlementsPB(ents[id])
+		e := ents[id]
 		out.ents[id] = e
 		if e != nil && !e.Unrestricted {
 			out.restricted = true
@@ -309,16 +310,17 @@ func namespaceUserLinks(db *gorm.DB, namespace string, u *userLinkSources) ([]*p
 	if err != nil {
 		return nil, err
 	}
-	ents := u.ents
+	// Narrowed by the rule the delegation preview follows
+	// (services.NamespaceServedResources), so the two cannot differ.
+	var served *services.ServedResources
 	if u.restricted {
-		served, err := namespaceResources(db, namespace)
-		if err != nil {
+		if served, err = services.NamespaceServedResources(db, namespace); err != nil {
 			return nil, err
 		}
-		ents = make(map[uint]*pb.UserEntitlements, len(u.ents))
-		for id, e := range u.ents {
-			ents[id] = served.narrow(e)
-		}
+	}
+	ents := make(map[uint]*pb.UserEntitlements, len(u.ents))
+	for id, e := range u.ents {
+		ents[id] = tokenbinding.EntitlementsPB(served.Narrow(e))
 	}
 	out := make([]*pb.TokenUserLink, 0, len(u.rows))
 	for _, r := range u.rows {
@@ -330,67 +332,6 @@ func namespaceUserLinks(db *gorm.DB, namespace string, u *userLinkSources) ([]*p
 		out = append(out, l)
 	}
 	return tokenbinding.UserLinks(out), nil
-}
-
-// servedResources is the IDs of the resources a namespace's edges serve,
-// by kind: the global ones and the namespace's own.
-type servedResources struct {
-	llms, datasources, tools, modelRouters, semanticRouters map[uint32]bool
-}
-
-// The namespace matches as for the namespace's bindings and member Apps
-// (liveTokenBindings, usersWithMemberApp).
-func namespaceResources(db *gorm.DB, namespace string) (*servedResources, error) {
-	ids := func(model any) (map[uint32]bool, error) {
-		var list []uint32
-		if err := db.Model(model).Where("(namespace = '' OR namespace = ?)", namespace).Pluck("id", &list).Error; err != nil {
-			return nil, err
-		}
-		out := make(map[uint32]bool, len(list))
-		for _, id := range list {
-			out[id] = true
-		}
-		return out, nil
-	}
-	out := &servedResources{}
-	for _, k := range []struct {
-		model any
-		into  *map[uint32]bool
-	}{
-		{&models.LLM{}, &out.llms}, {&models.Datasource{}, &out.datasources}, {&models.Tool{}, &out.tools},
-		{&models.ModelRouter{}, &out.modelRouters}, {&models.SemanticRouter{}, &out.semanticRouters},
-	} {
-		m, err := ids(k.model)
-		if err != nil {
-			return nil, err
-		}
-		*k.into = m
-	}
-	return out, nil
-}
-
-// narrow is e with only the resources r serves; nil stays nil (entitled
-// to nothing), and an unrestricted user stays so.
-func (r *servedResources) narrow(e *pb.UserEntitlements) *pb.UserEntitlements {
-	if e == nil || e.Unrestricted {
-		return e
-	}
-	keep := func(ids []uint32, served map[uint32]bool) []uint32 {
-		var out []uint32
-		for _, id := range ids {
-			if served[id] {
-				out = append(out, id)
-			}
-		}
-		return out
-	}
-	return &pb.UserEntitlements{
-		LlmIds:            keep(e.LlmIds, r.llms),
-		DatasourceIds:     keep(e.DatasourceIds, r.datasources),
-		ToolIds:           keep(e.ToolIds, r.tools),
-		ModelRouterIds:    keep(e.ModelRouterIds, r.modelRouters),
-		SemanticRouterIds: keep(e.SemanticRouterIds, r.semanticRouters),
-	}
 }
 
 // usersWithMemberApp reports which of userIDs have a project member App a

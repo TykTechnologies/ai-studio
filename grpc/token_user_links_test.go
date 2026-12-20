@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/delegation"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -225,19 +226,19 @@ func TestTokenUserLinkEntitlementsStayInTheirNamespace(t *testing.T) {
 		mk(v)
 	}
 	id := func(v uint) uint32 { return uint32(v) }
-	everything := &pb.UserEntitlements{
-		LlmIds:            []uint32{id(gLLM.ID), id(euLLM.ID), id(usLLM.ID)},
-		DatasourceIds:     []uint32{id(gDS.ID), id(euDS.ID)},
-		ToolIds:           []uint32{id(gTool.ID), id(usTool.ID)},
-		ModelRouterIds:    []uint32{id(euMR.ID)},
-		SemanticRouterIds: []uint32{id(usSR.ID)},
+	everything := &delegation.Entitlements{
+		LLMs:            []uint{gLLM.ID, euLLM.ID, usLLM.ID},
+		Datasources:     []uint{gDS.ID, euDS.ID},
+		Tools:           []uint{gTool.ID, usTool.ID},
+		ModelRouters:    []uint{euMR.ID},
+		SemanticRouters: []uint{usSR.ID},
 	}
 	u, err := readUserLinkSources(db)
 	require.NoError(t, err)
 	require.Len(t, u.rows, 1)
 	assert.Equal(t, group_access.IsFilteringEnabled(), u.restricted,
 		"narrowed only with group filtering (without it every user is unrestricted and no resource is read)")
-	u.ents = map[uint]*pb.UserEntitlements{alice.ID: everything} // as Enterprise group filtering would give
+	u.ents = map[uint]*delegation.Entitlements{alice.ID: everything} // as Enterprise group filtering would give
 	u.restricted = true
 
 	sent := func(ns string) *pb.UserEntitlements {
@@ -263,9 +264,9 @@ func TestTokenUserLinkEntitlementsStayInTheirNamespace(t *testing.T) {
 
 	def := sent(models.DefaultNamespace)
 	assert.Equal(t, []uint32{id(gLLM.ID)}, def.LlmIds, "the default namespace: global resources only")
-	assert.Equal(t, everything.LlmIds, u.ents[alice.ID].LlmIds, "the shared sources are not changed")
+	assert.Equal(t, []uint{gLLM.ID, euLLM.ID, usLLM.ID}, u.ents[alice.ID].LLMs, "the shared sources are not changed")
 
-	u.ents[alice.ID] = &pb.UserEntitlements{Unrestricted: true}
+	u.ents[alice.ID] = delegation.Unrestricted()
 	assert.True(t, sent("eu").Unrestricted, "unrestricted stays so")
 	u.ents[alice.ID] = nil
 	assert.Nil(t, sent("eu"), "none stays none (entitled to nothing)")
@@ -351,4 +352,53 @@ func TestPreviewLinkedMatchesEdgeLinks(t *testing.T) {
 	assert.Empty(t, src.rows, "a deleted user's link")
 	_, err = services.NewService(db).AppEffectivePermissions(&models.App{}, u.ID)
 	assert.Error(t, err, "no preview for a deleted user")
+}
+
+// The delegation preview narrows the user's entitlements as the edges
+// serving the App's namespace narrow the links they are sent
+// (services.NamespaceServedResources): an App in x granted y's LLM, which
+// the user's group serves, is not effective for it, since x's edges are
+// never sent y's IDs. A global App is previewed with the global resources
+// only (conservative: it never promises what an edge refuses).
+func TestPreviewNarrowedAsTheEdges(t *testing.T) {
+	if !group_access.IsFilteringEnabled() {
+		t.Skip("group filtering is an Enterprise feature; in CE every user is unrestricted")
+	}
+	db := setupTestDB(t)
+	alice := linkUser(t, db, bindingIssuer(t, db), "alice@example.test", "00u-alice")
+	llm := func(name, ns string) *models.LLM {
+		l := &models.LLM{Name: name, Vendor: models.OPENAI, Namespace: ns}
+		require.NoError(t, db.Create(l).Error)
+		return l
+	}
+	g, x, y := llm("Global", ""), llm("InX", "x"), llm("InY", "y")
+	cat := &models.Catalogue{Name: "All", LLMs: []models.LLM{*g, *x, *y}}
+	require.NoError(t, db.Create(cat).Error)
+	require.NoError(t, db.Create(&models.Group{Name: "Eng", Users: []models.User{*alice}, Catalogues: []models.Catalogue{*cat}}).Error)
+
+	preview := func(namespace string) map[string]bool {
+		t.Helper()
+		app := &models.App{Name: "agent " + namespace, Kind: models.AppKindAgent, Namespace: namespace, LLMs: []models.LLM{*g, *x, *y}}
+		require.NoError(t, db.Create(app).Error)
+		p, err := services.NewService(db).AppEffectivePermissions(app, alice.ID)
+		require.NoError(t, err)
+		require.False(t, p.Unrestricted)
+		out := map[string]bool{}
+		for _, perm := range p.Permissions {
+			out[perm.Name] = perm.Effective
+		}
+		return out
+	}
+	assert.Equal(t, map[string]bool{"Global": true, "InX": true, "InY": false}, preview("x"),
+		"an App in x: y's LLM is not effective, though alice's group serves it")
+	assert.Equal(t, map[string]bool{"Global": true, "InX": false, "InY": false}, preview(""),
+		"a global App: the global resources only")
+
+	// The same rule as the links x's edges are sent.
+	u, err := readUserLinkSources(db)
+	require.NoError(t, err)
+	links, err := namespaceUserLinks(db, "x", u)
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	assert.ElementsMatch(t, []uint32{uint32(g.ID), uint32(x.ID)}, links[0].Entitlements.LlmIds)
 }

@@ -196,6 +196,19 @@ func (s *Service) AppEffectivePermissions(app *models.App, userID uint) (*Effect
 	if err := s.DB.Select("id", "is_admin").First(&user, userID).Error; err != nil {
 		return nil, err
 	}
+	// Narrowed as the edges serving the App's namespace narrow the links
+	// they are sent. Conservative for a global App: every namespace's
+	// edges serve it, each narrowing to the global resources and its own,
+	// so one preview cannot be exact for all; narrowed to the global
+	// resources alone, it may understate what an edge of a namespace
+	// allows, but never promises what an edge refuses.
+	if !e.Unrestricted {
+		served, err := NamespaceServedResources(s.DB, app.Namespace)
+		if err != nil {
+			return nil, err
+		}
+		e = served.Narrow(e)
+	}
 	links, err := EdgeTokenUserLinks(s.DB, userID)
 	if err != nil {
 		return nil, err
@@ -256,4 +269,71 @@ func EdgeTokenUserLinks(db *gorm.DB, userIDs ...uint) ([]EdgeTokenUserLink, erro
 		}
 	}
 	return out, nil
+}
+
+// ServedResources is the IDs of the resources a namespace's edges serve,
+// by kind: the global ones and the namespace's own (NamespaceServedResources).
+type ServedResources struct {
+	llms, datasources, tools, modelRouters, semanticRouters map[uint]bool
+}
+
+// NamespaceServedResources is the resources the edges of a canonical
+// namespace serve: global ones (the empty namespace) and the namespace's
+// own; for the empty namespace, the global ones alone. It matches as for the
+// namespace's bindings and member Apps. It is the one rule for narrowing a
+// user's entitlements per namespace, used both for the links sent to edges
+// and for the delegation preview.
+func NamespaceServedResources(db *gorm.DB, namespace string) (*ServedResources, error) {
+	ids := func(model any) (map[uint]bool, error) {
+		var list []uint
+		if err := db.Model(model).Where("(namespace = '' OR namespace = ?)", namespace).Pluck("id", &list).Error; err != nil {
+			return nil, err
+		}
+		out := make(map[uint]bool, len(list))
+		for _, id := range list {
+			out[id] = true
+		}
+		return out, nil
+	}
+	out := &ServedResources{}
+	for _, k := range []struct {
+		model any
+		into  *map[uint]bool
+	}{
+		{&models.LLM{}, &out.llms}, {&models.Datasource{}, &out.datasources}, {&models.Tool{}, &out.tools},
+		{&models.ModelRouter{}, &out.modelRouters}, {&models.SemanticRouter{}, &out.semanticRouters},
+	} {
+		m, err := ids(k.model)
+		if err != nil {
+			return nil, err
+		}
+		*k.into = m
+	}
+	return out, nil
+}
+
+// Narrow is e with only the resources r serves. nil stays nil (entitled to
+// nothing), an unrestricted user stays so, and a nil r narrows nothing.
+// MCP servers are kept: the gateway does not serve them.
+func (r *ServedResources) Narrow(e *delegation.Entitlements) *delegation.Entitlements {
+	if r == nil || e == nil || e.Unrestricted {
+		return e
+	}
+	keep := func(ids []uint, served map[uint]bool) []uint {
+		var out []uint
+		for _, id := range ids {
+			if served[id] {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	return &delegation.Entitlements{
+		LLMs:            keep(e.LLMs, r.llms),
+		Datasources:     keep(e.Datasources, r.datasources),
+		Tools:           keep(e.Tools, r.tools),
+		ModelRouters:    keep(e.ModelRouters, r.modelRouters),
+		SemanticRouters: keep(e.SemanticRouters, r.semanticRouters),
+		MCPServers:      e.MCPServers,
+	}
 }
