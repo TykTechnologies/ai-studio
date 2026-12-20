@@ -200,10 +200,21 @@ func TestTokenUserLinksNotForUnlicensedNamespaces(t *testing.T) {
 	e, err := server.namespaceTokenState("team-a")
 	require.NoError(t, err)
 	assert.Len(t, e.links, 1)
+	// An agent App bound in team-b: withheld there, with its list's hash.
+	agent := &models.App{Name: "agent", IsActive: true, Namespace: "team-b", Kind: models.AppKindAgent, AgentStatus: models.AgentStatusActive}
+	require.NoError(t, db.Create(agent).Error)
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: agent.ID, IssuerID: issuer.ID, TenantID: "t", ClientID: "agent-cli", ApprovalStatus: models.TokenBindingApproved}).Error)
+	server.tokenBindingsChanged()
+	raw, err := server.readTokenState("team-b")
+	require.NoError(t, err)
+	require.NotEmpty(t, raw.agentApps, "the namespace has a bound agent App")
+
 	e, err = server.namespaceTokenState("team-b")
 	require.NoError(t, err)
 	assert.Empty(t, e.links)
 	assert.Equal(t, tokenbinding.UserLinksHash(nil), server.userLinksHash("team-b"))
+	assert.Empty(t, e.agentApps)
+	assert.Equal(t, tokenbinding.AgentStatusHash(nil), e.agentAppsHash, "the hash of the list sent, not the withheld one")
 }
 
 // TAS-84 znqr.25: the links are global (every namespace's edges see which

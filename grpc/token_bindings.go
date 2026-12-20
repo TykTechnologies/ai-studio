@@ -110,7 +110,9 @@ func (s *ControlServer) namespaceTokenState(namespace string) (cachedTokenBindin
 		return cachedTokenBindings{}, err
 	}
 	if !s.namespaceLicensed(ns) {
-		e.table, e.hash, e.agentApps = tokenbinding.Table{}, emptyTokenBindingsHash, nil
+		// The agent list's hash goes with it: the hash describes what is
+		// sent, so a change to the withheld list sends nothing.
+		e.table, e.hash, e.agentApps, e.agentAppsHash = tokenbinding.Table{}, emptyTokenBindingsHash, nil, tokenbinding.AgentStatusHash(nil)
 		e.links, e.linkHash = nil, emptyUserLinksHash
 	}
 	return e, nil

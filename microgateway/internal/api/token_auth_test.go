@@ -205,6 +205,45 @@ func TestPluginEndpoint_TokenAuth(t *testing.T) {
 	assert.Zero(t, pluginCalls)
 }
 
+// Through the Microgateway's own token-auth hook: on a custom endpoint, an
+// agent's token acting for a user (TAS-84 znqr.25) is refused with 403
+// subject_not_entitled, since the user's entitlements name no plugin
+// endpoints, and the plugin is not called; never served as the agent App's
+// own access. A user's own token is served as its member App, and the
+// agent's own token as the agent.
+func TestPluginEndpoint_TokenAuthDelegation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	endpointAppCache.set(7121, &pb.App{Id: 7121, Name: "agent", IsActive: true})
+	endpointAppCache.set(7122, &pb.App{Id: 7122, Name: "member", IsActive: true})
+	result := &tokenauth.Result{IssuerSlug: "idp", ClientID: "agent-cli", Subject: "alice"}
+	serve := func(auth *services.TokenAuthentication) (*httptest.ResponseRecorder, *endpointPluginManager) {
+		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{proxy.AuthTargetPlugin: {}}, auth: auth}
+		pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 35, PluginName: "tok-ep", RequireAuth: true}}
+		router := gin.New()
+		router.Any("/plugins/*path", handlePluginEndpoint(&RouterConfig{PluginManager: pm, TokenAuth: newTokenAuthHook(f)}))
+		req := httptest.NewRequest(http.MethodGet, "/plugins/tok-ep/things", nil)
+		req.Header.Set("Authorization", "Bearer "+testJWT)
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		return rr, pm
+	}
+
+	rr, pm := serve(&services.TokenAuthentication{AppID: 7121, Result: result, ForUserID: 42})
+	require.Equal(t, http.StatusForbidden, rr.Code, rr.Body.String())
+	assert.JSONEq(t, `{"error":"subject_not_entitled"}`, rr.Body.String())
+	assert.Nil(t, pm.got, "the plugin is not called")
+
+	rr, pm = serve(&services.TokenAuthentication{AppID: 7122, Result: result, UserID: 42})
+	require.Equal(t, http.StatusOK, rr.Code, "a user's own token: %s", rr.Body.String())
+	require.NotNil(t, pm.got)
+	assert.EqualValues(t, 7122, pm.got.App.Id)
+
+	rr, pm = serve(&services.TokenAuthentication{AppID: 7121, Result: result})
+	require.Equal(t, http.StatusOK, rr.Code, "the agent's own token: %s", rr.Body.String())
+	require.NotNil(t, pm.got)
+	assert.EqualValues(t, 7121, pm.got.App.Id)
+}
+
 // failingAppManagement answers GetApp with err.
 type failingAppManagement struct {
 	services.ManagementServiceInterface
