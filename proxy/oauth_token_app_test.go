@@ -47,6 +47,12 @@ func TestOAuthTokenAppRefusal(t *testing.T) {
 	assert.NotEmpty(t, edge.oauthTokenAppRefusal(&models.AccessToken{UserID: 2, ClientID: "unbound", Grant: models.AccessTokenGrantIDJAG}, agent), "unbound")
 	assert.NotEmpty(t, edge.oauthTokenAppRefusal(&models.AccessToken{UserID: 1, ClientID: "bound", Grant: "future_grant"}, agent), "unknown grant, even for the owner")
 	assert.NotEmpty(t, edge.oauthTokenAppRefusal(alicesConsent, agent))
+
+	// An agent its project owns is not its creator's: their consented
+	// token is refused for it.
+	pid := uint(3)
+	projectAgent := &models.App{ID: 9, UserID: 1, Kind: models.AppKindAgent, OwnerType: models.AppOwnerProject, ProjectID: &pid}
+	assert.NotEmpty(t, studio.oauthTokenAppRefusal(consented, projectAgent), "the project's App, not its creator's")
 }
 
 // TAS-84 znqr.39, through the credential validator: user A's ID-JAG token

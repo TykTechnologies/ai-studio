@@ -327,8 +327,10 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 		if !disabled {
 			return nil
 		}
+		// Only the Apps the user owns: an App its project owns keeps its
+		// key when the user who created it is disabled.
 		var userApps []models.App
-		if err := tx.Where("user_id = ?", id).Find(&userApps).Error; err != nil {
+		if err := tx.Scopes(models.UserOwnedApps(id)).Find(&userApps).Error; err != nil {
 			return fmt.Errorf("failed to find user's apps: %w", err)
 		}
 		for _, app := range userApps {
@@ -556,9 +558,10 @@ func (s *Service) DeleteUser(user *models.User) error {
 		return tx.Error
 	}
 
-	// Get all apps owned by this user and deactivate their credentials
+	// Get all apps owned by this user and deactivate their credentials. An
+	// App its project owns is not orphaned by its creator's deletion.
 	var userApps []models.App
-	if err := tx.Where("user_id = ?", user.ID).Find(&userApps).Error; err != nil {
+	if err := tx.Scopes(models.UserOwnedApps(user.ID)).Find(&userApps).Error; err != nil {
 		tx.Rollback()
 		return fmt.Errorf("failed to find user's apps: %w", err)
 	}

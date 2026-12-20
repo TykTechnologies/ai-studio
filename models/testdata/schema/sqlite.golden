@@ -2003,6 +2003,7 @@ TABLE project_invites
 TABLE project_members
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `project_id` integer NOT NULL
+  column `kind` text NOT NULL DEFAULT "user"
   column `user_id` integer NOT NULL
   column `status` text NOT NULL DEFAULT "active"
   column `allocation` real
@@ -2013,8 +2014,10 @@ TABLE project_members
   column `created_at` datetime
   column `updated_at` datetime
   index CREATE INDEX `idx_project_members_app_id` ON `project_members`(`app_id`)
+  index CREATE INDEX `idx_project_members_project_id` ON `project_members`(`project_id`)
   index CREATE INDEX `idx_project_members_user_id` ON `project_members`(`user_id`)
-  index CREATE UNIQUE INDEX `idx_project_members_unique` ON `project_members`(`project_id`,`user_id`)
+  index CREATE UNIQUE INDEX idx_project_members_agent ON project_members (project_id, app_id) WHERE kind = 'agent'
+  index CREATE UNIQUE INDEX idx_project_members_user ON project_members (project_id, user_id) WHERE kind = 'user'
 TABLE project_roles
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `project_id` integer NOT NULL

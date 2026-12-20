@@ -26495,7 +26495,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Every membership (active, suspended, removed) with the effective allocation, whether it is the project's default, and when the member's key was last used. Enterprise.",
+                "description": "Every user membership (active, suspended, removed; agents are listed by GET /projects/{id}/members/agents) with the effective allocation, whether it is the project's default, and when the member's key was last used. Enterprise.",
                 "produces": [
                     "application/json"
                 ],
@@ -26527,6 +26527,242 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/members/agents": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Every agent membership (active, suspended, removed): the agent App (app_id, name, agent_type, agent_status), the effective allocation and whether it is the project's default. Users are listed by GET /projects/{id}/members. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "List a project's agent members",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectAgentMembersBody"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Creates an agent App (kind agent, owned by the project) with the project's assets, the allocation (or the project's default) as its budget and the project's period, and makes it a member. Add identity bindings with POST /apps/{app_id}/bindings. An allocation needs a Project Lead or projects write. Enterprise.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Add an agent member to a project",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Agent",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectAgentMemberInputBody"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectAgentMemberBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/projects/{id}/members/agents/{app_id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The agent App is revoked (final) and its key switched off; the App and its history stay for reports. Enterprise.",
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Remove a project's agent member",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Agent App ID",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "status suspends (the agent's status becomes suspended and its key stops working) or reactivates an agent member; allocation sets its own allocation and use_default drops it. A member's allocation needs a Project Lead or projects write. Enterprise.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "projects"
+                ],
+                "summary": "Change a project's agent member",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Agent App ID",
+                        "name": "app_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Change",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectMemberUpdateBody"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ProjectAgentMemberBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -44155,6 +44391,33 @@ const docTemplate = `{
                 }
             }
         },
+        "api.ProjectAgentMemberBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/projects.AgentMember"
+                }
+            }
+        },
+        "api.ProjectAgentMemberInputBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/projects.AgentMemberInput"
+                }
+            }
+        },
+        "api.ProjectAgentMembersBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/projects.AgentMember"
+                    }
+                }
+            }
+        },
         "api.ProjectAssetImpactBody": {
             "type": "object",
             "properties": {
@@ -51535,6 +51798,87 @@ const docTemplate = `{
                 }
             }
         },
+        "projects.AgentMember": {
+            "type": "object",
+            "properties": {
+                "agent_status": {
+                    "type": "string"
+                },
+                "agent_type": {
+                    "type": "string"
+                },
+                "allocation": {
+                    "description": "Allocation overrides the project's DefaultMemberAllocation for this\nmember; nil follows the default.",
+                    "type": "number"
+                },
+                "app_id": {
+                    "description": "AppID is the member App, created on joining.",
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "effective_allocation": {
+                    "description": "EffectiveAllocation is the allocation applied as the agent App's\nmonthly budget (nil: no limit).",
+                    "type": "number"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "invited_by": {
+                    "type": "integer"
+                },
+                "joined_at": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name, AgentType and AgentStatus are the agent App's.",
+                    "type": "string"
+                },
+                "on_default": {
+                    "description": "OnDefault: the member follows the project's default allocation.",
+                    "type": "boolean"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "removed_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "projects.AgentMemberInput": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "description": "AgentType and MinAssurance are the agent App's (see models.App).",
+                    "type": "string"
+                },
+                "allocation": {
+                    "description": "Allocation overrides the project's DefaultMemberAllocation.",
+                    "type": "number"
+                },
+                "min_assurance": {
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name is the agent App's name (required).",
+                    "type": "string"
+                }
+            }
+        },
         "projects.Asset": {
             "type": "object",
             "properties": {
@@ -51746,6 +52090,9 @@ const docTemplate = `{
                 "key_last_used_at": {
                     "type": "string"
                 },
+                "kind": {
+                    "type": "string"
+                },
                 "name": {
                     "type": "string"
                 },
@@ -51783,6 +52130,10 @@ const docTemplate = `{
                 "email": {
                     "type": "string"
                 },
+                "kind": {
+                    "description": "Kind is user or agent (models.ProjectMemberKind*); an agent member\nhas no user (UserID 0) and its Name is its agent App's.",
+                    "type": "string"
+                },
                 "member_usage": {
                     "description": "MemberUsage is Spent as a percent of Allocation (0 without one).",
                     "type": "number"
@@ -51815,6 +52166,10 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "email": {
+                    "type": "string"
+                },
+                "kind": {
+                    "description": "Kind is user or agent (models.ProjectMemberKind*); an agent member\nhas no user (UserID 0) and its Name is its agent App's.",
                     "type": "string"
                 },
                 "member_usage": {

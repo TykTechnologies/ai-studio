@@ -1346,7 +1346,7 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 		Valid:     true,
 		AppId:     uint32(app.ID),
 		AppName:   app.Name,
-		UserId:    uint32(app.UserID), // Owner user ID for analytics tracking
+		UserId:    uint32(app.OwnerUserID()), // Owner user ID: none for an App its project owns
 		Scopes:    []string{},         // AI Studio doesn't use scopes like microgateway
 		ExpiresAt: nil,                // AI Studio credentials don't expire
 	}
@@ -2254,7 +2254,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			BudgetPeriod:        app.BudgetPeriod,
 			Metadata:            metadataJSON,
 			Namespace:           app.Namespace,
-			UserId:              uint32(app.UserID), // Owner user ID for analytics tracking
+			UserId:              uint32(app.OwnerUserID()), // Owner user ID: none for an App its project owns (models.App.OwnerUserID)
 			LlmIds:              llmIDs,
 			ToolIds:             toolIDs,
 			DatasourceIds:       datasourceIDs,
@@ -3790,7 +3790,7 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		BudgetPeriod:       app.BudgetPeriod,
 		Metadata:           metadataJSON,
 		Namespace:          app.Namespace,
-		UserId:             uint32(app.UserID), // Owner user ID for analytics tracking
+		UserId:             uint32(app.OwnerUserID()), // Owner user ID: none for an App its project owns (models.App.OwnerUserID)
 		LlmIds:             llmIDs,
 		ToolIds:            toolIDs,
 		DatasourceIds:      datasourceIDs,

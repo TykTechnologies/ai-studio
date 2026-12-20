@@ -1307,7 +1307,7 @@ func (a *API) getBudgetUsageForApp(c *gin.Context) {
 		})
 		return
 	}
-	if app.UserID != u.ID && !authz.Can(c, authz.Read("analytics")) {
+	if !app.OwnedBy(u.ID) && !authz.Can(c, authz.Read("analytics")) {
 		c.JSON(http.StatusForbidden, models.ErrorResponse{
 			Errors: []struct {
 				Title  string `json:"title"`

@@ -342,7 +342,9 @@ func usersWithMemberApp(db *gorm.DB, namespace string, userIDs []uint) (map[uint
 		end := min(start+500, len(userIDs))
 		var ids []uint
 		if err := db.Model(&models.App{}).Distinct("user_id").
-			Where("managed_by_project = ? AND user_id IN ?", true, userIDs[start:end]).
+			// Not an App its project owns: its user_id records only its
+			// creator (models.App.OwnerUserID).
+			Where("managed_by_project = ? AND owner_type <> ? AND user_id IN ?", true, models.AppOwnerProject, userIDs[start:end]).
 			Where("(namespace = '' OR namespace = ?)", namespace).
 			Pluck("user_id", &ids).Error; err != nil {
 			return nil, err
@@ -426,7 +428,9 @@ func liveTokenBindings(db *gorm.DB, namespace string, only ...tokenbinding.Key) 
 	q := db.Model(&models.AppTokenBinding{}).
 		Joins("JOIN apps ON apps.id = app_token_bindings.app_id AND apps.deleted_at IS NULL").
 		Joins("JOIN token_issuers ON token_issuers.id = app_token_bindings.issuer_id").
-		Joins("LEFT JOIN users ON users.id = apps.user_id AND users.deleted_at IS NULL").
+		// The App's owner: none for an App its project owns, whose user_id
+		// only records its creator (models.App.OwnerUserID).
+		Joins("LEFT JOIN users ON users.id = apps.user_id AND apps.owner_type <> ? AND users.deleted_at IS NULL", models.AppOwnerProject).
 		Where("app_token_bindings.kind = ? AND app_token_bindings.approval_status = ? AND apps.is_active = ? AND token_issuers.enabled = ?", models.AppBindingTokenClient, models.TokenBindingApproved, true, true).
 		Where("(users.id IS NULL OR users.disabled = ?)", false).
 		// A suspended or revoked agent App is not served (models.App.AgentUsable).

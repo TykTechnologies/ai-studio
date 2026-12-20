@@ -1254,7 +1254,7 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 			return
 		}
 
-		if appModel.UserID != currentUser.ID {
+		if !appModel.OwnedBy(currentUser.ID) {
 			log.Printf("User %d trying to use app %d owned by user %d", currentUser.ID, input.SelectedAppID, appModel.UserID)
 			qParams.Set("error", "access_denied")
 			qParams.Set("error_description", "You don't have permission to use this app.")
@@ -1624,7 +1624,7 @@ func (a *API) checkOAuthGrantApp(appID *uint, userID uint, clientID string) (int
 		log.Printf("Token endpoint: Failed to fetch app %d: %v", *appID, err)
 		return http.StatusInternalServerError, &OAuthErrorResponse{Error: "server_error", ErrorDescription: "Failed to retrieve the selected app."}
 	}
-	if appModel.UserID != userID {
+	if !appModel.OwnedBy(userID) {
 		log.Printf("Token endpoint: App %d ownership mismatch for user %d", *appID, userID)
 		return http.StatusBadRequest, &OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "App ownership mismatch."}
 	}
