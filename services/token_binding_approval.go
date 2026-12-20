@@ -245,7 +245,9 @@ func tokenClientFlagged(app *models.App) bool {
 // rejectPendingAgentMember rejects a pending agent member: the projects
 // service removes the membership and keeps the binding as rejected (one
 // transaction), then revokes its App, so the client is refused and not
-// provisioned again. Removing the rejected binding (DELETE
+// provisioned again. If the revocation failed, the member is still listed
+// as awaiting approval, and rejecting it again retries the revocation;
+// the flag is cleared once it succeeded. Removing the rejected binding (DELETE
 // /apps/{id}/token-binding) lets the client be provisioned anew, as a new
 // pending agent member; the revoked App stays with the project's history.
 func (s *Service) rejectPendingAgentMember(pm projects.PendingAgentMembers, appID, userID uint) error {

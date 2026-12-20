@@ -374,7 +374,12 @@ const (
 	//     reader refuses whatever the membership says; older code treats the
 	//     unknown status only as "not removed" (lookups, allocation sums,
 	//     budget sync), never as active, and its asset fan-out takes active
-	//     and suspended members only.
+	//     and suspended members only. Older code also provisions from a
+	//     project mapping as from any other (an App cloned from its
+	//     template), so a project mapping is stored with require_approval
+	//     true: that App awaits approval too. The window left is an admin
+	//     editing the mapping in an older UI during a rollback, who can set
+	//     it false; that takes an admin's action, so it is accepted.
 	SchemaVersion          = 78
 	MinReaderSchemaVersion = 77
 )

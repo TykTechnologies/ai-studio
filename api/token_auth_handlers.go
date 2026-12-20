@@ -484,7 +484,8 @@ type TokenAuthTemplateMappingInput struct {
 	TemplateAppID uint   `json:"template_app_id"`
 	Description   string `json:"description"`
 	// RequireApproval overrides the settings' require_approval; null
-	// follows it.
+	// follows it. A mapping with a project_id is stored true: its clients
+	// always await approval.
 	RequireApproval *bool `json:"require_approval"`
 	// ProjectID, when set, makes an unknown client matching this mapping
 	// join that project as an agent member awaiting approval, with the

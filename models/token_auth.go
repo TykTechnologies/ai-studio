@@ -539,7 +539,8 @@ type TokenAuthTemplateMapping struct {
 	TemplateAppID uint   `json:"template_app_id" gorm:"not null;index"`
 	Description   string `json:"description" gorm:"type:text"`
 	// RequireApproval overrides TokenAuthSettings.RequireApproval for Apps
-	// provisioned through this mapping; nil follows it.
+	// provisioned through this mapping; nil follows it. A project mapping
+	// is always stored true (its clients always await approval).
 	RequireApproval *bool `json:"require_approval"`
 	// ProjectID, when set, makes an unknown client matching this mapping
 	// join that project as an agent member awaiting approval (Enterprise,
