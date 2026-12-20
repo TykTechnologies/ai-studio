@@ -94,6 +94,14 @@ func TestAppEffectivePermissionsAPI(t *testing.T) {
 		assert.Equal(t, want, code, "%s: %s", bad, body)
 	}
 
+	// An App that is not an agent acts for no user: its tokens are served
+	// as the App, with its grants.
+	plain := &models.App{Name: "plain", UserID: admin.ID, LLMs: []models.LLM{*fast}}
+	require.NoError(t, db.Create(plain).Error)
+	code, body = get(admin, fmt.Sprintf("/api/v1/apps/%d/effective-permissions?user_id=%d", plain.ID, member.ID))
+	assert.Equal(t, http.StatusBadRequest, code, string(body))
+	assert.Contains(t, string(body), "app_not_agent")
+
 	// apps:read without users:read: the user's entitlements are not shown.
 	f := &workspaceFixture{api: api, db: db}
 	g := authz.GlobalGrants(authz.NewSet(authz.Read("apps")))

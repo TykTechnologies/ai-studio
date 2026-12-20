@@ -15112,7 +15112,9 @@ paths:
         the App''s grants apply as they are. linked is false when the user has no
         token identity, or the App''s namespace is not licensed (its edges are sent
         no token identities): a Microgateway then refuses agent tokens for the user
-        (subject_not_provisioned). Needs users:read as well as apps:read.'
+        (subject_not_provisioned). Agent Apps only: any other App is answered 400
+        app_not_agent (its tokens are served as the App, with its grants). Needs users:read
+        as well as apps:read.'
       parameters:
       - description: App ID
         in: path
