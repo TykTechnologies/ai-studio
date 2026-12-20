@@ -178,7 +178,8 @@ type EffectivePermissions struct {
 	// Admin: the user is an admin, unrestricted whatever their groups.
 	Admin bool `json:"admin"`
 	// Linked: the user has a token identity an edge can resolve, by the
-	// rule the links sent to edges follow (EdgeTokenUserLinks). A
+	// rule the links sent to edges follow (EdgeTokenUserLinks), and the
+	// App's namespace is licensed (its edges are sent links at all). A
 	// Microgateway refuses an agent token for a user without one
 	// (subject_not_provisioned) whatever the permissions.
 	Linked      bool                    `json:"linked"`
@@ -213,7 +214,10 @@ func (s *Service) AppEffectivePermissions(app *models.App, userID uint) (*Effect
 	if err != nil {
 		return nil, err
 	}
-	return &EffectivePermissions{AppID: app.ID, UserID: userID, Unrestricted: e.Unrestricted, Admin: user.IsAdmin, Linked: len(links) > 0,
+	// The edges of an unlicensed namespace are sent no links (nor any
+	// configuration), so none of them resolves the user.
+	linked := len(links) > 0 && s.EntitlementsService().IsNamespaceLicensed(s.DB, models.CanonicalNamespace(app.Namespace))
+	return &EffectivePermissions{AppID: app.ID, UserID: userID, Unrestricted: e.Unrestricted, Admin: user.IsAdmin, Linked: linked,
 		Permissions: delegation.Preview(GrantedResources(app), e)}, nil
 }
 

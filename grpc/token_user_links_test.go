@@ -426,3 +426,29 @@ func TestPreviewNarrowedAsTheEdges(t *testing.T) {
 	require.Len(t, links, 1)
 	assert.ElementsMatch(t, []uint32{uint32(g.ID), uint32(x.ID)}, links[0].Entitlements.LlmIds)
 }
+
+// The preview's linked follows the edges: an unlicensed namespace's edges
+// are sent no links, so a user is not linked for an App there.
+func TestPreviewNotLinkedInUnlicensedNamespace(t *testing.T) {
+	server, db, ent := licensedTestServerWith(t, 1)
+	t.Cleanup(server.Stop)
+	issuer := bindingIssuer(t, db)
+	alice := linkUser(t, db, issuer, "alice@example.test", "00u-alice")
+	admitted, err := ent.AdmitNamespace(db, "team-a")
+	require.NoError(t, err)
+	require.True(t, admitted)
+	require.False(t, server.namespaceLicensed("team-b"))
+	svc := services.NewService(db)
+	svc.Entitlements = ent
+
+	for ns, want := range map[string]bool{"": true, "team-a": true, "team-b": false} {
+		app := &models.App{Name: "agent " + ns, Kind: models.AppKindAgent, Namespace: ns}
+		require.NoError(t, db.Create(app).Error)
+		p, err := svc.AppEffectivePermissions(app, alice.ID)
+		require.NoError(t, err)
+		assert.Equal(t, want, p.Linked, "namespace %q", ns)
+		e, err := server.namespaceTokenState(ns)
+		require.NoError(t, err)
+		assert.Equal(t, want, len(e.links) > 0, "the edges of %q agree", ns)
+	}
+}

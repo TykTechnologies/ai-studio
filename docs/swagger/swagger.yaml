@@ -10763,7 +10763,9 @@ definitions:
         type: integer
       linked:
         description: |-
-          Linked: the user has a token identity an edge can resolve. A
+          Linked: the user has a token identity an edge can resolve, by the
+          rule the links sent to edges follow (EdgeTokenUserLinks), and the
+          App's namespace is licensed (its edges are sent links at all). A
           Microgateway refuses an agent token for a user without one
           (subject_not_provisioned) whatever the permissions.
         type: boolean
@@ -15108,8 +15110,9 @@ paths:
         rungs. In the Community Edition there is no group filtering, and an admin
         is entitled to everything (admin); either way the user is unrestricted and
         the App''s grants apply as they are. linked is false when the user has no
-        token identity: a Microgateway then refuses agent tokens for the user (subject_not_provisioned).
-        Needs users:read as well as apps:read.'
+        token identity, or the App''s namespace is not licensed (its edges are sent
+        no token identities): a Microgateway then refuses agent tokens for the user
+        (subject_not_provisioned). Needs users:read as well as apps:read.'
       parameters:
       - description: App ID
         in: path

@@ -3577,8 +3577,17 @@ var tokenBindingTopics = []string{
 // entitlements (TAS-84 znqr.25), so a group, its members or catalogues, or
 // a catalogue's contents changing reaches edges within the push. No table
 // depends on them. TopicEntitlementsChanged is subscribed to on its own
-// (entitlementsRecheck).
-var userLinksTopics = []string{services.TopicGroupCreated, services.TopicGroupUpdated, services.TopicGroupDeleted}
+// (entitlementsRecheck). The entitlements are narrowed to the resources
+// each namespace serves (services.NamespaceServedResources), so a resource
+// created, moved to another namespace or deleted is one too.
+var userLinksTopics = []string{
+	services.TopicGroupCreated, services.TopicGroupUpdated, services.TopicGroupDeleted,
+	topicLLMCreated, topicLLMUpdated, topicLLMDeleted,
+	topicToolCreated, topicToolUpdated, topicToolDeleted,
+	services.TopicDatasourceCreated, services.TopicDatasourceUpdated, services.TopicDatasourceDeleted,
+	topicModelRouterCreated, topicModelRouterUpdated, topicModelRouterDeleted,
+	topicSemanticRouterCreated, topicSemanticRouterUpdated, topicSemanticRouterDeleted,
+}
 
 // entitlementsRechecks are when, after the last TopicEntitlementsChanged of
 // a burst, the token binding tables are read and pushed again: the event is

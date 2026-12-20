@@ -281,3 +281,69 @@ func TestEntitlementBurstReadsUsersOnly(t *testing.T) {
 	read()
 	assert.Greater(t, tables.Load(), t0, "a binding change reads the tables")
 }
+
+// The links' entitlements are narrowed to the resources a namespace
+// serves, so a resource created, moved to another namespace or deleted
+// reaches the links at its event, not at the cache's max age; the tables
+// are not read again.
+func TestResourceChangesRereadTheLinks(t *testing.T) {
+	db := setupTestDB(t)
+	server := tokenAuthServer(t, db)
+	t.Cleanup(server.Stop)
+	issuer := bindingIssuer(t, db)
+	alice := linkUser(t, db, issuer, "alice@example.test", "00u-alice")
+	publish := func(topic string) {
+		t.Helper()
+		ev, err := eventbridge.NewEvent(topic, "control", eventbridge.DirLocal, map[string]any{})
+		require.NoError(t, err)
+		server.eventBus.Publish(ev)
+	}
+
+	t.Run("every resource's events drop the links, and only them", func(t *testing.T) {
+		for _, topic := range userLinksTopics {
+			_, err := server.readTokenState("x")
+			require.NoError(t, err)
+			publish(topic)
+			require.Eventually(t, func() bool {
+				c := &server.tokenBindingTables
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				_, links := c.links["x"]
+				_, table := c.tables["x"]
+				return !links && table
+			}, 5*time.Second, 10*time.Millisecond, "%s drops the links and keeps the table", topic)
+		}
+	})
+
+	t.Run("a resource moved away or deleted", func(t *testing.T) {
+		if !group_access.IsFilteringEnabled() {
+			t.Skip("group filtering is an Enterprise feature; in CE every user is unrestricted")
+		}
+		llm := &models.LLM{Name: "InX", Vendor: models.OPENAI, Namespace: "x"}
+		require.NoError(t, db.Create(llm).Error)
+		cat := &models.Catalogue{Name: "All", LLMs: []models.LLM{*llm}}
+		require.NoError(t, db.Create(cat).Error)
+		require.NoError(t, db.Create(&models.Group{Name: "Eng", Users: []models.User{*alice}, Catalogues: []models.Catalogue{*cat}}).Error)
+		server.userLinksChanged()
+		llms := func() []uint32 {
+			t.Helper()
+			e, err := server.readTokenState("x")
+			require.NoError(t, err)
+			require.Len(t, e.links, 1)
+			return e.links[0].GetEntitlements().GetLlmIds()
+		}
+		require.Equal(t, []uint32{uint32(llm.ID)}, llms())
+
+		require.NoError(t, db.Model(llm).Update("namespace", "y").Error)
+		assert.Equal(t, []uint32{uint32(llm.ID)}, llms(), "no event yet: the cached links")
+		publish(topicLLMUpdated)
+		require.Eventually(t, func() bool { return len(llms()) == 0 }, 5*time.Second, 10*time.Millisecond, "moved away: not sent to x")
+
+		require.NoError(t, db.Model(llm).Update("namespace", "x").Error)
+		publish(topicLLMUpdated)
+		require.Eventually(t, func() bool { return len(llms()) == 1 }, 5*time.Second, 10*time.Millisecond, "moved back")
+		require.NoError(t, db.Delete(llm).Error)
+		publish(topicLLMDeleted)
+		require.Eventually(t, func() bool { return len(llms()) == 0 }, 5*time.Second, 10*time.Millisecond, "deleted")
+	})
+}

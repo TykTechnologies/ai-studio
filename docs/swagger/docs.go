@@ -4421,7 +4421,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "What an agent of the App, acting for the user, may reach at the gateway: each LLM, router, data source, tool and MCP server the App is granted, whether the user is entitled to it through their groups' catalogues, and whether it is effective (both). The gateway enforces the same rule: a request for a resource that is not effective is refused with 403 subject_not_entitled. A router both hold reaches its LLMs, and an LLM both may use reaches its failover rungs. In the Community Edition there is no group filtering, and an admin is entitled to everything (admin); either way the user is unrestricted and the App's grants apply as they are. linked is false when the user has no token identity: a Microgateway then refuses agent tokens for the user (subject_not_provisioned). Needs users:read as well as apps:read.",
+                "description": "What an agent of the App, acting for the user, may reach at the gateway: each LLM, router, data source, tool and MCP server the App is granted, whether the user is entitled to it through their groups' catalogues, and whether it is effective (both). The gateway enforces the same rule: a request for a resource that is not effective is refused with 403 subject_not_entitled. A router both hold reaches its LLMs, and an LLM both may use reaches its failover rungs. In the Community Edition there is no group filtering, and an admin is entitled to everything (admin); either way the user is unrestricted and the App's grants apply as they are. linked is false when the user has no token identity, or the App's namespace is not licensed (its edges are sent no token identities): a Microgateway then refuses agent tokens for the user (subject_not_provisioned). Needs users:read as well as apps:read.",
                 "produces": [
                     "application/json"
                 ],
@@ -53229,7 +53229,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "linked": {
-                    "description": "Linked: the user has a token identity an edge can resolve. A\nMicrogateway refuses an agent token for a user without one\n(subject_not_provisioned) whatever the permissions.",
+                    "description": "Linked: the user has a token identity an edge can resolve, by the\nrule the links sent to edges follow (EdgeTokenUserLinks), and the\nApp's namespace is licensed (its edges are sent links at all). A\nMicrogateway refuses an agent token for a user without one\n(subject_not_provisioned) whatever the permissions.",
                     "type": "boolean"
                 },
                 "permissions": {
