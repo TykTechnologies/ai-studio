@@ -144,6 +144,14 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 		for _, id := range msg.AgentApps {
 			s.agentApps[id] = true
 		}
+		// A resolved client's App is the hub's to say once a binding to
+		// it is in the table: the list decides from then on, so a demoted
+		// App stops being an agent.
+		if len(s.resolvedAgents) > 0 {
+			for _, app := range next {
+				delete(s.resolvedAgents, app)
+			}
+		}
 	}
 	agents := make(map[uint32]bool, len(s.agentApps))
 	for id := range s.agentApps {
@@ -155,7 +163,15 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 	if msg.Full || s.unstored {
 		err = s.db.Transaction(func(tx *gorm.DB) error { return replaceTokenBindings(tx, next, agents) })
 	} else {
-		err = s.db.Transaction(func(tx *gorm.DB) error { return writeTokenBindingDelta(tx, msg, agents) })
+		err = s.db.Transaction(func(tx *gorm.DB) error {
+			if err := writeTokenBindingDelta(tx, msg, agents); err != nil {
+				return err
+			}
+			if msg.AgentAppsSet {
+				return storeAgentFlags(tx, agents)
+			}
+			return nil
+		})
 	}
 	s.unstored = err != nil
 	if err = database.NoteWrite(database.WriteConfiguration, err); err != nil {
@@ -177,6 +193,27 @@ func replaceTokenBindings(tx *gorm.DB, t tokenbinding.Table, agents map[uint32]b
 		rows = append(rows, database.TokenBinding{IssuerID: k.IssuerID, TenantID: k.TenantID, ClientID: k.ClientID, AppID: app, Agent: agents[app]})
 	}
 	return tx.CreateInBatches(rows, 100).Error
+}
+
+// storeAgentFlags stores the agent flag of every stored row from agents:
+// a message whose only change is the agent list (an App made an agent, or
+// no longer one) changes no rows, and a restart must load the list it set.
+func storeAgentFlags(tx *gorm.DB, agents map[uint32]bool) error {
+	ids := make([]uint32, 0, len(agents))
+	for id := range agents {
+		ids = append(ids, id)
+	}
+	q := tx.Model(&database.TokenBinding{}).Where("agent = ?", true)
+	if len(ids) > 0 {
+		q = q.Where("app_id NOT IN ?", ids)
+	}
+	if err := q.Update("agent", false).Error; err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return tx.Model(&database.TokenBinding{}).Where("agent = ? AND app_id IN ?", false, ids).Update("agent", true).Error
 }
 
 // writeTokenBindingDelta stores a delta's removed and changed rows.

@@ -19,6 +19,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // agentUserLink links subject to user with the given entitlements and no
@@ -199,10 +200,54 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	require.NoError(t, restarted.Apply(same))
 	assert.False(t, restarted.AgentApp(20), "no longer listed: no longer an agent")
 
+	// A message whose only change is the list is stored too: a restart
+	// loads the list the hub last sent, both ways.
+	var agentRows int64
+	require.NoError(t, db.Model(&database.TokenBinding{}).Where("agent = ?", true).Count(&agentRows).Error)
+	assert.Zero(t, agentRows, "the demotion is stored")
+	assert.False(t, mustReload(t, db).AgentApp(20), "after a restart: still not an agent")
+	promote := tokenbinding.Delta(restarted.table, restarted.Hash(), restarted.table)
+	promote.AgentApps, promote.AgentAppsSet = []uint32{20}, true
+	require.NoError(t, restarted.Apply(promote))
+	assert.True(t, mustReload(t, db).AgentApp(20), "after a restart: an agent again")
+	// app-cli back to App 21 first, so both Apps have rows.
+	back := tokenbinding.Delta(restarted.table, restarted.Hash(), tokenbinding.Table{
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}:   20,
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli-2"}: 20,
+		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:     21,
+	})
+	back.AgentApps, back.AgentAppsSet = []uint32{20}, true
+	require.NoError(t, restarted.Apply(back))
+	swap := tokenbinding.Delta(restarted.table, restarted.Hash(), restarted.table)
+	swap.AgentApps, swap.AgentAppsSet = []uint32{21}, true
+	require.NoError(t, restarted.Apply(swap))
+	swapped := mustReload(t, db)
+	assert.False(t, swapped.AgentApp(20), "one agent demoted")
+	assert.True(t, swapped.AgentApp(21), "another made one")
+
 	fresh := &TokenBindingStore{db: db}
 	assert.False(t, fresh.AgentApp(30))
 	fresh.noteAgentApp(30)
 	assert.True(t, fresh.AgentApp(30), "a client the hub resolved to an agent App")
+
+	// Once the resolved client's binding is in the table, the hub's list
+	// decides: an App it no longer lists is no longer an agent.
+	resolved, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	resolved.noteAgentApp(20)
+	resolved.noteAgentApp(30)
+	unlisted := tokenbinding.Delta(resolved.table, resolved.Hash(), resolved.table)
+	unlisted.AgentApps, unlisted.AgentAppsSet = nil, true
+	require.NoError(t, resolved.Apply(unlisted))
+	assert.False(t, resolved.AgentApp(20), "its binding arrived: the list decides")
+	assert.True(t, resolved.AgentApp(30), "no binding yet: the hub's answer holds")
+}
+
+func mustReload(t *testing.T, db *gorm.DB) *TokenBindingStore {
+	t.Helper()
+	s, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	return s
 }
 
 // Entitlements fail closed on the edge: stored ones that do not decode
