@@ -300,7 +300,16 @@ func TestResourceChangesRereadTheLinks(t *testing.T) {
 	}
 
 	t.Run("every resource's events drop the links, and only them", func(t *testing.T) {
-		for _, topic := range userLinksTopics {
+		// Spelled out, not userLinksTopics: a topic left out of the list
+		// fails here.
+		for _, topic := range []string{
+			"system.group.created", "system.group.updated", "system.group.deleted",
+			"system.llm.created", "system.llm.updated", "system.llm.deleted",
+			"system.tool.created", "system.tool.updated", "system.tool.deleted",
+			"system.datasource.created", "system.datasource.updated", "system.datasource.deleted",
+			"system.model_router.created", "system.model_router.updated", "system.model_router.deleted",
+			"system.semantic_router.created", "system.semantic_router.updated", "system.semantic_router.deleted",
+		} {
 			_, err := server.readTokenState("x")
 			require.NoError(t, err)
 			publish(topic)
