@@ -99,3 +99,33 @@ func TestDelegationEntitlements(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, !group_access.IsFilteringEnabled(), one.Unrestricted, "the edition decides")
 }
+
+// Narrow keeps a restricted user's MCP servers: the gateway does not serve
+// MCP servers, so no namespace's edges narrow them, and the preview (which
+// narrows every restricted user to the App's namespace) still shows the
+// user's MCP server grants as effective. The other kinds keep only the
+// served IDs.
+func TestServedResourcesNarrowKeepsMCPServers(t *testing.T) {
+	served := &ServedResources{llms: map[uint]bool{1: true}, datasources: map[uint]bool{}, tools: map[uint]bool{3: true},
+		modelRouters: map[uint]bool{}, semanticRouters: map[uint]bool{}}
+	e := &delegation.Entitlements{LLMs: []uint{1, 2}, Tools: []uint{3, 4}, MCPServers: []uint{7}}
+	got := served.Narrow(e)
+	assert.Equal(t, []uint{1}, got.LLMs)
+	assert.Equal(t, []uint{3}, got.Tools)
+	assert.Equal(t, []uint{7}, got.MCPServers, "MCP servers are not narrowed")
+
+	perms := delegation.Preview([]delegation.Resource{
+		{Kind: delegation.KindMCPServer, ID: 7, Name: "docs-mcp"},
+		{Kind: delegation.KindLLM, ID: 2, Name: "other-namespace-llm"},
+	}, got.Normalize())
+	effective := map[string]bool{}
+	for _, p := range perms {
+		effective[p.Name] = p.Effective
+	}
+	assert.Equal(t, map[string]bool{"docs-mcp": true, "other-namespace-llm": false}, effective)
+
+	assert.Same(t, e, (*ServedResources)(nil).Narrow(e), "nothing served to narrow by: unchanged")
+	assert.Nil(t, served.Narrow(nil), "entitled to nothing stays so")
+	u := delegation.Unrestricted()
+	assert.Same(t, u, served.Narrow(u), "an unrestricted user stays so")
+}
