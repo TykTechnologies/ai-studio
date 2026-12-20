@@ -224,6 +224,7 @@ type ProvisionTokenClientResponse struct {
 	AppId         uint32                              `protobuf:"varint,2,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
 	App           *AppConfig                          `protobuf:"bytes,3,opt,name=app,proto3" json:"app,omitempty"`
 	Reason        string                              `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"` // for the edge's log
+	Agent         bool                                `protobuf:"varint,5,opt,name=agent,proto3" json:"agent,omitempty"`  // READY: app is an agent App (TAS-84 znqr.25)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -284,6 +285,13 @@ func (x *ProvisionTokenClientResponse) GetReason() string {
 		return x.Reason
 	}
 	return ""
+}
+
+func (x *ProvisionTokenClientResponse) GetAgent() bool {
+	if x != nil {
+		return x.Agent
+	}
+	return false
 }
 
 // EdgeRegistrationRequest is sent when an edge instance connects
@@ -1269,8 +1277,16 @@ type TokenBindingTable struct {
 	// absent from a delta otherwise, and the edge keeps what it holds. Not
 	// part of hash (user_links_hash on the heartbeat covers it), so older
 	// edges ignore it.
-	UserLinks     []*TokenUserLink `protobuf:"bytes,8,rep,name=user_links,json=userLinks,proto3" json:"user_links,omitempty"`
-	UserLinksSet  bool             `protobuf:"varint,9,opt,name=user_links_set,json=userLinksSet,proto3" json:"user_links_set,omitempty"`
+	UserLinks    []*TokenUserLink `protobuf:"bytes,8,rep,name=user_links,json=userLinks,proto3" json:"user_links,omitempty"`
+	UserLinksSet bool             `protobuf:"varint,9,opt,name=user_links_set,json=userLinksSet,proto3" json:"user_links_set,omitempty"`
+	// The bound Apps that are agents (TAS-84 znqr.25), the whole list on
+	// every full table and delta (agent_apps_set): an edge narrows an agent
+	// App's token acting for a user from the binding itself, never waiting
+	// for the snapshot that lists the agent. An App's kind never changes,
+	// so the list changes only with the bindings: hash, which changes with
+	// them, covers it.
+	AgentApps     []uint32 `protobuf:"varint,10,rep,packed,name=agent_apps,json=agentApps,proto3" json:"agent_apps,omitempty"`
+	AgentAppsSet  bool     `protobuf:"varint,11,opt,name=agent_apps_set,json=agentAppsSet,proto3" json:"agent_apps_set,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1364,6 +1380,20 @@ func (x *TokenBindingTable) GetUserLinks() []*TokenUserLink {
 func (x *TokenBindingTable) GetUserLinksSet() bool {
 	if x != nil {
 		return x.UserLinksSet
+	}
+	return false
+}
+
+func (x *TokenBindingTable) GetAgentApps() []uint32 {
+	if x != nil {
+		return x.AgentApps
+	}
+	return nil
+}
+
+func (x *TokenBindingTable) GetAgentAppsSet() bool {
+	if x != nil {
+		return x.AgentAppsSet
 	}
 	return false
 }
@@ -6192,12 +6222,13 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\tissuer_id\x18\x03 \x01(\rR\bissuerId\x12\x1b\n" +
 	"\ttenant_id\x18\x04 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tclient_id\x18\x05 \x01(\tR\bclientId\x12 \n" +
-	"\vpermissions\x18\x06 \x03(\tR\vpermissions\"\xf2\x01\n" +
+	"\vpermissions\x18\x06 \x03(\tR\vpermissions\"\x88\x02\n" +
 	"\x1cProvisionTokenClientResponse\x12I\n" +
 	"\x06status\x18\x01 \x01(\x0e21.microgateway.ProvisionTokenClientResponse.StatusR\x06status\x12\x15\n" +
 	"\x06app_id\x18\x02 \x01(\rR\x05appId\x12)\n" +
 	"\x03app\x18\x03 \x01(\v2\x17.microgateway.AppConfigR\x03app\x12\x16\n" +
-	"\x06reason\x18\x04 \x01(\tR\x06reason\"-\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\x12\x14\n" +
+	"\x05agent\x18\x05 \x01(\bR\x05agent\"-\n" +
 	"\x06Status\x12\v\n" +
 	"\aREFUSED\x10\x00\x12\t\n" +
 	"\x05READY\x10\x01\x12\v\n" +
@@ -6280,7 +6311,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\tissuer_id\x18\x01 \x01(\rR\bissuerId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tclient_id\x18\x03 \x01(\tR\bclientId\x12\x15\n" +
-	"\x06app_id\x18\x04 \x01(\rR\x05appId\"\x84\x03\n" +
+	"\x06app_id\x18\x04 \x01(\rR\x05appId\"\xc9\x03\n" +
 	"\x11TokenBindingTable\x12\x12\n" +
 	"\x04full\x18\x01 \x01(\bR\x04full\x126\n" +
 	"\bbindings\x18\x02 \x03(\v2\x1a.microgateway.TokenBindingR\bbindings\x124\n" +
@@ -6291,7 +6322,11 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x10agent_status_set\x18\a \x01(\bR\x0eagentStatusSet\x12:\n" +
 	"\n" +
 	"user_links\x18\b \x03(\v2\x1b.microgateway.TokenUserLinkR\tuserLinks\x12$\n" +
-	"\x0euser_links_set\x18\t \x01(\bR\fuserLinksSet\"\x96\x02\n" +
+	"\x0euser_links_set\x18\t \x01(\bR\fuserLinksSet\x12\x1d\n" +
+	"\n" +
+	"agent_apps\x18\n" +
+	" \x03(\rR\tagentApps\x12$\n" +
+	"\x0eagent_apps_set\x18\v \x01(\bR\fagentAppsSet\"\x96\x02\n" +
 	"\rTokenUserLink\x12\x1b\n" +
 	"\tissuer_id\x18\x01 \x01(\rR\bissuerId\x12\x1d\n" +
 	"\n" +

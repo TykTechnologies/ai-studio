@@ -81,6 +81,7 @@ message ProvisionTokenClientResponse {
   uint32 app_id = 2;
   AppConfig app = 3;
   string reason = 4;  // for the edge's log
+  bool agent = 5;     // READY: app is an agent App (TAS-84 znqr.25)
 }
 
 // EdgeRegistrationRequest is sent when an edge instance connects
@@ -234,6 +235,14 @@ message TokenBindingTable {
   // edges ignore it.
   repeated TokenUserLink user_links = 8;
   bool user_links_set = 9;
+  // The bound Apps that are agents (TAS-84 znqr.25), the whole list on
+  // every full table and delta (agent_apps_set): an edge narrows an agent
+  // App's token acting for a user from the binding itself, never waiting
+  // for the snapshot that lists the agent. An App's kind never changes,
+  // so the list changes only with the bindings: hash, which changes with
+  // them, covers it.
+  repeated uint32 agent_apps = 10;
+  bool agent_apps_set = 11;
 }
 
 // TokenUserLink is a verified token subject linked to a Studio user

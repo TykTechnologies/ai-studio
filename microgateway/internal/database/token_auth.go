@@ -31,6 +31,10 @@ type TokenBinding struct {
 	TenantID string `gorm:"primaryKey;size:255" json:"tenant_id"`
 	ClientID string `gorm:"primaryKey;size:255" json:"client_id"`
 	AppID    uint32 `gorm:"not null" json:"app_id"`
+	// Agent: the App is an agent (TokenBindingTable.agent_apps, TAS-84
+	// znqr.25), so a restarted edge narrows its tokens acting for a user
+	// before any snapshot arrives.
+	Agent bool `gorm:"not null;default:false" json:"agent"`
 }
 
 func (TokenBinding) TableName() string { return "token_bindings" }

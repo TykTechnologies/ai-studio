@@ -34,6 +34,11 @@ type TokenBindingStore struct {
 	version uint64
 	// users is the token user links (token_user_links.go), under mu.
 	users userLinks
+	// agentApps is the Apps known to be agents, from the tables applied
+	// (TokenBindingTable.agent_apps) and the clients the control plane
+	// resolved (ProvisionTokenClientResponse.agent), under mu. Only added
+	// to: an App's kind never changes.
+	agentApps map[uint32]bool
 }
 
 // NewTokenBindingStore loads the stored table.
@@ -43,14 +48,37 @@ func NewTokenBindingStore(db *gorm.DB) (*TokenBindingStore, error) {
 		return nil, fmt.Errorf("load the token binding table: %w", err)
 	}
 	t := make(tokenbinding.Table, len(rows))
+	agents := map[uint32]bool{}
 	for _, r := range rows {
 		t[tokenbinding.Key{IssuerID: r.IssuerID, TenantID: r.TenantID, ClientID: r.ClientID}] = r.AppID
+		if r.Agent {
+			agents[r.AppID] = true
+		}
 	}
 	users, err := loadUserLinks(db)
 	if err != nil {
 		return nil, err
 	}
-	return &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users}, nil
+	return &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents}, nil
+}
+
+// AgentApp reports whether the App is known to be an agent from the
+// binding table or a resolved client.
+func (s *TokenBindingStore) AgentApp(appID uint32) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.agentApps[appID]
+}
+
+// noteAgentApp records that a client the control plane resolved is bound
+// to an agent App, until its binding arrives with the table.
+func (s *TokenBindingStore) noteAgentApp(appID uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.agentApps == nil {
+		s.agentApps = map[uint32]bool{}
+	}
+	s.agentApps[appID] = true
 }
 
 // Hash is the hash of the table held.
@@ -109,13 +137,25 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 	s.mu.Lock()
 	s.table, s.hash = next, hash
 	s.version++
+	if msg.AgentAppsSet {
+		if s.agentApps == nil {
+			s.agentApps = map[uint32]bool{}
+		}
+		for _, id := range msg.AgentApps {
+			s.agentApps[id] = true
+		}
+	}
+	agents := make(map[uint32]bool, len(s.agentApps))
+	for id := range s.agentApps {
+		agents[id] = true
+	}
 	s.mu.Unlock()
 
 	// A full table replaces the stored one; a delta writes only its rows.
 	if msg.Full || s.unstored {
-		err = s.db.Transaction(func(tx *gorm.DB) error { return replaceTokenBindings(tx, next) })
+		err = s.db.Transaction(func(tx *gorm.DB) error { return replaceTokenBindings(tx, next, agents) })
 	} else {
-		err = s.db.Transaction(func(tx *gorm.DB) error { return writeTokenBindingDelta(tx, msg) })
+		err = s.db.Transaction(func(tx *gorm.DB) error { return writeTokenBindingDelta(tx, msg, agents) })
 	}
 	s.unstored = err != nil
 	if err = database.NoteWrite(database.WriteConfiguration, err); err != nil {
@@ -125,7 +165,7 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 }
 
 // replaceTokenBindings stores t in place of the stored table.
-func replaceTokenBindings(tx *gorm.DB, t tokenbinding.Table) error {
+func replaceTokenBindings(tx *gorm.DB, t tokenbinding.Table, agents map[uint32]bool) error {
 	if err := tx.Where("1 = 1").Delete(&database.TokenBinding{}).Error; err != nil {
 		return err
 	}
@@ -134,13 +174,13 @@ func replaceTokenBindings(tx *gorm.DB, t tokenbinding.Table) error {
 	}
 	rows := make([]database.TokenBinding, 0, len(t))
 	for k, app := range t {
-		rows = append(rows, database.TokenBinding{IssuerID: k.IssuerID, TenantID: k.TenantID, ClientID: k.ClientID, AppID: app})
+		rows = append(rows, database.TokenBinding{IssuerID: k.IssuerID, TenantID: k.TenantID, ClientID: k.ClientID, AppID: app, Agent: agents[app]})
 	}
 	return tx.CreateInBatches(rows, 100).Error
 }
 
 // writeTokenBindingDelta stores a delta's removed and changed rows.
-func writeTokenBindingDelta(tx *gorm.DB, msg *pb.TokenBindingTable) error {
+func writeTokenBindingDelta(tx *gorm.DB, msg *pb.TokenBindingTable, agents map[uint32]bool) error {
 	for _, b := range msg.Removed {
 		if b == nil {
 			continue
@@ -153,7 +193,7 @@ func writeTokenBindingDelta(tx *gorm.DB, msg *pb.TokenBindingTable) error {
 	rows := make([]database.TokenBinding, 0, len(msg.Bindings))
 	for _, b := range msg.Bindings {
 		if b != nil {
-			rows = append(rows, database.TokenBinding{IssuerID: b.IssuerId, TenantID: b.TenantId, ClientID: b.ClientId, AppID: b.AppId})
+			rows = append(rows, database.TokenBinding{IssuerID: b.IssuerId, TenantID: b.TenantId, ClientID: b.ClientId, AppID: b.AppId, Agent: agents[b.AppId]})
 		}
 	}
 	if len(rows) == 0 {
@@ -161,6 +201,6 @@ func writeTokenBindingDelta(tx *gorm.DB, msg *pb.TokenBindingTable) error {
 	}
 	return tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "issuer_id"}, {Name: "tenant_id"}, {Name: "client_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"app_id"}),
+		DoUpdates: clause.AssignmentColumns([]string{"app_id", "agent"}),
 	}).CreateInBatches(rows, 100).Error
 }

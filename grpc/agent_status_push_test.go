@@ -43,6 +43,8 @@ func TestSuspendedAgentAppsOnTheTokenBindingStream(t *testing.T) {
 	first := tokenBindingMessages(stream)[0]
 	assert.True(t, first.Full)
 	assert.True(t, first.AgentStatusSet)
+	assert.True(t, first.AgentAppsSet, "the bound agents travel with every table (none bound here)")
+	assert.Empty(t, first.AgentApps)
 	want := tokenbinding.AgentStatus([]uint32{uint32(suspended.ID), uint32(revoked.ID)})
 	assert.Equal(t, want, first.SuspendedAgentApps, "the namespace's suspended and revoked agents, global ones included")
 
@@ -68,6 +70,7 @@ func TestSuspendedAgentAppsOnTheTokenBindingStream(t *testing.T) {
 	assert.Empty(t, delta.Removed)
 	assert.Equal(t, first.Hash, delta.Hash, "the table is unchanged")
 	assert.True(t, delta.AgentStatusSet)
+	assert.True(t, delta.AgentAppsSet, "and with every delta")
 	assert.Equal(t, tokenbinding.AgentStatus([]uint32{uint32(suspended.ID), uint32(revoked.ID), uint32(keyOnly.ID)}), delta.SuspendedAgentApps)
 
 	// Nothing changed: nothing is sent.

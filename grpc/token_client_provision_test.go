@@ -179,3 +179,33 @@ func TestProvisionTokenClient_PendingIsNamespaced(t *testing.T) {
 	assert.Equal(t, pb.ProvisionTokenClientResponse_PENDING, resp.Status)
 	assert.Zero(t, resp.AppId)
 }
+
+// TAS-84 znqr.25: the binding says its App is an agent, on the binding
+// stream (agent_apps, whole with every table) and in a READY answer, so an
+// edge narrows the agent's tokens acting for a user without waiting for
+// the snapshot that lists the agent.
+func TestBoundAgentAppsTravelWithTheBindings(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	t.Cleanup(server.Stop)
+	bindingIssuer(t, db)
+	agent := &models.App{Name: "agent", IsActive: true, Kind: models.AppKindAgent}
+	require.NoError(t, db.Create(agent).Error)
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: agent.ID, IssuerID: 1, TenantID: "t", ClientID: "agent-cli", ApprovalStatus: models.TokenBindingApproved}).Error)
+	unbound := &models.App{Name: "unbound agent", IsActive: true, Kind: models.AppKindAgent}
+	require.NoError(t, db.Create(unbound).Error)
+	plain := tokenClientApp(t, db, "plain-cli", "", models.TokenBindingApproved)
+
+	state, err := server.readTokenState(models.DefaultNamespace)
+	require.NoError(t, err)
+	assert.Equal(t, []uint32{uint32(agent.ID)}, state.agentApps, "the bound agents only")
+
+	ctx := edgeCtx("default")
+	resp, err := server.ProvisionTokenClient(ctx, provisionRequest("agent-cli"))
+	require.NoError(t, err)
+	require.Equal(t, pb.ProvisionTokenClientResponse_READY, resp.Status)
+	assert.True(t, resp.Agent)
+	resp, err = server.ProvisionTokenClient(ctx, provisionRequest("plain-cli"))
+	require.NoError(t, err)
+	assert.Equal(t, uint32(plain.ID), resp.AppId)
+	assert.False(t, resp.Agent)
+}

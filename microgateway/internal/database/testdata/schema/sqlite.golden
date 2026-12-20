@@ -577,6 +577,7 @@ TABLE token_bindings
   column `tenant_id` text
   column `client_id` text
   column `app_id` integer NOT NULL
+  column `agent` numeric NOT NULL DEFAULT false
   constraint PRIMARY KEY (`issuer_id`,`tenant_id`,`client_id`)
   autoindex origin=pk unique=1 (issuer_id, tenant_id, client_id)
 TABLE token_user_links

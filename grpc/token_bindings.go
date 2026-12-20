@@ -61,6 +61,9 @@ type cachedTokenBindings struct {
 	// hash (HeartbeatResponse.agent_status_hash).
 	agents    []uint32
 	agentHash string
+	// agentApps is the bound Apps that are agents
+	// (TokenBindingTable.agent_apps, TAS-84 znqr.25), sorted.
+	agentApps []uint32
 	// links is the namespace's token user links (TokenBindingTable.user_links,
 	// TAS-84 znqr.27), linkHash their hash (HeartbeatResponse.user_links_hash).
 	links    []*pb.TokenUserLink
@@ -104,7 +107,7 @@ func (s *ControlServer) namespaceTokenState(namespace string) (cachedTokenBindin
 		return cachedTokenBindings{}, err
 	}
 	if !s.namespaceLicensed(ns) {
-		e.table, e.hash = tokenbinding.Table{}, emptyTokenBindingsHash
+		e.table, e.hash, e.agentApps = tokenbinding.Table{}, emptyTokenBindingsHash, nil
 		e.links, e.linkHash = nil, emptyUserLinksHash
 	}
 	return e, nil
@@ -130,6 +133,10 @@ func (s *ControlServer) readTokenState(ns string) (cachedTokenBindings, error) {
 	if err != nil {
 		return cachedTokenBindings{}, err
 	}
+	agentApps, err := boundAgentApps(s.db, table)
+	if err != nil {
+		return cachedTokenBindings{}, err
+	}
 	users, err := s.userLinkSources(gen)
 	if err != nil {
 		return cachedTokenBindings{}, err
@@ -138,7 +145,7 @@ func (s *ControlServer) readTokenState(ns string) (cachedTokenBindings, error) {
 	if err != nil {
 		return cachedTokenBindings{}, err
 	}
-	e := cachedTokenBindings{table: table, hash: table.Hash(), agents: agents, agentHash: tokenbinding.AgentStatusHash(agents),
+	e := cachedTokenBindings{table: table, hash: table.Hash(), agents: agents, agentHash: tokenbinding.AgentStatusHash(agents), agentApps: agentApps,
 		links: links, linkHash: tokenbinding.UserLinksHash(links), at: time.Now()}
 	c.mu.Lock()
 	if c.gen == gen {
@@ -174,6 +181,34 @@ func (s *ControlServer) userLinkSources(gen uint64) (*userLinkSources, error) {
 	return u, nil
 }
 
+// boundAgentApps lists the Apps of table that are agents, sorted: an edge
+// narrows their tokens acting for a user from the binding, before the
+// snapshot that lists the agent arrives (TAS-84 znqr.25).
+func boundAgentApps(db *gorm.DB, table tokenbinding.Table) ([]uint32, error) {
+	if len(table) == 0 {
+		return nil, nil
+	}
+	seen := map[uint32]bool{}
+	ids := make([]uint32, 0, len(table))
+	for _, app := range table {
+		if !seen[app] {
+			seen[app] = true
+			ids = append(ids, app)
+		}
+	}
+	var out []uint32
+	for start := 0; start < len(ids); start += 500 {
+		end := min(start+500, len(ids))
+		var batch []uint32
+		if err := db.Model(&models.App{}).Where("kind = ? AND id IN ?", models.AppKindAgent, ids[start:end]).
+			Pluck("id", &batch).Error; err != nil {
+			return nil, err
+		}
+		out = append(out, batch...)
+	}
+	return tokenbinding.AgentStatus(out), nil
+}
+
 // suspendedAgentApps lists the agent Apps a canonical namespace's edges may
 // serve (global Apps and the namespace's own, not deleted) that are
 // suspended or revoked (TAS-124). Suspending one changes the token binding
@@ -197,7 +232,8 @@ func suspendedAgentApps(db *gorm.DB, namespace string) ([]uint32, error) {
 // with whether the user has a project member App the namespace may serve
 // (a global one or its own, not deleted: the user's own access by token
 // needs one) and the user's entitlements (znqr.25: what an agent acting
-// for the user may reach). A link made under another key of its issuer
+// for the user may reach, narrowed to the resources the namespace serves).
+// A link made under another key of its issuer
 // than the current one (TokenIssuer.LinkKey) resolves to no user on the
 // hub, so it is not sent. Sorted (tokenbinding.UserLinks).
 func tokenUserLinks(db *gorm.DB, namespace string) ([]*pb.TokenUserLink, error) {
@@ -273,7 +309,11 @@ func readUserLinkSources(db *gorm.DB) (*userLinkSources, error) {
 }
 
 // namespaceUserLinks is u as sent to a canonical namespace's edges, with
-// whether each user has a member App there.
+// whether each user has a member App there, and each user's entitlements
+// narrowed to the resources the namespace serves (global ones and its
+// own): an edge is never sent another namespace's resource IDs. The links
+// themselves (which subject is which user) are global, like users and
+// groups, so every namespace's edges see them.
 func namespaceUserLinks(db *gorm.DB, namespace string, u *userLinkSources) ([]*pb.TokenUserLink, error) {
 	if len(u.rows) == 0 {
 		return nil, nil
@@ -282,16 +322,84 @@ func namespaceUserLinks(db *gorm.DB, namespace string, u *userLinkSources) ([]*p
 	if err != nil {
 		return nil, err
 	}
+	served, err := namespaceResources(db, namespace)
+	if err != nil {
+		return nil, err
+	}
+	ents := make(map[uint]*pb.UserEntitlements, len(u.ents))
+	for id, e := range u.ents {
+		ents[id] = served.narrow(e)
+	}
 	out := make([]*pb.TokenUserLink, 0, len(u.rows))
 	for _, r := range u.rows {
 		l := &pb.TokenUserLink{IssuerId: uint32(r.IssuerID), IssuerKey: r.IssuerKey, Subject: r.Subject, UserId: uint32(r.UserID),
-			HasMemberApp: members[r.UserID], Entitlements: u.ents[r.UserID]}
+			HasMemberApp: members[r.UserID], Entitlements: ents[r.UserID]}
 		if r.DefaultProjectID != nil {
 			l.DefaultProjectId = uint32(*r.DefaultProjectID)
 		}
 		out = append(out, l)
 	}
 	return tokenbinding.UserLinks(out), nil
+}
+
+// servedResources is the IDs of the resources a namespace's edges serve,
+// by kind: the global ones and the namespace's own.
+type servedResources struct {
+	llms, datasources, tools, modelRouters, semanticRouters map[uint32]bool
+}
+
+func namespaceResources(db *gorm.DB, namespace string) (*servedResources, error) {
+	ns := models.NamespaceAliases(namespace)
+	ids := func(model any) (map[uint32]bool, error) {
+		var list []uint32
+		if err := db.Model(model).Where("namespace = '' OR namespace IN ?", ns).Pluck("id", &list).Error; err != nil {
+			return nil, err
+		}
+		out := make(map[uint32]bool, len(list))
+		for _, id := range list {
+			out[id] = true
+		}
+		return out, nil
+	}
+	out := &servedResources{}
+	for _, k := range []struct {
+		model any
+		into  *map[uint32]bool
+	}{
+		{&models.LLM{}, &out.llms}, {&models.Datasource{}, &out.datasources}, {&models.Tool{}, &out.tools},
+		{&models.ModelRouter{}, &out.modelRouters}, {&models.SemanticRouter{}, &out.semanticRouters},
+	} {
+		m, err := ids(k.model)
+		if err != nil {
+			return nil, err
+		}
+		*k.into = m
+	}
+	return out, nil
+}
+
+// narrow is e with only the resources r serves; nil stays nil (entitled
+// to nothing), and an unrestricted user stays so.
+func (r *servedResources) narrow(e *pb.UserEntitlements) *pb.UserEntitlements {
+	if e == nil || e.Unrestricted {
+		return e
+	}
+	keep := func(ids []uint32, served map[uint32]bool) []uint32 {
+		var out []uint32
+		for _, id := range ids {
+			if served[id] {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	return &pb.UserEntitlements{
+		LlmIds:            keep(e.LlmIds, r.llms),
+		DatasourceIds:     keep(e.DatasourceIds, r.datasources),
+		ToolIds:           keep(e.ToolIds, r.tools),
+		ModelRouterIds:    keep(e.ModelRouterIds, r.modelRouters),
+		SemanticRouterIds: keep(e.SemanticRouterIds, r.semanticRouters),
+	}
 }
 
 // usersWithMemberApp reports which of userIDs have a project member App a
@@ -482,6 +590,7 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 			m = tokenbinding.Delta(tb.sent, tb.hash, table)
 		}
 		m.SuspendedAgentApps, m.AgentStatusSet = state.agents, true
+		m.AgentApps, m.AgentAppsSet = state.agentApps, true
 		if key.links != "" {
 			m.UserLinks, m.UserLinksSet = state.links, true
 		}

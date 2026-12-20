@@ -112,6 +112,73 @@ func TestTokenAuthenticator_AgentsActForUsers(t *testing.T) {
 	assert.False(t, ok, "a user with no link: no entitlements")
 }
 
+// The binding says its App is an agent (TokenBindingTable.agent_apps), so
+// a binding that arrives before the snapshot listing the agent (none
+// installed here) is narrowed all the same, never served with the agent's
+// own grants; after a restart too (stored), and for a client the hub
+// resolved (ProvisionTokenClientResponse.agent).
+func TestAgentBindingBeforeSnapshot(t *testing.T) {
+	resetInstalledTokenAuth(t)
+	db := setupEdgeSyncTestDB(t)
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
+	installUserIssuer(t, true)
+	tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
+	t.Cleanup(func() { tokenauth.Register(nil) })
+	t.Cleanup(func() { installAgentApps(nil) })
+	installAgentApps(nil) // no snapshot has listed the agent
+	for _, id := range []uint{20, 21} {
+		a := &database.App{Name: "app", IsActive: true}
+		a.ID = id
+		require.NoError(t, db.Create(a).Error)
+	}
+	store, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	msg := tokenbinding.Full(tokenbinding.Table{
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: 20,
+		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:   21,
+	})
+	msg.AgentApps, msg.AgentAppsSet = []uint32{20}, true
+	require.NoError(t, store.Apply(msg))
+	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{agentUserLink("alice", 42, &pb.UserEntitlements{LlmIds: []uint32{1}})}))
+
+	check := func(store *TokenBindingStore, what string) {
+		t.Helper()
+		a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
+		auth := func(token string) (*TokenAuthentication, error) {
+			return a.AuthenticateRequest(context.Background(), "Bearer "+token, EndpointTokenAuthSetting{}, "")
+		}
+		got, err := auth("user:alice:agent-cli")
+		require.NoError(t, err, what)
+		assert.EqualValues(t, 42, got.ForUserID, "%s: the agent acts for alice, narrowed", what)
+		_, err = auth("user:carol:agent-cli")
+		assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, err), "%s: an unlinked user is refused, not served as the agent", what)
+		got, err = auth("user:alice:app-cli")
+		require.NoError(t, err, what)
+		assert.Zero(t, got.ForUserID, "%s: an ordinary App keeps its access", what)
+	}
+	check(store, "applied")
+	reloaded, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	check(reloaded, "after a restart")
+
+	// A delta keeps the flag on the rows it writes.
+	delta := tokenbinding.Delta(tokenbinding.FromProto(msg.Bindings), msg.Hash, tokenbinding.Table{
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}:   20,
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli-2"}: 20,
+		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:     21,
+	})
+	delta.AgentApps, delta.AgentAppsSet = []uint32{20}, true
+	require.NoError(t, reloaded.Apply(delta))
+	var flagged int64
+	require.NoError(t, db.Model(&database.TokenBinding{}).Where("agent = ?", true).Count(&flagged).Error)
+	assert.EqualValues(t, 2, flagged, "both agent bindings stored as the agent's")
+
+	fresh := &TokenBindingStore{db: db}
+	assert.False(t, fresh.AgentApp(30))
+	fresh.noteAgentApp(30)
+	assert.True(t, fresh.AgentApp(30), "a client the hub resolved to an agent App")
+}
+
 // Entitlements fail closed on the edge: stored ones that do not decode
 // entitle to nothing (not everything), and the gateway's lookup for a user
 // the edge holds no link of, or with no store, is nil, which the policy

@@ -203,3 +203,66 @@ func TestTokenUserLinksNotForUnlicensedNamespaces(t *testing.T) {
 	assert.Empty(t, e.links)
 	assert.Equal(t, tokenbinding.UserLinksHash(nil), server.userLinksHash("team-b"))
 }
+
+// TAS-84 znqr.25: the links are global (every namespace's edges see which
+// subject is which user), but the entitlements on them name only the
+// resources the namespace serves: global ones and its own. An edge is
+// never sent another namespace's resource IDs.
+func TestTokenUserLinkEntitlementsStayInTheirNamespace(t *testing.T) {
+	db := setupTestDB(t)
+	issuer := bindingIssuer(t, db)
+	alice := linkUser(t, db, issuer, "alice@example.test", "00u-alice")
+
+	mk := func(v any) { t.Helper(); require.NoError(t, db.Create(v).Error) }
+	gLLM, euLLM, usLLM := &models.LLM{Name: "g", Vendor: models.OPENAI}, &models.LLM{Name: "e", Vendor: models.OPENAI, Namespace: "eu"},
+		&models.LLM{Name: "u", Vendor: models.OPENAI, Namespace: "us"}
+	gDS, euDS := &models.Datasource{Name: "g"}, &models.Datasource{Name: "e", Namespace: "eu"}
+	gTool, usTool := &models.Tool{Name: "g"}, &models.Tool{Name: "u", Namespace: "us"}
+	euMR := &models.ModelRouter{Name: "e", Slug: "e", Namespace: "eu"}
+	usSR := &models.SemanticRouter{Name: "u", Slug: "u", Namespace: "us"}
+	for _, v := range []any{gLLM, euLLM, usLLM, gDS, euDS, gTool, usTool, euMR, usSR} {
+		mk(v)
+	}
+	id := func(v uint) uint32 { return uint32(v) }
+	everything := &pb.UserEntitlements{
+		LlmIds:            []uint32{id(gLLM.ID), id(euLLM.ID), id(usLLM.ID)},
+		DatasourceIds:     []uint32{id(gDS.ID), id(euDS.ID)},
+		ToolIds:           []uint32{id(gTool.ID), id(usTool.ID)},
+		ModelRouterIds:    []uint32{id(euMR.ID)},
+		SemanticRouterIds: []uint32{id(usSR.ID)},
+	}
+	u, err := readUserLinkSources(db)
+	require.NoError(t, err)
+	require.Len(t, u.rows, 1)
+	u.ents = map[uint]*pb.UserEntitlements{alice.ID: everything} // as Enterprise group filtering would give
+
+	sent := func(ns string) *pb.UserEntitlements {
+		t.Helper()
+		links, err := namespaceUserLinks(db, ns, u)
+		require.NoError(t, err)
+		require.Len(t, links, 1, "%s: the link is sent to every namespace", ns)
+		return links[0].Entitlements
+	}
+	eu := sent("eu")
+	assert.Equal(t, []uint32{id(gLLM.ID), id(euLLM.ID)}, eu.LlmIds)
+	assert.Equal(t, []uint32{id(gDS.ID), id(euDS.ID)}, eu.DatasourceIds)
+	assert.Equal(t, []uint32{id(gTool.ID)}, eu.ToolIds)
+	assert.Equal(t, []uint32{id(euMR.ID)}, eu.ModelRouterIds)
+	assert.Empty(t, eu.SemanticRouterIds, "us's router is not sent to eu")
+
+	us := sent("us")
+	assert.Equal(t, []uint32{id(gLLM.ID), id(usLLM.ID)}, us.LlmIds)
+	assert.Equal(t, []uint32{id(gDS.ID)}, us.DatasourceIds)
+	assert.Equal(t, []uint32{id(gTool.ID), id(usTool.ID)}, us.ToolIds)
+	assert.Empty(t, us.ModelRouterIds)
+	assert.Equal(t, []uint32{id(usSR.ID)}, us.SemanticRouterIds)
+
+	def := sent(models.DefaultNamespace)
+	assert.Equal(t, []uint32{id(gLLM.ID)}, def.LlmIds, "the default namespace: global resources only")
+	assert.Equal(t, everything.LlmIds, u.ents[alice.ID].LlmIds, "the shared sources are not changed")
+
+	u.ents[alice.ID] = &pb.UserEntitlements{Unrestricted: true}
+	assert.True(t, sent("eu").Unrestricted, "unrestricted stays so")
+	u.ents[alice.ID] = nil
+	assert.Nil(t, sent("eu"), "none stays none (entitled to nothing)")
+}

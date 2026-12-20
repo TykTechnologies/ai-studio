@@ -211,6 +211,17 @@ func isUnknownClient(err error) bool {
 	return errors.As(err, &r) && r.Reason == tokenauth.ReasonUnknownClient
 }
 
+// agentApp reports whether appID is an agent App. The binding table says
+// so with the binding itself (TokenBindingTable.agent_apps), so a binding
+// that arrives before the snapshot listing the agent is narrowed all the
+// same; the snapshot's registry is asked too.
+func (a *TokenAuthenticator) agentApp(appID uint32) bool {
+	if a.bindings != nil && a.bindings.AgentApp(appID) {
+		return true
+	}
+	return InstalledAgents().Agent(uint(appID)) != nil
+}
+
 // bound serves a token whose client is bound to appID. When that App is
 // an agent and the token's verified subject is a user (not the client
 // itself), the agent acts for the user (TAS-84 znqr.25, contract section
@@ -222,7 +233,7 @@ func isUnknownClient(err error) bool {
 // asserted, R12) is the agent App's own access.
 func (a *TokenAuthenticator) bound(res *tokenauth.Result, appID uint32, credential string) (*TokenAuthentication, error) {
 	auth := &TokenAuthentication{AppID: uint(appID), Result: res}
-	if InstalledAgents().Agent(uint(appID)) == nil {
+	if !a.agentApp(appID) {
 		return auth, nil
 	}
 	subject, link, ok := a.tokenUser(res)
