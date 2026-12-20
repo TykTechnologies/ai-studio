@@ -1,9 +1,13 @@
 package grpc
 
 import (
+	"context"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -71,4 +75,48 @@ func TestAccessTokenAppRefusal_ProjectOwnedApp(t *testing.T) {
 	msg, err = accessTokenAppRefusal(db, token, agent)
 	require.NoError(t, err)
 	assert.NotEmpty(t, msg)
+}
+
+// The edges get no user owner for an App its project owns: the snapshot,
+// the incremental App sync and key validation send user_id 0, so an edge
+// never resolves the creator's personal key or token to the project's
+// agent member App (resolveMemberApp), nor names them its owner.
+func TestEdgeAppConfig_ProjectOwnedAppHasNoUser(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	t.Cleanup(server.Stop)
+	svc := services.NewService(db)
+	creator := &models.User{Email: "lead@example.test", Name: "Lead", IsAdmin: true}
+	require.NoError(t, db.Create(creator).Error)
+	ctx := context.Background()
+	agent, err := svc.CreateMemberApp(ctx, projects.MemberAppSpec{
+		ProjectID: 3, OwnerID: creator.ID, Name: "fleet: bot",
+		Agent: &projects.MemberAgent{AgentType: "coding"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, creator.ID, agent.UserID, "the creator is recorded")
+	own := &models.App{Name: "mine", UserID: creator.ID, IsActive: true}
+	require.NoError(t, own.Create(db))
+	require.NoError(t, own.ActivateCredential(db))
+
+	snap, err := server.getConfigurationSnapshot("default")
+	require.NoError(t, err)
+	users := map[uint32]uint32{}
+	for _, a := range snap.Apps {
+		users[a.Id] = a.UserId
+	}
+	require.Contains(t, users, uint32(agent.ID))
+	assert.Zero(t, users[uint32(agent.ID)], "snapshot: no user owner for the project's agent")
+	assert.Equal(t, uint32(creator.ID), users[uint32(own.ID)], "snapshot: their own App")
+
+	stored, err := svc.GetAppByID(agent.ID)
+	require.NoError(t, err)
+	assert.Zero(t, server.convertAppToProto(stored).UserId, "App sync: no user owner for the project's agent")
+	ownStored, err := svc.GetAppByID(own.ID)
+	require.NoError(t, err)
+	assert.Equal(t, uint32(creator.ID), server.convertAppToProto(ownStored).UserId)
+
+	resp, err := server.ValidateToken(edgeCtx("default"), &pb.TokenValidationRequest{Token: stored.Credential.Secret, EdgeId: "edge-1"})
+	require.NoError(t, err)
+	require.True(t, resp.Valid, resp.ErrorMessage)
+	assert.Zero(t, resp.UserId, "key validation: no user owner for the project's agent")
 }
