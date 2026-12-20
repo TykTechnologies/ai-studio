@@ -66,6 +66,12 @@ func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
 	} else if ok {
 		return s.approvePendingAgentMember(pm, appID, userID)
 	}
+	if done, err := s.finishProjectAgentApproval(app, userID); err != nil || done {
+		if err != nil {
+			return nil, err
+		}
+		return s.GetAppByID(appID)
+	}
 	moved, err := s.setTokenBindingStatus(appID, models.TokenBindingPending, models.TokenBindingApproved)
 	if err != nil {
 		return nil, err
@@ -184,18 +190,30 @@ func (s *Service) pendingAgentMember(app *models.App) (projects.PendingAgentMemb
 // approvePendingAgentMember approves a pending agent member: its binding
 // first (the agent stays suspended and its key off, so the client is
 // still refused), then the membership, which switches the key on. If the
-// membership cannot be approved, the binding goes back to pending.
+// membership cannot be approved, the binding goes back to pending. An
+// approval stopped part way by a crash left the binding approved with the
+// member still awaiting approval (the projects service says so): it is
+// finished, and the binding stays approved if that fails too.
 func (s *Service) approvePendingAgentMember(pm projects.PendingAgentMembers, appID, userID uint) (*models.App, error) {
 	moved, err := s.setTokenBindingStatus(appID, models.TokenBindingPending, models.TokenBindingApproved)
 	if err != nil {
 		return nil, err
 	}
 	if !moved {
-		return nil, ErrTokenBindingNotPending
+		resumed, err := s.hasTokenBindingStatus(appID, models.TokenBindingApproved)
+		if err != nil {
+			return nil, err
+		}
+		if !resumed {
+			return nil, ErrTokenBindingNotPending
+		}
+		logger.Info(fmt.Sprintf("App %d: finishing an agent member approval that stopped part way", appID))
 	}
 	if err := pm.ApprovePendingAgentMember(context.Background(), appID); err != nil {
-		if _, rerr := s.setTokenBindingStatus(appID, models.TokenBindingApproved, models.TokenBindingPending); rerr != nil {
-			logger.Error(fmt.Sprintf("App %d could not be marked pending again after a failed approval: %v", appID, rerr))
+		if moved {
+			if _, rerr := s.setTokenBindingStatus(appID, models.TokenBindingApproved, models.TokenBindingPending); rerr != nil {
+				logger.Error(fmt.Sprintf("App %d could not be marked pending again after a failed approval: %v", appID, rerr))
+			}
 		}
 		return nil, fmt.Errorf("approving the agent member of App %d: %w", appID, err)
 	}
@@ -204,6 +222,44 @@ func (s *Service) approvePendingAgentMember(pm projects.PendingAgentMembers, app
 	}
 	s.emitTokenBindingChanged(appID, userID)
 	return s.GetAppByID(appID)
+}
+
+// hasTokenBindingStatus reports whether the App's token_client binding is
+// in status.
+func (s *Service) hasTokenBindingStatus(appID uint, status string) (bool, error) {
+	var n int64
+	err := s.DB.Model(&models.AppTokenBinding{}).
+		Where("app_id = ? AND kind = ? AND approval_status = ?", appID, models.AppBindingTokenClient, status).Count(&n).Error
+	return n > 0, err
+}
+
+// finishProjectAgentApproval finishes an agent member approval that
+// stopped after the member and its key were made active but before the
+// awaiting-approval flag was cleared (a crash): the binding is approved
+// and the App still flagged. The flag is cleared and the edges told; true
+// when that was the case. A completed approval (no flag) is not touched.
+func (s *Service) finishProjectAgentApproval(app *models.App, userID uint) (bool, error) {
+	if !app.ManagedByProject || !app.IsAgent() || !tokenClientFlagged(app) {
+		return false, nil
+	}
+	approved, err := s.hasTokenBindingStatus(app.ID, models.TokenBindingApproved)
+	if err != nil || !approved {
+		return false, err
+	}
+	if _, _, err := s.SetAppGovernanceState(app.ID, nil, map[string]string{TokenClientPendingApprovalFlag: ""}, "Approved", tokenClientFlagSetter); err != nil {
+		return false, err
+	}
+	logger.Info(fmt.Sprintf("App %d: finished an agent member approval that stopped before its flag was cleared", app.ID))
+	s.emitTokenBindingChanged(app.ID, userID)
+	return true, nil
+}
+
+// tokenClientFlagged reports whether the App carries the awaiting-approval
+// flag.
+func tokenClientFlagged(app *models.App) bool {
+	flags, _ := app.Metadata[AppGovernanceFlagsKey].(map[string]interface{})
+	_, ok := flags[TokenClientPendingApprovalFlag]
+	return ok
 }
 
 // rejectPendingAgentMember rejects a pending agent member: the projects

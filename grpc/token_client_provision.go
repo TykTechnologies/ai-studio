@@ -158,7 +158,11 @@ func boundTokenClient(db *gorm.DB, key tokenbinding.Key) (*tokenauth.ProvisionRe
 		return nil, err
 	case b.ApprovalStatus == models.TokenBindingPending:
 		return &tokenauth.ProvisionResult{Status: tokenauth.ProvisionPending, AppID: b.AppID}, nil
-	default:
+	case b.ApprovalStatus == models.TokenBindingApproved:
 		return &tokenauth.ProvisionResult{Status: tokenauth.ProvisionReady, AppID: b.AppID}, nil
+	default:
+		// Rejected (an agent member an approver refused), or a status this
+		// build does not know: refused, never taken for approved.
+		return &tokenauth.ProvisionResult{Status: tokenauth.ProvisionRefused, AppID: b.AppID, Reason: "the client's binding is " + b.ApprovalStatus}, nil
 	}
 }
