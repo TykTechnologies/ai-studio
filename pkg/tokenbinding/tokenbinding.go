@@ -253,6 +253,10 @@ func EntitlementsPB(e *delegation.Entitlements) *pb.UserEntitlements {
 		return nil
 	}
 	n := *e
+	// MCP servers are the Studio preview's only: the edges serve none, so
+	// no edge is sent an MCP server ID (UserEntitlements has no field for
+	// them either).
+	n.MCPServers = nil
 	n.Normalize()
 	return &pb.UserEntitlements{
 		Unrestricted:      n.Unrestricted,
