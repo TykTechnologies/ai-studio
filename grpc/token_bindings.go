@@ -260,42 +260,20 @@ type userLinkSources struct {
 	at         time.Time
 }
 
-type userLinkRow struct {
-	IssuerID         uint
-	IssuerKey        string
-	Subject          string
-	UserID           uint
-	DefaultProjectID *uint
-}
+// userLinkRow is a link an edge can resolve (services.EdgeTokenUserLinks).
+type userLinkRow = services.EdgeTokenUserLink
 
 func readUserLinkSources(db *gorm.DB) (*userLinkSources, error) {
 	out := &userLinkSources{at: time.Now()}
-	var rows []userLinkRow
-	if err := db.Model(&models.UserExternalIdentity{}).
-		Joins("JOIN users ON users.id = user_external_identities.user_id AND users.deleted_at IS NULL").
-		Joins("JOIN token_issuers ON token_issuers.id = user_external_identities.issuer_id").
-		Where("token_issuers.enabled = ? AND users.disabled = ? AND users.account_type <> ?", true, false, models.AccountTypeService).
-		Select("user_external_identities.issuer_id", "user_external_identities.issuer_key", "user_external_identities.subject",
-			"user_external_identities.user_id", "users.default_project_id").
-		Scan(&rows).Error; err != nil {
+	rows, err := services.EdgeTokenUserLinks(db)
+	if err != nil {
 		return nil, err
 	}
 	if len(rows) == 0 {
 		return out, nil
 	}
-	var issuers []models.TokenIssuer
-	if err := db.Where("enabled = ?", true).Find(&issuers).Error; err != nil {
-		return nil, err
-	}
-	keys := make(map[uint]string, len(issuers))
-	for i := range issuers {
-		keys[issuers[i].ID] = issuers[i].LinkKey()
-	}
 	seen := map[uint]bool{}
 	for _, r := range rows {
-		if k := keys[r.IssuerID]; k == "" || k != r.IssuerKey {
-			continue
-		}
 		out.rows = append(out.rows, r)
 		if !seen[r.UserID] {
 			seen[r.UserID] = true

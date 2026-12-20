@@ -270,3 +270,85 @@ func TestTokenUserLinkEntitlementsStayInTheirNamespace(t *testing.T) {
 	u.ents[alice.ID] = nil
 	assert.Nil(t, sent("eu"), "none stays none (entitled to nothing)")
 }
+
+// The delegation preview's linked flag and the links sent to edges follow
+// one eligibility rule (services.EdgeTokenUserLinks): for each reason a
+// link is not sent, the preview says the user is not linked, so it never
+// promises an agent token an edge refuses (subject_not_provisioned).
+func TestPreviewLinkedMatchesEdgeLinks(t *testing.T) {
+	cases := []struct {
+		name     string
+		eligible bool
+		setup    func(t *testing.T, db *gorm.DB, issuer *models.TokenIssuer) *models.User
+	}{
+		{"linked", true, func(t *testing.T, db *gorm.DB, is *models.TokenIssuer) *models.User {
+			return linkUser(t, db, is, "a@example.test", "00u-a")
+		}},
+		{"no token identity", false, func(t *testing.T, db *gorm.DB, _ *models.TokenIssuer) *models.User {
+			u := &models.User{Email: "a@example.test", Name: "a"}
+			require.NoError(t, db.Create(u).Error)
+			return u
+		}},
+		{"issuer disabled", false, func(t *testing.T, db *gorm.DB, is *models.TokenIssuer) *models.User {
+			u := linkUser(t, db, is, "a@example.test", "00u-a")
+			require.NoError(t, db.Model(is).Update("enabled", false).Error)
+			return u
+		}},
+		{"issuer gone", false, func(t *testing.T, db *gorm.DB, is *models.TokenIssuer) *models.User {
+			u := linkUser(t, db, is, "a@example.test", "00u-a")
+			require.NoError(t, db.Unscoped().Delete(is).Error)
+			return u
+		}},
+		{"made under another issuer key", false, func(t *testing.T, db *gorm.DB, is *models.TokenIssuer) *models.User {
+			// As left by a $SECRET/ issuer URL whose value changed behind
+			// the reference (an issuer update drops its links itself).
+			return linkUser(t, db, is, "a@example.test", "00u-a", "https://old-idp.example.com|sub|")
+		}},
+		{"only another user linked", false, func(t *testing.T, db *gorm.DB, is *models.TokenIssuer) *models.User {
+			linkUser(t, db, is, "b@example.test", "00u-b")
+			u := &models.User{Email: "a@example.test", Name: "a"}
+			require.NoError(t, db.Create(u).Error)
+			return u
+		}},
+		{"user disabled", false, func(t *testing.T, db *gorm.DB, is *models.TokenIssuer) *models.User {
+			u := linkUser(t, db, is, "a@example.test", "00u-a")
+			require.NoError(t, db.Model(u).Update("disabled", true).Error)
+			return u
+		}},
+		{"service account", false, func(t *testing.T, db *gorm.DB, is *models.TokenIssuer) *models.User {
+			u := linkUser(t, db, is, "a@example.test", "00u-a")
+			require.NoError(t, db.Model(u).Update("account_type", models.AccountTypeService).Error)
+			return u
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			db := setupTestDB(t)
+			issuer := bindingIssuer(t, db)
+			u := c.setup(t, db, issuer)
+			agent := &models.App{Name: "agent", Kind: models.AppKindAgent}
+			require.NoError(t, db.Create(agent).Error)
+
+			src, err := readUserLinkSources(db)
+			require.NoError(t, err)
+			sent := false
+			for _, r := range src.rows {
+				sent = sent || r.UserID == u.ID
+			}
+			assert.Equal(t, c.eligible, sent, "sent to edges")
+			p, err := services.NewService(db).AppEffectivePermissions(agent, u.ID)
+			require.NoError(t, err)
+			assert.Equal(t, c.eligible, p.Linked, "the preview")
+		})
+	}
+
+	// A deleted user is neither sent nor previewed.
+	db := setupTestDB(t)
+	u := linkUser(t, db, bindingIssuer(t, db), "a@example.test", "00u-a")
+	require.NoError(t, db.Delete(u).Error)
+	src, err := readUserLinkSources(db)
+	require.NoError(t, err)
+	assert.Empty(t, src.rows, "a deleted user's link")
+	_, err = services.NewService(db).AppEffectivePermissions(&models.App{}, u.ID)
+	assert.Error(t, err, "no preview for a deleted user")
+}

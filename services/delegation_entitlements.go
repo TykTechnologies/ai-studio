@@ -177,7 +177,8 @@ type EffectivePermissions struct {
 	Unrestricted bool `json:"unrestricted"`
 	// Admin: the user is an admin, unrestricted whatever their groups.
 	Admin bool `json:"admin"`
-	// Linked: the user has a token identity an edge can resolve. A
+	// Linked: the user has a token identity an edge can resolve, by the
+	// rule the links sent to edges follow (EdgeTokenUserLinks). A
 	// Microgateway refuses an agent token for a user without one
 	// (subject_not_provisioned) whatever the permissions.
 	Linked      bool                    `json:"linked"`
@@ -195,10 +196,64 @@ func (s *Service) AppEffectivePermissions(app *models.App, userID uint) (*Effect
 	if err := s.DB.Select("id", "is_admin").First(&user, userID).Error; err != nil {
 		return nil, err
 	}
-	var linked int64
-	if err := s.DB.Model(&models.UserExternalIdentity{}).Where("user_id = ?", userID).Count(&linked).Error; err != nil {
+	links, err := EdgeTokenUserLinks(s.DB, userID)
+	if err != nil {
 		return nil, err
 	}
-	return &EffectivePermissions{AppID: app.ID, UserID: userID, Unrestricted: e.Unrestricted, Admin: user.IsAdmin, Linked: linked > 0,
+	return &EffectivePermissions{AppID: app.ID, UserID: userID, Unrestricted: e.Unrestricted, Admin: user.IsAdmin, Linked: len(links) > 0,
 		Permissions: delegation.Preview(GrantedResources(app), e)}, nil
+}
+
+// EdgeTokenUserLink is a user's token identity as the control plane sends
+// it to edges (TokenUserLink): the issuer, the key the link was made
+// under, the verified subject, the user and their default project.
+type EdgeTokenUserLink struct {
+	IssuerID         uint
+	IssuerKey        string
+	Subject          string
+	UserID           uint
+	DefaultProjectID *uint
+}
+
+// EdgeTokenUserLinks returns the token identities an edge can resolve, of
+// the users userIDs (every user when none are given). This is the one
+// eligibility rule, used both for the links sent to edges and for the
+// delegation preview's linked flag, so the two cannot differ. A link is
+// eligible when its issuer is enabled, it was made under the issuer's
+// current link key (a rotated issuer URL, subject claim or adapter leaves
+// older links unresolvable), and its user is not deleted, not disabled
+// and not a service account. Edges of a namespace whose license does not
+// cover token bindings receive none.
+func EdgeTokenUserLinks(db *gorm.DB, userIDs ...uint) ([]EdgeTokenUserLink, error) {
+	q := db.Model(&models.UserExternalIdentity{}).
+		Joins("JOIN users ON users.id = user_external_identities.user_id AND users.deleted_at IS NULL").
+		Joins("JOIN token_issuers ON token_issuers.id = user_external_identities.issuer_id").
+		Where("token_issuers.enabled = ? AND users.disabled = ? AND users.account_type <> ?", true, false, models.AccountTypeService)
+	if len(userIDs) > 0 {
+		q = q.Where("user_external_identities.user_id IN ?", userIDs)
+	}
+	var rows []EdgeTokenUserLink
+	if err := q.Select("user_external_identities.issuer_id", "user_external_identities.issuer_key", "user_external_identities.subject",
+		"user_external_identities.user_id", "users.default_project_id").
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	var issuers []models.TokenIssuer
+	if err := db.Where("enabled = ?", true).Find(&issuers).Error; err != nil {
+		return nil, err
+	}
+	keys := make(map[uint]string, len(issuers))
+	for i := range issuers {
+		keys[issuers[i].ID] = issuers[i].LinkKey()
+	}
+	out := rows[:0]
+	for _, r := range rows {
+		if k := keys[r.IssuerID]; k != "" && k == r.IssuerKey {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }

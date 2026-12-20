@@ -35,8 +35,10 @@ func TestAppEffectivePermissionsAPI(t *testing.T) {
 	cat := &models.Catalogue{Name: "Main", LLMs: []models.LLM{*fast}}
 	require.NoError(t, db.Create(cat).Error)
 	require.NoError(t, db.Create(&models.Group{Name: "Eng", Users: []models.User{*member}, Catalogues: []models.Catalogue{*cat}}).Error)
-	require.NoError(t, db.Create(&models.UserExternalIdentity{UserID: member.ID, IssuerID: 1, Subject: "00u-member",
-		Source: models.ExternalIdentityLinkedByAdmin}).Error)
+	issuer := &models.TokenIssuer{Name: "IdP", Slug: "idp", IssuerURL: "https://idp.example.com", Enabled: true}
+	require.NoError(t, db.Create(issuer).Error)
+	require.NoError(t, db.Create(&models.UserExternalIdentity{UserID: member.ID, IssuerID: issuer.ID, Subject: "00u-member",
+		Source: models.ExternalIdentityLinkedByAdmin, IssuerKey: issuer.LinkKey()}).Error)
 
 	get := func(u *models.User, path string) (int, []byte) {
 		w := apitest.PerformAuthRequest(api.router, "GET", path, nil, u.APIKey)
