@@ -207,10 +207,11 @@ func (s *Service) approvePendingAgentMember(pm projects.PendingAgentMembers, app
 }
 
 // rejectPendingAgentMember rejects a pending agent member: the projects
-// service revokes its App (fail closed, first), removes the membership and
-// keeps the binding as rejected, so the client is refused and not
-// provisioned again. Deleting the revoked App drops the binding and lets
-// the client be provisioned anew.
+// service removes the membership and keeps the binding as rejected (one
+// transaction), then revokes its App, so the client is refused and not
+// provisioned again. Removing the rejected binding (DELETE
+// /apps/{id}/token-binding) lets the client be provisioned anew, as a new
+// pending agent member; the revoked App stays with the project's history.
 func (s *Service) rejectPendingAgentMember(pm projects.PendingAgentMembers, appID, userID uint) error {
 	if err := pm.RejectPendingAgentMember(context.Background(), appID); err != nil {
 		return err

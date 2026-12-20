@@ -424,10 +424,18 @@ func (a *API) removeProjectAgentMember(c *gin.Context) {
 	}
 	// Removing an agent awaiting approval rejects its token client, as the
 	// approvals list does: the App is revoked, its binding kept rejected,
-	// its awaiting-approval flag cleared and the edges told.
+	// its awaiting-approval flag cleared and the edges told. That needs
+	// what rejecting a token client needs (delete on apps in the project's
+	// Workspace); a project role is not enough.
 	if pending, ok := a.pendingAgentOf(c, p, appID); !ok {
 		return
 	} else if pending {
+		if !a.holdsIn(c, p.WorkspaceID, authz.Delete("apps")) {
+			if !c.IsAborted() {
+				projectRoleLimit(c, "this agent was auto-provisioned for a token client and awaits approval: rejecting it needs the delete permission on apps, as rejecting a token client does; a project role is not enough")
+			}
+			return
+		}
 		if err := a.service.RejectTokenBinding(appID, currentUserID(c)); err != nil {
 			respondTokenBindingApprovalError(c, err)
 			return
@@ -442,13 +450,28 @@ func (a *API) removeProjectAgentMember(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// projectAppOf reports whether appID is an App of project p; false with ok
+// for a missing App or another project's (the caller answers 404 for it).
+// Any other read error is answered (ok false): a pending agent is never
+// taken for an ordinary member because its App could not be read.
+func (a *API) projectAppOf(c *gin.Context, p *models.Project, appID uint) (mine, ok bool) {
+	app, err := a.service.GetAppByID(appID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, true
+	}
+	if err != nil {
+		writeProjectError(c, err)
+		return false, false
+	}
+	return app.ProjectID != nil && *app.ProjectID == p.ID, true
+}
+
 // pendingAgentOf reports whether appID is an agent of project p awaiting
 // approval; false with ok for any other App (the caller answers for it).
 // ok is false once a response was written.
 func (a *API) pendingAgentOf(c *gin.Context, p *models.Project, appID uint) (pending, ok bool) {
-	app, err := a.service.GetAppByID(appID)
-	if err != nil || app.ProjectID == nil || *app.ProjectID != p.ID {
-		return false, true
+	if mine, ok := a.projectAppOf(c, p, appID); !mine || !ok {
+		return false, ok
 	}
 	pm, err := projects.PendingAgentMembersOf(a.service.ProjectsService())
 	if err != nil {
@@ -753,19 +776,23 @@ func (a *API) registerProjectMemberRoutes(ws *permRouter) {
 // approvePendingAgentByPatch handles a PATCH that sets an auto-provisioned
 // agent awaiting approval (znqr.15) active: that approves its token client,
 // so it needs what approving a token binding needs (publish on apps in the
-// project's Workspace); a project role is not enough. Approved, the status
-// is dropped from the update so the rest (an allocation) applies as usual.
-// False when it answered the request.
+// project's Workspace); a project role is not enough. An approval comes
+// alone (no allocation in the same PATCH), and the status is then dropped
+// from the update. False when it answered the request.
 func (a *API) approvePendingAgentByPatch(c *gin.Context, p *models.Project, appID uint, in *projects.MemberUpdate) bool {
 	if in.Status == nil || *in.Status != models.ProjectMemberActive {
 		return true
 	}
+	// Fail closed: without the pending-agent service, or with the App
+	// unreadable, a pending agent could not be told from a member.
 	pm, err := projects.PendingAgentMembersOf(a.service.ProjectsService())
 	if err != nil {
-		return true
+		writeProjectError(c, err)
+		return false
 	}
-	app, err := a.service.GetAppByID(appID)
-	if err != nil || app.ProjectID == nil || *app.ProjectID != p.ID {
+	if mine, ok := a.projectAppOf(c, p, appID); !ok {
+		return false
+	} else if !mine {
 		return true // not this project's: the update answers 404
 	}
 	pending, err := pm.PendingAgentApp(c.Request.Context(), appID)
@@ -780,6 +807,12 @@ func (a *API) approvePendingAgentByPatch(c *gin.Context, p *models.Project, appI
 		if !c.IsAborted() {
 			projectRoleLimit(c, "this agent was auto-provisioned for a token client and awaits approval: approving it needs the publish permission on apps, as approving a token client does; a project role is not enough")
 		}
+		return false
+	}
+	// Approval and an allocation change in one PATCH could not be undone
+	// together: approve first, then set the allocation.
+	if in.Allocation != nil || in.UseDefault {
+		simpleError(c, http.StatusBadRequest, "Bad Request", "this agent awaits approval: approve it (status active) first, then set its allocation")
 		return false
 	}
 	if _, err := a.service.ApproveTokenBinding(appID, currentUserID(c)); err != nil {
