@@ -139,11 +139,23 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 	s.mu.Lock()
 	s.table, s.hash = next, hash
 	s.version++
+	// promoted and demoted: the Apps the list makes agents, and no longer
+	// agents, against the one held (which the stored flags follow).
+	var promoted, demoted []uint32
 	if msg.AgentAppsSet { // the whole list, full table or delta
-		s.agentApps = make(map[uint32]bool, len(msg.AgentApps))
+		listed := make(map[uint32]bool, len(msg.AgentApps))
 		for _, id := range msg.AgentApps {
-			s.agentApps[id] = true
+			listed[id] = true
+			if !s.agentApps[id] {
+				promoted = append(promoted, id)
+			}
 		}
+		for id := range s.agentApps {
+			if !listed[id] {
+				demoted = append(demoted, id)
+			}
+		}
+		s.agentApps = listed
 		// A resolved client's App is the hub's to say once a binding to
 		// it is in the table: the list decides from then on, so a demoted
 		// App stops being an agent.
@@ -167,10 +179,7 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 			if err := writeTokenBindingDelta(tx, msg, agents); err != nil {
 				return err
 			}
-			if msg.AgentAppsSet {
-				return storeAgentFlags(tx, agents)
-			}
-			return nil
+			return storeAgentFlags(tx, promoted, demoted)
 		})
 	}
 	s.unstored = err != nil
@@ -195,25 +204,27 @@ func replaceTokenBindings(tx *gorm.DB, t tokenbinding.Table, agents map[uint32]b
 	return tx.CreateInBatches(rows, 100).Error
 }
 
-// storeAgentFlags stores the agent flag of every stored row from agents:
-// a message whose only change is the agent list (an App made an agent, or
-// no longer one) changes no rows, and a restart must load the list it set.
-func storeAgentFlags(tx *gorm.DB, agents map[uint32]bool) error {
-	ids := make([]uint32, 0, len(agents))
-	for id := range agents {
-		ids = append(ids, id)
+// agentFlagBatch is how many App IDs one agent flag update names.
+const agentFlagBatch = 500
+
+// storeAgentFlags stores the agent flags a list changed: the rows of the
+// Apps it made agents, and of those it no longer lists. A message whose
+// only change is the agent list changes no rows, and a restart must load
+// the list it set; an unchanged list writes nothing.
+func storeAgentFlags(tx *gorm.DB, promoted, demoted []uint32) error {
+	for _, c := range []struct {
+		ids   []uint32
+		agent bool
+	}{{promoted, true}, {demoted, false}} {
+		for start := 0; start < len(c.ids); start += agentFlagBatch {
+			end := min(start+agentFlagBatch, len(c.ids))
+			if err := tx.Model(&database.TokenBinding{}).Where("app_id IN ?", c.ids[start:end]).
+				Update("agent", c.agent).Error; err != nil {
+				return err
+			}
+		}
 	}
-	q := tx.Model(&database.TokenBinding{}).Where("agent = ?", true)
-	if len(ids) > 0 {
-		q = q.Where("app_id NOT IN ?", ids)
-	}
-	if err := q.Update("agent", false).Error; err != nil {
-		return err
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	return tx.Model(&database.TokenBinding{}).Where("agent = ? AND app_id IN ?", false, ids).Update("agent", true).Error
+	return nil
 }
 
 // writeTokenBindingDelta stores a delta's removed and changed rows.

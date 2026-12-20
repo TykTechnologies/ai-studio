@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -400,4 +401,61 @@ func TestEdgeGateway_DelegationPolicy(t *testing.T) {
 	status, code = call("user:alice:agent-cli", "alpha")
 	assert.Equal(t, http.StatusForbidden, status)
 	assert.Equal(t, authidentity.ErrSubjectNotEntitled, code)
+}
+
+// The agent flags are stored only when the list changes, for the Apps it
+// changed, in batches: a delta whose list is the one held writes no flag,
+// and a list of more than a batch of Apps is stored whole.
+func TestAgentFlagsStoredOnChangeOnly(t *testing.T) {
+	db := setupEdgeSyncTestDB(t)
+	var updates, widest int // flag updates, and the most values one named
+	require.NoError(t, db.Callback().Update().After("gorm:update").Register("test:count_agent_flag_updates", func(tx *gorm.DB) {
+		if tx.Statement.Table == "token_bindings" {
+			updates++
+			widest = max(widest, len(tx.Statement.Vars))
+		}
+	}))
+	const apps = 2*agentFlagBatch + 100
+	table := tokenbinding.Table{}
+	list := make([]uint32, 0, apps)
+	for id := uint32(1); id <= apps; id++ {
+		table[tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: "cli-" + strconv.Itoa(int(id))}] = id
+		list = append(list, id)
+	}
+	store, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	full := tokenbinding.Full(table)
+	full.AgentAppsSet = true // none are agents yet
+	require.NoError(t, store.Apply(full))
+
+	same := tokenbinding.Delta(store.table, store.Hash(), store.table)
+	same.AgentAppsSet = true
+	updates = 0
+	require.NoError(t, store.Apply(same))
+	assert.Zero(t, updates, "the list held: no flag written")
+
+	promote := tokenbinding.Delta(store.table, store.Hash(), store.table)
+	promote.AgentApps, promote.AgentAppsSet = list, true
+	updates = 0
+	require.NoError(t, store.Apply(promote))
+	assert.Equal(t, 3, updates, "promoted in batches of %d", agentFlagBatch)
+	assert.LessOrEqual(t, widest, agentFlagBatch+1, "no update names more than a batch of Apps (plus the flag)")
+	var flagged int64
+	require.NoError(t, db.Model(&database.TokenBinding{}).Where("agent = ?", true).Count(&flagged).Error)
+	assert.EqualValues(t, apps, flagged, "every App's rows, past one batch")
+	reloaded := mustReload(t, db)
+	assert.True(t, reloaded.AgentApp(1))
+	assert.True(t, reloaded.AgentApp(apps))
+
+	again := tokenbinding.Delta(store.table, store.Hash(), store.table)
+	again.AgentApps, again.AgentAppsSet = list, true
+	updates = 0
+	require.NoError(t, store.Apply(again))
+	assert.Zero(t, updates, "the same list again: no flag written")
+
+	demote := tokenbinding.Delta(store.table, store.Hash(), store.table)
+	demote.AgentApps, demote.AgentAppsSet = list[:1], true
+	require.NoError(t, store.Apply(demote))
+	require.NoError(t, db.Model(&database.TokenBinding{}).Where("agent = ?", true).Count(&flagged).Error)
+	assert.EqualValues(t, 1, flagged, "all but App 1 demoted, past one batch")
 }
