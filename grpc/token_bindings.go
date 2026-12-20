@@ -13,6 +13,7 @@ import (
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"golang.org/x/sync/singleflight"
 )
 
 // The token binding table (TAS-51): which issuer
@@ -42,16 +43,33 @@ const tokenBindingsCacheMaxAge = 25 * time.Second
 
 // tokenBindingTables caches each namespace's live table and its hash, so a
 // push reads a namespace once for all its edges and heartbeats read no
-// database. A change event (tokenBindingsChanged) drops the cache at once.
-// The tables are shared: never modified.
+// database. A change event (tokenBindingsChanged) drops the cache at once;
+// an entitlement change (userLinksChanged) drops only the token user links,
+// which are all that the entitlements are part of. The tables are shared:
+// never modified.
 type tokenBindingTables struct {
 	mu sync.Mutex
-	// gen counts invalidations: a table read before one is not cached.
-	gen    uint64
+	// gen counts invalidations of the tables: a table read before one is
+	// not cached. usersGen counts those of the token user links (every
+	// invalidation of the tables is one of the links too).
+	gen, usersGen uint64
+	// tables holds each namespace's table, suspended and bound agent Apps;
+	// links its token user links.
 	tables map[string]cachedTokenBindings
+	links  map[string]cachedUserLinks
 	// users is what every namespace's token user links share, read once
 	// for all of them.
 	users *userLinkSources
+	// reads coalesces concurrent reads of users and of a namespace's links
+	// (keyed by usersGen): a burst of heartbeats after a change reads once.
+	reads singleflight.Group
+}
+
+// cachedUserLinks is a namespace's token user links and their hash.
+type cachedUserLinks struct {
+	links []*pb.TokenUserLink
+	hash  string
+	at    time.Time
 }
 
 type cachedTokenBindings struct {
@@ -74,12 +92,22 @@ type cachedTokenBindings struct {
 	at       time.Time
 }
 
-// invalidate drops the cached tables.
+// invalidate drops the cached tables and token user links.
 func (c *tokenBindingTables) invalidate() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gen++
-	c.tables, c.users = nil, nil
+	c.usersGen++
+	c.tables, c.links, c.users = nil, nil, nil
+}
+
+// invalidateUsers drops the cached token user links only: the users'
+// links, member Apps and entitlements are read again, the tables are not.
+func (c *tokenBindingTables) invalidateUsers() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.usersGen++
+	c.links, c.users = nil, nil
 }
 
 // emptyTokenBindingsHash is the hash of the empty table.
@@ -105,22 +133,39 @@ func (s *ControlServer) namespaceTokenBindings(namespace string) (tokenbinding.T
 // links are none, like its table: no token acts as a user there.
 func (s *ControlServer) namespaceTokenState(namespace string) (cachedTokenBindings, error) {
 	ns := models.CanonicalNamespace(namespace)
-	e, err := s.readTokenState(ns)
-	if err != nil {
-		return cachedTokenBindings{}, err
-	}
 	if !s.namespaceLicensed(ns) {
+		// Its links are not read: none are sent.
+		e, err := s.readBindingState(ns)
+		if err != nil {
+			return cachedTokenBindings{}, err
+		}
 		// The agent list's hash goes with it: the hash describes what is
 		// sent, so a change to the withheld list sends nothing.
 		e.table, e.hash, e.agentApps, e.agentAppsHash = tokenbinding.Table{}, emptyTokenBindingsHash, nil, tokenbinding.AgentStatusHash(nil)
 		e.links, e.linkHash = nil, emptyUserLinksHash
+		return e, nil
 	}
-	return e, nil
+	return s.readTokenState(ns)
 }
 
 // readTokenState is namespaceTokenState before licensing, for a canonical
-// namespace.
+// namespace: its tables and its token user links, each from its cache.
 func (s *ControlServer) readTokenState(ns string) (cachedTokenBindings, error) {
+	e, err := s.readBindingState(ns)
+	if err != nil {
+		return cachedTokenBindings{}, err
+	}
+	l, err := s.namespaceLinks(ns)
+	if err != nil {
+		return cachedTokenBindings{}, err
+	}
+	e.links, e.linkHash = l.links, l.hash
+	return e, nil
+}
+
+// readBindingState is a canonical namespace's table and its suspended and
+// bound agent Apps, from the cache or read and cached.
+func (s *ControlServer) readBindingState(ns string) (cachedTokenBindings, error) {
 	c := &s.tokenBindingTables
 	c.mu.Lock()
 	if e, ok := c.tables[ns]; ok && time.Since(e.at) < tokenBindingsCacheMaxAge {
@@ -142,16 +187,8 @@ func (s *ControlServer) readTokenState(ns string) (cachedTokenBindings, error) {
 	if err != nil {
 		return cachedTokenBindings{}, err
 	}
-	users, err := s.userLinkSources(gen)
-	if err != nil {
-		return cachedTokenBindings{}, err
-	}
-	links, err := namespaceUserLinks(s.db, ns, users)
-	if err != nil {
-		return cachedTokenBindings{}, err
-	}
 	e := cachedTokenBindings{table: table, hash: table.Hash(), agents: agents, agentHash: tokenbinding.AgentStatusHash(agents), agentApps: agentApps,
-		agentAppsHash: tokenbinding.AgentStatusHash(agentApps), links: links, linkHash: tokenbinding.UserLinksHash(links), at: time.Now()}
+		agentAppsHash: tokenbinding.AgentStatusHash(agentApps), at: time.Now()}
 	c.mu.Lock()
 	if c.gen == gen {
 		if c.tables == nil {
@@ -163,9 +200,46 @@ func (s *ControlServer) readTokenState(ns string) (cachedTokenBindings, error) {
 	return e, nil
 }
 
+// namespaceLinks is a canonical namespace's token user links and their
+// hash, from the cache or read (once for concurrent callers) and cached.
+func (s *ControlServer) namespaceLinks(ns string) (cachedUserLinks, error) {
+	c := &s.tokenBindingTables
+	c.mu.Lock()
+	if l, ok := c.links[ns]; ok && time.Since(l.at) < tokenBindingsCacheMaxAge {
+		c.mu.Unlock()
+		return l, nil
+	}
+	gen := c.usersGen
+	c.mu.Unlock()
+	v, err, _ := c.reads.Do(fmt.Sprintf("links/%d/%s", gen, ns), func() (any, error) {
+		users, err := s.userLinkSources(gen)
+		if err != nil {
+			return nil, err
+		}
+		links, err := namespaceUserLinks(s.db, ns, users)
+		if err != nil {
+			return nil, err
+		}
+		l := cachedUserLinks{links: links, hash: tokenbinding.UserLinksHash(links), at: time.Now()}
+		c.mu.Lock()
+		if c.usersGen == gen {
+			if c.links == nil {
+				c.links = map[string]cachedUserLinks{}
+			}
+			c.links[ns] = l
+		}
+		c.mu.Unlock()
+		return l, nil
+	})
+	if err != nil {
+		return cachedUserLinks{}, err
+	}
+	return v.(cachedUserLinks), nil
+}
+
 // userLinkSources is what every namespace's token user links share, from
-// the cache when it was read since the last invalidation (gen) and is
-// fresh, or read and cached.
+// the cache when it was read since the last invalidation (gen, a usersGen)
+// and is fresh, or read (once for concurrent callers) and cached.
 func (s *ControlServer) userLinkSources(gen uint64) (*userLinkSources, error) {
 	c := &s.tokenBindingTables
 	c.mu.Lock()
@@ -174,16 +248,22 @@ func (s *ControlServer) userLinkSources(gen uint64) (*userLinkSources, error) {
 		return u, nil
 	}
 	c.mu.Unlock()
-	u, err := readUserLinkSources(s.db)
+	v, err, _ := c.reads.Do(fmt.Sprintf("users/%d", gen), func() (any, error) {
+		u, err := readUserLinkSources(s.db)
+		if err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		if c.usersGen == gen {
+			c.users = u
+		}
+		c.mu.Unlock()
+		return u, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	c.mu.Lock()
-	if c.gen == gen {
-		c.users = u
-	}
-	c.mu.Unlock()
-	return u, nil
+	return v.(*userLinkSources), nil
 }
 
 // boundAgentApps lists the Apps of table that are agents, sorted: an edge
@@ -585,6 +665,23 @@ func (s *ControlServer) tokenBindingHash(namespace string) string {
 // tables to this replica's edges, once per tokenBindingsDebounce.
 func (s *ControlServer) tokenBindingsChanged() {
 	s.tokenBindingTables.invalidate()
+	s.scheduleTokenBindingsPush()
+}
+
+// userLinksChanged is tokenBindingsChanged for a change of the users'
+// entitlements (a group, its members or catalogues, a catalogue's
+// contents, an admin flag): only the token user links are read again. No
+// table depends on them: the tables follow Apps, credentials, issuers and
+// users' disabled flags, each with its own event (tokenBindingTopics).
+func (s *ControlServer) userLinksChanged() {
+	s.tokenBindingTables.invalidateUsers()
+	s.scheduleTokenBindingsPush()
+}
+
+// scheduleTokenBindingsPush schedules a push of the tables to this
+// replica's edges, once per tokenBindingsDebounce: a burst of changes is
+// one push, and one read.
+func (s *ControlServer) scheduleTokenBindingsPush() {
 	s.tokenBindingsPushMu.Lock()
 	defer s.tokenBindingsPushMu.Unlock()
 	if s.tokenBindingsPushTimer != nil {
@@ -608,7 +705,7 @@ func (s *ControlServer) tokenBindingsChanged() {
 // (the event may come before its transaction commits). One recheck is
 // pending at a time: a new event starts them over; Stop cancels them.
 func (s *ControlServer) entitlementsChanged() {
-	s.tokenBindingsChanged()
+	s.userLinksChanged()
 	s.tokenBindingsPushMu.Lock()
 	defer s.tokenBindingsPushMu.Unlock()
 	if old := s.entitlementsRecheckTimer; old != nil {
@@ -635,7 +732,7 @@ func (s *ControlServer) scheduleEntitlementsRecheck(step int) {
 	}
 	var t *time.Timer
 	t = time.AfterFunc(wait, func() {
-		s.tokenBindingsChanged()
+		s.userLinksChanged()
 		s.tokenBindingsPushMu.Lock()
 		defer s.tokenBindingsPushMu.Unlock()
 		if s.entitlementsRecheckTimer == t {

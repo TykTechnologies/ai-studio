@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -209,6 +210,11 @@ func TestEntitlementsRechecksRunInTurn(t *testing.T) {
 	reads := func() uint64 {
 		s.tokenBindingTables.mu.Lock()
 		defer s.tokenBindingTables.mu.Unlock()
+		return s.tokenBindingTables.usersGen
+	}
+	tables := func() uint64 {
+		s.tokenBindingTables.mu.Lock()
+		defer s.tokenBindingTables.mu.Unlock()
 		return s.tokenBindingTables.gen
 	}
 	s.entitlementsChanged()
@@ -216,7 +222,62 @@ func TestEntitlementsRechecksRunInTurn(t *testing.T) {
 	require.Eventually(t, func() bool { return reads() == 4 }, 2*time.Second, 5*time.Millisecond, "and at each recheck")
 	time.Sleep(200 * time.Millisecond)
 	assert.EqualValues(t, 4, reads(), "then no more")
+	assert.Zero(t, tables(), "only the token user links are read again, never the tables")
 	s.tokenBindingsPushMu.Lock()
 	assert.Nil(t, s.entitlementsRecheckTimer)
 	s.tokenBindingsPushMu.Unlock()
+}
+
+// A burst of entitlement events reads the users' links and entitlements
+// again once, however many edges read at the same time, and no namespace's
+// table: the tables do not depend on entitlements.
+func TestEntitlementBurstReadsUsersOnly(t *testing.T) {
+	prev := entitlementsRechecks
+	entitlementsRechecks = []time.Duration{time.Hour}
+	t.Cleanup(func() { entitlementsRechecks = prev })
+	db := setupTestDB(t)
+	var users, tables atomic.Int32
+	require.NoError(t, db.Callback().Row().Before("gorm:row").Register("test:count_rebuilds", func(tx *gorm.DB) {
+		switch tx.Statement.Table {
+		case "user_external_identities":
+			users.Add(1)
+		case "app_token_bindings":
+			tables.Add(1)
+		}
+	}))
+	server := tokenAuthServer(t, db)
+	t.Cleanup(server.Stop)
+	read := func() {
+		var wg sync.WaitGroup
+		for i := 0; i < 16; i++ {
+			wg.Add(1)
+			go func(ns string) {
+				defer wg.Done()
+				_, err := server.readTokenState(ns)
+				assert.NoError(t, err)
+			}([]string{"default", "eu"}[i%2])
+		}
+		wg.Wait()
+	}
+	read()
+	u0, t0 := users.Load(), tables.Load()
+	require.Positive(t, u0)
+	require.Positive(t, t0)
+
+	for i := 0; i < 20; i++ {
+		server.entitlementsChanged()
+	}
+	read()
+	assert.Equal(t, u0+1, users.Load(), "one read of the users for the burst and every reader")
+	assert.Equal(t, t0, tables.Load(), "no table read again")
+
+	// What each recheck does.
+	server.userLinksChanged()
+	read()
+	assert.Equal(t, u0+2, users.Load(), "one read per recheck")
+	assert.Equal(t, t0, tables.Load(), "no table read again")
+
+	server.tokenBindingsChanged()
+	read()
+	assert.Greater(t, tables.Load(), t0, "a binding change reads the tables")
 }

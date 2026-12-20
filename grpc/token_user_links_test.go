@@ -217,6 +217,17 @@ func TestTokenUserLinksNotForUnlicensedNamespaces(t *testing.T) {
 	assert.Equal(t, tokenbinding.UserLinksHash(nil), server.userLinksHash("team-b"))
 	assert.Empty(t, e.agentApps)
 	assert.Equal(t, tokenbinding.AgentStatusHash(nil), e.agentAppsHash, "the hash of the list sent, not the withheld one")
+
+	// None are sent, so none are read.
+	server.tokenBindingsChanged()
+	_, err = server.namespaceTokenState("team-b")
+	require.NoError(t, err)
+	server.tokenBindingTables.mu.Lock()
+	_, read := server.tokenBindingTables.links["team-b"]
+	users := server.tokenBindingTables.users
+	server.tokenBindingTables.mu.Unlock()
+	assert.False(t, read, "an unlicensed namespace's links are not read")
+	assert.Nil(t, users, "nor the users' links and entitlements")
 }
 
 // TAS-84 znqr.25: the links are global (every namespace's edges see which

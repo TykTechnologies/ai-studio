@@ -3570,12 +3570,15 @@ var tokenBindingTopics = []string{
 	eventbridge.CredentialChangedTopic,
 	topicUserUpdated, topicUserDeleted,
 	topicTokenAuthChanged,
-	// The links carry each user's entitlements (TAS-84 znqr.25): a group,
-	// its members or catalogues, or a catalogue's contents changing reaches
-	// edges within the push. TopicEntitlementsChanged is subscribed to on
-	// its own (entitlementsRecheck).
-	services.TopicGroupCreated, services.TopicGroupUpdated, services.TopicGroupDeleted,
 }
+
+// userLinksTopics are the events after which only the token user links are
+// read again and pushed (userLinksChanged): the links carry each user's
+// entitlements (TAS-84 znqr.25), so a group, its members or catalogues, or
+// a catalogue's contents changing reaches edges within the push. No table
+// depends on them. TopicEntitlementsChanged is subscribed to on its own
+// (entitlementsRecheck).
+var userLinksTopics = []string{services.TopicGroupCreated, services.TopicGroupUpdated, services.TopicGroupDeleted}
 
 // entitlementsRechecks are when, after the last TopicEntitlementsChanged of
 // a burst, the token binding tables are read and pushed again: the event is
@@ -3634,6 +3637,9 @@ func (s *ControlServer) subscribeToConfigChanges() {
 	// client stops within the push debounce, like a revoked App key.
 	for _, topic := range tokenBindingTopics {
 		s.eventBus.Subscribe(topic, func(eventbridge.Event) { s.tokenBindingsChanged() })
+	}
+	for _, topic := range userLinksTopics {
+		s.eventBus.Subscribe(topic, func(eventbridge.Event) { s.userLinksChanged() })
 	}
 	s.eventBus.Subscribe(services.TopicEntitlementsChanged, func(eventbridge.Event) { s.entitlementsChanged() })
 

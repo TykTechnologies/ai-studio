@@ -622,6 +622,7 @@ TABLE synced_credentials
   column synced_at timestamp with time zone(timestamptz) nullable=YES
 TABLE token_bindings
   constraint token_bindings_pkey PRIMARY KEY (issuer_id, tenant_id, client_id)
+  index CREATE INDEX idx_token_bindings_app_id ON token_bindings USING btree (app_id)
   index CREATE UNIQUE INDEX token_bindings_pkey ON token_bindings USING btree (issuer_id, tenant_id, client_id)
   column issuer_id bigint(int8) nullable=NO precision=64 scale=0
   column tenant_id character varying(varchar) nullable=NO len=255
