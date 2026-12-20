@@ -2574,6 +2574,8 @@ TABLE token_auth_template_mappings
   column `template_app_id` integer NOT NULL
   column `description` text
   column `require_approval` numeric
+  column `project_id` integer
+  index CREATE INDEX `idx_token_auth_template_mappings_project_id` ON `token_auth_template_mappings`(`project_id`)
   index CREATE INDEX `idx_token_auth_template_mappings_template_app_id` ON `token_auth_template_mappings`(`template_app_id`)
   index CREATE UNIQUE INDEX `idx_token_auth_template_mappings_permission_tag` ON `token_auth_template_mappings`(`permission_tag`)
 TABLE token_issuers
