@@ -28,6 +28,8 @@ import {
   removeProjectAgentMember,
   updateProjectAgentMember,
 } from '../../services/projectsService';
+import { ASSURANCE_LEVELS } from '../../services/agentIdentityService';
+import { isEnterpriseFeature } from '../../utils/apiErrors';
 
 const STATUS_LABELS = {
   active: 'Active',
@@ -38,12 +40,10 @@ const STATUS_LABELS = {
 const STATUS_COLORS = { active: 'success', suspended: 'warning', pending: 'info' };
 
 // The identity assurance a call as the agent must carry (models.ValidateMinAssurance).
+const ASSURANCE_LABELS = { key: 'Key', jwt: 'JWT', delegated: 'Delegated', attested: 'Attested' };
 export const ASSURANCE_OPTIONS = [
   { value: '', label: 'None' },
-  { value: 'key', label: 'Key' },
-  { value: 'jwt', label: 'JWT' },
-  { value: 'delegated', label: 'Delegated' },
-  { value: 'attested', label: 'Attested' },
+  ...ASSURANCE_LEVELS.map((value) => ({ value, label: ASSURANCE_LABELS[value] || value })),
 ];
 
 const hasAmount = (v) => v !== null && v !== undefined;
@@ -76,7 +76,7 @@ const ProjectAgentMembersSection = ({ projectId, canManage = false, canAllocate 
       setAgents(await listProjectAgentMembers(projectId));
       setError('');
     } catch (err) {
-      if (err.status === 402) setUnavailable(true);
+      if (isEnterpriseFeature(err)) setUnavailable(true);
       else setError(err.message || 'Failed to load the agent members');
     } finally {
       setLoaded(true);

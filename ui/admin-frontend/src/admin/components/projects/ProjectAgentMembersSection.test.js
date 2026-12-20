@@ -1,9 +1,10 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { ThemeProvider } from '@mui/material/styles';
 import adminTheme from '../../theme';
 import ProjectAgentMembersSection from './ProjectAgentMembersSection';
+import { classifyAuthError, EnterpriseFeatureError } from '../../utils/apiErrors';
 import {
   addProjectAgentMember,
   listProjectAgentMembers,
@@ -56,12 +57,16 @@ describe('ProjectAgentMembersSection', () => {
   });
 
   it('is not shown in the Community Edition', async () => {
-    const err = new Error('Enterprise feature');
-    err.status = 402;
+    // What the apiClient interceptor throws for a 402.
+    const err = classifyAuthError({ response: { status: 402, data: { errors: [{ detail: 'Enterprise feature' }] } } });
+    expect(err).toBeInstanceOf(EnterpriseFeatureError);
     listProjectAgentMembers.mockRejectedValue(err);
     const { container } = renderSection({ canManage: true, canAllocate: true });
     await waitFor(() => expect(listProjectAgentMembers).toHaveBeenCalled());
-    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    // The section renders nothing while it loads; let the refusal settle first.
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+    expect(screen.queryByText('Enterprise feature')).toBeNull();
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('shows a load error', async () => {
