@@ -1289,10 +1289,10 @@ type TokenBindingTable struct {
 	AgentAppsSet bool     `protobuf:"varint,11,opt,name=agent_apps_set,json=agentAppsSet,proto3" json:"agent_apps_set,omitempty"`
 	// entitlements_set: the user_links carry has_member_app and the users'
 	// entitlements (TAS-84 znqr.25). A control plane that predates them
-	// leaves it false; the edge then serves a linked user's own token as
-	// before (that control plane sent only users with a member App) and
-	// refuses an agent acting for a user with 503, as it cannot check the
-	// user's entitlements.
+	// leaves it false; the edge then treats every link as having a member
+	// App (that control plane sent only such users) and refuses both a
+	// token acting as its user and an agent acting for a user with 503, as
+	// it cannot check the user's entitlements (fail closed).
 	EntitlementsSet bool `protobuf:"varint,12,opt,name=entitlements_set,json=entitlementsSet,proto3" json:"entitlements_set,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
