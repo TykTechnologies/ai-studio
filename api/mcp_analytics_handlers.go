@@ -277,7 +277,7 @@ func (a *API) getUserAppMCPUsage(c *gin.Context) {
 		return
 	}
 	// The same rule as the App's other portal analytics: its owner only.
-	if app.UserID != user.ID {
+	if !app.OwnedBy(user.ID) {
 		webhookError(c, http.StatusForbidden, "Forbidden", "You don't have permission to access this app's analytics")
 		return
 	}

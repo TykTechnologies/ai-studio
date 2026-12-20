@@ -959,7 +959,7 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 func (cv *CredentialValidator) oauthTokenAppRefusal(token *models.AccessToken, app *models.App) string {
 	switch token.Grant {
 	case "":
-		if app.UserID != token.UserID {
+		if !app.OwnedBy(token.UserID) {
 			return "bound app is not owned by the token's user"
 		}
 		return ""

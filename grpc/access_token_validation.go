@@ -156,7 +156,7 @@ func (s *ControlServer) ValidateAccessToken(ctx context.Context, req *pb.AccessT
 func accessTokenAppRefusal(db *gorm.DB, token *models.AccessToken, app *models.App) (string, error) {
 	switch token.Grant {
 	case "":
-		if app.UserID != token.UserID {
+		if !app.OwnedBy(token.UserID) {
 			return "the access token's app is not owned by its user", nil
 		}
 		return "", nil

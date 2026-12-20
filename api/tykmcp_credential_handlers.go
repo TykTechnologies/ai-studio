@@ -290,7 +290,7 @@ func (a *API) portalAppForMCP(c *gin.Context) (*models.App, *models.User, bool) 
 		return nil, nil, false
 	}
 	app, err := a.service.GetAppByID(uint(id))
-	if err != nil || (app.UserID != user.ID && !user.IsAdmin) {
+	if err != nil || (!app.OwnedBy(user.ID) && !user.IsAdmin) {
 		simpleError(c, http.StatusNotFound, "Not Found", "App not found")
 		return nil, nil, false
 	}

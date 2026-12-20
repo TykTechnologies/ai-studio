@@ -34,7 +34,8 @@ import (
 // from the synced credential list, for both its unexpired token and its
 // own key; reactivated, it is served again as fast. A suspended project
 // member's App key is refused, and served again on reactivation, within the
-// same bound. An edge cut off from the control plane meanwhile is bounded
+// same bound; an agent project member's App key (znqr.68) is refused with
+// agent_suspended. An edge cut off from the control plane meanwhile is bounded
 // by EDGE_CREDENTIAL_SYNC_MAX_AGE.
 //
 // The edges run with the production heartbeat (30 s): the suspension has
@@ -200,6 +201,10 @@ func TestE2E_AgentSuspensionReachesEdgesWithin30s(t *testing.T) {
 		// A project member's App and key.
 		member := hubKey(t, a.db, "member", key(7), true)
 		require.NoError(t, a.db.Model(member).UpdateColumns(map[string]any{"kind": models.AppKindProjectMember, "managed_by_project": true}).Error)
+		// An agent project member's App and key (znqr.68): the membership
+		// sets its status.
+		agentMember := hubKey(t, a.db, "agent-member", key(8), true)
+		require.NoError(t, a.db.Model(agentMember).UpdateColumns(map[string]any{"kind": models.AppKindAgent, "agent_status": models.AgentStatusActive, "managed_by_project": true}).Error)
 
 		t.Cleanup(func() { services.InstallAgentStatus(false, nil) })
 		fwd1 := newForwarder(t, a.addr)
@@ -215,6 +220,7 @@ func TestE2E_AgentSuspensionReachesEdgesWithin30s(t *testing.T) {
 		within(t, start, sdb.name+": agent token before any change", nil, func(e *agentEdge) *string { return e.token(agentToken) }, edges...)
 		within(t, start, sdb.name+": agent key before any change", nil, func(e *agentEdge) *string { return e.key(agentKey) }, edges...)
 		within(t, start, sdb.name+": member key before any change", nil, func(e *agentEdge) *string { return e.key(key(7)) }, edges...)
+		within(t, start, sdb.name+": agent member key before any change", nil, func(e *agentEdge) *string { return e.key(key(8)) }, edges...)
 
 		suspended := authidentity.ErrAgentSuspended
 		// Suspended: the unexpired token and the agent's own key are
@@ -246,6 +252,15 @@ func TestE2E_AgentSuspensionReachesEdgesWithin30s(t *testing.T) {
 		start = time.Now()
 		require.NoError(t, svc.SetMemberAppActive(context.Background(), member.ID, true, ""))
 		within(t, start, sdb.name+": reactivated member's key", nil, func(e *agentEdge) *string { return e.key(key(7)) }, edges...)
+
+		// A suspended agent project member (znqr.68): its App's key is
+		// refused with agent_suspended, then served again on reactivation.
+		start = time.Now()
+		require.NoError(t, svc.SetMemberAppActive(context.Background(), agentMember.ID, false, models.CredentialSuspendedMembership))
+		within(t, start, sdb.name+": suspended agent member's key", &suspended, func(e *agentEdge) *string { return e.key(key(8)) }, edges...)
+		start = time.Now()
+		require.NoError(t, svc.SetMemberAppActive(context.Background(), agentMember.ID, true, ""))
+		within(t, start, sdb.name+": reactivated agent member's key", nil, func(e *agentEdge) *string { return e.key(key(8)) }, edges...)
 
 		// Edges cut off during the suspension (both: the registry is
 		// process-wide): the synced list stops being trusted at

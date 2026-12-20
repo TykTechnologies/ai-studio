@@ -221,3 +221,18 @@ func TestAppKinds_RulesAndStatus(t *testing.T) {
 	assert.True(t, plain.AgentUsable())
 	assert.ErrorIs(t, SetAgentStatus(db, plain.ID, AgentStatusSuspended), ErrInvalidAppKind)
 }
+
+// An App its project owns records its creator in UserID but has no user
+// owner: OwnedBy is false for everyone, and UserOwnedApps leaves it out.
+func TestAppOwnerUserID(t *testing.T) {
+	pid := uint(3)
+	own := &App{UserID: 7}
+	agent := &App{UserID: 7, Kind: AppKindAgent, OwnerType: AppOwnerProject, ProjectID: &pid}
+	assert.Equal(t, uint(7), own.OwnerUserID())
+	assert.True(t, own.OwnedBy(7))
+	assert.False(t, own.OwnedBy(8))
+	assert.Equal(t, uint(0), agent.OwnerUserID())
+	assert.False(t, agent.OwnedBy(7))
+	assert.False(t, agent.OwnedBy(0))
+	assert.False(t, (&App{}).OwnedBy(0), "user 0 owns nothing")
+}

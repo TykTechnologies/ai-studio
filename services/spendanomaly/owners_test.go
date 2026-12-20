@@ -30,9 +30,15 @@ func TestOwnersAgree_Postgres(t *testing.T) {
 		deletedApp := models.App{Name: "Deleted bot", UserID: p.owner}
 		require.NoError(t, deletedApp.Create(db))
 		require.NoError(t, db.Delete(&deletedApp).Error)
+		// An agent its project owns, created by the App owner: not theirs.
+		project := models.Project{Name: "Fleet", BudgetCode: "FLT-SA", Status: models.ProjectStatusActive}
+		require.NoError(t, db.Create(&project).Error)
+		projectAgent := models.App{Name: "Fleet bot", UserID: p.owner, Kind: models.AppKindAgent,
+			OwnerType: models.AppOwnerProject, ProjectID: &project.ID}
+		require.NoError(t, projectAgent.Create(db))
 
 		scopes := []Key{{Type: ScopeOrg}, {Type: ScopeLLM, ID: 1}, {Type: ScopeTeam, ID: p.team}, {Type: ScopeTeam, ID: gone.ID}}
-		for _, id := range []uint{p.app, p.teamApp, p.optedOutApp, goneApp.ID, deletedApp.ID} {
+		for _, id := range []uint{p.app, p.teamApp, p.optedOutApp, goneApp.ID, deletedApp.ID, projectAgent.ID} {
 			scopes = append(scopes, Key{Type: ScopeApp, ID: id})
 		}
 		users := []uint{p.admin, p.owner, p.teamOwner, p.member, p.optedOut}
@@ -53,7 +59,7 @@ func TestOwnersAgree_Postgres(t *testing.T) {
 		// Spot checks of the rule itself.
 		assert.Equal(t, []uint{p.teamApp}, owned[p.teamOwner].Apps)
 		assert.Equal(t, []uint{p.team}, owned[p.teamOwner].Teams)
-		assert.Equal(t, []uint{p.app}, owned[p.owner].Apps, "a deleted App is owned by nobody")
+		assert.Equal(t, []uint{p.app}, owned[p.owner].Apps, "a deleted App is owned by nobody, nor a project's agent by its creator")
 		assert.Equal(t, []uint{p.optedOutApp, goneApp.ID}, owned[p.optedOut].Apps, "its own Apps, also in a deleted Team")
 		assert.Empty(t, owned[p.member].Teams, "a deleted Team is owned by nobody")
 		assert.Empty(t, owned[p.admin].Apps)

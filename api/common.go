@@ -786,7 +786,7 @@ func (a *API) getUserAppDetails(c *gin.Context) {
 	}
 
 	// Check if the current user owns the app
-	if app.UserID != currentUser.ID {
+	if !app.OwnedBy(currentUser.ID) {
 		c.JSON(http.StatusForbidden, ErrorResponse{Errors: []struct {
 			Title  string `json:"title"`
 			Detail string `json:"detail"`
@@ -935,7 +935,7 @@ func (a *API) deleteUserApp(c *gin.Context) {
 	}
 
 	// Check if the current user owns the app
-	if app.UserID != currentUser.ID {
+	if !app.OwnedBy(currentUser.ID) {
 		c.JSON(http.StatusForbidden, ErrorResponse{Errors: []struct {
 			Title  string `json:"title"`
 			Detail string `json:"detail"`
@@ -1402,7 +1402,7 @@ func (a *API) getUserAppUsage(c *gin.Context) {
 		return
 	}
 
-	if app.UserID != currentUser.ID {
+	if !app.OwnedBy(currentUser.ID) {
 		c.JSON(http.StatusForbidden, ErrorResponse{Errors: []struct {
 			Title  string `json:"title"`
 			Detail string `json:"detail"`
@@ -1480,7 +1480,7 @@ func (a *API) getUserAppInteractions(c *gin.Context) {
 		return
 	}
 
-	if app.UserID != currentUser.ID {
+	if !app.OwnedBy(currentUser.ID) {
 		c.JSON(http.StatusForbidden, ErrorResponse{Errors: []struct {
 			Title  string `json:"title"`
 			Detail string `json:"detail"`
