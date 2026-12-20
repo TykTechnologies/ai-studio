@@ -3,9 +3,11 @@ package tokenbinding
 import (
 	"testing"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/delegation"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestHash(t *testing.T) {
@@ -132,4 +134,13 @@ func TestUserLinkEntitlements(t *testing.T) {
 	a := &pb.TokenUserLink{IssuerId: 1, Subject: "alice", Entitlements: &pb.UserEntitlements{LlmIds: []uint32{2, 1}}}
 	b := &pb.TokenUserLink{IssuerId: 1, Subject: "alice", Entitlements: &pb.UserEntitlements{LlmIds: []uint32{1, 2}}}
 	assert.Equal(t, UserLinksHash([]*pb.TokenUserLink{a}), UserLinksHash([]*pb.TokenUserLink{b}))
+}
+
+// MCP servers are the preview's only: the edges serve none, so they never
+// travel on a token user link (an edge is never sent another namespace's
+// MCP server IDs).
+func TestEntitlementsPBCarriesNoMCPServers(t *testing.T) {
+	with := EntitlementsPB(&delegation.Entitlements{LLMs: []uint{1}, MCPServers: []uint{7, 8}})
+	without := EntitlementsPB(&delegation.Entitlements{LLMs: []uint{1}})
+	assert.True(t, proto.Equal(without, with))
 }

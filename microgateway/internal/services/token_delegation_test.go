@@ -395,8 +395,10 @@ func TestEdgeGateway_DelegationPolicy(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, status)
 	assert.Equal(t, authidentity.ErrSubjectNotProvisioned, code)
 
-	// No entitlements for the user here (an older control plane's links):
-	// refused, never let through.
+	// A link that carries no entitlements for the user (entitled to
+	// nothing): refused, never let through. Links from a control plane
+	// that predates delegation (entitlements_set false) are refused with
+	// 503 instead: TestEdgeGateway_TokenUsersFromAHubBeforeDelegation.
 	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{agentUserLink("alice", 42, nil)}))
 	status, code = call("user:alice:agent-cli", "alpha")
 	assert.Equal(t, http.StatusForbidden, status)

@@ -400,6 +400,9 @@ func namespaceUserLinks(db *gorm.DB, namespace string, u *userLinkSources) ([]*p
 			return nil, err
 		}
 	}
+	// Narrow keeps MCP servers (the preview shows them), but EntitlementsPB
+	// does not carry them: the edges serve none, and UserEntitlements has
+	// no field for them, so no edge is sent an MCP server ID.
 	ents := make(map[uint]*pb.UserEntitlements, len(u.ents))
 	for id, e := range u.ents {
 		ents[id] = tokenbinding.EntitlementsPB(served.Narrow(e))
