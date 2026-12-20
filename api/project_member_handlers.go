@@ -599,7 +599,7 @@ func (a *API) getMyProjectUsage(c *gin.Context) {
 			return
 		}
 		// Only the caller's own member App of this project is read.
-		if err == nil && app.UserID == user.ID && app.ProjectID != nil && *app.ProjectID == mp.Project.ID {
+		if err == nil && app.OwnedBy(user.ID) && app.ProjectID != nil && *app.ProjectID == mp.Project.ID {
 			data, _, err := a.appUsageSummaries([]models.App{*app}, now)
 			if err != nil {
 				simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading your usage failed")

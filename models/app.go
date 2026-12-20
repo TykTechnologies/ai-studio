@@ -155,10 +155,11 @@ func (a *App) GetID() uint {
 	return a.ID
 }
 
-// GetByUserID gets all apps for a specific user
+// GetByUserID gets all apps a specific user owns (UserOwnedApps: not the
+// project-owned Apps they created)
 func (a *App) GetByUserID(db *gorm.DB, userID uint) ([]App, error) {
 	var apps []App
-	err := db.Where("user_id = ?", userID).Preload("Credential").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(&apps).Error
+	err := db.Scopes(UserOwnedApps(userID)).Preload("Credential").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").Find(&apps).Error
 	return apps, err
 }
 
@@ -427,10 +428,11 @@ func (a *Apps) ListWithFilters(db *gorm.DB, pageSize int, pageNumber int, all bo
 	return totalCount, totalPages, err
 }
 
-// ListByUserID returns all apps for a specific user with pagination
+// ListByUserID returns all apps a specific user owns (UserOwnedApps) with
+// pagination
 func (a *Apps) ListByUserID(db *gorm.DB, userID uint, pageSize int, pageNumber int, all bool, sort string) (int64, int, error) {
 	var totalCount int64
-	query := db.Model(&App{}).Where("user_id = ?", userID)
+	query := db.Model(&App{}).Scopes(UserOwnedApps(userID))
 
 	order, err := AppSortOrder(sort)
 	if err != nil {
@@ -513,10 +515,11 @@ func (a *App) Count(db *gorm.DB) (int64, error) {
 	return count, err
 }
 
-// CountByUserID returns the total number of apps for a specific user
+// CountByUserID returns the number of apps a specific user owns
+// (UserOwnedApps)
 func (a *App) CountByUserID(db *gorm.DB, userID uint) (int64, error) {
 	var count int64
-	err := db.Model(&App{}).Where("user_id = ?", userID).Count(&count).Error
+	err := db.Model(&App{}).Scopes(UserOwnedApps(userID)).Count(&count).Error
 	return count, err
 }
 

@@ -43,6 +43,32 @@ var ErrInvalidAppKind = errors.New("invalid App kind")
 // IsAgent reports whether the App is an agent App.
 func (a *App) IsAgent() bool { return a.Kind == AppKindAgent }
 
+// OwnerUserID is the user who owns the App: its UserID, or 0 for an App
+// its project owns (OwnerType project: agent members and project-owned
+// agents), whose UserID only records who created it. Code that treats a
+// user as the App's owner (its key, its settings, its user's lifecycle)
+// reads this, or OwnedBy, or UserOwnedApps, never UserID.
+func (a *App) OwnerUserID() uint {
+	if a.OwnerType == AppOwnerProject {
+		return 0
+	}
+	return a.UserID
+}
+
+// OwnedBy reports whether userID owns the App (OwnerUserID): never for an
+// App its project owns, nor for user 0.
+func (a *App) OwnedBy(userID uint) bool {
+	return userID != 0 && a.OwnerUserID() == userID
+}
+
+// UserOwnedApps scopes an apps query to the Apps userID owns (OwnedBy):
+// an App its project owns is not its creator's.
+func UserOwnedApps(userID uint) func(*gorm.DB) *gorm.DB {
+	return func(db *gorm.DB) *gorm.DB {
+		return db.Where("apps.user_id = ? AND apps.owner_type <> ?", userID, AppOwnerProject)
+	}
+}
+
 // AgentUsable reports whether calls may be made as the App: true for every
 // App that is not an agent, and for an agent only while it is active.
 func (a *App) AgentUsable() bool {
