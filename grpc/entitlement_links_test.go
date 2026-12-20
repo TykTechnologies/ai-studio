@@ -19,7 +19,7 @@ import (
 // token user link delta within the push, well inside the 30 s revocation
 // bound: a model leaving one of the user's catalogues, the user leaving
 // the group, and an admin demoted (an admin is unrestricted). A change made in a transaction that commits after the first
-// push is pushed again (entitlementsRecheck). Without group filtering
+// push is pushed again (entitlementsRechecks). Without group filtering
 // (Community Edition) every user is unrestricted, so nothing changes.
 func TestEntitlementChangesReachEdgesAsLinkDeltas(t *testing.T) {
 	if !group_access.IsFilteringEnabled() {
@@ -195,4 +195,28 @@ func TestUserLinkSourcesReadOncePerChange(t *testing.T) {
 	_, err = server.readTokenState("eu")
 	require.NoError(t, err)
 	assert.Equal(t, int32(2), reads.Load(), "read again after a change")
+}
+
+// The tables are read again at each of entitlementsRechecks after the last
+// event of a burst (a transaction may commit after the first ones), and a
+// new event starts them over.
+func TestEntitlementsRechecksRunInTurn(t *testing.T) {
+	prev := entitlementsRechecks
+	entitlementsRechecks = []time.Duration{40 * time.Millisecond, 80 * time.Millisecond, 120 * time.Millisecond}
+	t.Cleanup(func() { entitlementsRechecks = prev })
+	s := &ControlServer{stopping: make(chan struct{})}
+	t.Cleanup(s.stopTokenBindingsPush)
+	reads := func() uint64 {
+		s.tokenBindingTables.mu.Lock()
+		defer s.tokenBindingTables.mu.Unlock()
+		return s.tokenBindingTables.gen
+	}
+	s.entitlementsChanged()
+	assert.EqualValues(t, 1, reads(), "pushed at once")
+	require.Eventually(t, func() bool { return reads() == 4 }, 2*time.Second, 5*time.Millisecond, "and at each recheck")
+	time.Sleep(200 * time.Millisecond)
+	assert.EqualValues(t, 4, reads(), "then no more")
+	s.tokenBindingsPushMu.Lock()
+	assert.Nil(t, s.entitlementsRecheckTimer)
+	s.tokenBindingsPushMu.Unlock()
 }

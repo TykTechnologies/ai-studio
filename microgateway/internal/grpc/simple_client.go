@@ -532,9 +532,11 @@ type AgentStatusSink interface {
 // the control plane sends with the table (TAS-84 znqr.27,
 // services.TokenBindingStore).
 type UserLinksSink interface {
-	// ApplyUserLinks holds the links of a table message (set false: a full
-	// table from a control plane that sends none).
-	ApplyUserLinks(set bool, links []*pb.TokenUserLink) error
+	// ApplyUserLinksFrom holds the links of a table message (set false: a
+	// full table from a control plane that sends none). withEntitlements:
+	// the links carry has_member_app and the users'
+	// entitlements (TokenBindingTable.entitlements_set).
+	ApplyUserLinksFrom(set, withEntitlements bool, links []*pb.TokenUserLink) error
 	// UserLinksHash is the hash of the links held, "" when none were sent.
 	UserLinksHash() string
 }
@@ -570,7 +572,7 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 	// The token user links come whole when they changed, and in every full
 	// table; a delta without them leaves those held.
 	if us, ok := sink.(UserLinksSink); ok && (msg.UserLinksSet || msg.Full) {
-		if err := us.ApplyUserLinks(msg.UserLinksSet, msg.UserLinks); err != nil {
+		if err := us.ApplyUserLinksFrom(msg.UserLinksSet, msg.EntitlementsSet, msg.UserLinks); err != nil {
 			log.Error().Err(err).Msg("Token user links from the control plane")
 		}
 	}

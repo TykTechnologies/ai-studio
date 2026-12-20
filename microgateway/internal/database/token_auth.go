@@ -60,6 +60,10 @@ type TokenUserLink struct {
 	// (pkg/delegation.Entitlements); "" or one that does not decode
 	// entitles to nothing.
 	Entitlements string `gorm:"type:text;not null;default:''" json:"entitlements"`
+	// EntitlementsSet: the control plane sent HasMemberApp and the
+	// entitlements (TokenBindingTable.entitlements_set). False: one that
+	// predates them, whose links are the users with a member App.
+	EntitlementsSet bool `gorm:"not null;default:false" json:"entitlements_set"`
 }
 
 func (TokenUserLink) TableName() string { return "token_user_links" }

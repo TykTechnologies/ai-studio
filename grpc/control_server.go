@@ -107,8 +107,9 @@ type ControlServer struct {
 	// (tokenBindingsChanged), under tokenBindingsPushMu.
 	tokenBindingsPushMu    sync.Mutex
 	tokenBindingsPushTimer *time.Timer
-	// entitlementsRecheckTimer is the push entitlementsRecheck after the
-	// last TopicEntitlementsChanged, under tokenBindingsPushMu.
+	// entitlementsRecheckTimer is the next of the pushes
+	// entitlementsRechecks after the last TopicEntitlementsChanged, under
+	// tokenBindingsPushMu.
 	entitlementsRecheckTimer *time.Timer
 	// configCoalesce coalesces bursts of configuration changes into few
 	// checksum recomputes (config_change_coalesce.go).
@@ -3576,12 +3577,17 @@ var tokenBindingTopics = []string{
 	services.TopicGroupCreated, services.TopicGroupUpdated, services.TopicGroupDeleted,
 }
 
-// entitlementsRecheck is how long after TopicEntitlementsChanged the token
-// binding tables are pushed once more: the event is published when the
-// statement runs, which inside a transaction is before the commit, so the
-// first push may read the tables as they were. A push that finds nothing
-// changed sends nothing.
-const entitlementsRecheck = 5 * time.Second
+// entitlementsRechecks are when, after the last TopicEntitlementsChanged of
+// a burst, the token binding tables are read and pushed again: the event is
+// published when the statement runs, which inside a transaction is before
+// the commit, so the first push may read the tables as they were. A push
+// that finds nothing changed sends nothing. A change that commits later
+// than the last recheck reaches the edges within the cache's max age
+// (tokenBindingsCacheMaxAge) and the next heartbeat: 55 s at most.
+var entitlementsRechecks = []time.Duration{5 * time.Second, 15 * time.Second, 30 * time.Second}
+
+// entitlementsRecheck is the first recheck.
+var entitlementsRecheck = entitlementsRechecks[0]
 
 // subscribeToConfigChanges sets up event subscriptions for configuration changes.
 // When any relevant config change occurs, checksums are recomputed for all namespaces.

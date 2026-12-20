@@ -607,7 +607,7 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 		m.SuspendedAgentApps, m.AgentStatusSet = state.agents, true
 		m.AgentApps, m.AgentAppsSet = state.agentApps, true
 		if key.links != "" {
-			m.UserLinks, m.UserLinksSet = state.links, true
+			m.UserLinks, m.UserLinksSet, m.EntitlementsSet = state.links, true, true
 		}
 		return m
 	})
@@ -678,30 +678,45 @@ func (s *ControlServer) tokenBindingsChanged() {
 	})
 }
 
-// entitlementsChanged pushes the tables now and once more
-// entitlementsRecheck after the last TopicEntitlementsChanged of a burst
+// entitlementsChanged pushes the tables now and again at each of
+// entitlementsRechecks after the last TopicEntitlementsChanged of a burst
 // (the event may come before its transaction commits). One recheck is
-// pending at a time; Stop cancels it.
+// pending at a time: a new event starts them over; Stop cancels them.
 func (s *ControlServer) entitlementsChanged() {
 	s.tokenBindingsChanged()
 	s.tokenBindingsPushMu.Lock()
 	defer s.tokenBindingsPushMu.Unlock()
+	if old := s.entitlementsRecheckTimer; old != nil {
+		old.Stop()
+		s.entitlementsRecheckTimer = nil
+	}
+	s.scheduleEntitlementsRecheck(0)
+}
+
+// scheduleEntitlementsRecheck schedules recheck step of
+// entitlementsRechecks, under tokenBindingsPushMu.
+func (s *ControlServer) scheduleEntitlementsRecheck(step int) {
 	select {
 	case <-s.stopping:
 		return
 	default:
 	}
-	if old := s.entitlementsRecheckTimer; old != nil {
-		old.Stop()
+	if step >= len(entitlementsRechecks) {
+		return
+	}
+	wait := entitlementsRechecks[step]
+	if step > 0 {
+		wait -= entitlementsRechecks[step-1]
 	}
 	var t *time.Timer
-	t = time.AfterFunc(entitlementsRecheck, func() {
+	t = time.AfterFunc(wait, func() {
+		s.tokenBindingsChanged()
 		s.tokenBindingsPushMu.Lock()
+		defer s.tokenBindingsPushMu.Unlock()
 		if s.entitlementsRecheckTimer == t {
 			s.entitlementsRecheckTimer = nil
+			s.scheduleEntitlementsRecheck(step + 1)
 		}
-		s.tokenBindingsPushMu.Unlock()
-		s.tokenBindingsChanged()
 	})
 	s.entitlementsRecheckTimer = t
 }

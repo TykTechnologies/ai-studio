@@ -375,3 +375,64 @@ func TestEdgeGateway_TokenUsers(t *testing.T) {
 	assert.Equal(t, authidentity.ErrSubjectNotProvisioned, errCode)
 	assert.Nil(t, reached)
 }
+
+// A control plane that predates delegation (TokenBindingTable
+// entitlements_set false) sends only the users with a member App, without
+// has_member_app or entitlements. An edge ahead of it serves those users'
+// own tokens as before, compares the hub's hash as the hub computes it,
+// and answers an agent acting for a user 503 (no entitlements to check),
+// never as the agent; also after a restart. A current hub's next links
+// end the legacy mode.
+func TestUserLinksFromAHubBeforeDelegation(t *testing.T) {
+	resetInstalledTokenAuth(t)
+	db := setupEdgeSyncTestDB(t)
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
+	newEdgeProjectsFixture(t, db, 1)
+	installUserIssuer(t, true)
+	tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
+	t.Cleanup(func() { tokenauth.Register(nil) })
+	t.Cleanup(func() { installAgentApps(nil) })
+	agent := &database.App{Name: "Agent", IsActive: true}
+	agent.ID = 20
+	require.NoError(t, db.Create(agent).Error)
+	store, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	msg := tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: 20})
+	msg.AgentApps, msg.AgentAppsSet = []uint32{20}, true
+	require.NoError(t, store.Apply(msg))
+	old := tokenUserLink("alice", edgeUser, 1)
+	old.HasMemberApp, old.Entitlements = false, nil // as that hub sends it
+	legacy := []*pb.TokenUserLink{old}
+	require.NoError(t, store.ApplyUserLinksFrom(true, false, legacy))
+	assert.Equal(t, tokenbinding.LegacyUserLinksHash(legacy), store.UserLinksHash(), "the hub's own hash: no full table at every heartbeat")
+
+	adapter := &GatewayServiceAdapter{}
+	adapter.SetUserEntitlements(store)
+	check := func(store *TokenBindingStore, what string) {
+		t.Helper()
+		a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
+		got, err := a.AuthenticateRequest(context.Background(), "Bearer user:alice:cli-x", EndpointTokenAuthSetting{}, "")
+		require.NoError(t, err, "%s: the user's own token is served, as before", what)
+		assert.EqualValues(t, 1, got.AppID, what)
+		assert.EqualValues(t, edgeUser, got.UserID, what)
+		got, err = a.AuthenticateRequest(context.Background(), "Bearer user:alice:agent-cli", EndpointTokenAuthSetting{}, "")
+		require.NoError(t, err, what)
+		assert.EqualValues(t, edgeUser, got.ForUserID, "%s: the agent acts for alice (narrowed), not as itself", what)
+		adapter.SetUserEntitlements(store)
+		_, err = adapter.UserEntitlements(context.Background(), edgeUser)
+		require.ErrorIs(t, err, errEntitlementsNotSent, "%s: no entitlements to check: 503, fail closed", what)
+	}
+	check(store, "applied")
+	reloaded, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	check(reloaded, "after a restart")
+
+	current := tokenUserLink("alice", edgeUser, 1)
+	current.Entitlements = &pb.UserEntitlements{LlmIds: []uint32{3}}
+	require.NoError(t, reloaded.ApplyUserLinksFrom(true, true, []*pb.TokenUserLink{current}))
+	assert.True(t, reloaded.EntitlementsKnown(), "a current hub's links")
+	adapter.SetUserEntitlements(reloaded)
+	e, err := adapter.UserEntitlements(context.Background(), edgeUser)
+	require.NoError(t, err)
+	assert.True(t, e.HasLLM(3))
+}

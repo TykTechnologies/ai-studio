@@ -241,7 +241,7 @@ func TestEdgeClient_TokenUserLinks(t *testing.T) {
 	bob := &pb.TokenUserLink{IssuerId: 1, IssuerKey: "k", Subject: "bob", UserId: 43}
 	table := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: 1}
 	full := tokenbinding.Full(table)
-	full.UserLinks, full.UserLinksSet = []*pb.TokenUserLink{alice}, true
+	full.UserLinks, full.UserLinksSet, full.EntitlementsSet = []*pb.TokenUserLink{alice}, true, true
 	require.NoError(t, c.processControlMessage(bindingsMessage(full)))
 	assert.Equal(t, tokenbinding.UserLinksHash([]*pb.TokenUserLink{alice}), store.UserLinksHash())
 
@@ -250,7 +250,7 @@ func TestEdgeClient_TokenUserLinks(t *testing.T) {
 	_, ok := store.LookupUser(1, "alice")
 	assert.True(t, ok)
 	delta := tokenbinding.Delta(table, table.Hash(), table)
-	delta.UserLinks, delta.UserLinksSet = []*pb.TokenUserLink{alice, bob}, true
+	delta.UserLinks, delta.UserLinksSet, delta.EntitlementsSet = []*pb.TokenUserLink{alice, bob}, true, true
 	require.NoError(t, c.processControlMessage(bindingsMessage(delta)))
 	_, ok = store.LookupUser(1, "bob")
 	assert.True(t, ok)
@@ -262,6 +262,14 @@ func TestEdgeClient_TokenUserLinks(t *testing.T) {
 	assert.Empty(t, stream.tableRequests(), "the same links: no request")
 	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: store.Hash(), UserLinksHash: tokenbinding.UserLinksHash(nil)}))
 	assert.Equal(t, []string{store.Hash()}, stream.tableRequests(), "other links: the full table is asked for")
+
+	// A control plane from before delegation sends links without
+	// entitlements: they are held as legacy links, under the old hash.
+	legacy := tokenbinding.Full(table)
+	legacy.UserLinks, legacy.UserLinksSet = []*pb.TokenUserLink{alice}, true
+	require.NoError(t, c.processControlMessage(bindingsMessage(legacy)))
+	assert.Equal(t, tokenbinding.LegacyUserLinksHash([]*pb.TokenUserLink{alice}), store.UserLinksHash())
+	assert.False(t, store.EntitlementsKnown(), "a legacy hub's links carry no entitlements")
 
 	// An older control plane: a full table without links drops them.
 	require.NoError(t, c.processControlMessage(bindingsMessage(tokenbinding.Full(table))))

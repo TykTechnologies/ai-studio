@@ -1285,10 +1285,17 @@ type TokenBindingTable struct {
 	// for the snapshot that lists the agent. An App's kind never changes,
 	// so the list changes only with the bindings: hash, which changes with
 	// them, covers it.
-	AgentApps     []uint32 `protobuf:"varint,10,rep,packed,name=agent_apps,json=agentApps,proto3" json:"agent_apps,omitempty"`
-	AgentAppsSet  bool     `protobuf:"varint,11,opt,name=agent_apps_set,json=agentAppsSet,proto3" json:"agent_apps_set,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	AgentApps    []uint32 `protobuf:"varint,10,rep,packed,name=agent_apps,json=agentApps,proto3" json:"agent_apps,omitempty"`
+	AgentAppsSet bool     `protobuf:"varint,11,opt,name=agent_apps_set,json=agentAppsSet,proto3" json:"agent_apps_set,omitempty"`
+	// entitlements_set: the user_links carry has_member_app and the users'
+	// entitlements (TAS-84 znqr.25). A control plane that predates them
+	// leaves it false; the edge then serves a linked user's own token as
+	// before (that control plane sent only users with a member App) and
+	// refuses an agent acting for a user with 503, as it cannot check the
+	// user's entitlements.
+	EntitlementsSet bool `protobuf:"varint,12,opt,name=entitlements_set,json=entitlementsSet,proto3" json:"entitlements_set,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *TokenBindingTable) Reset() {
@@ -1394,6 +1401,13 @@ func (x *TokenBindingTable) GetAgentApps() []uint32 {
 func (x *TokenBindingTable) GetAgentAppsSet() bool {
 	if x != nil {
 		return x.AgentAppsSet
+	}
+	return false
+}
+
+func (x *TokenBindingTable) GetEntitlementsSet() bool {
+	if x != nil {
+		return x.EntitlementsSet
 	}
 	return false
 }
@@ -6311,7 +6325,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\tissuer_id\x18\x01 \x01(\rR\bissuerId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tclient_id\x18\x03 \x01(\tR\bclientId\x12\x15\n" +
-	"\x06app_id\x18\x04 \x01(\rR\x05appId\"\xc9\x03\n" +
+	"\x06app_id\x18\x04 \x01(\rR\x05appId\"\xf4\x03\n" +
 	"\x11TokenBindingTable\x12\x12\n" +
 	"\x04full\x18\x01 \x01(\bR\x04full\x126\n" +
 	"\bbindings\x18\x02 \x03(\v2\x1a.microgateway.TokenBindingR\bbindings\x124\n" +
@@ -6326,7 +6340,8 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\n" +
 	"agent_apps\x18\n" +
 	" \x03(\rR\tagentApps\x12$\n" +
-	"\x0eagent_apps_set\x18\v \x01(\bR\fagentAppsSet\"\x96\x02\n" +
+	"\x0eagent_apps_set\x18\v \x01(\bR\fagentAppsSet\x12)\n" +
+	"\x10entitlements_set\x18\f \x01(\bR\x0fentitlementsSet\"\x96\x02\n" +
 	"\rTokenUserLink\x12\x1b\n" +
 	"\tissuer_id\x18\x01 \x01(\rR\bissuerId\x12\x1d\n" +
 	"\n" +

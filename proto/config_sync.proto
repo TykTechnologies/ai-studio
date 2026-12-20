@@ -243,6 +243,13 @@ message TokenBindingTable {
   // them, covers it.
   repeated uint32 agent_apps = 10;
   bool agent_apps_set = 11;
+  // entitlements_set: the user_links carry has_member_app and the users'
+  // entitlements (TAS-84 znqr.25). A control plane that predates them
+  // leaves it false; the edge then serves a linked user's own token as
+  // before (that control plane sent only users with a member App) and
+  // refuses an agent acting for a user with 503, as it cannot check the
+  // user's entitlements.
+  bool entitlements_set = 12;
 }
 
 // TokenUserLink is a verified token subject linked to a Studio user

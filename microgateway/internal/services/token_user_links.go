@@ -43,6 +43,10 @@ type userLinks struct {
 	// entitlements is each linked user's entitlements.
 	entitlements map[uint]*delegation.Entitlements
 	hash         string
+	// legacy: the control plane sent no entitlements
+	// (TokenBindingTable.entitlements_set false). Its links are the users
+	// with a member App, and no user's entitlements are known.
+	legacy bool
 }
 
 // loadUserLinks reads the stored links.
@@ -55,11 +59,15 @@ func loadUserLinks(db *gorm.DB) (userLinks, error) {
 		return userLinks{}, nil
 	}
 	pbs := make([]*pb.TokenUserLink, 0, len(rows))
+	legacy := false
 	for _, r := range rows {
 		pbs = append(pbs, &pb.TokenUserLink{IssuerId: r.IssuerID, IssuerKey: r.IssuerKey, Subject: r.Subject, UserId: r.UserID, DefaultProjectId: r.DefaultProjectID,
 			HasMemberApp: r.HasMemberApp, Entitlements: decodeEntitlements(r.Entitlements)})
+		if !r.EntitlementsSet {
+			legacy = true
+		}
 	}
-	return newUserLinks(pbs), nil
+	return newUserLinks(pbs, legacy), nil
 }
 
 // decodeEntitlements reads stored entitlements; none, or ones that do not
@@ -84,15 +92,22 @@ func encodeEntitlements(e *delegation.Entitlements) string {
 	return string(b)
 }
 
-func newUserLinks(links []*pb.TokenUserLink) userLinks {
+// newUserLinks holds links; legacy: from a control plane that sent no
+// entitlements, whose links are the users with a member App (as it
+// filtered them), hashed as it hashes them.
+func newUserLinks(links []*pb.TokenUserLink, legacy bool) userLinks {
 	links = tokenbinding.UserLinks(links)
 	m := make(map[userLinkKey]UserLink, len(links))
 	ents := make(map[uint]*delegation.Entitlements, len(links))
 	for _, l := range links {
-		m[userLinkKey{l.IssuerId, l.Subject}] = UserLink{IssuerKey: l.IssuerKey, UserID: uint(l.UserId), DefaultProjectID: uint(l.DefaultProjectId), HasMemberApp: l.HasMemberApp}
-		if _, ok := ents[uint(l.UserId)]; !ok {
+		m[userLinkKey{l.IssuerId, l.Subject}] = UserLink{IssuerKey: l.IssuerKey, UserID: uint(l.UserId), DefaultProjectID: uint(l.DefaultProjectId),
+			HasMemberApp: l.HasMemberApp || legacy}
+		if _, ok := ents[uint(l.UserId)]; !ok && !legacy {
 			ents[uint(l.UserId)] = tokenbinding.Entitlements(l.Entitlements)
 		}
+	}
+	if legacy {
+		return userLinks{links: m, entitlements: ents, hash: tokenbinding.LegacyUserLinksHash(links), legacy: true}
 	}
 	return userLinks{links: m, entitlements: ents, hash: tokenbinding.UserLinksHash(links)}
 }
@@ -103,11 +118,17 @@ func newUserLinks(links []*pb.TokenUserLink) userLinks {
 // are in use at once and then stored; a failed store is returned, and the
 // links held are used anyway.
 func (s *TokenBindingStore) ApplyUserLinks(set bool, links []*pb.TokenUserLink) error {
+	return s.ApplyUserLinksFrom(set, true, links)
+}
+
+// ApplyUserLinksFrom is ApplyUserLinks for a message that says whether its
+// links carry the entitlements (TokenBindingTable.entitlements_set).
+func (s *TokenBindingStore) ApplyUserLinksFrom(set, withEntitlements bool, links []*pb.TokenUserLink) error {
 	s.applyMu.Lock()
 	defer s.applyMu.Unlock()
 	next := userLinks{}
 	if set {
-		next = newUserLinks(links)
+		next = newUserLinks(links, !withEntitlements)
 	}
 	s.mu.Lock()
 	s.users = next
@@ -128,7 +149,7 @@ func (s *TokenBindingStore) ApplyUserLinks(set bool, links []*pb.TokenUserLink) 
 				encoded[l.UserID] = e
 			}
 			rows = append(rows, database.TokenUserLink{IssuerID: k.issuerID, Subject: k.subject, IssuerKey: l.IssuerKey, UserID: uint32(l.UserID), DefaultProjectID: uint32(l.DefaultProjectID),
-				HasMemberApp: l.HasMemberApp, Entitlements: e})
+				HasMemberApp: l.HasMemberApp, Entitlements: e, EntitlementsSet: !next.legacy})
 		}
 		return tx.CreateInBatches(rows, 100).Error
 	})
@@ -152,6 +173,15 @@ func (s *TokenBindingStore) LookupUser(issuerID uint32, subject string) (UserLin
 	defer s.mu.RUnlock()
 	l, ok := s.users.links[userLinkKey{issuerID, subject}]
 	return l, ok
+}
+
+// EntitlementsKnown reports whether the control plane sends the users'
+// entitlements (false: one that predates them; a delegated request is
+// then answered 503, as no user's entitlements can be checked).
+func (s *TokenBindingStore) EntitlementsKnown() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return !s.users.legacy
 }
 
 // EntitlementsOf returns the entitlements of a linked user (TAS-84
