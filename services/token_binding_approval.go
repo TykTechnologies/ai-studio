@@ -187,34 +187,14 @@ func (s *Service) pendingAgentMember(app *models.App) (projects.PendingAgentMemb
 	return pm, ok, nil
 }
 
-// approvePendingAgentMember approves a pending agent member: its binding
-// first (the agent stays suspended and its key off, so the client is
-// still refused), then the membership, which switches the key on. If the
-// membership cannot be approved, the binding goes back to pending. An
-// approval stopped part way by a crash left the binding approved with the
-// member still awaiting approval (the projects service says so): it is
-// finished, and the binding stays approved if that fails too.
+// approvePendingAgentMember approves an agent member awaiting approval.
+// The projects service claims it (one approval or rejection wins; another
+// gets a conflict), approves its binding and makes it active, then
+// switches its key on; if that fails it is put back to awaiting approval.
+// One left part way by a crash is finished by approving it again once its
+// claim has lapsed.
 func (s *Service) approvePendingAgentMember(pm projects.PendingAgentMembers, appID, userID uint) (*models.App, error) {
-	moved, err := s.setTokenBindingStatus(appID, models.TokenBindingPending, models.TokenBindingApproved)
-	if err != nil {
-		return nil, err
-	}
-	if !moved {
-		resumed, err := s.hasTokenBindingStatus(appID, models.TokenBindingApproved)
-		if err != nil {
-			return nil, err
-		}
-		if !resumed {
-			return nil, ErrTokenBindingNotPending
-		}
-		logger.Info(fmt.Sprintf("App %d: finishing an agent member approval that stopped part way", appID))
-	}
 	if err := pm.ApprovePendingAgentMember(context.Background(), appID); err != nil {
-		if moved {
-			if _, rerr := s.setTokenBindingStatus(appID, models.TokenBindingApproved, models.TokenBindingPending); rerr != nil {
-				logger.Error(fmt.Sprintf("App %d could not be marked pending again after a failed approval: %v", appID, rerr))
-			}
-		}
 		return nil, fmt.Errorf("approving the agent member of App %d: %w", appID, err)
 	}
 	if _, _, err := s.SetAppGovernanceState(appID, nil, map[string]string{TokenClientPendingApprovalFlag: ""}, "Approved", tokenClientFlagSetter); err != nil {

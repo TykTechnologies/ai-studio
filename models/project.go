@@ -452,6 +452,11 @@ const (
 	// CredentialSuspendedPendingApproval: an auto-provisioned agent member
 	// awaits approval (znqr.15); approving it switches the key on.
 	CredentialSuspendedPendingApproval = "pending_approval"
+	// CredentialSuspendedApproving: an approval of such a member has
+	// claimed it and is switching its key on. One left behind longer than
+	// the approval lease (a crash) may be claimed again, to finish it, or
+	// rejected.
+	CredentialSuspendedApproving = "approving"
 )
 
 // ErrManagedByProject refuses a change to a member App outside its
