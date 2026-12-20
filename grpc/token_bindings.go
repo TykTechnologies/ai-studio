@@ -62,8 +62,10 @@ type cachedTokenBindings struct {
 	agents    []uint32
 	agentHash string
 	// agentApps is the bound Apps that are agents
-	// (TokenBindingTable.agent_apps, TAS-84 znqr.25), sorted.
-	agentApps []uint32
+	// (TokenBindingTable.agent_apps, TAS-84 znqr.25), sorted, agentAppsHash
+	// its hash: a change is sent even if the table's hash is the same.
+	agentApps     []uint32
+	agentAppsHash string
 	// links is the namespace's token user links (TokenBindingTable.user_links,
 	// TAS-84 znqr.27), linkHash their hash (HeartbeatResponse.user_links_hash).
 	links    []*pb.TokenUserLink
@@ -146,7 +148,7 @@ func (s *ControlServer) readTokenState(ns string) (cachedTokenBindings, error) {
 		return cachedTokenBindings{}, err
 	}
 	e := cachedTokenBindings{table: table, hash: table.Hash(), agents: agents, agentHash: tokenbinding.AgentStatusHash(agents), agentApps: agentApps,
-		links: links, linkHash: tokenbinding.UserLinksHash(links), at: time.Now()}
+		agentAppsHash: tokenbinding.AgentStatusHash(agentApps), links: links, linkHash: tokenbinding.UserLinksHash(links), at: time.Now()}
 	c.mu.Lock()
 	if c.gen == gen {
 		if c.tables == nil {
@@ -252,7 +254,10 @@ type userLinkSources struct {
 	rows    []userLinkRow
 	userIDs []uint
 	ents    map[uint]*pb.UserEntitlements
-	at      time.Time
+	// restricted: some user's entitlements list resources, so they are
+	// narrowed per namespace (none are without group filtering).
+	restricted bool
+	at         time.Time
 }
 
 type userLinkRow struct {
@@ -303,7 +308,11 @@ func readUserLinkSources(db *gorm.DB) (*userLinkSources, error) {
 	}
 	out.ents = make(map[uint]*pb.UserEntitlements, len(out.userIDs))
 	for _, id := range out.userIDs {
-		out.ents[id] = tokenbinding.EntitlementsPB(ents[id])
+		e := tokenbinding.EntitlementsPB(ents[id])
+		out.ents[id] = e
+		if e != nil && !e.Unrestricted {
+			out.restricted = true
+		}
 	}
 	return out, nil
 }
@@ -322,13 +331,16 @@ func namespaceUserLinks(db *gorm.DB, namespace string, u *userLinkSources) ([]*p
 	if err != nil {
 		return nil, err
 	}
-	served, err := namespaceResources(db, namespace)
-	if err != nil {
-		return nil, err
-	}
-	ents := make(map[uint]*pb.UserEntitlements, len(u.ents))
-	for id, e := range u.ents {
-		ents[id] = served.narrow(e)
+	ents := u.ents
+	if u.restricted {
+		served, err := namespaceResources(db, namespace)
+		if err != nil {
+			return nil, err
+		}
+		ents = make(map[uint]*pb.UserEntitlements, len(u.ents))
+		for id, e := range u.ents {
+			ents[id] = served.narrow(e)
+		}
 	}
 	out := make([]*pb.TokenUserLink, 0, len(u.rows))
 	for _, r := range u.rows {
@@ -348,11 +360,12 @@ type servedResources struct {
 	llms, datasources, tools, modelRouters, semanticRouters map[uint32]bool
 }
 
+// The namespace matches as for the namespace's bindings and member Apps
+// (liveTokenBindings, usersWithMemberApp).
 func namespaceResources(db *gorm.DB, namespace string) (*servedResources, error) {
-	ns := models.NamespaceAliases(namespace)
 	ids := func(model any) (map[uint32]bool, error) {
 		var list []uint32
-		if err := db.Model(model).Where("namespace = '' OR namespace IN ?", ns).Pluck("id", &list).Error; err != nil {
+		if err := db.Model(model).Where("(namespace = '' OR namespace = ?)", namespace).Pluck("id", &list).Error; err != nil {
 			return nil, err
 		}
 		out := make(map[uint32]bool, len(list))
@@ -425,7 +438,7 @@ func usersWithMemberApp(db *gorm.DB, namespace string, userIDs []uint) (map[uint
 // tokenBindingMsgKey names a binding table message: a namespace's table
 // with hash to, in full (from "") or as the delta from the table with hash
 // from, and the user links when it carries them (links, their hash).
-type tokenBindingMsgKey struct{ namespace, from, to, agents, links string }
+type tokenBindingMsgKey struct{ namespace, from, to, agents, agentApps, links string }
 
 // tokenBindingMsgs keeps the messages built for one push's edges, which
 // are sent concurrently.
@@ -457,8 +470,10 @@ type edgeTokenBindings struct {
 	mu   sync.Mutex
 	sent tokenbinding.Table // nil: nothing sent yet
 	hash string
-	// agentHash is the hash of the suspended agent Apps sent with it.
-	agentHash string
+	// agentHash is the hash of the suspended agent Apps sent with it,
+	// agentAppsHash that of the bound agent Apps.
+	agentHash     string
+	agentAppsHash string
 	// linkHash is the hash of the token user links sent last.
 	linkHash string
 	// pushing: a push to this edge is still being sent (pushTokenBindings
@@ -569,10 +584,10 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 		return fmt.Errorf("read the token binding table: %w", err)
 	}
 	table, hash := state.table, state.hash
-	key := tokenBindingMsgKey{namespace: models.CanonicalNamespace(edge.Namespace), from: tb.hash, to: hash, agents: state.agentHash}
+	key := tokenBindingMsgKey{namespace: models.CanonicalNamespace(edge.Namespace), from: tb.hash, to: hash, agents: state.agentHash, agentApps: state.agentAppsHash}
 	if full || tb.sent == nil {
 		key.from = "" // the full table
-	} else if tb.hash == hash && tb.agentHash == state.agentHash && tb.linkHash == state.linkHash {
+	} else if tb.hash == hash && tb.agentHash == state.agentHash && tb.agentAppsHash == state.agentAppsHash && tb.linkHash == state.linkHash {
 		return nil
 	}
 	// The user links go whole, in a full table and in a delta when they
@@ -598,10 +613,10 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 	})
 	if err := stream.Send(&pb.ControlMessage{Message: &pb.ControlMessage_TokenBindings{TokenBindings: msg}}); err != nil {
 		// Unknown to us now: the next send is in full.
-		tb.sent, tb.hash, tb.agentHash, tb.linkHash = nil, "", "", ""
+		tb.sent, tb.hash, tb.agentHash, tb.agentAppsHash, tb.linkHash = nil, "", "", "", ""
 		return err
 	}
-	tb.sent, tb.hash, tb.agentHash, tb.linkHash = table, hash, state.agentHash, state.linkHash
+	tb.sent, tb.hash, tb.agentHash, tb.agentAppsHash, tb.linkHash = table, hash, state.agentHash, state.agentAppsHash, state.linkHash
 	return nil
 }
 

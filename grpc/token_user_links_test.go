@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/group_access"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -234,7 +235,10 @@ func TestTokenUserLinkEntitlementsStayInTheirNamespace(t *testing.T) {
 	u, err := readUserLinkSources(db)
 	require.NoError(t, err)
 	require.Len(t, u.rows, 1)
+	assert.Equal(t, group_access.IsFilteringEnabled(), u.restricted,
+		"narrowed only with group filtering (without it every user is unrestricted and no resource is read)")
 	u.ents = map[uint]*pb.UserEntitlements{alice.ID: everything} // as Enterprise group filtering would give
+	u.restricted = true
 
 	sent := func(ns string) *pb.UserEntitlements {
 		t.Helper()

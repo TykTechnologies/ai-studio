@@ -192,6 +192,13 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 42, got.ForUserID, "after a restart the rebound client is narrowed")
 
+	// Each message's list replaces the one held, so the edge follows the
+	// hub both ways.
+	same := tokenbinding.Delta(restarted.table, restarted.Hash(), restarted.table)
+	same.AgentApps, same.AgentAppsSet = nil, true
+	require.NoError(t, restarted.Apply(same))
+	assert.False(t, restarted.AgentApp(20), "no longer listed: no longer an agent")
+
 	fresh := &TokenBindingStore{db: db}
 	assert.False(t, fresh.AgentApp(30))
 	fresh.noteAgentApp(30)

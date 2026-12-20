@@ -81,6 +81,15 @@ func TestTokenAuthHook(t *testing.T) {
 		assert.Same(t, project, res.Project)
 		assert.Equal(t, []string{"PROJ-B"}, f.projects)
 	})
+	t.Run("an agent acting for a user: the user it acts for (znqr.25)", func(t *testing.T) {
+		agent := &services.TokenAuthentication{AppID: 20, Result: accepted.Result, ForUserID: 42}
+		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": {}}, auth: agent}
+		res := newTokenAuthHook(f)(req, llm, testJWT)
+		assert.Equal(t, proxy.TokenAuthAccepted, res.Outcome)
+		assert.EqualValues(t, 20, res.AppID)
+		assert.EqualValues(t, 42, res.ForUserID, "the delegation policy narrows to the user")
+		assert.Zero(t, res.UserID, "not the user's own access")
+	})
 	t.Run("refused carries the reason and issuer", func(t *testing.T) {
 		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": {}},
 			err: &tokenauth.RefusalError{Reason: tokenauth.ReasonExpired, IssuerSlug: "idp"}}

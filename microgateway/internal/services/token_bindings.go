@@ -34,11 +34,13 @@ type TokenBindingStore struct {
 	version uint64
 	// users is the token user links (token_user_links.go), under mu.
 	users userLinks
-	// agentApps is the Apps known to be agents, from the tables applied
-	// (TokenBindingTable.agent_apps) and the clients the control plane
-	// resolved (ProvisionTokenClientResponse.agent), under mu. Only added
-	// to: an App's kind never changes.
-	agentApps map[uint32]bool
+	// agentApps is the bound Apps that are agents, as the last table said
+	// (TokenBindingTable.agent_apps, whole on every message, which
+	// replaces it). resolvedAgents is the agent Apps of clients the control
+	// plane resolved (ProvisionTokenClientResponse.agent), until their
+	// binding arrives. Both under mu.
+	agentApps      map[uint32]bool
+	resolvedAgents map[uint32]bool
 }
 
 // NewTokenBindingStore loads the stored table.
@@ -67,7 +69,7 @@ func NewTokenBindingStore(db *gorm.DB) (*TokenBindingStore, error) {
 func (s *TokenBindingStore) AgentApp(appID uint32) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.agentApps[appID]
+	return s.agentApps[appID] || s.resolvedAgents[appID]
 }
 
 // noteAgentApp records that a client the control plane resolved is bound
@@ -75,10 +77,10 @@ func (s *TokenBindingStore) AgentApp(appID uint32) bool {
 func (s *TokenBindingStore) noteAgentApp(appID uint32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.agentApps == nil {
-		s.agentApps = map[uint32]bool{}
+	if s.resolvedAgents == nil {
+		s.resolvedAgents = map[uint32]bool{}
 	}
-	s.agentApps[appID] = true
+	s.resolvedAgents[appID] = true
 }
 
 // Hash is the hash of the table held.
@@ -137,10 +139,8 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 	s.mu.Lock()
 	s.table, s.hash = next, hash
 	s.version++
-	if msg.AgentAppsSet {
-		if s.agentApps == nil {
-			s.agentApps = map[uint32]bool{}
-		}
+	if msg.AgentAppsSet { // the whole list, full table or delta
+		s.agentApps = make(map[uint32]bool, len(msg.AgentApps))
 		for _, id := range msg.AgentApps {
 			s.agentApps[id] = true
 		}

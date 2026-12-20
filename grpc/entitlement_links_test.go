@@ -26,6 +26,14 @@ func TestEntitlementChangesReachEdgesAsLinkDeltas(t *testing.T) {
 		t.Skip("group filtering is an Enterprise feature; in CE every user is unrestricted")
 	}
 	db := setupTestDB(t)
+	// reads counts the hub's reads of the users' links (one per push after
+	// a change), registered before the server's goroutines use db.
+	var reads atomic.Int32
+	require.NoError(t, db.Callback().Row().Before("gorm:row").Register("test:count_link_reads", func(tx *gorm.DB) {
+		if tx.Statement.Table == "user_external_identities" {
+			reads.Add(1)
+		}
+	}))
 	server := tokenAuthServer(t, db)
 	t.Cleanup(server.Stop)
 	server.pushReadyGrace = 0
@@ -53,7 +61,9 @@ func TestEntitlementChangesReachEdgesAsLinkDeltas(t *testing.T) {
 		m := tokenBindingMessages(stream)
 		for i := len(m) - 1; i >= n; i-- {
 			if m[i].UserLinksSet {
-				require.Len(t, m[i].UserLinks, 1)
+				if len(m[i].UserLinks) != 1 {
+					return nil, false // not alice's link alone: keep waiting
+				}
 				return m[i].UserLinks[0].GetEntitlements().GetLlmIds(), true
 			}
 		}
@@ -86,8 +96,10 @@ func TestEntitlementChangesReachEdgesAsLinkDeltas(t *testing.T) {
 	// after it reads; here a raw write, which no callback sees) is pushed
 	// by the second read entitlementsRecheck later.
 	n = len(tokenBindingMessages(stream))
+	before := reads.Load()
 	require.NoError(t, eventbridge.PublishLocal(server.eventBus, "hub", services.TopicEntitlementsChanged, nil))
-	time.Sleep(tokenBindingsDebounce + 500*time.Millisecond)
+	require.Eventually(t, func() bool { return reads.Load() > before }, 5*time.Second, 10*time.Millisecond, "the first push read the links")
+	<-server.pushTokenBindings() // and its sends ended
 	assert.Len(t, tokenBindingMessages(stream), n, "the first push found nothing changed")
 	require.NoError(t, db.Exec("INSERT INTO catalogue_llms (catalogue_id, llm_id) VALUES (?, ?)", cat.ID, big.ID).Error)
 	within("a change committed after the first push", entitlementsRecheck+3*time.Second, n, []uint32{uint32(fast.ID), uint32(big.ID)})
@@ -107,7 +119,7 @@ func TestEntitlementChangesReachEdgesAsLinkDeltas(t *testing.T) {
 			m := tokenBindingMessages(stream)
 			for i := len(m) - 1; i >= n; i-- {
 				if m[i].UserLinksSet {
-					return m[i].UserLinks[0].GetEntitlements().GetUnrestricted() == want
+					return len(m[i].UserLinks) == 1 && m[i].UserLinks[0].GetEntitlements().GetUnrestricted() == want
 				}
 			}
 			return false
