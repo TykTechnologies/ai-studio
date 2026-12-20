@@ -173,6 +173,25 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	require.NoError(t, db.Model(&database.TokenBinding{}).Where("agent = ?", true).Count(&flagged).Error)
 	assert.EqualValues(t, 2, flagged, "both agent bindings stored as the agent's")
 
+	// A delta that rebinds a client from an ordinary App to the agent
+	// stores the row as the agent's: a restart before any hub answer
+	// narrows it.
+	rebind := tokenbinding.Delta(reloaded.table, reloaded.Hash(), tokenbinding.Table{
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}:   20,
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli-2"}: 20,
+		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:     20,
+	})
+	rebind.AgentApps, rebind.AgentAppsSet = []uint32{20}, true
+	require.NoError(t, reloaded.Apply(rebind))
+	var row database.TokenBinding
+	require.NoError(t, db.Where("client_id = ?", "app-cli").First(&row).Error)
+	assert.True(t, row.Agent, "the rebound row is stored as the agent's")
+	restarted, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	got, err := NewTokenAuthenticator(db, tokenFakeDecrypt, restarted).AuthenticateRequest(context.Background(), "Bearer user:alice:app-cli", EndpointTokenAuthSetting{}, "")
+	require.NoError(t, err)
+	assert.EqualValues(t, 42, got.ForUserID, "after a restart the rebound client is narrowed")
+
 	fresh := &TokenBindingStore{db: db}
 	assert.False(t, fresh.AgentApp(30))
 	fresh.noteAgentApp(30)
