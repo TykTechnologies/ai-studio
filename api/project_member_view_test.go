@@ -180,3 +180,62 @@ func TestMyProjectRoutes_BudgetOnlyWithRole(t *testing.T) {
 		}
 	}
 }
+
+// A suspended or removed membership voids the caller's role on the project
+// (models.ProjectRoleInForce, y6b9): a Lead whose membership is not active
+// gets no role and no budget figures on the portal list and detail; an
+// active Lead gets both.
+func TestMyProjectRoutes_InactiveMembershipVoidsRole(t *testing.T) {
+	api, db := setupTestAPI(t)
+	user := models.NewUser()
+	user.Email, user.Name, user.Password, user.EmailVerified = "void-lead@example.test", "Lead", "hash", true
+	require.NoError(t, user.Create(db))
+	ceiling := 100.0
+	p := models.Project{Name: "Apollo", BudgetCode: "APL-1", Status: models.ProjectStatusActive, MonthlyBudget: &ceiling, BudgetPeriod: "monthly"}
+	p.ID = 42
+	spy := &myProjectSpy{mp: projects.MyProject{Project: p, Role: models.ProjectRoleLead, Assets: []projects.Asset{}}}
+	api.service.Projects = spy
+
+	views := func(t *testing.T, path string) []map[string]any {
+		t.Helper()
+		w := apitest.PerformAuthRequest(api.router, "GET", path, nil, user.APIKey)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		if path == "/common/projects" {
+			var many struct {
+				Data []map[string]any `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &many))
+			return many.Data
+		}
+		var one struct {
+			Data map[string]any `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &one))
+		return []map[string]any{one.Data}
+	}
+	for _, c := range []struct {
+		status string
+		keeps  bool
+	}{
+		{models.ProjectMemberActive, true},
+		{models.ProjectMemberSuspended, false},
+		{models.ProjectMemberRemoved, false},
+	} {
+		spy.mp.Status = c.status
+		for _, path := range []string{"/common/projects", "/common/projects/42"} {
+			t.Run(c.status+" "+path, func(t *testing.T) {
+				vs := views(t, path)
+				require.Len(t, vs, 1)
+				attrs := vs[0]["project"].(map[string]any)["attributes"].(map[string]any)
+				if c.keeps {
+					assert.Equal(t, models.ProjectRoleLead, vs[0]["role"])
+					assert.EqualValues(t, 100, attrs["monthly_budget"])
+				} else {
+					assert.NotContains(t, vs[0], "role", "no role with a %s membership", c.status)
+					assert.NotContains(t, attrs, "monthly_budget", "no budget figures with a %s membership", c.status)
+					assert.NotContains(t, attrs, "budget_period")
+				}
+			})
+		}
+	}
+}

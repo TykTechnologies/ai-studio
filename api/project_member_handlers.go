@@ -95,13 +95,20 @@ func memberSeesBudget(role string) bool {
 }
 
 func myProjectView(mp *projects.MyProject) MyProjectView {
+	// A suspended membership voids the caller's role on the project
+	// (models.ProjectRoleInForce): no role, so no budget figures. A removed
+	// one is not listed.
+	role := mp.Role
+	if !models.MembershipKeepsRole(mp.Status) {
+		role = ""
+	}
 	full := serializeProject(&mp.Project)
 	a := full.Attributes
 	attrs := MyProjectAttributes{
 		WorkspaceID: a.WorkspaceID, Name: a.Name, BudgetCode: a.BudgetCode, Description: a.Description,
 		Status: a.Status, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt, ExternalRefAttributes: a.ExternalRefAttributes,
 	}
-	if memberSeesBudget(mp.Role) {
+	if memberSeesBudget(role) {
 		attrs.ProjectBudgetAttributes = &ProjectBudgetAttributes{
 			MonthlyBudget: a.MonthlyBudget, BudgetPeriod: a.BudgetPeriod, BudgetStartDate: a.BudgetStartDate,
 			Enforcement: a.Enforcement, DefaultMemberAllocation: a.DefaultMemberAllocation,
@@ -109,7 +116,7 @@ func myProjectView(mp *projects.MyProject) MyProjectView {
 	}
 	return MyProjectView{
 		Project: MyProjectResponse{Type: full.Type, ID: full.ID, Attributes: attrs},
-		Status:  mp.Status, AppID: mp.AppID, Assets: mp.Assets, Usage: mp.Usage, JoinedAt: mp.JoinedAt, Role: mp.Role,
+		Status:  mp.Status, AppID: mp.AppID, Assets: mp.Assets, Usage: mp.Usage, JoinedAt: mp.JoinedAt, Role: role,
 	}
 }
 

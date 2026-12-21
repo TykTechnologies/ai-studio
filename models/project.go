@@ -355,10 +355,19 @@ func (ProjectRole) TableName() string { return "project_roles" }
 // suspension and removal are states of a membership row, so they only
 // apply where one exists. The query must name the project_roles table.
 func ProjectRoleInForce(db *gorm.DB) *gorm.DB {
+	// The kind is inlined, not bound, so a cached generic plan can use the
+	// partial unique index on (project_id, user_id) WHERE kind = 'user'.
 	return db.Where(
-		"(NOT EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = project_roles.project_id AND pm.user_id = project_roles.user_id AND pm.kind = ?)"+
-			" OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = project_roles.project_id AND pm.user_id = project_roles.user_id AND pm.kind = ? AND pm.status = ?))",
-		ProjectMemberKindUser, ProjectMemberKindUser, ProjectMemberActive)
+		"(NOT EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = project_roles.project_id AND pm.user_id = project_roles.user_id AND pm.kind = '"+ProjectMemberKindUser+"')"+
+			" OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = project_roles.project_id AND pm.user_id = project_roles.user_id AND pm.kind = '"+ProjectMemberKindUser+"' AND pm.status = ?))",
+		ProjectMemberActive)
+}
+
+// MembershipKeepsRole is ProjectRoleInForce for a role whose user's
+// membership row of the project is at hand, with status: only an active
+// membership keeps the role.
+func MembershipKeepsRole(status string) bool {
+	return status == ProjectMemberActive
 }
 
 // ProjectRoleUserIDs lists the users holding any of roles on a project (both
