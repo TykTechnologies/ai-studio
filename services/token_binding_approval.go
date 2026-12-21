@@ -152,6 +152,9 @@ func (s *Service) RejectTokenBinding(appID, userID uint) error {
 	} else if ok {
 		return s.rejectPendingAgentMember(pm, appID, userID)
 	}
+	if done, err := s.finishProjectAgentRejection(app, userID); err != nil || done {
+		return err
+	}
 	var b models.AppTokenBinding
 	err = s.DB.Where("app_id = ? AND kind = ? AND approval_status = ?", appID, models.AppBindingTokenClient, models.TokenBindingPending).First(&b).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -239,6 +242,31 @@ func (s *Service) finishProjectAgentApproval(app *models.App, userID uint) (bool
 	return true, nil
 }
 
+// finishProjectAgentRejection finishes a project agent member's rejection
+// that stopped after it was stored and its App revoked, but before the
+// awaiting-approval flag was cleared (rejectPendingAgentMember reported
+// that failure): the binding is rejected, the agent revoked, its key off and
+// the App still flagged. The flag is cleared and the edges told; true when
+// that was the case.
+func (s *Service) finishProjectAgentRejection(app *models.App, userID uint) (bool, error) {
+	if !app.ManagedByProject || !app.IsAgent() || !tokenClientFlagged(app) {
+		return false, nil
+	}
+	if app.Credential.Active || app.AgentStatus != models.AgentStatusRevoked {
+		return false, nil
+	}
+	rejected, err := s.hasTokenBindingStatus(app.ID, models.TokenBindingRejected)
+	if err != nil || !rejected {
+		return false, err
+	}
+	if _, _, err := s.SetAppGovernanceState(app.ID, nil, map[string]string{TokenClientPendingApprovalFlag: ""}, "Rejected", tokenClientFlagSetter); err != nil {
+		return false, err
+	}
+	logger.Info(fmt.Sprintf("App %d: finished an agent member rejection that stopped before its flag was cleared", app.ID))
+	s.emitTokenBindingChanged(app.ID, userID)
+	return true, nil
+}
+
 // tokenClientFlagged reports whether the App carries the awaiting-approval
 // flag.
 func tokenClientFlagged(app *models.App) bool {
@@ -252,17 +280,20 @@ func tokenClientFlagged(app *models.App) bool {
 // transaction), then revokes its App, so the client is refused and not
 // provisioned again. If the revocation failed, the member is still listed
 // as awaiting approval, and rejecting it again retries the revocation;
-// the flag is cleared once it succeeded. Removing the rejected binding (DELETE
+// the flag is cleared once it succeeded. If clearing the flag fails, that
+// is reported and rejecting again clears it (finishProjectAgentRejection).
+// Removing the rejected binding (DELETE
 // /apps/{id}/token-binding) lets the client be provisioned anew, as a new
 // pending agent member; the revoked App stays with the project's history.
 func (s *Service) rejectPendingAgentMember(pm projects.PendingAgentMembers, appID, userID uint) error {
 	if err := pm.RejectPendingAgentMember(context.Background(), appID); err != nil {
 		return err
 	}
-	if _, _, err := s.SetAppGovernanceState(appID, nil, map[string]string{TokenClientPendingApprovalFlag: ""}, "Rejected", tokenClientFlagSetter); err != nil {
-		logger.Error(fmt.Sprintf("App %d was rejected, but its awaiting-approval flag could not be cleared: %v", appID, err))
-	}
+	_, _, err := s.SetAppGovernanceState(appID, nil, map[string]string{TokenClientPendingApprovalFlag: ""}, "Rejected", tokenClientFlagSetter)
 	s.emitTokenBindingChanged(appID, userID)
+	if err != nil {
+		return fmt.Errorf("App %d was rejected, but its awaiting-approval flag could not be cleared (rejecting it again clears it): %w", appID, err)
+	}
 	return nil
 }
 
