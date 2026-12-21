@@ -215,11 +215,16 @@ func (s *Service) hasTokenBindingStatus(appID uint, status string) (bool, error)
 
 // finishProjectAgentApproval finishes an agent member approval that
 // stopped after the member and its key were made active but before the
-// awaiting-approval flag was cleared (a crash): the binding is approved
-// and the App still flagged. The flag is cleared and the edges told; true
-// when that was the case. A completed approval (no flag) is not touched.
+// awaiting-approval flag was cleared (a crash): the binding is approved,
+// the key on, the agent active and the App still flagged. The flag is
+// cleared and the edges told; true when that was the case. A completed
+// approval (no flag) is not touched, and neither is one whose key or
+// agent is not on (the caller then answers ErrTokenBindingNotPending).
 func (s *Service) finishProjectAgentApproval(app *models.App, userID uint) (bool, error) {
 	if !app.ManagedByProject || !app.IsAgent() || !tokenClientFlagged(app) {
+		return false, nil
+	}
+	if !app.Credential.Active || app.AgentStatus != models.AgentStatusActive {
 		return false, nil
 	}
 	approved, err := s.hasTokenBindingStatus(app.ID, models.TokenBindingApproved)
