@@ -138,6 +138,13 @@ func (cv *CredentialValidator) pluginAuth(w http.ResponseWriter, r *http.Request
 		respondWithError(w, http.StatusForbidden, "app is inactive", nil, true)
 		return true
 	}
+	// A host embedding the gateway may set CustomAuth without the
+	// Microgateway's ResolveAgent: the agent's status is checked here too
+	// (a no-op on a Microgateway, whose Apps carry no agent fields).
+	if ie := agentAppRefusal(app); ie != nil {
+		respondIdentityError(w, r, ie)
+		return true
+	}
 
 	cv.completeAuth(w, r, next, app, pluginIdentity(app.ID, result, credential != ""))
 	return true

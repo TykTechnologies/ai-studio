@@ -562,6 +562,10 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					respondWithError(w, http.StatusForbidden, "app is inactive", nil, true)
 					return
 				}
+				if ie := agentAppRefusal(app); ie != nil {
+					respondIdentityError(w, r, ie)
+					return
+				}
 
 				// Re-check the ownership consent established. The consent screen and
 				// the token endpoint both verify it, but this is the point where the
@@ -664,6 +668,12 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				if err == nil && !app.IsActive {
 					respondWithError(w, http.StatusForbidden, "app is inactive", nil, true)
 					return
+				}
+				if err == nil {
+					if ie := agentAppRefusal(app); ie != nil {
+						respondIdentityError(w, r, ie)
+						return
+					}
 				}
 				if err == nil {
 					// Valid app secret - add app to context like API key flow
@@ -855,6 +865,10 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 			if denial.err != nil && respondCredentialLookupError(w, reqWithCtx, denial.err) {
 				return
 			}
+			if denial.identity != nil {
+				respondIdentityError(w, reqWithCtx, denial.identity)
+				return
+			}
 			respondWithError(w, denial.status, denial.message, nil, denial.status == http.StatusUnauthorized) // wwwAuth on 401 only
 			return
 		}
@@ -904,6 +918,24 @@ type apiKeyDenial struct {
 	// project, when set, is why a personal key could not be resolved: a
 	// project refusal, or a lookup that failed (respondPersonalKeyError).
 	project error
+	// identity, when set, is an identity refusal (respondIdentityError).
+	identity *authidentity.Error
+}
+
+// agentAppRefusal refuses a request authenticated as an agent App that is
+// suspended or revoked (obku), as a Microgateway does (403
+// agent_suspended): its status is written before its key is switched off
+// (and its tokens revoked), so a key-off that failed must not leave the
+// App usable here. Every branch that authenticates an App calls it: the
+// app-secret bearer, the API key, the OAuth token and the auth plugins
+// (pluginAuth). The App row carries agent_status, so this
+// costs no query. A Microgateway's App has no agent fields (its agent
+// registry, AuthHooks.ResolveAgent, refuses instead), so this passes there.
+func agentAppRefusal(app *models.App) *authidentity.Error {
+	if app.AgentUsable() {
+		return nil
+	}
+	return authidentity.NewError(authidentity.ErrAgentSuspended, fmt.Sprintf("agent_suspended: app %d", app.ID))
 }
 
 // apiKeyInvalid is the answer for a key that does not authenticate.
@@ -995,6 +1027,11 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 			GatewayRefused: refusedByGateway(),
 		})
 		return &apiKeyDenial{status: http.StatusForbidden, message: services.AppInactiveMessage}, r
+	}
+	if ie := agentAppRefusal(app); ie != nil {
+		log.Debug().Ctx(reqLogCtx(r)).Uint("app_id", app.ID).Str("agent_status", app.AgentStatus).
+			Msg("CheckAPICredential: agent is not active")
+		return &apiKeyDenial{status: ie.Status(), message: ie.Code, identity: ie}, r
 	}
 
 	log.Debug().Ctx(reqLogCtx(r)).

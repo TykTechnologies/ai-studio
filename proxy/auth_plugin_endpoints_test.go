@@ -213,6 +213,38 @@ func TestAuthPlugins_AppIsStillAuthorised(t *testing.T) {
 	assert.Empty(t, h.fallbackVendor.calls())
 }
 
+// An auth plugin that names a suspended or revoked agent App is refused
+// with 403 agent_suspended (obku): a host embedding the gateway may set
+// CustomAuth without the Microgateway's ResolveAgent. An active agent is
+// served.
+func TestAuthPlugins_AgentStatusIsChecked(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	plugins := newFakeAuthPlugins().attach(AuthTargetLLM, "primary")
+	plugins.accept["jwt-for-app"] = h.app.ID
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{CustomAuth: plugins.hook})
+
+	for _, c := range []struct {
+		status string
+		served bool
+	}{
+		{models.AgentStatusActive, true},
+		{models.AgentStatusSuspended, false},
+		{models.AgentStatusRevoked, false},
+	} {
+		require.NoError(t, h.db.Model(&models.App{}).Where("id = ?", h.app.ID).UpdateColumns(map[string]any{
+			"kind": models.AppKindAgent, "agent_status": c.status}).Error)
+		resp, body := h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer jwt-for-app")
+		if c.served {
+			require.Equal(t, http.StatusOK, resp.StatusCode, "agent %s; body: %s", c.status, body)
+			continue
+		}
+		require.Equal(t, http.StatusForbidden, resp.StatusCode, "agent %s; body: %s", c.status, body)
+		assert.Contains(t, string(body), `"error":"agent_suspended"`, "agent %s", c.status)
+	}
+	assert.Len(t, h.primaryVendor.calls(), 1, "only the active agent reaches the vendor")
+}
+
 // Plugins that cannot be asked refuse the request (503) rather than letting
 // app keys in.
 func TestAuthPlugins_UnavailableFailsClosed(t *testing.T) {
