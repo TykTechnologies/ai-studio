@@ -317,3 +317,32 @@ func TestEntitlementsNotifierDebounce(t *testing.T) {
 	clk.drain()
 	assert.EqualValues(t, 4, events.Load(), "nothing more")
 }
+
+// FlushEntitlementEvents publishes the open burst's event at once; its
+// timer then publishes nothing more, and a flush with nothing open
+// publishes nothing.
+func TestFlushEntitlementEvents(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, models.InitModels(db))
+	bus := eventbridge.NewBus()
+	var events atomic.Int32
+	bus.Subscribe(TopicEntitlementsChanged, func(eventbridge.Event) { events.Add(1) })
+	s := &Service{DB: db, SystemEvents: NewSystemEventEmitter(bus, "test")}
+	watchEntitlementChanges(db, s.SystemEvents)
+	clk := useFakeEmitClock(t, db)
+
+	require.NoError(t, db.Create(&models.Group{Name: "Engineering"}).Error)
+	assert.Zero(t, events.Load(), "debounced")
+	s.FlushEntitlementEvents()
+	assert.EqualValues(t, 1, events.Load(), "published by the flush")
+	clk.drain()
+	assert.EqualValues(t, 1, events.Load(), "the flushed burst's timer publishes nothing")
+	s.FlushEntitlementEvents()
+	assert.EqualValues(t, 1, events.Load(), "nothing open: nothing published")
+
+	require.NoError(t, db.Create(&models.Group{Name: "Sales"}).Error)
+	clk.drain()
+	assert.EqualValues(t, 2, events.Load(), "the next burst is published as usual")
+	(&Service{}).FlushEntitlementEvents() // no database: nothing to do
+}

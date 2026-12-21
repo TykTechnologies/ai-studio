@@ -84,7 +84,9 @@ type Relay struct {
 	bus  eventbridge.Bus
 	opts RelayOptions
 
-	queue    chan eventbridge.Event
+	queue chan eventbridge.Event
+	// flushes asks the writer to write every queued event (Flush).
+	flushes  chan chan struct{}
 	sub      *pubsub.Subscription
 	unsubLog func()
 	stop     chan struct{}
@@ -105,12 +107,13 @@ type Relay struct {
 func NewRelay(log *Log, bus eventbridge.Bus, opts RelayOptions) *Relay {
 	opts = opts.withDefaults()
 	return &Relay{
-		log:   log,
-		bus:   bus,
-		opts:  opts,
-		queue: make(chan eventbridge.Event, opts.QueueSize),
-		stop:  make(chan struct{}),
-		done:  make(chan struct{}),
+		log:     log,
+		bus:     bus,
+		opts:    opts,
+		queue:   make(chan eventbridge.Event, opts.QueueSize),
+		flushes: make(chan chan struct{}),
+		stop:    make(chan struct{}),
+		done:    make(chan struct{}),
 	}
 }
 
@@ -145,6 +148,21 @@ func (r *Relay) Stop() {
 	})
 }
 
+// Flush returns once every event queued before it was called has been
+// written to the log (or dropped): the bus is synchronous, so that is every
+// event published on it so far. For tests that count cluster events.
+func (r *Relay) Flush() {
+	if r == nil || r.sub == nil {
+		return // not relaying (SQLite, or not started)
+	}
+	done := make(chan struct{})
+	select {
+	case r.flushes <- done:
+		<-done
+	case <-r.done:
+	}
+}
+
 // Stats returns the relay's counters.
 func (r *Relay) Stats() RelayStats {
 	return RelayStats{Sent: r.sent.Load(), Received: r.received.Load(), Dropped: r.dropped.Load()}
@@ -176,6 +194,11 @@ func (r *Relay) loop() {
 		select {
 		case ev := <-r.queue:
 			r.write(ev)
+		case done := <-r.flushes:
+			for queued := len(r.queue); queued > 0; queued-- {
+				r.write(<-r.queue)
+			}
+			close(done)
 		case <-r.stop:
 			for {
 				select {

@@ -395,6 +395,15 @@ func TestExternalIDRebuildFromManifests_Postgres(t *testing.T) {
 		// resource_version, no event, no cluster event, the same checksum.
 		sum := checksum()
 		evBefore := eventCount()
+		// Every event of the writes so far is in the cluster log before it
+		// is counted: the entitlement event is debounced
+		// (services.TopicEntitlementsChanged) and the relay writes the log
+		// in the background.
+		flushEvents := func() {
+			s.service.FlushEntitlementEvents()
+			s.relay.Flush()
+		}
+		flushEvents()
 		clusterBefore := pgtest.ClusterEvents(t, db, "%")
 		require.Positive(t, evBefore, "the watch sees the applies' events")
 		t.Logf("before the no-op applies: %d events, %d cluster events, checksum %s", evBefore, clusterBefore, sum)
@@ -406,6 +415,7 @@ func TestExternalIDRebuildFromManifests_Postgres(t *testing.T) {
 			}
 		}
 		assert.Equal(t, evBefore, eventCount(), "no-op applies emit no event")
+		flushEvents()
 		assert.Equal(t, clusterBefore, pgtest.ClusterEvents(t, db, "%"), "no-op applies write no cluster event")
 		assert.Equal(t, sum, checksum(), "no-op applies leave the edge configuration checksum")
 
@@ -434,3 +444,4 @@ func TestExternalIDRebuildFromManifests_Postgres(t *testing.T) {
 		}
 	})
 }
+

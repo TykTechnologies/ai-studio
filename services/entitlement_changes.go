@@ -136,9 +136,11 @@ type entitlementsNotifier struct {
 	mu      sync.Mutex
 	emitter *SystemEventEmitter
 	// pending: a burst is open, from its first write (first) to its last
-	// so far (last); one timer is scheduled for it.
+	// so far (last); one timer is scheduled for it. burst numbers the
+	// bursts, so a timer of one already flushed does nothing.
 	pending     bool
 	first, last time.Time
+	burst       uint64
 	// emitting is held while an event is published, so detaching the
 	// emitter waits for one in flight (the bus may be torn down next).
 	emitting sync.Mutex
@@ -167,16 +169,22 @@ func (n *entitlementsNotifier) changed() {
 		return // the scheduled timer sees the later write (fire)
 	}
 	n.pending, n.first = true, n.last
-	after(entitlementsEmitDelay, n.fire)
+	n.burst++
+	burst := n.burst
+	after(entitlementsEmitDelay, func() { n.fire(burst) })
 }
 
 // fire publishes the burst's event once it has been quiet for
 // entitlementsEmitDelay or open for entitlementsEmitMaxWait, and waits
-// again otherwise.
-func (n *entitlementsNotifier) fire() {
+// again otherwise. A burst already published (flush) is left alone.
+func (n *entitlementsNotifier) fire(burst uint64) {
 	n.emitting.Lock()
 	defer n.emitting.Unlock()
 	n.mu.Lock()
+	if !n.pending || n.burst != burst {
+		n.mu.Unlock()
+		return
+	}
 	now, after := n.clock()
 	t := now()
 	due := n.last.Add(entitlementsEmitDelay)
@@ -184,7 +192,25 @@ func (n *entitlementsNotifier) fire() {
 		due = deadline
 	}
 	if t.Before(due) {
-		after(due.Sub(t), n.fire)
+		after(due.Sub(t), func() { n.fire(burst) })
+		n.mu.Unlock()
+		return
+	}
+	n.pending = false
+	emitter := n.emitter
+	n.mu.Unlock()
+	if emitter != nil {
+		emitter.EmitObjectEvent(TopicEntitlementsChanged, "entitlements", "changed", 0, 0, nil)
+	}
+}
+
+// flush publishes the open burst's event now, if there is one, and returns
+// once it, or one being published, has been.
+func (n *entitlementsNotifier) flush() {
+	n.emitting.Lock()
+	defer n.emitting.Unlock()
+	n.mu.Lock()
+	if !n.pending {
 		n.mu.Unlock()
 		return
 	}
@@ -286,6 +312,22 @@ func watchEntitlementChanges(db *gorm.DB, emitter *SystemEventEmitter) {
 		return
 	}
 	n.setEmitter(emitter)
+}
+
+// FlushEntitlementEvents publishes now the TopicEntitlementsChanged that
+// the writes made so far are waiting on (the debounce), and returns once it
+// has been published: on this Service's database, through whichever
+// Service publishes for it. For tests that count events around writes.
+func (s *Service) FlushEntitlementEvents() {
+	if s.DB == nil {
+		return
+	}
+	entitlementNotifiersMu.Lock()
+	n := entitlementNotifiers[s.DB.Config]
+	entitlementNotifiersMu.Unlock()
+	if n != nil {
+		n.flush()
+	}
 }
 
 // StopEntitlementEvents stops this Service's publishing of
