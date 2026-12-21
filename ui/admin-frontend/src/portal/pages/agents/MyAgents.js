@@ -53,9 +53,10 @@ const MyAgents = () => {
   const [filters, setFilters] = useState({ scope: "", project_id: "", status: "", agent_type: "" });
   const [page, setPage] = useState(1);
   const [result, setResult] = useState(null);
-  // The projects and agent types known so far, for the filters.
+  // The projects known so far, for the project filter.
   const [projects, setProjects] = useState({});
-  const [types, setTypes] = useState([]);
+  // The agent type filter is typed: any type, not only those loaded so far.
+  const [typeText, setTypeText] = useState("");
   const [error, setError] = useState(null);
 
   // The user's projects (Enterprise; none otherwise), for the project filter.
@@ -93,7 +94,6 @@ const MyAgents = () => {
           });
           return next;
         });
-        setTypes((prev) => Array.from(new Set([...prev, ...data.map((a) => a.agent_type).filter(Boolean)])).sort());
       })
       .catch((e) => live && setError(errorText(e, "Could not load your agents")));
     return () => {
@@ -141,7 +141,15 @@ const MyAgents = () => {
         />
         <Filter label="Project" value={filters.project_id} onChange={setFilter("project_id")} options={projectOptions} />
         <Filter label="Status" value={filters.status} onChange={setFilter("status")} options={STATUS_OPTIONS} />
-        <Filter label="Agent type" value={filters.agent_type} onChange={setFilter("agent_type")} options={types.map((t) => [t, t])} />
+        <TextField
+          size="small"
+          label="Agent type"
+          value={typeText}
+          onChange={(e) => setTypeText(e.target.value)}
+          onBlur={() => typeText.trim() !== filters.agent_type && setFilter("agent_type")(typeText.trim())}
+          onKeyDown={(e) => e.key === "Enter" && setFilter("agent_type")(typeText.trim())}
+          helperText="Press Enter to apply"
+        />
       </Box>
       {!result && !error ? (
         <Box sx={{ display: "flex", justifyContent: "center", mt: 6 }}>

@@ -2270,8 +2270,6 @@ definitions:
             type: string
           last_sync_ack:
             type: string
-          license_state:
-            type: string
           loaded_checksum:
             type: string
           loaded_version:
@@ -2280,6 +2278,7 @@ definitions:
             additionalProperties: true
             type: object
           namespace:
+            description: Always "default" in CE
             type: string
           owner_label:
             description: |-
@@ -4218,9 +4217,9 @@ definitions:
         type: boolean
       last_seen_at:
         description: |-
-          LastSeenAt is the agent's latest recorded call of any kind: LLM,
-          tool and MCP routes, and MCP calls through a Tyk Gateway (nil:
-          none).
+          LastSeenAt is the agent's latest recorded call of any kind in the
+          last 90 days, as the admin Agents list shows it: LLM, tool and MCP
+          routes, and MCP calls through a Tyk Gateway (nil: none).
         type: string
       min_assurance:
         type: string

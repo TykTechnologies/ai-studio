@@ -52,9 +52,12 @@ export const spendText = (usage, spendTracked) => {
   return `${spent} of ${formatMoney(Number(usage.monthly_budget), usage.currency)}${pct}`;
 };
 
-/** Last seen: the time of the agent's latest LLM, tool or MCP call, or "Never". */
+// LAST_SEEN_DAYS is how far back last seen looks (lastSeenDays in the API).
+export const LAST_SEEN_DAYS = 90;
+
+/** Last seen: the time of the agent's latest LLM, tool or MCP call in the window. */
 export const lastSeenText = (agent) =>
-  agent?.last_seen_at ? new Date(agent.last_seen_at).toLocaleString() : "Never";
+  agent?.last_seen_at ? new Date(agent.last_seen_at).toLocaleString() : `Not in the last ${LAST_SEEN_DAYS} days`;
 
 export const STATUS_OPTIONS = [
   ["active", "Active"],

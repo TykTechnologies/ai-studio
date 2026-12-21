@@ -22,6 +22,13 @@ const maxActivityApps = 500
 // page (LAST_SEEN_DAYS in agentIdentityService.js).
 const lastSeenDays = 90
 
+// lastSeenSince is the start of the last-seen window: midnight UTC
+// lastSeenDays ago, the start date the agent detail page asks for.
+func lastSeenSince(now time.Time) time.Time {
+	day := now.UTC().AddDate(0, 0, -lastSeenDays)
+	return time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
+}
+
 // AppActivityRow is one App's spend this budget period, its allocation and
 // when it was last seen.
 type AppActivityRow struct {
@@ -129,9 +136,7 @@ func (a *API) getAppActivity(c *gin.Context) {
 	// Last seen needs proxy-logs read, as the detail page's source does.
 	resp := AppActivityResponse{Data: rows, LastSeenShown: authz.Can(c, authz.Read("proxy-logs"))}
 	if resp.LastSeenShown {
-		day := now.UTC().AddDate(0, 0, -lastSeenDays)
-		since := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
-		seen, err := analytics.GetAppsLastSeen(a.service.DB, visible, since)
+		seen, err := analytics.GetAppsLastSeen(a.service.DB, visible, lastSeenSince(now))
 		if err != nil {
 			jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get last seen")
 			return

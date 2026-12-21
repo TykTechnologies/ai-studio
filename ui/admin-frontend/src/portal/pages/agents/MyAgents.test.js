@@ -82,7 +82,7 @@ describe("MyAgents", () => {
     expect(within(theirs).getByText("suspended")).toBeInTheDocument();
     expect(within(theirs).getByText("Read-only")).toBeInTheDocument();
     expect(within(theirs).getByText("$7.00 of $20.00 (35%)")).toBeInTheDocument();
-    expect(within(theirs).getByText("Never")).toBeInTheDocument();
+    expect(within(theirs).getByText("Not in the last 90 days")).toBeInTheDocument();
     expect(lastParams()).toEqual({ page: 1, page_size: 25 });
   });
 
@@ -103,7 +103,9 @@ describe("MyAgents", () => {
     await waitFor(() => expect(lastParams()).toMatchObject({ project_id: "42" }));
     await choose("Status", "Suspended");
     await waitFor(() => expect(lastParams()).toMatchObject({ status: "suspended" }));
-    await choose("Agent type", "codex");
+    const type = screen.getByLabelText("Agent type");
+    fireEvent.change(type, { target: { value: " codex " } });
+    fireEvent.keyDown(type, { key: "Enter" });
     await waitFor(() =>
       expect(lastParams()).toEqual({ scope: "project", project_id: "42", status: "suspended", agent_type: "codex", page: 1, page_size: 25 })
     );
@@ -151,7 +153,7 @@ describe("my agents formatting", () => {
     expect(ownerText(agent(1, { owner_type: "project", mine: false, project_id: 4, project_name: "Apollo" }))).toBe("Project Apollo");
     expect(ownerText(agent(1, { owner_type: "project", mine: false, project_id: null }))).toBe("Another project");
     expect(ownerText(agent(1, { mine: false }))).toBe("Another project member");
-    expect(lastSeenText(agent(1, { last_seen_at: null }))).toBe("Never");
+    expect(lastSeenText(agent(1, { last_seen_at: null }))).toBe("Not in the last 90 days");
     expect(lastSeenText(agent(1, { last_seen_at: "2026-12-20T10:00:00Z", usage: usage({ last_access_at: null }) }))).toBe(
       new Date("2026-12-20T10:00:00Z").toLocaleString()
     );

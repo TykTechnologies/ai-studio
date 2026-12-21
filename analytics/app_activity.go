@@ -101,44 +101,16 @@ func GetAppSpending(db *gorm.DB, windows []AppSpendWindow, end time.Time) (map[u
 }
 
 // GetAppsLastSeen returns, for each of the given apps, the time of its
-// newest proxy log at or after since: the agent's "last seen", as the
-// Agents page shows it (TAS-118). proxy_logs, not llm_chat_records, as the
-// agent detail page reads it there: a refused or failed call is still the
-// agent being seen. One grouped query over idx_proxy_logs_app_time for the
-// whole page of apps. Apps with no log since then are absent.
+// newest recorded call at or after since: the agent's "last seen", as the
+// admin and portal Agents pages show it (TAS-118, znqr.69). Two sources:
+// proxy_logs, which the gateway writes for every call it handles, LLM, tool
+// and MCP routes and refused or failed calls included (a refused call is
+// still the agent being seen); and mcp_call_records, the MCP calls a Tyk
+// Gateway proxied for the App, which Studio never sees. Each is one grouped
+// query on its (app_id, time) index, bounded by since, for the whole page of
+// apps. Apps with no call since then are absent.
 func GetAppsLastSeen(db *gorm.DB, appIDs []uint, since time.Time) (map[uint]time.Time, error) {
 	out := make(map[uint]time.Time, len(appIDs))
-	if len(appIDs) == 0 {
-		return out, nil
-	}
-	var rows []struct {
-		AppID    uint
-		LastSeen ScanTime
-	}
-	err := db.Model(&models.ProxyLog{}).
-		Select("app_id, MAX(time_stamp) AS last_seen").
-		Where("app_id IN ? AND time_stamp >= ?", appIDs, since).
-		Group("app_id").
-		Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range rows {
-		if !row.LastSeen.IsZero() {
-			out[row.AppID] = row.LastSeen.Time
-		}
-	}
-	return out, nil
-}
-
-// GetAppLastSeen returns, keyed by app id, the time of each app's latest
-// recorded call of any kind: LLM interactions (llm_chat_records), every
-// request the gateway logged for it, tool and MCP routes and refused calls
-// included (proxy_logs), and MCP calls a Tyk Gateway proxied for it
-// (mcp_call_records). Each is one grouped query on an (app_id, time) index.
-// Apps with no records are absent from the map.
-func GetAppLastSeen(db *gorm.DB, appIDs []uint) (map[uint]time.Time, error) {
-	out := make(map[uint]time.Time)
 	if len(appIDs) == 0 {
 		return out, nil
 	}
@@ -146,24 +118,24 @@ func GetAppLastSeen(db *gorm.DB, appIDs []uint) (map[uint]time.Time, error) {
 		model  interface{}
 		column string
 	}{
-		{&models.LLMChatRecord{}, "time_stamp"},
 		{&models.ProxyLog{}, "time_stamp"},
 		{&models.MCPCallRecord{}, "timestamp"},
 	} {
-		var rows []appActivityRow
-		if err := db.Model(src.model).
-			Select("app_id, MAX("+src.column+") AS last_access").
-			Where("app_id IN ?", appIDs).
+		var rows []struct {
+			AppID    uint
+			LastSeen ScanTime
+		}
+		err := db.Model(src.model).
+			Select("app_id, MAX("+src.column+") AS last_seen").
+			Where("app_id IN ? AND "+src.column+" >= ?", appIDs, since).
 			Group("app_id").
-			Scan(&rows).Error; err != nil {
+			Scan(&rows).Error
+		if err != nil {
 			return nil, err
 		}
 		for _, row := range rows {
-			if row.LastAccess.IsZero() {
-				continue
-			}
-			if t := row.LastAccess.Time; t.After(out[row.AppID]) {
-				out[row.AppID] = t
+			if !row.LastSeen.IsZero() && row.LastSeen.Time.After(out[row.AppID]) {
+				out[row.AppID] = row.LastSeen.Time
 			}
 		}
 	}

@@ -41527,9 +41527,6 @@ const docTemplate = `{
                         "last_sync_ack": {
                             "type": "string"
                         },
-                        "license_state": {
-                            "type": "string"
-                        },
                         "loaded_checksum": {
                             "type": "string"
                         },
@@ -41541,6 +41538,7 @@ const docTemplate = `{
                             "additionalProperties": true
                         },
                         "namespace": {
+                            "description": "Always \"default\" in CE",
                             "type": "string"
                         },
                         "owner_label": {
@@ -44276,7 +44274,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "last_seen_at": {
-                    "description": "LastSeenAt is the agent's latest recorded call of any kind: LLM,\ntool and MCP routes, and MCP calls through a Tyk Gateway (nil:\nnone).",
+                    "description": "LastSeenAt is the agent's latest recorded call of any kind in the\nlast 90 days, as the admin Agents list shows it: LLM, tool and MCP\nroutes, and MCP calls through a Tyk Gateway (nil: none).",
                     "type": "string"
                 },
                 "min_assurance": {

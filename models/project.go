@@ -572,3 +572,33 @@ func keepAppOnUpdate(tx *gorm.DB) error {
 	}
 	return keepOnUpdate(tx)
 }
+
+// InactiveMemberships lists those of projectIDs where userID's membership
+// row is not active (suspended or removed).
+func InactiveMemberships(db *gorm.DB, userID uint, projectIDs []uint) ([]uint, error) {
+	var out []uint
+	if len(projectIDs) == 0 {
+		return out, nil
+	}
+	err := db.Model(&ProjectMember{}).
+		Where("kind = ? AND user_id = ? AND project_id IN ? AND status <> ?",
+			ProjectMemberKindUser, userID, projectIDs, ProjectMemberActive).
+		Pluck("project_id", &out).Error
+	return out, err
+}
+
+// ProjectNames maps each of ids that exists to its project's name.
+func ProjectNames(db *gorm.DB, ids []uint) (map[uint]string, error) {
+	out := map[uint]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []Project
+	if err := db.Select("id", "name").Where("id IN ?", ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, p := range rows {
+		out[p.ID] = p.Name
+	}
+	return out, nil
+}

@@ -1,7 +1,19 @@
 package models
 
 import (
+	"fmt"
+
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// PortalAgentScope narrows the portal's agents to the user's own
+// (PortalAgentsOwn) or their projects' (PortalAgentsInProjects); "" is
+// both.
+type PortalAgentScope string
+
+const (
+	PortalAgentsOwn        PortalAgentScope = "own"
+	PortalAgentsInProjects PortalAgentScope = "project"
 )
 
 // PortalAgentFilter narrows the agents a portal user can see (znqr.69,
@@ -9,10 +21,9 @@ import (
 type PortalAgentFilter struct {
 	// ID keeps one agent App (0: any).
 	ID uint
-	// OwnOnly keeps the agent Apps the user owns; ProjectOnly keeps the
-	// agents in their projects. At most one is set.
-	OwnOnly     bool
-	ProjectOnly bool
+	// Scope keeps the agent Apps the user owns, or the agents in their
+	// projects ("": both).
+	Scope PortalAgentScope
 	// ProjectID keeps the agents charged to, or members of, one project
 	// (0: any); for a project not among projectIDs, only the user's own.
 	ProjectID uint
@@ -37,12 +48,13 @@ func agentMemberApps(db *gorm.DB, projectIDs []uint) *gorm.DB {
 // agent members. Another user's agent that only has its spend charged to
 // the project (project_id, no membership) is not in it and is never
 // listed. offset and limit page the result (limit <= 0: no limit); total
-// counts every match.
+// counts every match, and is not counted (0) for a filter on one ID.
 func PortalAgentApps(db *gorm.DB, userID uint, projectIDs []uint, f PortalAgentFilter, offset, limit int) ([]App, int64, error) {
 	fresh := func() *gorm.DB { return db.Session(&gorm.Session{NewDB: true}) }
-	own := fresh().Where("apps.user_id = ? AND apps.owner_type <> ?", userID, AppOwnerProject)
+	// The user's own Apps (UserOwnedApps, as OwnedBy); none for user 0,
+	// whom OwnedBy never answers.
+	own := UserOwnedApps(userID)(fresh())
 	if userID == 0 {
-		// No user owns an App as user 0 (OwnedBy).
 		own = fresh().Where("1 = 0")
 	}
 	var inProjects *gorm.DB
@@ -52,18 +64,22 @@ func PortalAgentApps(db *gorm.DB, userID uint, projectIDs []uint, f PortalAgentF
 	}
 
 	q := db.Model(&App{}).Where("apps.kind = ?", AppKindAgent)
-	switch {
-	case f.OwnOnly:
+	switch f.Scope {
+	case PortalAgentsOwn:
 		q = q.Where(own)
-	case f.ProjectOnly:
+	case PortalAgentsInProjects:
 		if inProjects == nil {
 			return []App{}, 0, nil
 		}
 		q = q.Where(inProjects)
-	case inProjects != nil:
-		q = q.Where(fresh().Where(own).Or(inProjects))
+	case "":
+		if inProjects != nil {
+			q = q.Where(fresh().Where(own).Or(inProjects))
+		} else {
+			q = q.Where(own)
+		}
 	default:
-		q = q.Where(own)
+		return nil, 0, fmt.Errorf("portal agent scope %q: use %s or %s", f.Scope, PortalAgentsOwn, PortalAgentsInProjects)
 	}
 	if f.ID != 0 {
 		q = q.Where("apps.id = ?", f.ID)
@@ -89,8 +105,10 @@ func PortalAgentApps(db *gorm.DB, userID uint, projectIDs []uint, f PortalAgentF
 		q = q.Where("apps.agent_type = ?", f.AgentType)
 	}
 	var total int64
-	if err := q.Count(&total).Error; err != nil {
-		return nil, 0, err
+	if f.ID == 0 {
+		if err := q.Count(&total).Error; err != nil {
+			return nil, 0, err
+		}
 	}
 	q = q.Order("apps.id DESC").Offset(offset)
 	if limit > 0 {

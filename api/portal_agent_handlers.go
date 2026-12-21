@@ -1,7 +1,6 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -45,9 +44,9 @@ type PortalAgent struct {
 	// else sees it read-only.
 	CanManage bool      `json:"can_manage"`
 	CreatedAt time.Time `json:"created_at"`
-	// LastSeenAt is the agent's latest recorded call of any kind: LLM,
-	// tool and MCP routes, and MCP calls through a Tyk Gateway (nil:
-	// none).
+	// LastSeenAt is the agent's latest recorded call of any kind in the
+	// last 90 days, as the admin Agents list shows it: LLM, tool and MCP
+	// routes, and MCP calls through a Tyk Gateway (nil: none).
 	LastSeenAt *time.Time `json:"last_seen_at"`
 	// Usage is spend this period against the agent's allocation (its
 	// budget) and 30-day LLM requests, from its analytics records.
@@ -83,69 +82,22 @@ const (
 	portalAgentsMaxPageSize     = 100
 )
 
-// portalAgentProjects is the projects whose agents the caller sees: their
-// active memberships and the projects they hold a role on, with the names
-// it knows. A suspended or removed membership gives nothing, whatever role
-// the user holds on that project. A role held with no membership row is a
-// valid assignment and does count: suspension and removal are states of a
-// membership row, so they apply only where one exists. The Community
-// Edition has no projects.
-func (a *API) portalAgentProjects(c *gin.Context, user *models.User) ([]uint, map[uint]string, error) {
-	names := map[uint]string{}
-	seen := map[uint]bool{}
-	var ids []uint
-	add := func(id uint) {
-		if id != 0 && !seen[id] {
-			seen[id] = true
-			ids = append(ids, id)
-		}
-	}
-	mine, err := a.service.ProjectsService().MyProjects(c.Request.Context(), user)
-	if err != nil && !errors.Is(err, projects.ErrEnterpriseFeature) {
-		return nil, nil, err
-	}
-	for _, mp := range mine {
-		if mp.Status != models.ProjectMemberActive {
-			seen[mp.Project.ID] = true // not through a role either
-			continue
-		}
-		add(mp.Project.ID)
-		names[mp.Project.ID] = mp.Project.Name
-	}
+// portalAgentProjects is the projects whose agents the caller sees
+// (projects.VisibleAgentProjects, with the request's project roles).
+func (a *API) portalAgentProjects(c *gin.Context, user *models.User) (projects.AgentProjects, error) {
 	roleIDs, err := authz.ProjectRoleIDs(c)
 	if err != nil {
-		return nil, nil, err
+		return projects.AgentProjects{}, err
 	}
-	if len(roleIDs) > 0 {
-		// A role on a project the user's membership of is suspended or
-		// removed (MyProjects does not list removed ones) shows nothing.
-		var cut []uint
-		if err := a.service.DB.Model(&models.ProjectMember{}).
-			Where("kind = ? AND user_id = ? AND project_id IN ? AND status <> ?",
-				models.ProjectMemberKindUser, user.ID, roleIDs, models.ProjectMemberActive).
-			Pluck("project_id", &cut).Error; err != nil {
-			return nil, nil, err
-		}
-		for _, id := range cut {
-			seen[id] = true
-		}
-	}
-	for _, id := range roleIDs {
-		add(id)
-	}
-	return ids, names, nil
+	return projects.VisibleAgentProjects(c.Request.Context(), a.service.ProjectsService(), a.service.DB, user, roleIDs)
 }
 
 // portalAgentFilter reads the list filters: scope (own, project), project_id,
 // status and agent_type.
 func portalAgentFilter(c *gin.Context) (models.PortalAgentFilter, bool) {
 	var f models.PortalAgentFilter
-	switch c.Query("scope") {
-	case "":
-	case "own":
-		f.OwnOnly = true
-	case "project":
-		f.ProjectOnly = true
+	switch f.Scope = models.PortalAgentScope(c.Query("scope")); f.Scope {
+	case "", models.PortalAgentsOwn, models.PortalAgentsInProjects:
 	default:
 		simpleError(c, http.StatusBadRequest, "Bad Request", "scope must be own or project")
 		return f, false
@@ -158,11 +110,11 @@ func portalAgentFilter(c *gin.Context) (models.PortalAgentFilter, bool) {
 		}
 		f.ProjectID = uint(id)
 	}
-	switch f.Status = c.Query("status"); f.Status {
-	case "", models.AgentStatusActive, models.AgentStatusSuspended, models.AgentStatusRevoked:
-	default:
-		simpleError(c, http.StatusBadRequest, "Bad Request", "status must be active, suspended or revoked")
-		return f, false
+	if f.Status = c.Query("status"); f.Status != "" {
+		if err := models.ValidateAgentStatus(f.Status); err != nil {
+			simpleError(c, http.StatusBadRequest, "Bad Request", err.Error())
+			return f, false
+		}
 	}
 	f.AgentType = strings.TrimSpace(c.Query("agent_type"))
 	if len(f.AgentType) > 64 {
@@ -197,12 +149,18 @@ func portalPage(c *gin.Context) (page, size int, ok bool) {
 // portalAgentViews turns apps into what the portal shows, with their usage
 // and last seen (grouped queries for the whole page) and the names of their
 // projects.
-func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.App, projectIDs []uint, names map[uint]string) ([]PortalAgent, bool, error) {
-	visible := make(map[uint]bool, len(projectIDs))
-	for _, id := range projectIDs {
+func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.App, vis projects.AgentProjects) ([]PortalAgent, bool, error) {
+	db := a.service.DB.WithContext(c.Request.Context())
+	visible := make(map[uint]bool, len(vis.IDs))
+	for _, id := range vis.IDs {
 		visible[id] = true
 	}
-	usage, spendTracked, err := a.appUsageSummaries(apps, time.Now())
+	names := make(map[uint]string, len(vis.Names))
+	for id, n := range vis.Names {
+		names[id] = n
+	}
+	now := time.Now()
+	usage, spendTracked, err := a.appUsageSummaries(apps, now)
 	if err != nil {
 		return nil, false, err
 	}
@@ -210,11 +168,12 @@ func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.
 	for _, app := range apps {
 		ids = append(ids, app.ID)
 	}
-	lastSeen, err := analytics.GetAppLastSeen(a.service.DB, ids)
+	// Last seen as the admin Agents list counts it, in the same window.
+	lastSeen, err := analytics.GetAppsLastSeen(db, ids, lastSeenSince(now))
 	if err != nil {
 		return nil, false, err
 	}
-	memberOf, err := models.AgentMemberProjects(a.service.DB, ids)
+	memberOf, err := models.AgentMemberProjects(db, ids)
 	if err != nil {
 		return nil, false, err
 	}
@@ -231,12 +190,12 @@ func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.
 		}
 	}
 	if len(missing) > 0 {
-		var rows []models.Project
-		if err := a.service.DB.Select("id", "name").Where("id IN ?", missing).Find(&rows).Error; err != nil {
+		found, err := models.ProjectNames(db, missing)
+		if err != nil {
 			return nil, false, err
 		}
-		for _, p := range rows {
-			names[p.ID] = p.Name
+		for id, n := range found {
+			names[id] = n
 		}
 	}
 	out := make([]PortalAgent, 0, len(apps))
@@ -313,17 +272,17 @@ func (a *API) listMyAgents(c *gin.Context) {
 	if !ok {
 		return
 	}
-	projectIDs, names, err := a.portalAgentProjects(c, user)
+	vis, err := a.portalAgentProjects(c, user)
 	if err != nil {
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading your projects failed")
 		return
 	}
-	apps, total, err := models.PortalAgentApps(a.service.DB, user.ID, projectIDs, f, (page-1)*size, size)
+	apps, total, err := models.PortalAgentApps(a.service.DB.WithContext(c.Request.Context()), user.ID, vis.IDs, f, (page-1)*size, size)
 	if err != nil {
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading your agents failed")
 		return
 	}
-	views, spendTracked, err := a.portalAgentViews(c, user, apps, projectIDs, names)
+	views, spendTracked, err := a.portalAgentViews(c, user, apps, vis)
 	if err != nil {
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading your agents' usage failed")
 		return
@@ -356,13 +315,13 @@ func (a *API) getMyAgent(c *gin.Context) {
 	if !ok {
 		return
 	}
-	projectIDs, names, err := a.portalAgentProjects(c, user)
+	vis, err := a.portalAgentProjects(c, user)
 	if err != nil {
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading your projects failed")
 		return
 	}
 	// The list's own query decides what the caller sees.
-	apps, _, err := models.PortalAgentApps(a.service.DB, user.ID, projectIDs, models.PortalAgentFilter{ID: id}, 0, 1)
+	apps, _, err := models.PortalAgentApps(a.service.DB.WithContext(c.Request.Context()), user.ID, vis.IDs, models.PortalAgentFilter{ID: id}, 0, 1)
 	if err != nil {
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent failed")
 		return
@@ -372,7 +331,7 @@ func (a *API) getMyAgent(c *gin.Context) {
 		return
 	}
 	app := apps[0]
-	views, spendTracked, err := a.portalAgentViews(c, user, apps, projectIDs, names)
+	views, spendTracked, err := a.portalAgentViews(c, user, apps, vis)
 	if err != nil {
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent's usage failed")
 		return

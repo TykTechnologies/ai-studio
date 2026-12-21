@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// GetAppsLastSeen is one grouped query: each asked-for App's newest proxy
-// log at or after since; Apps with none (or only older ones, or only
-// deleted ones), and Apps not asked for, are absent.
+// GetAppsLastSeen is each asked-for App's newest call at or after since, a
+// proxy log or an MCP call through a Tyk Gateway; Apps with none (or only
+// older ones, or only deleted logs), and Apps not asked for, are absent.
 func runAppsLastSeenSuite(t *testing.T, db *gorm.DB) {
 	require.NoError(t, models.InitModels(db))
 	require.NoError(t, Migrate(db))
@@ -33,10 +33,20 @@ func runAppsLastSeenSuite(t *testing.T, db *gorm.DB) {
 	gone := log(4, now.Add(-3*time.Hour))
 	require.NoError(t, db.Delete(gone).Error) // App 4: its only log deleted
 
-	seen, err := GetAppsLastSeen(db, []uint{1, 2, 4, 5}, since)
+	mcp := func(app uint, at time.Time) {
+		id := app
+		require.NoError(t, db.Create(&models.MCPCallRecord{AppID: &id, ConnectionID: 1, Timestamp: at}).Error)
+	}
+	mcp(1, now.Add(-2*time.Hour))    // older than App 1's newest log
+	mcp(6, now.Add(-30*time.Minute)) // App 6: MCP calls only
+	mcp(6, now.Add(-5*time.Hour))
+	mcp(7, now.AddDate(0, 0, -100)) // App 7: only before since
+
+	seen, err := GetAppsLastSeen(db, []uint{1, 2, 4, 5, 6, 7}, since)
 	require.NoError(t, err)
-	require.Len(t, seen, 1, "only App 1 was seen since then: %v", seen)
-	assert.True(t, now.Add(-time.Hour).Equal(seen[1]), "App 1's newest log: got %v", seen[1])
+	require.Len(t, seen, 2, "only Apps 1 and 6 were seen since then: %v", seen)
+	assert.True(t, now.Add(-time.Hour).Equal(seen[1]), "App 1's newest call: got %v", seen[1])
+	assert.True(t, now.Add(-30*time.Minute).Equal(seen[6]), "App 6's newest MCP call: got %v", seen[6])
 
 	empty, err := GetAppsLastSeen(db, nil, since)
 	require.NoError(t, err)
