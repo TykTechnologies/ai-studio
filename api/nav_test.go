@@ -217,7 +217,7 @@ func TestPortalNav(t *testing.T) {
 		resourceTypes: []navResourceType{{PluginID: 5, Slug: "my set", Name: "Sets"}},
 		plugins:       plugins,
 	})
-	assert.Equal(t, []string{"Overview", "Apps", "Browse", "Community", "One page", "Two pages"}, labels(nav))
+	assert.Equal(t, []string{"Overview", "Apps", "Agents", "Browse", "Community", "One page", "Two pages"}, labels(nav))
 	assert.Equal(t, []string{"All assets", "Model providers", "Data sources", "Tools", "Sets"}, labels(find(nav, "browse").Items),
 		"routers and MCP servers only with their features")
 	assert.Equal(t, "/portal/catalog/resources/5/my%20set", find(nav, "browse-resource-5-my set").Path)
@@ -231,7 +231,7 @@ func TestPortalNav(t *testing.T) {
 
 	// Projects (Enterprise) follows Apps when projects are enabled.
 	withProjects := portalNav(portalNavInputs{features: features(map[string]bool{"feature_portal": true}), projects: true})
-	assert.Equal(t, []string{"Overview", "Apps", "Projects", "Browse", "Community"}, labels(withProjects))
+	assert.Equal(t, []string{"Overview", "Apps", "Agents", "Projects", "Browse", "Community"}, labels(withProjects))
 	assert.Equal(t, "/portal/projects", find(withProjects, "projects").Path)
 }
 

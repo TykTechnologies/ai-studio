@@ -657,6 +657,10 @@ func (a *API) setupRoutes() error {
 	authed.DELETE("/personal-key", a.revokeMyPersonalKey)
 	authed.POST("/personal-key/rotate", a.rotateMyPersonalKey)
 	authed.PUT("/personal-key/default-project", a.setMyDefaultProject)
+	// My agents (znqr.69): the caller's own agent Apps and their projects'
+	// agents, never another user's (portal_agent_handlers.go).
+	authed.GET("/agent-identities", a.listMyAgents)
+	authed.GET("/agent-identities/:id", a.getMyAgent)
 	authed.GET("/apps", a.getUserApps)
 	authed.GET("/apps/usage-summary", a.getUserAppsUsageSummary)
 	authed.POST("/apps", a.createUserApp)

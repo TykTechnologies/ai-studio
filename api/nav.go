@@ -345,6 +345,9 @@ func portalNav(in portalNavInputs) []NavItem {
 	out := []NavItem{
 		{ID: "dashboard", Text: "Overview", Icon: "house", Path: "/portal/dashboard"},
 		{ID: "my-apps", Text: "Apps", Icon: "grid-2-plus", Path: "/portal/apps"},
+		// The user's agents and their projects' agents (znqr.69); standalone
+		// agent Apps exist in every edition.
+		{ID: "my-agents", Text: "Agents", Icon: "shield-keyhole", Path: "/portal/agents"},
 	}
 	out = append(out, when(in.projects, NavItem{ID: "projects", Text: "Projects", Icon: "layer-group", Path: "/portal/projects"})...)
 	// Spend anomalies of the scopes the user owns (TAS-66).
