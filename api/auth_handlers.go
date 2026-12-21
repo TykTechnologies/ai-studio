@@ -1034,8 +1034,8 @@ func (a *API) handleGetConsentDetails(c *gin.Context) {
 			if clientDetails.IsSignInClient() {
 				// A coding agent's sign-in (llm scope) reaches the App's
 				// LLMs, not its tools: any active App will do, as for the
-				// device sign-in.
-				if app.IsActive && app.Credential.Active {
+				// device sign-in, but an agent's App (zcgh).
+				if app.IsActive && app.Credential.Active && !app.IsAgent() {
 					availableApps = append(availableApps, AppWithTools{ID: app.ID, Name: app.Name, Description: app.Description, Tools: []string{}})
 				}
 				continue

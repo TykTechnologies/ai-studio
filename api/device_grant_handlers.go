@@ -399,7 +399,8 @@ func (a *API) answerGrantAppCheck(c *gin.Context, appID, userID uint) error {
 // approval's App (as against failing to look it up).
 func isSignInAppError(err error) bool {
 	return errors.Is(err, models.ErrSignInProjectApp) || errors.Is(err, models.ErrSignInAppNotProjects) ||
-		errors.Is(err, models.ErrSignInAppRequired) || errors.Is(err, models.ErrSignInMemberApp)
+		errors.Is(err, models.ErrSignInAppRequired) || errors.Is(err, models.ErrSignInMemberApp) ||
+		errors.Is(err, models.ErrSignInAgentApp)
 }
 
 func (a *API) deviceCodeError(c *gin.Context, err error) {

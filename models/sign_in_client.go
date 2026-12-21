@@ -324,12 +324,14 @@ func IsSignInProjectMember(db *gorm.DB, userID, projectID uint) (bool, error) {
 // is fixed when the token is issued: a token bound to a project is valid
 // only for its user's own member App in that project (not an agent's
 // App, managed by the project, in exactly that project), and a token bound
-// to none only for a standalone App of its user, never a member App. It is
-// self-contained: the App's ownership is checked here, for both. The hub's
-// ValidateAccessToken and snapshot and every gateway's credential
-// validator apply it. An edge does not sync App kinds, but an
-// agent member App is always its project's (OwnerType project), which an
-// edge sees as no owner: OwnedBy refuses it there. Any other token gets "".
+// to none only for a standalone App of its user, never a member App nor an
+// agent App (zcgh). It is self-contained: the App's ownership is checked
+// here, for both. The hub's ValidateAccessToken and snapshot and every
+// gateway's credential validator apply it. An edge does not sync App
+// kinds: an agent member App is always its project's (OwnerType project),
+// which an edge sees as no owner, so OwnedBy refuses it there, and the
+// edge's agent registry refuses a sign-in token on any agent App (the
+// Microgateway's ResolveAgent). Any other token gets "".
 func SignInAppRefusal(token *AccessToken, app *App) string {
 	if token == nil || !token.SignInBinding.IsSet() {
 		return ""
@@ -348,6 +350,9 @@ func SignInAppRefusal(token *AccessToken, app *App) string {
 	}
 	if app.ManagedByProject {
 		return "a sign-in token bound to no project may not use a project member app"
+	}
+	if app.IsAgent() {
+		return "a sign-in token bound to no project may not use an agent's app"
 	}
 	return ""
 }
@@ -368,12 +373,16 @@ var ErrSignInAppRequired = errors.New("choose the App this sign-in is for")
 // App.
 var ErrSignInMemberApp = errors.New("a project App can only be used by a sign-in bound to its project")
 
+// ErrSignInAgentApp: a sign-in bound to no project named an agent's App
+// (zcgh). A sign-in is a user's, not an agent's.
+var ErrSignInAgentApp = errors.New("an agent's App cannot be used for a sign-in; choose one of your own Apps")
+
 // SignInApp is the App a sign-in through a sign-in client binds to, given
 // the project it resolved to (ResolveSignInProject) and the App the
 // approval named (0 for none) (TAS-84 znqr.171, R13). With a project, it
 // is the user's active member App there: a different App named is
 // ErrSignInAppNotProjects. Without one, it is the App named, which must
-// not be a member App. The caller still checks the App is the user's,
+// not be a member App nor an agent's App. The caller still checks the App is the user's,
 // active, with an active key; the gateways check the same binding
 // (SignInAppRefusal).
 func SignInApp(db *gorm.DB, userID uint, projectID *uint, requested uint) (uint, error) {
@@ -382,7 +391,7 @@ func SignInApp(db *gorm.DB, userID uint, projectID *uint, requested uint) (uint,
 			return 0, ErrSignInAppRequired
 		}
 		var app App
-		if err := db.Select("id", "managed_by_project").Take(&app, requested).Error; err != nil {
+		if err := db.Select("id", "managed_by_project", "kind").Take(&app, requested).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return requested, nil // the caller's App check answers it
 			}
@@ -390,6 +399,9 @@ func SignInApp(db *gorm.DB, userID uint, projectID *uint, requested uint) (uint,
 		}
 		if app.ManagedByProject {
 			return 0, ErrSignInMemberApp
+		}
+		if app.IsAgent() {
+			return 0, ErrSignInAgentApp
 		}
 		return requested, nil
 	}

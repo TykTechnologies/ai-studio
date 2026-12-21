@@ -62,7 +62,7 @@ func TestSignInToken_RefusedByTheEmbeddedGateway(t *testing.T) {
 func TestIdentitySources_SignInBinding(t *testing.T) {
 	run := func(b models.SignInBinding, headers ...string) *AuthIdentity {
 		id := &AuthIdentity{}
-		ctx := withSignInBinding(WithAuthIdentity(context.Background(), id), b)
+		ctx := WithSignInBinding(WithAuthIdentity(context.Background(), id), b)
 		r := httptest.NewRequest(http.MethodPost, "/llm/call/x", nil).WithContext(ctx)
 		for i := 0; i+1 < len(headers); i += 2 {
 			r.Header.Set(headers[i], headers[i+1])

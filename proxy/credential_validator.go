@@ -612,7 +612,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					return
 				}
 				ctx = WithAuthIdentity(ctx, oauthID)
-				ctx = withSignInBinding(ctx, accessToken.SignInBinding)
+				ctx = WithSignInBinding(ctx, accessToken.SignInBinding)
 				r = r.WithContext(ctx)
 				if llmRoute {
 					// The binding's agent type and policy pack go into the

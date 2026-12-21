@@ -101,6 +101,22 @@ func TestResolveAgentHook(t *testing.T) {
 		assert.Equal(t, authidentity.ErrAgentSuspended, ie.Code)
 		assert.Empty(t, id.AgentID)
 	})
+	t.Run("a sign-in token is refused on an agent App", func(t *testing.T) {
+		// zcgh: the edge's App carries no kind, so the registry answers.
+		signIn := func(project *uint) *http.Request {
+			r := httptest.NewRequest("GET", "/", nil)
+			return r.WithContext(proxy.WithSignInBinding(r.Context(), models.SignInBinding{AgentType: models.AgentTypeClaudeCode, ProjectID: project}))
+		}
+		p := uint(3)
+		for name, project := range map[string]*uint{"bound to no project": nil, "bound to a project": &p} {
+			err := hook(signIn(project), identity(proxy.AuthMethodOAuth, 21, nil))
+			var ie *authidentity.Error
+			require.ErrorAs(t, err, &ie, name)
+			assert.Equal(t, authidentity.ErrInvalidToken, ie.Code, name)
+			require.NoError(t, hook(signIn(project), identity(proxy.AuthMethodOAuth, 5, nil)), "%s: an ordinary App", name)
+		}
+		require.NoError(t, hook(httptest.NewRequest("GET", "/", nil), identity(proxy.AuthMethodOAuth, 21, nil)), "not a sign-in token")
+	})
 	t.Run("custom endpoints refuse a suspended agent App", func(t *testing.T) {
 		ie := agentAppRefusal(reg, 22)
 		require.NotNil(t, ie)

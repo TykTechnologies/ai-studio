@@ -170,16 +170,26 @@ func applyIdentitySources(r *http.Request) {
 }
 
 // signInBindingKey is the context key of the binding of the sign-in token
-// that authenticated a request (withSignInBinding).
+// that authenticated a request (WithSignInBinding).
 type signInBindingKey struct{}
 
-// withSignInBinding records the binding of a sign-in token (znqr.32) for
-// applyIdentitySources. A token without one records nothing.
-func withSignInBinding(ctx context.Context, b models.SignInBinding) context.Context {
+// WithSignInBinding records the binding of a sign-in token (znqr.32) for
+// applyIdentitySources and AuthHooks.ResolveAgent
+// (SignInBindingFromContext). A token without one records nothing.
+func WithSignInBinding(ctx context.Context, b models.SignInBinding) context.Context {
 	if !b.IsSet() {
 		return ctx
 	}
 	return context.WithValue(ctx, signInBindingKey{}, b)
+}
+
+// SignInBindingFromContext is the binding of the sign-in token that
+// authenticated the request, if one did (WithSignInBinding): for a
+// gateway's AuthHooks.ResolveAgent, which checks it against the agent
+// registry (zcgh).
+func SignInBindingFromContext(ctx context.Context) (models.SignInBinding, bool) {
+	b, ok := ctx.Value(signInBindingKey{}).(models.SignInBinding)
+	return b, ok
 }
 
 // signInSources are the verified sources a sign-in token's binding gives:

@@ -122,6 +122,8 @@ func TestControlServer_SignInTokenApps(t *testing.T) {
 		return id
 	}
 	othersAlphaApp, othersStandalone := othersApp("other's alpha app", alpha), othersApp("other's standalone", 0)
+	// zcgh: a standalone agent App the user owns.
+	ownAgent := agentApp("own standalone agent", 0, models.AppOwnerUser)
 
 	cases := []struct {
 		name    string
@@ -138,6 +140,7 @@ func TestControlServer_SignInTokenApps(t *testing.T) {
 		{"bound to no project, a standalone App", standalone, nil, true},
 		{"bound to a project, another user's member App there", othersAlphaApp, &alpha, false},
 		{"bound to no project, another user's standalone App", othersStandalone, nil, false},
+		{"bound to no project, the user's own standalone agent App", ownAgent, nil, false},
 	}
 	hashes := make([]string, len(cases))
 	for i, c := range cases {

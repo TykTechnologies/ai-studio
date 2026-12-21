@@ -34,6 +34,8 @@ func TestSignInAppRefusal(t *testing.T) {
 	assert.NotEmpty(t, SignInAppRefusal(signIn(nil), member(p)), "no project: a member App")
 	assert.Empty(t, SignInAppRefusal(signIn(nil), standalone), "no project: a standalone App")
 	assert.NotEmpty(t, SignInAppRefusal(signIn(nil), &App{UserID: 8}), "no project: another user's standalone App")
+	// zcgh: a standalone agent App its user owns.
+	assert.NotEmpty(t, SignInAppRefusal(signIn(nil), &App{UserID: user, Kind: AppKindAgent, OwnerType: AppOwnerUser}), "no project: the user's own agent App")
 	assert.NotEmpty(t, SignInAppRefusal(signIn(&p), nil), "no App")
 	assert.NotEmpty(t, SignInAppRefusal(signIn(nil), nil), "no project, no App")
 	assert.Empty(t, SignInAppRefusal(&AccessToken{}, member(p)), "not a sign-in token: not this check's")
