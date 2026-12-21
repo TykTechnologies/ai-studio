@@ -562,6 +562,10 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					respondWithError(w, http.StatusForbidden, "app is inactive", nil, true)
 					return
 				}
+				if ie := agentAppRefusal(app); ie != nil {
+					respondIdentityError(w, r, ie)
+					return
+				}
 
 				// Re-check the ownership consent established. The consent screen and
 				// the token endpoint both verify it, but this is the point where the
@@ -666,7 +670,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					return
 				}
 				if err == nil {
-					if ie := agentKeyRefusal(app); ie != nil {
+					if ie := agentAppRefusal(app); ie != nil {
 						respondIdentityError(w, r, ie)
 						return
 					}
@@ -918,13 +922,16 @@ type apiKeyDenial struct {
 	identity *authidentity.Error
 }
 
-// agentKeyRefusal refuses the key of an agent App that is suspended or
-// revoked (obku), as a Microgateway does (403 agent_suspended): its status
-// is written before its key is switched off, so a key-off that failed must
-// not leave the key working here. The App row carries agent_status, so
-// this costs no query. A Microgateway's App has no agent fields (its agent
+// agentAppRefusal refuses a request authenticated as an agent App that is
+// suspended or revoked (obku), as a Microgateway does (403
+// agent_suspended): its status is written before its key is switched off
+// (and its tokens revoked), so a key-off that failed must not leave the
+// App usable here. Every branch that authenticates an App calls it: the
+// app-secret bearer, the API key and the OAuth token; auth plugins do not
+// run in Studio (pluginAuth). The App row carries agent_status, so this
+// costs no query. A Microgateway's App has no agent fields (its agent
 // registry, AuthHooks.ResolveAgent, refuses instead), so this passes there.
-func agentKeyRefusal(app *models.App) *authidentity.Error {
+func agentAppRefusal(app *models.App) *authidentity.Error {
 	if app.AgentUsable() {
 		return nil
 	}
@@ -1021,7 +1028,7 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 		})
 		return &apiKeyDenial{status: http.StatusForbidden, message: services.AppInactiveMessage}, r
 	}
-	if ie := agentKeyRefusal(app); ie != nil {
+	if ie := agentAppRefusal(app); ie != nil {
 		log.Debug().Ctx(reqLogCtx(r)).Uint("app_id", app.ID).Str("agent_status", app.AgentStatus).
 			Msg("CheckAPICredential: agent is not active")
 		return &apiKeyDenial{status: ie.Status(), message: ie.Code, identity: ie}, r

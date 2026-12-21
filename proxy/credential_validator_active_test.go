@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
 
@@ -76,9 +77,10 @@ func TestInactiveAppIsRefusedByEmbeddedGateway(t *testing.T) {
 
 // An agent App whose agent is suspended or revoked keeps its key on when
 // the key-off after the status write fails (obku). The embedded gateway
-// refuses it by its agent status, as a Microgateway does, on both the
-// app-secret bearer path and the API key path; an active agent and an App
-// that is not an agent are served.
+// refuses it by its agent status, as a Microgateway does, on the
+// app-secret bearer path, the API key path and the OAuth token path (an
+// MCP token consented for the App); an active agent and an App that is not
+// an agent are served.
 func TestAgentStatusIsEnforcedByEmbeddedGateway(t *testing.T) {
 	db, cancel := setupTest(t)
 	defer tearDownTest(db, cancel)
@@ -99,7 +101,23 @@ func TestAgentStatusIsEnforcedByEmbeddedGateway(t *testing.T) {
 		f.handler.ServeHTTP(rr, req)
 		return rr
 	}
-	paths := map[string]func() *httptest.ResponseRecorder{"bearer": bearer, "api key": apiKey}
+	token := f.mintOAuthToken(t, "token-agent-status", f.userA.ID, &f.appA.ID, oauthscope.MCP)
+	oauth := func() *httptest.ResponseRecorder {
+		// An MCP initialize: the transport answers 200 once the token is
+		// let through.
+		req := mcpRequest(t, f.toolA.Slug, token, map[string]interface{}{
+			"jsonrpc": "2.0", "id": 0, "method": "initialize",
+			"params": map[string]interface{}{
+				"protocolVersion": "2024-11-05",
+				"capabilities":    map[string]interface{}{},
+				"clientInfo":      map[string]interface{}{"name": "agent-status-test", "version": "1.0.0"},
+			},
+		})
+		rr := httptest.NewRecorder()
+		f.handler.ServeHTTP(rr, req)
+		return rr
+	}
+	paths := map[string]func() *httptest.ResponseRecorder{"bearer": bearer, "api key": apiKey, "oauth": oauth}
 
 	// Not an agent: served (the key is on, the App active).
 	for name, call := range paths {
