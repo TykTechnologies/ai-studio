@@ -118,7 +118,46 @@ describe('OAuthConsentPage coding agent sign-in', () => {
     await waitFor(() => expect(submit).toHaveBeenCalled());
     const fields = Object.fromEntries(new FormData(submit.mock.instances[0]));
     expect(fields.project_id).toBe('3');
+    // znqr.171: the App is the user's App in the project, never sent.
+    expect(fields).not.toHaveProperty('selected_app_id');
+  });
+
+  test('a project-bound sign-in shows no App chooser', async () => {
+    axios.get.mockResolvedValue(details({
+      scopes: ['llm'],
+      agent_type: 'claude_code',
+      available_apps: [{ id: 1, name: 'My App', description: '', tools: [] }, { id: 2, name: 'Other', description: '', tools: [] }],
+      projects: [{ id: 3, name: 'Alpha', budget_code: 'A1' }],
+      default_project_id: 3,
+    }));
+    renderPage();
+
+    expect(await screen.findByTestId('oauth-consent-project-app')).toBeInTheDocument();
+    expect(screen.queryByText('App Selection')).not.toBeInTheDocument();
+    const allow = screen.getByRole('button', { name: 'Allow' });
+    expect(allow).not.toBeDisabled();
+    fireEvent.click(allow);
+    await waitFor(() => expect(submit).toHaveBeenCalled());
+    const fields = Object.fromEntries(new FormData(submit.mock.instances[0]));
+    expect(fields.project_id).toBe('3');
+    expect(fields).not.toHaveProperty('selected_app_id');
+  });
+
+  test('a sign-in without projects still chooses an App', async () => {
+    axios.get.mockResolvedValue(details({
+      scopes: ['llm'],
+      agent_type: 'codex',
+      available_apps: [{ id: 1, name: 'My App', description: '', tools: [] }],
+    }));
+    renderPage();
+
+    expect(await screen.findByText('App Selection')).toBeInTheDocument();
+    expect(screen.queryByTestId('oauth-consent-project-app')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+    await waitFor(() => expect(submit).toHaveBeenCalled());
+    const fields = Object.fromEntries(new FormData(submit.mock.instances[0]));
     expect(fields.selected_app_id).toBe('1');
+    expect(fields).not.toHaveProperty('project_id');
   });
 
   test('no project picker for an MCP client', async () => {

@@ -323,10 +323,6 @@ func (a *API) handleDeviceDecision(c *gin.Context) {
 			return
 		}
 	case "approve":
-		if status, oe := a.checkOAuthGrantApp(&in.AppID, user.ID, ""); oe != nil {
-			jsonError(c, status, "Bad Request", oe.ErrorDescription)
-			return
-		}
 		if err := a.approveDeviceCode(c, grants, in, user.ID); err != nil {
 			if !c.Writer.Written() {
 				a.deviceCodeError(c, err)
@@ -360,6 +356,9 @@ func (a *API) approveDeviceCode(c *gin.Context, grants *services.DeviceGrantServ
 			jsonError(c, http.StatusBadRequest, "Bad Request", "project_id is only for the sign-in of a coding agent")
 			return errors.New("project_id for a client that is not a sign-in client")
 		}
+		if err := a.answerGrantAppCheck(c, in.AppID, userID); err != nil {
+			return err
+		}
 		return grants.Approve(in.UserCode, userID, in.AppID)
 	}
 	projectID, err := models.ResolveSignInProject(a.config.DB, client, userID, in.ProjectID)
@@ -370,7 +369,37 @@ func (a *API) approveDeviceCode(c *gin.Context, grants *services.DeviceGrantServ
 	if err != nil {
 		return err
 	}
-	return grants.ApproveSignIn(in.UserCode, userID, in.AppID, projectID)
+	// With a project, the App is the user's member App there; a different
+	// App named is refused, never swapped (znqr.171).
+	appID, err := models.SignInApp(a.config.DB, userID, projectID, in.AppID)
+	if isSignInAppError(err) {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	if err := a.answerGrantAppCheck(c, appID, userID); err != nil {
+		return err
+	}
+	return grants.ApproveSignIn(in.UserCode, userID, appID, projectID)
+}
+
+// answerGrantAppCheck applies checkOAuthGrantApp to the App an approval
+// binds, answering the request itself when it is refused.
+func (a *API) answerGrantAppCheck(c *gin.Context, appID, userID uint) error {
+	if status, oe := a.checkOAuthGrantApp(&appID, userID, ""); oe != nil {
+		jsonError(c, status, "Bad Request", oe.ErrorDescription)
+		return errors.New(oe.ErrorDescription)
+	}
+	return nil
+}
+
+// isSignInAppError reports whether err is models.SignInApp refusing the
+// approval's App (as against failing to look it up).
+func isSignInAppError(err error) bool {
+	return errors.Is(err, models.ErrSignInProjectApp) || errors.Is(err, models.ErrSignInAppNotProjects) ||
+		errors.Is(err, models.ErrSignInAppRequired) || errors.Is(err, models.ErrSignInMemberApp)
 }
 
 func (a *API) deviceCodeError(c *gin.Context, err error) {

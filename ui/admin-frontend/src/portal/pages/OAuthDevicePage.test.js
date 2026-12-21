@@ -118,7 +118,7 @@ describe('OAuthDevicePage', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'Beta (B1)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
     expect(await screen.findByText('Device connected')).toBeInTheDocument();
-    expect(pubClient.post).toHaveBeenCalledWith('/auth/device_decision', { user_code: 'BCDF-GHJK', decision: 'approve', app_id: 7, project_id: 4 });
+    expect(pubClient.post).toHaveBeenCalledWith('/auth/device_decision', { user_code: 'BCDF-GHJK', decision: 'approve', project_id: 4 });
   });
 
   test('a coding agent sign-in binds the default project unless changed', async () => {
@@ -136,7 +136,50 @@ describe('OAuthDevicePage', () => {
     expect(await screen.findByTestId('sign-in-project')).toHaveTextContent('Alpha (A1)');
     fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
     await waitFor(() =>
-      expect(pubClient.post).toHaveBeenCalledWith('/auth/device_decision', { user_code: 'BCDF-GHJK', decision: 'approve', app_id: 7, project_id: 3 }),
+      expect(pubClient.post).toHaveBeenCalledWith('/auth/device_decision', { user_code: 'BCDF-GHJK', decision: 'approve', project_id: 3 }),
+    );
+  });
+
+  // znqr.171: a project-bound sign-in uses the user's App in the project,
+  // so the App chooser is hidden and no App is sent.
+  test('a project-bound sign-in shows no App chooser and sends no App', async () => {
+    pubClient.get.mockResolvedValue({
+      data: {
+        client_id: 'claude-code', client_name: 'Claude Code', scope: 'llm', agent_type: 'claude_code',
+        apps: [{ id: 7, name: 'My App' }, { id: 8, name: 'Other App' }],
+        projects: [{ id: 3, name: 'Alpha', budget_code: 'A1' }],
+        default_project_id: 3,
+      },
+    });
+    pubClient.post.mockResolvedValue({ status: 204 });
+    renderPage('/oauth/device?user_code=BCDF-GHJK');
+
+    expect(await screen.findByTestId('device-project-app')).toHaveTextContent('your App in the project');
+    expect(screen.queryByText('Select an app...')).not.toBeInTheDocument();
+    const allow = screen.getByRole('button', { name: 'Allow' });
+    expect(allow).not.toBeDisabled();
+    fireEvent.click(allow);
+    await waitFor(() => expect(pubClient.post).toHaveBeenCalled());
+    const body = pubClient.post.mock.calls[0][1];
+    expect(body).not.toHaveProperty('app_id');
+    expect(body).toEqual({ user_code: 'BCDF-GHJK', decision: 'approve', project_id: 3 });
+  });
+
+  test('a sign-in without projects still chooses an App', async () => {
+    pubClient.get.mockResolvedValue({
+      data: {
+        client_id: 'codex', client_name: 'Codex', scope: 'llm', agent_type: 'codex',
+        apps: [{ id: 7, name: 'My App' }],
+      },
+    });
+    pubClient.post.mockResolvedValue({ status: 204 });
+    renderPage('/oauth/device?user_code=BCDF-GHJK');
+
+    expect(await screen.findByText(/use the LLMs of one of your Apps/)).toBeInTheDocument();
+    expect(screen.queryByTestId('device-project-app')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
+    await waitFor(() =>
+      expect(pubClient.post).toHaveBeenCalledWith('/auth/device_decision', { user_code: 'BCDF-GHJK', decision: 'approve', app_id: 7 }),
     );
   });
 

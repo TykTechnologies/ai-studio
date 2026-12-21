@@ -3009,7 +3009,17 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 		// Don't fail - OAuth is optional
 	}
 
+	signInApps := signInTokenApps(s.db, accessTokens)
 	for _, token := range accessTokens {
+		// A sign-in token the edge would refuse for its App (znqr.171) is
+		// not sent: the same check as ValidateAccessToken's.
+		if token.AgentType != "" && token.Grant == "" {
+			app, ok := signInApps[*token.AppID]
+			if !ok || !app.OwnedBy(token.UserID) || models.SignInAppRefusal(&token, app) != "" {
+				continue
+			}
+		}
+
 		// The hub stores only "sha256:<hex>" of a token (models.HashOAuthSecret);
 		// the edge looks tokens up by the same hex digest, so the snapshot
 		// carries the digest and never the token.

@@ -1067,6 +1067,9 @@ func (a *GatewayServiceAdapter) convertDatabaseAppToModel(dbApp *database.App) m
 		pid := dbApp.ProjectID
 		modelApp.ProjectID = &pid
 	}
+	// A member App: a sign-in token's project binding is checked against
+	// it (models.SignInAppRefusal, znqr.171).
+	modelApp.ManagedByProject = dbApp.ManagedByProject
 
 	log.Debug().
 		Uint("app_id", modelApp.ID).

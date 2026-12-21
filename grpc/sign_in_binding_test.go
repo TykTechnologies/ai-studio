@@ -23,9 +23,15 @@ func TestControlServer_SignInBindingTravelsToEdges(t *testing.T) {
 
 	user := models.User{Email: "sign-in-edge@example.com", Name: "Dev"}
 	require.NoError(t, db.Create(&user).Error)
+	p := models.Project{Name: "Dev", BudgetCode: "DEV", Status: models.ProjectStatusActive}
+	require.NoError(t, db.Create(&p).Error)
+	project := p.ID
+	// The user's member App in the project (znqr.171): the App a token
+	// bound to the project is for.
 	app := &models.App{Name: "Dev app", UserID: user.ID, IsActive: true}
 	require.NoError(t, db.Create(app).Error)
-	project := uint(42)
+	require.NoError(t, db.Model(app).UpdateColumns(map[string]any{
+		"managed_by_project": true, "project_id": project, "kind": models.AppKindProjectMember}).Error)
 	mint := func(raw, scope string, b models.SignInBinding) string {
 		t.Helper()
 		require.NoError(t, db.Create(&models.AccessToken{Token: models.HashOAuthSecret(raw), ClientID: models.SignInClientID(models.AgentTypeClaudeCode),
@@ -34,7 +40,7 @@ func TestControlServer_SignInBindingTravelsToEdges(t *testing.T) {
 	}
 	signIn := mint("sign-in-token", "llm", models.SignInBinding{AgentType: models.AgentTypeClaudeCode, ProjectID: &project, PolicyID: "eng-default", PolicyVersion: "7"})
 	plain := mint("mcp-token", "mcp", models.SignInBinding{})
-	want := &pb.SignInBinding{AgentType: models.AgentTypeClaudeCode, ProjectId: 42, PolicyId: "eng-default", PolicyVersion: "7"}
+	want := &pb.SignInBinding{AgentType: models.AgentTypeClaudeCode, ProjectId: uint32(project), PolicyId: "eng-default", PolicyVersion: "7"}
 
 	validate := func(hash string) *pb.AccessTokenConfig {
 		t.Helper()
@@ -63,4 +69,71 @@ func TestControlServer_SignInBindingTravelsToEdges(t *testing.T) {
 	// A binding without a project sends project_id 0 (none).
 	assert.Zero(t, signInBindingPB(models.SignInBinding{AgentType: "codex"}).GetProjectId())
 	assert.Nil(t, signInBindingPB(models.SignInBinding{}))
+}
+
+// TAS-84 znqr.171: the hub never ships a sign-in token an edge would
+// refuse for its App. In the snapshot and in ValidateAccessToken, a
+// project-bound token goes out only for its user's member App in that
+// project, and a token bound to no project only for a standalone App: the
+// same check (models.SignInAppRefusal) every gateway's validator applies
+// (proxy TestSignInToken_ProjectBindingSelectsTheApp).
+func TestControlServer_SignInTokenApps(t *testing.T) {
+	server, db := licensedTestServer(t, 1)
+	_, err := server.RegisterEdge(edgeCtx("default"), &pb.EdgeRegistrationRequest{EdgeId: "edge-d", EdgeNamespace: "default", Version: "1.0.0"})
+	require.NoError(t, err)
+	require.NoError(t, models.EnsureSignInClients(db))
+
+	user := models.User{Email: "sign-in-apps@example.com", Name: "Dev"}
+	require.NoError(t, db.Create(&user).Error)
+	project := func(name string) uint {
+		p := models.Project{Name: name, BudgetCode: name, Status: models.ProjectStatusActive}
+		require.NoError(t, db.Create(&p).Error)
+		return p.ID
+	}
+	app := func(name string, projectID uint) uint {
+		a := &models.App{Name: name, UserID: user.ID, IsActive: true}
+		require.NoError(t, db.Create(a).Error)
+		if projectID != 0 {
+			require.NoError(t, db.Model(&models.App{}).Where("id = ?", a.ID).UpdateColumns(map[string]any{
+				"managed_by_project": true, "project_id": projectID, "kind": models.AppKindProjectMember}).Error)
+		}
+		return a.ID
+	}
+	alpha, beta := project("ALPHA"), project("BETA")
+	alphaApp, betaApp, standalone := app("alpha app", alpha), app("beta app", beta), app("standalone", 0)
+
+	cases := []struct {
+		name    string
+		app     uint
+		project *uint
+		ships   bool
+	}{
+		{"bound to a project, its member App", alphaApp, &alpha, true},
+		{"bound to a project, another project's member App", betaApp, &alpha, false},
+		{"bound to a project, a standalone App", standalone, &alpha, false},
+		{"bound to no project, a member App", alphaApp, nil, false},
+		{"bound to no project, a standalone App", standalone, nil, true},
+	}
+	hashes := make([]string, len(cases))
+	for i, c := range cases {
+		raw := "sign-in-app-token-" + string(rune('a'+i))
+		appID := c.app
+		require.NoError(t, db.Create(&models.AccessToken{Token: models.HashOAuthSecret(raw), ClientID: models.SignInClientID(models.AgentTypeClaudeCode),
+			UserID: user.ID, Scope: "llm", ExpiresAt: time.Now().Add(time.Hour), AppID: &appID,
+			SignInBinding: models.SignInBinding{AgentType: models.AgentTypeClaudeCode, ProjectID: c.project}}).Error)
+		hashes[i] = edgeHash(raw)
+	}
+
+	snapshot, err := server.getConfigurationSnapshot("")
+	require.NoError(t, err)
+	shipped := map[string]bool{}
+	for _, tok := range snapshot.AccessTokens {
+		shipped[tok.TokenHash] = true
+	}
+	for i, c := range cases {
+		resp, err := server.ValidateAccessToken(edgeCtx("default"), &pb.AccessTokenValidationRequest{TokenHash: hashes[i], EdgeId: "edge-d"})
+		require.NoError(t, err)
+		assert.Equal(t, c.ships, resp.Valid, "ValidateAccessToken, %s: %s", c.name, resp.ErrorMessage)
+		assert.Equal(t, c.ships, shipped[hashes[i]], "snapshot, %s", c.name)
+	}
 }
