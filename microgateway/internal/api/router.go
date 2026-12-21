@@ -17,12 +17,14 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/overload"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/aigateway"
 	"github.com/TykTechnologies/midsommar/v2/pkg/middleware"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
@@ -167,6 +169,42 @@ type RouterConfig struct {
 	// Apps from (TAS-84 znqr.12); nil is the snapshot's
 	// (services.InstalledAgents).
 	Agents func() *agentregistry.Registry
+	// AppProjects is the gateway adapter (its GetAppByID and
+	// ProjectsService): custom endpoints apply the project rules of the
+	// other routes (proxy.ResolveAppProject) to the App, so a member App of
+	// an archived project is refused. Nil applies none.
+	AppProjects AppProjectSource
+}
+
+// AppProjectSource reads a request's App for the project rules: the
+// gateway adapter.
+type AppProjectSource interface {
+	GetAppByID(id uint) (*models.App, error)
+}
+
+// appProjectRefusal applies the project rules every gateway route applies
+// (proxy.ResolveAppProject) to a custom endpoint's App: the refusal, or an
+// error when they could not be applied (the caller fails closed). An App
+// that does not exist is left to the App checks that follow.
+func appProjectRefusal(ctx context.Context, src AppProjectSource, appID uint) (*projects.Error, error) {
+	if src == nil || appID == 0 {
+		return nil, nil
+	}
+	app, err := src.GetAppByID(appID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if _, err := proxy.ResolveAppProject(ctx, src, app, ""); err != nil {
+		var pe *projects.Error
+		if errors.As(err, &pe) {
+			return pe, nil
+		}
+		return nil, err
+	}
+	return nil, nil
 }
 
 // SetupRouter configures and returns the main application router
@@ -605,6 +643,18 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			if ie := agentAppRefusal(agents(), appID); ie != nil {
 				log.Warn().Str("code", ie.Code).Uint("app_id", appID).Msg("identity refusal")
 				c.JSON(ie.Status(), gin.H{"error": ie.Code})
+				return
+			}
+			// The project rules of the other routes: a member App of an
+			// archived project is refused, should its key still be on here
+			// (the hub switches it off). Fails closed if they cannot run.
+			if pe, err := appProjectRefusal(c.Request.Context(), config.AppProjects, appID); err != nil {
+				log.Error().Err(err).Uint("app_id", appID).Msg("Custom endpoint: the App's project could not be checked; answering 503")
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "the credential could not be checked, retry shortly"})
+				return
+			} else if pe != nil {
+				log.Warn().Str("code", string(pe.Code)).Uint("app_id", appID).Msg("project refusal")
+				c.JSON(pe.Status, gin.H{"error": string(pe.Code)})
 				return
 			}
 

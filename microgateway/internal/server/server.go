@@ -336,6 +336,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 		Overload:                    overloadManager,
 		PluginAuth:                  authHooks.CustomAuth,
 		TokenAuth:                   authHooks.TokenAuth,
+		AppProjects:                 gatewayServiceAdapter,
 	}
 
 	router := api.SetupRouter(routerConfig)
