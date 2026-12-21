@@ -480,12 +480,12 @@ func (a *GatewayServiceAdapter) GetAppByID(id uint) (*models.App, error) {
 // id, project and whether it is a member App), in one narrow SELECT: the
 // custom endpoints check it on every request. A deleted or unknown App is
 // gorm.ErrRecordNotFound.
-func (a *GatewayServiceAdapter) GetAppProject(id uint) (*models.App, error) {
+func (a *GatewayServiceAdapter) GetAppProject(ctx context.Context, id uint) (*models.App, error) {
 	if a.db == nil {
 		return nil, fmt.Errorf("no database to read App %d from", id)
 	}
 	var row database.App
-	if err := a.db.Select("id", "project_id", "managed_by_project").Where("id = ?", id).First(&row).Error; err != nil {
+	if err := a.db.WithContext(ctx).Select("id", "project_id", "managed_by_project").Where("id = ?", id).First(&row).Error; err != nil {
 		return nil, err
 	}
 	app := &models.App{ID: row.ID, ManagedByProject: row.ManagedByProject}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -32,7 +33,7 @@ type edgeAppProjects struct {
 	readErr error
 }
 
-func (e *edgeAppProjects) GetAppProject(id uint) (*models.App, error) {
+func (e *edgeAppProjects) GetAppProject(_ context.Context, id uint) (*models.App, error) {
 	if e.readErr != nil {
 		return nil, e.readErr
 	}

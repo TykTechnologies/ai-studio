@@ -181,7 +181,7 @@ type RouterConfig struct {
 // (one narrow read per request).
 type AppProjectSource interface {
 	proxy.ProjectsSource
-	GetAppProject(id uint) (*models.App, error)
+	GetAppProject(ctx context.Context, id uint) (*models.App, error)
 }
 
 // appProjectRefusal applies the project rules every gateway route applies
@@ -196,7 +196,7 @@ func appProjectRefusal(ctx context.Context, src AppProjectSource, appID uint) (*
 	if ps == nil {
 		return nil, nil // no projects on this gateway, as on the other routes
 	}
-	app, err := src.GetAppProject(appID)
+	app, err := src.GetAppProject(ctx, appID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil

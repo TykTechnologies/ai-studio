@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"sync/atomic"
 	"testing"
 
@@ -32,7 +33,7 @@ func TestGatewayServiceAdapter_GetAppProject(t *testing.T) {
 	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:count_app_project_queries", func(*gorm.DB) { queries.Add(1) }))
 	a := &GatewayServiceAdapter{db: db}
 
-	app, err := a.GetAppProject(member.ID)
+	app, err := a.GetAppProject(context.Background(), member.ID)
 	require.NoError(t, err)
 	assert.Equal(t, member.ID, app.ID)
 	require.NotNil(t, app.ProjectID)
@@ -41,13 +42,13 @@ func TestGatewayServiceAdapter_GetAppProject(t *testing.T) {
 	assert.Empty(t, app.LLMs, "no associations are loaded")
 	assert.EqualValues(t, 1, queries.Load(), "one SELECT")
 
-	app, err = a.GetAppProject(plain.ID)
+	app, err = a.GetAppProject(context.Background(), plain.ID)
 	require.NoError(t, err)
 	assert.Nil(t, app.ProjectID)
 	assert.False(t, app.ManagedByProject)
 
-	_, err = a.GetAppProject(gone.ID)
+	_, err = a.GetAppProject(context.Background(), gone.ID)
 	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
-	_, err = a.GetAppProject(9999)
+	_, err = a.GetAppProject(context.Background(), 9999)
 	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
 }
