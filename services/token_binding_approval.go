@@ -195,15 +195,17 @@ func (s *Service) pendingAgentMember(app *models.App) (projects.PendingAgentMemb
 // gets a conflict), approves its binding and makes it active, then
 // switches its key on; if that fails it is put back to awaiting approval.
 // One left part way by a crash is finished by approving it again once its
-// claim has lapsed.
+// claim has lapsed. If clearing the awaiting-approval flag fails, that is
+// reported and approving again clears it (finishProjectAgentApproval).
 func (s *Service) approvePendingAgentMember(pm projects.PendingAgentMembers, appID, userID uint) (*models.App, error) {
 	if err := pm.ApprovePendingAgentMember(context.Background(), appID); err != nil {
 		return nil, fmt.Errorf("approving the agent member of App %d: %w", appID, err)
 	}
-	if _, _, err := s.SetAppGovernanceState(appID, nil, map[string]string{TokenClientPendingApprovalFlag: ""}, "Approved", tokenClientFlagSetter); err != nil {
-		logger.Error(fmt.Sprintf("App %d was approved, but its awaiting-approval flag could not be cleared: %v", appID, err))
-	}
+	_, _, err := s.SetAppGovernanceState(appID, nil, map[string]string{TokenClientPendingApprovalFlag: ""}, "Approved", tokenClientFlagSetter)
 	s.emitTokenBindingChanged(appID, userID)
+	if err != nil {
+		return nil, fmt.Errorf("App %d was approved, but its awaiting-approval flag could not be cleared (approving it again clears it): %w", appID, err)
+	}
 	return s.GetAppByID(appID)
 }
 
