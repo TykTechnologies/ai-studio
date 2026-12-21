@@ -32,8 +32,15 @@ import (
 // (system.*). Payload object: nil; object_id is 0.
 const TopicEntitlementsChanged = "system.entitlements.changed"
 
-// entitlementsEmitDelay coalesces the writes of one change into one event.
-const entitlementsEmitDelay = 250 * time.Millisecond
+// entitlementsEmitDelay coalesces the writes of one change into one event:
+// it is published once no write has come for this long (a trailing
+// debounce, so a change whose statements run slowly, as under load, is
+// still one event), and at the latest entitlementsEmitMaxWait after the
+// first write of the burst, so a stream of writes cannot hold it back.
+const (
+	entitlementsEmitDelay   = 250 * time.Millisecond
+	entitlementsEmitMaxWait = time.Second
+)
 
 const entitlementsCallback = "studio:entitlements_changed"
 
@@ -128,30 +135,65 @@ func entitlementTables() map[string]bool {
 type entitlementsNotifier struct {
 	mu      sync.Mutex
 	emitter *SystemEventEmitter
-	pending bool
+	// pending: a burst is open, from its first write (first) to its last
+	// so far (last); one timer is scheduled for it.
+	pending     bool
+	first, last time.Time
 	// emitting is held while an event is published, so detaching the
 	// emitter waits for one in flight (the bus may be torn down next).
 	emitting sync.Mutex
+	// now and after are the clock: time.Now and time.AfterFunc, or a
+	// test's.
+	now   func() time.Time
+	after func(time.Duration, func())
+}
+
+func (n *entitlementsNotifier) clock() (func() time.Time, func(time.Duration, func())) {
+	if n.now != nil && n.after != nil {
+		return n.now, n.after
+	}
+	return time.Now, func(d time.Duration, f func()) { time.AfterFunc(d, f) }
 }
 
 func (n *entitlementsNotifier) changed() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.pending || n.emitter == nil {
+	if n.emitter == nil {
 		return
 	}
-	n.pending = true
-	time.AfterFunc(entitlementsEmitDelay, func() {
-		n.emitting.Lock()
-		defer n.emitting.Unlock()
-		n.mu.Lock()
-		n.pending = false
-		emitter := n.emitter
+	now, after := n.clock()
+	n.last = now()
+	if n.pending {
+		return // the scheduled timer sees the later write (fire)
+	}
+	n.pending, n.first = true, n.last
+	after(entitlementsEmitDelay, n.fire)
+}
+
+// fire publishes the burst's event once it has been quiet for
+// entitlementsEmitDelay or open for entitlementsEmitMaxWait, and waits
+// again otherwise.
+func (n *entitlementsNotifier) fire() {
+	n.emitting.Lock()
+	defer n.emitting.Unlock()
+	n.mu.Lock()
+	now, after := n.clock()
+	t := now()
+	due := n.last.Add(entitlementsEmitDelay)
+	if deadline := n.first.Add(entitlementsEmitMaxWait); deadline.Before(due) {
+		due = deadline
+	}
+	if t.Before(due) {
+		after(due.Sub(t), n.fire)
 		n.mu.Unlock()
-		if emitter != nil {
-			emitter.EmitObjectEvent(TopicEntitlementsChanged, "entitlements", "changed", 0, 0, nil)
-		}
-	})
+		return
+	}
+	n.pending = false
+	emitter := n.emitter
+	n.mu.Unlock()
+	if emitter != nil {
+		emitter.EmitObjectEvent(TopicEntitlementsChanged, "entitlements", "changed", 0, 0, nil)
+	}
 }
 
 func (n *entitlementsNotifier) setEmitter(e *SystemEventEmitter) {

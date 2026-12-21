@@ -3,6 +3,7 @@ package services
 import (
 	"path/filepath"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -50,21 +51,24 @@ func TestEntitlementChangesPublish(t *testing.T) {
 	var events atomic.Int32
 	bus.Subscribe(TopicEntitlementsChanged, func(eventbridge.Event) { events.Add(1) })
 	watchEntitlementChanges(db, NewSystemEventEmitter(bus, "test"))
+	// The notifier's clock is the test's: a write takes no time on it,
+	// however slowly its SQL runs, so what is counted is the events of one
+	// change, not how the debounce falls on a loaded machine.
+	clk := useFakeEmitClock(t, db)
 
-	// publishes runs write and waits for exactly one event.
+	// publishes runs write and checks it is exactly one event.
 	publishes := func(what string, write func() error) {
 		t.Helper()
 		before := events.Load()
 		require.NoError(t, write(), what)
-		require.Eventually(t, func() bool { return events.Load() == before+1 }, 2*time.Second, 10*time.Millisecond, "%s publishes", what)
-		time.Sleep(2 * entitlementsEmitDelay)
+		clk.drain()
 		assert.Equal(t, before+1, events.Load(), "%s is one event", what)
 	}
 	silent := func(what string, write func() error) {
 		t.Helper()
 		before := events.Load()
 		require.NoError(t, write(), what)
-		time.Sleep(3 * entitlementsEmitDelay)
+		clk.drain()
 		assert.Equal(t, before, events.Load(), "%s publishes nothing", what)
 	}
 
@@ -200,4 +204,116 @@ func TestEntitlementEventsStop(t *testing.T) {
 	s.StopEntitlementEvents() // not the publisher: changes nothing
 	require.NoError(t, db.Create(&models.Group{Name: "Sales"}).Error)
 	require.Eventually(t, func() bool { return events.Load() == 1 }, 2*time.Second, 10*time.Millisecond)
+}
+
+// fakeEmitClock is an entitlementsNotifier clock that moves only when the
+// test says.
+type fakeEmitClock struct {
+	mu     sync.Mutex
+	t      time.Time
+	timers []fakeEmitTimer
+}
+
+type fakeEmitTimer struct {
+	at time.Time
+	f  func()
+}
+
+func (c *fakeEmitClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *fakeEmitClock) after(d time.Duration, f func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.timers = append(c.timers, fakeEmitTimer{at: c.t.Add(d), f: f})
+}
+
+// advance moves the clock by d, firing the timers due on the way, in
+// order.
+func (c *fakeEmitClock) advance(d time.Duration) {
+	c.mu.Lock()
+	end := c.t.Add(d)
+	c.mu.Unlock()
+	for {
+		c.mu.Lock()
+		next := -1
+		for i, tm := range c.timers {
+			if !tm.at.After(end) && (next < 0 || tm.at.Before(c.timers[next].at)) {
+				next = i
+			}
+		}
+		if next < 0 {
+			c.t = end
+			c.mu.Unlock()
+			return
+		}
+		tm := c.timers[next]
+		c.timers = append(c.timers[:next], c.timers[next+1:]...)
+		c.t = tm.at
+		c.mu.Unlock()
+		tm.f()
+	}
+}
+
+// drain runs the clock until no timer is left.
+func (c *fakeEmitClock) drain() { c.advance(time.Hour) }
+
+// useFakeEmitClock gives db's entitlement notifier a fake clock.
+func useFakeEmitClock(t *testing.T, db *gorm.DB) *fakeEmitClock {
+	t.Helper()
+	n, err := entitlementsNotifierFor(db)
+	require.NoError(t, err)
+	c := &fakeEmitClock{t: time.Unix(0, 0)}
+	n.mu.Lock()
+	n.now, n.after = c.now, c.after
+	n.mu.Unlock()
+	return c
+}
+
+// The debounce trails: writes closer together than entitlementsEmitDelay
+// are one event, however long the burst runs (a change whose statements
+// run slowly), up to entitlementsEmitMaxWait after its first write; then
+// it publishes and the writes after start a new burst.
+func TestEntitlementsNotifierDebounce(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")), &gorm.Config{})
+	require.NoError(t, err)
+	bus := eventbridge.NewBus()
+	var events atomic.Int32
+	bus.Subscribe(TopicEntitlementsChanged, func(eventbridge.Event) { events.Add(1) })
+	watchEntitlementChanges(db, NewSystemEventEmitter(bus, "test"))
+	clk := useFakeEmitClock(t, db)
+	n, err := entitlementsNotifierFor(db)
+	require.NoError(t, err)
+
+	n.changed()
+	clk.advance(entitlementsEmitDelay - time.Millisecond)
+	assert.Zero(t, events.Load(), "not before the delay")
+	clk.advance(time.Millisecond)
+	assert.EqualValues(t, 1, events.Load(), "a quiet delay after the write")
+
+	// Writes 200 ms apart, as one slow change: no event while they come.
+	gap := entitlementsEmitDelay - 50*time.Millisecond
+	n.changed()
+	clk.advance(gap)
+	n.changed()
+	clk.advance(gap)
+	n.changed()
+	clk.advance(gap)
+	assert.EqualValues(t, 1, events.Load(), "a burst still being written is not published")
+	clk.drain()
+	assert.EqualValues(t, 2, events.Load(), "the slow change is one event")
+
+	// A stream of writes is published at the max wait, then again after it.
+	for elapsed := time.Duration(0); elapsed < entitlementsEmitMaxWait+gap; elapsed += gap {
+		n.changed()
+		clk.advance(gap)
+	}
+	assert.EqualValues(t, 3, events.Load(), "the stream is published at the max wait")
+	clk.drain()
+	assert.EqualValues(t, 4, events.Load(), "and its later writes once quiet")
+	clk.drain()
+	assert.EqualValues(t, 4, events.Load(), "nothing more")
 }
