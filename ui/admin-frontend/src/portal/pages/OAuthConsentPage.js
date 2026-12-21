@@ -58,6 +58,7 @@ function OAuthConsentPage() {
         setNoAppsMessage(response.data.no_apps_message || '');
         if (response.data.agent_type) {
           setSignIn({
+            agentType: response.data.agent_type,
             projects: response.data.projects || [],
             required: Boolean(response.data.project_required),
           });
@@ -90,7 +91,7 @@ function OAuthConsentPage() {
     // A project-bound sign-in uses the user's App in the project, so no App
     // is chosen or sent (the server refuses a different one); every other
     // OAuth approval needs one.
-    const projectBound = signInProjectBound(signIn, signIn?.projects);
+    const projectBound = signInProjectBound(signIn?.agentType, signIn?.projects);
     if (decision === 'approved' && !projectBound && !selectedAppId) {
       setError('Please select an app for OAuth access.');
       setLoading(false);
@@ -184,7 +185,7 @@ function OAuthConsentPage() {
     );
   }
 
-  const projectBound = signInProjectBound(signIn, signIn?.projects);
+  const projectBound = signInProjectBound(signIn?.agentType, signIn?.projects);
   const canApprove = (projectBound || selectedAppId || availableApps.length === 0) && !(signIn?.required && !projectId);
 
   return (

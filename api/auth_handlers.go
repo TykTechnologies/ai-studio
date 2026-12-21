@@ -1303,9 +1303,14 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 			return
 		}
 
-		if !appModel.Credential.Active {
+		// The token endpoint checks the same App rules when the code is
+		// redeemed: refuse here what it would refuse there.
+		if status, oe := a.checkOAuthGrantApp(&input.SelectedAppID, currentUser.ID, pendingRequest.ClientID); oe != nil {
 			qParams.Set("error", "invalid_request")
-			qParams.Set("error_description", "Selected app has inactive credentials.")
+			if status >= http.StatusInternalServerError {
+				qParams.Set("error", "server_error")
+			}
+			qParams.Set("error_description", oe.ErrorDescription)
 			finalRedirectURL.RawQuery = qParams.Encode()
 			c.Redirect(http.StatusFound, finalRedirectURL.String())
 			return

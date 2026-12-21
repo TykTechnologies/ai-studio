@@ -149,4 +149,16 @@ func TestControlServer_SignInTokenApps(t *testing.T) {
 		assert.Equal(t, c.ships, resp.Valid, "ValidateAccessToken, %s: %s", c.name, resp.ErrorMessage)
 		assert.Equal(t, c.ships, shipped[hashes[i]], "snapshot, %s", c.name)
 	}
+
+	// A sign-in token with no App is left out of the snapshot (its query
+	// takes only tokens bound to an App the snapshot carries).
+	const noApp = "sign-in-app-token-no-app"
+	require.NoError(t, db.Create(&models.AccessToken{Token: models.HashOAuthSecret(noApp), ClientID: models.SignInClientID(models.AgentTypeClaudeCode),
+		UserID: user.ID, Scope: "llm", ExpiresAt: time.Now().Add(time.Hour),
+		SignInBinding: models.SignInBinding{AgentType: models.AgentTypeClaudeCode}}).Error)
+	snapshot, err = server.getConfigurationSnapshot("")
+	require.NoError(t, err)
+	for _, tok := range snapshot.AccessTokens {
+		assert.NotEqual(t, edgeHash(noApp), tok.TokenHash, "a sign-in token with no App is not shipped")
+	}
 }

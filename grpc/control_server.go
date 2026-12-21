@@ -3009,13 +3009,23 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 		// Don't fail - OAuth is optional
 	}
 
-	signInApps := signInTokenApps(s.db, accessTokens)
+	// The snapshot's Apps, by id: what its sign-in tokens are checked
+	// against.
+	snapshotAppsByID := make(map[uint]*models.App, len(apps))
+	for i := range apps {
+		snapshotAppsByID[apps[i].ID] = &apps[i]
+	}
 	for _, token := range accessTokens {
 		// A sign-in token the edge would refuse for its App (znqr.171) is
-		// not sent: the same check as ValidateAccessToken's.
-		if token.AgentType != "" && token.Grant == "" {
-			app, ok := signInApps[*token.AppID]
-			if !ok || !app.OwnedBy(token.UserID) || models.SignInAppRefusal(&token, app) != "" {
+		// not sent: the same check as ValidateAccessToken's
+		// (accessTokenAppRefusal). One whose App this snapshot does not
+		// carry is left out too.
+		if token.SignInBinding.IsSet() && token.Grant == "" {
+			var app *models.App
+			if token.AppID != nil {
+				app = snapshotAppsByID[*token.AppID]
+			}
+			if models.SignInAppRefusal(&token, app) != "" {
 				continue
 			}
 		}

@@ -178,32 +178,6 @@ func accessTokenAppRefusal(db *gorm.DB, token *models.AccessToken, app *models.A
 	return "the access token's grant is not supported", nil
 }
 
-// signInTokenApps loads, by id, the Apps of the sign-in tokens among
-// tokens: what the snapshot checks them against (models.SignInAppRefusal).
-// A failed lookup loads none, so the sign-in tokens are left out: the
-// edge asks ValidateAccessToken for them.
-func signInTokenApps(db *gorm.DB, tokens []models.AccessToken) map[uint]*models.App {
-	var ids []uint
-	for _, t := range tokens {
-		if t.AgentType != "" && t.AppID != nil {
-			ids = append(ids, *t.AppID)
-		}
-	}
-	out := map[uint]*models.App{}
-	if len(ids) == 0 {
-		return out
-	}
-	var apps []models.App
-	if err := db.Select("id", "user_id", "owner_type", "kind", "project_id", "managed_by_project").Where("id IN ?", ids).Find(&apps).Error; err != nil {
-		logger.Log.Warn().Err(err).Msg("Loading the Apps of sign-in tokens for edge sync failed; the tokens are left out of the snapshot")
-		return out
-	}
-	for i := range apps {
-		out[apps[i].ID] = &apps[i]
-	}
-	return out
-}
-
 // signInBindingPB is a sign-in token's binding as sent to edges (TAS-84
 // znqr.33, R13); nil for a token no sign-in client was issued, which edges
 // then refuse on LLM routes.
