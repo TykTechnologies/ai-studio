@@ -614,6 +614,13 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				ctx = WithAuthIdentity(ctx, oauthID)
 				ctx = withSignInBinding(ctx, accessToken.SignInBinding)
 				r = r.WithContext(ctx)
+				if llmRoute {
+					// The binding's agent type and policy pack go into the
+					// identity before the policy point (PostAuth) runs;
+					// Middleware applies the same sources again, to the
+					// same result.
+					applyIdentitySources(r)
+				}
 
 				// Tool requests do not fire the post-auth hook, matching the app-secret
 				// branch below, which returns before reaching it. LLM requests do,

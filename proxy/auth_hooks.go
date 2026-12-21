@@ -44,7 +44,7 @@ type AuthHooks struct {
 	// an auth plugin and, on a Microgateway, by a coding agent's sign-in
 	// token (an OAuth token, znqr.33). For a sign-in token the request's
 	// context also carries "user", "oauthClient" and "scope", and its
-	// AuthIdentity is AuthMethodOAuth with the token's agent type and
+	// AuthIdentity is authidentity.MethodOAuth with the token's agent type and
 	// policy. Not called for tool (MCP) requests.
 	// Receives the authenticated app ID.
 	// Return true to block the request.

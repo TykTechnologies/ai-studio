@@ -118,6 +118,18 @@ func TestSignInToken_LLMRouteRefusals(t *testing.T) {
 		resp, body := h.post(path, failoverChatBody, signInBearer(mcpToken)...)
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "mcp scope: %s", body)
 
+		// The other way round: a sign-in token (scope llm) is refused on a
+		// tool's MCP transports for its scope, and on the REST tool route
+		// as every OAuth token is.
+		signIn, _ := h.issueSignInToken()
+		for _, mcpPath := range []string{"/tools/some-tool/mcp", "/tools/some-tool/mcp/sse", "/tools/some-tool/mcp/message"} {
+			resp, body = h.post(mcpPath, `{}`, signInBearer(signIn)...)
+			assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "%s: %s", mcpPath, body)
+			assert.Contains(t, string(body), "insufficient scope", "%s is refused for the token's scope", mcpPath)
+		}
+		resp, body = h.post("/tools/some-tool", `{}`, signInBearer(signIn)...)
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "the REST tool route: %s", body)
+
 		unbound, at := h.issueSignInToken()
 		require.NoError(t, h.db.Model(at).Update("agent_type", "").Error)
 		resp, body = h.post(path, failoverChatBody, signInBearer(unbound)...)
@@ -149,11 +161,25 @@ func TestSignInToken_PostAuthHookOnLLMRoutes(t *testing.T) {
 
 	var mu sync.Mutex
 	var calls []uint
+	// A copy taken in the hook: Middleware applies the sources to the
+	// same identity after it.
+	var seen AuthIdentity
+	var seenType authidentity.AgentType
+	var seenPolicy authidentity.ManagedPolicy
 	block := false
 	h.proxy.credValidator.SetAuthHooks(&AuthHooks{PostAuth: func(w http.ResponseWriter, r *http.Request, appID uint) bool {
 		mu.Lock()
 		defer mu.Unlock()
 		calls = append(calls, appID)
+		if id := AuthIdentityFromContext(r.Context()); id != nil {
+			seen = *id
+			if id.AgentType != nil {
+				seenType = *id.AgentType
+			}
+			if id.ManagedPolicy != nil {
+				seenPolicy = *id.ManagedPolicy
+			}
+		}
 		if block {
 			w.WriteHeader(http.StatusPaymentRequired)
 			return true
@@ -166,6 +192,13 @@ func TestSignInToken_PostAuthHookOnLLMRoutes(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", body)
 	mu.Lock()
 	assert.Equal(t, []uint{h.app.ID}, calls, "the hook runs once, with the token's App")
+	// The policy point sees the token's verified agent type and policy pack.
+	assert.Equal(t, authidentity.MethodOAuth, seen.Method)
+	assert.Equal(t, models.AgentTypeClaudeCode, seenType.ID, "the hook sees the agent type")
+	assert.Equal(t, authidentity.AgentTypeToken, seenType.Source)
+	assert.Equal(t, "eng-default", seenPolicy.ID, "the hook sees the policy pack")
+	assert.Equal(t, "7", seenPolicy.Version)
+	assert.Equal(t, authidentity.VerificationVerified, seenPolicy.Verification)
 	block, calls = true, nil
 	mu.Unlock()
 	before := len(h.primaryVendor.calls())
