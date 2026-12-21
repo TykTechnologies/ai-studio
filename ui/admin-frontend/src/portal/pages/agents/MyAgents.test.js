@@ -135,6 +135,22 @@ describe("MyAgents", () => {
     );
     renderPage();
     expect(await screen.findByText("reading your agents failed")).toBeInTheDocument();
+    expect(screen.queryByTestId("my-agents-empty")).not.toBeInTheDocument();
+  });
+
+  it("drops the previous page's rows when a later load fails", async () => {
+    routes([mine], { meta: { total: 30, page: 1, page_size: 25 } });
+    renderPage();
+    await screen.findByTestId("my-agent-1");
+    pubClient.get.mockImplementation((url) =>
+      url === "/common/agent-identities"
+        ? Promise.reject({ response: { status: 500, data: { errors: [{ detail: "reading your agents failed" }] } } })
+        : Promise.reject({ response: { status: 402 } })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Go to page 2" }));
+    expect(await screen.findByText("reading your agents failed")).toBeInTheDocument();
+    expect(screen.queryByTestId("my-agent-1")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("my-agents-empty")).not.toBeInTheDocument();
   });
 });
 

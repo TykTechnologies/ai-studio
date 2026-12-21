@@ -95,7 +95,12 @@ const MyAgents = () => {
           return next;
         });
       })
-      .catch((e) => live && setError(errorText(e, "Could not load your agents")));
+      .catch((e) => {
+        if (!live) return;
+        // The rows of the last filter or page are not this one's.
+        setResult(null);
+        setError(errorText(e, "Could not load your agents"));
+      });
     return () => {
       live = false;
     };
@@ -151,7 +156,7 @@ const MyAgents = () => {
           helperText="Press Enter to apply"
         />
       </Box>
-      {!result && !error ? (
+      {error ? null : !result ? (
         <Box sx={{ display: "flex", justifyContent: "center", mt: 6 }}>
           <CircularProgress />
         </Box>
