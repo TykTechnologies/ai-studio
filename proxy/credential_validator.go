@@ -927,8 +927,8 @@ type apiKeyDenial struct {
 // agent_suspended): its status is written before its key is switched off
 // (and its tokens revoked), so a key-off that failed must not leave the
 // App usable here. Every branch that authenticates an App calls it: the
-// app-secret bearer, the API key and the OAuth token; auth plugins do not
-// run in Studio (pluginAuth). The App row carries agent_status, so this
+// app-secret bearer, the API key, the OAuth token and the auth plugins
+// (pluginAuth). The App row carries agent_status, so this
 // costs no query. A Microgateway's App has no agent fields (its agent
 // registry, AuthHooks.ResolveAgent, refuses instead), so this passes there.
 func agentAppRefusal(app *models.App) *authidentity.Error {

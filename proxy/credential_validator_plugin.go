@@ -138,10 +138,13 @@ func (cv *CredentialValidator) pluginAuth(w http.ResponseWriter, r *http.Request
 		respondWithError(w, http.StatusForbidden, "app is inactive", nil, true)
 		return true
 	}
-	// No agent status check (agentAppRefusal) here: auth plugins run only
-	// where AuthHooks.CustomAuth is set, which is only a Microgateway, and
-	// its ResolveAgent (run by Middleware after every branch) refuses a
-	// suspended agent there. Studio sets no auth hooks.
+	// A host embedding the gateway may set CustomAuth without the
+	// Microgateway's ResolveAgent: the agent's status is checked here too
+	// (a no-op on a Microgateway, whose Apps carry no agent fields).
+	if ie := agentAppRefusal(app); ie != nil {
+		respondIdentityError(w, r, ie)
+		return true
+	}
 
 	cv.completeAuth(w, r, next, app, pluginIdentity(app.ID, result, credential != ""))
 	return true
