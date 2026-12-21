@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
 
@@ -70,4 +72,64 @@ func TestInactiveAppIsRefusedByEmbeddedGateway(t *testing.T) {
 	rr = httptest.NewRecorder()
 	f.handler.ServeHTTP(rr, restToolRequest(t, f.toolA.Slug, cred.Secret))
 	require.Equal(t, http.StatusOK, rr.Code, "body: %s", rr.Body.String())
+}
+
+// An agent App whose agent is suspended or revoked keeps its key on when
+// the key-off after the status write fails (obku). The embedded gateway
+// refuses it by its agent status, as a Microgateway does, on both the
+// app-secret bearer path and the API key path; an active agent and an App
+// that is not an agent are served.
+func TestAgentStatusIsEnforcedByEmbeddedGateway(t *testing.T) {
+	db, cancel := setupTest(t)
+	defer tearDownTest(db, cancel)
+
+	f := newOAuthACLFixture(t, db)
+	cred, err := f.service.GetCredentialByID(f.appA.CredentialID)
+	require.NoError(t, err)
+
+	bearer := func() *httptest.ResponseRecorder {
+		rr := httptest.NewRecorder()
+		f.handler.ServeHTTP(rr, restToolRequest(t, f.toolA.Slug, cred.Secret))
+		return rr
+	}
+	apiKey := func() *httptest.ResponseRecorder {
+		req := restToolRequest(t, f.toolA.Slug, "")
+		req.Header.Set("Authorization", cred.Secret)
+		rr := httptest.NewRecorder()
+		f.handler.ServeHTTP(rr, req)
+		return rr
+	}
+	paths := map[string]func() *httptest.ResponseRecorder{"bearer": bearer, "api key": apiKey}
+
+	// Not an agent: served (the key is on, the App active).
+	for name, call := range paths {
+		rr := call()
+		require.Equal(t, http.StatusOK, rr.Code, "%s, not an agent: %s", name, rr.Body.String())
+	}
+
+	for _, c := range []struct {
+		status string
+		served bool
+	}{
+		{models.AgentStatusActive, true},
+		{models.AgentStatusSuspended, false},
+		{models.AgentStatusRevoked, false},
+		{models.AgentStatusActive, true}, // reactivated
+	} {
+		// The key stays on: the state a failed key-off leaves.
+		require.NoError(t, db.Model(&models.App{}).Where("id = ?", f.appA.ID).UpdateColumns(map[string]any{
+			"kind": models.AppKindAgent, "agent_status": c.status}).Error)
+		for name, call := range paths {
+			rr := call()
+			if c.served {
+				require.Equal(t, http.StatusOK, rr.Code, "%s, agent %s: %s", name, c.status, rr.Body.String())
+				continue
+			}
+			require.Equal(t, http.StatusForbidden, rr.Code, "%s, agent %s: %s", name, c.status, rr.Body.String())
+			// The Microgateway's answer: the identity refusal's code.
+			var body ErrorResponse
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
+			require.Equal(t, "agent_suspended", body.Error, "%s, agent %s: %s", name, c.status, rr.Body.String())
+		}
+	}
 }
