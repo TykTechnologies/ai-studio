@@ -21,9 +21,15 @@ export const getMyAgent = async (id) => (await pubClient.get(`/common/agent-iden
 
 export const errorText = (error, fallback) => error?.response?.data?.errors?.[0]?.detail || fallback;
 
-/** Who owns the agent, in the portal's words. */
-export const ownerText = (agent) =>
-  agent.owner_type === "project" ? `Project ${agent.project_name || agent.project_id}` : "You";
+/**
+ * Who owns the agent, in the portal's words: you, its project, or another
+ * member of your project (whose name the API does not send).
+ */
+export const ownerText = (agent) => {
+  if (agent.mine) return "You";
+  if (agent.owner_type === "project") return `Project ${agent.project_name || agent.project_id}`;
+  return "Another project member";
+};
 
 /**
  * Spend this period against the allocation: "$3.00 of $20.00 (15%)", "$3.00

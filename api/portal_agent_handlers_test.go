@@ -346,6 +346,7 @@ func TestMyAgents_Detail(t *testing.T) {
 		code, body, raw := f.get(t, f.alice, f.aliceAgent.ID)
 		require.Equal(t, http.StatusOK, code, raw)
 		assert.True(t, body.Data.CanManage, "its owner manages it")
+		assert.True(t, body.Data.Mine)
 		assert.Equal(t, models.AppOwnerUser, body.Data.OwnerType)
 		assert.Nil(t, body.Data.ProjectID)
 		if budget.IsEnterpriseAvailable() {
@@ -375,6 +376,7 @@ func TestMyAgents_Detail(t *testing.T) {
 		code, body, raw := f.get(t, f.alice, f.bobMember.ID)
 		require.Equal(t, http.StatusOK, code, raw)
 		assert.False(t, body.Data.CanManage)
+		assert.False(t, body.Data.Mine)
 		assert.Equal(t, models.AppOwnerUser, body.Data.OwnerType)
 		require.Len(t, body.Data.Bindings, 1)
 		assert.Equal(t, strconv.FormatUint(uint64(f.bobMember.CredentialID), 10), body.Data.Bindings[0].Value)
@@ -383,6 +385,30 @@ func TestMyAgents_Detail(t *testing.T) {
 		}
 		_, body, _ = f.get(t, f.bob, f.bobMember.ID)
 		assert.True(t, body.Data.CanManage, "its owner manages it")
+
+		// Charged to Zeus, which Alice is not in: she does not get its name.
+		require.NoError(t, f.a.service.DB.Model(&models.App{}).Where("id = ?", f.bobMember.ID).UpdateColumn("project_id", f.zeus.ID).Error)
+		defer f.a.service.DB.Model(&models.App{}).Where("id = ?", f.bobMember.ID).UpdateColumn("project_id", nil)
+		_, body, raw = f.get(t, f.alice, f.bobMember.ID)
+		assert.Empty(t, body.Data.ProjectName)
+		assert.Nil(t, body.Data.ProjectID, "nor its id")
+		assert.NotContains(t, raw, "Zeus")
+		_, list, _ := f.list(t, f.alice, "")
+		var inList bool
+		for _, a := range list.Data {
+			if a.ID == f.bobMember.ID {
+				inList = true
+				assert.Nil(t, a.ProjectID)
+				assert.Empty(t, a.ProjectName)
+			}
+		}
+		assert.True(t, inList)
+		_, list, _ = f.list(t, f.alice, fmt.Sprintf("?project_id=%d", f.zeus.ID))
+		assert.Equal(t, []uint{f.alicePinned.ID}, agentIDs(list.Data), "filtering by Zeus does not reveal the tie")
+		_, body, _ = f.get(t, f.bob, f.bobMember.ID)
+		assert.Equal(t, "Zeus", body.Data.ProjectName, "its owner sees it")
+		require.NotNil(t, body.Data.ProjectID)
+		assert.Equal(t, f.zeus.ID, *body.Data.ProjectID)
 
 		f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
 		defer delete(f.spy.roles, f.alice.ID)

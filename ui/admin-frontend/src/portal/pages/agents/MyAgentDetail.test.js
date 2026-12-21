@@ -39,6 +39,7 @@ const projectAgent = agent(2, {
   name: "Apollo: triage bot",
   description: "Sorts the inbox",
   owner_type: "project",
+  mine: false,
   project_id: 42,
   project_name: "Apollo",
   agent_type: "codex",

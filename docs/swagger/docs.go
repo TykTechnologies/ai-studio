@@ -41527,6 +41527,9 @@ const docTemplate = `{
                         "last_sync_ack": {
                             "type": "string"
                         },
+                        "license_state": {
+                            "type": "string"
+                        },
                         "loaded_checksum": {
                             "type": "string"
                         },
@@ -41538,7 +41541,6 @@ const docTemplate = `{
                             "additionalProperties": true
                         },
                         "namespace": {
-                            "description": "Always \"default\" in CE",
                             "type": "string"
                         },
                         "owner_label": {
@@ -44280,15 +44282,18 @@ const docTemplate = `{
                 "min_assurance": {
                     "type": "string"
                 },
+                "mine": {
+                    "type": "boolean"
+                },
                 "name": {
                     "type": "string"
                 },
                 "owner_type": {
-                    "description": "OwnerType is user (the caller owns it) or project (ProjectID owns it).",
+                    "description": "OwnerType is user or project (ProjectID owns it). Mine is whether the\ncaller owns it; a user-owned agent that is not theirs is another\nuser's agent member of one of their projects, whose owner is not named.",
                     "type": "string"
                 },
                 "project_id": {
-                    "description": "ProjectID is the project the agent's spend is charged to.",
+                    "description": "ProjectID is the project the agent's spend is charged to: on another\nuser's agent, only when it is one of the caller's projects.",
                     "type": "integer"
                 },
                 "project_name": {

@@ -19,6 +19,7 @@ export const agent = (id, over = {}) => ({
   min_assurance: "jwt",
   key_active: true,
   owner_type: "user",
+  mine: true,
   project_id: null,
   can_manage: true,
   created_at: "2026-12-01T00:00:00Z",

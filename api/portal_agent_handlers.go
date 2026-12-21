@@ -32,9 +32,13 @@ type PortalAgent struct {
 	// KeyActive is whether the agent's key is switched on (App.IsActive),
 	// apart from its status.
 	KeyActive bool `json:"key_active"`
-	// OwnerType is user (the caller owns it) or project (ProjectID owns it).
+	// OwnerType is user or project (ProjectID owns it). Mine is whether the
+	// caller owns it; a user-owned agent that is not theirs is another
+	// user's agent member of one of their projects, whose owner is not named.
 	OwnerType string `json:"owner_type"`
-	// ProjectID is the project the agent's spend is charged to.
+	Mine      bool   `json:"mine"`
+	// ProjectID is the project the agent's spend is charged to: on another
+	// user's agent, only when it is one of the caller's projects.
 	ProjectID   *uint  `json:"project_id"`
 	ProjectName string `json:"project_name,omitempty"`
 	// CanManage: the caller owns the agent or leads its project; anyone
@@ -215,10 +219,12 @@ func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.
 		return nil, false, err
 	}
 	// A project the caller's own agent is charged to may be one they are
-	// not in; its name is still theirs to see.
+	// not in; its name is still theirs to see. Another user's agent names
+	// only the caller's own projects (projectIDs): any other project's id
+	// and name are left out.
 	var missing []uint
 	for _, app := range apps {
-		if app.ProjectID != nil {
+		if app.ProjectID != nil && (app.OwnedBy(user.ID) || visible[*app.ProjectID]) {
 			if _, ok := names[*app.ProjectID]; !ok {
 				missing = append(missing, *app.ProjectID)
 			}
@@ -245,11 +251,12 @@ func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.
 			MinAssurance: app.MinAssurance,
 			KeyActive:    app.IsActive,
 			OwnerType:    app.OwnerType,
-			ProjectID:    app.ProjectID,
 			CreatedAt:    app.CreatedAt,
+			Mine:         app.OwnedBy(user.ID),
 			CanManage:    app.OwnedBy(user.ID),
 		}
-		if app.ProjectID != nil {
+		if app.ProjectID != nil && (app.OwnedBy(user.ID) || visible[*app.ProjectID]) {
+			v.ProjectID = app.ProjectID
 			v.ProjectName = names[*app.ProjectID]
 		}
 		// The projects the agent is in: the one that owns it, and those it

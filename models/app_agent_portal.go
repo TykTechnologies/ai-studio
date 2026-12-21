@@ -14,7 +14,7 @@ type PortalAgentFilter struct {
 	OwnOnly     bool
 	ProjectOnly bool
 	// ProjectID keeps the agents charged to, or members of, one project
-	// (0: any).
+	// (0: any); for a project not among projectIDs, only the user's own.
 	ProjectID uint
 	// Status and AgentType keep one agent status and one agent type ("":
 	// any).
@@ -69,8 +69,18 @@ func PortalAgentApps(db *gorm.DB, userID uint, projectIDs []uint, f PortalAgentF
 		q = q.Where("apps.id = ?", f.ID)
 	}
 	if f.ProjectID != 0 {
-		q = q.Where(fresh().Where("apps.project_id = ?", f.ProjectID).
-			Or("apps.id IN (?)", agentMemberApps(db, []uint{f.ProjectID})))
+		inProject := fresh().Where("apps.project_id = ?", f.ProjectID).
+			Or("apps.id IN (?)", agentMemberApps(db, []uint{f.ProjectID}))
+		mine := false
+		for _, id := range projectIDs {
+			mine = mine || id == f.ProjectID
+		}
+		if !mine {
+			// Not one of the user's projects: only their own agents charged
+			// to it, so another user's agent never reveals a tie to it.
+			inProject = fresh().Where(own).Where(inProject)
+		}
+		q = q.Where(inProject)
 	}
 	if f.Status != "" {
 		q = q.Where("apps.agent_status = ?", f.Status)
