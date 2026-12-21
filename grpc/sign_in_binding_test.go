@@ -112,6 +112,16 @@ func TestControlServer_SignInTokenApps(t *testing.T) {
 	// App in alpha that names the user as owner: neither is the user's.
 	alphaAgent := agentApp("alpha agent", alpha, models.AppOwnerProject)
 	alphaUserAgent := agentApp("alpha user agent", alpha, models.AppOwnerUser)
+	// Another user's Apps: the snapshot relies on SignInAppRefusal alone
+	// for ownership, so these pin it at this level.
+	other := models.User{Email: "sign-in-apps-other@example.com", Name: "Other"}
+	require.NoError(t, db.Create(&other).Error)
+	othersApp := func(name string, projectID uint) uint {
+		id := app(name, projectID)
+		require.NoError(t, db.Model(&models.App{}).Where("id = ?", id).UpdateColumn("user_id", other.ID).Error)
+		return id
+	}
+	othersAlphaApp, othersStandalone := othersApp("other's alpha app", alpha), othersApp("other's standalone", 0)
 
 	cases := []struct {
 		name    string
@@ -126,6 +136,8 @@ func TestControlServer_SignInTokenApps(t *testing.T) {
 		{"bound to a project, an agent App there", alphaUserAgent, &alpha, false},
 		{"bound to no project, a member App", alphaApp, nil, false},
 		{"bound to no project, a standalone App", standalone, nil, true},
+		{"bound to a project, another user's member App there", othersAlphaApp, &alpha, false},
+		{"bound to no project, another user's standalone App", othersStandalone, nil, false},
 	}
 	hashes := make([]string, len(cases))
 	for i, c := range cases {
