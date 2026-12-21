@@ -82,7 +82,10 @@ const (
 // portalAgentProjects is the projects whose agents the caller sees: their
 // active memberships and the projects they hold a role on, with the names
 // it knows. A suspended or removed membership gives nothing, whatever role
-// the user holds on that project. The Community Edition has no projects.
+// the user holds on that project. A role held with no membership row is a
+// valid assignment and does count: suspension and removal are states of a
+// membership row, so they apply only where one exists. The Community
+// Edition has no projects.
 func (a *API) portalAgentProjects(c *gin.Context, user *models.User) ([]uint, map[uint]string, error) {
 	names := map[uint]string{}
 	seen := map[uint]bool{}
