@@ -22,6 +22,7 @@ export const agent = (id, over = {}) => ({
   project_id: null,
   can_manage: true,
   created_at: "2026-12-01T00:00:00Z",
+  last_seen_at: "2026-12-20T10:00:00Z",
   usage: usage({ app_id: String(id) }),
   ...over,
 });

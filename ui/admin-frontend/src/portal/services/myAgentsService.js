@@ -46,9 +46,9 @@ export const spendText = (usage, spendTracked) => {
   return `${spent} of ${formatMoney(Number(usage.monthly_budget), usage.currency)}${pct}`;
 };
 
-/** Last seen: the time of its latest request, or "Never". */
-export const lastSeenText = (usage) =>
-  usage?.last_access_at ? new Date(usage.last_access_at).toLocaleString() : "Never";
+/** Last seen: the time of the agent's latest LLM, tool or MCP call, or "Never". */
+export const lastSeenText = (agent) =>
+  agent?.last_seen_at ? new Date(agent.last_seen_at).toLocaleString() : "Never";
 
 export const STATUS_OPTIONS = [
   ["active", "Active"],

@@ -8226,7 +8226,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The agents the caller can see: the agent Apps they own, and the agents owned by the projects they are an active member of or hold a role on. Never another user's agent, even one charged to a shared project. Filters: scope (own, project), project_id, status (active, suspended, revoked) and agent_type. Each agent carries its spend this period against its allocation, last seen and 30-day requests; can_manage is true for its owner and its project's Leads. Newest first, paged by page and page_size (at most 100).",
+                "description": "The agents the caller can see: the agent Apps they own, and the agents in the projects they are an active member of or hold a role on (owned by the project, or one of its agent members). Never another user's agent that is only charged to a shared project. Filters: scope (own, project), project_id, status (active, suspended, revoked) and agent_type. Each agent carries its spend this period against its allocation and 30-day requests, and last_seen_at, its latest LLM, tool or MCP call; can_manage is true for its owner and its project's Leads. Newest first, paged by page and page_size (at most 100).",
                 "produces": [
                     "application/json"
                 ],
@@ -41527,9 +41527,6 @@ const docTemplate = `{
                         "last_sync_ack": {
                             "type": "string"
                         },
-                        "license_state": {
-                            "type": "string"
-                        },
                         "loaded_checksum": {
                             "type": "string"
                         },
@@ -41541,6 +41538,7 @@ const docTemplate = `{
                             "additionalProperties": true
                         },
                         "namespace": {
+                            "description": "Always \"default\" in CE",
                             "type": "string"
                         },
                         "owner_label": {
@@ -44275,6 +44273,10 @@ const docTemplate = `{
                     "description": "KeyActive is whether the agent's key is switched on (App.IsActive),\napart from its status.",
                     "type": "boolean"
                 },
+                "last_seen_at": {
+                    "description": "LastSeenAt is the agent's latest recorded call of any kind: LLM,\ntool and MCP routes, and MCP calls through a Tyk Gateway (nil:\nnone).",
+                    "type": "string"
+                },
                 "min_assurance": {
                     "type": "string"
                 },
@@ -44293,7 +44295,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "usage": {
-                    "description": "Usage is spend this period against the agent's allocation (its\nbudget), last seen and 30-day requests, from its analytics records.",
+                    "description": "Usage is spend this period against the agent's allocation (its\nbudget) and 30-day LLM requests, from its analytics records.",
                     "allOf": [
                         {
                             "$ref": "#/definitions/api.AppUsageSummary"

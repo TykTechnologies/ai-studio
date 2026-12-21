@@ -7,11 +7,14 @@ import (
 // PortalAgentFilter narrows the agents a portal user can see (znqr.69,
 // GET /common/agent-identities). The zero value is every agent they see.
 type PortalAgentFilter struct {
+	// ID keeps one agent App (0: any).
+	ID uint
 	// OwnOnly keeps the agent Apps the user owns; ProjectOnly keeps the
-	// agents their projects own. At most one is set.
+	// agents in their projects. At most one is set.
 	OwnOnly     bool
 	ProjectOnly bool
-	// ProjectID keeps the agents charged to one project (0: any).
+	// ProjectID keeps the agents charged to, or members of, one project
+	// (0: any).
 	ProjectID uint
 	// Status and AgentType keep one agent status and one agent type ("":
 	// any).
@@ -19,35 +22,55 @@ type PortalAgentFilter struct {
 	AgentType string
 }
 
+// agentMemberApps is the subquery of the agent Apps that are members of
+// one of projectIDs: a project_members row of kind agent, whatever its
+// status (a removed member's App stays in the project's records).
+func agentMemberApps(db *gorm.DB, projectIDs []uint) *gorm.DB {
+	return db.Session(&gorm.Session{NewDB: true}).Model(&ProjectMember{}).Select("app_id").
+		Where("kind = ? AND app_id IS NOT NULL AND project_id IN ?", ProjectMemberKindAgent, projectIDs)
+}
+
 // PortalAgentApps lists, newest first, the agent Apps a portal user can see:
-// the agent Apps they own (OwnedBy), and the agents owned by one of
-// projectIDs (the projects they belong to or hold a role on). Another
-// user's agent is never listed, even one charged to a shared project.
-// offset and limit page the result (limit <= 0: no limit); total counts
-// every match.
+// the agent Apps they own (OwnedBy), and the agents in one of projectIDs
+// (the projects they are an active member of or hold a role on). An agent
+// is in a project when the project owns it or it is one of the project's
+// agent members. Another user's agent that only has its spend charged to
+// the project (project_id, no membership) is not in it and is never
+// listed. offset and limit page the result (limit <= 0: no limit); total
+// counts every match.
 func PortalAgentApps(db *gorm.DB, userID uint, projectIDs []uint, f PortalAgentFilter, offset, limit int) ([]App, int64, error) {
-	q := db.Model(&App{}).Where("apps.kind = ?", AppKindAgent)
-	visible := db.Where("apps.user_id = ? AND apps.owner_type <> ?", userID, AppOwnerProject)
-	if len(projectIDs) > 0 {
-		visible = visible.Or("apps.owner_type = ? AND apps.project_id IN ?", AppOwnerProject, projectIDs)
-	}
-	switch {
-	case f.OwnOnly:
-		q = q.Scopes(UserOwnedApps(userID))
-	case f.ProjectOnly:
-		if len(projectIDs) == 0 {
-			return []App{}, 0, nil
-		}
-		q = q.Where("apps.owner_type = ? AND apps.project_id IN ?", AppOwnerProject, projectIDs)
-	default:
-		q = q.Where(visible)
-	}
+	fresh := func() *gorm.DB { return db.Session(&gorm.Session{NewDB: true}) }
+	own := fresh().Where("apps.user_id = ? AND apps.owner_type <> ?", userID, AppOwnerProject)
 	if userID == 0 {
 		// No user owns an App as user 0 (OwnedBy).
-		q = q.Where("apps.owner_type = ?", AppOwnerProject)
+		own = fresh().Where("1 = 0")
+	}
+	var inProjects *gorm.DB
+	if len(projectIDs) > 0 {
+		inProjects = fresh().Where("apps.owner_type = ? AND apps.project_id IN ?", AppOwnerProject, projectIDs).
+			Or("apps.id IN (?)", agentMemberApps(db, projectIDs))
+	}
+
+	q := db.Model(&App{}).Where("apps.kind = ?", AppKindAgent)
+	switch {
+	case f.OwnOnly:
+		q = q.Where(own)
+	case f.ProjectOnly:
+		if inProjects == nil {
+			return []App{}, 0, nil
+		}
+		q = q.Where(inProjects)
+	case inProjects != nil:
+		q = q.Where(fresh().Where(own).Or(inProjects))
+	default:
+		q = q.Where(own)
+	}
+	if f.ID != 0 {
+		q = q.Where("apps.id = ?", f.ID)
 	}
 	if f.ProjectID != 0 {
-		q = q.Where("apps.project_id = ?", f.ProjectID)
+		q = q.Where(fresh().Where("apps.project_id = ?", f.ProjectID).
+			Or("apps.id IN (?)", agentMemberApps(db, []uint{f.ProjectID})))
 	}
 	if f.Status != "" {
 		q = q.Where("apps.agent_status = ?", f.Status)
@@ -70,23 +93,22 @@ func PortalAgentApps(db *gorm.DB, userID uint, projectIDs []uint, f PortalAgentF
 	return out, total, nil
 }
 
-// PortalAgentVisible reports whether a portal user can see the App as one of
-// their agents (PortalAgentApps): an agent App they own, or one owned by one
-// of projectIDs.
-func PortalAgentVisible(app *App, userID uint, projectIDs []uint) bool {
-	if app == nil || !app.IsAgent() {
-		return false
+// AgentMemberProjects maps each of appIDs that is an agent member of a
+// project to those projects (any membership status).
+func AgentMemberProjects(db *gorm.DB, appIDs []uint) (map[uint][]uint, error) {
+	out := map[uint][]uint{}
+	if len(appIDs) == 0 {
+		return out, nil
 	}
-	if app.OwnedBy(userID) {
-		return true
+	var rows []ProjectMember
+	if err := db.Select("app_id", "project_id").
+		Where("kind = ? AND app_id IN ?", ProjectMemberKindAgent, appIDs).Find(&rows).Error; err != nil {
+		return nil, err
 	}
-	if app.OwnerType != AppOwnerProject || app.ProjectID == nil {
-		return false
-	}
-	for _, id := range projectIDs {
-		if id == *app.ProjectID {
-			return true
+	for _, r := range rows {
+		if r.AppID != nil {
+			out[*r.AppID] = append(out[*r.AppID], r.ProjectID)
 		}
 	}
-	return false
+	return out, nil
 }

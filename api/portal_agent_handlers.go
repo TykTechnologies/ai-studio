@@ -7,18 +7,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 )
 
 // The portal's My agents pages (znqr.69, TAS-132): the agents a portal user
-// can see, which are the agent Apps they own and the agents their projects
-// own. Nothing here shows another user's agent, its spend or its bindings,
-// even one charged to a project the caller shares; and no binding carries
-// a secret (a binding is an identifier).
+// can see, which are the agent Apps they own and the agents in their
+// projects (owned by the project, or one of its agent members), read-only
+// unless they own it or lead its project. Another user's agent that is only
+// charged to a project the caller shares is not in it and is never shown;
+// and no binding carries a secret (a binding is an identifier).
 
 // PortalAgent is one agent as the portal shows it.
 type PortalAgent struct {
@@ -40,8 +41,12 @@ type PortalAgent struct {
 	// else sees it read-only.
 	CanManage bool      `json:"can_manage"`
 	CreatedAt time.Time `json:"created_at"`
+	// LastSeenAt is the agent's latest recorded call of any kind: LLM,
+	// tool and MCP routes, and MCP calls through a Tyk Gateway (nil:
+	// none).
+	LastSeenAt *time.Time `json:"last_seen_at"`
 	// Usage is spend this period against the agent's allocation (its
-	// budget), last seen and 30-day requests, from its analytics records.
+	// budget) and 30-day LLM requests, from its analytics records.
 	Usage *AppUsageSummary `json:"usage"`
 	// Bindings are the identities that resolve to the agent (detail only).
 	Bindings []AppBindingOutput `json:"bindings,omitempty"`
@@ -76,7 +81,8 @@ const (
 
 // portalAgentProjects is the projects whose agents the caller sees: their
 // active memberships and the projects they hold a role on, with the names
-// it knows. The Community Edition has no projects.
+// it knows. A suspended or removed membership gives nothing, whatever role
+// the user holds on that project. The Community Edition has no projects.
 func (a *API) portalAgentProjects(c *gin.Context, user *models.User) ([]uint, map[uint]string, error) {
 	names := map[uint]string{}
 	seen := map[uint]bool{}
@@ -93,6 +99,7 @@ func (a *API) portalAgentProjects(c *gin.Context, user *models.User) ([]uint, ma
 	}
 	for _, mp := range mine {
 		if mp.Status != models.ProjectMemberActive {
+			seen[mp.Project.ID] = true // not through a role either
 			continue
 		}
 		add(mp.Project.ID)
@@ -101,6 +108,20 @@ func (a *API) portalAgentProjects(c *gin.Context, user *models.User) ([]uint, ma
 	roleIDs, err := authz.ProjectRoleIDs(c)
 	if err != nil {
 		return nil, nil, err
+	}
+	if len(roleIDs) > 0 {
+		// A role on a project the user's membership of is suspended or
+		// removed (MyProjects does not list removed ones) shows nothing.
+		var cut []uint
+		if err := a.service.DB.Model(&models.ProjectMember{}).
+			Where("kind = ? AND user_id = ? AND project_id IN ? AND status <> ?",
+				models.ProjectMemberKindUser, user.ID, roleIDs, models.ProjectMemberActive).
+			Pluck("project_id", &cut).Error; err != nil {
+			return nil, nil, err
+		}
+		for _, id := range cut {
+			seen[id] = true
+		}
 	}
 	for _, id := range roleIDs {
 		add(id)
@@ -167,9 +188,26 @@ func portalPage(c *gin.Context) (page, size int, ok bool) {
 }
 
 // portalAgentViews turns apps into what the portal shows, with their usage
-// (two grouped queries for the whole page) and the names of their projects.
-func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.App, names map[uint]string) ([]PortalAgent, bool, error) {
+// and last seen (grouped queries for the whole page) and the names of their
+// projects.
+func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.App, projectIDs []uint, names map[uint]string) ([]PortalAgent, bool, error) {
+	visible := make(map[uint]bool, len(projectIDs))
+	for _, id := range projectIDs {
+		visible[id] = true
+	}
 	usage, spendTracked, err := a.appUsageSummaries(apps, time.Now())
+	if err != nil {
+		return nil, false, err
+	}
+	ids := make([]uint, 0, len(apps))
+	for _, app := range apps {
+		ids = append(ids, app.ID)
+	}
+	lastSeen, err := analytics.GetAppLastSeen(a.service.DB, ids)
+	if err != nil {
+		return nil, false, err
+	}
+	memberOf, err := models.AgentMemberProjects(a.service.DB, ids)
 	if err != nil {
 		return nil, false, err
 	}
@@ -210,10 +248,22 @@ func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.
 		}
 		if app.ProjectID != nil {
 			v.ProjectName = names[*app.ProjectID]
-			if app.OwnerType == models.AppOwnerProject &&
-				authz.ProjectRoleSatisfies(authz.ProjectRoleOf(c, *app.ProjectID), authz.ProjectLead) {
+		}
+		// The projects the agent is in: the one that owns it, and those it
+		// is an agent member of. Their Leads manage it, while their
+		// membership is active (projectIDs).
+		in := memberOf[app.ID]
+		if app.OwnerType == models.AppOwnerProject && app.ProjectID != nil {
+			in = append(in, *app.ProjectID)
+		}
+		for _, pid := range in {
+			if visible[pid] && authz.ProjectRoleSatisfies(authz.ProjectRoleOf(c, pid), authz.ProjectLead) {
 				v.CanManage = true
 			}
+		}
+		if t, ok := lastSeen[app.ID]; ok {
+			t := t
+			v.LastSeenAt = &t
 		}
 		if u, ok := usage[uintID(app.ID)]; ok {
 			u := u
@@ -225,7 +275,7 @@ func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.
 }
 
 // @Summary My agents
-// @Description The agents the caller can see: the agent Apps they own, and the agents owned by the projects they are an active member of or hold a role on. Never another user's agent, even one charged to a shared project. Filters: scope (own, project), project_id, status (active, suspended, revoked) and agent_type. Each agent carries its spend this period against its allocation, last seen and 30-day requests; can_manage is true for its owner and its project's Leads. Newest first, paged by page and page_size (at most 100).
+// @Description The agents the caller can see: the agent Apps they own, and the agents in the projects they are an active member of or hold a role on (owned by the project, or one of its agent members). Never another user's agent that is only charged to a shared project. Filters: scope (own, project), project_id, status (active, suspended, revoked) and agent_type. Each agent carries its spend this period against its allocation and 30-day requests, and last_seen_at, its latest LLM, tool or MCP call; can_manage is true for its owner and its project's Leads. Newest first, paged by page and page_size (at most 100).
 // @Tags portal
 // @Produce json
 // @Param scope query string false "own or project"
@@ -263,7 +313,7 @@ func (a *API) listMyAgents(c *gin.Context) {
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading your agents failed")
 		return
 	}
-	views, spendTracked, err := a.portalAgentViews(c, user, apps, names)
+	views, spendTracked, err := a.portalAgentViews(c, user, apps, projectIDs, names)
 	if err != nil {
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading your agents' usage failed")
 		return
@@ -301,17 +351,18 @@ func (a *API) getMyAgent(c *gin.Context) {
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading your projects failed")
 		return
 	}
-	var app models.App
-	err = a.service.DB.First(&app, id).Error
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+	// The list's own query decides what the caller sees.
+	apps, _, err := models.PortalAgentApps(a.service.DB, user.ID, projectIDs, models.PortalAgentFilter{ID: id}, 0, 1)
+	if err != nil {
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent failed")
 		return
 	}
-	if err != nil || !models.PortalAgentVisible(&app, user.ID, projectIDs) {
+	if len(apps) == 0 {
 		simpleError(c, http.StatusNotFound, "Not Found", "No such agent is visible to you")
 		return
 	}
-	views, spendTracked, err := a.portalAgentViews(c, user, []models.App{app}, names)
+	app := apps[0]
+	views, spendTracked, err := a.portalAgentViews(c, user, apps, projectIDs, names)
 	if err != nil {
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent's usage failed")
 		return

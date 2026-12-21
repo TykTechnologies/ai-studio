@@ -2270,8 +2270,6 @@ definitions:
             type: string
           last_sync_ack:
             type: string
-          license_state:
-            type: string
           loaded_checksum:
             type: string
           loaded_version:
@@ -2280,6 +2278,7 @@ definitions:
             additionalProperties: true
             type: object
           namespace:
+            description: Always "default" in CE
             type: string
           owner_label:
             description: |-
@@ -4216,6 +4215,12 @@ definitions:
           KeyActive is whether the agent's key is switched on (App.IsActive),
           apart from its status.
         type: boolean
+      last_seen_at:
+        description: |-
+          LastSeenAt is the agent's latest recorded call of any kind: LLM,
+          tool and MCP routes, and MCP calls through a Tyk Gateway (nil:
+          none).
+        type: string
       min_assurance:
         type: string
       name:
@@ -4234,7 +4239,7 @@ definitions:
         - $ref: '#/definitions/api.AppUsageSummary'
         description: |-
           Usage is spend this period against the agent's allocation (its
-          budget), last seen and 30-day requests, from its analytics records.
+          budget) and 30-day LLM requests, from its analytics records.
     type: object
   api.PortalAgentBody:
     properties:
@@ -17976,12 +17981,13 @@ paths:
   /common/agent-identities:
     get:
       description: 'The agents the caller can see: the agent Apps they own, and the
-        agents owned by the projects they are an active member of or hold a role on.
-        Never another user''s agent, even one charged to a shared project. Filters:
-        scope (own, project), project_id, status (active, suspended, revoked) and
-        agent_type. Each agent carries its spend this period against its allocation,
-        last seen and 30-day requests; can_manage is true for its owner and its project''s
-        Leads. Newest first, paged by page and page_size (at most 100).'
+        agents in the projects they are an active member of or hold a role on (owned
+        by the project, or one of its agent members). Never another user''s agent
+        that is only charged to a shared project. Filters: scope (own, project), project_id,
+        status (active, suspended, revoked) and agent_type. Each agent carries its
+        spend this period against its allocation and 30-day requests, and last_seen_at,
+        its latest LLM, tool or MCP call; can_manage is true for its owner and its
+        project''s Leads. Newest first, paged by page and page_size (at most 100).'
       parameters:
       - description: own or project
         in: query

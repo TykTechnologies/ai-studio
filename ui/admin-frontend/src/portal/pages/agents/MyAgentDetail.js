@@ -123,7 +123,7 @@ const MyAgentDetail = () => {
           {spendText(agent.usage, body.spend_tracked)}
         </Field>
         <Field label="Last seen" testId="my-agent-last-seen">
-          {lastSeenText(agent.usage)}
+          {lastSeenText(agent)}
         </Field>
       </Grid>
 

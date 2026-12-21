@@ -50,11 +50,15 @@ type myAgentsFixture struct {
 	aliceApp    *models.App // not an agent
 	// Bob's
 	bobAgent  *models.App // standalone, owned by Bob
-	bobPinned *models.App // owned by Bob, charged to Apollo (Alice's project)
+	bobPinned *models.App // owned by Bob, charged to Apollo (Alice's project), not a member
+	bobMember *models.App // owned by Bob, an agent member of Apollo
 	// The projects'
 	apolloAgent *models.App // Apollo's agent member, suspended
+	apolloGone  *models.App // Apollo's removed agent member, revoked
 	zeusAgent   *models.App // Zeus's project-owned agent
 	secrets     []string
+	proxySeen   time.Time
+	mcpSeen     time.Time
 }
 
 func newMyAgentsFixture(t *testing.T) *myAgentsFixture {
@@ -109,9 +113,24 @@ func newMyAgentsFixture(t *testing.T) *myAgentsFixture {
 	require.NoError(t, db.Model(&models.App{}).Where("id = ?", f.apolloAgent.ID).
 		UpdateColumn("agent_status", models.AgentStatusSuspended).Error)
 	f.zeusAgent = agent("Zeus: release bot", f.alice, models.AppOwnerProject, f.zeus, false, "codex")
+	f.apolloGone = agent("Apollo: old bot", f.bob, models.AppOwnerProject, f.apollo, true, "codex")
+	require.NoError(t, db.Model(&models.App{}).Where("id = ?", f.apolloGone.ID).
+		Updates(map[string]interface{}{"agent_status": models.AgentStatusRevoked, "is_active": false}).Error)
+	// A user's agent in a project's records as an agent member (a membership
+	// row naming it), not owned by the project.
+	f.bobMember = agent("Bob's member agent", f.bob, models.AppOwnerUser, nil, false, "claude_code")
+	removed := time.Now().Add(-time.Hour)
+	for _, m := range []models.ProjectMember{
+		{ProjectID: f.apollo.ID, Kind: models.ProjectMemberKindAgent, Status: models.ProjectMemberActive, AppID: &f.bobMember.ID},
+		{ProjectID: f.apollo.ID, Kind: models.ProjectMemberKindAgent, Status: models.ProjectMemberSuspended, AppID: &f.apolloAgent.ID},
+		{ProjectID: f.apollo.ID, Kind: models.ProjectMemberKindAgent, Status: models.ProjectMemberRemoved, AppID: &f.apolloGone.ID, RemovedAt: &removed},
+	} {
+		m := m
+		require.NoError(t, db.Create(&m).Error)
+	}
 
 	// Bindings: the key binding names the credential id, never its secret.
-	for _, app := range []*models.App{f.aliceAgent, f.bobAgent, f.apolloAgent} {
+	for _, app := range []*models.App{f.aliceAgent, f.bobAgent, f.apolloAgent, f.apolloGone, f.bobMember} {
 		require.NoError(t, models.CreateAppBinding(db, &models.AppTokenBinding{AppID: app.ID, Kind: models.AppBindingKey,
 			ClientID: strconv.FormatUint(uint64(app.CredentialID), 10)}))
 	}
@@ -127,6 +146,14 @@ func newMyAgentsFixture(t *testing.T) *myAgentsFixture {
 		r := r
 		require.NoError(t, db.Create(&r).Error)
 	}
+
+	// Last seen counts every kind of call: Apollo's agent was last seen on
+	// a tool route (proxy_logs) after its last LLM call, and Zeus's agent
+	// only made MCP calls through a Tyk Gateway (mcp_call_records).
+	f.proxySeen = now.Add(-30 * time.Minute).UTC().Truncate(time.Second)
+	require.NoError(t, db.Create(&models.ProxyLog{AppID: f.apolloAgent.ID, TimeStamp: f.proxySeen, ResponseCode: 200}).Error)
+	f.mcpSeen = now.Add(-10 * time.Minute).UTC().Truncate(time.Second)
+	require.NoError(t, db.Create(&models.MCPCallRecord{AppID: &f.zeusAgent.ID, ConnectionID: 1, Timestamp: f.mcpSeen}).Error)
 
 	f.spy = &agentProjectsSpy{
 		memberships: map[uint][]projects.MyProject{
@@ -175,14 +202,15 @@ func TestMyAgents_ScopedToTheCaller(t *testing.T) {
 	t.Run("list", func(t *testing.T) {
 		code, body, raw := f.list(t, f.alice, "")
 		require.Equal(t, http.StatusOK, code, raw)
-		assert.Equal(t, []uint{f.apolloAgent.ID, f.alicePinned.ID, f.aliceAgent.ID}, agentIDs(body.Data), "newest first")
-		assert.Equal(t, int64(3), body.Meta.Total)
-		assert.NotContains(t, raw, "Bob's agent", "never another user's agent, even one charged to a shared project")
+		assert.Equal(t, []uint{f.bobMember.ID, f.apolloGone.ID, f.apolloAgent.ID, f.alicePinned.ID, f.aliceAgent.ID}, agentIDs(body.Data),
+			"newest first; Bob's agent member of Apollo and Apollo's removed member are in Apollo's records")
+		assert.Equal(t, int64(5), body.Meta.Total)
+		assert.NotContains(t, raw, "Bob's agent", "never another user's agent that is only charged to a shared project")
 		assert.NotContains(t, raw, "Zeus: release bot", "never another project's agent, even one its creator made")
 
 		code, body, raw = f.list(t, f.bob, "")
 		require.Equal(t, http.StatusOK, code, raw)
-		assert.Equal(t, []uint{f.zeusAgent.ID, f.bobPinned.ID, f.bobAgent.ID}, agentIDs(body.Data))
+		assert.Equal(t, []uint{f.bobMember.ID, f.zeusAgent.ID, f.bobPinned.ID, f.bobAgent.ID}, agentIDs(body.Data))
 		assert.NotContains(t, raw, "Alice's")
 		assert.NotContains(t, raw, "Apollo: triage bot", "Bob created Apollo's agent but Apollo owns it and he is not in Apollo")
 	})
@@ -196,9 +224,11 @@ func TestMyAgents_ScopedToTheCaller(t *testing.T) {
 		{"scope own", func() *models.User { return f.alice }, func() string { return "?scope=own" },
 			func() []uint { return []uint{f.alicePinned.ID, f.aliceAgent.ID} }},
 		{"scope project", func() *models.User { return f.alice }, func() string { return "?scope=project" },
-			func() []uint { return []uint{f.apolloAgent.ID} }},
+			func() []uint { return []uint{f.bobMember.ID, f.apolloGone.ID, f.apolloAgent.ID} }},
 		{"my project", func() *models.User { return f.alice }, func() string { return fmt.Sprintf("?project_id=%d", f.apollo.ID) },
-			func() []uint { return []uint{f.apolloAgent.ID} }},
+			func() []uint { return []uint{f.bobMember.ID, f.apolloGone.ID, f.apolloAgent.ID} }},
+		{"scope project for Bob: only his project's agents", func() *models.User { return f.bob }, func() string { return "?scope=project" },
+			func() []uint { return []uint{f.zeusAgent.ID} }},
 		{"another project: only my own agent charged to it", func() *models.User { return f.alice },
 			func() string { return fmt.Sprintf("?project_id=%d", f.zeus.ID) },
 			func() []uint { return []uint{f.alicePinned.ID} }},
@@ -207,10 +237,12 @@ func TestMyAgents_ScopedToTheCaller(t *testing.T) {
 			func() []uint { return []uint{} }},
 		{"status", func() *models.User { return f.alice }, func() string { return "?status=suspended" },
 			func() []uint { return []uint{f.apolloAgent.ID} }},
+		{"status revoked", func() *models.User { return f.alice }, func() string { return "?status=revoked" },
+			func() []uint { return []uint{f.apolloGone.ID} }},
 		{"status active", func() *models.User { return f.bob }, func() string { return "?status=active" },
-			func() []uint { return []uint{f.zeusAgent.ID, f.bobPinned.ID, f.bobAgent.ID} }},
+			func() []uint { return []uint{f.bobMember.ID, f.zeusAgent.ID, f.bobPinned.ID, f.bobAgent.ID} }},
 		{"agent type", func() *models.User { return f.alice }, func() string { return "?agent_type=codex" },
-			func() []uint { return []uint{f.apolloAgent.ID, f.alicePinned.ID} }},
+			func() []uint { return []uint{f.apolloGone.ID, f.apolloAgent.ID, f.alicePinned.ID} }},
 		{"agent type of another user's agents", func() *models.User { return f.bob }, func() string { return "?agent_type=codex" },
 			func() []uint { return []uint{f.zeusAgent.ID} }},
 		{"filters together", func() *models.User { return f.alice }, func() string { return "?scope=own&agent_type=claude_code&status=active" },
@@ -225,10 +257,10 @@ func TestMyAgents_ScopedToTheCaller(t *testing.T) {
 	}
 
 	t.Run("paging", func(t *testing.T) {
-		code, body, raw := f.list(t, f.alice, "?page=2&page_size=2")
+		code, body, raw := f.list(t, f.alice, "?page=3&page_size=2")
 		require.Equal(t, http.StatusOK, code, raw)
 		assert.Equal(t, []uint{f.aliceAgent.ID}, agentIDs(body.Data))
-		assert.Equal(t, PortalAgentsMeta{Total: 3, Page: 2, PageSize: 2}, body.Meta)
+		assert.Equal(t, PortalAgentsMeta{Total: 5, Page: 3, PageSize: 2}, body.Meta)
 	})
 
 	for _, q := range []string{"?scope=all", "?status=deleted", "?project_id=x", "?project_id=0", "?page=0", "?page_size=101"} {
@@ -239,13 +271,13 @@ func TestMyAgents_ScopedToTheCaller(t *testing.T) {
 	}
 
 	t.Run("detail", func(t *testing.T) {
-		for _, app := range []*models.App{f.aliceAgent, f.alicePinned, f.apolloAgent} {
+		for _, app := range []*models.App{f.aliceAgent, f.alicePinned, f.apolloAgent, f.apolloGone, f.bobMember} {
 			code, body, raw := f.get(t, f.alice, app.ID)
 			require.Equal(t, http.StatusOK, code, raw)
 			assert.Equal(t, app.ID, body.Data.ID)
 		}
 		for name, app := range map[string]*models.App{
-			"another user's agent": f.bobAgent, "another user's agent in my project": f.bobPinned,
+			"another user's agent": f.bobAgent, "another user's agent charged to my project, not a member": f.bobPinned,
 			"another project's agent": f.zeusAgent, "not an agent": f.aliceApp,
 		} {
 			code, _, raw := f.get(t, f.alice, app.ID)
@@ -261,8 +293,10 @@ func TestMyAgents_ScopedToTheCaller(t *testing.T) {
 		defer func() { f.spy.memberships[f.alice.ID][0].Status = models.ProjectMemberActive }()
 		_, body, _ := f.list(t, f.alice, "")
 		assert.Equal(t, []uint{f.alicePinned.ID, f.aliceAgent.ID}, agentIDs(body.Data))
-		code, _, _ := f.get(t, f.alice, f.apolloAgent.ID)
-		assert.Equal(t, http.StatusNotFound, code)
+		for _, app := range []*models.App{f.apolloAgent, f.bobMember} {
+			code, _, _ := f.get(t, f.alice, app.ID)
+			assert.Equal(t, http.StatusNotFound, code)
+		}
 	})
 }
 
@@ -294,7 +328,9 @@ func TestMyAgents_Detail(t *testing.T) {
 	require.NotNil(t, got.Usage)
 	require.NotNil(t, got.Usage.MonthlyBudget)
 	assert.Equal(t, 20.0, *got.Usage.MonthlyBudget, "the allocation")
-	require.NotNil(t, got.Usage.LastAccessAt, "last seen from its records")
+	require.NotNil(t, got.Usage.LastAccessAt, "its last LLM call")
+	require.NotNil(t, got.LastSeenAt)
+	assert.True(t, got.LastSeenAt.Equal(f.proxySeen), "last seen is its latest call of any kind: %v", got.LastSeenAt)
 	assert.Equal(t, int64(1), got.Usage.Requests30d)
 	if budget.IsEnterpriseAvailable() {
 		assert.True(t, body.SpendTracked)
@@ -324,11 +360,54 @@ func TestMyAgents_Detail(t *testing.T) {
 		assert.True(t, body.Data.CanManage)
 		assert.Empty(t, body.Data.Bindings)
 		assert.Nil(t, body.Data.Usage.LastAccessAt, "no records")
+		assert.Nil(t, body.Data.LastSeenAt)
+	})
+
+	t.Run("an agent that only calls MCP servers is seen", func(t *testing.T) {
+		code, body, raw := f.get(t, f.bob, f.zeusAgent.ID)
+		require.Equal(t, http.StatusOK, code, raw)
+		assert.Nil(t, body.Data.Usage.LastAccessAt, "no LLM call")
+		require.NotNil(t, body.Data.LastSeenAt)
+		assert.True(t, body.Data.LastSeenAt.Equal(f.mcpSeen), "%v", body.Data.LastSeenAt)
+	})
+
+	t.Run("another user's agent member of my project: read-only, identifiers only", func(t *testing.T) {
+		code, body, raw := f.get(t, f.alice, f.bobMember.ID)
+		require.Equal(t, http.StatusOK, code, raw)
+		assert.False(t, body.Data.CanManage)
+		assert.Equal(t, models.AppOwnerUser, body.Data.OwnerType)
+		require.Len(t, body.Data.Bindings, 1)
+		assert.Equal(t, strconv.FormatUint(uint64(f.bobMember.CredentialID), 10), body.Data.Bindings[0].Value)
+		for _, s := range f.secrets {
+			assert.NotContains(t, raw, s, "no secret value")
+		}
+		_, body, _ = f.get(t, f.bob, f.bobMember.ID)
+		assert.True(t, body.Data.CanManage, "its owner manages it")
+
+		f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
+		defer delete(f.spy.roles, f.alice.ID)
+		_, body, _ = f.get(t, f.alice, f.bobMember.ID)
+		assert.True(t, body.Data.CanManage, "the Lead of a project it is a member of manages it")
+	})
+
+	t.Run("a removed agent member stays, revoked, identifiers only", func(t *testing.T) {
+		code, body, raw := f.get(t, f.alice, f.apolloGone.ID)
+		require.Equal(t, http.StatusOK, code, raw)
+		assert.Equal(t, models.AgentStatusRevoked, body.Data.AgentStatus)
+		assert.False(t, body.Data.KeyActive)
+		require.Len(t, body.Data.Bindings, 1)
+		assert.Equal(t, models.AppBindingKey, body.Data.Bindings[0].Kind)
+		assert.Equal(t, strconv.FormatUint(uint64(f.apolloGone.CredentialID), 10), body.Data.Bindings[0].Value)
+		for _, s := range f.secrets {
+			assert.NotContains(t, raw, s, "no secret value")
+		}
 	})
 
 	t.Run("the list carries the same figures", func(t *testing.T) {
-		_, list, raw := f.list(t, f.alice, "?scope=project")
+		_, list, raw := f.list(t, f.alice, "?scope=project&status=suspended")
 		require.Len(t, list.Data, 1)
+		require.NotNil(t, list.Data[0].LastSeenAt)
+		assert.True(t, got.LastSeenAt.Equal(*list.Data[0].LastSeenAt))
 		assert.Equal(t, got.Usage, list.Data[0].Usage)
 		assert.Empty(t, list.Data[0].Bindings, "bindings are on the detail only")
 		for _, spend := range []string{`"current_spend":99`, `"current_spend":88`} {
@@ -355,9 +434,84 @@ func TestMyAgents_Detail(t *testing.T) {
 		assert.Equal(t, "Zeus", body.Data.ProjectName)
 		assert.True(t, body.Data.CanManage)
 		_, list, _ := f.list(t, f.alice, "?scope=project")
-		assert.Equal(t, []uint{f.zeusAgent.ID, f.apolloAgent.ID}, agentIDs(list.Data))
+		assert.Equal(t, []uint{f.bobMember.ID, f.apolloGone.ID, f.zeusAgent.ID, f.apolloAgent.ID}, agentIDs(list.Data))
 		_, list, _ = f.list(t, f.alice, "")
 		assert.NotContains(t, agentIDs(list.Data), f.bobPinned.ID, "still not another user's agent")
+	})
+}
+
+// A suspended or removed membership gives no visibility and no management,
+// whatever role the user holds on that project.
+func TestMyAgents_SuspendedLeadSeesNothing(t *testing.T) {
+	f := newMyAgentsFixture(t)
+	own := []uint{f.alicePinned.ID, f.aliceAgent.ID}
+	projectAgents := []*models.App{f.bobMember, f.apolloGone, f.apolloAgent}
+
+	check := func(t *testing.T, hidden []*models.App) {
+		t.Helper()
+		_, body, _ := f.list(t, f.alice, "")
+		assert.Equal(t, own, agentIDs(body.Data))
+		for _, a := range body.Data {
+			if a.OwnerType == models.AppOwnerProject {
+				t.Errorf("project agent %d listed", a.ID)
+			}
+		}
+		_, body, _ = f.list(t, f.alice, "?scope=project")
+		assert.Empty(t, body.Data)
+		for _, app := range hidden {
+			code, _, raw := f.get(t, f.alice, app.ID)
+			assert.Equal(t, http.StatusNotFound, code, "%s: %s", app.Name, raw)
+		}
+	}
+
+	t.Run("suspended Lead", func(t *testing.T) {
+		f.spy.memberships[f.alice.ID][0].Status = models.ProjectMemberSuspended
+		defer func() { f.spy.memberships[f.alice.ID][0].Status = models.ProjectMemberActive }()
+		f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
+		defer delete(f.spy.roles, f.alice.ID)
+		check(t, projectAgents)
+	})
+
+	t.Run("removed Lead", func(t *testing.T) {
+		// MyProjects leaves a removed membership out; the role remains.
+		f.spy.memberships[f.alice.ID] = nil
+		defer func() {
+			f.spy.memberships[f.alice.ID] = []projects.MyProject{{Project: *f.apollo, Status: models.ProjectMemberActive}}
+		}()
+		removed := time.Now()
+		row := models.ProjectMember{ProjectID: f.apollo.ID, Kind: models.ProjectMemberKindUser, UserID: f.alice.ID,
+			Status: models.ProjectMemberRemoved, RemovedAt: &removed}
+		require.NoError(t, f.a.service.DB.Create(&row).Error)
+		defer f.a.service.DB.Delete(&row)
+		f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
+		defer delete(f.spy.roles, f.alice.ID)
+		check(t, projectAgents)
+	})
+
+	t.Run("a suspended Lead manages nothing, even an agent seen through another project", func(t *testing.T) {
+		// Bob's agent is also a member of Zeus, where Alice is a suspended Lead.
+		row := models.ProjectMember{ProjectID: f.zeus.ID, Kind: models.ProjectMemberKindAgent,
+			Status: models.ProjectMemberActive, AppID: &f.bobMember.ID}
+		require.NoError(t, f.a.service.DB.Create(&row).Error)
+		defer f.a.service.DB.Delete(&row)
+		f.spy.memberships[f.alice.ID] = append(f.spy.memberships[f.alice.ID],
+			projects.MyProject{Project: *f.zeus, Status: models.ProjectMemberSuspended})
+		defer func() { f.spy.memberships[f.alice.ID] = f.spy.memberships[f.alice.ID][:1] }()
+		f.spy.roles[f.alice.ID] = map[uint]string{f.zeus.ID: authz.ProjectLead}
+		defer delete(f.spy.roles, f.alice.ID)
+
+		code, body, raw := f.get(t, f.alice, f.bobMember.ID)
+		require.Equal(t, http.StatusOK, code, "seen through Apollo: %s", raw)
+		assert.False(t, body.Data.CanManage)
+		code, _, _ = f.get(t, f.alice, f.zeusAgent.ID)
+		assert.Equal(t, http.StatusNotFound, code)
+	})
+
+	t.Run("an active Lead still sees and manages them", func(t *testing.T) {
+		f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
+		defer delete(f.spy.roles, f.alice.ID)
+		_, body, _ := f.get(t, f.alice, f.apolloAgent.ID)
+		assert.True(t, body.Data.CanManage)
 	})
 }
 

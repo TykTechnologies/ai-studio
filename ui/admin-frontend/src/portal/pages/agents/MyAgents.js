@@ -187,7 +187,7 @@ const MyAgents = () => {
                     <MyAgentStatusChip status={a.agent_status} />
                   </TableCell>
                   <TableCell>{spendText(a.usage, result.spend_tracked)}</TableCell>
-                  <TableCell>{lastSeenText(a.usage)}</TableCell>
+                  <TableCell>{lastSeenText(a)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

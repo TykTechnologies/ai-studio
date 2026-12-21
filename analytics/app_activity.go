@@ -130,3 +130,42 @@ func GetAppsLastSeen(db *gorm.DB, appIDs []uint, since time.Time) (map[uint]time
 	}
 	return out, nil
 }
+
+// GetAppLastSeen returns, keyed by app id, the time of each app's latest
+// recorded call of any kind: LLM interactions (llm_chat_records), every
+// request the gateway logged for it, tool and MCP routes and refused calls
+// included (proxy_logs), and MCP calls a Tyk Gateway proxied for it
+// (mcp_call_records). Each is one grouped query on an (app_id, time) index.
+// Apps with no records are absent from the map.
+func GetAppLastSeen(db *gorm.DB, appIDs []uint) (map[uint]time.Time, error) {
+	out := make(map[uint]time.Time)
+	if len(appIDs) == 0 {
+		return out, nil
+	}
+	for _, src := range []struct {
+		model  interface{}
+		column string
+	}{
+		{&models.LLMChatRecord{}, "time_stamp"},
+		{&models.ProxyLog{}, "time_stamp"},
+		{&models.MCPCallRecord{}, "timestamp"},
+	} {
+		var rows []appActivityRow
+		if err := db.Model(src.model).
+			Select("app_id, MAX("+src.column+") AS last_access").
+			Where("app_id IN ?", appIDs).
+			Group("app_id").
+			Scan(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if row.LastAccess.IsZero() {
+				continue
+			}
+			if t := row.LastAccess.Time; t.After(out[row.AppID]) {
+				out[row.AppID] = t
+			}
+		}
+	}
+	return out, nil
+}

@@ -29,7 +29,8 @@ const projects = agent(2, {
   agent_status: "suspended",
   agent_type: "codex",
   can_manage: false,
-  usage: usage({ current_spend: 7, percentage: 35, last_access_at: null }),
+  last_seen_at: null,
+  usage: usage({ current_spend: 7, percentage: 35 }),
 });
 
 const routes = (agents = [mine, projects], over = {}) => {
@@ -147,6 +148,9 @@ describe("my agents formatting", () => {
   it("owner and last seen", () => {
     expect(ownerText(agent(1))).toBe("You");
     expect(ownerText(agent(1, { owner_type: "project", project_id: 4 }))).toBe("Project 4");
-    expect(lastSeenText(usage({ last_access_at: null }))).toBe("Never");
+    expect(lastSeenText(agent(1, { last_seen_at: null }))).toBe("Never");
+    expect(lastSeenText(agent(1, { last_seen_at: "2026-12-20T10:00:00Z", usage: usage({ last_access_at: null }) }))).toBe(
+      new Date("2026-12-20T10:00:00Z").toLocaleString()
+    );
   });
 });
