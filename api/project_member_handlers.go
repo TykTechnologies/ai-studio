@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -385,7 +386,7 @@ func (a *API) updateProjectAgentMember(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !a.approvePendingAgentByPatch(c, p, appID, &body.Data) {
+	if !a.approvePendingAgentByPatch(c, am, p, appID, &body.Data) {
 		return
 	}
 	m, err := am.UpdateAgentMember(c.Request.Context(), actingUser(c), p.ID, appID, body.Data)
@@ -777,31 +778,22 @@ func (a *API) registerProjectMemberRoutes(ws *permRouter) {
 // agent awaiting approval (znqr.15) active: that approves its token client,
 // so it needs what approving a token binding needs (publish on apps in the
 // project's Workspace); a project role is not enough. An approval comes
-// alone (no allocation in the same PATCH), and the status is then dropped
-// from the update. False when it answered the request.
-func (a *API) approvePendingAgentByPatch(c *gin.Context, p *models.Project, appID uint, in *projects.MemberUpdate) bool {
+// alone (no allocation in the same PATCH), and answers the request itself.
+// True when the request is left to the ordinary update (not a pending
+// agent of this project); false when it answered it.
+func (a *API) approvePendingAgentByPatch(c *gin.Context, am projects.AgentMembers, p *models.Project, appID uint, in *projects.MemberUpdate) bool {
 	if in.Status == nil || *in.Status != models.ProjectMemberActive {
 		return true
 	}
-	// Fail closed: without the pending-agent service, or with the App
-	// unreadable, a pending agent could not be told from a member.
-	pm, err := projects.PendingAgentMembersOf(a.service.ProjectsService())
-	if err != nil {
-		writeProjectError(c, err)
-		return false
-	}
-	if mine, ok := a.projectAppOf(c, p, appID); !ok {
-		return false
-	} else if !mine {
-		return true // not this project's: the update answers 404
-	}
-	pending, err := pm.PendingAgentApp(c.Request.Context(), appID)
-	if err != nil {
-		writeProjectError(c, err)
+	// Fail closed (pendingAgentOf): without the pending-agent service, or
+	// with the App unreadable, a pending agent could not be told from a
+	// member.
+	pending, ok := a.pendingAgentOf(c, p, appID)
+	if !ok {
 		return false
 	}
 	if !pending {
-		return true
+		return true // a member, or not this project's: the update answers
 	}
 	if !a.holdsIn(c, p.WorkspaceID, authz.Publish("apps")) {
 		if !c.IsAborted() {
@@ -819,6 +811,24 @@ func (a *API) approvePendingAgentByPatch(c *gin.Context, p *models.Project, appI
 		respondTokenBindingApprovalError(c, err)
 		return false
 	}
-	in.Status = nil
-	return true
+	c.JSON(http.StatusOK, ProjectAgentMemberBody{Data: approvedAgentMember(c, am, p.ID, appID)})
+	return false
+}
+
+// approvedAgentMember is the agent member just approved, read back. The
+// approval is committed, so a failed read is not answered as an error: the
+// member is then answered as approved (status active, app_id) without the
+// rest.
+func approvedAgentMember(c *gin.Context, am projects.AgentMembers, projectID, appID uint) projects.AgentMember {
+	members, err := am.ListAgentMembers(c.Request.Context(), actingUser(c), projectID)
+	if err == nil {
+		for _, m := range members {
+			if m.AppID != nil && *m.AppID == appID && m.Status != models.ProjectMemberRemoved {
+				return m
+			}
+		}
+		err = errors.New("not listed")
+	}
+	logger.Errorf("Project %d: agent App %d was approved, but reading its membership back failed: %v", projectID, appID, err)
+	return projects.AgentMember{ProjectMember: models.ProjectMember{ProjectID: projectID, Kind: models.ProjectMemberKindAgent, AppID: &appID, Status: models.ProjectMemberActive}}
 }
