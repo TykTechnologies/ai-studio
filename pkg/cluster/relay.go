@@ -150,7 +150,8 @@ func (r *Relay) Stop() {
 
 // Flush returns once every event queued before it was called has been
 // written to the log (or dropped): the bus is synchronous, so that is every
-// event published on it so far. For tests that count cluster events.
+// event published on it so far. For tests that count cluster events, and
+// for a shutdown that must write what is queued before Stop.
 func (r *Relay) Flush() {
 	if r == nil || r.sub == nil {
 		return // not relaying (SQLite, or not started)

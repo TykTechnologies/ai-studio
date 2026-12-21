@@ -317,7 +317,8 @@ func watchEntitlementChanges(db *gorm.DB, emitter *SystemEventEmitter) {
 // FlushEntitlementEvents publishes now the TopicEntitlementsChanged that
 // the writes made so far are waiting on (the debounce), and returns once it
 // has been published: on this Service's database, through whichever
-// Service publishes for it. For tests that count events around writes.
+// Service publishes for it. For tests that count events around writes,
+// and for a shutdown that must publish an open burst before the bus goes.
 func (s *Service) FlushEntitlementEvents() {
 	if s.DB == nil {
 		return
