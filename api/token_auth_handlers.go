@@ -10,7 +10,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
-	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
@@ -958,28 +957,14 @@ func respondTokenBindingApprovalError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, services.ErrTokenBindingNotPending):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
-	case isProjectsError(err):
-		writeProjectError(c, err)
+	case writeProjectErrorIfKnown(c, err):
+		// A projects service error (a project agent's approval), answered
+		// as the projects API answers it.
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		jsonError(c, http.StatusNotFound, "Not Found", "Not found")
 	default:
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Could not process the approval")
 	}
-}
-
-// isProjectsError reports whether err comes from the projects service: a
-// refusal or one of its sentinels.
-func isProjectsError(err error) bool {
-	if _, ok := projects.AsError(err); ok {
-		return true
-	}
-	for _, sentinel := range []error{projects.ErrEnterpriseFeature, projects.ErrConflict, projects.ErrNotFound,
-		projects.ErrValidation, projects.ErrForbidden, projects.ErrNotEligible, projects.ErrInviteClosed} {
-		if errors.Is(err, sentinel) {
-			return true
-		}
-	}
-	return false
 }
 
 // @Summary Approve an App awaiting approval for its token client

@@ -112,11 +112,27 @@ func writeProjectRefusal(c *gin.Context, err error) bool {
 }
 
 // writeProjectError answers any projects service error: a refusal
-// (writeProjectRefusal), the service's sentinel errors, and 500 for the
-// rest.
+// (writeProjectRefusal), the service's sentinel errors
+// (writeProjectErrorIfKnown), and 500 for the rest.
 func writeProjectError(c *gin.Context, err error) {
-	if writeProjectRefusal(c, err) {
+	if writeProjectErrorIfKnown(c, err) {
 		return
+	}
+	simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request could not be completed")
+	c.Abort()
+}
+
+// writeProjectErrorIfKnown answers a projects service error it knows (a
+// refusal, or one of the service's sentinels) and reports whether it did.
+// It writes nothing for any other error, so a caller outside the projects
+// API (the token-binding approval routes) keeps its own fallback. This is
+// the one list of project errors.
+func writeProjectErrorIfKnown(c *gin.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	if writeProjectRefusal(c, err) {
+		return true
 	}
 	switch {
 	case isQuotaExceeded(err):
@@ -125,7 +141,7 @@ func writeProjectError(c *gin.Context, err error) {
 		helpers.SendErrorResponse(c, ee.HTTPError())
 	case isWorkspaceNotFound(err):
 		invalidWorkspace(c)
-		return
+		return true
 	case errors.Is(err, projects.ErrNotFound):
 		projectNotFound(c)
 	case errors.Is(err, projects.ErrInviteNotFound):
@@ -142,9 +158,10 @@ func writeProjectError(c *gin.Context, err error) {
 	case models.IsUniqueViolation(err):
 		simpleError(c, http.StatusConflict, "Conflict", "another project has that external_id")
 	default:
-		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request could not be completed")
+		return false
 	}
 	c.Abort()
+	return true
 }
 
 func actingUser(c *gin.Context) *models.User {
