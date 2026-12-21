@@ -169,17 +169,19 @@ type RouterConfig struct {
 	// Apps from (TAS-84 znqr.12); nil is the snapshot's
 	// (services.InstalledAgents).
 	Agents func() *agentregistry.Registry
-	// AppProjects is the gateway adapter (its GetAppByID and
+	// AppProjects is the gateway adapter (its GetAppProject and
 	// ProjectsService): custom endpoints apply the project rules of the
 	// other routes (proxy.ResolveAppProject) to the App, so a member App of
 	// an archived project is refused. Nil applies none.
 	AppProjects AppProjectSource
 }
 
-// AppProjectSource reads a request's App for the project rules: the
-// gateway adapter.
+// AppProjectSource is the gateway adapter's part the project rules need:
+// the projects service, and a request's App with its project fields only
+// (one narrow read per request).
 type AppProjectSource interface {
-	GetAppByID(id uint) (*models.App, error)
+	proxy.ProjectsSource
+	GetAppProject(id uint) (*models.App, error)
 }
 
 // appProjectRefusal applies the project rules every gateway route applies
@@ -190,14 +192,18 @@ func appProjectRefusal(ctx context.Context, src AppProjectSource, appID uint) (*
 	if src == nil || appID == 0 {
 		return nil, nil
 	}
-	app, err := src.GetAppByID(appID)
+	ps := src.ProjectsService()
+	if ps == nil {
+		return nil, nil // no projects on this gateway, as on the other routes
+	}
+	app, err := src.GetAppProject(appID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
 		return nil, err
 	}
-	if _, err := proxy.ResolveAppProject(ctx, src, app, ""); err != nil {
+	if _, err := proxy.ResolveAppProject(ctx, ps, app, ""); err != nil {
 		var pe *projects.Error
 		if errors.As(err, &pe) {
 			return pe, nil

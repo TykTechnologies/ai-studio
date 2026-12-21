@@ -117,6 +117,15 @@ func attachProjects(adapter aiservices.ServiceInterface, sc *services.ServiceCon
 	a.SetProjects(services.NewEdgeProjects(sc.DB, a.GetAppByCredentialID)) // an edge App is loaded by its id, as for its key
 }
 
+// appProjectsOf is the gateway adapter as the custom endpoints' source for
+// the project rules (its App reads and its projects service).
+func appProjectsOf(adapter aiservices.ServiceInterface) api.AppProjectSource {
+	if a, ok := adapter.(*services.GatewayServiceAdapter); ok {
+		return a
+	}
+	return nil
+}
+
 // attachAccessTokenResolver has the adapter look up, on the control plane,
 // MCP OAuth access tokens minted after the edge's last snapshot.
 func attachAccessTokenResolver(adapter aiservices.ServiceInterface, sc *services.ServiceContainer) {
@@ -336,7 +345,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 		Overload:                    overloadManager,
 		PluginAuth:                  authHooks.CustomAuth,
 		TokenAuth:                   authHooks.TokenAuth,
-		AppProjects:                 gatewayServiceAdapter,
+		AppProjects:                 appProjectsOf(gatewayServiceAdapter),
 	}
 
 	router := api.SetupRouter(routerConfig)

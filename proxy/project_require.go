@@ -10,16 +10,17 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// projectsSource is implemented by the Studio service (services.Service);
-// gateways built on another ServiceInterface (the Microgateway) have no
-// projects here and skip these checks.
-type projectsSource interface {
+// ProjectsSource is implemented by the Studio service (services.Service)
+// and the Microgateway's gateway adapter; a gateway service without it has
+// no projects and skips these checks. A nil ProjectsService also means no
+// projects.
+type ProjectsSource interface {
 	ProjectsService() projects.Service
 }
 
 // projectsOf returns the projects service behind svc, or nil.
 func projectsOf(svc any) projects.Service {
-	if ps, ok := svc.(projectsSource); ok {
+	if ps, ok := svc.(ProjectsSource); ok {
 		return ps.ProjectsService()
 	}
 	return nil

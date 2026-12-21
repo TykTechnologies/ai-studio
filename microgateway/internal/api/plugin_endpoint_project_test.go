@@ -25,14 +25,14 @@ import (
 )
 
 // edgeAppProjects is the gateway adapter's part custom endpoints use: the
-// App by id (as the edge loads it) and the edge's projects service.
+// App with its project fields and the edge's projects service.
 type edgeAppProjects struct {
 	db      *gorm.DB
 	ps      projects.Service
 	readErr error
 }
 
-func (e *edgeAppProjects) GetAppByID(id uint) (*models.App, error) {
+func (e *edgeAppProjects) GetAppProject(id uint) (*models.App, error) {
 	if e.readErr != nil {
 		return nil, e.readErr
 	}

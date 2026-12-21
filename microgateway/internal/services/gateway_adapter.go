@@ -476,6 +476,26 @@ func (a *GatewayServiceAdapter) GetAppByID(id uint) (*models.App, error) {
 	return nil, fmt.Errorf("unexpected app type returned from gateway service")
 }
 
+// GetAppProject reads an App with only what the project rules need (its
+// id, project and whether it is a member App), in one narrow SELECT: the
+// custom endpoints check it on every request. A deleted or unknown App is
+// gorm.ErrRecordNotFound.
+func (a *GatewayServiceAdapter) GetAppProject(id uint) (*models.App, error) {
+	if a.db == nil {
+		return nil, fmt.Errorf("no database to read App %d from", id)
+	}
+	var row database.App
+	if err := a.db.Select("id", "project_id", "managed_by_project").Where("id = ?", id).First(&row).Error; err != nil {
+		return nil, err
+	}
+	app := &models.App{ID: row.ID, ManagedByProject: row.ManagedByProject}
+	if row.ProjectID != 0 {
+		pid := row.ProjectID
+		app.ProjectID = &pid
+	}
+	return app, nil
+}
+
 func (a *GatewayServiceAdapter) GetAppByCredentialID(credID uint) (*models.App, error) {
 	log.Debug().Uint("credential_id", credID).Msg("GatewayServiceAdapter.GetAppByCredentialID() called by AI Gateway")
 	
