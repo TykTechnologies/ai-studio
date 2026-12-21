@@ -486,7 +486,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					// tokens on LLM routes (znqr.33).
 					log.Debug().Ctx(r.Context()).Str("path", r.URL.Path).
 						Msg("OAuth token presented on a path other than a tool's MCP transport")
-					respondWithError(w, http.StatusUnauthorized, "Invalid or expired bearer token", nil, true)
+					respondWithError(w, http.StatusUnauthorized, invalidBearerMessage, nil, true)
 					return
 				}
 
@@ -581,7 +581,15 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 						Uint("app_id", app.ID).
 						Uint("app_user_id", app.UserID).
 						Msg("OAuth token rejected: " + reason)
-					respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
+					msg := "invalid credential"
+					if accessToken.SignInBinding.IsSet() {
+						// A sign-in token refused for its App (znqr.171,
+						// zcgh) gets the answer it gets when the hub
+						// refuses it and this gateway never holds it: the
+						// client signs in again, for an App it may use.
+						msg = invalidBearerMessage
+					}
+					respondWithError(w, http.StatusUnauthorized, msg, nil, true)
 					return
 				}
 
@@ -726,7 +734,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 			}
 
 			// Both OAuth token and app secret lookups failed
-			respondWithError(w, http.StatusUnauthorized, "Invalid or expired bearer token", nil, true)
+			respondWithError(w, http.StatusUnauthorized, invalidBearerMessage, nil, true)
 			return
 		}
 
@@ -905,6 +913,11 @@ type apiKeyDenial struct {
 	// project refusal, or a lookup that failed (respondPersonalKeyError).
 	project error
 }
+
+// invalidBearerMessage is the answer for a bearer token this gateway does
+// not accept: one it does not hold (the hub refused it, or it never
+// existed), or a sign-in token refused for its App.
+const invalidBearerMessage = "Invalid or expired bearer token"
 
 // apiKeyInvalid is the answer for a key that does not authenticate.
 var apiKeyInvalid = &apiKeyDenial{status: http.StatusUnauthorized, message: "Invalid API key or insufficient permissions."}

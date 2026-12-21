@@ -414,3 +414,56 @@ func TestSignInToken_ProjectBindingSelectsTheApp(t *testing.T) {
 		assert.Equal(t, c.want, resp.StatusCode, "%s: %s", c.name, body)
 	}
 }
+
+// zcgh: a sign-in token on an agent's App gets one answer however the
+// gateway learns it may not be used. Held by the gateway, with the agent
+// known from the App's kind or from the gateway's registry
+// (AuthHooks.AgentApp), it is refused for its App; refused by the hub, the
+// gateway never holds it. Each is the 401 an unknown bearer token gets, so
+// the client signs in again, and a new sign-in cannot bind an agent's App.
+func TestSignInToken_RefusedOnAnAgentApp(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	h.proxy.credValidator.signInTokensOnLLMRoutes = true
+	require.NoError(t, models.EnsureSignInClients(h.db))
+	n := 0
+	token := func() string {
+		n++
+		raw := fmt.Sprintf("%s%064x", services.AccessTokenPrefix, n)
+		appID := h.app.ID
+		require.NoError(t, h.db.Create(&models.AccessToken{Token: models.HashOAuthSecret(raw), ClientID: models.SignInClientID(models.AgentTypeClaudeCode),
+			UserID: h.app.UserID, Scope: oauthscope.LLM, ExpiresAt: time.Now().Add(time.Hour), AppID: &appID,
+			SignInBinding: models.SignInBinding{AgentType: models.AgentTypeClaudeCode}}).Error)
+		return raw
+	}
+	const path = "/llm/call/primary/v1/chat/completions"
+	answer := func(raw string) (int, string, string) {
+		resp, body := h.post(path, failoverChatBody, signInBearer(raw)...)
+		return resp.StatusCode, strings.TrimSpace(string(body)), resp.Header.Get("WWW-Authenticate")
+	}
+
+	// Not an agent's App: served.
+	code, body, _ := answer(token())
+	require.Equal(t, http.StatusOK, code, body)
+
+	wantCode, wantBody, wantChallenge := answer(fmt.Sprintf("%s%064x", services.AccessTokenPrefix, 999)) // the hub refused it
+	require.Equal(t, http.StatusUnauthorized, wantCode)
+	require.Equal(t, `{"status":401,"message":"Invalid or expired bearer token"}`, wantBody)
+	require.NotEmpty(t, wantChallenge)
+
+	// The gateway's registry says agent (a Microgateway's App has no kind).
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{AgentApp: func(id uint) bool { return id == h.app.ID }})
+	code, body, challenge := answer(token())
+	assert.Equal(t, wantCode, code)
+	assert.Equal(t, wantBody, body, "registry")
+	assert.Equal(t, wantChallenge, challenge)
+	h.proxy.credValidator.SetAuthHooks(nil)
+
+	// The App's own kind says agent.
+	require.NoError(t, h.db.Exec("UPDATE apps SET kind = ?, owner_type = ?, agent_status = ? WHERE id = ?",
+		models.AppKindAgent, models.AppOwnerUser, models.AgentStatusActive, h.app.ID).Error)
+	code, body, challenge = answer(token())
+	assert.Equal(t, wantCode, code)
+	assert.Equal(t, wantBody, body, "kind")
+	assert.Equal(t, wantChallenge, challenge)
+}
