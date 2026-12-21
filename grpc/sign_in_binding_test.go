@@ -99,8 +99,19 @@ func TestControlServer_SignInTokenApps(t *testing.T) {
 		}
 		return a.ID
 	}
+	agentApp := func(name string, projectID uint, owner string) uint {
+		id := app(name, projectID)
+		require.NoError(t, db.Model(&models.App{}).Where("id = ?", id).UpdateColumns(map[string]any{
+			"kind": models.AppKindAgent, "owner_type": owner, "agent_type": models.AgentTypeClaudeCode,
+			"agent_status": models.AgentStatusActive}).Error)
+		return id
+	}
 	alpha, beta := project("ALPHA"), project("BETA")
 	alphaApp, betaApp, standalone := app("alpha app", alpha), app("beta app", beta), app("standalone", 0)
+	// An agent's member App in alpha (its project owns it), and an agent
+	// App in alpha that names the user as owner: neither is the user's.
+	alphaAgent := agentApp("alpha agent", alpha, models.AppOwnerProject)
+	alphaUserAgent := agentApp("alpha user agent", alpha, models.AppOwnerUser)
 
 	cases := []struct {
 		name    string
@@ -111,6 +122,8 @@ func TestControlServer_SignInTokenApps(t *testing.T) {
 		{"bound to a project, its member App", alphaApp, &alpha, true},
 		{"bound to a project, another project's member App", betaApp, &alpha, false},
 		{"bound to a project, a standalone App", standalone, &alpha, false},
+		{"bound to a project, an agent's member App there", alphaAgent, &alpha, false},
+		{"bound to a project, an agent App there", alphaUserAgent, &alpha, false},
 		{"bound to no project, a member App", alphaApp, nil, false},
 		{"bound to no project, a standalone App", standalone, nil, true},
 	}

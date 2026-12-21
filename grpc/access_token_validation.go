@@ -194,7 +194,7 @@ func signInTokenApps(db *gorm.DB, tokens []models.AccessToken) map[uint]*models.
 		return out
 	}
 	var apps []models.App
-	if err := db.Select("id", "user_id", "owner_type", "project_id", "managed_by_project").Where("id IN ?", ids).Find(&apps).Error; err != nil {
+	if err := db.Select("id", "user_id", "owner_type", "kind", "project_id", "managed_by_project").Where("id IN ?", ids).Find(&apps).Error; err != nil {
 		logger.Log.Warn().Err(err).Msg("Loading the Apps of sign-in tokens for edge sync failed; the tokens are left out of the snapshot")
 		return out
 	}

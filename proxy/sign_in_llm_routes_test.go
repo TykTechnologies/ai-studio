@@ -381,8 +381,19 @@ func TestSignInToken_ProjectBindingSelectsTheApp(t *testing.T) {
 			SignInBinding: models.SignInBinding{AgentType: models.AgentTypeClaudeCode, ProjectID: projectID}}).Error)
 		return raw
 	}
+	agentApp := func(name string, projectID uint, owner string) uint {
+		id := memberApp(name, projectID)
+		require.NoError(t, h.db.Model(&models.App{}).Where("id = ?", id).UpdateColumns(map[string]any{
+			"kind": models.AppKindAgent, "owner_type": owner, "agent_type": models.AgentTypeClaudeCode,
+			"agent_status": models.AgentStatusActive}).Error)
+		return id
+	}
 	alpha, beta := project("alpha"), project("beta")
 	alphaApp, betaApp := memberApp("alpha app", alpha), memberApp("beta app", beta)
+	// An agent's member App in alpha (its project owns it), and an agent
+	// App in alpha that names the user as owner: neither is the user's.
+	alphaAgent := agentApp("alpha agent", alpha, models.AppOwnerProject)
+	alphaUserAgent := agentApp("alpha user agent", alpha, models.AppOwnerUser)
 	const path = "/llm/call/primary/v1/chat/completions"
 
 	for _, c := range []struct {
@@ -394,6 +405,8 @@ func TestSignInToken_ProjectBindingSelectsTheApp(t *testing.T) {
 		{"bound to a project, its member App", alphaApp, &alpha, http.StatusOK},
 		{"bound to a project, another project's member App", betaApp, &alpha, http.StatusUnauthorized},
 		{"bound to a project, a standalone App", h.app.ID, &alpha, http.StatusUnauthorized},
+		{"bound to a project, an agent's member App there", alphaAgent, &alpha, http.StatusUnauthorized},
+		{"bound to a project, an agent App there", alphaUserAgent, &alpha, http.StatusUnauthorized},
 		{"bound to no project, a member App", alphaApp, nil, http.StatusUnauthorized},
 		{"bound to no project, a standalone App", h.app.ID, nil, http.StatusOK},
 	} {
