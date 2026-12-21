@@ -238,6 +238,20 @@ func TestSignInClients_ApprovalBindsProject(t *testing.T) {
 		assert.Equal(t, models.AgentTypeClaudeCode, d.AgentType)
 		assert.Empty(t, d.Projects)
 		assert.False(t, d.ProjectRequired)
+		listed := func(d DeviceDetailsResponse) []uint {
+			var ids []uint
+			for _, a := range d.Apps {
+				ids = append(ids, a.ID)
+			}
+			return ids
+		}
+		require.Contains(t, listed(d), f.appID)
+		// zcgh: a sign-in's device page offers no agent's App.
+		require.NoError(t, f.db.Model(&models.App{}).Where("id = ?", f.appID).UpdateColumns(map[string]any{
+			"kind": models.AppKindAgent, "agent_status": models.AgentStatusActive}).Error)
+		assert.NotContains(t, listed(details(uc)), f.appID)
+		require.NoError(t, f.db.Model(&models.App{}).Where("id = ?", f.appID).UpdateColumns(map[string]any{
+			"kind": models.AppKindApp, "agent_status": ""}).Error)
 		code, body := approve(uc, nil)
 		require.Equal(t, http.StatusNoContent, code, body)
 		assert.Nil(t, bound().ProjectID)

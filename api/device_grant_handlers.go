@@ -262,11 +262,13 @@ func (a *API) handleDeviceDetails(c *gin.Context) {
 	}
 	a.authThrottle.giveBack(c, checks...)
 
+	signIn := false
 	resp := DeviceDetailsResponse{ClientID: row.ClientID, Scope: row.Scope, ExpiresAt: row.ExpiresAt, Apps: []DeviceApp{}, SelfRegistered: true}
 	if client, err := services.NewOAuthClientService(a.config.DB).GetClient(row.ClientID); err == nil {
 		resp.ClientName = client.ClientName
 		resp.SelfRegistered = client.SelfRegistered
 		if client.IsSignInClient() {
+			signIn = true
 			projects, err := models.SignInProjectsOfUser(a.config.DB, user.ID)
 			if err != nil {
 				jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Could not list your projects")
@@ -285,7 +287,12 @@ func (a *API) handleDeviceDetails(c *gin.Context) {
 		return
 	}
 	for _, app := range apps {
-		if app.IsActive && app.Credential.Active {
+		offered := app.IsActive && app.Credential.Active
+		if signIn {
+			// No agent's App (zcgh), as on the consent page.
+			offered = models.SignInOffersApp(&app)
+		}
+		if offered {
 			resp.Apps = append(resp.Apps, DeviceApp{ID: app.ID, Name: app.Name, Description: app.Description})
 		}
 	}

@@ -377,6 +377,13 @@ var ErrSignInMemberApp = errors.New("a project App can only be used by a sign-in
 // (zcgh). A sign-in is a user's, not an agent's.
 var ErrSignInAgentApp = errors.New("an agent's App cannot be used for a sign-in; choose one of your own Apps")
 
+// SignInOffersApp reports whether a sign-in's approval page (consent or
+// device) offers app: an active App with an active key, not an agent's
+// (zcgh; SignInApp refuses one).
+func SignInOffersApp(app *App) bool {
+	return app.IsActive && app.Credential.Active && !app.IsAgent()
+}
+
 // SignInApp is the App a sign-in through a sign-in client binds to, given
 // the project it resolved to (ResolveSignInProject) and the App the
 // approval named (0 for none) (TAS-84 znqr.171, R13). With a project, it

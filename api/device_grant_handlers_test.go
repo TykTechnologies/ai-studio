@@ -141,6 +141,18 @@ func TestDeviceGrant_Flow(t *testing.T) {
 		require.Len(t, details.Apps, 1)
 		assert.Equal(t, f.appID, details.Apps[0].ID)
 
+		// zcgh hides an agent's App from a sign-in only: an MCP client's
+		// device page still lists it.
+		require.NoError(t, f.db.Model(&models.App{}).Where("id = ?", f.appID).UpdateColumns(map[string]any{
+			"kind": models.AppKindAgent, "agent_status": models.AgentStatusActive}).Error)
+		w = performOAuthRequest(f.router, "GET", "/auth/device_details?user_code="+url.QueryEscape(start.UserCode), nil, nil)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var agentDetails DeviceDetailsResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &agentDetails))
+		require.Len(t, agentDetails.Apps, 1, "not a sign-in: the agent's App is listed")
+		require.NoError(t, f.db.Model(&models.App{}).Where("id = ?", f.appID).UpdateColumns(map[string]any{
+			"kind": models.AppKindApp, "agent_status": ""}).Error)
+
 		require.Equal(t, http.StatusNoContent, f.decide(start.UserCode, "approve", f.appID))
 		assert.Equal(t, http.StatusNotFound, f.decide(start.UserCode, "approve", f.appID), "single use")
 
