@@ -48,6 +48,11 @@ func TestE2E_TokenAutoProvisioningIntoAProject(t *testing.T) {
 		idp := newRevocationIDP(t)
 		a := startReplica(t, sdb, "node-a")
 		studio := newRevocationStudio(t, a.db, idp)
+		// The IdP's tokens are service tokens, the agent's own: their sub
+		// ("svc") is not the client, which in subject mode auto makes it a
+		// user the agent acts for, refused until linked (TAS-84 znqr.25,
+		// #1683). Subject mode never says this issuer names no human.
+		require.NoError(t, a.db.Model(studio.issuer).Update("subject_mode", tokenauth.SubjectModeNever).Error)
 
 		svc := coresvc.NewService(a.db)
 		svc.SetEventBus(a.server.GetEventBus())
@@ -140,11 +145,9 @@ func TestE2E_TokenAutoProvisioningIntoAProject(t *testing.T) {
 		}
 		var apps int64
 		require.NoError(t, a.db.Model(&models.App{}).Count(&apps).Error)
-		// The hub refuses it as an unknown client; the edge answers a
-		// token with a verified subject the hub does not provision as a
-		// subject with no user here.
+		// The hub refuses it as an unknown client.
 		err = askFresh("edge-2", idp.tokenWith(t, "rogue-bot", "fleet"))
-		assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(err), "the hub refuses a rejected client: %v", err)
+		assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err), "the hub refuses a rejected client: %v", err)
 		var after int64
 		require.NoError(t, a.db.Model(&models.App{}).Count(&after).Error)
 		assert.Equal(t, apps, after, "no new App for a rejected client")
