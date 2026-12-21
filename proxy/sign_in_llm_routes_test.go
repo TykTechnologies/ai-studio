@@ -3,6 +3,7 @@ package proxy
 import (
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -133,6 +134,46 @@ func TestSignInToken_LLMRouteRefusals(t *testing.T) {
 		assert.Empty(t, h.primaryVendor.calls())
 		assert.Empty(t, h.fallbackVendor.calls())
 	})
+}
+
+// The post-auth hook, the policy point, runs for a sign-in token on an LLM
+// route with the token's App, as on the app-secret branch; a block stops
+// the request before the vendor is called.
+func TestSignInToken_PostAuthHookOnLLMRoutes(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	h.proxy.credValidator.signInTokensOnLLMRoutes = true
+	token, _ := h.issueSignInToken()
+
+	var mu sync.Mutex
+	var calls []uint
+	block := false
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{PostAuth: func(w http.ResponseWriter, r *http.Request, appID uint) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, appID)
+		if block {
+			w.WriteHeader(http.StatusPaymentRequired)
+			return true
+		}
+		return false
+	}})
+	const path = "/llm/call/primary/v1/chat/completions"
+
+	resp, body := h.post(path, failoverChatBody, signInBearer(token)...)
+	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", body)
+	mu.Lock()
+	assert.Equal(t, []uint{h.app.ID}, calls, "the hook runs once, with the token's App")
+	block, calls = true, nil
+	mu.Unlock()
+	before := len(h.primaryVendor.calls())
+
+	resp, body = h.post(path, failoverChatBody, signInBearer(token)...)
+	assert.Equal(t, http.StatusPaymentRequired, resp.StatusCode, "%s", body)
+	mu.Lock()
+	assert.Equal(t, []uint{h.app.ID}, calls)
+	mu.Unlock()
+	assert.Len(t, h.primaryVendor.calls(), before, "a blocked request never reaches the vendor")
 }
 
 // Only the Microgateway's config turns sign-in tokens on.
