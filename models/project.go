@@ -347,15 +347,30 @@ type ProjectRole struct {
 // TableName pins the table name.
 func (ProjectRole) TableName() string { return "project_roles" }
 
+// ProjectRoleInForce keeps the project_roles rows that are in force: the
+// one rule for whether a held project role counts (y6b9). A suspended or
+// removed membership of the project voids the user's role on it,
+// everywhere a role is read for authorization or as a role holder. A role
+// held with no membership row is a valid assignment and keeps working:
+// suspension and removal are states of a membership row, so they only
+// apply where one exists. The query must name the project_roles table.
+func ProjectRoleInForce(db *gorm.DB) *gorm.DB {
+	return db.Where(
+		"(NOT EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = project_roles.project_id AND pm.user_id = project_roles.user_id AND pm.kind = ?)"+
+			" OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = project_roles.project_id AND pm.user_id = project_roles.user_id AND pm.kind = ? AND pm.status = ?))",
+		ProjectMemberKindUser, ProjectMemberKindUser, ProjectMemberActive)
+}
+
 // ProjectRoleUserIDs lists the users holding any of roles on a project (both
-// Leads and Coordinators when roles is empty), by user id.
+// Leads and Coordinators when roles is empty), by user id. Only roles in
+// force count (ProjectRoleInForce).
 func ProjectRoleUserIDs(db *gorm.DB, projectID uint, roles ...string) ([]uint, error) {
-	q := db.Model(&ProjectRole{}).Where("project_id = ?", projectID)
+	q := db.Model(&ProjectRole{}).Where("project_roles.project_id = ?", projectID).Scopes(ProjectRoleInForce)
 	if len(roles) > 0 {
-		q = q.Where("role IN ?", roles)
+		q = q.Where("project_roles.role IN ?", roles)
 	}
 	var ids []uint
-	if err := q.Order("user_id").Pluck("user_id", &ids).Error; err != nil {
+	if err := q.Order("project_roles.user_id").Pluck("project_roles.user_id", &ids).Error; err != nil {
 		return nil, fmt.Errorf("list project %d role holders: %w", projectID, err)
 	}
 	return ids, nil
@@ -374,7 +389,8 @@ type UserProjectRole struct {
 // ProjectRolesOfUser lists the project roles a user holds on live (not
 // deleted) projects, by project name. A disabled user holds none: the role
 // ends the moment the account is disabled, on every replica, whatever a
-// session cache still says.
+// session cache still says. Only roles in force count: a suspended or
+// removed membership voids the role (ProjectRoleInForce).
 func ProjectRolesOfUser(db *gorm.DB, userID uint) ([]UserProjectRole, error) {
 	var rows []UserProjectRole
 	err := db.Table("project_roles").
@@ -382,6 +398,7 @@ func ProjectRolesOfUser(db *gorm.DB, userID uint) ([]UserProjectRole, error) {
 		Joins("JOIN projects ON projects.id = project_roles.project_id AND projects.deleted_at IS NULL").
 		Joins("JOIN users ON users.id = project_roles.user_id AND users.deleted_at IS NULL AND users.disabled = ?", false).
 		Where("project_roles.user_id = ?", userID).
+		Scopes(ProjectRoleInForce).
 		Order("projects.name ASC, project_roles.project_id ASC").
 		Scan(&rows).Error
 	if err != nil {
@@ -571,20 +588,6 @@ func keepAppOnUpdate(tx *gorm.DB) error {
 		return err
 	}
 	return keepOnUpdate(tx)
-}
-
-// InactiveMemberships lists those of projectIDs where userID's membership
-// row is not active (suspended or removed).
-func InactiveMemberships(db *gorm.DB, userID uint, projectIDs []uint) ([]uint, error) {
-	var out []uint
-	if len(projectIDs) == 0 {
-		return out, nil
-	}
-	err := db.Model(&ProjectMember{}).
-		Where("kind = ? AND user_id = ? AND project_id IN ? AND status <> ?",
-			ProjectMemberKindUser, userID, projectIDs, ProjectMemberActive).
-		Pluck("project_id", &out).Error
-	return out, err
 }
 
 // ProjectNames maps each of ids that exists to its project's name.

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -372,4 +373,75 @@ func TestProjectRolesOfUser(t *testing.T) {
 	rows, err = models.ProjectRolesOfUser(db, u.ID)
 	require.NoError(t, err)
 	assert.Empty(t, rows, "a disabled user holds no project role")
+}
+
+// A suspended or removed membership voids the user's role on that project
+// (ProjectRoleInForce, y6b9), for the user's own roles and for a project's
+// role holders. A role with no membership row, or with an active one,
+// counts; a user's membership elsewhere, or another user's suspension,
+// changes nothing. An agent member row is not a user's membership.
+func TestProjectRoleInForce(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		mk := func(email string) *models.User {
+			u := models.NewUser()
+			u.Email, u.Name, u.Password, u.EmailVerified = email, email, "hash", true
+			require.NoError(t, u.Create(db))
+			return u
+		}
+		active, suspended, removed, noRow := mk("active@example.test"), mk("suspended@example.test"), mk("removed@example.test"), mk("norow@example.test")
+		p := &models.Project{Name: "P", BudgetCode: "P-1"}
+		q := &models.Project{Name: "Q", BudgetCode: "Q-1"}
+		require.NoError(t, db.Create(p).Error)
+		require.NoError(t, db.Create(q).Error)
+		for _, u := range []*models.User{active, suspended, removed, noRow} {
+			require.NoError(t, db.Create(&models.ProjectRole{ProjectID: p.ID, UserID: u.ID, Role: models.ProjectRoleLead}).Error)
+		}
+		// The suspended Lead also leads Q, where their membership is active.
+		require.NoError(t, db.Create(&models.ProjectRole{ProjectID: q.ID, UserID: suspended.ID, Role: models.ProjectRoleLead}).Error)
+		now := time.Now()
+		agentApp := uint(77)
+		for _, m := range []models.ProjectMember{
+			{ProjectID: p.ID, Kind: models.ProjectMemberKindUser, UserID: active.ID, Status: models.ProjectMemberActive},
+			{ProjectID: p.ID, Kind: models.ProjectMemberKindUser, UserID: suspended.ID, Status: models.ProjectMemberSuspended},
+			{ProjectID: p.ID, Kind: models.ProjectMemberKindUser, UserID: removed.ID, Status: models.ProjectMemberRemoved, RemovedAt: &now},
+			{ProjectID: q.ID, Kind: models.ProjectMemberKindUser, UserID: suspended.ID, Status: models.ProjectMemberActive},
+			// A removed membership of the no-row Lead in another project, and
+			// an agent member row carrying their user id, void nothing on P.
+			{ProjectID: q.ID, Kind: models.ProjectMemberKindUser, UserID: noRow.ID, Status: models.ProjectMemberRemoved, RemovedAt: &now},
+			{ProjectID: p.ID, Kind: models.ProjectMemberKindAgent, UserID: noRow.ID, Status: models.ProjectMemberSuspended, AppID: &agentApp},
+		} {
+			m := m
+			require.NoError(t, db.Create(&m).Error)
+		}
+
+		projectsOf := func(u *models.User) []uint {
+			rows, err := models.ProjectRolesOfUser(db, u.ID)
+			require.NoError(t, err)
+			var ids []uint
+			for _, r := range rows {
+				ids = append(ids, r.ProjectID)
+			}
+			return ids
+		}
+		assert.Equal(t, []uint{p.ID}, projectsOf(active), "an active membership keeps the role")
+		assert.Equal(t, []uint{p.ID}, projectsOf(noRow), "a role with no membership row keeps working")
+		assert.Equal(t, []uint{q.ID}, projectsOf(suspended), "suspended on P: the role on P is void, the role on Q stands")
+		assert.Empty(t, projectsOf(removed), "a removed membership voids the role")
+
+		holders, err := models.ProjectRoleUserIDs(db, p.ID)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []uint{active.ID, noRow.ID}, holders)
+		holders, err = models.ProjectRoleUserIDs(db, p.ID, models.ProjectRoleLead)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []uint{active.ID, noRow.ID}, holders)
+		holders, err = models.ProjectRoleUserIDs(db, q.ID)
+		require.NoError(t, err)
+		assert.Equal(t, []uint{suspended.ID}, holders)
+
+		// Reinstated: the role is back.
+		require.NoError(t, db.Model(&models.ProjectMember{}).
+			Where("project_id = ? AND user_id = ? AND kind = ?", p.ID, suspended.ID, models.ProjectMemberKindUser).
+			Update("status", models.ProjectMemberActive).Error)
+		assert.ElementsMatch(t, []uint{p.ID, q.ID}, projectsOf(suspended))
+	})
 }

@@ -57,6 +57,7 @@ func (a *API) readableProjects(c *gin.Context) (ids []uint, all bool, err error)
 		if err := a.service.DB.Model(&models.ProjectRole{}).
 			Joins("JOIN projects ON projects.id = project_roles.project_id AND projects.deleted_at IS NULL").
 			Where("project_roles.user_id = ?", uid).
+			Scopes(models.ProjectRoleInForce).
 			Pluck("project_roles.project_id", &roleIDs).Error; err != nil {
 			return nil, false, err
 		}
