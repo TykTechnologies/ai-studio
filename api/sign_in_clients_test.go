@@ -238,6 +238,20 @@ func TestSignInClients_ApprovalBindsProject(t *testing.T) {
 		assert.Equal(t, models.AgentTypeClaudeCode, d.AgentType)
 		assert.Empty(t, d.Projects)
 		assert.False(t, d.ProjectRequired)
+		listed := func(d DeviceDetailsResponse) []uint {
+			var ids []uint
+			for _, a := range d.Apps {
+				ids = append(ids, a.ID)
+			}
+			return ids
+		}
+		require.Contains(t, listed(d), f.appID)
+		// zcgh: a sign-in's device page offers no agent's App.
+		require.NoError(t, f.db.Model(&models.App{}).Where("id = ?", f.appID).UpdateColumns(map[string]any{
+			"kind": models.AppKindAgent, "agent_status": models.AgentStatusActive}).Error)
+		assert.NotContains(t, listed(details(uc)), f.appID)
+		require.NoError(t, f.db.Model(&models.App{}).Where("id = ?", f.appID).UpdateColumns(map[string]any{
+			"kind": models.AppKindApp, "agent_status": ""}).Error)
 		code, body := approve(uc, nil)
 		require.Equal(t, http.StatusNoContent, code, body)
 		assert.Nil(t, bound().ProjectID)
@@ -439,6 +453,24 @@ func TestSignInClients_CodexAuthorizationCode(t *testing.T) {
 	assert.True(t, details.ProjectRequired)
 	assert.Len(t, details.Projects, 2)
 	require.NotEmpty(t, details.AvailableApps)
+	listed := func() []uint {
+		w := performOAuthRequest(f.router, "GET", "/oauth/consent_details?auth_req_id="+url.QueryEscape(reqID), nil, nil)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var d ConsentDetailsResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &d))
+		var ids []uint
+		for _, a := range d.AvailableApps {
+			ids = append(ids, a.ID)
+		}
+		return ids
+	}
+	require.Contains(t, listed(), f.appID)
+	// zcgh: an agent's App is not offered for a sign-in.
+	require.NoError(t, f.db.Model(&models.App{}).Where("id = ?", f.appID).UpdateColumns(map[string]any{
+		"kind": models.AppKindAgent, "agent_status": models.AgentStatusActive}).Error)
+	assert.NotContains(t, listed(), f.appID)
+	require.NoError(t, f.db.Model(&models.App{}).Where("id = ?", f.appID).UpdateColumns(map[string]any{
+		"kind": models.AppKindApp, "agent_status": ""}).Error)
 
 	submit := func(reqID string, projectID *uint) *url.URL {
 		in := map[string]any{"auth_req_id": reqID, "decision": "approved"}
@@ -735,5 +767,16 @@ func TestSignInClients_ApprovalUsesTheProjectsApp(t *testing.T) {
 		code, body, dc := deviceApprove(t, &f.appID, nil)
 		require.Equal(t, http.StatusNoContent, code, body)
 		assert.Equal(t, f.appID, tokenApp(t, dc))
+
+		// zcgh: the user's own standalone agent App is refused.
+		require.NoError(t, f.db.Model(&models.App{}).Where("id = ?", f.appID).UpdateColumns(map[string]any{
+			"kind": models.AppKindAgent, "owner_type": models.AppOwnerUser, "agent_status": models.AgentStatusActive}).Error)
+		t.Cleanup(func() {
+			require.NoError(t, f.db.Model(&models.App{}).Where("id = ?", f.appID).UpdateColumns(map[string]any{
+				"kind": models.AppKindApp, "owner_type": models.AppOwnerUser, "agent_status": ""}).Error)
+		})
+		code, body, _ = deviceApprove(t, &f.appID, nil)
+		assert.Equal(t, http.StatusBadRequest, code)
+		assert.Contains(t, body, models.ErrSignInAgentApp.Error())
 	})
 }

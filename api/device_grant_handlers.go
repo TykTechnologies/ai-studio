@@ -262,11 +262,13 @@ func (a *API) handleDeviceDetails(c *gin.Context) {
 	}
 	a.authThrottle.giveBack(c, checks...)
 
+	signIn := false
 	resp := DeviceDetailsResponse{ClientID: row.ClientID, Scope: row.Scope, ExpiresAt: row.ExpiresAt, Apps: []DeviceApp{}, SelfRegistered: true}
 	if client, err := services.NewOAuthClientService(a.config.DB).GetClient(row.ClientID); err == nil {
 		resp.ClientName = client.ClientName
 		resp.SelfRegistered = client.SelfRegistered
 		if client.IsSignInClient() {
+			signIn = true
 			projects, err := models.SignInProjectsOfUser(a.config.DB, user.ID)
 			if err != nil {
 				jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Could not list your projects")
@@ -285,7 +287,7 @@ func (a *API) handleDeviceDetails(c *gin.Context) {
 		return
 	}
 	for _, app := range apps {
-		if app.IsActive && app.Credential.Active {
+		if models.ApprovalOffersApp(&app, signIn) {
 			resp.Apps = append(resp.Apps, DeviceApp{ID: app.ID, Name: app.Name, Description: app.Description})
 		}
 	}
@@ -399,7 +401,8 @@ func (a *API) answerGrantAppCheck(c *gin.Context, appID, userID uint) error {
 // approval's App (as against failing to look it up).
 func isSignInAppError(err error) bool {
 	return errors.Is(err, models.ErrSignInProjectApp) || errors.Is(err, models.ErrSignInAppNotProjects) ||
-		errors.Is(err, models.ErrSignInAppRequired) || errors.Is(err, models.ErrSignInMemberApp)
+		errors.Is(err, models.ErrSignInAppRequired) || errors.Is(err, models.ErrSignInMemberApp) ||
+		errors.Is(err, models.ErrSignInAgentApp)
 }
 
 func (a *API) deviceCodeError(c *gin.Context, err error) {

@@ -55,6 +55,26 @@ func TestOAuthTokenAppRefusal(t *testing.T) {
 	assert.NotEmpty(t, studio.oauthTokenAppRefusal(consented, projectAgent), "the project's App, not its creator's")
 }
 
+// zcgh: a sign-in token is refused on an agent's App. A Microgateway's
+// App carries no kind, so AuthHooks.AgentApp (its agent registry) says
+// which Apps are agents'; where the App's kind says so, SignInAppRefusal
+// answers alone.
+func TestOAuthTokenAppRefusal_SignInOnAgentApp(t *testing.T) {
+	edgeApp := &models.App{ID: 7, UserID: 1} // no kind, as on an edge
+	signIn := &models.AccessToken{UserID: 1, ClientID: "c", SignInBinding: models.SignInBinding{AgentType: models.AgentTypeClaudeCode}}
+	consented := &models.AccessToken{UserID: 1, ClientID: "c"}
+
+	edge := &CredentialValidator{}
+	edge.SetAuthHooks(&AuthHooks{AgentApp: func(appID uint) bool { return appID == 7 }})
+	assert.Equal(t, models.SignInAgentAppRefusal, edge.oauthTokenAppRefusal(signIn, edgeApp), "an agent's App by the registry")
+	assert.Empty(t, edge.oauthTokenAppRefusal(signIn, &models.App{ID: 5, UserID: 1}), "an App the registry does not hold")
+	assert.Empty(t, edge.oauthTokenAppRefusal(consented, edgeApp), "not a sign-in token: an MCP token for an agent App the user owns")
+
+	studio := &CredentialValidator{}
+	assert.Empty(t, studio.oauthTokenAppRefusal(signIn, edgeApp), "no hook, no kind: nothing says agent")
+	assert.Equal(t, models.SignInAgentAppRefusal, studio.oauthTokenAppRefusal(signIn, &models.App{ID: 7, UserID: 1, Kind: models.AppKindAgent}), "the App's own kind")
+}
+
 // TAS-84 znqr.39, through the credential validator: user A's ID-JAG token
 // for user B's App, made an Agent and bound to the token's client, reaches
 // that App's tool where the gateway knows the binding, and the request's

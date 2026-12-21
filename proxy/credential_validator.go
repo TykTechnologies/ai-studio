@@ -486,7 +486,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					// tokens on LLM routes (znqr.33).
 					log.Debug().Ctx(r.Context()).Str("path", r.URL.Path).
 						Msg("OAuth token presented on a path other than a tool's MCP transport")
-					respondWithError(w, http.StatusUnauthorized, "Invalid or expired bearer token", nil, true)
+					respondWithError(w, http.StatusUnauthorized, invalidBearerMessage, nil, true)
 					return
 				}
 
@@ -585,7 +585,15 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 						Uint("app_id", app.ID).
 						Uint("app_user_id", app.UserID).
 						Msg("OAuth token rejected: " + reason)
-					respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
+					msg := "invalid credential"
+					if accessToken.SignInBinding.IsSet() {
+						// A sign-in token refused for its App (znqr.171,
+						// zcgh) gets the answer it gets when the hub
+						// refuses it and this gateway never holds it: the
+						// client signs in again, for an App it may use.
+						msg = invalidBearerMessage
+					}
+					respondWithError(w, http.StatusUnauthorized, msg, nil, true)
 					return
 				}
 
@@ -736,7 +744,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 			}
 
 			// Both OAuth token and app secret lookups failed
-			respondWithError(w, http.StatusUnauthorized, "Invalid or expired bearer token", nil, true)
+			respondWithError(w, http.StatusUnauthorized, invalidBearerMessage, nil, true)
 			return
 		}
 
@@ -938,6 +946,11 @@ func agentAppRefusal(app *models.App) *authidentity.Error {
 	return authidentity.NewError(authidentity.ErrAgentSuspended, fmt.Sprintf("agent_suspended: app %d", app.ID))
 }
 
+// invalidBearerMessage is the answer for a bearer token this gateway does
+// not accept: one it does not hold (the hub refused it, or it never
+// existed), or a sign-in token refused for its App.
+const invalidBearerMessage = "Invalid or expired bearer token"
+
 // apiKeyInvalid is the answer for a key that does not authenticate.
 var apiKeyInvalid = &apiKeyDenial{status: http.StatusUnauthorized, message: "Invalid API key or insufficient permissions."}
 
@@ -1115,8 +1128,16 @@ func (cv *CredentialValidator) oauthTokenAppRefusal(token *models.AccessToken, a
 			return "bound app is not owned by the token's user"
 		}
 		// A sign-in token is valid only for the App its binding's project
-		// gives it (znqr.171): the hub checks the same.
-		return models.SignInAppRefusal(token, app)
+		// gives it (znqr.171), never an agent's (zcgh): the hub checks the
+		// same. A Microgateway's App carries no kind: its agent registry
+		// says whether it is an agent's.
+		if reason := models.SignInAppRefusal(token, app); reason != "" {
+			return reason
+		}
+		if token.SignInBinding.IsSet() && cv.authHooks != nil && cv.authHooks.AgentApp != nil && cv.authHooks.AgentApp(app.ID) {
+			return models.SignInAgentAppRefusal
+		}
+		return ""
 	case models.AccessTokenGrantIDJAG:
 		if cv.authHooks == nil || cv.authHooks.OAuthClientAgent == nil {
 			return "ID-JAG tokens are accepted on Microgateways only"

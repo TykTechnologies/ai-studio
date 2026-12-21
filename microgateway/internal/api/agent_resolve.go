@@ -42,6 +42,13 @@ func agentAppRefusal(registry *agentregistry.Registry, appID uint) *authidentity
 	return nil
 }
 
+// newAgentAppHook is the gateway's AuthHooks.AgentApp (zcgh): whether the
+// agent registry of the snapshot last applied holds the App, as the
+// gateway's Apps carry no kind. A sign-in token is refused on it.
+func newAgentAppHook(registry func() *agentregistry.Registry) func(appID uint) bool {
+	return func(appID uint) bool { return registry().Agent(appID) != nil }
+}
+
 // newOAuthClientAgentHook is the gateway's AuthHooks.OAuthClientAgent
 // (TAS-84 znqr.39): the Agent App an oauth_client binding of the snapshot
 // last applied names. An ID-JAG token is valid for that App only, so

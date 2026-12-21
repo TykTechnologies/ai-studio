@@ -71,6 +71,12 @@ type AuthHooks struct {
 	// the Microgateway sets it, from its agent registry; where it is nil,
 	// ID-JAG tokens are refused.
 	OAuthClientAgent func(clientID string) (appID uint, ok bool)
+
+	// AgentApp reports whether the App is an agent's, for a gateway whose
+	// Apps carry no kind: a sign-in token is refused on an agent's App
+	// (models.SignInAppRefusal; zcgh). Only the Microgateway sets it, from
+	// its agent registry; where it is nil, the App's own kind answers.
+	AgentApp func(appID uint) bool
 }
 
 // Kinds of endpoint an auth plugin can be attached to (AuthTarget.Kind).

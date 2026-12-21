@@ -110,6 +110,27 @@ func TestResolveAgentHook(t *testing.T) {
 	})
 }
 
+// zcgh: the AgentApp hook says which Apps the agent registry holds,
+// whatever their status, so a sign-in token is refused on them.
+func TestAgentAppHook(t *testing.T) {
+	reg := agentregistry.New([]*pb.AgentAppConfig{
+		{AppId: 20, Status: models.AgentStatusActive},
+		{AppId: 22, Status: models.AgentStatusSuspended},
+	})
+	hook := newAgentAppHook(func() *agentregistry.Registry { return reg })
+	assert.True(t, hook(20))
+	assert.True(t, hook(22))
+	assert.False(t, hook(5))
+	assert.False(t, newAgentAppHook(func() *agentregistry.Registry { return nil })(20), "no snapshot applied yet")
+}
+
+// The gateway's auth hooks carry the AgentApp hook (zcgh): without it the
+// shared credential validator never learns an App is an agent's.
+func TestCreateAuthHooks_SetsAgentApp(t *testing.T) {
+	hooks := CreateAuthHooks(&services.ServiceContainer{}, nil)
+	require.NotNil(t, hooks.AgentApp)
+}
+
 // znqr.39: the OAuthClientAgent hook names the Agent App an oauth_client
 // binding of the registry names, so an ID-JAG token is valid for that App
 // only; an unbound client has none.
