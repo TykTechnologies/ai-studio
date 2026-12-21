@@ -160,7 +160,8 @@ func accessTokenAppRefusal(db *gorm.DB, token *models.AccessToken, app *models.A
 		if !app.OwnedBy(token.UserID) {
 			return "the access token's app is not owned by its user", nil
 		}
-		return "", nil
+		// The edge's credential validator applies the same (znqr.171).
+		return models.SignInAppRefusal(token, app), nil
 	case models.AccessTokenGrantIDJAG:
 		agent, err := models.OAuthClientAgentApp(db, token.ClientID)
 		if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && agent.ID != app.ID) {

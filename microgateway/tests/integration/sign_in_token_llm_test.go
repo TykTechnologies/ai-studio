@@ -104,3 +104,49 @@ func TestEdge_SignInTokenOnLLMRoutes(t *testing.T) {
 	status, body = gatewayPost(t, llm, signInToken, chat)
 	assert.Equal(t, http.StatusUnauthorized, status, "the revoked token: %s", body)
 }
+
+// TAS-84 znqr.171: the edge checks a sign-in token's project binding
+// against the App as the hub does: bound to a project, only its user's
+// member App there; bound to none, never a member App.
+func TestEdge_SignInTokenProjectBinding(t *testing.T) {
+	const (
+		project         = 9
+		onMemberApp     = "mcpat_5170000000000000000000000000000000000000000000000000000000000001"
+		onStandaloneApp = "mcpat_5170000000000000000000000000000000000000000000000000000000000002"
+		noProjectMember = "mcpat_5170000000000000000000000000000000000000000000000000000000000003"
+		onAgentApp      = "mcpat_5170000000000000000000000000000000000000000000000000000000000004"
+	)
+	clientID := models.SignInClientID(models.AgentTypeClaudeCode)
+	baseURL, _ := setupTrafficTestSeeded(t, config.GatewayConfig{}, func(d *gorm.DB, llm *mgwdb.LLM, app *mgwdb.App) {
+		require.NoError(t, d.Model(app).Update("user_id", signInUserID).Error)
+		member := &mgwdb.App{Name: "Member App", IsActive: true, UserID: signInUserID, ProjectID: project, ProjectCode: "P9", ManagedByProject: true}
+		require.NoError(t, d.Create(member).Error)
+		require.NoError(t, d.Create(&mgwdb.AppLLM{AppID: member.ID, LLMID: llm.ID, IsActive: true}).Error)
+		require.NoError(t, d.Create(&mgwdb.OAuthClientEdge{ClientID: clientID, ClientSecret: "x", ClientName: "Claude Code", UserID: signInUserID, Scope: "llm"}).Error)
+		token := func(raw string, appID, projectID uint) {
+			require.NoError(t, d.Create(&mgwdb.AccessTokenEdge{TokenHash: edgeTokenHash(raw), TokenEncrypted: "x", ClientID: clientID,
+				UserID: signInUserID, AppID: appID, Scope: "llm", ExpiresAt: time.Now().Add(time.Hour),
+				SignIn: mgwdb.SignInBindingEdge{AgentType: models.AgentTypeClaudeCode, ProjectID: projectID}}).Error)
+		}
+		token(onMemberApp, member.ID, project)
+		token(onStandaloneApp, app.ID, project)
+		token(noProjectMember, member.ID, 0)
+		// An agent's member App in the same project, as the hub ships it:
+		// its project owns it, so it has no owner user here.
+		agent := &mgwdb.App{Name: "Agent member App", IsActive: true, ProjectID: project, ProjectCode: "P9", ManagedByProject: true}
+		require.NoError(t, d.Create(agent).Error)
+		require.NoError(t, d.Create(&mgwdb.AppLLM{AppID: agent.ID, LLMID: llm.ID, IsActive: true}).Error)
+		token(onAgentApp, agent.ID, project)
+	})
+	const chat = `{"model":"gpt-4","messages":[{"role":"user","content":"hi"}]}`
+	llm := baseURL + "/llm/call/mock-openai/v1/chat/completions"
+
+	status, body := gatewayPost(t, llm, onMemberApp, chat)
+	assert.Equal(t, http.StatusOK, status, "its project's member App: %s", body)
+	status, body = gatewayPost(t, llm, onStandaloneApp, chat)
+	assert.Equal(t, http.StatusUnauthorized, status, "a project-bound token on a standalone App: %s", body)
+	status, body = gatewayPost(t, llm, noProjectMember, chat)
+	assert.Equal(t, http.StatusUnauthorized, status, "a token bound to no project on a member App: %s", body)
+	status, body = gatewayPost(t, llm, onAgentApp, chat)
+	assert.Equal(t, http.StatusUnauthorized, status, "a project-bound token on an agent's member App there: %s", body)
+}

@@ -638,6 +638,35 @@ func TestHandleSubmitConsent_Approved(t *testing.T) {
 	require.Contains(t, location, "code=")
 }
 
+// Consent refuses an App the token endpoint would refuse at redemption
+// (checkOAuthGrantApp): an inactive App gets no code.
+func TestHandleSubmitConsent_InactiveApp(t *testing.T) {
+	apiInstance, router, _, _, _, _, mockAuthSvc := setupTestAPIWithMocks(t)
+	testDB := apiInstance.config.DB
+	currentUser := ensureUserInDB(t, testDB, testUserGlobal)
+	mockAuthSvc.SimulateAuthenticatedUser = currentUser
+	mockAuthSvc.SimulateAuthError = nil
+
+	tool := &models.Tool{Name: "Inactive Consent Tool", ToolType: models.ToolTypeREST, PrivacyScore: 5}
+	require.NoError(t, testDB.Create(tool).Error)
+	app, err := services.NewService(testDB).CreateApp("Inactive Consent App", "", currentUser.ID, []uint{}, []uint{}, []uint{tool.ID}, nil, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, testDB.Model(&models.Credential{}).Where("id = ?", app.CredentialID).Update("active", true).Error)
+	require.NoError(t, testDB.Model(&models.App{}).Where("id = ?", app.ID).Update("is_active", false).Error)
+
+	client, _, _ := services.NewOAuthClientService(testDB).CreateClient("InactiveConsentClient", []string{"https://client.inactive.com/cb"}, &currentUser.ID, "mcp")
+	pendingReq, _ := services.NewPendingAuthRequestService(testDB).StorePendingAuthRequest(services.StorePendingAuthRequestArgs{
+		ClientID: client.ClientID, UserID: currentUser.ID, RedirectURI: "https://client.inactive.com/cb", State: "s1",
+		Scope: "mcp", ExpiresIn: 5 * time.Minute, CodeChallenge: "ch", CodeChallengeMethod: "S256",
+	})
+	w := performOAuthRequest(router, "POST", "/oauth/submit_consent", SubmitConsentInput{AuthRequestID: pendingReq.ID, Decision: "approved", SelectedAppID: app.ID}, nil)
+	require.Equal(t, http.StatusFound, w.Code)
+	location := w.Header().Get("Location")
+	require.Contains(t, location, "error=invalid_request")
+	require.Contains(t, location, "inactive")
+	require.NotContains(t, location, "code=")
+}
+
 func TestHandleSubmitConsent_Denied(t *testing.T) {
 	apiInstance, router, _, _, _, _, mockAuthSvc := setupTestAPIWithMocks(t)
 	testDB := apiInstance.config.DB

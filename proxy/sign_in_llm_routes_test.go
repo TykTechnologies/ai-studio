@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -346,4 +347,70 @@ func TestSignInToken_AnthropicRoute(t *testing.T) {
 	mu.Lock()
 	assert.Equal(t, []uint{h.app.ID}, calls)
 	mu.Unlock()
+}
+
+// TAS-84 znqr.171 (R13): a sign-in token reaches only the App its binding
+// gives it: bound to a project, its user's member App there; bound to
+// none, a standalone App. The four cases, on a Microgateway's validator
+// (the hub refuses the same, grpc TestControlServer_SignInTokenApps).
+func TestSignInToken_ProjectBindingSelectsTheApp(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	h.proxy.credValidator.signInTokensOnLLMRoutes = true
+	require.NoError(t, models.EnsureSignInClients(h.db))
+	service := services.NewService(h.db)
+
+	project := func(name string) uint {
+		p := models.Project{Name: name, BudgetCode: strings.ToUpper(name), Status: models.ProjectStatusActive}
+		require.NoError(t, h.db.Create(&p).Error)
+		return p.ID
+	}
+	memberApp := func(name string, projectID uint) uint {
+		app, err := service.CreateApp(name, "", h.app.UserID, nil, []uint{h.primary.ID}, nil, nil, nil, nil)
+		require.NoError(t, err)
+		require.NoError(t, h.db.Model(&models.App{}).Where("id = ?", app.ID).UpdateColumns(map[string]any{
+			"managed_by_project": true, "project_id": projectID, "kind": models.AppKindProjectMember}).Error)
+		return app.ID
+	}
+	n := 0
+	token := func(appID uint, projectID *uint) string {
+		n++
+		raw := fmt.Sprintf("%s%064x", services.AccessTokenPrefix, n)
+		require.NoError(t, h.db.Create(&models.AccessToken{Token: models.HashOAuthSecret(raw), ClientID: models.SignInClientID(models.AgentTypeClaudeCode),
+			UserID: h.app.UserID, Scope: oauthscope.LLM, ExpiresAt: time.Now().Add(time.Hour), AppID: &appID,
+			SignInBinding: models.SignInBinding{AgentType: models.AgentTypeClaudeCode, ProjectID: projectID}}).Error)
+		return raw
+	}
+	agentApp := func(name string, projectID uint, owner string) uint {
+		id := memberApp(name, projectID)
+		require.NoError(t, h.db.Model(&models.App{}).Where("id = ?", id).UpdateColumns(map[string]any{
+			"kind": models.AppKindAgent, "owner_type": owner, "agent_type": models.AgentTypeClaudeCode,
+			"agent_status": models.AgentStatusActive}).Error)
+		return id
+	}
+	alpha, beta := project("alpha"), project("beta")
+	alphaApp, betaApp := memberApp("alpha app", alpha), memberApp("beta app", beta)
+	// An agent's member App in alpha (its project owns it), and an agent
+	// App in alpha that names the user as owner: neither is the user's.
+	alphaAgent := agentApp("alpha agent", alpha, models.AppOwnerProject)
+	alphaUserAgent := agentApp("alpha user agent", alpha, models.AppOwnerUser)
+	const path = "/llm/call/primary/v1/chat/completions"
+
+	for _, c := range []struct {
+		name    string
+		app     uint
+		project *uint
+		want    int
+	}{
+		{"bound to a project, its member App", alphaApp, &alpha, http.StatusOK},
+		{"bound to a project, another project's member App", betaApp, &alpha, http.StatusUnauthorized},
+		{"bound to a project, a standalone App", h.app.ID, &alpha, http.StatusUnauthorized},
+		{"bound to a project, an agent's member App there", alphaAgent, &alpha, http.StatusUnauthorized},
+		{"bound to a project, an agent App there", alphaUserAgent, &alpha, http.StatusUnauthorized},
+		{"bound to no project, a member App", alphaApp, nil, http.StatusUnauthorized},
+		{"bound to no project, a standalone App", h.app.ID, nil, http.StatusOK},
+	} {
+		resp, body := h.post(path, failoverChatBody, signInBearer(token(c.app, c.project))...)
+		assert.Equal(t, c.want, resp.StatusCode, "%s: %s", c.name, body)
+	}
 }

@@ -318,3 +318,92 @@ func IsSignInProjectMember(db *gorm.DB, userID, projectID uint) (bool, error) {
 	}
 	return n > 0, nil
 }
+
+// SignInAppRefusal says why a sign-in token (a token with a SignInBinding,
+// znqr.32) may not be used as app, or "" (TAS-84 znqr.171, R13). The App
+// is fixed when the token is issued: a token bound to a project is valid
+// only for its user's own member App in that project (not an agent's
+// App, managed by the project, in exactly that project), and a token bound
+// to none only for a standalone App of its user, never a member App. It is
+// self-contained: the App's ownership is checked here, for both. The hub's
+// ValidateAccessToken and snapshot and every gateway's credential
+// validator apply it. An edge does not sync App kinds, but an
+// agent member App is always its project's (OwnerType project), which an
+// edge sees as no owner: OwnedBy refuses it there. Any other token gets "".
+func SignInAppRefusal(token *AccessToken, app *App) string {
+	if token == nil || !token.SignInBinding.IsSet() {
+		return ""
+	}
+	if app == nil {
+		return "the sign-in token has no app"
+	}
+	if !app.OwnedBy(token.UserID) {
+		return "the sign-in token's app is not owned by its user"
+	}
+	if p := token.ProjectID; p != nil {
+		if app.IsAgent() || !app.ManagedByProject || app.ProjectID == nil || *app.ProjectID != *p {
+			return "the sign-in token's app is not its user's member app in the token's project"
+		}
+		return ""
+	}
+	if app.ManagedByProject {
+		return "a sign-in token bound to no project may not use a project member app"
+	}
+	return ""
+}
+
+// ErrSignInProjectApp: the sign-in is bound to a project, but the user has
+// no member App there to bind it to.
+var ErrSignInProjectApp = errors.New("your App in this project is not available; ask the project's administrator")
+
+// ErrSignInAppNotProjects: the approval named an App other than the
+// user's member App in the sign-in's project. The App is not chosen when a
+// project is bound (znqr.171).
+var ErrSignInAppNotProjects = errors.New("this sign-in is bound to a project: it uses your App in that project, so choose no App")
+
+// ErrSignInAppRequired: a sign-in bound to no project needs an App.
+var ErrSignInAppRequired = errors.New("choose the App this sign-in is for")
+
+// ErrSignInMemberApp: a sign-in bound to no project named a project member
+// App.
+var ErrSignInMemberApp = errors.New("a project App can only be used by a sign-in bound to its project")
+
+// SignInApp is the App a sign-in through a sign-in client binds to, given
+// the project it resolved to (ResolveSignInProject) and the App the
+// approval named (0 for none) (TAS-84 znqr.171, R13). With a project, it
+// is the user's active member App there: a different App named is
+// ErrSignInAppNotProjects. Without one, it is the App named, which must
+// not be a member App. The caller still checks the App is the user's,
+// active, with an active key; the gateways check the same binding
+// (SignInAppRefusal).
+func SignInApp(db *gorm.DB, userID uint, projectID *uint, requested uint) (uint, error) {
+	if projectID == nil {
+		if requested == 0 {
+			return 0, ErrSignInAppRequired
+		}
+		var app App
+		if err := db.Select("id", "managed_by_project").Take(&app, requested).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return requested, nil // the caller's App check answers it
+			}
+			return 0, fmt.Errorf("load app %d: %w", requested, err)
+		}
+		if app.ManagedByProject {
+			return 0, ErrSignInMemberApp
+		}
+		return requested, nil
+	}
+	var m ProjectMember
+	err := db.Where("kind = ? AND user_id = ? AND project_id = ? AND status = ? AND app_id IS NOT NULL", ProjectMemberKindUser, userID, *projectID, ProjectMemberActive).
+		Take(&m).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, ErrSignInProjectApp
+	}
+	if err != nil {
+		return 0, fmt.Errorf("find the member app of user %d in project %d: %w", userID, *projectID, err)
+	}
+	if requested != 0 && requested != *m.AppID {
+		return 0, ErrSignInAppNotProjects
+	}
+	return *m.AppID, nil
+}

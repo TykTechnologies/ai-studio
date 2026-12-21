@@ -11,6 +11,15 @@ export const initialSignInProject = (details) => {
   return def ? def : '';
 };
 
+// signInProjectBound reports whether a sign-in will be bound to a project:
+// a coding agent's sign-in by a user with projects. Its App is then the
+// user's App in that project (znqr.171): the page shows no App choice and
+// sends no App, which the server would refuse.
+export const signInProjectBound = (agentType, projects) =>
+  Boolean(agentType) && Array.isArray(projects) && projects.length > 0;
+
+export const PROJECT_APP_TEXT = 'This sign-in uses your App in the project below.';
+
 function SignInProjectSelect({ projects, value, onChange, required }) {
   if (!projects || projects.length === 0) return null;
   return (

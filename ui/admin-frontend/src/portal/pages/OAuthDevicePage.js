@@ -5,7 +5,7 @@ import pubClient from '../../admin/utils/pubClient';
 import AuthLayout from './AuthLayout';
 import { PrimaryButton, DangerOutlineButton } from '../../admin/styles/sharedStyles';
 import { FormLabel, FormText, StyledTextField } from '../styles/authStyles';
-import SignInProjectSelect, { initialSignInProject } from '../components/SignInProjectSelect';
+import SignInProjectSelect, { initialSignInProject, signInProjectBound, PROJECT_APP_TEXT } from '../components/SignInProjectSelect';
 
 // The verification page of the device authorization grant (RFC 8628): the
 // user enters the code a command-line tool showed them (or arrives with it
@@ -56,11 +56,14 @@ function OAuthDevicePage() {
     setBusy(true);
     setError('');
     try {
-      const body = {
-        user_code: code,
-        decision,
-        app_id: decision === 'approve' ? appId : 0,
-      };
+      const body = { user_code: code, decision };
+      // A project-bound sign-in uses the user's App in the project: no App
+      // is sent (the server refuses a different one).
+      if (decision !== 'approve') {
+        body.app_id = 0;
+      } else if (!signInProjectBound(details?.agent_type, details?.projects)) {
+        body.app_id = appId;
+      }
       if (decision === 'approve' && projectId) body.project_id = projectId;
       await pubClient.post('/auth/device_decision', body);
       setDone(decision);
@@ -124,6 +127,7 @@ function OAuthDevicePage() {
   }
 
   const apps = details.apps || [];
+  const projectBound = signInProjectBound(details.agent_type, details.projects);
   return (
     <AuthLayout>
       <Typography variant="headingXLarge" component="h1" gutterBottom align="center" color="text.primary">
@@ -158,7 +162,9 @@ function OAuthDevicePage() {
         If someone sent you this link or code, deny.
       </Alert>
 
-      {apps.length === 0 ? (
+      {projectBound ? (
+        <FormText sx={{ mb: 2 }} data-testid="device-project-app">{PROJECT_APP_TEXT}</FormText>
+      ) : apps.length === 0 ? (
         <Alert severity="warning" sx={{ mb: 2 }}>
           You have no active App to give access to. Create an App first, or deny this request.
         </Alert>
@@ -196,7 +202,7 @@ function OAuthDevicePage() {
         <DangerOutlineButton onClick={() => decide('deny')} sx={{ flex: 1 }} disabled={busy}>
           Deny
         </DangerOutlineButton>
-        <PrimaryButton onClick={() => decide('approve')} sx={{ flex: 1 }} disabled={busy || !appId || (details.project_required && !projectId)}>
+        <PrimaryButton onClick={() => decide('approve')} sx={{ flex: 1 }} disabled={busy || (!projectBound && !appId) || (details.project_required && !projectId)}>
           Allow
         </PrimaryButton>
       </Box>

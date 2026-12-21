@@ -1077,7 +1077,9 @@ func (cv *CredentialValidator) oauthTokenAppRefusal(token *models.AccessToken, a
 		if !app.OwnedBy(token.UserID) {
 			return "bound app is not owned by the token's user"
 		}
-		return ""
+		// A sign-in token is valid only for the App its binding's project
+		// gives it (znqr.171): the hub checks the same.
+		return models.SignInAppRefusal(token, app)
 	case models.AccessTokenGrantIDJAG:
 		if cv.authHooks == nil || cv.authHooks.OAuthClientAgent == nil {
 			return "ID-JAG tokens are accepted on Microgateways only"

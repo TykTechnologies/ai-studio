@@ -7,7 +7,7 @@ import AuthLayout from './AuthLayout';
 import { PrimaryButton, DangerOutlineButton } from '../../admin/styles/sharedStyles';
 import { FormLabel, FormText, StyledTextField } from '../styles/authStyles';
 import { withBase } from '../../runtimeConfig';
-import SignInProjectSelect, { initialSignInProject } from '../components/SignInProjectSelect';
+import SignInProjectSelect, { initialSignInProject, signInProjectBound, PROJECT_APP_TEXT } from '../components/SignInProjectSelect';
 
 // Why a redirect target deserves a second look: anything on this machine,
 // or any app that claims the scheme, receives the access.
@@ -58,6 +58,7 @@ function OAuthConsentPage() {
         setNoAppsMessage(response.data.no_apps_message || '');
         if (response.data.agent_type) {
           setSignIn({
+            agentType: response.data.agent_type,
             projects: response.data.projects || [],
             required: Boolean(response.data.project_required),
           });
@@ -87,8 +88,11 @@ function OAuthConsentPage() {
   const handleSubmitConsent = async (decision) => {
     setLoading(true);
     
-    // Always validate app selection for OAuth flows
-    if (decision === 'approved' && !selectedAppId) {
+    // A project-bound sign-in uses the user's App in the project, so no App
+    // is chosen or sent (the server refuses a different one); every other
+    // OAuth approval needs one.
+    const projectBound = signInProjectBound(signIn?.agentType, signIn?.projects);
+    if (decision === 'approved' && !projectBound && !selectedAppId) {
       setError('Please select an app for OAuth access.');
       setLoading(false);
       return;
@@ -115,7 +119,7 @@ function OAuthConsentPage() {
     form.appendChild(decisionField);
     
     // Add selected app ID for OAuth flows
-    if (decision === 'approved' && selectedAppId) {
+    if (decision === 'approved' && !projectBound && selectedAppId) {
       const appIdField = document.createElement('input');
       appIdField.type = 'hidden';
       appIdField.name = 'selected_app_id';
@@ -181,7 +185,8 @@ function OAuthConsentPage() {
     );
   }
 
-  const canApprove = (selectedAppId || availableApps.length === 0) && !(signIn?.required && !projectId);
+  const projectBound = signInProjectBound(signIn?.agentType, signIn?.projects);
+  const canApprove = (projectBound || selectedAppId || availableApps.length === 0) && !(signIn?.required && !projectId);
 
   return (
     <AuthLayout>
@@ -237,6 +242,9 @@ function OAuthConsentPage() {
         </Box>
       )}
 
+      {projectBound ? (
+        <FormText sx={{ mb: 2 }} data-testid="oauth-consent-project-app">{PROJECT_APP_TEXT}</FormText>
+      ) : (
       <Box mb={2}>
         <FormLabel component="label">
           App Selection
@@ -325,6 +333,7 @@ function OAuthConsentPage() {
           </>
         )}
       </Box>
+      )}
 
       {signIn && (
         <SignInProjectSelect

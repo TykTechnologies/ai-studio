@@ -192,11 +192,12 @@ func TestSignInClients_ApprovalBindsProject(t *testing.T) {
 	f := newDeviceFixture(t)
 
 	newProject := func(name string, member bool) uint {
+		if member {
+			id, _ := f.joinProject(t, name)
+			return id
+		}
 		p := models.Project{Name: name, BudgetCode: strings.ToUpper(name), Status: models.ProjectStatusActive}
 		require.NoError(t, f.db.Create(&p).Error)
-		if member {
-			require.NoError(t, f.db.Create(&models.ProjectMember{ProjectID: p.ID, UserID: f.user.ID, Status: models.ProjectMemberActive}).Error)
-		}
 		return p.ID
 	}
 	details := func(userCode string) DeviceDetailsResponse {
@@ -206,8 +207,14 @@ func TestSignInClients_ApprovalBindsProject(t *testing.T) {
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &d))
 		return d
 	}
+	// A user with projects chooses no App: the project's gives it.
 	approve := func(userCode string, projectID *uint) (int, string) {
-		in := map[string]any{"user_code": userCode, "decision": "approve", "app_id": f.appID}
+		in := map[string]any{"user_code": userCode, "decision": "approve"}
+		var n int64
+		require.NoError(t, f.db.Model(&models.ProjectMember{}).Where("user_id = ?", f.user.ID).Count(&n).Error)
+		if n == 0 {
+			in["app_id"] = f.appID
+		}
 		if projectID != nil {
 			in["project_id"] = *projectID
 		}
@@ -284,6 +291,30 @@ func TestSignInClients_ApprovalBindsProject(t *testing.T) {
 	})
 }
 
+// joinProject makes the fixture's user an active member of a new active
+// project, with the member App a project gives its member (znqr.171): a
+// sign-in bound to the project uses it. It returns the project and the App.
+func (f *deviceFixture) joinProject(t *testing.T, name string) (uint, uint) {
+	t.Helper()
+	p := models.Project{Name: name, BudgetCode: strings.ToUpper(name), Status: models.ProjectStatusActive}
+	require.NoError(t, f.db.Create(&p).Error)
+	app := f.memberApp(t, name+" member app", p.ID)
+	require.NoError(t, f.db.Create(&models.ProjectMember{ProjectID: p.ID, UserID: f.user.ID, Status: models.ProjectMemberActive, AppID: &app}).Error)
+	return p.ID, app
+}
+
+// memberApp is an active member App of projectID owned by the fixture's
+// user, with an active key.
+func (f *deviceFixture) memberApp(t *testing.T, name string, projectID uint) uint {
+	t.Helper()
+	app, err := services.NewService(f.db).CreateApp(name, "", f.user.ID, nil, nil, nil, nil, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, f.db.Model(&models.Credential{}).Where("id = ?", app.CredentialID).Update("active", true).Error)
+	require.NoError(t, f.db.Model(&models.App{}).Where("id = ?", app.ID).UpdateColumns(map[string]any{
+		"managed_by_project": true, "project_id": projectID, "kind": models.AppKindProjectMember}).Error)
+	return app.ID
+}
+
 func (f *deviceFixture) postForm(path string, form url.Values) (int, string) {
 	w := performOAuthRequest(f.router, "POST", path, form.Encode(), map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
 	return w.Code, w.Body.String()
@@ -301,9 +332,9 @@ func (f *deviceFixture) accessRow(t *testing.T, value string) models.AccessToken
 func TestSignInClients_ClaudeCodeFlow(t *testing.T) {
 	withDeviceGrant(t, true)
 	f := newDeviceFixture(t)
-	p := models.Project{Name: "alpha", BudgetCode: "ALPHA", Status: models.ProjectStatusActive}
-	require.NoError(t, f.db.Create(&p).Error)
-	require.NoError(t, f.db.Create(&models.ProjectMember{ProjectID: p.ID, UserID: f.user.ID, Status: models.ProjectMemberActive}).Error)
+	pID, memberApp := f.joinProject(t, "alpha")
+	var p models.Project
+	require.NoError(t, f.db.First(&p, pID).Error)
 	svc := services.NewSignInClientService(f.db)
 	_, err := svc.AssignPolicy(models.AgentTypeClaudeCode, nil, "acme-default", "1")
 	require.NoError(t, err)
@@ -316,7 +347,7 @@ func TestSignInClients_ClaudeCodeFlow(t *testing.T) {
 	code, start, oe := f.startAt(t, "/x/claude-code/oauth/device_authorization", url.Values{"surface": {"claude_code"}})
 	require.Equal(t, http.StatusOK, code, oe.ErrorDescription)
 	w := performOAuthRequest(f.router, "POST", "/auth/device_decision",
-		map[string]any{"user_code": start.UserCode, "decision": "approve", "app_id": f.appID}, nil)
+		map[string]any{"user_code": start.UserCode, "decision": "approve"}, nil)
 	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
 
 	status, body := f.postForm("/x/claude-code/oauth/token", url.Values{"grant_type": {services.DeviceCodeGrantType}, "device_code": {start.DeviceCode}})
@@ -329,6 +360,8 @@ func TestSignInClients_ClaudeCodeFlow(t *testing.T) {
 	assert.Equal(t, models.AgentTypeClaudeCode, at.AgentType)
 	require.NotNil(t, at.ProjectID)
 	assert.Equal(t, p.ID, *at.ProjectID)
+	require.NotNil(t, at.AppID)
+	assert.Equal(t, memberApp, *at.AppID, "the user's App in the project (znqr.171)")
 	assert.Equal(t, "acme-alpha", at.PolicyID, "the project's assignment overrides the Studio-wide one")
 	assert.Equal(t, "3", at.PolicyVersion)
 	assert.WithinDuration(t, time.Now().Add(30*time.Minute), at.ExpiresAt, time.Minute)
@@ -381,11 +414,11 @@ func TestSignInClients_CodexAuthorizationCode(t *testing.T) {
 	withDeviceGrant(t, true)
 	f := newDeviceFixture(t)
 	var ids []uint
+	var memberApps []uint
 	for _, name := range []string{"alpha", "beta"} {
-		p := models.Project{Name: name, BudgetCode: strings.ToUpper(name), Status: models.ProjectStatusActive}
-		require.NoError(t, f.db.Create(&p).Error)
-		require.NoError(t, f.db.Create(&models.ProjectMember{ProjectID: p.ID, UserID: f.user.ID, Status: models.ProjectMemberActive}).Error)
-		ids = append(ids, p.ID)
+		id, app := f.joinProject(t, name)
+		ids = append(ids, id)
+		memberApps = append(memberApps, app)
 	}
 	redirect := "http://127.0.0.1:43127/auth/callback"
 	q := url.Values{"response_type": {"code"}, "redirect_uri": {redirect}, "code_challenge": {testPKCEChallenge},
@@ -408,7 +441,7 @@ func TestSignInClients_CodexAuthorizationCode(t *testing.T) {
 	require.NotEmpty(t, details.AvailableApps)
 
 	submit := func(reqID string, projectID *uint) *url.URL {
-		in := map[string]any{"auth_req_id": reqID, "decision": "approved", "selected_app_id": f.appID}
+		in := map[string]any{"auth_req_id": reqID, "decision": "approved"}
 		if projectID != nil {
 			in["project_id"] = *projectID
 		}
@@ -433,6 +466,8 @@ func TestSignInClients_CodexAuthorizationCode(t *testing.T) {
 	assert.Equal(t, models.AgentTypeCodex, at.AgentType)
 	require.NotNil(t, at.ProjectID)
 	assert.Equal(t, ids[1], *at.ProjectID)
+	require.NotNil(t, at.AppID)
+	assert.Equal(t, memberApps[1], *at.AppID, "the user's App in the chosen project (znqr.171)")
 	assert.Equal(t, models.DefaultSignInTokenTTLSeconds, tok.ExpiresIn)
 }
 
@@ -442,17 +477,18 @@ func TestSignInClients_CodexAuthorizationCode(t *testing.T) {
 func TestSignInClients_RefreshChecksProjectMembership(t *testing.T) {
 	withDeviceGrant(t, true)
 	f := newDeviceFixture(t)
-	p := models.Project{Name: "alpha", BudgetCode: "ALPHA", Status: models.ProjectStatusActive}
-	require.NoError(t, f.db.Create(&p).Error)
-	member := models.ProjectMember{ProjectID: p.ID, UserID: f.user.ID, Status: models.ProjectMemberActive}
-	require.NoError(t, f.db.Create(&member).Error)
+	pID, memberApp := f.joinProject(t, "alpha")
+	var p models.Project
+	require.NoError(t, f.db.First(&p, pID).Error)
+	var member models.ProjectMember
+	require.NoError(t, f.db.Where("project_id = ? AND user_id = ?", pID, f.user.ID).First(&member).Error)
 
 	signIn := func(t *testing.T) AccessTokenResponse {
 		t.Helper()
 		code, start, oe := f.startAt(t, "/x/claude-code/oauth/device_authorization", url.Values{})
 		require.Equal(t, http.StatusOK, code, oe.ErrorDescription)
 		w := performOAuthRequest(f.router, "POST", "/auth/device_decision",
-			map[string]any{"user_code": start.UserCode, "decision": "approve", "app_id": f.appID}, nil)
+			map[string]any{"user_code": start.UserCode, "decision": "approve"}, nil)
 		require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
 		status, body := f.postForm("/x/claude-code/oauth/token", url.Values{"grant_type": {services.DeviceCodeGrantType}, "device_code": {start.DeviceCode}})
 		require.Equal(t, http.StatusOK, status, body)
@@ -485,6 +521,9 @@ func TestSignInClients_RefreshChecksProjectMembership(t *testing.T) {
 		status, oe, next := refresh(tok.RefreshToken)
 		require.Equal(t, http.StatusOK, status, oe.ErrorDescription)
 		assert.Equal(t, p.ID, *f.accessRow(t, next.AccessToken).ProjectID)
+		// The refreshed token keeps the App (znqr.171).
+		require.NotNil(t, f.accessRow(t, next.AccessToken).AppID)
+		assert.Equal(t, memberApp, *f.accessRow(t, next.AccessToken).AppID)
 		assert.Equal(t, models.DefaultSignInTokenTTLSeconds, next.ExpiresIn)
 	})
 
@@ -581,4 +620,120 @@ func TestSignInClients_ApprovalFailsClosedWhenTheClientCannotBeRead(t *testing.T
 	assert.Equal(t, "pending", row.Status)
 	assert.Nil(t, row.UserID)
 	assert.Nil(t, row.AppID)
+}
+
+// TAS-84 znqr.171 (R13): a sign-in bound to a project uses the user's
+// member App there, on the device page and the consent page alike. A
+// different App named is refused (400, never swapped), as is a project
+// membership without an App, and a sign-in bound to no project naming a
+// member App.
+func TestSignInClients_ApprovalUsesTheProjectsApp(t *testing.T) {
+	withDeviceGrant(t, true)
+	f := newDeviceFixture(t)
+	alpha, alphaApp := f.joinProject(t, "alpha")
+
+	deviceApprove := func(t *testing.T, appID *uint, projectID *uint) (int, string, string) {
+		t.Helper()
+		code, start, oe := f.startAt(t, "/x/claude-code/oauth/device_authorization", url.Values{})
+		require.Equal(t, http.StatusOK, code, oe.ErrorDescription)
+		in := map[string]any{"user_code": start.UserCode, "decision": "approve"}
+		if appID != nil {
+			in["app_id"] = *appID
+		}
+		if projectID != nil {
+			in["project_id"] = *projectID
+		}
+		w := performOAuthRequest(f.router, "POST", "/auth/device_decision", in, nil)
+		return w.Code, w.Body.String(), start.DeviceCode
+	}
+	tokenApp := func(t *testing.T, deviceCode string) uint {
+		t.Helper()
+		status, body := f.postForm("/x/claude-code/oauth/token", url.Values{"grant_type": {services.DeviceCodeGrantType}, "device_code": {deviceCode}})
+		require.Equal(t, http.StatusOK, status, body)
+		var tok AccessTokenResponse
+		require.NoError(t, json.Unmarshal([]byte(body), &tok))
+		at := f.accessRow(t, tok.AccessToken)
+		require.NotNil(t, at.AppID)
+		return *at.AppID
+	}
+
+	t.Run("device: no App named binds the project's", func(t *testing.T) {
+		code, body, dc := deviceApprove(t, nil, nil)
+		require.Equal(t, http.StatusNoContent, code, body)
+		assert.Equal(t, alphaApp, tokenApp(t, dc))
+	})
+	t.Run("device: the project's App named is accepted", func(t *testing.T) {
+		code, body, dc := deviceApprove(t, &alphaApp, nil)
+		require.Equal(t, http.StatusNoContent, code, body)
+		assert.Equal(t, alphaApp, tokenApp(t, dc))
+	})
+	t.Run("device: another App named is refused", func(t *testing.T) {
+		code, body, _ := deviceApprove(t, &f.appID, nil)
+		assert.Equal(t, http.StatusBadRequest, code)
+		assert.Contains(t, body, models.ErrSignInAppNotProjects.Error())
+	})
+	t.Run("device: a membership without an App is refused", func(t *testing.T) {
+		require.NoError(t, f.db.Model(&models.ProjectMember{}).Where("project_id = ?", alpha).Update("app_id", nil).Error)
+		t.Cleanup(func() {
+			require.NoError(t, f.db.Model(&models.ProjectMember{}).Where("project_id = ?", alpha).Update("app_id", alphaApp).Error)
+		})
+		code, body, _ := deviceApprove(t, nil, nil)
+		assert.Equal(t, http.StatusBadRequest, code)
+		assert.Contains(t, body, models.ErrSignInProjectApp.Error())
+	})
+	t.Run("device: an inactive project App is refused", func(t *testing.T) {
+		require.NoError(t, f.db.Model(&models.App{}).Where("id = ?", alphaApp).UpdateColumn("is_active", false).Error)
+		t.Cleanup(func() {
+			require.NoError(t, f.db.Model(&models.App{}).Where("id = ?", alphaApp).UpdateColumn("is_active", true).Error)
+		})
+		code, body, _ := deviceApprove(t, nil, nil)
+		assert.Equal(t, http.StatusBadRequest, code, body)
+	})
+
+	t.Run("consent: the project's App, and a different one refused", func(t *testing.T) {
+		redirect := "http://127.0.0.1:43127/auth/callback"
+		q := url.Values{"response_type": {"code"}, "redirect_uri": {redirect}, "code_challenge": {testPKCEChallenge},
+			"code_challenge_method": {"S256"}, "state": {"s"}}
+		submit := func(appID uint) *url.URL {
+			w := performOAuthRequest(f.router, "GET", "/x/codex/oauth/authorize?"+q.Encode(), nil, nil)
+			require.Equal(t, http.StatusFound, w.Code, w.Body.String())
+			loc, err := url.Parse(w.Header().Get("Location"))
+			require.NoError(t, err)
+			in := map[string]any{"auth_req_id": loc.Query().Get("auth_req_id"), "decision": "approved"}
+			if appID != 0 {
+				in["selected_app_id"] = appID
+			}
+			w = performOAuthRequest(f.router, "POST", "/oauth/submit_consent", in, nil)
+			require.Equal(t, http.StatusFound, w.Code, w.Body.String())
+			u, err := url.Parse(w.Header().Get("Location"))
+			require.NoError(t, err)
+			return u
+		}
+		loc := submit(f.appID)
+		assert.Equal(t, "invalid_request", loc.Query().Get("error"))
+		assert.Equal(t, models.ErrSignInAppNotProjects.Error(), loc.Query().Get("error_description"))
+
+		loc = submit(0)
+		code := loc.Query().Get("code")
+		require.NotEmpty(t, code, loc.String())
+		var ac models.AuthCode
+		require.NoError(t, f.db.Order("id DESC").First(&ac).Error)
+		require.NotNil(t, ac.AppID)
+		assert.Equal(t, alphaApp, *ac.AppID)
+	})
+
+	t.Run("no project: a member App is refused, a standalone App accepted", func(t *testing.T) {
+		require.NoError(t, f.db.Model(&models.ProjectMember{}).Where("project_id = ?", alpha).Update("status", models.ProjectMemberRemoved).Error)
+		t.Cleanup(func() {
+			require.NoError(t, f.db.Model(&models.ProjectMember{}).Where("project_id = ?", alpha).Update("status", models.ProjectMemberActive).Error)
+		})
+		code, body, _ := deviceApprove(t, &alphaApp, nil)
+		assert.Equal(t, http.StatusBadRequest, code)
+		assert.Contains(t, body, models.ErrSignInMemberApp.Error())
+		code, body, _ = deviceApprove(t, nil, nil)
+		assert.Equal(t, http.StatusBadRequest, code, "an App must be chosen: %s", body)
+		code, body, dc := deviceApprove(t, &f.appID, nil)
+		require.Equal(t, http.StatusNoContent, code, body)
+		assert.Equal(t, f.appID, tokenApp(t, dc))
+	})
 }

@@ -1234,6 +1234,46 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 	qParams := finalRedirectURL.Query()
 
 	if input.Decision == "approved" {
+		consentClient, err := services.NewOAuthClientService(a.config.DB).GetClient(pendingRequest.ClientID)
+		if err != nil {
+			log.Printf("Error fetching client %s for consent: %v", pendingRequest.ClientID, err)
+			qParams.Set("error", "server_error")
+			qParams.Set("error_description", "Could not retrieve client details.")
+			finalRedirectURL.RawQuery = qParams.Encode()
+			c.Redirect(http.StatusFound, finalRedirectURL.String())
+			return
+		}
+		signIn := consentClient.IsSignInClient()
+
+		// A coding agent's sign-in is bound to a project: the one chosen,
+		// else the default (znqr.32). With a project, its App is the
+		// user's member App there; a different App chosen is refused,
+		// never swapped (znqr.171).
+		var projectID *uint
+		if signIn {
+			projectID, err = models.ResolveSignInProject(a.config.DB, consentClient, currentUser.ID, input.ProjectID)
+			if err == nil {
+				input.SelectedAppID, err = models.SignInApp(a.config.DB, currentUser.ID, projectID, input.SelectedAppID)
+			}
+			if err != nil {
+				if !errors.Is(err, models.ErrSignInProjectRequired) && !errors.Is(err, models.ErrSignInProjectNotMember) && !isSignInAppError(err) {
+					log.Printf("Error resolving the sign-in project for req %s: %v", input.AuthRequestID, err)
+					err = errors.New("could not resolve the project")
+				}
+				qParams.Set("error", "invalid_request")
+				qParams.Set("error_description", err.Error())
+				finalRedirectURL.RawQuery = qParams.Encode()
+				c.Redirect(http.StatusFound, finalRedirectURL.String())
+				return
+			}
+		} else if input.ProjectID != nil {
+			qParams.Set("error", "invalid_request")
+			qParams.Set("error_description", "project_id is only for the sign-in of a coding agent.")
+			finalRedirectURL.RawQuery = qParams.Encode()
+			c.Redirect(http.StatusFound, finalRedirectURL.String())
+			return
+		}
+
 		// Always validate selected app for OAuth flows
 		if input.SelectedAppID == 0 {
 			qParams.Set("error", "invalid_request")
@@ -1263,52 +1303,22 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 			return
 		}
 
-		if !appModel.Credential.Active {
+		// The token endpoint checks the same App rules when the code is
+		// redeemed: refuse here what it would refuse there.
+		if status, oe := a.checkOAuthGrantApp(&input.SelectedAppID, currentUser.ID, pendingRequest.ClientID); oe != nil {
 			qParams.Set("error", "invalid_request")
-			qParams.Set("error_description", "Selected app has inactive credentials.")
+			if status >= http.StatusInternalServerError {
+				qParams.Set("error", "server_error")
+			}
+			qParams.Set("error_description", oe.ErrorDescription)
 			finalRedirectURL.RawQuery = qParams.Encode()
 			c.Redirect(http.StatusFound, finalRedirectURL.String())
 			return
 		}
-
-		consentClient, err := services.NewOAuthClientService(a.config.DB).GetClient(pendingRequest.ClientID)
-		if err != nil {
-			log.Printf("Error fetching client %s for consent: %v", pendingRequest.ClientID, err)
-			qParams.Set("error", "server_error")
-			qParams.Set("error_description", "Could not retrieve client details.")
-			finalRedirectURL.RawQuery = qParams.Encode()
-			c.Redirect(http.StatusFound, finalRedirectURL.String())
-			return
-		}
-		signIn := consentClient.IsSignInClient()
 
 		if len(appModel.Tools) == 0 && !signIn {
 			qParams.Set("error", "invalid_request")
 			qParams.Set("error_description", "Selected app has no tools.")
-			finalRedirectURL.RawQuery = qParams.Encode()
-			c.Redirect(http.StatusFound, finalRedirectURL.String())
-			return
-		}
-
-		// A coding agent's sign-in is bound to a project: the one chosen,
-		// else the default (znqr.32).
-		var projectID *uint
-		if signIn {
-			projectID, err = models.ResolveSignInProject(a.config.DB, consentClient, currentUser.ID, input.ProjectID)
-			if err != nil {
-				if !errors.Is(err, models.ErrSignInProjectRequired) && !errors.Is(err, models.ErrSignInProjectNotMember) {
-					log.Printf("Error resolving the sign-in project for req %s: %v", input.AuthRequestID, err)
-					err = errors.New("could not resolve the project")
-				}
-				qParams.Set("error", "invalid_request")
-				qParams.Set("error_description", err.Error())
-				finalRedirectURL.RawQuery = qParams.Encode()
-				c.Redirect(http.StatusFound, finalRedirectURL.String())
-				return
-			}
-		} else if input.ProjectID != nil {
-			qParams.Set("error", "invalid_request")
-			qParams.Set("error_description", "project_id is only for the sign-in of a coding agent.")
 			finalRedirectURL.RawQuery = qParams.Encode()
 			c.Redirect(http.StatusFound, finalRedirectURL.String())
 			return
