@@ -187,7 +187,14 @@ func TestSignInTokensOnLLMRoutes_Config(t *testing.T) {
 // getWith sends a GET with the headers given (name, value pairs).
 func (h *failoverHarness) getWith(path string, headers ...string) (*http.Response, []byte) {
 	h.t.Helper()
-	req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(h.port)+path, nil)
+	return h.send(http.MethodGet, path, "", headers...)
+}
+
+// send sends a request with the method, body and headers given (name,
+// value pairs), and no default credential.
+func (h *failoverHarness) send(method, path, body string, headers ...string) (*http.Response, []byte) {
+	h.t.Helper()
+	req, err := http.NewRequest(method, "http://127.0.0.1:"+strconv.Itoa(h.port)+path, strings.NewReader(body))
 	require.NoError(h.t, err)
 	for i := 0; i+1 < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
@@ -195,9 +202,9 @@ func (h *failoverHarness) getWith(path string, headers ...string) (*http.Respons
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(h.t, err)
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(resp.Body)
 	require.NoError(h.t, err)
-	return resp, body
+	return resp, respBody
 }
 
 // An endpoint with auth plugins is authenticated by them alone (as
@@ -271,8 +278,12 @@ func TestSignInToken_ModelList(t *testing.T) {
 	assert.Contains(t, string(body), `"primary/`, "the App's LLM is listed")
 	assert.NotContains(t, string(body), `"fallback/`, "an LLM the App does not hold is not")
 
-	resp, body = h.post("/v1/models", `{}`, signInBearer(token)...)
-	assert.NotEqual(t, http.StatusOK, resp.StatusCode, "only GET is the model list: %s", body)
+	// Only GET is the model list: any other method on the path is not an
+	// LLM request, so the OAuth branch refuses the token before routing.
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+		resp, body = h.send(method, "/v1/models", `{}`, signInBearer(token)...)
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "%s /v1/models: %s", method, body)
+	}
 }
 
 // The /anthropic/{slug}/ route authenticates a sign-in token like the other
