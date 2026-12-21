@@ -58,6 +58,11 @@ type TokenAuthResult struct {
 	// the user's default), as for the user's personal key.
 	UserID  uint
 	Project *projects.Resolution
+	// ForUserID is set for a token whose client is bound to an agent App
+	// and whose verified subject resolved to a user (TAS-84 znqr.25): the
+	// agent acts for that user. AppID stays the agent App, which is
+	// charged; access is narrowed to the user's entitlements.
+	ForUserID uint
 
 	// Reason is a tokenauth.Reason* for a refusal, for the log, the auth
 	// span and the refusal metric; never sent to the caller.
@@ -141,8 +146,17 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 		var ie *authidentity.Error
 		if errors.As(res.Err, &ie) {
 			tokenAuthSpan(r, res.IssuerSlug, "")
-			log.Warn().Ctx(r.Context()).Str("code", ie.Code).Str("reason", ie.Detail).Str("issuer", res.IssuerSlug).
-				Msg("identity refusal")
+			// The client and the App it is bound to, when the gateway
+			// knows them, so an admin can tell whose tokens are refused;
+			// never the token.
+			ev := log.Warn().Ctx(r.Context()).Str("code", ie.Code).Str("reason", ie.Detail).Str("issuer", res.IssuerSlug)
+			if res.ClientID != "" {
+				ev = ev.Str("client_id", res.ClientID)
+			}
+			if res.AppID != 0 {
+				ev = ev.Uint("app_id", res.AppID)
+			}
+			ev.Msg("identity refusal")
 			respondIdentityError(w, r, ie)
 			return true
 		}
@@ -180,6 +194,15 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 			project.ProjectID, project.BudgetCode = res.Project.ProjectID, res.Project.BudgetCode
 		}
 		r = r.WithContext(withProjectResolved(r.Context(), project))
+	}
+	// A token acting as its user, or an agent's token acting for one, is
+	// narrowed to the user's entitlements (contract section 5).
+	switch {
+	case res.UserID != 0:
+		id.Delegated = true
+	case res.ForUserID != 0:
+		id.UserID = res.ForUserID
+		id.Delegated = true
 	}
 	cv.completeAuth(w, r, next, app, id)
 	return true

@@ -90,3 +90,20 @@ export const getAppActivity = async (ids) => {
 /** The API's error detail, else the fallback. */
 export const errorDetail = (error, fallback) =>
   error?.response?.data?.errors?.[0]?.detail || fallback;
+
+/**
+ * What an agent of the App, acting for the user, may reach (TAS-84
+ * znqr.25): { unrestricted, linked, permissions: [{ kind, id, name,
+ * entitled, effective, reason }] }.
+ */
+export const getEffectivePermissions = async (id, userId) =>
+  (await apiClient.get(`/apps/${id}/effective-permissions`, { params: { user_id: userId } })).data.data;
+
+export const RESOURCE_KIND_LABELS = {
+  llm: "LLM",
+  model_router: "Model Router",
+  semantic_router: "Semantic Router",
+  datasource: "Data source",
+  tool: "Tool",
+  mcp_server: "MCP server",
+};

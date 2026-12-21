@@ -25,16 +25,20 @@ import (
 // attributed to the user. A client the table names keeps its App (TAS-51);
 // an asserted subject and a client id are never a user.
 //
-// A verified subject with no link here is refused with
-// subject_not_provisioned (403), unless the unbound client is
-// auto-provisioned an App (TAS-51) instead. When its issuer has
-// just-in-time provisioning on, the edge also asks the hub to provision the
-// user (tokenauth.UserProvisionTopic, with the token, which the hub
-// validates itself), once per subject per userProvisionInterval; the hub
-// creates and links it, and the link
-// reaches this edge with the table once the user has a project member App
-// the edge may serve. The client's retry then succeeds. Until the user is
-// a member of a project, the subject stays not provisioned here.
+// A verified subject with no link here (or linked to a user with no
+// project member App) is refused with subject_not_provisioned (403),
+// unless the unbound client is auto-provisioned an App (TAS-51) instead.
+// When its issuer has just-in-time provisioning on, the edge also asks the
+// hub to provision the user (tokenauth.UserProvisionTopic, with the token,
+// which the hub validates itself), once per subject per
+// userProvisionInterval; the hub creates and links it, and the link reaches
+// this edge with the table. The client's retry then succeeds once the user
+// has a project member App the edge may serve; until then the subject
+// stays not provisioned here.
+//
+// A client bound to an agent App acts for the user its verified subject is
+// linked to (bound, TAS-84 znqr.25), member App or not; an unlinked
+// subject is refused, and asked about, the same way.
 
 // userProvisionInterval is how often the edge asks the hub to provision one
 // subject: a client retrying while the user is created asks once.
@@ -148,6 +152,21 @@ func (a *TokenAuthenticator) authenticateUser(ctx context.Context, res *tokenaut
 	}, nil
 }
 
+// BoundRefusal is a refusal of a token whose client is bound to an App,
+// with the client and the App, for the gateway's log: an admin can tell
+// which client's tokens are refused (a service-only issuer in subject_mode
+// auto, whose app tokens name a sub other than the client, is refused as
+// an unlinked user). Err is the refusal (an *authidentity.Error).
+type BoundRefusal struct {
+	ClientID   string
+	AppID      uint
+	IssuerSlug string
+	Err        error
+}
+
+func (e *BoundRefusal) Error() string { return e.Err.Error() }
+func (e *BoundRefusal) Unwrap() error { return e.Err }
+
 // notProvisioned is the refusal of a verified subject this edge has no user
 // for. When its issuer has just-in-time provisioning on, the hub is asked
 // to provision one (at most once per subject per userProvisionInterval),
@@ -190,4 +209,41 @@ func installedPersonalKeysEnabled() bool {
 func isUnknownClient(err error) bool {
 	var r *tokenauth.RefusalError
 	return errors.As(err, &r) && r.Reason == tokenauth.ReasonUnknownClient
+}
+
+// agentApp reports whether appID is an agent App. The binding table says
+// so with the binding itself (TokenBindingTable.agent_apps), so a binding
+// that arrives before the snapshot listing the agent is narrowed all the
+// same; the snapshot's registry is asked too.
+func (a *TokenAuthenticator) agentApp(appID uint32) bool {
+	if a.bindings != nil && a.bindings.AgentApp(appID) {
+		return true
+	}
+	return InstalledAgents().Agent(uint(appID)) != nil
+}
+
+// bound serves a token whose client is bound to appID. When that App is
+// an agent and the token's verified subject is a user (not the client
+// itself), the agent acts for the user (TAS-84 znqr.25, contract section
+// 5): the subject must be linked to a user on this edge, or the token is
+// refused with subject_not_provisioned (and the hub asked to provision the
+// user, as for a token acting as its user); once linked, the request is
+// the agent App's, narrowed to the user's entitlements. A token with no
+// verified user subject (the agent's own, or one whose subject is only
+// asserted, R12) is the agent App's own access.
+func (a *TokenAuthenticator) bound(res *tokenauth.Result, appID uint32, credential string) (*TokenAuthentication, error) {
+	auth := &TokenAuthentication{AppID: uint(appID), Result: res}
+	if !a.agentApp(appID) {
+		return auth, nil
+	}
+	subject, link, ok := a.tokenUser(res)
+	if subject == "" {
+		return auth, nil
+	}
+	if !ok {
+		return nil, &BoundRefusal{ClientID: res.ClientID, AppID: uint(appID), IssuerSlug: res.IssuerSlug,
+			Err: a.notProvisioned(res, subject, credential)}
+	}
+	auth.ForUserID = link.UserID
+	return auth, nil
 }

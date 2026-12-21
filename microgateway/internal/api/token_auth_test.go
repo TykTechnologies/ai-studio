@@ -81,6 +81,15 @@ func TestTokenAuthHook(t *testing.T) {
 		assert.Same(t, project, res.Project)
 		assert.Equal(t, []string{"PROJ-B"}, f.projects)
 	})
+	t.Run("an agent acting for a user: the user it acts for (znqr.25)", func(t *testing.T) {
+		agent := &services.TokenAuthentication{AppID: 20, Result: accepted.Result, ForUserID: 42}
+		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": {}}, auth: agent}
+		res := newTokenAuthHook(f)(req, llm, testJWT)
+		assert.Equal(t, proxy.TokenAuthAccepted, res.Outcome)
+		assert.EqualValues(t, 20, res.AppID)
+		assert.EqualValues(t, 42, res.ForUserID, "the delegation policy narrows to the user")
+		assert.Zero(t, res.UserID, "not the user's own access")
+	})
 	t.Run("refused carries the reason and issuer", func(t *testing.T) {
 		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": {}},
 			err: &tokenauth.RefusalError{Reason: tokenauth.ReasonExpired, IssuerSlug: "idp"}}
@@ -88,6 +97,19 @@ func TestTokenAuthHook(t *testing.T) {
 		assert.Equal(t, proxy.TokenAuthRefused, res.Outcome)
 		assert.Equal(t, tokenauth.ReasonExpired, res.Reason)
 		assert.Equal(t, "idp", res.IssuerSlug)
+	})
+	t.Run("a bound client's refusal names the client and its App", func(t *testing.T) {
+		refusal := authidentity.NewError(authidentity.ErrSubjectNotProvisioned, "no user is linked to the subject on this gateway")
+		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": {}},
+			err: &services.BoundRefusal{ClientID: "agent-cli", AppID: 20, IssuerSlug: "idp", Err: refusal}}
+		res := newTokenAuthHook(f)(req, llm, testJWT)
+		assert.Equal(t, proxy.TokenAuthRefused, res.Outcome)
+		assert.Equal(t, "agent-cli", res.ClientID)
+		assert.EqualValues(t, 20, res.AppID)
+		assert.Equal(t, "idp", res.IssuerSlug)
+		var ie *authidentity.Error
+		require.ErrorAs(t, res.Err, &ie, "still answered with its code")
+		assert.Same(t, refusal, ie)
 	})
 	t.Run("app keys allowed: a key goes to them, a JWT does not", func(t *testing.T) {
 		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": {AllowAppKeys: true}},
@@ -181,6 +203,47 @@ func TestPluginEndpoint_TokenAuth(t *testing.T) {
 		assert.Nil(t, pm.got)
 	})
 	assert.Zero(t, pluginCalls)
+}
+
+// Through the Microgateway's own token-auth hook: on a custom endpoint, an
+// agent's token acting for a user (TAS-84 znqr.25) is refused with 403
+// subject_not_entitled, since the user's entitlements name no plugin
+// endpoints, and the plugin is not called; never served as the agent App's
+// own access. A user's own token is served as its member App, and the
+// agent's own token as the agent.
+func TestPluginEndpoint_TokenAuthDelegation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	endpointAppCache.set(7121, &pb.App{Id: 7121, Name: "agent", IsActive: true})
+	endpointAppCache.set(7122, &pb.App{Id: 7122, Name: "member", IsActive: true})
+	result := &tokenauth.Result{IssuerSlug: "idp", ClientID: "agent-cli", Subject: "alice"}
+	serve := func(auth *services.TokenAuthentication) (*httptest.ResponseRecorder, *endpointPluginManager) {
+		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{proxy.AuthTargetPlugin: {}}, auth: auth}
+		pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 35, PluginName: "tok-ep", RequireAuth: true}}
+		router := gin.New()
+		router.Any("/plugins/*path", handlePluginEndpoint(&RouterConfig{PluginManager: pm, TokenAuth: newTokenAuthHook(f)}))
+		req := httptest.NewRequest(http.MethodGet, "/plugins/tok-ep/things", nil)
+		req.Header.Set("Authorization", "Bearer "+testJWT)
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		return rr, pm
+	}
+
+	rr, pm := serve(&services.TokenAuthentication{AppID: 7121, Result: result, ForUserID: 42})
+	require.Equal(t, http.StatusForbidden, rr.Code, rr.Body.String())
+	assert.JSONEq(t, `{"error":"subject_not_entitled"}`, rr.Body.String())
+	assert.Nil(t, pm.got, "the plugin is not called")
+
+	// A user's own token (R12) is narrowed to the user's entitlements
+	// everywhere else, so it is refused here too.
+	rr, pm = serve(&services.TokenAuthentication{AppID: 7122, Result: result, UserID: 42})
+	require.Equal(t, http.StatusForbidden, rr.Code, "a user's own token: %s", rr.Body.String())
+	assert.JSONEq(t, `{"error":"subject_not_entitled"}`, rr.Body.String())
+	assert.Nil(t, pm.got, "the plugin is not called")
+
+	rr, pm = serve(&services.TokenAuthentication{AppID: 7121, Result: result})
+	require.Equal(t, http.StatusOK, rr.Code, "the agent's own token: %s", rr.Body.String())
+	require.NotNil(t, pm.got)
+	assert.EqualValues(t, 7121, pm.got.App.Id)
 }
 
 // failingAppManagement answers GetApp with err.

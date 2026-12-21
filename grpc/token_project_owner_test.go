@@ -50,14 +50,18 @@ func TestTokenUserLinks_AgentMemberIsNotItsCreatorsMemberApp(t *testing.T) {
 	require.NoError(t, db.Create(&models.App{Name: "Fleet: bot", UserID: creator.ID, IsActive: true, ManagedByProject: true,
 		Kind: models.AppKindAgent, OwnerType: models.AppOwnerProject, ProjectID: &p.ID}).Error)
 
+	// Every linked user's link is sent (znqr.25); has_member_app says
+	// whether a token may act as the user.
 	links, err := tokenUserLinks(db, models.DefaultNamespace)
 	require.NoError(t, err)
-	assert.Empty(t, links, "an agent member App is not its creator's member App")
+	require.Len(t, links, 1)
+	assert.False(t, links[0].HasMemberApp, "an agent member App is not its creator's member App")
 
 	memberApp(t, db, creator, "")
 	links, err = tokenUserLinks(db, models.DefaultNamespace)
 	require.NoError(t, err)
-	assert.Len(t, links, 1, "their own member App still counts")
+	require.Len(t, links, 1)
+	assert.True(t, links[0].HasMemberApp, "their own member App still counts")
 }
 
 // A consented OAuth token of the user who created an App its project owns

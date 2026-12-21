@@ -298,6 +298,11 @@ func New(opts Options) (_ *Studio, err error) {
 			s.stop(context.Background())
 		}
 	}()
+	// First, before Studio's goroutines share the database: GORM's
+	// callbacks cannot be registered while statements run.
+	if err := services.WatchEntitlementChanges(opts.DB); err != nil {
+		return nil, fmt.Errorf("studio: %w", err)
+	}
 
 	conf := opts.Config
 	config.Set(conf)
@@ -1137,6 +1142,11 @@ func (s *Studio) stop(ctx context.Context) error {
 	s.spendAnomalies.stop()
 	// Before the cluster: the leader lease gates the roller's writes.
 	s.performance.Stop()
+	if s.service != nil {
+		// Before the bus's subscriptions go: no entitlement event is
+		// published while they are taken down.
+		s.service.StopEntitlementEvents()
+	}
 	s.relayed.stop()
 	s.stopCluster(ctx)
 	if s.analyticsTee != nil {

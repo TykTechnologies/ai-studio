@@ -224,6 +224,13 @@ func appHoldsDatasource(app *models.App, dsID uint) bool {
 // Unknown slugs are refused. A path that names none of these passes: tools
 // have their own ACL, and anything else is for the router to serve or 404.
 func (cv *CredentialValidator) targetAllowed(r *http.Request, app *models.App, t gatewayTarget) bool {
+	return cv.targetAllowedTo(r, appHolder{app}, t)
+}
+
+// targetAllowedTo is targetAllowed for any holder of grants: an App, or
+// the user an agent acts for (entitledHolder, the delegation policy), so
+// both follow the same rules.
+func (cv *CredentialValidator) targetAllowedTo(r *http.Request, h grantHolder, t gatewayTarget) bool {
 	switch t.kind {
 	case "":
 		return true
@@ -232,20 +239,20 @@ func (cv *CredentialValidator) targetAllowed(r *http.Request, app *models.App, t
 		if !ok {
 			return false
 		}
-		return cv.p.appAllowedLLM(r, app, llm) || cv.p.failoverGrantsAccess(r, app, llm)
+		return cv.p.allowedLLM(r, h, llm) || cv.p.failoverGrants(r, h, llm)
 	case targetRoute:
 		llm, ok := cv.p.GetLLM(t.slug)
 		if !ok {
 			_, isRouter := cv.p.lookupRouter(t.slug)
 			return isRouter
 		}
-		return appHoldsLLM(app, llm.ID)
+		return h.holdsLLM(llm.ID)
 	case targetDatasource:
 		ds, ok := cv.p.GetDatasource(t.slug)
 		if !ok {
 			return false
 		}
-		return appHoldsDatasource(app, ds.ID)
+		return h.holdsDatasource(ds.ID)
 	}
 	return false
 }
@@ -341,6 +348,9 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		if cv.enforceIdentityRequirements(w, r) {
+			return
+		}
+		if r, refused = cv.enforceDelegation(w, r); refused {
 			return
 		}
 		next.ServeHTTP(leaveAuthPhase(w, r))

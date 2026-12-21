@@ -324,6 +324,9 @@ func (a *TokenAuthenticator) resolveClientOnce(ctx context.Context, res *tokenau
 			return 0, err
 		}
 		a.appStored(resp.AppId)
+		if resp.Agent {
+			a.bindings.noteAgentApp(resp.AppId)
+		}
 		c.remember(key, tokenClientAnswer{status: resp.Status, appID: resp.AppId, until: now.Add(tokenClientReadyTTL), tableVersion: tableVersion}, now)
 		log.Info().Uint32("app_id", resp.AppId).Uint32("issuer_id", key.IssuerID).Str("client_id", key.ClientID).
 			Msg("Token auth: the control plane resolved a token client")

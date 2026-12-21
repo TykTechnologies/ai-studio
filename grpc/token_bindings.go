@@ -8,9 +8,12 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/delegation"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"golang.org/x/sync/singleflight"
 )
 
 // The token binding table (TAS-51): which issuer
@@ -40,13 +43,33 @@ const tokenBindingsCacheMaxAge = 25 * time.Second
 
 // tokenBindingTables caches each namespace's live table and its hash, so a
 // push reads a namespace once for all its edges and heartbeats read no
-// database. A change event (tokenBindingsChanged) drops the cache at once.
-// The tables are shared: never modified.
+// database. A change event (tokenBindingsChanged) drops the cache at once;
+// an entitlement change (userLinksChanged) drops only the token user links,
+// which are all that the entitlements are part of. The tables are shared:
+// never modified.
 type tokenBindingTables struct {
 	mu sync.Mutex
-	// gen counts invalidations: a table read before one is not cached.
-	gen    uint64
+	// gen counts invalidations of the tables: a table read before one is
+	// not cached. usersGen counts those of the token user links (every
+	// invalidation of the tables is one of the links too).
+	gen, usersGen uint64
+	// tables holds each namespace's table, suspended and bound agent Apps;
+	// links its token user links.
 	tables map[string]cachedTokenBindings
+	links  map[string]cachedUserLinks
+	// users is what every namespace's token user links share, read once
+	// for all of them.
+	users *userLinkSources
+	// reads coalesces concurrent reads of users and of a namespace's links
+	// (keyed by usersGen): a burst of heartbeats after a change reads once.
+	reads singleflight.Group
+}
+
+// cachedUserLinks is a namespace's token user links and their hash.
+type cachedUserLinks struct {
+	links []*pb.TokenUserLink
+	hash  string
+	at    time.Time
 }
 
 type cachedTokenBindings struct {
@@ -57,6 +80,11 @@ type cachedTokenBindings struct {
 	// hash (HeartbeatResponse.agent_status_hash).
 	agents    []uint32
 	agentHash string
+	// agentApps is the bound Apps that are agents
+	// (TokenBindingTable.agent_apps, TAS-84 znqr.25), sorted, agentAppsHash
+	// its hash: a change is sent even if the table's hash is the same.
+	agentApps     []uint32
+	agentAppsHash string
 	// links is the namespace's token user links (TokenBindingTable.user_links,
 	// TAS-84 znqr.27), linkHash their hash (HeartbeatResponse.user_links_hash).
 	links    []*pb.TokenUserLink
@@ -64,12 +92,22 @@ type cachedTokenBindings struct {
 	at       time.Time
 }
 
-// invalidate drops the cached tables.
+// invalidate drops the cached tables and token user links.
 func (c *tokenBindingTables) invalidate() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gen++
-	c.tables = nil
+	c.usersGen++
+	c.tables, c.links, c.users = nil, nil, nil
+}
+
+// invalidateUsers drops the cached token user links only: the users'
+// links, member Apps and entitlements are read again, the tables are not.
+func (c *tokenBindingTables) invalidateUsers() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.usersGen++
+	c.links, c.users = nil, nil
 }
 
 // emptyTokenBindingsHash is the hash of the empty table.
@@ -95,20 +133,39 @@ func (s *ControlServer) namespaceTokenBindings(namespace string) (tokenbinding.T
 // links are none, like its table: no token acts as a user there.
 func (s *ControlServer) namespaceTokenState(namespace string) (cachedTokenBindings, error) {
 	ns := models.CanonicalNamespace(namespace)
-	e, err := s.readTokenState(ns)
-	if err != nil {
-		return cachedTokenBindings{}, err
-	}
 	if !s.namespaceLicensed(ns) {
-		e.table, e.hash = tokenbinding.Table{}, emptyTokenBindingsHash
+		// Its links are not read: none are sent.
+		e, err := s.readBindingState(ns)
+		if err != nil {
+			return cachedTokenBindings{}, err
+		}
+		// The agent list's hash goes with it: the hash describes what is
+		// sent, so a change to the withheld list sends nothing.
+		e.table, e.hash, e.agentApps, e.agentAppsHash = tokenbinding.Table{}, emptyTokenBindingsHash, nil, tokenbinding.AgentStatusHash(nil)
 		e.links, e.linkHash = nil, emptyUserLinksHash
+		return e, nil
 	}
-	return e, nil
+	return s.readTokenState(ns)
 }
 
 // readTokenState is namespaceTokenState before licensing, for a canonical
-// namespace.
+// namespace: its tables and its token user links, each from its cache.
 func (s *ControlServer) readTokenState(ns string) (cachedTokenBindings, error) {
+	e, err := s.readBindingState(ns)
+	if err != nil {
+		return cachedTokenBindings{}, err
+	}
+	l, err := s.namespaceLinks(ns)
+	if err != nil {
+		return cachedTokenBindings{}, err
+	}
+	e.links, e.linkHash = l.links, l.hash
+	return e, nil
+}
+
+// readBindingState is a canonical namespace's table and its suspended and
+// bound agent Apps, from the cache or read and cached.
+func (s *ControlServer) readBindingState(ns string) (cachedTokenBindings, error) {
 	c := &s.tokenBindingTables
 	c.mu.Lock()
 	if e, ok := c.tables[ns]; ok && time.Since(e.at) < tokenBindingsCacheMaxAge {
@@ -126,12 +183,12 @@ func (s *ControlServer) readTokenState(ns string) (cachedTokenBindings, error) {
 	if err != nil {
 		return cachedTokenBindings{}, err
 	}
-	links, err := tokenUserLinks(s.db, ns)
+	agentApps, err := boundAgentApps(s.db, table)
 	if err != nil {
 		return cachedTokenBindings{}, err
 	}
-	e := cachedTokenBindings{table: table, hash: table.Hash(), agents: agents, agentHash: tokenbinding.AgentStatusHash(agents),
-		links: links, linkHash: tokenbinding.UserLinksHash(links), at: time.Now()}
+	e := cachedTokenBindings{table: table, hash: table.Hash(), agents: agents, agentHash: tokenbinding.AgentStatusHash(agents), agentApps: agentApps,
+		agentAppsHash: tokenbinding.AgentStatusHash(agentApps), at: time.Now()}
 	c.mu.Lock()
 	if c.gen == gen {
 		if c.tables == nil {
@@ -141,6 +198,100 @@ func (s *ControlServer) readTokenState(ns string) (cachedTokenBindings, error) {
 	}
 	c.mu.Unlock()
 	return e, nil
+}
+
+// namespaceLinks is a canonical namespace's token user links and their
+// hash, from the cache or read (once for concurrent callers) and cached.
+func (s *ControlServer) namespaceLinks(ns string) (cachedUserLinks, error) {
+	c := &s.tokenBindingTables
+	c.mu.Lock()
+	if l, ok := c.links[ns]; ok && time.Since(l.at) < tokenBindingsCacheMaxAge {
+		c.mu.Unlock()
+		return l, nil
+	}
+	gen := c.usersGen
+	c.mu.Unlock()
+	v, err, _ := c.reads.Do(fmt.Sprintf("links/%d/%s", gen, ns), func() (any, error) {
+		users, err := s.userLinkSources(gen)
+		if err != nil {
+			return nil, err
+		}
+		links, err := namespaceUserLinks(s.db, ns, users)
+		if err != nil {
+			return nil, err
+		}
+		l := cachedUserLinks{links: links, hash: tokenbinding.UserLinksHash(links), at: time.Now()}
+		c.mu.Lock()
+		if c.usersGen == gen {
+			if c.links == nil {
+				c.links = map[string]cachedUserLinks{}
+			}
+			c.links[ns] = l
+		}
+		c.mu.Unlock()
+		return l, nil
+	})
+	if err != nil {
+		return cachedUserLinks{}, err
+	}
+	return v.(cachedUserLinks), nil
+}
+
+// userLinkSources is what every namespace's token user links share, from
+// the cache when it was read since the last invalidation (gen, a usersGen)
+// and is fresh, or read (once for concurrent callers) and cached.
+func (s *ControlServer) userLinkSources(gen uint64) (*userLinkSources, error) {
+	c := &s.tokenBindingTables
+	c.mu.Lock()
+	if u := c.users; u != nil && time.Since(u.at) < tokenBindingsCacheMaxAge {
+		c.mu.Unlock()
+		return u, nil
+	}
+	c.mu.Unlock()
+	v, err, _ := c.reads.Do(fmt.Sprintf("users/%d", gen), func() (any, error) {
+		u, err := readUserLinkSources(s.db)
+		if err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		if c.usersGen == gen {
+			c.users = u
+		}
+		c.mu.Unlock()
+		return u, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return v.(*userLinkSources), nil
+}
+
+// boundAgentApps lists the Apps of table that are agents, sorted: an edge
+// narrows their tokens acting for a user from the binding, before the
+// snapshot that lists the agent arrives (TAS-84 znqr.25).
+func boundAgentApps(db *gorm.DB, table tokenbinding.Table) ([]uint32, error) {
+	if len(table) == 0 {
+		return nil, nil
+	}
+	seen := map[uint32]bool{}
+	ids := make([]uint32, 0, len(table))
+	for _, app := range table {
+		if !seen[app] {
+			seen[app] = true
+			ids = append(ids, app)
+		}
+	}
+	var out []uint32
+	for start := 0; start < len(ids); start += 500 {
+		end := min(start+500, len(ids))
+		var batch []uint32
+		if err := db.Model(&models.App{}).Where("kind = ? AND id IN ?", models.AppKindAgent, ids[start:end]).
+			Pluck("id", &batch).Error; err != nil {
+			return nil, err
+		}
+		out = append(out, batch...)
+	}
+	return tokenbinding.AgentStatus(out), nil
 }
 
 // suspendedAgentApps lists the agent Apps a canonical namespace's edges may
@@ -161,50 +312,105 @@ func suspendedAgentApps(db *gorm.DB, namespace string) ([]uint32, error) {
 }
 
 // tokenUserLinks lists the token user links of a canonical namespace
-// (TAS-84 znqr.27, identity contract R12): the links of the users its
-// edges can serve, those with a project member App the namespace may serve
-// (a global one or its own, not deleted), who are not disabled and not
-// service accounts, under an enabled issuer. A link made under another key
-// of its issuer than the current one (TokenIssuer.LinkKey) resolves to no
-// user on the hub, so it is not sent. Sorted (tokenbinding.UserLinks).
+// (TAS-84 znqr.27, identity contract R12): the links of the users who are
+// not disabled and not service accounts, under an enabled issuer, each
+// with whether the user has a project member App the namespace may serve
+// (a global one or its own, not deleted: the user's own access by token
+// needs one) and the user's entitlements (znqr.25: what an agent acting
+// for the user may reach, narrowed to the resources the namespace serves).
+// A link made under another key of its issuer
+// than the current one (TokenIssuer.LinkKey) resolves to no user on the
+// hub, so it is not sent. Sorted (tokenbinding.UserLinks).
 func tokenUserLinks(db *gorm.DB, namespace string) ([]*pb.TokenUserLink, error) {
-	var rows []struct {
-		IssuerID         uint
-		IssuerKey        string
-		Subject          string
-		UserID           uint
-		DefaultProjectID *uint
+	u, err := readUserLinkSources(db)
+	if err != nil {
+		return nil, err
 	}
-	member := db.Session(&gorm.Session{NewDB: true}).Model(&models.App{}).Select("1").
-		Where("apps.user_id = user_external_identities.user_id AND apps.managed_by_project = ? AND apps.owner_type <> ? AND apps.deleted_at IS NULL", true, models.AppOwnerProject).
-		Where("(apps.namespace = '' OR apps.namespace = ?)", namespace)
-	if err := db.Model(&models.UserExternalIdentity{}).
-		Joins("JOIN users ON users.id = user_external_identities.user_id AND users.deleted_at IS NULL").
-		Joins("JOIN token_issuers ON token_issuers.id = user_external_identities.issuer_id").
-		Where("token_issuers.enabled = ? AND users.disabled = ? AND users.account_type <> ?", true, false, models.AccountTypeService).
-		Where("EXISTS (?)", member).
-		Select("user_external_identities.issuer_id", "user_external_identities.issuer_key", "user_external_identities.subject",
-			"user_external_identities.user_id", "users.default_project_id").
-		Scan(&rows).Error; err != nil {
+	return namespaceUserLinks(db, namespace, u)
+}
+
+// userLinkSources is what every namespace's token user links share: the
+// links under each issuer's current key and the users' entitlements, read
+// once per change for all namespaces (tokenBindingTables.users). Shared:
+// never modified.
+type userLinkSources struct {
+	rows    []userLinkRow
+	userIDs []uint
+	ents    map[uint]*delegation.Entitlements
+	// restricted: some user's entitlements list resources, so they are
+	// narrowed per namespace (none are without group filtering).
+	restricted bool
+	at         time.Time
+}
+
+// userLinkRow is a link an edge can resolve (services.EdgeTokenUserLinks).
+type userLinkRow = services.EdgeTokenUserLink
+
+func readUserLinkSources(db *gorm.DB) (*userLinkSources, error) {
+	out := &userLinkSources{at: time.Now()}
+	rows, err := services.EdgeTokenUserLinks(db)
+	if err != nil {
 		return nil, err
 	}
 	if len(rows) == 0 {
-		return nil, nil
+		return out, nil
 	}
-	var issuers []models.TokenIssuer
-	if err := db.Where("enabled = ?", true).Find(&issuers).Error; err != nil {
+	seen := map[uint]bool{}
+	for _, r := range rows {
+		out.rows = append(out.rows, r)
+		if !seen[r.UserID] {
+			seen[r.UserID] = true
+			out.userIDs = append(out.userIDs, r.UserID)
+		}
+	}
+	ents, err := services.DelegationEntitlements(db, out.userIDs)
+	if err != nil {
 		return nil, err
 	}
-	keys := make(map[uint]string, len(issuers))
-	for i := range issuers {
-		keys[issuers[i].ID] = issuers[i].LinkKey()
-	}
-	out := make([]*pb.TokenUserLink, 0, len(rows))
-	for _, r := range rows {
-		if k := keys[r.IssuerID]; k == "" || k != r.IssuerKey {
-			continue
+	out.ents = make(map[uint]*delegation.Entitlements, len(out.userIDs))
+	for _, id := range out.userIDs {
+		e := ents[id]
+		out.ents[id] = e
+		if e != nil && !e.Unrestricted {
+			out.restricted = true
 		}
-		l := &pb.TokenUserLink{IssuerId: uint32(r.IssuerID), IssuerKey: r.IssuerKey, Subject: r.Subject, UserId: uint32(r.UserID)}
+	}
+	return out, nil
+}
+
+// namespaceUserLinks is u as sent to a canonical namespace's edges, with
+// whether each user has a member App there, and each user's entitlements
+// narrowed to the resources the namespace serves (global ones and its
+// own): an edge is never sent another namespace's resource IDs. The links
+// themselves (which subject is which user) are global, like users and
+// groups, so every namespace's edges see them.
+func namespaceUserLinks(db *gorm.DB, namespace string, u *userLinkSources) ([]*pb.TokenUserLink, error) {
+	if len(u.rows) == 0 {
+		return nil, nil
+	}
+	members, err := usersWithMemberApp(db, namespace, u.userIDs)
+	if err != nil {
+		return nil, err
+	}
+	// Narrowed by the rule the delegation preview follows
+	// (services.NamespaceServedResources), so the two cannot differ.
+	var served *services.ServedResources
+	if u.restricted {
+		if served, err = services.NamespaceServedResources(db, namespace); err != nil {
+			return nil, err
+		}
+	}
+	// Narrow keeps MCP servers (the preview shows them), but EntitlementsPB
+	// does not carry them: the edges serve none, and UserEntitlements has
+	// no field for them, so no edge is sent an MCP server ID.
+	ents := make(map[uint]*pb.UserEntitlements, len(u.ents))
+	for id, e := range u.ents {
+		ents[id] = tokenbinding.EntitlementsPB(served.Narrow(e))
+	}
+	out := make([]*pb.TokenUserLink, 0, len(u.rows))
+	for _, r := range u.rows {
+		l := &pb.TokenUserLink{IssuerId: uint32(r.IssuerID), IssuerKey: r.IssuerKey, Subject: r.Subject, UserId: uint32(r.UserID),
+			HasMemberApp: members[r.UserID], Entitlements: ents[r.UserID]}
 		if r.DefaultProjectID != nil {
 			l.DefaultProjectId = uint32(*r.DefaultProjectID)
 		}
@@ -213,10 +419,32 @@ func tokenUserLinks(db *gorm.DB, namespace string) ([]*pb.TokenUserLink, error) 
 	return tokenbinding.UserLinks(out), nil
 }
 
+// usersWithMemberApp reports which of userIDs have a project member App a
+// canonical namespace may serve (a global one or its own, not deleted).
+func usersWithMemberApp(db *gorm.DB, namespace string, userIDs []uint) (map[uint]bool, error) {
+	out := map[uint]bool{}
+	for start := 0; start < len(userIDs); start += 500 {
+		end := min(start+500, len(userIDs))
+		var ids []uint
+		if err := db.Model(&models.App{}).Distinct("user_id").
+			// Not an App its project owns: its user_id records only its
+			// creator (models.App.OwnerUserID).
+			Where("managed_by_project = ? AND owner_type <> ? AND user_id IN ?", true, models.AppOwnerProject, userIDs[start:end]).
+			Where("(namespace = '' OR namespace = ?)", namespace).
+			Pluck("user_id", &ids).Error; err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			out[id] = true
+		}
+	}
+	return out, nil
+}
+
 // tokenBindingMsgKey names a binding table message: a namespace's table
 // with hash to, in full (from "") or as the delta from the table with hash
 // from, and the user links when it carries them (links, their hash).
-type tokenBindingMsgKey struct{ namespace, from, to, agents, links string }
+type tokenBindingMsgKey struct{ namespace, from, to, agents, agentApps, links string }
 
 // tokenBindingMsgs keeps the messages built for one push's edges, which
 // are sent concurrently.
@@ -248,8 +476,10 @@ type edgeTokenBindings struct {
 	mu   sync.Mutex
 	sent tokenbinding.Table // nil: nothing sent yet
 	hash string
-	// agentHash is the hash of the suspended agent Apps sent with it.
-	agentHash string
+	// agentHash is the hash of the suspended agent Apps sent with it,
+	// agentAppsHash that of the bound agent Apps.
+	agentHash     string
+	agentAppsHash string
 	// linkHash is the hash of the token user links sent last.
 	linkHash string
 	// pushing: a push to this edge is still being sent (pushTokenBindings
@@ -362,10 +592,10 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 		return fmt.Errorf("read the token binding table: %w", err)
 	}
 	table, hash := state.table, state.hash
-	key := tokenBindingMsgKey{namespace: models.CanonicalNamespace(edge.Namespace), from: tb.hash, to: hash, agents: state.agentHash}
+	key := tokenBindingMsgKey{namespace: models.CanonicalNamespace(edge.Namespace), from: tb.hash, to: hash, agents: state.agentHash, agentApps: state.agentAppsHash}
 	if full || tb.sent == nil {
 		key.from = "" // the full table
-	} else if tb.hash == hash && tb.agentHash == state.agentHash && tb.linkHash == state.linkHash {
+	} else if tb.hash == hash && tb.agentHash == state.agentHash && tb.agentAppsHash == state.agentAppsHash && tb.linkHash == state.linkHash {
 		return nil
 	}
 	// The user links go whole, in a full table and in a delta when they
@@ -383,17 +613,18 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 			m = tokenbinding.Delta(tb.sent, tb.hash, table)
 		}
 		m.SuspendedAgentApps, m.AgentStatusSet = state.agents, true
+		m.AgentApps, m.AgentAppsSet = state.agentApps, true
 		if key.links != "" {
-			m.UserLinks, m.UserLinksSet = state.links, true
+			m.UserLinks, m.UserLinksSet, m.EntitlementsSet = state.links, true, true
 		}
 		return m
 	})
 	if err := stream.Send(&pb.ControlMessage{Message: &pb.ControlMessage_TokenBindings{TokenBindings: msg}}); err != nil {
 		// Unknown to us now: the next send is in full.
-		tb.sent, tb.hash, tb.agentHash, tb.linkHash = nil, "", "", ""
+		tb.sent, tb.hash, tb.agentHash, tb.agentAppsHash, tb.linkHash = nil, "", "", "", ""
 		return err
 	}
-	tb.sent, tb.hash, tb.agentHash, tb.linkHash = table, hash, state.agentHash, state.linkHash
+	tb.sent, tb.hash, tb.agentHash, tb.agentAppsHash, tb.linkHash = table, hash, state.agentHash, state.agentAppsHash, state.linkHash
 	return nil
 }
 
@@ -437,6 +668,23 @@ func (s *ControlServer) tokenBindingHash(namespace string) string {
 // tables to this replica's edges, once per tokenBindingsDebounce.
 func (s *ControlServer) tokenBindingsChanged() {
 	s.tokenBindingTables.invalidate()
+	s.scheduleTokenBindingsPush()
+}
+
+// userLinksChanged is tokenBindingsChanged for a change of the users'
+// entitlements (a group, its members or catalogues, a catalogue's
+// contents, an admin flag): only the token user links are read again. No
+// table depends on them: the tables follow Apps, credentials, issuers and
+// users' disabled flags, each with its own event (tokenBindingTopics).
+func (s *ControlServer) userLinksChanged() {
+	s.tokenBindingTables.invalidateUsers()
+	s.scheduleTokenBindingsPush()
+}
+
+// scheduleTokenBindingsPush schedules a push of the tables to this
+// replica's edges, once per tokenBindingsDebounce: a burst of changes is
+// one push, and one read.
+func (s *ControlServer) scheduleTokenBindingsPush() {
 	s.tokenBindingsPushMu.Lock()
 	defer s.tokenBindingsPushMu.Unlock()
 	if s.tokenBindingsPushTimer != nil {
@@ -455,14 +703,61 @@ func (s *ControlServer) tokenBindingsChanged() {
 	})
 }
 
-// stopTokenBindingsPush cancels a scheduled push (Stop): none is scheduled
-// after s.stopping closes.
+// entitlementsChanged pushes the tables now and again at each of
+// entitlementsRechecks after the last TopicEntitlementsChanged of a burst
+// (the event may come before its transaction commits). One recheck is
+// pending at a time: a new event starts them over; Stop cancels them.
+func (s *ControlServer) entitlementsChanged() {
+	s.userLinksChanged()
+	s.tokenBindingsPushMu.Lock()
+	defer s.tokenBindingsPushMu.Unlock()
+	if old := s.entitlementsRecheckTimer; old != nil {
+		old.Stop()
+		s.entitlementsRecheckTimer = nil
+	}
+	s.scheduleEntitlementsRecheck(0)
+}
+
+// scheduleEntitlementsRecheck schedules recheck step of
+// entitlementsRechecks, under tokenBindingsPushMu.
+func (s *ControlServer) scheduleEntitlementsRecheck(step int) {
+	select {
+	case <-s.stopping:
+		return
+	default:
+	}
+	if step >= len(entitlementsRechecks) {
+		return
+	}
+	wait := entitlementsRechecks[step]
+	if step > 0 {
+		wait -= entitlementsRechecks[step-1]
+	}
+	var t *time.Timer
+	t = time.AfterFunc(wait, func() {
+		s.userLinksChanged()
+		s.tokenBindingsPushMu.Lock()
+		defer s.tokenBindingsPushMu.Unlock()
+		if s.entitlementsRecheckTimer == t {
+			s.entitlementsRecheckTimer = nil
+			s.scheduleEntitlementsRecheck(step + 1)
+		}
+	})
+	s.entitlementsRecheckTimer = t
+}
+
+// stopTokenBindingsPush cancels a scheduled push and entitlement recheck
+// (Stop): none is scheduled after s.stopping closes.
 func (s *ControlServer) stopTokenBindingsPush() {
 	s.tokenBindingsPushMu.Lock()
 	defer s.tokenBindingsPushMu.Unlock()
 	if s.tokenBindingsPushTimer != nil {
 		s.tokenBindingsPushTimer.Stop()
 		s.tokenBindingsPushTimer = nil
+	}
+	if s.entitlementsRecheckTimer != nil {
+		s.entitlementsRecheckTimer.Stop()
+		s.entitlementsRecheckTimer = nil
 	}
 }
 

@@ -143,6 +143,7 @@ func (s *ControlServer) readyTokenClient(namespace string, key tokenbinding.Key)
 	}
 	return &pb.ProvisionTokenClientResponse{
 		Status: pb.ProvisionTokenClientResponse_READY, AppId: appID, App: s.convertAppToProto(&app),
+		Agent: app.IsAgent(),
 	}, nil
 }
 

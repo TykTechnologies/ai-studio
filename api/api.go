@@ -928,6 +928,7 @@ func (a *API) setupRoutes() error {
 	v1.InWorkspace().POST("/apps/:id/reactivate", authz.Publish("apps"), a.onObject(&models.App{}, authz.Publish("apps"), appNotFound), a.setAgentStatus(models.AgentStatusActive))
 	v1.InWorkspace().POST("/apps/:id/revoke", authz.Publish("apps"), a.onObject(&models.App{}, authz.Publish("apps"), appNotFound), a.setAgentStatus(models.AgentStatusRevoked))
 	v1.InWorkspace().GET("/apps/:id/bindings", authz.Read("apps"), a.onObject(&models.App{}, authz.Read("apps"), appNotFound), a.listAppBindings)
+	v1.InWorkspace().GET("/apps/:id/effective-permissions", authz.Read("apps"), a.onObject(&models.App{}, authz.Read("apps"), appNotFound), a.getAppEffectivePermissions)
 	v1.InWorkspace().POST("/apps/:id/bindings", authz.Write("apps"), a.onObject(&models.App{}, authz.Write("apps"), appNotFound), a.createAppBinding)
 	v1.InWorkspace().DELETE("/apps/:id/bindings/:bindingId", authz.Write("apps"), a.onObject(&models.App{}, authz.Write("apps"), appNotFound), a.deleteAppBinding)
 	v1.InWorkspace().POST("/apps/:id/deactivate", authz.Publish("apps"), a.onObject(&models.App{}, authz.Publish("apps"), appNotFound), a.deactivateApp)

@@ -30,7 +30,13 @@ type TokenBinding struct {
 	IssuerID uint32 `gorm:"primaryKey;autoIncrement:false" json:"issuer_id"`
 	TenantID string `gorm:"primaryKey;size:255" json:"tenant_id"`
 	ClientID string `gorm:"primaryKey;size:255" json:"client_id"`
-	AppID    uint32 `gorm:"not null" json:"app_id"`
+	// AppID is indexed: the agent flags are stored by App
+	// (TokenBindingStore.storeAgentFlags).
+	AppID uint32 `gorm:"not null;index" json:"app_id"`
+	// Agent: the App is an agent (TokenBindingTable.agent_apps, TAS-84
+	// znqr.25), so a restarted edge narrows its tokens acting for a user
+	// before any snapshot arrives.
+	Agent bool `gorm:"not null;default:false" json:"agent"`
 }
 
 func (TokenBinding) TableName() string { return "token_bindings" }
@@ -49,6 +55,17 @@ type TokenUserLink struct {
 	IssuerKey        string `gorm:"size:64;not null;default:''" json:"issuer_key"`
 	UserID           uint32 `gorm:"not null" json:"user_id"`
 	DefaultProjectID uint32 `gorm:"not null;default:0" json:"default_project_id"`
+	// HasMemberApp: the user has a project member App this edge may serve
+	// (TokenUserLink.has_member_app, TAS-84 znqr.25).
+	HasMemberApp bool `gorm:"not null;default:false" json:"has_member_app"`
+	// Entitlements is the user's entitlements as JSON
+	// (pkg/delegation.Entitlements); "" or one that does not decode
+	// entitles to nothing.
+	Entitlements string `gorm:"type:text;not null;default:''" json:"entitlements"`
+	// EntitlementsSet: the control plane sent HasMemberApp and the
+	// entitlements (TokenBindingTable.entitlements_set). False: one that
+	// predates them, whose links are the users with a member App.
+	EntitlementsSet bool `gorm:"not null;default:false" json:"entitlements_set"`
 }
 
 func (TokenUserLink) TableName() string { return "token_user_links" }

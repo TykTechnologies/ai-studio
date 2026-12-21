@@ -43,6 +43,8 @@ func TestSuspendedAgentAppsOnTheTokenBindingStream(t *testing.T) {
 	first := tokenBindingMessages(stream)[0]
 	assert.True(t, first.Full)
 	assert.True(t, first.AgentStatusSet)
+	assert.True(t, first.AgentAppsSet, "the bound agents travel with every table (none bound here)")
+	assert.Empty(t, first.AgentApps)
 	want := tokenbinding.AgentStatus([]uint32{uint32(suspended.ID), uint32(revoked.ID)})
 	assert.Equal(t, want, first.SuspendedAgentApps, "the namespace's suspended and revoked agents, global ones included")
 
@@ -68,6 +70,7 @@ func TestSuspendedAgentAppsOnTheTokenBindingStream(t *testing.T) {
 	assert.Empty(t, delta.Removed)
 	assert.Equal(t, first.Hash, delta.Hash, "the table is unchanged")
 	assert.True(t, delta.AgentStatusSet)
+	assert.True(t, delta.AgentAppsSet, "and with every delta")
 	assert.Equal(t, tokenbinding.AgentStatus([]uint32{uint32(suspended.ID), uint32(revoked.ID), uint32(keyOnly.ID)}), delta.SuspendedAgentApps)
 
 	// Nothing changed: nothing is sent.
@@ -112,4 +115,33 @@ func TestSuspendedAgentAppsReachUnlicensedNamespaces(t *testing.T) {
 	assert.Empty(t, msgs[0].Bindings)
 	assert.True(t, msgs[0].AgentStatusSet)
 	assert.Equal(t, want, msgs[0].SuspendedAgentApps, "the suspended agent is listed, so the edge keeps refusing it")
+}
+
+// The bound agent Apps are tracked like the table: a change to them alone
+// (the table's hash the same) is sent as an empty delta carrying the list.
+func TestBoundAgentAppsChangeIsPushed(t *testing.T) {
+	db := setupTestDB(t)
+	server := tokenAuthServer(t, db)
+	t.Cleanup(server.Stop)
+	server.pushReadyGrace = 0
+	require.NoError(t, db.Create(&models.EdgeInstance{EdgeID: "edge-1", Namespace: "default", Status: models.EdgeStatusRegistered}).Error)
+	bindingIssuer(t, db)
+	app := &models.App{Name: "bound", IsActive: true}
+	require.NoError(t, db.Create(app).Error)
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: app.ID, IssuerID: 1, TenantID: "t", ClientID: "cli", ApprovalStatus: models.TokenBindingApproved}).Error)
+
+	stream, stop := connect(t, server, "edge-1", "default")
+	defer stop()
+	require.Eventually(t, func() bool { return len(tokenBindingMessages(stream)) == 1 }, 5*time.Second, 10*time.Millisecond)
+	first := tokenBindingMessages(stream)[0]
+	require.Len(t, first.Bindings, 1)
+	assert.Empty(t, first.AgentApps)
+
+	require.NoError(t, db.Model(app).UpdateColumns(map[string]any{"kind": models.AppKindAgent, "agent_status": models.AgentStatusActive}).Error)
+	server.tokenBindingsChanged()
+	require.Eventually(t, func() bool { return len(tokenBindingMessages(stream)) == 2 }, 5*time.Second, 20*time.Millisecond)
+	delta := tokenBindingMessages(stream)[1]
+	assert.Equal(t, first.Hash, delta.Hash, "the table is unchanged")
+	assert.True(t, delta.AgentAppsSet)
+	assert.Equal(t, []uint32{uint32(app.ID)}, delta.AgentApps)
 }

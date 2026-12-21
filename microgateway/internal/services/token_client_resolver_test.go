@@ -227,6 +227,21 @@ func TestTokenClients_BoundClientsAppIsPulled(t *testing.T) {
 	assert.Equal(t, 1, f.hub.count(), "the App is held now")
 }
 
+// A client the control plane resolves to an agent App is known as the
+// agent's before its binding arrives with the table (TAS-84 znqr.25).
+func TestTokenClients_ResolvedAgentIsKnown(t *testing.T) {
+	f := newResolverFixture(t)
+	f.hub.answer = func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		r := readyApp(80)
+		r.Agent = true
+		return r, nil
+	}
+	_, err := f.auth("good:agent-new:support")
+	require.NoError(t, err)
+	assert.True(t, f.store.AgentApp(80))
+	assert.False(t, f.store.AgentApp(50))
+}
+
 // Requests for one client wait for a single question to the control plane.
 func TestTokenClients_OneQuestionPerClient(t *testing.T) {
 	f := newResolverFixture(t)

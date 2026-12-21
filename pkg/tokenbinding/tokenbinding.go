@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/delegation"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
 
@@ -209,7 +210,82 @@ func UserLinksHash(links []*pb.TokenUserLink) string {
 	h := sha256.New()
 	h.Write([]byte("user-links\n"))
 	for _, l := range UserLinks(links) {
+		fmt.Fprintf(h, "%d %q %q %d %d %t", l.IssuerId, l.IssuerKey, l.Subject, l.UserId, l.DefaultProjectId, l.HasMemberApp)
+		e := Entitlements(l.Entitlements)
+		fmt.Fprintf(h, " %t %v %v %v %v %v\n", e.Unrestricted, e.LLMs, e.Datasources, e.Tools, e.ModelRouters, e.SemanticRouters)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// LegacyUserLinksHash is UserLinksHash as a control plane that predates
+// has_member_app and the entitlements computes it
+// (TokenBindingTable.entitlements_set false): an edge holding that
+// control plane's links compares with it, so it does not ask for the full
+// table at every heartbeat.
+func LegacyUserLinksHash(links []*pb.TokenUserLink) string {
+	h := sha256.New()
+	h.Write([]byte("user-links\n"))
+	for _, l := range UserLinks(links) {
 		fmt.Fprintf(h, "%d %q %q %d %d\n", l.IssuerId, l.IssuerKey, l.Subject, l.UserId, l.DefaultProjectId)
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// Entitlements is a token user link's entitlements (TAS-84 znqr.25),
+// normalized: none (nil) entitles to nothing.
+func Entitlements(e *pb.UserEntitlements) *delegation.Entitlements {
+	out := &delegation.Entitlements{}
+	if e == nil {
+		return out
+	}
+	out.Unrestricted = e.Unrestricted
+	out.LLMs = uints(e.LlmIds)
+	out.Datasources = uints(e.DatasourceIds)
+	out.Tools = uints(e.ToolIds)
+	out.ModelRouters = uints(e.ModelRouterIds)
+	out.SemanticRouters = uints(e.SemanticRouterIds)
+	return out.Normalize()
+}
+
+// EntitlementsPB is e as sent with a token user link, normalized.
+func EntitlementsPB(e *delegation.Entitlements) *pb.UserEntitlements {
+	if e == nil {
+		return nil
+	}
+	n := *e
+	// MCP servers are the Studio preview's only: the edges serve none, so
+	// no edge is sent an MCP server ID (UserEntitlements has no field for
+	// them either).
+	n.MCPServers = nil
+	n.Normalize()
+	return &pb.UserEntitlements{
+		Unrestricted:      n.Unrestricted,
+		LlmIds:            uint32s(n.LLMs),
+		DatasourceIds:     uint32s(n.Datasources),
+		ToolIds:           uint32s(n.Tools),
+		ModelRouterIds:    uint32s(n.ModelRouters),
+		SemanticRouterIds: uint32s(n.SemanticRouters),
+	}
+}
+
+func uints(ids []uint32) []uint {
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]uint, len(ids))
+	for i, id := range ids {
+		out[i] = uint(id)
+	}
+	return out
+}
+
+func uint32s(ids []uint) []uint32 {
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]uint32, len(ids))
+	for i, id := range ids {
+		out[i] = uint32(id)
+	}
+	return out
 }
