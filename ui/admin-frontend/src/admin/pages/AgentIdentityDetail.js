@@ -116,7 +116,8 @@ const AgentIdentityDetail = () => {
   }, [projectId, isEnterprise]);
   useEffect(() => {
     if (canAnalytics) getBudgetUsage(id).then(setUsage).catch(() => setUsage(null));
-    if (canLogs) getLastSeen(id).then(setLastSeen).catch(() => setLastSeen(null));
+    // Last seen comes with the analytics activity, and needs proxy-log read.
+    if (canAnalytics && canLogs) getLastSeen(id).then(setLastSeen).catch(() => setLastSeen(null));
   }, [id, canAnalytics, canLogs]);
 
   const confirm = async () => {
@@ -189,7 +190,7 @@ const AgentIdentityDetail = () => {
               </span>
             </Field>
           )}
-          {canLogs && (
+          {canAnalytics && canLogs && (
             <Field label="Last seen">
               <span data-testid="agent-last-seen">
                 {lastSeenText(lastSeen, LAST_SEEN_DAYS)}

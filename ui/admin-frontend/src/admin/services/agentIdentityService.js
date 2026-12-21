@@ -58,18 +58,17 @@ export const deleteBinding = (id, bindingId) => apiClient.delete(`/apps/${id}/bi
 export const getBudgetUsage = async (id) =>
   (await apiClient.get("/analytics/budget-usage-for-app", { params: { app_id: id } })).data;
 
-const day = (d) => d.toISOString().slice(0, 10);
-
-// How far back "last seen" looks for the App's newest proxy log.
+// How far back "last seen" looks (the API's window, lastSeenDays).
 export const LAST_SEEN_DAYS = 90;
 
-/** The time of the App's newest proxy log in the last LAST_SEEN_DAYS days, or null. */
-export const getLastSeen = async (id, now = new Date()) => {
-  const start = new Date(now.getTime() - LAST_SEEN_DAYS * 24 * 3600 * 1000);
-  const response = await apiClient.get("/analytics/proxy-logs-for-app", {
-    params: { app_id: id, start_date: day(start), end_date: day(now), page: 1, page_size: 1 },
-  });
-  return response.data?.data?.[0]?.attributes?.time_stamp || null;
+/**
+ * When the App was last seen in the last LAST_SEEN_DAYS days (its newest
+ * proxy log or MCP call), or null: the figure the agents list shows, read
+ * from the same endpoint (getAppActivity).
+ */
+export const getLastSeen = async (id) => {
+  const { byId } = await getAppActivity([id]);
+  return byId[String(id)]?.last_seen || null;
 };
 
 /**
