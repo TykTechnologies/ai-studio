@@ -427,6 +427,12 @@
       "icon": "grid-2-plus"
     },
     {
+      "id": "my-agents",
+      "text": "Agents",
+      "path": "/portal/agents",
+      "icon": "shield-keyhole"
+    },
+    {
       "id": "projects",
       "text": "Projects",
       "path": "/portal/projects",

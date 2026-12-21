@@ -145,6 +145,16 @@ describe("AgentIdentityDetail", () => {
     await screen.findAllByText("release-bot");
     expect(svc.getBudgetUsage).not.toHaveBeenCalled();
     expect(svc.getLastSeen).not.toHaveBeenCalled();
+
+    // Last seen comes from the analytics activity: proxy-log read alone
+    // does not show it.
+    svc.getLastSeen.mockClear();
+    cleanupAndRender(() => {
+      mockGranted = (p) => p !== "analytics:read";
+    });
+    await screen.findByText("release-bot");
+    expect(svc.getLastSeen).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("agent-last-seen")).not.toBeInTheDocument();
   });
 
   it("suspends after confirmation and shows the new status", async () => {

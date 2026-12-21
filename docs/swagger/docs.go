@@ -8219,6 +8219,145 @@ const docTemplate = `{
                 }
             }
         },
+        "/common/agent-identities": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The agents the caller can see: the agent Apps they own, and the agents in the projects they are an active member of or hold a role on (owned by the project, or one of its agent members). Never another user's agent that is only charged to a shared project. Filters: scope (own, project), project_id, status (active, suspended, revoked) and agent_type. Each agent carries its spend this period against its allocation and 30-day requests, and last_seen_at, its latest LLM, tool or MCP call; can_manage is true for its owner and its project's Leads. Newest first, paged by page and page_size (at most 100).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "My agents",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "own or project",
+                        "name": "scope",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "project_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "active, suspended or revoked",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Agent type",
+                        "name": "agent_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page, from 1",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 100 (default 50)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PortalAgentsBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/agent-identities/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "An agent the caller can see (as GET /common/agent-identities lists them) with its identity bindings: identifiers only, never a secret. Any other App answers 404.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "One of my agents",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Agent App ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PortalAgentBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/common/apps": {
             "get": {
                 "description": "Get the list of apps created by the authenticated user",
@@ -41388,9 +41527,6 @@ const docTemplate = `{
                         "last_sync_ack": {
                             "type": "string"
                         },
-                        "license_state": {
-                            "type": "string"
-                        },
                         "loaded_checksum": {
                             "type": "string"
                         },
@@ -41402,6 +41538,7 @@ const docTemplate = `{
                             "additionalProperties": true
                         },
                         "namespace": {
+                            "description": "Always \"default\" in CE",
                             "type": "string"
                         },
                         "owner_label": {
@@ -44099,6 +44236,116 @@ const docTemplate = `{
                     }
                 },
                 "weight": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.PortalAgent": {
+            "type": "object",
+            "properties": {
+                "agent_status": {
+                    "type": "string"
+                },
+                "agent_type": {
+                    "type": "string"
+                },
+                "bindings": {
+                    "description": "Bindings are the identities that resolve to the agent (detail only).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.AppBindingOutput"
+                    }
+                },
+                "can_manage": {
+                    "description": "CanManage: the caller owns the agent or leads its project; anyone\nelse sees it read-only.",
+                    "type": "boolean"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "key_active": {
+                    "description": "KeyActive is whether the agent's key is switched on (App.IsActive),\napart from its status.",
+                    "type": "boolean"
+                },
+                "last_seen_at": {
+                    "description": "LastSeenAt is the agent's latest recorded call of any kind in the\nlast 90 days, as the admin Agents list shows it: LLM, tool and MCP\nroutes, and MCP calls through a Tyk Gateway (nil: none).",
+                    "type": "string"
+                },
+                "min_assurance": {
+                    "type": "string"
+                },
+                "mine": {
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "owner_type": {
+                    "description": "OwnerType is user or project (ProjectID owns it). Mine is whether the\ncaller owns it; a user-owned agent that is not theirs is another\nuser's agent member of one of their projects, whose owner is not named.",
+                    "type": "string"
+                },
+                "project_id": {
+                    "description": "ProjectID is the project the agent's spend is charged to: on another\nuser's agent, only when it is one of the caller's projects.",
+                    "type": "integer"
+                },
+                "project_name": {
+                    "type": "string"
+                },
+                "usage": {
+                    "description": "Usage is spend this period against the agent's allocation (its\nbudget) and 30-day LLM requests, from its analytics records.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.AppUsageSummary"
+                        }
+                    ]
+                }
+            }
+        },
+        "api.PortalAgentBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.PortalAgent"
+                },
+                "spend_tracked": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "api.PortalAgentsBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.PortalAgent"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/api.PortalAgentsMeta"
+                },
+                "spend_tracked": {
+                    "description": "SpendTracked is false in Community Edition, where spending is not\nrecorded and current_spend is always zero.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "api.PortalAgentsMeta": {
+            "type": "object",
+            "properties": {
+                "page": {
+                    "type": "integer"
+                },
+                "page_size": {
+                    "type": "integer"
+                },
+                "total": {
                     "type": "integer"
                 }
             }

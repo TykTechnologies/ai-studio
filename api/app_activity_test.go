@@ -113,6 +113,30 @@ func TestAppActivity(t *testing.T) {
 		}
 	})
 
+	// The agents list and the agent detail page both read last seen here,
+	// the detail with its one id: an agent seen only through MCP calls is
+	// seen in both, at the same time.
+	t.Run("an MCP-only agent: the list and the detail agree", func(t *testing.T) {
+		a4 := &models.App{Name: "a4", WorkspaceID: f.w1, Kind: models.AppKindAgent}
+		require.NoError(t, f.db.Create(a4).Error)
+		require.NoError(t, f.db.AutoMigrate(&models.MCPCallRecord{}))
+		mcpSeen := now.Add(-30 * time.Minute).UTC().Truncate(time.Second)
+		id := a4.ID
+		require.NoError(t, f.db.Create(&models.MCPCallRecord{AppID: &id, ConnectionID: 1, Timestamp: mcpSeen}).Error)
+
+		code, list := call(authz.GlobalGrants(all), ids+","+uintStr(a4.ID))
+		require.Equal(t, http.StatusOK, code)
+		listed := byID(list)[a4.ID]
+		require.NotNil(t, listed.LastSeen, "the list sees the MCP call")
+		assert.True(t, mcpSeen.Equal(*listed.LastSeen), "list: %v", listed.LastSeen)
+
+		code, detail := call(authz.GlobalGrants(all), uintStr(a4.ID))
+		require.Equal(t, http.StatusOK, code)
+		require.Len(t, detail.Data, 1)
+		require.NotNil(t, detail.Data[0].LastSeen, "the detail sees the MCP call")
+		assert.True(t, listed.LastSeen.Equal(*detail.Data[0].LastSeen), "detail %v, list %v", detail.Data[0].LastSeen, listed.LastSeen)
+	})
+
 	t.Run("bad app_ids are a 400", func(t *testing.T) {
 		many := strings.TrimSuffix(strings.Repeat("1,", maxActivityApps+1), ",")
 		for _, bad := range []string{"", "0", "x", "1,,2", "-1", "1;DROP", many} {
