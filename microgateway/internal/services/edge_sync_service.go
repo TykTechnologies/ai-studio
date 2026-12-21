@@ -1461,6 +1461,7 @@ func (s *EdgeSyncService) syncAccessTokens(tx *gorm.DB, tokens []*pb.AccessToken
 			ExpiresAt:      pbToken.ExpiresAt.AsTime(),
 			Grant:          pbToken.Grant,
 			Identity:       pbToken.Identity,
+			SignIn:         signInBindingEdge(pbToken.SignIn),
 		})
 	}
 

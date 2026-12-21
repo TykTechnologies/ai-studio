@@ -297,3 +297,36 @@ func TestAccessTokenLookup_KeepsTheGrantAndIdentity(t *testing.T) {
 	assert.Equal(t, models.AccessTokenGrantIDJAG, stored.Grant)
 	assert.Equal(t, identity, stored.Identity)
 }
+
+// TAS-84 znqr.33: a sign-in token keeps its binding through the lookup,
+// the store and the adapter, so the credential validator serves it on LLM
+// routes and records its agent type and policy. A token without one keeps
+// none.
+func TestAccessTokenLookup_KeepsTheSignInBinding(t *testing.T) {
+	signIn, plain := mintedToken(8), mintedToken(9)
+	hub := &fakeTokenHub{answer: func(hash string) (*pb.AccessTokenValidationResponse, error) {
+		resp := validAnswer(hash, 51)
+		if hash == tokenHashOf(signIn) {
+			resp.Token.Scope = "llm"
+			resp.Token.SignIn = &pb.SignInBinding{AgentType: "claude_code", ProjectId: 3, PolicyId: "eng-default", PolicyVersion: "7"}
+		}
+		return resp, nil
+	}}
+	a := newLookupAdapter(t, hub)
+
+	at, err := a.GetValidAccessTokenByToken(signIn)
+	require.NoError(t, err)
+	assert.Equal(t, "claude_code", at.AgentType)
+	require.NotNil(t, at.SignInBinding.ProjectID)
+	assert.EqualValues(t, 3, *at.SignInBinding.ProjectID)
+	assert.Equal(t, "eng-default", at.PolicyID)
+	assert.Equal(t, "7", at.PolicyVersion)
+
+	var stored database.AccessTokenEdge
+	require.NoError(t, a.db.Where("token_hash = ?", tokenHashOf(signIn)).First(&stored).Error)
+	assert.Equal(t, database.SignInBindingEdge{AgentType: "claude_code", ProjectID: 3, PolicyID: "eng-default", PolicyVersion: "7"}, stored.SignIn)
+
+	at, err = a.GetValidAccessTokenByToken(plain)
+	require.NoError(t, err)
+	assert.Equal(t, models.SignInBinding{}, at.SignInBinding)
+}

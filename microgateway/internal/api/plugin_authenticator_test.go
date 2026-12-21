@@ -187,3 +187,31 @@ func TestPluginAuthenticator_RequestKind(t *testing.T) {
 		})
 	}
 }
+
+// erroringAuthPlugins is a plugin manager whose lookup fails.
+type erroringAuthPlugins struct{ fakeAuthPluginManager }
+
+func (*erroringAuthPlugins) GetAuthPlugins(string, uint) (int, []*plugins.LoadedPlugin, error) {
+	return 0, nil, errors.New("plugin registry down")
+}
+
+// attached (AuthHooks.AuthPluginsAttached, znqr.33) counts the plugins
+// attached to the endpoint, loaded or not, under the endpoint type the
+// plugin manager files LLM plugins under; a lookup error is returned.
+func TestPluginAuthenticator_Attached(t *testing.T) {
+	llmTarget := proxy.AuthTarget{Kind: proxy.AuthTargetLLM, ID: 5, Slug: "gpt"}
+
+	none := &fakeAuthPluginManager{}
+	got, err := newPluginAuthenticator(nil, none, nil).attached(llmTarget)
+	require.NoError(t, err)
+	assert.False(t, got, "no plugins")
+	assert.Equal(t, plugins.AuthEndpointLLM, none.gotType)
+
+	unloaded := &fakeAuthPluginManager{attached: map[string]int{plugins.AuthEndpointLLM: 1}}
+	got, err = newPluginAuthenticator(nil, unloaded, nil).attached(llmTarget)
+	require.NoError(t, err)
+	assert.True(t, got, "an attached plugin counts even when it could not be loaded")
+
+	_, err = newPluginAuthenticator(nil, &erroringAuthPlugins{}, nil).attached(llmTarget)
+	assert.Error(t, err)
+}

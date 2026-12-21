@@ -7,7 +7,9 @@ import (
 )
 
 // AuthHooks provides extension points in the authentication lifecycle.
-// These hooks are for LLM proxy requests, NOT for OAuth/MCP flows.
+// These hooks are for LLM proxy requests, NOT for OAuth/MCP flows; the one
+// exception is a coding agent's sign-in token on a Microgateway's LLM
+// route (znqr.33), which runs PostAuth (see there).
 // All hooks are optional (nil checks are performed before calling).
 type AuthHooks struct {
 	// PreAuth runs BEFORE credential extraction and validation.
@@ -38,10 +40,22 @@ type AuthHooks struct {
 	TokenAuth func(r *http.Request, target AuthTarget, authorization string) TokenAuthResult
 
 	// PostAuth runs AFTER successful authentication (standard or custom).
-	// Only called for non-OAuth requests (LLM proxy requests).
+	// It is called for LLM proxy requests authenticated by an app key or
+	// an auth plugin and, on a Microgateway, by a coding agent's sign-in
+	// token (an OAuth token, znqr.33). For a sign-in token the request's
+	// context also carries "user", "oauthClient" and "scope", and its
+	// AuthIdentity is authidentity.MethodOAuth with the token's agent type and
+	// policy. Not called for tool (MCP) requests.
 	// Receives the authenticated app ID.
 	// Return true to block the request.
 	PostAuth func(w http.ResponseWriter, r *http.Request, appID uint) bool
+
+	// AuthPluginsAttached reports whether the endpoint has auth plugins
+	// attached. An endpoint with any is authenticated by them alone
+	// (CustomAuth), so a sign-in token, which they never see, is refused
+	// there (znqr.33). Only the Microgateway sets it; where CustomAuth is
+	// set and it is not, sign-in tokens are refused on every endpoint.
+	AuthPluginsAttached func(target AuthTarget) (bool, error)
 
 	// ResolveAgent resolves the Agent of an authenticated request (TAS-84
 	// znqr.12): it records agent_id and agent_type on id, or returns the

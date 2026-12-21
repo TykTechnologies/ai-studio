@@ -1,0 +1,106 @@
+// tests/integration/sign_in_token_llm_test.go
+//
+// TAS-84 znqr.33 (R13): a coding agent's sign-in token (scope llm, bound to
+// its agent type and policy pack) calls an LLM through the assembled
+// Microgateway, for the App it was approved for, and the edge's analytics
+// record the user, the agent type and the policy. An MCP token, and an llm
+// token without a binding, are refused there. When the user is disabled,
+// Studio revokes the user's tokens and raises oauth.tokens.revoked
+// (services.UserService, covered on the hub); the edge deletes the token on
+// that event and refuses it from the next request.
+package integration
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
+	mgwdb "github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+const (
+	signInUserID = 42
+	signInToken  = "mcpat_5160000000000000000000000000000000000000000000000000000000000001"
+	mcpOnlyToken = "mcpat_5160000000000000000000000000000000000000000000000000000000000002"
+	unboundToken = "mcpat_5160000000000000000000000000000000000000000000000000000000000003"
+)
+
+func edgeTokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return fmt.Sprintf("%x", sum[:])
+}
+
+func TestEdge_SignInTokenOnLLMRoutes(t *testing.T) {
+	var db *gorm.DB
+	var appID uint
+	clientID := models.SignInClientID(models.AgentTypeClaudeCode)
+	baseURL, _ := setupTrafficTestSeeded(t, config.GatewayConfig{}, func(d *gorm.DB, _ *mgwdb.LLM, app *mgwdb.App) {
+		db, appID = d, app.ID
+		// The App the user picked at approval is the user's own.
+		require.NoError(t, d.Model(app).Update("user_id", signInUserID).Error)
+		require.NoError(t, d.Create(&mgwdb.OAuthClientEdge{ClientID: clientID, ClientSecret: "x", ClientName: "Claude Code", UserID: signInUserID, Scope: "llm"}).Error)
+		token := func(raw, scope string, b mgwdb.SignInBindingEdge) {
+			require.NoError(t, d.Create(&mgwdb.AccessTokenEdge{TokenHash: edgeTokenHash(raw), TokenEncrypted: "x", ClientID: clientID,
+				UserID: signInUserID, AppID: app.ID, Scope: scope, ExpiresAt: time.Now().Add(time.Hour), SignIn: b}).Error)
+		}
+		token(signInToken, "llm", mgwdb.SignInBindingEdge{AgentType: models.AgentTypeClaudeCode, PolicyID: "eng-default", PolicyVersion: "7"})
+		token(mcpOnlyToken, "mcp", mgwdb.SignInBindingEdge{})
+		token(unboundToken, "llm", mgwdb.SignInBindingEdge{})
+	})
+	const chat = `{"model":"gpt-4","messages":[{"role":"user","content":"hi"}]}`
+
+	llm := baseURL + "/llm/call/mock-openai/v1/chat/completions"
+	status, body := gatewayPost(t, llm, signInToken, chat)
+	require.Equal(t, http.StatusOK, status, "%s", body)
+
+	// Only the first request's analytics are checked: in this harness a
+	// later request's event is often not written, with an app key as well
+	// (midsommar-clean-9x8s). The proxy's tests check every route's.
+	var events []mgwdb.AnalyticsEvent
+	require.Eventually(t, func() bool {
+		events = nil
+		return db.Where("app_id = ?", appID).Find(&events).Error == nil && len(events) > 0
+	}, 10*time.Second, 50*time.Millisecond, "the edge recorded no analytics for the sign-in token")
+	for _, e := range events {
+		require.NotNil(t, e.IdentityUserID)
+		assert.EqualValues(t, signInUserID, *e.IdentityUserID, "the user is the subject")
+		assert.Equal(t, string(authidentity.VerificationVerified), e.SubjectVerification)
+		assert.Equal(t, string(authidentity.CredentialOAuthOpaque), e.CredentialType)
+		assert.Equal(t, clientID, e.ClientID)
+		assert.Equal(t, models.AgentTypeClaudeCode, e.AgentTypeID)
+		assert.Equal(t, string(authidentity.AgentTypeToken), e.AgentTypeSource)
+		assert.Equal(t, "eng-default", e.ManagedPolicyID)
+		assert.Equal(t, "7", e.ManagedPolicyVersion)
+		assert.Equal(t, string(authidentity.VerificationVerified), e.ManagedPolicyVerification)
+	}
+
+	// The bridge route serves it too.
+	status, body = gatewayPost(t, baseURL+"/ai/mock-openai/v1/chat/completions", signInToken, chat)
+	require.Equal(t, http.StatusOK, status, "/ai/: %s", body)
+
+	status, body = gatewayPost(t, llm, mcpOnlyToken, chat)
+	assert.Equal(t, http.StatusUnauthorized, status, "an MCP token on an LLM route: %s", body)
+	status, body = gatewayPost(t, llm, unboundToken, chat)
+	assert.Equal(t, http.StatusUnauthorized, status, "an llm token without a sign-in binding: %s", body)
+	status, body = gatewayPost(t, baseURL+"/llm/call/hidden-llm/v1/chat/completions", signInToken, chat)
+	assert.Equal(t, http.StatusForbidden, status, "an LLM the App does not hold: %s", body)
+
+	// The user is disabled in Studio: oauth.tokens.revoked reaches the edge.
+	payload, err := json.Marshal(eventbridge.OAuthTokensRevoked{Hashes: []string{edgeTokenHash(signInToken)}})
+	require.NoError(t, err)
+	services.OAuthTokensRevokedHandler(db)(eventbridge.Event{ID: "user-disabled", Payload: payload})
+	status, body = gatewayPost(t, llm, signInToken, chat)
+	assert.Equal(t, http.StatusUnauthorized, status, "the revoked token: %s", body)
+}

@@ -704,3 +704,17 @@ func TestEdgeSyncService_SyncAccessTokenGrant(t *testing.T) {
 	assert.Equal(t, models.AccessTokenGrantIDJAG, token.Grant)
 	assert.Equal(t, `{"subject":{"id":"alice-sub"}}`, token.Identity)
 }
+
+// TAS-84 znqr.33: the snapshot's sign-in binding is stored with the token.
+func TestEdgeSyncService_SyncAccessTokenSignInBinding(t *testing.T) {
+	db := setupToolsSyncTestDB(t)
+	namespace := "test-ns"
+	config := createFullSnapshot(namespace)
+	require.NotEmpty(t, config.AccessTokens)
+	config.AccessTokens[0].SignIn = &pb.SignInBinding{AgentType: "codex", PolicyId: "eng", PolicyVersion: "2"}
+	require.NoError(t, NewEdgeSyncService(db, namespace).SyncConfiguration(config))
+
+	var token database.AccessTokenEdge
+	require.NoError(t, db.First(&token).Error)
+	assert.Equal(t, database.SignInBindingEdge{AgentType: "codex", PolicyID: "eng", PolicyVersion: "2"}, token.SignIn)
+}

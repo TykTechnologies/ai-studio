@@ -103,6 +103,11 @@ type SignInBinding struct {
 	PolicyVersion string `json:"policy_version,omitempty" gorm:"type:varchar(64);not null;default:''"`
 }
 
+// IsSet reports whether b binds a token: a sign-in client issued it. The
+// agent type is what makes a token a sign-in token; a binding without one
+// binds nothing (the policy and project are only ever set with it).
+func (b SignInBinding) IsSet() bool { return b.AgentType != "" }
+
 // AgentPolicyAssignment assigns a managed policy pack to an agent type,
 // Studio-wide (ProjectID nil) or for one project, which overrides the
 // Studio-wide one. The reference is opaque here: the pack catalog (d5wx.21)

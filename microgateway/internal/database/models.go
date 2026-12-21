@@ -800,6 +800,18 @@ type AccessTokenEdge struct {
 	// client, and Identity holds the subject and actors it carried.
 	Grant    string `gorm:"column:grant_type;type:varchar(32);not null;default:''" json:"grant"`
 	Identity string `gorm:"type:text;not null;default:''" json:"identity"`
+	// SignIn is the hub's AccessToken.SignInBinding (TAS-84 znqr.33, R13):
+	// set on a token a sign-in client was issued, the only tokens served
+	// on LLM routes.
+	SignIn SignInBindingEdge `gorm:"embedded;embeddedPrefix:sign_in_" json:"sign_in"`
+}
+
+// SignInBindingEdge is a sign-in token's binding (pb.SignInBinding).
+type SignInBindingEdge struct {
+	AgentType     string `gorm:"type:varchar(64);not null;default:''" json:"agent_type,omitempty"`
+	ProjectID     uint   `gorm:"not null;default:0" json:"project_id,omitempty"`
+	PolicyID      string `gorm:"type:varchar(255);not null;default:''" json:"policy_id,omitempty"`
+	PolicyVersion string `gorm:"type:varchar(64);not null;default:''" json:"policy_version,omitempty"`
 }
 
 // AppTool represents the many-to-many relationship between apps and tools

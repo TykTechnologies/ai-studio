@@ -306,6 +306,13 @@ type Config struct {
 	// a Microgateway's ENCRYPTION_KEY, so hub and edges send the same value.
 	// Empty or under 14 bytes: no value is sent (vendor_end_user.go).
 	VendorEndUserKey string
+
+	// SignInTokensOnLLMRoutes serves a coding agent's sign-in token (an
+	// OAuth token with scope llm and a sign-in binding, znqr.32) on LLM
+	// and bridge routes, for the App it was approved for. Only the
+	// Microgateway sets it (znqr.33); Studio's embedded gateway refuses
+	// every OAuth token there.
+	SignInTokensOnLLMRoutes bool
 }
 
 // unifiedRouterBasePath returns the normalized ingress base path, or "" when the
@@ -474,6 +481,7 @@ func New(gatewayService services.ServiceInterface, budgetService services.Budget
 	}
 
 	val := NewCredentialValidator(gatewayService, p)
+	val.signInTokensOnLLMRoutes = cfg != nil && cfg.SignInTokensOnLLMRoutes
 	val.RegisterValidator(strings.ToLower(string(models.OPENAI)), OpenAIValidator)
 	val.RegisterValidator(strings.ToLower(string(models.ANTHROPIC)), AnthropicValidator)
 	val.RegisterValidator(strings.ToLower(string(models.GOOGLEAI)), GoogleAIValidator)

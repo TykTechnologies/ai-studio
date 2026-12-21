@@ -27,6 +27,11 @@ type CredentialValidator struct {
 	p          *Proxy
 	validators map[string]CredentialExtractor
 	authHooks  *AuthHooks // Hooks for authentication lifecycle
+
+	// signInTokensOnLLMRoutes serves sign-in tokens (scope llm, with a
+	// sign-in binding; znqr.32) on LLM routes (Config.SignInTokensOnLLMRoutes).
+	// Only the Microgateway sets it (znqr.33).
+	signInTokensOnLLMRoutes bool
 }
 
 func NewCredentialValidator(service services.ServiceInterface, proxy *Proxy) *CredentialValidator {
@@ -173,6 +178,60 @@ func targetFromPath(path string) gatewayTarget {
 		t.slug = parts[2]
 	}
 	return t
+}
+
+// isLLMRoute reports whether t is an LLM or a bridge route (/llm/, /ai/,
+// /anthropic/ and so the unified /v1): the routes a sign-in token is served
+// on. A datasource is not one.
+func isLLMRoute(t gatewayTarget) bool {
+	return t.kind == targetLLM || t.kind == targetRoute
+}
+
+// isLLMRequest reports whether r is for an LLM route (isLLMRoute) or the
+// unified ingress's model list (GET {base}/models), which lists the
+// authenticated App's LLMs: what a sign-in token is served on.
+func (cv *CredentialValidator) isLLMRequest(r *http.Request) bool {
+	if isLLMRoute(targetFromPath(r.URL.Path)) {
+		return true
+	}
+	if r.Method != http.MethodGet || cv.p == nil {
+		return false
+	}
+	base := cv.p.config.unifiedRouterBasePath()
+	return base != "" && r.URL.Path == base+"/models"
+}
+
+// refuseOnAuthPluginEndpoint refuses a sign-in token on an endpoint with
+// auth plugins (AuthHooks.AuthPluginsAttached), which authenticate it alone
+// and never see the token, and reports whether it answered the request.
+// Fail closed: with CustomAuth but no way to ask, every endpoint refuses;
+// a lookup that fails is a 503.
+func (cv *CredentialValidator) refuseOnAuthPluginEndpoint(w http.ResponseWriter, r *http.Request) bool {
+	if cv.authHooks == nil || cv.authHooks.CustomAuth == nil {
+		return false
+	}
+	target, ok := cv.authTarget(r)
+	if !ok {
+		return false // nothing to attach plugins to (the unified model list)
+	}
+	if cv.authHooks.AuthPluginsAttached == nil {
+		respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
+		return true
+	}
+	attached, err := cv.authHooks.AuthPluginsAttached(target)
+	if err != nil {
+		log.Warn().Ctx(r.Context()).Err(err).Str("target_kind", target.Kind).Str("target_slug", target.Slug).
+			Msg("Auth plugins of the endpoint could not be read; refusing the sign-in token")
+		respondWithError(w, http.StatusServiceUnavailable, "authentication is unavailable, retry shortly", nil, false)
+		return true
+	}
+	if attached {
+		log.Debug().Ctx(r.Context()).Str("target_kind", target.Kind).Str("target_slug", target.Slug).
+			Msg("Sign-in token refused: the endpoint is authenticated by its auth plugins")
+		respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
+		return true
+	}
+	return false
 }
 
 // appHoldsLLM reports whether the app was granted the LLM directly.
@@ -417,23 +476,47 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				// app's tool grants. This branch used to stop at "the token exists and
 				// has not expired", which let any token reach any tool's MCP server.
 				toolSlug := mcpToolSlugFromPath(r.URL.Path)
-				if toolSlug == "" {
+				llmRoute := toolSlug == "" && cv.signInTokensOnLLMRoutes && cv.isLLMRequest(r)
+				if toolSlug == "" && !llmRoute {
 					// OAuth access tokens are issued for MCP. They authorise a tool's
 					// MCP transports, nothing else: the REST tool route /tools/{slug}
-					// (midsommar-clean-vhgj.185), LLM, datasource and /ai/ traffic
-					// authenticate with an app secret or API key.
+					// (midsommar-clean-vhgj.185), datasource traffic and, on the
+					// embedded gateway, LLM and /ai/ traffic authenticate with an
+					// app secret or API key. A Microgateway also serves sign-in
+					// tokens on LLM routes (znqr.33).
 					log.Debug().Ctx(r.Context()).Str("path", r.URL.Path).
 						Msg("OAuth token presented on a path other than a tool's MCP transport")
 					respondWithError(w, http.StatusUnauthorized, "Invalid or expired bearer token", nil, true)
 					return
 				}
 
-				if !oauthscope.Grants(accessToken.Scope, oauthscope.MCP) {
+				required := oauthscope.MCP
+				if llmRoute {
+					required = oauthscope.LLM
+				}
+				if !oauthscope.Grants(accessToken.Scope, required) {
 					log.Debug().Ctx(r.Context()).
 						Str("scope", accessToken.Scope).
-						Str("required", oauthscope.MCP).
-						Msg("OAuth token rejected: scope does not grant MCP access")
+						Str("required", required).
+						Msg("OAuth token rejected: scope does not grant access to this resource")
 					respondWithError(w, http.StatusUnauthorized, "insufficient scope for this resource", nil, true)
+					return
+				}
+
+				// Only a sign-in token is served on an LLM route: its binding
+				// names the agent type the request is recorded as. A token
+				// with the scope but no binding was not issued by a sign-in
+				// client and grants nothing here.
+				if llmRoute && !accessToken.SignInBinding.IsSet() {
+					log.Warn().Ctx(r.Context()).
+						Uint("token_id", accessToken.ID).
+						Msg("OAuth token rejected on an LLM route: not a sign-in token")
+					respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
+					return
+				}
+				// An endpoint with auth plugins is authenticated by them alone,
+				// and they never see a sign-in token: refused there.
+				if llmRoute && cv.refuseOnAuthPluginEndpoint(w, r) {
 					return
 				}
 
@@ -502,10 +585,18 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					return
 				}
 
-				// The same tool ACL every other branch applies.
-				ctx, ok := cv.authorizeToolAccess(w, r, app, toolSlug)
-				if !ok {
-					return
+				// The same tool, LLM and route ACL every other branch applies.
+				var ctx context.Context
+				if llmRoute {
+					if !cv.authorizeTarget(w, r, app) {
+						return
+					}
+					ctx = r.Context()
+				} else {
+					var ok bool
+					if ctx, ok = cv.authorizeToolAccess(w, r, app, toolSlug); !ok {
+						return
+					}
 				}
 
 				ctx = context.WithValue(ctx, "user", user)
@@ -522,10 +613,24 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				}
 				ctx = WithAuthIdentity(ctx, oauthID)
 				ctx = withSignInBinding(ctx, accessToken.SignInBinding)
+				r = r.WithContext(ctx)
+				if llmRoute {
+					// The binding's agent type and policy pack go into the
+					// identity before the policy point (PostAuth) runs;
+					// Middleware applies the same sources again, to the
+					// same result.
+					applyIdentitySources(r)
+				}
 
 				// Tool requests do not fire the post-auth hook, matching the app-secret
-				// branch below, which returns before reaching it.
-				next.ServeHTTP(w, r.WithContext(ctx))
+				// branch below, which returns before reaching it. LLM requests do,
+				// as on that branch.
+				if llmRoute && cv.authHooks != nil && cv.authHooks.PostAuth != nil {
+					if blocked := runAuthHook(r, spanPostAuth, "post_auth", func() bool { return cv.authHooks.PostAuth(w, r, app.ID) }); blocked {
+						return
+					}
+				}
+				next.ServeHTTP(w, r)
 				return
 			}
 

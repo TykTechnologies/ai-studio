@@ -220,6 +220,10 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 			NativePollMaxBackoff:    cfg.Gateway.NativePollMaxBackoff,
 
 			VendorEndUserKey: cfg.Security.EncryptionKey,
+
+			// A coding agent's sign-in token is served on LLM routes here,
+			// at the edge (znqr.33); Studio's embedded gateway refuses it.
+			SignInTokensOnLLMRoutes: true,
 		},
 	)
 	

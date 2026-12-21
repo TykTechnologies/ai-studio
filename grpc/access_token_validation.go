@@ -131,6 +131,7 @@ func (s *ControlServer) ValidateAccessToken(ctx context.Context, req *pb.AccessT
 			UpdatedAt: timestamppb.New(token.UpdatedAt),
 			Grant:     token.Grant,
 			Identity:  token.Identity,
+			SignIn:    signInBindingPB(token.SignInBinding),
 		},
 		App: s.convertAppToProto(&app),
 		Client: &pb.OAuthClientConfig{
@@ -174,4 +175,18 @@ func accessTokenAppRefusal(db *gorm.DB, token *models.AccessToken, app *models.A
 		return "", nil
 	}
 	return "the access token's grant is not supported", nil
+}
+
+// signInBindingPB is a sign-in token's binding as sent to edges (TAS-84
+// znqr.33, R13); nil for a token no sign-in client was issued, which edges
+// then refuse on LLM routes.
+func signInBindingPB(b models.SignInBinding) *pb.SignInBinding {
+	if !b.IsSet() {
+		return nil
+	}
+	out := &pb.SignInBinding{AgentType: b.AgentType, PolicyId: b.PolicyID, PolicyVersion: b.PolicyVersion}
+	if b.ProjectID != nil {
+		out.ProjectId = uint32(*b.ProjectID)
+	}
+	return out
 }
