@@ -71,8 +71,7 @@ func TestEdge_SignInTokenOnLLMRoutes(t *testing.T) {
 	var events []mgwdb.AnalyticsEvent
 	require.Eventually(t, func() bool {
 		events = nil
-		require.NoError(t, db.Where("app_id = ?", appID).Find(&events).Error)
-		return len(events) > 0
+		return db.Where("app_id = ?", appID).Find(&events).Error == nil && len(events) > 0
 	}, 10*time.Second, 50*time.Millisecond, "the edge recorded no analytics for the sign-in token")
 	for _, e := range events {
 		require.NotNil(t, e.IdentityUserID)

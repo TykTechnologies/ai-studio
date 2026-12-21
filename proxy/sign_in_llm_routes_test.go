@@ -1,7 +1,10 @@
 package proxy
 
 import (
+	"errors"
+	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -72,8 +75,7 @@ func TestSignInToken_ServedOnLLMRoutesByTheMicrogateway(t *testing.T) {
 	var recs []models.LLMChatRecord
 	require.Eventually(t, func() bool {
 		recs = nil
-		require.NoError(t, h.db.Where("app_id = ?", h.app.ID).Find(&recs).Error)
-		return len(recs) >= 4
+		return h.db.Where("app_id = ?", h.app.ID).Find(&recs).Error == nil && len(recs) >= 4
 	}, 5*time.Second, 50*time.Millisecond)
 	for _, rec := range recs {
 		id := rec.AnalyticsIdentity
@@ -180,4 +182,124 @@ func TestSignInToken_PostAuthHookOnLLMRoutes(t *testing.T) {
 func TestSignInTokensOnLLMRoutes_Config(t *testing.T) {
 	assert.False(t, New(nil, nil, &Config{}).credValidator.signInTokensOnLLMRoutes)
 	assert.True(t, New(nil, nil, &Config{SignInTokensOnLLMRoutes: true}).credValidator.signInTokensOnLLMRoutes)
+}
+
+// getWith sends a GET with the headers given (name, value pairs).
+func (h *failoverHarness) getWith(path string, headers ...string) (*http.Response, []byte) {
+	h.t.Helper()
+	req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(h.port)+path, nil)
+	require.NoError(h.t, err)
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(h.t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(h.t, err)
+	return resp, body
+}
+
+// An endpoint with auth plugins is authenticated by them alone (as
+// TestAuthPlugins_LLMListIsAuthoritative pins for app keys), and they never
+// see a sign-in token: a Microgateway refuses it there, on every LLM route
+// form, and serves it on an endpoint without. Fail closed: a lookup that
+// fails is a 503, and CustomAuth without AuthPluginsAttached refuses.
+func TestSignInToken_RefusedOnAuthPluginEndpoints(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	h.proxy.credValidator.signInTokensOnLLMRoutes = true
+	token, _ := h.issueSignInToken()
+	plugins := newFakeAuthPlugins().attach(AuthTargetLLM, "primary")
+
+	var mu sync.Mutex
+	attached := func(target AuthTarget) (bool, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return plugins.attached[target.Kind+":"+target.Slug], nil
+	}
+	setAttached := func(f func(AuthTarget) (bool, error)) {
+		h.proxy.credValidator.SetAuthHooks(&AuthHooks{CustomAuth: plugins.hook, AuthPluginsAttached: f})
+	}
+	unified := strings.Replace(failoverChatBody, `"model":"gpt-4o"`, `"model":"primary/gpt-4o"`, 1)
+	routes := []struct{ path, body string }{
+		{"/llm/call/primary/v1/chat/completions", failoverChatBody},
+		{"/llm/rest/primary/v1/chat/completions", failoverChatBody},
+		{"/ai/primary/v1/chat/completions", failoverChatBody},
+		{"/v1/chat/completions", unified},
+	}
+
+	setAttached(attached)
+	for _, rt := range routes {
+		resp, body := h.post(rt.path, rt.body, signInBearer(token)...)
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "plugins attached, %s: %s", rt.path, body)
+	}
+	assert.Zero(t, plugins.callCount(), "the plugins are never handed the sign-in token")
+
+	setAttached(func(AuthTarget) (bool, error) { return false, nil })
+	for _, rt := range routes {
+		resp, body := h.post(rt.path, rt.body, signInBearer(token)...)
+		assert.Equal(t, http.StatusOK, resp.StatusCode, "no plugins, %s: %s", rt.path, body)
+	}
+	served := len(h.primaryVendor.calls())
+	assert.Equal(t, len(routes), served)
+
+	setAttached(func(AuthTarget) (bool, error) { return false, errors.New("plugin registry down") })
+	resp, body := h.post(routes[0].path, routes[0].body, signInBearer(token)...)
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "lookup fails: %s", body)
+
+	setAttached(nil)
+	resp, body = h.post(routes[0].path, routes[0].body, signInBearer(token)...)
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "CustomAuth with no way to ask: %s", body)
+
+	assert.Len(t, h.primaryVendor.calls(), served, "no refused request reaches the vendor")
+}
+
+// GET {base}/models is served for a sign-in token on a Microgateway and
+// lists only the App's LLMs; the embedded gateway refuses it.
+func TestSignInToken_ModelList(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	token, _ := h.issueSignInToken()
+
+	resp, body := h.getWith("/v1/models", signInBearer(token)...)
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "embedded gateway: %s", body)
+
+	h.proxy.credValidator.signInTokensOnLLMRoutes = true
+	resp, body = h.getWith("/v1/models", signInBearer(token)...)
+	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", body)
+	assert.Contains(t, string(body), `"primary/`, "the App's LLM is listed")
+	assert.NotContains(t, string(body), `"fallback/`, "an LLM the App does not hold is not")
+
+	resp, body = h.post("/v1/models", `{}`, signInBearer(token)...)
+	assert.NotEqual(t, http.StatusOK, resp.StatusCode, "only GET is the model list: %s", body)
+}
+
+// The /anthropic/{slug}/ route authenticates a sign-in token like the other
+// LLM routes: the post-auth hook runs with the token's App (it blocks, so
+// the OpenAI-shaped test vendor is never asked to speak Anthropic).
+func TestSignInToken_AnthropicRoute(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	h.proxy.credValidator.signInTokensOnLLMRoutes = true
+	token, _ := h.issueSignInToken()
+
+	var mu sync.Mutex
+	var calls []uint
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{PostAuth: func(w http.ResponseWriter, r *http.Request, appID uint) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, appID)
+		w.WriteHeader(http.StatusPaymentRequired)
+		return true
+	}})
+	const msg = `{"model":"gpt-4o","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`
+
+	resp, body := h.post("/anthropic/primary/v1/messages", msg, signInBearer(token)...)
+	assert.Equal(t, http.StatusPaymentRequired, resp.StatusCode, "%s", body)
+	resp, body = h.post("/anthropic/fallback/v1/messages", msg, signInBearer(token)...)
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "an LLM the App does not hold: %s", body)
+	mu.Lock()
+	assert.Equal(t, []uint{h.app.ID}, calls)
+	mu.Unlock()
 }

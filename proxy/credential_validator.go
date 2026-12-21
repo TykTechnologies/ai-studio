@@ -187,6 +187,53 @@ func isLLMRoute(t gatewayTarget) bool {
 	return t.kind == targetLLM || t.kind == targetRoute
 }
 
+// isLLMRequest reports whether r is for an LLM route (isLLMRoute) or the
+// unified ingress's model list (GET {base}/models), which lists the
+// authenticated App's LLMs: what a sign-in token is served on.
+func (cv *CredentialValidator) isLLMRequest(r *http.Request) bool {
+	if isLLMRoute(targetFromPath(r.URL.Path)) {
+		return true
+	}
+	if r.Method != http.MethodGet || cv.p == nil {
+		return false
+	}
+	base := cv.p.config.unifiedRouterBasePath()
+	return base != "" && r.URL.Path == base+"/models"
+}
+
+// refuseOnAuthPluginEndpoint refuses a sign-in token on an endpoint with
+// auth plugins (AuthHooks.AuthPluginsAttached), which authenticate it alone
+// and never see the token, and reports whether it answered the request.
+// Fail closed: with CustomAuth but no way to ask, every endpoint refuses;
+// a lookup that fails is a 503.
+func (cv *CredentialValidator) refuseOnAuthPluginEndpoint(w http.ResponseWriter, r *http.Request) bool {
+	if cv.authHooks == nil || cv.authHooks.CustomAuth == nil {
+		return false
+	}
+	target, ok := cv.authTarget(r)
+	if !ok {
+		return false // nothing to attach plugins to (the unified model list)
+	}
+	if cv.authHooks.AuthPluginsAttached == nil {
+		respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
+		return true
+	}
+	attached, err := cv.authHooks.AuthPluginsAttached(target)
+	if err != nil {
+		log.Warn().Ctx(r.Context()).Err(err).Str("target_kind", target.Kind).Str("target_slug", target.Slug).
+			Msg("Auth plugins of the endpoint could not be read; refusing the sign-in token")
+		respondWithError(w, http.StatusServiceUnavailable, "authentication is unavailable, retry shortly", nil, false)
+		return true
+	}
+	if attached {
+		log.Debug().Ctx(r.Context()).Str("target_kind", target.Kind).Str("target_slug", target.Slug).
+			Msg("Sign-in token refused: the endpoint is authenticated by its auth plugins")
+		respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
+		return true
+	}
+	return false
+}
+
 // appHoldsLLM reports whether the app was granted the LLM directly.
 func appHoldsLLM(app *models.App, llmID uint) bool {
 	if app == nil {
@@ -429,7 +476,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				// app's tool grants. This branch used to stop at "the token exists and
 				// has not expired", which let any token reach any tool's MCP server.
 				toolSlug := mcpToolSlugFromPath(r.URL.Path)
-				llmRoute := toolSlug == "" && cv.signInTokensOnLLMRoutes && isLLMRoute(targetFromPath(r.URL.Path))
+				llmRoute := toolSlug == "" && cv.signInTokensOnLLMRoutes && cv.isLLMRequest(r)
 				if toolSlug == "" && !llmRoute {
 					// OAuth access tokens are issued for MCP. They authorise a tool's
 					// MCP transports, nothing else: the REST tool route /tools/{slug}
@@ -460,11 +507,16 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				// names the agent type the request is recorded as. A token
 				// with the scope but no binding was not issued by a sign-in
 				// client and grants nothing here.
-				if llmRoute && accessToken.SignInBinding.AgentType == "" {
+				if llmRoute && !accessToken.SignInBinding.IsSet() {
 					log.Warn().Ctx(r.Context()).
 						Uint("token_id", accessToken.ID).
 						Msg("OAuth token rejected on an LLM route: not a sign-in token")
 					respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
+					return
+				}
+				// An endpoint with auth plugins is authenticated by them alone,
+				// and they never see a sign-in token: refused there.
+				if llmRoute && cv.refuseOnAuthPluginEndpoint(w, r) {
 					return
 				}
 

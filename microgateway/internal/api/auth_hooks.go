@@ -38,11 +38,15 @@ func CreateAuthHooks(serviceContainer *services.ServiceContainer, pluginManager 
 	if serviceContainer.UserProvision != nil {
 		tokens.SetUserProvisionRequester(serviceContainer.UserProvision)
 	}
+	pluginAuth := newPluginAuthenticator(serviceContainer, pluginManager, llms)
 	return &proxy.AuthHooks{
 		PreAuth:    createPreAuthHook(serviceContainer, pluginManager, llms),
 		TokenAuth:  newTokenAuthHook(tokens),
-		CustomAuth: createCustomAuthHook(serviceContainer, pluginManager, llms),
-		PostAuth:   createPostAuthHook(serviceContainer, pluginManager, llms),
+		CustomAuth: pluginAuth.authenticate,
+		// A sign-in token is refused on an endpoint with auth plugins
+		// (znqr.33): they alone authenticate it.
+		AuthPluginsAttached: pluginAuth.attached,
+		PostAuth:            createPostAuthHook(serviceContainer, pluginManager, llms),
 		// Agent Apps (TAS-84 znqr.12): the snapshot's agent registry.
 		ResolveAgent: newResolveAgentHook(services.InstalledAgents, services.TokenIssuerID),
 		// ID-JAG tokens (TAS-84 znqr.39): the Agent App their client is
@@ -197,10 +201,6 @@ type authPluginManager interface {
 	CallAuth(lp *plugins.LoadedPlugin, req *interfaces.AuthRequest, pluginCtx *interfaces.PluginContext) (*interfaces.AuthResponse, error)
 }
 
-func createCustomAuthHook(serviceContainer *services.ServiceContainer, pluginManager *plugins.PluginManager, llms *hookLLMLookup) func(*http.Request, proxy.AuthTarget, string, string) (proxy.AuthResult, error) {
-	return newPluginAuthenticator(serviceContainer, pluginManager, llms).authenticate
-}
-
 type pluginAuthenticator struct {
 	edgeID        string
 	edgeNamespace string
@@ -214,6 +214,17 @@ func newPluginAuthenticator(sc *services.ServiceContainer, pm authPluginManager,
 		a.edgeID, a.edgeNamespace = sc.EdgeID, sc.EdgeNamespace
 	}
 	return a
+}
+
+// attached reports whether the endpoint has auth plugins attached, loaded
+// or not.
+func (a *pluginAuthenticator) attached(target proxy.AuthTarget) (bool, error) {
+	endpointType := target.Kind
+	if endpointType == proxy.AuthTargetLLM {
+		endpointType = plugins.AuthEndpointLLM
+	}
+	n, _, err := a.plugins.GetAuthPlugins(endpointType, target.ID)
+	return n > 0, err
 }
 
 // authenticate asks the endpoint's auth plugins, in order, until one

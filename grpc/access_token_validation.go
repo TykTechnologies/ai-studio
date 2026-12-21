@@ -181,7 +181,7 @@ func accessTokenAppRefusal(db *gorm.DB, token *models.AccessToken, app *models.A
 // znqr.33, R13); nil for a token no sign-in client was issued, which edges
 // then refuse on LLM routes.
 func signInBindingPB(b models.SignInBinding) *pb.SignInBinding {
-	if b.AgentType == "" {
+	if !b.IsSet() {
 		return nil
 	}
 	out := &pb.SignInBinding{AgentType: b.AgentType, PolicyId: b.PolicyID, PolicyVersion: b.PolicyVersion}

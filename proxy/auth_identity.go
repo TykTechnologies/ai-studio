@@ -176,7 +176,7 @@ type signInBindingKey struct{}
 // withSignInBinding records the binding of a sign-in token (znqr.32) for
 // applyIdentitySources. A token without one records nothing.
 func withSignInBinding(ctx context.Context, b models.SignInBinding) context.Context {
-	if b.AgentType == "" && b.PolicyID == "" {
+	if !b.IsSet() {
 		return ctx
 	}
 	return context.WithValue(ctx, signInBindingKey{}, b)
