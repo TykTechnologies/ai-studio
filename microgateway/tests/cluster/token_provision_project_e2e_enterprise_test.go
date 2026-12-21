@@ -4,9 +4,9 @@ package cluster
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,7 +15,6 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/models"
-	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
@@ -24,15 +23,6 @@ import (
 	// Agent members, for mappings that name a project.
 	_ "github.com/TykTechnologies/ai-studio-enterprise/v2/features/projects"
 )
-
-// identityCode is the identity error code of err (authidentity), or "".
-func identityCode(err error) string {
-	var ie *authidentity.Error
-	if errors.As(err, &ie) {
-		return ie.Code
-	}
-	return ""
-}
 
 // Auto-provisioning into a project (TAS-51, znqr.15) end to end: a client
 // matching a mapping that names a project becomes a pending agent member
@@ -129,25 +119,30 @@ func TestE2E_TokenAutoProvisioningIntoAProject(t *testing.T) {
 		require.NoError(t, a.db.First(&revoked, rejectedApp).Error)
 		assert.Equal(t, models.AgentStatusRevoked, revoked.AgentStatus)
 
-		// askFresh starts a new edge (nothing cached) and authenticates the
-		// token once it has synced the token auth settings (until then it
-		// does not know the hub provisions clients).
+		// askFresh starts a new edge (nothing cached), waits until the
+		// token auth settings naming the test issuer are installed (until
+		// then an edge does not know the hub provisions clients, and
+		// refuses an unknown client itself), then authenticates the token
+		// once.
 		askFresh := func(id, token string) error {
 			e := startTokenEdge(t, id, filepath.Join(t.TempDir(), id+".db"), fwd)
 			e.auth.SetTokenClientResolver(e.client)
 			waitOwner(t, a.db, id, "node-a")
-			var err error
+			decrypt := services.NewCryptoService(encryptionKey).Decrypt
 			require.Eventually(t, func() bool {
-				_, err = e.auth.Authenticate(context.Background(), token, services.EndpointTokenAuthSetting{})
-				return err == nil || tokenauth.ReasonOf(err) != "" || identityCode(err) != ""
-			}, 5*time.Second, 20*time.Millisecond, "edge %s answers about the client", id)
+				return slices.ContainsFunc(services.InstalledTokenAuth(decrypt).Issuers, func(is tokenauth.Issuer) bool { return is.ID == studio.issuer.ID })
+			}, 5*time.Second, 20*time.Millisecond, "edge %s installed the token auth settings", id)
+			_, err := e.auth.Authenticate(context.Background(), token, services.EndpointTokenAuthSetting{})
 			return err
 		}
 		var apps int64
 		require.NoError(t, a.db.Model(&models.App{}).Count(&apps).Error)
-		// The hub refuses it as an unknown client.
+		// The hub refuses it as an unknown client: the refusal carries the
+		// hub's reason (the rejected client's App is not active), which an
+		// edge refusing it itself would not.
 		err = askFresh("edge-2", idp.tokenWith(t, "rogue-bot", "fleet"))
 		assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err), "the hub refuses a rejected client: %v", err)
+		assert.ErrorContains(t, err, fmt.Sprintf("the client's App %d is not active", rejectedApp), "the hub was asked")
 		var after int64
 		require.NoError(t, a.db.Model(&models.App{}).Count(&after).Error)
 		assert.Equal(t, apps, after, "no new App for a rejected client")
