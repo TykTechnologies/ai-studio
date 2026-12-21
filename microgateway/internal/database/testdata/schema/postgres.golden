@@ -17,6 +17,10 @@ TABLE access_tokens
   column expires_at timestamp with time zone(timestamptz) nullable=NO
   column grant_type character varying(varchar) nullable=NO len=32 default=''::character varying
   column identity text(text) nullable=NO default=''::text
+  column sign_in_agent_type character varying(varchar) nullable=NO len=64 default=''::character varying
+  column sign_in_project_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column sign_in_policy_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column sign_in_policy_version character varying(varchar) nullable=NO len=64 default=''::character varying
 TABLE analytics_events
   constraint analytics_events_pkey PRIMARY KEY (id)
   constraint fk_analytics_events_credential FOREIGN KEY (credential_id) REFERENCES credentials(id)

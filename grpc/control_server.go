@@ -3040,6 +3040,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			UpdatedAt:      timestamppb.New(token.UpdatedAt),
 			Grant:          token.Grant,
 			Identity:       token.Identity,
+			SignIn:         signInBindingPB(token.SignInBinding),
 		}
 		snapshot.AccessTokens = append(snapshot.AccessTokens, pbToken)
 	}

@@ -462,6 +462,20 @@ message AccessTokenConfig {
   // (models.AccessTokenIdentity: subject, actor, prior_actors); "" for the
   // other grants.
   string identity = 12;
+  // sign_in is the binding of a token a sign-in client was issued (TAS-84
+  // znqr.32/.33, R13): its agent type, project and policy pack. Only a
+  // token with one is served on LLM routes (scope llm), and only by an
+  // edge that knows this field; an edge that does not refuses OAuth tokens
+  // on LLM routes, as before. Unset for every other token.
+  SignInBinding sign_in = 13;
+}
+
+// SignInBinding is models.SignInBinding: what a sign-in token is bound to.
+message SignInBinding {
+  string agent_type = 1;       // the sign-in client's agent type, e.g. claude_code
+  uint32 project_id = 2;       // the project chosen at approval; 0 = none
+  string policy_id = 3;        // the policy pack assigned when it was issued; "" = none
+  string policy_version = 4;
 }
 
 // ConfigurationSnapshot represents a complete configuration state

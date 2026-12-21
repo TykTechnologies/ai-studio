@@ -142,6 +142,7 @@ func (l *accessTokenLookup) store(resp *pb.AccessTokenValidationResponse) (*data
 		ExpiresAt: t.ExpiresAt.AsTime(),
 		Grant:     t.Grant,
 		Identity:  t.Identity,
+		SignIn:    signInBindingEdge(t.SignIn),
 	}
 	err := l.db.Transaction(func(tx *gorm.DB) error {
 		// A row under the same unique key but another ID is stale.
@@ -213,4 +214,13 @@ func OAuthTokensRevokedHandler(db *gorm.DB) func(eventbridge.Event) {
 		}
 		log.Debug().Int64("deleted", res.RowsAffected).Msg("oauth.tokens.revoked: deleted revoked access tokens")
 	}
+}
+
+// signInBindingEdge is a sign-in token's binding as the edge stores it
+// (TAS-84 znqr.33); the zero binding for a token with none.
+func signInBindingEdge(b *pb.SignInBinding) database.SignInBindingEdge {
+	if b == nil {
+		return database.SignInBindingEdge{}
+	}
+	return database.SignInBindingEdge{AgentType: b.AgentType, ProjectID: uint(b.ProjectId), PolicyID: b.PolicyId, PolicyVersion: b.PolicyVersion}
 }

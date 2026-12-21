@@ -427,6 +427,13 @@ func (a *GatewayServiceAdapter) GetValidAccessTokenByToken(token string) (*model
 		Grant:     dbToken.Grant,
 		Identity:  dbToken.Identity,
 	}
+	if b := dbToken.SignIn; b.AgentType != "" {
+		at.SignInBinding = models.SignInBinding{AgentType: b.AgentType, PolicyID: b.PolicyID, PolicyVersion: b.PolicyVersion}
+		if b.ProjectID != 0 {
+			projectID := b.ProjectID
+			at.SignInBinding.ProjectID = &projectID
+		}
+	}
 	// A zero AppID means the control plane sent no app binding. Leave it nil so
 	// the gateway's credential validator fails the token closed, rather than
 	// resolving app 0.

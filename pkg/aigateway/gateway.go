@@ -112,6 +112,10 @@ type Config struct {
 	// VendorEndUserKey keys the vendor end-user field (see the proxy.Config
 	// field of the same name); empty sends none.
 	VendorEndUserKey string
+
+	// SignInTokensOnLLMRoutes serves sign-in tokens on LLM routes (see the
+	// proxy.Config field of the same name). Only the Microgateway sets it.
+	SignInTokensOnLLMRoutes bool
 }
 
 // New creates a new Gateway instance using the unified services interface with default database analytics.
@@ -203,6 +207,8 @@ func NewWithAnalytics(
 		NativePollMaxBackoff:    config.NativePollMaxBackoff,
 
 		VendorEndUserKey: config.VendorEndUserKey,
+
+		SignInTokensOnLLMRoutes: config.SignInTokensOnLLMRoutes,
 	}
 	proxyInstance := proxy.New(gatewayService, budgetService, proxyConfig)
 	return &gateway{

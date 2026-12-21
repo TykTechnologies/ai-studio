@@ -11,6 +11,7 @@ import (
 	apitesting "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
 
@@ -241,6 +242,33 @@ func TestUserDisableOrDeleteRevokesOAuthTokens(t *testing.T) {
 		_, err := svc.SetUserDisabled(actor.ID, user.ID, true)
 		require.NoError(t, err)
 		requireRevokedWithEvent(t, issued, family)
+	})
+
+	// A coding agent's sign-in token (znqr.32), which a Microgateway serves
+	// on LLM routes (znqr.33), goes the same way: the edge drops it on the
+	// event and refuses it from the next request.
+	t.Run("disabling the user revokes their sign-in token", func(t *testing.T) {
+		require.NoError(t, models.EnsureSignInClients(db))
+		user := models.User{Email: "d2-sign-in@example.com", Name: "d2-sign-in"}
+		require.NoError(t, db.Create(&user).Error)
+		app := &models.App{Name: "d2-sign-in", UserID: user.ID, IsActive: true}
+		require.NoError(t, db.Create(app).Error)
+		row, code, err := services.NewAuthCodeService(db).CreateAuthCode(services.CreateAuthCodeArgs{
+			ClientID: models.SignInClientID(models.AgentTypeClaudeCode), UserID: user.ID, RedirectURI: "http://127.0.0.1/callback",
+			Scope: oauthscope.LLM, ExpiresIn: time.Minute, CodeChallenge: "c", CodeChallengeMethod: "S256", AppID: &app.ID,
+		})
+		require.NoError(t, err)
+		issued, err := tokens.RedeemAuthCode(code, row)
+		require.NoError(t, err)
+		at, err := svc.GetValidAccessTokenByToken(issued.AccessToken)
+		require.NoError(t, err)
+		require.Equal(t, models.AgentTypeClaudeCode, at.AgentType, "a sign-in token")
+		rt, err := tokens.FindRefreshToken(issued.RefreshToken)
+		require.NoError(t, err)
+
+		_, err = svc.SetUserDisabled(actor.ID, user.ID, true)
+		require.NoError(t, err)
+		requireRevokedWithEvent(t, issued, rt.FamilyID)
 	})
 
 	t.Run("deleting the user", func(t *testing.T) {
