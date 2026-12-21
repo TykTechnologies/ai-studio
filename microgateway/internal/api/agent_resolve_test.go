@@ -101,22 +101,6 @@ func TestResolveAgentHook(t *testing.T) {
 		assert.Equal(t, authidentity.ErrAgentSuspended, ie.Code)
 		assert.Empty(t, id.AgentID)
 	})
-	t.Run("a sign-in token is refused on an agent App", func(t *testing.T) {
-		// zcgh: the edge's App carries no kind, so the registry answers.
-		signIn := func(project *uint) *http.Request {
-			r := httptest.NewRequest("GET", "/", nil)
-			return r.WithContext(proxy.WithSignInBinding(r.Context(), models.SignInBinding{AgentType: models.AgentTypeClaudeCode, ProjectID: project}))
-		}
-		p := uint(3)
-		for name, project := range map[string]*uint{"bound to no project": nil, "bound to a project": &p} {
-			err := hook(signIn(project), identity(proxy.AuthMethodOAuth, 21, nil))
-			var ie *authidentity.Error
-			require.ErrorAs(t, err, &ie, name)
-			assert.Equal(t, authidentity.ErrInvalidToken, ie.Code, name)
-			require.NoError(t, hook(signIn(project), identity(proxy.AuthMethodOAuth, 5, nil)), "%s: an ordinary App", name)
-		}
-		require.NoError(t, hook(httptest.NewRequest("GET", "/", nil), identity(proxy.AuthMethodOAuth, 21, nil)), "not a sign-in token")
-	})
 	t.Run("custom endpoints refuse a suspended agent App", func(t *testing.T) {
 		ie := agentAppRefusal(reg, 22)
 		require.NotNil(t, ie)
@@ -124,6 +108,27 @@ func TestResolveAgentHook(t *testing.T) {
 		assert.Nil(t, agentAppRefusal(reg, 21))
 		assert.Nil(t, agentAppRefusal(reg, 5))
 	})
+}
+
+// zcgh: the AgentApp hook says which Apps the agent registry holds,
+// whatever their status, so a sign-in token is refused on them.
+func TestAgentAppHook(t *testing.T) {
+	reg := agentregistry.New([]*pb.AgentAppConfig{
+		{AppId: 20, Status: models.AgentStatusActive},
+		{AppId: 22, Status: models.AgentStatusSuspended},
+	})
+	hook := newAgentAppHook(func() *agentregistry.Registry { return reg })
+	assert.True(t, hook(20))
+	assert.True(t, hook(22))
+	assert.False(t, hook(5))
+	assert.False(t, newAgentAppHook(func() *agentregistry.Registry { return nil })(20), "no snapshot applied yet")
+}
+
+// The gateway's auth hooks carry the AgentApp hook (zcgh): without it the
+// shared credential validator never learns an App is an agent's.
+func TestCreateAuthHooks_SetsAgentApp(t *testing.T) {
+	hooks := CreateAuthHooks(&services.ServiceContainer{}, nil)
+	require.NotNil(t, hooks.AgentApp)
 }
 
 // znqr.39: the OAuthClientAgent hook names the Agent App an oauth_client

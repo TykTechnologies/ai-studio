@@ -287,12 +287,7 @@ func (a *API) handleDeviceDetails(c *gin.Context) {
 		return
 	}
 	for _, app := range apps {
-		offered := app.IsActive && app.Credential.Active
-		if signIn {
-			// No agent's App (zcgh), as on the consent page.
-			offered = models.SignInOffersApp(&app)
-		}
-		if offered {
+		if models.ApprovalOffersApp(&app, signIn) {
 			resp.Apps = append(resp.Apps, DeviceApp{ID: app.ID, Name: app.Name, Description: app.Description})
 		}
 	}

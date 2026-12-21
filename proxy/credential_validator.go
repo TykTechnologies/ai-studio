@@ -612,7 +612,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					return
 				}
 				ctx = WithAuthIdentity(ctx, oauthID)
-				ctx = WithSignInBinding(ctx, accessToken.SignInBinding)
+				ctx = withSignInBinding(ctx, accessToken.SignInBinding)
 				r = r.WithContext(ctx)
 				if llmRoute {
 					// The binding's agent type and policy pack go into the
@@ -1078,8 +1078,16 @@ func (cv *CredentialValidator) oauthTokenAppRefusal(token *models.AccessToken, a
 			return "bound app is not owned by the token's user"
 		}
 		// A sign-in token is valid only for the App its binding's project
-		// gives it (znqr.171): the hub checks the same.
-		return models.SignInAppRefusal(token, app)
+		// gives it (znqr.171), never an agent's (zcgh): the hub checks the
+		// same. A Microgateway's App carries no kind: its agent registry
+		// says whether it is an agent's.
+		if reason := models.SignInAppRefusal(token, app); reason != "" {
+			return reason
+		}
+		if token.SignInBinding.IsSet() && cv.authHooks != nil && cv.authHooks.AgentApp != nil && cv.authHooks.AgentApp(app.ID) {
+			return models.SignInAgentAppRefusal
+		}
+		return ""
 	case models.AccessTokenGrantIDJAG:
 		if cv.authHooks == nil || cv.authHooks.OAuthClientAgent == nil {
 			return "ID-JAG tokens are accepted on Microgateways only"

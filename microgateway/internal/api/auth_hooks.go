@@ -52,6 +52,9 @@ func CreateAuthHooks(serviceContainer *services.ServiceContainer, pluginManager 
 		// ID-JAG tokens (TAS-84 znqr.39): the Agent App their client is
 		// bound to, from the same registry.
 		OAuthClientAgent: newOAuthClientAgentHook(services.InstalledAgents),
+		// A sign-in token on an agent's App (zcgh): the same registry
+		// says which Apps are agents', as the gateway's carry no kind.
+		AgentApp: newAgentAppHook(services.InstalledAgents),
 	}
 }
 
