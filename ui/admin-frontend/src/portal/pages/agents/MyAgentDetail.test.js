@@ -89,6 +89,15 @@ describe("MyAgentDetail", () => {
     expect(screen.getByTestId("my-agent-no-bindings")).toBeInTheDocument();
   });
 
+  it("leaves out the project of another member's agent when it is not one of mine", async () => {
+    answer({ data: agent(2, { name: "colleague-bot", mine: false, can_manage: false, project_id: null }), spend_tracked: true });
+    renderAt();
+    expect(await screen.findByText("colleague-bot")).toBeInTheDocument();
+    expect(screen.getByTestId("my-agent-owner")).toHaveTextContent("Another project member");
+    expect(screen.queryByTestId("my-agent-project")).not.toBeInTheDocument();
+    expect(screen.queryByText("None", { selector: "[data-testid=my-agent-project]" })).not.toBeInTheDocument();
+  });
+
   it("says when the key is off", async () => {
     answer({ data: agent(2, { key_active: false }), spend_tracked: true });
     renderAt();

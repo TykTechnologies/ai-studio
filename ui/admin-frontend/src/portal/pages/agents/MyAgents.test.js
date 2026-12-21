@@ -148,7 +148,8 @@ describe("my agents formatting", () => {
 
   it("owner and last seen", () => {
     expect(ownerText(agent(1))).toBe("You");
-    expect(ownerText(agent(1, { owner_type: "project", mine: false, project_id: 4 }))).toBe("Project 4");
+    expect(ownerText(agent(1, { owner_type: "project", mine: false, project_id: 4, project_name: "Apollo" }))).toBe("Project Apollo");
+    expect(ownerText(agent(1, { owner_type: "project", mine: false, project_id: null }))).toBe("Another project");
     expect(ownerText(agent(1, { mine: false }))).toBe("Another project member");
     expect(lastSeenText(agent(1, { last_seen_at: null }))).toBe("Never");
     expect(lastSeenText(agent(1, { last_seen_at: "2026-12-20T10:00:00Z", usage: usage({ last_access_at: null }) }))).toBe(

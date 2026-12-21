@@ -27,7 +27,7 @@ export const errorText = (error, fallback) => error?.response?.data?.errors?.[0]
  */
 export const ownerText = (agent) => {
   if (agent.mine) return "You";
-  if (agent.owner_type === "project") return `Project ${agent.project_name || agent.project_id}`;
+  if (agent.owner_type === "project") return agent.project_name ? `Project ${agent.project_name}` : "Another project";
   return "Another project member";
 };
 

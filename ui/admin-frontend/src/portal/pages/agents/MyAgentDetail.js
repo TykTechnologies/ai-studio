@@ -114,9 +114,13 @@ const MyAgentDetail = () => {
         <Field label="Owner" testId="my-agent-owner">
           {ownerText(agent)}
         </Field>
-        <Field label="Project" testId="my-agent-project">
-          {agent.project_id ? agent.project_name || `Project ${agent.project_id}` : "None"}
-        </Field>
+        {/* Another user's agent leaves out a project the caller is not in,
+            so no project there is not "None". */}
+        {(agent.mine || agent.project_id) && (
+          <Field label="Project" testId="my-agent-project">
+            {agent.project_id ? agent.project_name || `Project ${agent.project_id}` : "None"}
+          </Field>
+        )}
         <Field label="Agent type">{agent.agent_type || "None"}</Field>
         <Field label="Minimum assurance">{agent.min_assurance || "None"}</Field>
         <Field label="Spend this period" testId="my-agent-spend">
