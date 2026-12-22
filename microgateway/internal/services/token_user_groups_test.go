@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -17,6 +18,8 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -203,6 +206,30 @@ func TestFollowGroups_HubFaults(t *testing.T) {
 	require.NoError(t, f.auth("alice|cli|200|ops"))
 }
 
+// The client is told when to retry: without Retry-After, Codex sends about a
+// request a second.
+func TestEdgeGateway_GroupsNotChecked(t *testing.T) {
+	g := tokenUsersGateway(t, func(store *TokenBindingStore) {
+		require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1)}))
+	})
+	installedIssuer(7).GroupsClaim = "groups"
+	hub := &fakeHub{}
+	g.tokens.SetTokenUserSyncer(hub)
+	for name, fault := range map[string]error{
+		"the hub's own fault":      status.Error(codes.Unavailable, "the issuer could not be read"),
+		"a headless control plane": status.Error(codes.FailedPrecondition, "this is a headless control plane"),
+		"no connection":            errors.New("not connected"),
+	} {
+		hub.answer = func(string) (*pb.SyncTokenUserResponse, error) { return nil, fault }
+		code, errCode, hdr := g.call("user:alice:cli-x", "")
+		assert.Equal(t, http.StatusServiceUnavailable, code, name)
+		assert.Equal(t, "credential_check_unavailable", errCode, name)
+		assert.Equal(t, "5", hdr.Get("Retry-After"), name)
+		assert.Nil(t, g.reached, name)
+	}
+	assert.Equal(t, 3, hub.asked())
+}
+
 // The hub's verdict on the token refuses it: invalid_token (401), or
 // subject_not_provisioned (403). It is kept for a while.
 func TestFollowGroups_Refused(t *testing.T) {
@@ -301,6 +328,136 @@ func TestFollowGroups_NotAsked(t *testing.T) {
 	assert.Empty(t, f.llms(t))
 }
 
+// A token of another issuer is taken to the hub even when its claim maps to
+// the groups the user has: which issuer decides them has changed.
+func TestFollowGroups_AnotherIssuer(t *testing.T) {
+	f := newGroupsFixture(t)
+	l := linkWithGroups(100, groupEng)
+	l.Groups.IssuerId = 8
+	f.hold(t, l)
+	f.hub.answer = synced(linkWithGroups(200, groupEng))
+	require.NoError(t, f.auth("alice|cli|200|eng"))
+	assert.Equal(t, 1, f.hub.asked())
+}
+
+// znqr.363: what the edge learns while the hub answers is newer than the
+// answer. A user disabled meanwhile stays refused, and other changes are not
+// undone.
+func TestFollowGroups_LinksChangeDuringTheCall(t *testing.T) {
+	const token = "alice|cli|200|ops"
+	// during runs change while the first question is answered.
+	during := func(f *groupsFixture, change func(), first *pb.TokenUserLink, then ...*pb.TokenUserLink) {
+		var once sync.Once
+		f.hub.answer = func(tok string) (*pb.SyncTokenUserResponse, error) {
+			resp := synced(then...)
+			once.Do(func() { change(); resp = synced(first) })
+			return resp(tok)
+		}
+	}
+	t.Run("the user is disabled", func(t *testing.T) {
+		for name, answered := range map[string][]*pb.TokenUserLink{"links": {linkWithGroups(200, groupOps)}, "no links": nil} {
+			f := newGroupsFixture(t)
+			f.hold(t, linkWithGroups(100, groupEng))
+			f.hub.answer = func(tok string) (*pb.SyncTokenUserResponse, error) {
+				assert.NoError(t, f.store.ApplyUserLinks(true, nil))
+				return synced(answered...)(tok)
+			}
+			for range 2 {
+				assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, f.auth(token)), name)
+			}
+			assert.Equal(t, 1, f.hub.asked(), name)
+			_, ok := f.store.LookupUser(7, "alice")
+			assert.False(t, ok, name)
+			assert.Equal(t, tokenbinding.UserLinksHash(nil), f.store.UserLinksHash(), name)
+		}
+	})
+	t.Run("an entitlement is removed", func(t *testing.T) {
+		f := newGroupsFixture(t)
+		f.hold(t, linkWithGroups(100, groupEng))
+		less := linkWithGroups(200, groupOps)
+		less.Entitlements = &pb.UserEntitlements{}
+		during(f, func() { f.hold(t, less) }, linkWithGroups(200, groupOps))
+		require.NoError(t, f.auth(token))
+		assert.Empty(t, f.llms(t))
+		assert.Equal(t, 1, f.hub.asked(), "the list says the groups are the token's")
+	})
+	t.Run("another change: asked again", func(t *testing.T) {
+		f := newGroupsFixture(t)
+		f.hold(t, linkWithGroups(100, groupEng))
+		during(f, func() { f.hold(t, linkWithGroups(150, groupEng)) }, linkWithGroups(200, groupEng, groupOps), linkWithGroups(200, groupOps))
+		require.NoError(t, f.auth(token))
+		assert.Equal(t, 2, f.hub.asked())
+		assert.Equal(t, []uint{groupOps}, f.llms(t))
+	})
+	t.Run("a newer token's answer came first", func(t *testing.T) {
+		f := newGroupsFixture(t)
+		f.hold(t, linkWithGroups(100, groupEng))
+		during(f, func() {
+			assert.NoError(t, f.store.ReplaceUser(f.store.UserLinksSeq(), []*pb.TokenUserLink{linkWithGroups(300)}))
+		}, linkWithGroups(200, groupOps))
+		require.NoError(t, f.auth(token), "the token is the older one now")
+		assert.Empty(t, f.llms(t))
+	})
+	t.Run("it keeps changing", func(t *testing.T) {
+		f := newGroupsFixture(t)
+		f.hold(t, linkWithGroups(100, groupEng))
+		f.hub.answer = func(tok string) (*pb.SyncTokenUserResponse, error) {
+			f.hold(t, linkWithGroups(100, groupEng))
+			return synced(linkWithGroups(200, groupOps))(tok)
+		}
+		assert.ErrorIs(t, f.auth(token), ErrTokenUserUnavailable)
+		assert.Equal(t, userSyncTries, f.hub.asked())
+	})
+	t.Run("another user's answer is not in the way", func(t *testing.T) {
+		f := newGroupsFixture(t)
+		f.hold(t, linkWithGroups(100, groupEng))
+		during(f, func() {
+			assert.NoError(t, f.store.ReplaceUser(f.store.UserLinksSeq(), []*pb.TokenUserLink{tokenUserLink("bob", 43, 0)}))
+		}, linkWithGroups(200, groupOps))
+		require.NoError(t, f.auth(token))
+		assert.Equal(t, 1, f.hub.asked())
+	})
+}
+
+// Requests refused with one answer each get an error of their own.
+func TestFollowGroups_RefusalsAreNotShared(t *testing.T) {
+	f := newGroupsFixture(t)
+	f.hold(t, linkWithGroups(100, groupEng))
+	f.hub.answer = func(string) (*pb.SyncTokenUserResponse, error) {
+		return &pb.SyncTokenUserResponse{Status: pb.SyncTokenUserResponse_INVALID_TOKEN}, nil
+	}
+	seen := map[*authidentity.Error]bool{}
+	for range 3 {
+		var e *authidentity.Error
+		require.ErrorAs(t, f.auth("alice|cli|200|ops"), &e)
+		seen[e] = true
+	}
+	assert.Len(t, seen, 3)
+}
+
+// While a control plane cannot answer, its reason is logged as a warning
+// once per interval, not per request.
+func TestFollowGroups_LogsTheReasonOnce(t *testing.T) {
+	f := newGroupsFixture(t)
+	f.hold(t, linkWithGroups(100, groupEng))
+	var out strings.Builder
+	saved := log.Logger
+	log.Logger = zerolog.New(&out).Level(zerolog.WarnLevel)
+	t.Cleanup(func() { log.Logger = saved })
+	f.hub.answer = func(string) (*pb.SyncTokenUserResponse, error) {
+		return nil, status.Error(codes.FailedPrecondition, "this is a headless control plane")
+	}
+	for range 3 {
+		assert.ErrorIs(t, f.auth("alice|cli|200|ops"), ErrTokenUserUnavailable)
+	}
+	assert.Equal(t, 3, f.hub.asked())
+	assert.Equal(t, 1, strings.Count(out.String(), "headless control plane"), out.String())
+
+	now := time.Now()
+	assert.False(t, f.a.userSyncs.logDue("rpc error: code = FailedPrecondition desc = this is a headless control plane", now))
+	assert.True(t, f.a.userSyncs.logDue("rpc error: code = FailedPrecondition desc = this is a headless control plane", now.Add(userSyncLogEvery)))
+}
+
 // One user's links are replaced in memory and in the store; the others stay.
 func TestTokenBindingStore_ReplaceUser(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "edge.db")
@@ -311,11 +468,12 @@ func TestTokenBindingStore_ReplaceUser(t *testing.T) {
 	gone.Subject = "alice-old"
 	bob := tokenUserLink("bob", 43, 0)
 	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{old, gone, bob}))
-	links, groups := store.UserLinksHash(), store.UserGroupsHash()
-
 	next := linkWithGroups(200, groupOps)
-	require.NoError(t, store.ReplaceUser([]*pb.TokenUserLink{next}))
-	assert.Equal(t, []string{links, groups}, []string{store.UserLinksHash(), store.UserGroupsHash()}, "until the next message")
+	require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{next}))
+	for _, l := range [][]*pb.TokenUserLink{{old, gone, bob}, {next, bob}} {
+		assert.NotEqual(t, tokenbinding.UserLinksHash(l), store.UserLinksHash(), "the next heartbeat asks for the list, whatever the control plane has")
+		assert.NotEqual(t, tokenbinding.UserGroupsHash(l), store.UserGroupsHash())
+	}
 	check := func(s *TokenBindingStore) {
 		t.Helper()
 		l, ok := s.LookupUser(7, "alice")

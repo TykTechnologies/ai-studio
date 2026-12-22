@@ -1277,7 +1277,7 @@ type HeartbeatResponse struct {
 	// apart from user_links_hash, which edges that predate it compare. An
 	// edge holding others asks for the full table. Empty from an older
 	// control plane.
-	UserGroupsHash string `protobuf:"bytes,10,opt,name=user_groups_hash,json=userGroupsHash,proto3" json:"user_groups_hash,omitempty"`
+	UserGroupsHash string `protobuf:"bytes,11,opt,name=user_groups_hash,json=userGroupsHash,proto3" json:"user_groups_hash,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -6675,8 +6675,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x12token_binding_hash\x18\a \x01(\tR\x10tokenBindingHash\x12*\n" +
 	"\x11agent_status_hash\x18\b \x01(\tR\x0fagentStatusHash\x12&\n" +
 	"\x0fuser_links_hash\x18\t \x01(\tR\ruserLinksHash\x12(\n" +
-	"\x10user_groups_hash\x18\n" +
-	" \x01(\tR\x0euserGroupsHash\"|\n" +
+	"\x10user_groups_hash\x18\v \x01(\tR\x0euserGroupsHash\"|\n" +
 	"\fTokenBinding\x12\x1b\n" +
 	"\tissuer_id\x18\x01 \x01(\rR\bissuerId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1b\n" +

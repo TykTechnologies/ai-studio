@@ -28,6 +28,8 @@ import (
 type groupTokens struct {
 	err    error
 	before func()
+	// issuerID, when set, is the result's issuer instead of the one asked for.
+	issuerID uint
 }
 
 func (g *groupTokens) ValidateUserToken(context.Context, string, uint) (*tokenauth.Result, error) {
@@ -52,6 +54,9 @@ func (g *groupTokens) ValidateGroupsToken(_ context.Context, token string, issue
 	claims := map[string]any{"groups": groups}
 	if iat, _ := strconv.ParseFloat(parts[1], 64); iat != 0 {
 		claims["iat"] = iat
+	}
+	if g.issuerID != 0 {
+		issuerID = g.issuerID
 	}
 	return &tokenauth.Result{IssuerID: issuerID, ClientID: "cli", Claims: claims, Identity: &authidentity.IdentityContext{
 		Subject: &authidentity.Principal{ID: parts[0], Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: "cli"}}}, nil
@@ -232,6 +237,24 @@ func TestSyncTokenUser_HubFaultsAreErrors(t *testing.T) {
 		_, err := f.sync(tokenAt(now, "eng"))
 		assert.Equal(t, codes.Unimplemented, status.Code(err), "%v", err)
 	})
+	t.Run("a headless control plane", func(t *testing.T) {
+		f := newSyncFixture(t)
+		f.server.SetTokenUserResolver(nil, nil)
+		f.server.config.Headless = true
+		_, err := f.sync(tokenAt(now, "eng"))
+		assert.Equal(t, codes.FailedPrecondition, status.Code(err), "not taken for an older control plane: %v", err)
+		assert.ErrorContains(t, err, "headless control plane")
+	})
+}
+
+// A validator that answers with another issuer's result changes nothing.
+func TestSyncTokenUser_AnotherIssuersResult(t *testing.T) {
+	f := newSyncFixture(t)
+	f.tokens.issuerID = f.issuer.ID + 1
+	resp, err := f.sync(tokenAt(time.Now().Unix(), "eng"))
+	require.NoError(t, err)
+	assert.Equal(t, pb.SyncTokenUserResponse_INVALID_TOKEN, resp.Status)
+	assert.Empty(t, f.groups(t))
 }
 
 // The links carry the token each user's groups followed. A change of it

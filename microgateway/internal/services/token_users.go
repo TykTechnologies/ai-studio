@@ -294,7 +294,7 @@ func (a *TokenAuthenticator) bound(ctx context.Context, res *tokenauth.Result, a
 		return nil, &BoundRefusal{ClientID: res.ClientID, AppID: uint(appID), IssuerSlug: res.IssuerSlug,
 			Err: a.notProvisioned(res, subject, credential)}
 	}
-	link, err := a.followGroups(ctx, res, subject, link, credential)
+	link, err := a.followGroups(ctx, res, link, credential)
 	if err != nil {
 		return nil, &BoundRefusal{ClientID: res.ClientID, AppID: uint(appID), IssuerSlug: res.IssuerSlug, Err: err}
 	}

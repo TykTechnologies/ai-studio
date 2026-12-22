@@ -225,7 +225,9 @@ func NewControlPlane(opts ControlPlaneOptions) (_ *ControlPlane, err error) {
 		analytics.SetHandler(c.analyticsTee)
 	}
 
-	c.control, err = grpc.NewControlServer(controlServerConfig(conf, nodeID, opts.TLSConfig), c.db)
+	serverConfig := controlServerConfig(conf, nodeID, opts.TLSConfig)
+	serverConfig.Headless = true
+	c.control, err = grpc.NewControlServer(serverConfig, c.db)
 	if err != nil {
 		return nil, fmt.Errorf("studio: create gRPC control server: %w", err)
 	}

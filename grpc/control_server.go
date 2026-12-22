@@ -223,6 +223,10 @@ type Config struct {
 	// the owner of every edge stream this server holds. Empty means
 	// "control", for a single replica.
 	NodeID string
+	// Headless: this server belongs to a headless control plane
+	// (studio.NewControlPlane), which has no Studio service to update users
+	// with. Edges are told so, instead of taking it for an older version.
+	Headless bool
 	// BudgetSyncInterval is how often budget usage is synced to edges.
 	// Zero means BUDGET_SYNC_INTERVAL, or 30s.
 	BudgetSyncInterval time.Duration

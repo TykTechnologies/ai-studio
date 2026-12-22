@@ -23,6 +23,10 @@ const tokenUserSyncsMax = 32
 // tokenUserSyncTimeout bounds one request, whatever deadline the edge set.
 const tokenUserSyncTimeout = 10 * time.Second
 
+// headlessTokenUsersMessage is what an edge logs when a headless control
+// plane holds its connection.
+const headlessTokenUsersMessage = "this is a headless control plane, which does not update users' groups from tokens: a full Studio has to apply the change"
+
 // SyncTokenUser gives the user of a token the groups its groups claim maps
 // to, and answers with the user's links as they are then (TAS-84 znqr.312).
 // The hub validates the token itself, against its own configuration of the
@@ -39,6 +43,11 @@ func (s *ControlServer) SyncTokenUser(ctx context.Context, req *pb.SyncTokenUser
 		return nil, err
 	}
 	p := s.tokenUserProvision.Load()
+	if p == nil && s.config.Headless {
+		// Not Unimplemented, which an edge takes for an older control plane
+		// and serves the token with the groups it holds (znqr.367).
+		return nil, status.Error(codes.FailedPrecondition, headlessTokenUsersMessage)
+	}
 	if p == nil {
 		return nil, status.Error(codes.Unimplemented, "this control plane does not resolve token users")
 	}

@@ -2,6 +2,7 @@ package services
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -185,6 +186,8 @@ func (s *TokenBindingStore) ApplyUserLinksFrom(set, withEntitlements bool, links
 	}
 	s.mu.Lock()
 	s.users = next
+	s.usersSeq++
+	s.usersListSeq, s.userSeq = s.usersSeq, nil
 	s.mu.Unlock()
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("1 = 1").Delete(&database.TokenUserLink{}).Error; err != nil {
@@ -217,16 +220,51 @@ func (u userLinks) rows() []database.TokenUserLink {
 	return rows
 }
 
-// ReplaceUser holds links, every link of one user as the control plane has
-// just read them (SyncTokenUser), in place of those held for that user and
-// for the same subjects. The hashes held stay those of the last message, so
-// the push or the heartbeat that follows brings the whole list. As in
+// errUserLinksChanged: links of the user were applied after the control plane
+// was asked, so its answer may be older than what is held, and is not used.
+var errUserLinksChanged = errors.New("the user's links changed while the control plane was asked")
+
+// replacedLinksHash is the hash held once ReplaceUser has changed the list.
+// No control plane sends it, so if no push follows, the next heartbeat asks
+// for the whole list.
+const replacedLinksHash = "replaced"
+
+// UserLinksSeq is what ReplaceUser needs of the time before the control plane
+// was asked.
+func (s *TokenBindingStore) UserLinksSeq() uint64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.usersSeq
+}
+
+// ReplaceUser holds links, every link of one user as the control plane read
+// them for an answer (SyncTokenUser), in place of those held for that user and
+// for the same subjects. asked is UserLinksSeq from before the question: when
+// a list, or an answer about the user, was applied since, the links are
+// dropped with errUserLinksChanged. They could bring back what that change
+// took away, such as the link of a disabled user (znqr.363). As in
 // ApplyUserLinksFrom, a failed store is returned and the links are used.
-func (s *TokenBindingStore) ReplaceUser(links []*pb.TokenUserLink) error {
+func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink) error {
 	s.applyMu.Lock()
 	defer s.applyMu.Unlock()
 	next := newUserLinks(links, false)
 	s.mu.Lock()
+	changed := s.usersListSeq > asked
+	for id := range next.entitlements {
+		changed = changed || s.userSeq[id] > asked
+	}
+	if changed {
+		s.mu.Unlock()
+		return errUserLinksChanged
+	}
+	s.usersSeq++
+	if s.userSeq == nil {
+		s.userSeq = map[uint]uint64{}
+	}
+	for id := range next.entitlements {
+		s.userSeq[id] = s.usersSeq
+	}
+	s.users.hash, s.users.groupsHash = replacedLinksHash, replacedLinksHash
 	next.legacy = s.users.legacy
 	for k, l := range s.users.links {
 		if _, ok := next.entitlements[l.UserID]; ok {

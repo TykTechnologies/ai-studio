@@ -238,7 +238,7 @@ message HeartbeatResponse {
   // apart from user_links_hash, which edges that predate it compare. An
   // edge holding others asks for the full table. Empty from an older
   // control plane.
-  string user_groups_hash = 10;
+  string user_groups_hash = 11;
 }
 
 // TokenBinding maps an issuer's client to the App it authenticates as

@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	studiogrpc "github.com/TykTechnologies/midsommar/v2/grpc"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
@@ -106,7 +107,9 @@ func TestE2E_TokenUserGroups(t *testing.T) {
 			return ent.LLMs
 		}
 		start := time.Now()
-		at := func(ago time.Duration, g ...string) string { return idp.tokenFor(t, "agent", "alice", start.Add(-ago), g...) }
+		at := func(ago time.Duration, g ...string) string {
+			return idp.tokenFor(t, "agent", "alice", start.Add(-ago), g...)
+		}
 
 		both := at(3*time.Minute, "eng", "ops")
 		require.Eventually(t, func() bool { return serve(one, both) == nil }, 5*time.Second, 20*time.Millisecond)
@@ -129,6 +132,18 @@ func TestE2E_TokenUserGroups(t *testing.T) {
 		assert.Equal(t, []uint{llms["eng"]}, reach(two), "the added group is there with this very request")
 		current, narrower := at(0, "eng"), at(0, "none")
 		require.NoError(t, serve(two, current))
+
+		// An edge held by a headless control plane: a token that changes
+		// nothing is served, one that does is not.
+		headless := startReplica(t, sdb, "node-headless", func(c *studiogrpc.Config) { c.Headless = true })
+		three := startTokenEdge(t, "edge-3", filepath.Join(t.TempDir(), "edge-3.db"), newForwarder(t, headless.addr))
+		three.auth.SetTokenUserSyncer(three.client)
+		waitOwner(t, a.db, "edge-3", "node-headless")
+		require.Eventually(t, func() bool { return serve(three, current) == nil }, 5*time.Second, 20*time.Millisecond)
+		err := serve(three, narrower)
+		assert.ErrorIs(t, err, services.ErrTokenUserUnavailable)
+		assert.ErrorContains(t, err, "headless control plane")
+		assert.Equal(t, []uint{llms["eng"]}, reach(three))
 
 		// Edge 2 loses the control plane; then the hub of edge 1 its database.
 		fwd2.fail()
