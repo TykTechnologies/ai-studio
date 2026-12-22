@@ -32,7 +32,7 @@ func sseData(t *testing.T, body, typ string) map[string]any {
 }
 
 const (
-	responsesCreated   = `"sequence_number":0,"response":{"id":"resp_abc","object":"response","created_at":1766400000,"model":"gpt-4o","status":"in_progress","output":[],"error":null,"temperature":1.0}`
+	responsesCreated   = `"sequence_number":0,"response":{"id":"resp_abc","object":"response","created_at":1766400000,"model":"gpt-4o","status":"in_progress","output":[],"error":null,"instructions":"be brief","output_text":"unscreened"}`
 	responsesTextDelta = `"sequence_number":4,"output_index":0,"content_index":0,"item_id":"m1","delta":`
 	responsesCompleted = `"sequence_number":9,"response":{"id":"resp_abc","object":"response","status":"completed","output":[]}`
 	responsesFailure   = `"sequence_number":3,"response":{"id":"resp_abc","object":"response","status":"failed","output":[],"error":{"code":"server_error","message":"upstream broke"}}`
@@ -146,6 +146,9 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 			assert.True(t, strings.HasPrefix(r["id"].(string), "resp_"), r["id"])
 			if strings.Contains(tc.sse, "response.created") {
 				assert.Equal(t, "gpt-4o", r["model"])
+				assert.InDelta(t, 1766400000, r["created_at"], 0)
+				assert.NotContains(t, r, "output_text")
+				assert.NotContains(t, r, "instructions")
 				if c := sseData(t, body, "response.created"); c != nil {
 					assert.Equal(t, c["response"].(map[string]any)["id"], r["id"], "the ID the client knows")
 				}

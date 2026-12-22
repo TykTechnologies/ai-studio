@@ -772,21 +772,32 @@ func (d streamDialect) errorEvent(f *eventFramer, msg string) []byte {
 const responsesFinalCode = "invalid_prompt"
 
 // responsesFailed is the response.failed event that ends a blocked OpenAI
-// Responses stream: the response as the stream announced it, with no output,
-// or a bare one when it was not announced.
+// Responses stream. It names the response the stream announced, or a new one
+// when it was not announced, and repeats nothing else of it: the upstream may
+// have put text there.
 func (f *eventFramer) responsesFailed(msg string) map[string]any {
 	var created struct {
-		Response map[string]any `json:"response"`
+		Response struct {
+			ID        string      `json:"id"`
+			CreatedAt json.Number `json:"created_at"`
+			Model     string      `json:"model"`
+		} `json:"response"`
 	}
-	dec := json.NewDecoder(bytes.NewReader(f.created))
-	dec.UseNumber()
-	_ = dec.Decode(&created)
-	resp := created.Response
-	if id, _ := resp["id"].(string); id == "" {
-		resp = map[string]any{"id": "resp_" + strings.ReplaceAll(uuid.NewString(), "-", ""), "object": "response", "created_at": time.Now().Unix()}
+	_ = json.Unmarshal(f.created, &created)
+	resp := map[string]any{
+		"id": created.Response.ID, "object": "response", "created_at": created.Response.CreatedAt,
+		"status": "failed", "output": []any{}, "usage": nil,
+		"error": map[string]string{"code": responsesFinalCode, "message": msg},
 	}
-	resp["status"], resp["output"], resp["usage"] = "failed", []any{}, nil
-	resp["error"] = map[string]string{"code": responsesFinalCode, "message": msg}
+	if created.Response.ID == "" {
+		resp["id"] = "resp_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	}
+	if created.Response.CreatedAt == "" {
+		resp["created_at"] = time.Now().Unix()
+	}
+	if created.Response.Model != "" {
+		resp["model"] = created.Response.Model
+	}
 	var last struct {
 		SequenceNumber int64 `json:"sequence_number"`
 	}
