@@ -339,8 +339,8 @@ func (s *Scenario) Resolve(env Env) (cells []sched.Cell, skipped map[string]stri
 				Weight: a.Weight,
 				Client: client,
 			}
+			ab := body
 			if a.Model != "" {
-				ab := c.Body
 				if ab.Model, err = env.expand(a.Model); err != nil {
 					return nil, nil, fmt.Errorf("cell %s arm %s: %w", c.Name, a.Name, err)
 				}
@@ -348,7 +348,7 @@ func (s *Scenario) Resolve(env Env) (cells []sched.Cell, skipped map[string]stri
 				arm.Request = &req
 			}
 			if c.Coding != nil {
-				gen, err := coding.New(*c.Coding, body.Model, a.Name)
+				gen, err := coding.New(*c.Coding, ab.Model, a.Name)
 				if err != nil {
 					return nil, nil, fmt.Errorf("cell %s arm %s: %w", c.Name, a.Name, err)
 				}

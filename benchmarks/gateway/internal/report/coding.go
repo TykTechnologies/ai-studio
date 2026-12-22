@@ -13,24 +13,32 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/run"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/sampler"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/scenario"
+	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/sched"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/stats"
 )
 
 // SessionLoad is what a coding cell offered to the gateways, all edges
 // together and without the warmup.
 type SessionLoad struct {
-	Calls     int           `json:"calls"`
+	Calls int `json:"calls"`
+	// NotSent is how many more were due while the load generator was at its
+	// in-flight limit. No other number includes them.
+	NotSent   int           `json:"not_sent"`
 	CallsPerS float64       `json:"calls_per_s"`
 	BodyKB    stats.Summary `json:"body_kb"`
 	Blocks    stats.Summary `json:"blocks"`
 	// NewBlocksPerCall includes a new session's whole first request.
 	NewBlocksPerCall float64 `json:"new_blocks_per_call"`
-	// LedgerRowsPerS is one row per call and one per new block, the
-	// context ledger's design; it is offered load, not a measurement.
+	// LedgerRowsPerS is one row per call, per new block and per block of the
+	// answer, the context ledger's design; it is offered load, not a
+	// measurement.
 	LedgerRowsPerS float64 `json:"ledger_rows_per_s"`
 	// EdgeCPUMsPerCall is the first edge's whole CPU time over its calls.
 	EdgeCPUMsPerCall float64 `json:"edge_cpu_ms_per_call"`
 }
+
+// answerBlocks is how many blocks the mock answers with: always one text.
+const answerBlocks = 1
 
 func sessionLoad(sc *scenario.Scenario, cell run.CellRecord, recs []rec, samples []sampler.Sample) *SessionLoad {
 	target := map[string]string{}
@@ -52,12 +60,16 @@ func sessionLoad(sc *scenario.Scenario, cell run.CellRecord, recs []rec, samples
 	var kb, blocks []float64
 	added, firstEdge := 0, 0
 	for _, r := range recs {
-		switch target[r.arm] {
-		case "gateway":
-			firstEdge++
-		case run.SecondEdge:
-		default:
+		t := target[r.arm]
+		if t != run.FirstEdge && t != run.SecondEdge {
 			continue
+		}
+		if r.err == sched.Overflow {
+			l.NotSent++
+			continue
+		}
+		if t == run.FirstEdge {
+			firstEdge++
 		}
 		l.Calls++
 		added += r.newBlocks
@@ -68,7 +80,7 @@ func sessionLoad(sc *scenario.Scenario, cell run.CellRecord, recs []rec, samples
 	if l.Calls > 0 && dur > 0 {
 		l.CallsPerS = float64(l.Calls) / dur
 		l.NewBlocksPerCall = float64(added) / float64(l.Calls)
-		l.LedgerRowsPerS = l.CallsPerS * (1 + l.NewBlocksPerCall)
+		l.LedgerRowsPerS = l.CallsPerS * (1 + l.NewBlocksPerCall + answerBlocks)
 	}
 	var first, last float64
 	var firstT, lastT int64
@@ -104,8 +116,11 @@ type HubTable struct {
 	Name     string `json:"name"`
 	Inserted int64  `json:"inserted"`
 	Updated  int64  `json:"updated"`
-	// PerS is Inserted over the length of the load, PeakPerS the busiest
-	// hubPeakWindow.
+	// InsertedLate is the part of Inserted that came after the load ended.
+	InsertedLate int64 `json:"inserted_late"`
+	// PerS is the mean rate during the load, PeakPerS its busiest
+	// hubPeakWindow. Late rows are in neither: a hub that falls behind must
+	// not look faster for it.
 	PerS        float64 `json:"inserted_per_s"`
 	PeakPerS    float64 `json:"peak_inserted_per_s"`
 	GrowthMB    float64 `json:"growth_mb"`
@@ -156,8 +171,13 @@ func analyzeHub(path string, cells []run.CellRecord) (*Hub, error) {
 	if len(all) < 2 || len(cells) == 0 {
 		return h, nil
 	}
-	load := cells[len(cells)-1].Finished.Sub(cells[0].Started).Seconds()
 	first, last := all[0], all[len(all)-1]
+	during := all[:1] // the samples of the load
+	for end := cells[len(cells)-1].Finished.UnixNano(); len(during) < len(all) && all[len(during)].T <= end; {
+		during = all[:len(during)+1]
+	}
+	loadEnd := during[len(during)-1]
+	load := float64(loadEnd.T-first.T) / 1e9
 	for name, end := range last.Tables {
 		start := first.Tables[name]
 		t := HubTable{Name: name, Inserted: end.Inserted - start.Inserted, Updated: end.Updated - start.Updated,
@@ -168,15 +188,16 @@ func analyzeHub(path string, cells []run.CellRecord) (*Hub, error) {
 		if t.Inserted > 0 {
 			t.BytesPerRow = float64(end.Bytes-start.Bytes) / float64(t.Inserted)
 		}
+		t.InsertedLate = end.Inserted - loadEnd.Tables[name].Inserted
 		if load > 0 {
-			t.PerS = float64(t.Inserted) / load
+			t.PerS = float64(t.Inserted-t.InsertedLate) / load
 		}
-		for i, j := 0, 0; j < len(all); j++ {
-			for i+1 < j && all[j].T-all[i+1].T >= int64(hubPeakWindow) {
+		for i, j := 0, 0; j < len(during); j++ {
+			for i+1 < j && during[j].T-during[i+1].T >= int64(hubPeakWindow) {
 				i++
 			}
-			if d := all[j].T - all[i].T; d >= int64(hubPeakWindow) {
-				n := all[j].Tables[name].Inserted - all[i].Tables[name].Inserted
+			if d := during[j].T - during[i].T; d >= int64(hubPeakWindow) {
+				n := during[j].Tables[name].Inserted - during[i].Tables[name].Inserted
 				t.PeakPerS = max(t.PeakPerS, float64(n)/(float64(d)/1e9))
 			}
 		}
@@ -195,14 +216,27 @@ func analyzeHub(path string, cells []run.CellRecord) (*Hub, error) {
 func addSessionLoad(d *document, l *SessionLoad) {
 	d.add(heading{3, "Coding sessions offered (all edges)"}, table{[]string{"", ""}, [][]string{
 		{"Calls (per second)", fmt.Sprintf("%d (%s)", l.Calls, f1(l.CallsPerS))},
+		{"Calls not sent (load generator at its in-flight limit)", fmt.Sprint(l.NotSent)},
 		{"Request body KB mean / p50 / p99", fmt.Sprintf("%s / %s / %s", f0(l.BodyKB.Mean), f0(l.BodyKB.P50), f0(l.BodyKB.P99))},
 		{"Blocks per request mean / p50 / p99", fmt.Sprintf("%s / %s / %s", f0(l.Blocks.Mean), f0(l.Blocks.P50), f0(l.Blocks.P99))},
 		{"New blocks per call", f2(l.NewBlocksPerCall)},
 		{"Context ledger rows per second this asks for", f0(l.LedgerRowsPerS)},
 		{"First edge: CPU ms per call", f2(l.EdgeCPUMsPerCall)},
-	}}, para{"Ledger rows are one per call and one per new block, computed from the requests; what the hub stored is in " +
+	}}, para{"Ledger rows are one per call, one per new block and one for the mock's answer, computed from the requests; what the hub stored is in " +
 		"the hub database section. CPU per call is everything the edge process did. To price one feature, compare runs " +
 		"of this scenario on edge builds with and without it."})
+}
+
+func drainText(a *run.Analytics) string {
+	switch {
+	case a.Err != "":
+		return "The request log rows could not be counted after the load: " + a.Err
+	case a.After <= a.Before:
+		return "No request log rows arrived."
+	case !a.Settled:
+		return fmt.Sprintf("Request log rows were still arriving %.0fs after the load ended.", a.DrainS)
+	}
+	return fmt.Sprintf("The last request log rows arrived %.0fs after the load ended.", a.DrainS)
 }
 
 func addHub(d *document, h *Hub, a *run.Analytics) {
@@ -211,14 +245,14 @@ func addHub(d *document, h *Hub, a *run.Analytics) {
 		d.add(note{false, fmt.Sprintf("%d of %d samples had errors, see hub.jsonl", h.Errors, h.Samples)})
 	}
 	if a != nil {
-		d.add(para{fmt.Sprintf("The last request log rows arrived %.0fs after the load ended.", a.DrainS)})
+		d.add(para{drainText(a)})
 	}
 	var rows [][]string
 	for _, t := range h.Tables {
-		rows = append(rows, []string{t.Name, fmt.Sprint(t.Inserted), fmt.Sprint(t.Updated), f1(t.PerS), f1(t.PeakPerS), f1(t.GrowthMB), f0(t.BytesPerRow)})
+		rows = append(rows, []string{t.Name, fmt.Sprint(t.Inserted), fmt.Sprint(t.InsertedLate), fmt.Sprint(t.Updated), f1(t.PerS), f1(t.PeakPerS), f1(t.GrowthMB), f0(t.BytesPerRow)})
 	}
-	d.add(table{[]string{"Table", "Rows inserted", "Rows updated", "Inserted/s", "Peak inserted/s", "Growth MB", "Bytes per row"}, rows},
-		para{fmt.Sprintf("Inserted/s is over the length of the load, warmup included; the peak is the busiest %.0fs. "+
+	d.add(table{[]string{"Table", "Rows inserted", "Of these after the load", "Rows updated", "Inserted/s", "Peak inserted/s", "Growth MB", "Bytes per row"}, rows},
+		para{fmt.Sprintf("Inserted/s is the mean during the load, warmup included, and the peak its busiest %.0fs; rows that arrived later are in neither. "+
 			"Sizes include indexes; a small table's bytes per row are mostly page rounding.", hubPeakWindow.Seconds())})
 	if len(h.Gauges) > 0 {
 		var g [][]string

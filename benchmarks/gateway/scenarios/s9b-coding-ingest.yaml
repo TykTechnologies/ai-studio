@@ -1,9 +1,11 @@
 name: s9b-coding-ingest
 title: "S9b · Coding-agent sessions at peak rate, small blocks"
 description: >
-  The sessions of S9 at the peak rate the context ledger is designed for: 400
-  calls a second at about four new blocks each ask for 2,000 ledger rows a
-  second. The blocks are as many as in S9 but small, so that two edges and one
+  The sessions of S9 at the context ledger's peak load. A call asks for a row
+  of its own, one for each new block (about four) and one for each block of the
+  answer. Real answers have about two blocks, so the design's peak of 400 calls
+  a second asks for 2,800 rows a second. The mock answers with one block, so
+  the edges get 467 calls a second to ask for as many rows. The blocks are as many as in S9 but small, so that two edges and one
   load generator can reach the rate. Use it for the hub: rows per second, table
   sizes and how long the last rows take to arrive. Its edge latency and CPU say
   nothing about real requests; S9 measures those. -rate-scale 2 is the headroom
@@ -13,7 +15,7 @@ baseline: direct
 timeout: 60s
 open:
   arrival: poisson
-  rate: {kind: constant, rps: 420, duration: 10m}
+  rate: {kind: constant, rps: 490, duration: 10m}
   warmup: 60s
   max_lag_ms: 5
 cells:

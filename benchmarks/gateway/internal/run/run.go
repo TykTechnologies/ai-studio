@@ -41,15 +41,15 @@ type Options struct {
 	// for the benchmark app. It is read before and after the run to check
 	// that the gateway recorded every request it answered.
 	AnalyticsCount func(context.Context) (int, error)
-	// AnalyticsArm is the arm whose requests reach the gateway (default
-	// "gateway"). An arm on the second edge (SecondEdge) counts as well.
-	AnalyticsArm string
-	Log          func(string, ...any)
+	Log            func(string, ...any)
 }
 
-// SecondEdge is the target name of the optional second edge
-// (compose/two-replicas.yaml). It serves the same app as "gateway".
-const SecondEdge = "gateway-2"
+// The targets that are edges serving the benchmark app. SecondEdge is optional
+// (compose/two-replicas.yaml).
+const (
+	FirstEdge  = "gateway"
+	SecondEdge = "gateway-2"
+)
 
 // Analytics is the before/after proxy-log count.
 type Analytics struct {
@@ -59,7 +59,8 @@ type Analytics struct {
 	Expected int `json:"expected"`
 	// Settled is false if the count was still changing when we gave up.
 	Settled bool `json:"settled"`
-	// DrainS is how long after the load ended the last rows arrived.
+	// DrainS is how long after the load ended the last rows arrived; 0 also
+	// if none did.
 	DrainS float64 `json:"drain_s"`
 	Err    string  `json:"err,omitempty"`
 }
@@ -142,10 +143,6 @@ func Run(ctx context.Context, o Options) (string, error) {
 	}
 	defer w.close()
 
-	analyticsArm := o.AnalyticsArm
-	if analyticsArm == "" {
-		analyticsArm = "gateway"
-	}
 	var answered atomic.Int64
 	if o.AnalyticsCount != nil {
 		m.Analytics = &Analytics{}
@@ -171,16 +168,12 @@ func Run(ctx context.Context, o Options) (string, error) {
 		}
 		// Runs until the analytics have arrived, to see the hub catch up.
 		defer stopHub()
+	} else if len(sc.HubGauges) > 0 {
+		skipped["hub_gauges"] = "no database URL to read them from (-database-url)"
+		o.Log("skipping hub_gauges: %s", skipped["hub_gauges"])
 	}
 
-	secondEdge := map[string]bool{}
-	for _, c := range sc.Cells {
-		for _, a := range c.Arms {
-			if a.Target == SecondEdge {
-				secondEdge[c.Name+"/"+a.Name] = true
-			}
-		}
-	}
+	onEdge := edgeArms(sc)
 
 	for _, cell := range cells {
 		if ctx.Err() != nil {
@@ -196,7 +189,7 @@ func Run(ctx context.Context, o Options) (string, error) {
 		sink := func(r probe.Result) {
 			w.write(r)
 			live.add(r)
-			if (r.Arm == analyticsArm || secondEdge[r.Cell+"/"+r.Arm]) && r.Status > 0 {
+			if onEdge[[2]string{r.Cell, r.Arm}] && r.Status > 0 {
 				answered.Add(1)
 			}
 		}
@@ -247,6 +240,20 @@ func Run(ctx context.Context, o Options) (string, error) {
 	return dir, ctx.Err()
 }
 
+// edgeArms is every {cell, arm} whose requests an edge logs for the benchmark
+// app, whatever the arm is called.
+func edgeArms(sc *scenario.Scenario) map[[2]string]bool {
+	arms := map[[2]string]bool{}
+	for _, c := range sc.Cells {
+		for _, a := range c.Arms {
+			if a.Target == FirstEdge || a.Target == SecondEdge {
+				arms[[2]string{c.Name, a.Name}] = true
+			}
+		}
+	}
+	return arms
+}
+
 // waitForAnalytics polls until the count covers every answered request, or
 // stops changing for 30s. Edge analytics reach Studio on the analytics pulse,
 // so they lag the traffic by up to one pulse interval plus a batch write.
@@ -254,7 +261,7 @@ func waitForAnalytics(ctx context.Context, o Options, a *Analytics) {
 	o.Log("waiting for analytics to reach Studio (%d requests answered by the gateway)...", a.Expected)
 	start := time.Now()
 	deadline := start.Add(5 * time.Minute)
-	last, lastChange := -1, start
+	last, lastChange := a.Before, start
 	for {
 		n, err := o.AnalyticsCount(ctx)
 		if err != nil {

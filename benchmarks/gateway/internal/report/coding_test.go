@@ -14,6 +14,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/run"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/sampler"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/scenario"
+	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/sched"
 )
 
 func near(got, want float64) bool { return math.Abs(got-want) < 0.01*math.Abs(want) }
@@ -29,6 +30,9 @@ func TestSessionLoadCountsBothEdgesButPricesTheFirst(t *testing.T) {
 	for i := 0; i < 1000; i++ {
 		recs = append(recs, rec{arm: "a", reqBytes: 2000, blocks: 10, newBlocks: 4}, rec{arm: "b", reqBytes: 4000, blocks: 30, newBlocks: 2},
 			rec{arm: "direct", reqBytes: 1e6, blocks: 900, newBlocks: 900})
+		if i%10 == 0 {
+			recs = append(recs, rec{arm: "a", err: sched.Overflow}, rec{arm: "b", err: sched.Overflow})
+		}
 	}
 	var samples []sampler.Sample
 	for s := 0; s < 110; s++ {
@@ -40,8 +44,8 @@ func TestSessionLoadCountsBothEdgesButPricesTheFirst(t *testing.T) {
 			Gateway: map[string]float64{"process_cpu_seconds_total": cpu}})
 	}
 	l := sessionLoad(sc, cell, recs, samples)
-	if l == nil || l.Calls != 2000 || !near(l.CallsPerS, 20) || !near(l.BodyKB.Mean, 3) || !near(l.Blocks.Mean, 20) ||
-		!near(l.NewBlocksPerCall, 3) || !near(l.LedgerRowsPerS, 80) {
+	if l == nil || l.Calls != 2000 || l.NotSent != 200 || !near(l.CallsPerS, 20) || !near(l.BodyKB.Mean, 3) || !near(l.Blocks.Mean, 20) ||
+		!near(l.NewBlocksPerCall, 3) || !near(l.LedgerRowsPerS, 100) {
 		t.Fatalf("%+v", l)
 	}
 	// 0.05 cores for 100s over the first edge's 1000 calls.
@@ -54,20 +58,33 @@ func TestSessionLoadCountsBothEdgesButPricesTheFirst(t *testing.T) {
 	}
 }
 
+func TestDrainText(t *testing.T) {
+	for want, a := range map[string]run.Analytics{
+		"No request log rows":       {Before: 5, After: 5, Expected: 9, Settled: true},
+		"last request log rows":     {Before: 5, After: 14, Expected: 9, Settled: true},
+		"still arriving 300s after": {Before: 5, After: 7, Expected: 9, DrainS: 300},
+		"could not be counted":      {Before: 5, Err: "gone"},
+	} {
+		if got := drainText(&a); !strings.Contains(got, want) {
+			t.Errorf("%+v: %q, want %q", a, got, want)
+		}
+	}
+}
+
 func TestHubGrowth(t *testing.T) {
 	sc := &scenario.Scenario{Name: "t", Mode: "open", Baseline: "direct"}
 	dir := writeRun(t, sc, 100, 0)
 	if s, err := Write(dir); err != nil || s.Hub != nil {
 		t.Fatalf("a run without samples: hub %+v, err %v", s.Hub, err)
 	}
-	start := time.Now().UnixNano()
+	start := time.Now().Add(-61 * time.Second).UnixNano() // the load ends with sample 12
 	f, err := os.Create(filepath.Join(dir, "hub.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	enc := json.NewEncoder(f)
-	for i := 0; i <= 24; i++ { // two minutes, all rows in the second half minute
-		n := int64(min(max(i-6, 0), 6)) * 1000
+	for i := 0; i <= 24; i++ { // two minutes: rows in the second half minute, and more and faster after the load
+		n := int64(min(max(i-6, 0), 6))*1000 + int64(min(max(i-12, 0), 2))*5000
 		s := hubdb.Sample{T: start + int64(i)*5e9, Tables: map[string]hubdb.Table{
 			"rows": {Inserted: 50 + n, Bytes: 1e6 + 200*n},
 			"idle": {Inserted: 7, Bytes: 8192},
@@ -87,11 +104,11 @@ func TestHubGrowth(t *testing.T) {
 	}
 	// The run's load lasted a minute (writeRun).
 	r := s.Hub.Tables[0]
-	if r.Inserted != 6000 || !near(r.PerS, 100) || !near(r.PeakPerS, 200) || !near(r.BytesPerRow, 200) || !near(r.GrowthMB, 1.2) {
+	if r.Inserted != 16000 || r.InsertedLate != 10000 || !near(r.PerS, 100) || !near(r.PeakPerS, 200) || !near(r.BytesPerRow, 200) || !near(r.GrowthMB, 3.2) {
 		t.Errorf("%+v", r)
 	}
 	md, _ := os.ReadFile(filepath.Join(dir, "report.md"))
-	for _, want := range []string{"Hub database", "| rows | 6000 |", "behind_s", "1 of 25 samples had errors"} {
+	for _, want := range []string{"Hub database", "| rows | 16000 | 10000 |", "behind_s", "1 of 25 samples had errors"} {
 		if !strings.Contains(string(md), want) {
 			t.Errorf("report lacks %q", want)
 		}

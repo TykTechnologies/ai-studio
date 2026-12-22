@@ -3,6 +3,7 @@ package coding
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"net/http"
 	"testing"
 
@@ -162,6 +163,12 @@ func TestSpecValidate(t *testing.T) {
 		"no tools":         func(s *Spec) { s.Tools = 0 },
 		"share above one":  func(s *Spec) { s.TurnShare = 1.5 },
 		"parallel of none": func(s *Spec) { s.ParallelMax = 1 },
+		"few blocks":       func(s *Spec) { s.MinBlocks = 7 },
+		"no text":          func(s *Spec) { s.TextBytes = 0 },
+		"too many tools":   func(s *Spec) { s.Tools = maxTools + 1 },
+		"huge results":     func(s *Spec) { s.ResultBytes = maxMean + 1 },
+		"negative share":   func(s *Spec) { s.SubagentShare = -0.1 },
+		"share not number": func(s *Spec) { s.OpenCodeShare = math.NaN() },
 	} {
 		s := testSpec()
 		change(&s)
@@ -169,6 +176,36 @@ func TestSpecValidate(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
+}
+
+// The largest block of any kind must fit in the filler, wherever it starts.
+func TestLargestBlocksFit(t *testing.T) {
+	for name, change := range map[string]func(*Spec){
+		"equal sizes":  func(s *Spec) { s.StaticBytes, s.TextBytes, s.ResultBytes = 1000, 1000, 1000 },
+		"long texts":   func(s *Spec) { s.StaticBytes, s.TextBytes, s.ResultBytes = 1, 5000, 1 },
+		"long results": func(s *Spec) { s.StaticBytes, s.TextBytes, s.ResultBytes = 1, 1, 5000 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := testSpec()
+			// Short sessions, so that many of the calls are compactions.
+			s.Sessions, s.MinBlocks, s.MaxBlocks = 10, 8, 8
+			change(&s)
+			g := newGen(t, s, "x")
+			for range 3000 {
+				g.Next()
+			}
+			// Reaching the limit by chance takes long, so compare as well.
+			if need := spread - 1 + s.maxBlock(); len(g.filler) < need {
+				t.Errorf("%d bytes of filler, the largest block needs %d", len(g.filler), need)
+			}
+		})
+	}
+}
+
+func TestMostToolsFit(t *testing.T) {
+	s := testSpec()
+	s.StaticBytes, s.TextBytes, s.ResultBytes, s.Tools = 1, 1, 1, maxTools
+	newGen(t, s, "x").Next()
 }
 
 func BenchmarkNext(b *testing.B) {

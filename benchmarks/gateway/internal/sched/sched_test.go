@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -175,5 +176,31 @@ func TestRunOpenAsksTheArmForEachRequest(t *testing.T) {
 	}
 	if slow > made/2 {
 		t.Fatalf("%d of %d requests were released late", slow, made)
+	}
+}
+
+// At the in-flight limit an arm with Next is not asked for a request, which
+// would be lost.
+func TestRunOpenMakesNoRequestItCannotSend(t *testing.T) {
+	release := make(chan struct{})
+	var got atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		got.Add(1)
+		<-release
+	}))
+	defer srv.Close()
+	made := 0
+	cell := Cell{Name: "c", Arms: []Arm{{Name: "a", Target: probe.Target{URL: srv.URL}, Client: NewClient(false),
+		Next: func() probe.Request { made++; return probe.Request{} }}}}
+	time.AfterFunc(600*time.Millisecond, func() { close(release) })
+	var overflow atomic.Int64
+	RunOpen(context.Background(), cell, OpenOptions{Rate: Constant(50, 400*time.Millisecond), Timeout: 5 * time.Second, MaxInFlight: 2},
+		func(r probe.Result) {
+			if r.Err == Overflow {
+				overflow.Add(1)
+			}
+		})
+	if made != 2 || got.Load() != 2 || overflow.Load() < 10 {
+		t.Fatalf("made %d requests, sent %d, %d overflows", made, got.Load(), overflow.Load())
 	}
 }

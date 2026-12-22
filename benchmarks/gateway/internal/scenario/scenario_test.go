@@ -143,7 +143,7 @@ cells:
     coding: {sessions: 4, min_blocks: 8, max_blocks: 40, tools: 2, static_bytes: 500, text_bytes: 20, result_bytes: 50}
     arms:
       - {name: gateway, target: gateway, path: /m}
-      - {name: gateway-2, target: gateway-2, path: /m}
+      - {name: gateway-2, target: gateway-2, path: /m, model: "mock-anthropic/{model:mock}"}
 `
 
 func TestCodingCells(t *testing.T) {
@@ -173,7 +173,10 @@ func TestCodingCells(t *testing.T) {
 	if !strings.Contains(string(a.Body), `"model":"mock-model"`) || a.Blocks == 0 || a.Headers["User-Agent"] == "" {
 		t.Errorf("request: %d blocks, headers %v, body %.80s", a.Blocks, a.Headers, a.Body)
 	}
-	if string(a.Body) == string(b.Body) {
+	if !strings.Contains(string(b.Body), `"model":"mock-anthropic/mock-model"`) {
+		t.Errorf("the arm's own model is ignored: %.80s", b.Body)
+	}
+	if strings.Contains(string(b.Body), string(a.Body[len(a.Body)/2:])) {
 		t.Error("both edges get the same sessions")
 	}
 

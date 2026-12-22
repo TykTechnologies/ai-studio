@@ -147,7 +147,7 @@ publishable numbers.
 | S6 | base → 3× for 30s → base | mock, realistic | `/llm/call` streaming | burst absorption and recovery |
 | S7 | 1h constant at ~70% of S4 | mock, realistic | `/llm/call` streaming | latency drift, memory and goroutine growth, analytics loss |
 | S8, S8b | 1 request at a time | mock, instant | `/llm/rest`, `/llm/stream` with the Prompt Compressor attached | plugin cost per level and body size (see below) |
-| S9, S9b | Poisson, 64/s and 420/s | mock, instant | `/llm/call` Anthropic streaming, two edges | coding-agent sessions: edge CPU per call, hub rows per second (see below) |
+| S9, S9b | Poisson, 64/s and 490/s | mock, instant | `/llm/call` Anthropic streaming, two edges | coding-agent sessions: edge CPU per call, hub rows per second (see below) |
 
 Scenario files live in `scenarios/`. They are plain YAML; `{mock:<profile>}`
 expands to the mock upstream's profile path and `{model:<vendor>}` to the seeded

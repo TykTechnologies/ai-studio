@@ -59,6 +59,17 @@ type Spec struct {
 	OpenCodeShare float64 `yaml:"opencode_share" json:"opencode_share"`
 }
 
+const (
+	sizeCap     = 10 // a block is at most this many times its mean size
+	summaryText = 4  // a compaction's summary is this many mean texts long
+	maxTools    = 1000
+	maxMean     = 1 << 20 // of the byte sizes; keeps the filler in memory
+	spread      = 1 << 16 // offsets into the filler at which a block can start
+)
+
+// maxBlock is the size of the largest block a session can have.
+func (s Spec) maxBlock() int { return sizeCap * max(summaryText*s.TextBytes, s.ResultBytes) }
+
 // Validate reports the first setting that cannot be used.
 func (s Spec) Validate() error {
 	switch {
@@ -68,11 +79,15 @@ func (s Spec) Validate() error {
 		return errors.New("coding: need 8 <= min_blocks <= max_blocks")
 	case s.Tools < 1 || s.StaticBytes < 1 || s.TextBytes < 1 || s.ResultBytes < 1:
 		return errors.New("coding: tools, static_bytes, text_bytes and result_bytes must be set")
+	case s.Tools > maxTools:
+		return fmt.Errorf("coding: at most %d tools", maxTools)
+	case max(s.StaticBytes, s.TextBytes, s.ResultBytes) > maxMean:
+		return fmt.Errorf("coding: static_bytes, text_bytes and result_bytes can be at most %d", maxMean)
 	case s.ParallelShare > 0 && s.ParallelMax < 2:
 		return errors.New("coding: parallel_share needs parallel_max of at least 2")
 	}
 	for _, v := range []float64{s.ParallelShare, s.TurnShare, s.SubagentShare, s.OpenCodeShare} {
-		if v < 0 || v > 1 {
+		if !(v >= 0 && v <= 1) { // also refuses NaN
 			return errors.New("coding: shares must be between 0 and 1")
 		}
 	}
@@ -140,7 +155,7 @@ func New(spec Spec, model, salt string) (*Generator, error) {
 		h = (h ^ uint64(c)) * 1099511628211
 	}
 	g := &Generator{spec: spec, model: model, rng: rand.New(rand.NewPCG(spec.Seed, h)), nStatic: spec.Tools + 1}
-	g.filler = filler(max(spec.StaticBytes, 10*spec.TextBytes, 10*spec.ResultBytes) + 1<<16)
+	g.filler = filler(max(spec.StaticBytes, spec.maxBlock()) + spread)
 	g.static = g.renderStatic()
 	g.threads = make([]*thread, spec.Sessions)
 	for i := range g.threads {
@@ -183,7 +198,7 @@ func (g *Generator) Next() Call {
 		// The history is replaced by its summary.
 		t.compacting, t.sent = false, 0
 		t.history, t.limit = g.rng.Uint64(), g.limit(t)
-		t.blocks = append(t.blocks[:0], g.text(true, 4*g.spec.TextBytes))
+		t.blocks = append(t.blocks[:0], g.text(true, summaryText*g.spec.TextBytes))
 		c := g.render(t, class)
 		c.NewBlocks -= g.nStatic // the tools and system prompt did not change
 		return c
@@ -268,7 +283,7 @@ func (g *Generator) text(user bool, mean int) block {
 }
 
 func (g *Generator) size(mean int) int32 {
-	return int32(min(g.rng.ExpFloat64(), 10) * float64(mean))
+	return int32(min(g.rng.ExpFloat64(), sizeCap) * float64(mean))
 }
 
 func (g *Generator) render(t *thread, class string) Call {
@@ -332,7 +347,7 @@ func (g *Generator) appendBlock(b []byte, history uint64, i int, bl block) []byt
 	// The id makes the text unique; the offset only varies the filler.
 	b = id(b, i)
 	b = append(b, ' ')
-	at := int((history + uint64(i)*7919) % (1 << 16))
+	at := int((history + uint64(i)*7919) % spread)
 	b = append(b, g.filler[at:at+int(bl.size)]...)
 	switch bl.kind {
 	case toolUse:

@@ -1247,6 +1247,7 @@ BENCH_COMPOSE       = GWBENCH_GIT_SHA=$$(git rev-parse HEAD) \
 	$(if $(PC_PLUGIN_DIR),-f $(BENCH_DIR)/compose/prompt-compressor.yaml) \
 	$(if $(filter 2,$(BENCH_REPLICAS)),-f $(BENCH_DIR)/compose/two-replicas.yaml)
 BENCH_RUN           = $(BENCH_COMPOSE) run --rm gwbench
+BENCH_SEED          = $(BENCH_RUN) seed$(if $(filter 2,$(BENCH_REPLICAS)), -min-edges 2)
 BENCH_SCENARIOS     = /bench/$(BENCH_DIR)/scenarios
 
 bench-up: ## Build and start the benchmark stack (Studio + edge + mock)
@@ -1259,10 +1260,10 @@ bench-down: ## Stop the benchmark stack and delete its data
 	$(BENCH_COMPOSE) --profile tools down -v
 
 bench-seed: ## Configure Studio + edge for benchmarking (mock LLMs only)
-	$(BENCH_RUN) seed $(if $(filter 2,$(BENCH_REPLICAS)),-min-edges 2)
+	$(BENCH_SEED)
 
 bench-seed-vendors: ## Configure Studio + edge including real OpenAI/Anthropic LLMs
-	$(BENCH_RUN) seed -vendors
+	$(BENCH_SEED) -vendors
 
 bench-smoke: ## Quick end-to-end run of S0, S1 and S4 (not publishable)
 	$(BENCH_RUN) run -quick $(BENCH_SCENARIOS)/s0-aa-calibration.yaml $(BENCH_SCENARIOS)/s1-overhead-floor.yaml $(BENCH_SCENARIOS)/s4-capacity-ramp.yaml
@@ -1296,7 +1297,7 @@ bench-plugin-compressor: ## Build the Prompt Compressor for the bench stack into
 
 bench-compressor: ## S8 + S8b Prompt Compressor overhead (run bench-up and this with PC_PLUGIN_DIR set)
 	@test -n "$(PC_PLUGIN_DIR)" || { echo "set PC_PLUGIN_DIR (see make bench-plugin-compressor) for bench-up and bench-compressor"; exit 1; }
-	$(BENCH_RUN) seed -compressor file:///opt/microgateway/plugins/prompt-compressor
+	$(BENCH_SEED) -compressor file:///opt/microgateway/plugins/prompt-compressor
 	$(BENCH_RUN) run $(BENCH_SCENARIOS)/s8-prompt-compressor.yaml $(BENCH_SCENARIOS)/s8b-prompt-compressor-large.yaml
 
 bench-build-gateway: ## Build an edge image from another checkout: make bench-build-gateway SRC=<path> TAG=<tag>
@@ -1306,7 +1307,7 @@ bench-build-gateway: ## Build an edge image from another checkout: make bench-bu
 bench-swap: ## Run the edge from another image and re-seed: make bench-swap TAG=<tag>
 	@test -n "$(TAG)" || { echo "usage: make bench-swap TAG=<tag> (an image gwbench-microgateway:<tag>)"; exit 1; }
 	GATEWAY_IMAGE=gwbench-microgateway:$(TAG) $(BENCH_COMPOSE) up -d --no-build --force-recreate --wait gateway $(if $(filter 2,$(BENCH_REPLICAS)),gateway-2)
-	$(BENCH_RUN) seed
+	$(BENCH_SEED)
 
 bench-report: ## Regenerate reports: make bench-report RUN=<results dir name>
 	$(BENCH_RUN) report /bench/$(BENCH_DIR)/results/$(RUN)
