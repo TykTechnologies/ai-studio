@@ -1,0 +1,310 @@
+package proxy
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	bedrockVendor "github.com/TykTechnologies/midsommar/v2/vendors/bedrock"
+)
+
+// The gateway side of a coding agent's own login (TAS-84 znqr.34). Claude
+// Code signed in at {studio}/x/claude-code sends its model calls there too:
+// POST /x/claude-code/v1/messages and GET /x/claude-code/v1/models, with a
+// bare model name and no LLM slug (ANTHROPIC_BASE_URL is ignored after a
+// gateway login; seen on 2.1.355). The customer's ingress routes /x/*/v1/* to
+// a Microgateway and the rest of /x/ to Studio.
+//
+// Like the unified router, this only routes: it picks the LLM among those of
+// the token's App and rewrites the request to that LLM's own endpoint
+// (/llm/call/ or, for Bedrock, /anthropic/), where authentication, access,
+// budgets, filters and analytics run as for any other request. Nothing it
+// reads here grants anything. A request it cannot route is answered behind
+// the same authentication.
+
+// splitSignInPath splits /x/{agent-type}/{rest}. ok is false when the path
+// names no agent type.
+func splitSignInPath(path string) (agentType, rest string, ok bool) {
+	tail, found := strings.CutPrefix(path, models.SignInPathPrefix+"/")
+	if !found {
+		return "", "", false
+	}
+	slug, rest, _ := strings.Cut(tail, "/")
+	agentType, ok = models.AgentTypeFromSlug(slug)
+	return agentType, rest, ok
+}
+
+const (
+	signInMessagesEndpoint = "v1/messages"
+	signInModelsEndpoint   = "v1/models"
+)
+
+// isSignInIngressPath reports whether path is one signInIngress serves.
+func isSignInIngressPath(path string) bool {
+	_, rest, ok := splitSignInPath(path)
+	return ok && (rest == signInMessagesEndpoint || rest == signInModelsEndpoint)
+}
+
+// signInIngress serves the sign-in clients' LLM paths in front of next, the
+// proxy's handler. Without sign-in tokens on LLM routes (Studio's embedded
+// gateway) there is no such ingress.
+func (p *Proxy) signInIngress(next http.Handler) http.Handler {
+	modelList := p.credValidator.Middleware(http.HandlerFunc(p.handleSignInModels))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !p.credValidator.signInTokensOnLLMRoutes || !strings.HasPrefix(r.URL.Path, models.SignInPathPrefix+"/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		agentType, endpoint, ok := splitSignInPath(r.URL.Path)
+		if !ok {
+			respondWithAnthropicError(w, http.StatusNotFound, "not_found_error", "not found")
+			return
+		}
+		if !isSignInIngressPath(r.URL.Path) {
+			if strings.HasPrefix(endpoint, "v1/") {
+				respondWithAnthropicError(w, http.StatusNotFound, "not_found_error", "not found")
+				return
+			}
+			// Studio's path, routed here by mistake. Not a 404: Claude Code
+			// takes that from managed/settings as "no policy" and runs
+			// without the one it had.
+			respondWithAnthropicError(w, http.StatusMisdirectedRequest, "invalid_request_error",
+				"this path is served by AI Studio, not the gateway; route only "+models.SignInPathPrefix+"/*/v1/* to the gateway")
+			return
+		}
+		method := http.MethodGet
+		if endpoint == signInMessagesEndpoint {
+			method = http.MethodPost
+		}
+		if r.Method != method {
+			w.Header().Set("Allow", method)
+			respondWithAnthropicError(w, http.StatusMethodNotAllowed, "invalid_request_error", "method not allowed")
+			return
+		}
+		// Only a sign-in token of the path's agent type. Checked before the
+		// body is read.
+		token := p.signInTokenOf(r, agentType)
+		if token == nil {
+			respondWithError(w, http.StatusUnauthorized, invalidBearerMessage, nil, true)
+			return
+		}
+		if endpoint == signInModelsEndpoint {
+			modelList.ServeHTTP(w, r)
+			return
+		}
+		refusal := p.routeSignInMessages(r, token)
+		if refusal == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// Behind authentication, so only a caller the gateway would serve
+		// learns what its App holds.
+		p.credValidator.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			respondWithAnthropicError(w, refusal.status, anthropicErrorTypeFor(refusal.status), refusal.message)
+		})).ServeHTTP(w, r)
+	})
+}
+
+// signInTokenOf is the request's bearer when it is a valid sign-in token
+// bound to agentType, else nil.
+func (p *Proxy) signInTokenOf(r *http.Request, agentType string) *models.AccessToken {
+	bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		return nil
+	}
+	token, err := p.gatewayService.GetValidAccessTokenByToken(bearer)
+	if err != nil || token == nil || !token.SignInBinding.IsSet() || token.AgentType != agentType {
+		return nil
+	}
+	return token
+}
+
+// ingressRefusal is why a Messages request could not be routed.
+type ingressRefusal struct {
+	status  int
+	message string
+}
+
+// routeSignInMessages rewrites r to the endpoint of the one LLM of the
+// token's App that serves the requested model.
+func (p *Proxy) routeSignInMessages(r *http.Request, token *models.AccessToken) *ingressRefusal {
+	body, err := io.ReadAll(r.Body)
+	r.Body.Close()
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return &ingressRefusal{http.StatusRequestEntityTooLarge, "request body too large"}
+		}
+		return &ingressRefusal{http.StatusBadRequest, "failed to read request body"}
+	}
+	// RawMessage: every field but the model is forwarded as sent.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return &ingressRefusal{http.StatusBadRequest, "invalid request body"}
+	}
+	var requested string
+	if err := json.Unmarshal(fields["model"], &requested); err != nil || requested == "" {
+		return &ingressRefusal{http.StatusBadRequest, "model is required"}
+	}
+
+	routes := p.signInRoutes(token)
+	model, named := requested, false
+	// "slug/model", as on the unified router, names the LLM. A prefix that
+	// is no LLM of the App is part of the model name (a Bedrock ARN).
+	if slug, bare, err := ParseUnifiedModel(requested); err == nil {
+		for _, rt := range routes {
+			if rt.slug == slug {
+				routes, model, named = []signInRoute{rt}, bare, true
+				break
+			}
+		}
+	}
+	matches := routesServing(routes, model)
+	switch len(matches) {
+	case 1:
+	case 0:
+		return &ingressRefusal{http.StatusForbidden, fmt.Sprintf(
+			"no Anthropic or Bedrock LLM of your App serves model %q; choose a model your App allows, or ask your administrator to allow this one", requested)}
+	default:
+		choices := make([]string, len(matches))
+		for i, rt := range matches {
+			choices[i] = rt.slug + "/" + model
+		}
+		return &ingressRefusal{http.StatusBadRequest, fmt.Sprintf(
+			"several LLMs of your App serve model %q; name one: %s", requested, strings.Join(choices, ", "))}
+	}
+
+	if named {
+		// The endpoints take the vendor's own model name.
+		if fields["model"], err = json.Marshal(model); err == nil {
+			body, err = json.Marshal(fields)
+		}
+		if err != nil {
+			return &ingressRefusal{http.StatusBadRequest, "invalid request body"}
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		r.ContentLength = int64(len(body))
+		r.Header.Del("Content-Length")
+	}
+	base := "/llm/call/"
+	if matches[0].conf.Vendor == models.BEDROCK {
+		base = "/anthropic/"
+	}
+	r.URL.Path, r.URL.RawPath = base+matches[0].slug+"/v1/messages", ""
+	return nil
+}
+
+// signInRoute is an LLM that serves the Anthropic Messages API.
+type signInRoute struct {
+	slug string
+	conf *models.LLM
+}
+
+// signInRoutes lists, by slug, the LLMs the token's App holds that serve the
+// Anthropic Messages API: Anthropic ones, and Bedrock ones through the
+// bridge. None when the App cannot be read; authentication says why.
+func (p *Proxy) signInRoutes(token *models.AccessToken) []signInRoute {
+	if token.AppID == nil {
+		return nil
+	}
+	app, err := p.gatewayService.GetAppByID(*token.AppID)
+	if err != nil {
+		return nil
+	}
+	return p.messagesRoutes(app)
+}
+
+func (p *Proxy) messagesRoutes(app *models.App) []signInRoute {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	var routes []signInRoute
+	for slug, conf := range p.llms {
+		if (conf.Vendor == models.ANTHROPIC || conf.Vendor == models.BEDROCK) && appHoldsLLM(app, conf.ID) {
+			routes = append(routes, signInRoute{slug, conf})
+		}
+	}
+	sort.Slice(routes, func(i, j int) bool { return routes[i].slug < routes[j].slug })
+	return routes
+}
+
+func routesServing(routes []signInRoute, model string) []signInRoute {
+	var out []signInRoute
+	for _, rt := range routes {
+		if servesMessagesModel(rt.conf, model) {
+			out = append(out, rt)
+		}
+	}
+	return out
+}
+
+// servesMessagesModel reports whether conf's endpoint would accept model:
+// its allowed_models, or on the Bedrock bridge the rule of
+// resolveAnthropicModelID.
+func servesMessagesModel(conf *models.LLM, model string) bool {
+	if conf.Vendor != models.BEDROCK {
+		return NewModelValidator(conf.AllowedModels).IsModelAllowed(model)
+	}
+	if len(conf.SelectableModels) > 0 {
+		return slices.Contains(anthropicSelectableModels(conf), model)
+	}
+	id := bedrockVendor.GetModelID(conf, "")
+	return id != "" && NewModelValidator(conf.AllowedModels).IsModelAllowed(id)
+}
+
+// plainModelName matches an allowed_models entry that is a model name rather
+// than a pattern.
+var plainModelName = regexp.MustCompile(`^[A-Za-z0-9._:/-]+$`)
+
+// messagesModels lists the models conf is known to serve: the Bedrock
+// bridge's own list, or the default model and the allowed models that are
+// names.
+func messagesModels(conf *models.LLM) []string {
+	if conf.Vendor == models.BEDROCK {
+		if len(conf.SelectableModels) > 0 {
+			return anthropicSelectableModels(conf)
+		}
+		return []string{bedrockVendor.GetModelID(conf, "")}
+	}
+	return append([]string{conf.DefaultModel}, conf.AllowedModels...)
+}
+
+// handleSignInModels serves GET /x/{agent-type}/v1/models, behind the
+// credential middleware: the models of the App's LLMs, each under the name
+// that POST /x/{agent-type}/v1/messages routes to it, "slug/model" when
+// several LLMs serve the model.
+func (p *Proxy) handleSignInModels(w http.ResponseWriter, r *http.Request) {
+	app, _ := r.Context().Value("app").(*models.App)
+	if app == nil {
+		respondWithError(w, http.StatusUnauthorized, invalidBearerMessage, nil, true)
+		return
+	}
+	routes := p.messagesRoutes(app)
+	var entries []AnthropicModelListEntry
+	seen := map[string]bool{}
+	for _, rt := range routes {
+		for _, m := range messagesModels(rt.conf) {
+			if !plainModelName.MatchString(m) || !servesMessagesModel(rt.conf, m) {
+				continue
+			}
+			id := m
+			if len(routesServing(routes, m)) > 1 {
+				id = rt.slug + "/" + m
+			}
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			entries = append(entries, AnthropicModelListEntry{Type: "model", ID: id, DisplayName: rt.conf.Name + " — " + m})
+		}
+	}
+	writeAnthropicModelList(w, entries)
+}

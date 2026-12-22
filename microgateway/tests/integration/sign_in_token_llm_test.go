@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -149,4 +150,60 @@ func TestEdge_SignInTokenProjectBinding(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, status, "a token bound to no project on a member App: %s", body)
 	status, body = gatewayPost(t, llm, onAgentApp, chat)
 	assert.Equal(t, http.StatusUnauthorized, status, "a project-bound token on an agent's member App there: %s", body)
+}
+
+// TAS-84 znqr.34: Claude Code signed in at /x/claude-code sends its model
+// calls there; the Microgateway routes them to the App's LLM, by the model.
+func TestEdge_ClaudeCodeSignInPath(t *testing.T) {
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/messages" || r.Header.Get("X-Api-Key") != "mock-upstream-key" || r.Header.Get("Authorization") != "" {
+			http.Error(w, "unexpected upstream request "+r.URL.Path, http.StatusTeapot)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"pong"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":6,"output_tokens":5}}`))
+	}))
+	t.Cleanup(vendor.Close)
+
+	var db *gorm.DB
+	var appID uint
+	clientID := models.SignInClientID(models.AgentTypeClaudeCode)
+	baseURL, _ := setupTrafficTestSeeded(t, config.GatewayConfig{}, func(d *gorm.DB, llm *mgwdb.LLM, app *mgwdb.App) {
+		db, appID = d, app.ID
+		require.NoError(t, d.Model(llm).Updates(map[string]any{"vendor": "anthropic", "endpoint": vendor.URL, "default_model": "claude-opus-5-5",
+			"allowed_models": []byte(`["claude-opus-.*"]`)}).Error)
+		require.NoError(t, d.Model(app).Update("user_id", signInUserID).Error)
+		require.NoError(t, d.Create(&mgwdb.OAuthClientEdge{ClientID: clientID, ClientSecret: "x", ClientName: "Claude Code", UserID: signInUserID, Scope: "llm"}).Error)
+		require.NoError(t, d.Create(&mgwdb.AccessTokenEdge{TokenHash: edgeTokenHash(signInToken), TokenEncrypted: "x", ClientID: clientID,
+			UserID: signInUserID, AppID: app.ID, Scope: "llm", ExpiresAt: time.Now().Add(time.Hour),
+			SignIn: mgwdb.SignInBindingEdge{AgentType: models.AgentTypeClaudeCode}}).Error)
+	})
+	const body = `{"model":"claude-opus-5-5","max_tokens":16,"messages":[{"role":"user","content":"ping"}]}`
+	gw := baseURL + "/x/claude-code"
+
+	status, got := gatewayPost(t, gw+"/v1/messages?beta=true", signInToken, body)
+	require.Equal(t, http.StatusOK, status, "%s", got)
+	assert.Contains(t, string(got), "pong")
+	var events []mgwdb.AnalyticsEvent
+	require.Eventually(t, func() bool {
+		events = nil
+		return db.Where("app_id = ?", appID).Find(&events).Error == nil && len(events) > 0
+	}, 10*time.Second, 50*time.Millisecond, "the edge recorded no analytics")
+	require.NotNil(t, events[0].IdentityUserID)
+	assert.EqualValues(t, signInUserID, *events[0].IdentityUserID)
+	assert.Equal(t, models.AgentTypeClaudeCode, events[0].AgentTypeID)
+
+	status, got = gatewayGet(t, gw+"/v1/models?limit=1000", signInToken)
+	require.Equal(t, http.StatusOK, status, "%s", got)
+	assert.Contains(t, string(got), `"id":"claude-opus-5-5"`)
+	assert.NotContains(t, string(got), "gpt-secret")
+
+	status, got = gatewayPost(t, gw+"/v1/messages", signInToken, `{"model":"claude-haiku-4-5","messages":[]}`)
+	assert.Equal(t, http.StatusForbidden, status, "a model no LLM of the App allows: %s", got)
+	status, got = gatewayPost(t, gw+"/v1/messages", trafficTestToken, body)
+	assert.Equal(t, http.StatusUnauthorized, status, "an App key: %s", got)
+	status, got = gatewayPost(t, baseURL+"/x/codex/v1/messages", signInToken, body)
+	assert.Equal(t, http.StatusUnauthorized, status, "another agent type's path: %s", got)
+	status, got = gatewayGet(t, gw+"/managed/settings", signInToken)
+	assert.Equal(t, http.StatusMisdirectedRequest, status, "Studio's path: %s", got)
 }

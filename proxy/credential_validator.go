@@ -187,11 +187,16 @@ func isLLMRoute(t gatewayTarget) bool {
 	return t.kind == targetLLM || t.kind == targetRoute
 }
 
-// isLLMRequest reports whether r is for an LLM route (isLLMRoute) or the
+// isLLMRequest reports whether r is for an LLM route (isLLMRoute), the
 // unified ingress's model list (GET {base}/models), which lists the
-// authenticated App's LLMs: what a sign-in token is served on.
+// authenticated App's LLMs, or a sign-in client's own path (signInIngress,
+// which answers there only with the App's models or a routing refusal):
+// what a sign-in token is served on.
 func (cv *CredentialValidator) isLLMRequest(r *http.Request) bool {
 	if isLLMRoute(targetFromPath(r.URL.Path)) {
+		return true
+	}
+	if isSignInIngressPath(r.URL.Path) {
 		return true
 	}
 	if r.Method != http.MethodGet || cv.p == nil {

@@ -18,6 +18,11 @@ import (
 // that agent type. They are provisioned, not self-registered, so the device
 // grant serves them.
 
+// SignInPathPrefix is the path prefix of the sign-in clients. Studio serves
+// {prefix}/{slug}/oauth/* and the metadata, a Microgateway
+// {prefix}/{slug}/v1/*.
+const SignInPathPrefix = "/x"
+
 // The agent types that have a sign-in client. The id is the contract id
 // (Sources.AgentType, policy packs); the slug is its path segment under /x/.
 const (

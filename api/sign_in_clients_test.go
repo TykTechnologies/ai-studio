@@ -6,11 +6,13 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
@@ -75,6 +77,52 @@ func TestSignInClients_Metadata(t *testing.T) {
 	withDeviceGrant(t, false)
 	w = performOAuthRequest(f.router, "GET", "/x/claude-code/.well-known/oauth-authorization-server", nil, nil)
 	assert.Equal(t, http.StatusPaymentRequired, w.Code, "Community Edition")
+}
+
+// A path under /x/ that nothing serves is a JSON 404, never the SPA: Claude
+// Code asks {gateway URL}/managed/settings at every start, runs without
+// managed settings on a 404, and refuses to run on a 200 it cannot read
+// (seen on 2.1.355).
+func TestSignInClients_UnknownPathIsNotTheSPA(t *testing.T) {
+	withDeviceGrant(t, true)
+	db := apitest.SetupTestDB(t)
+	require.NoError(t, models.EnsureSignInClients(db))
+	service := apitest.SetupTestService(db)
+	authConfig := apitest.SetupTestAuthConfig(db, service)
+	authService := apitest.SetupTestAuthService(db, service)
+	frontend := fstest.MapFS{
+		"index.html":     {Data: []byte("<html><head></head><body>SPA</body></html>")},
+		"static/x.js":    {Data: []byte("")},
+		"logos/logo.png": {Data: []byte("")},
+	}
+	r := NewAPI(service, true, authService, authConfig, nil, frontend, nil).router
+
+	for _, path := range []string{"/x/claude-code/managed/settings", "/x/claude-code/v1/models", "/x/claude-code", "/x/nope/anything", "/x"} {
+		w := apitest.PerformRequest(r, "GET", path, nil)
+		assert.Equal(t, http.StatusNotFound, w.Code, path)
+		assert.JSONEq(t, `{"error":"not_found"}`, w.Body.String(), path)
+	}
+	// The routes that exist are served, and other pages stay the SPA's.
+	w := apitest.PerformRequest(r, "GET", "/x/claude-code/.well-known/oauth-authorization-server", nil)
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	w = apitest.PerformRequest(r, "GET", "/xyz", nil)
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), "SPA")
+}
+
+// A failure is never a 404 under /x/: Claude Code would drop the policy it
+// has and run without one.
+func TestSignInClients_FailureIsNotNotFound(t *testing.T) {
+	withDeviceGrant(t, true)
+	f := newDeviceFixture(t)
+	const path = "/x/claude-code/.well-known/oauth-authorization-server"
+	require.NoError(t, f.db.Where("agent_type = ?", models.AgentTypeClaudeCode).Delete(&models.OAuthClient{}).Error)
+	w := performOAuthRequest(f.router, "GET", path, nil, nil)
+	assert.Equal(t, http.StatusForbidden, w.Code, "a removed client: %s", w.Body.String())
+
+	require.NoError(t, f.db.Migrator().DropTable(&models.OAuthClient{}))
+	w = performOAuthRequest(f.router, "GET", path, nil, nil)
+	assert.Equal(t, http.StatusInternalServerError, w.Code, "the client cannot be read: %s", w.Body.String())
 }
 
 // Claude Code sends no client_id and no scope: the path names the client,
