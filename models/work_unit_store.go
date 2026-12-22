@@ -283,11 +283,17 @@ func linkSessionParents(db *gorm.DB, keys []SessionKey, parents map[SessionKey]s
 	if err := loadAncestors(db, climb, up); err != nil {
 		return err
 	}
+	isParent := make(map[uint]bool, len(up))
+	for _, id := range up {
+		isParent[id] = true
+	}
 	links = slices.DeleteFunc(links, func(l link) bool {
-		if closesLoop(up, l.child, l.parent) {
+		// Only a session with children can close a loop. Checking that first
+		// spares most links the climb.
+		if l.child == l.parent || isParent[l.child] && closesLoop(up, l.child, l.parent) {
 			return true
 		}
-		up[l.child] = l.parent
+		up[l.child], isParent[l.parent] = l.parent, true
 		return false
 	})
 

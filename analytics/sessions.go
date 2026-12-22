@@ -19,7 +19,8 @@ const (
 	sessionWriteInterval = time.Second
 	// sessionWriteSize is how many sessions one transaction writes.
 	sessionWriteSize = 500
-	// maxPendingSessions bounds the sessions kept while the database fails.
+	// maxPendingSessions bounds the sessions kept while the database fails,
+	// those being written included.
 	maxPendingSessions = 10_000
 	// sessionFlushTime bounds the last write of a stopped handler. It is less
 	// than stopWait.
@@ -32,6 +33,7 @@ const (
 type sessionQueue struct {
 	mu      sync.Mutex
 	pending models.SessionBatch
+	writing int  // how many sessions take has given out
 	closed  bool // the last write has begun
 	failing bool // a passing error was logged; the session writer's own
 }
@@ -47,7 +49,7 @@ func (h *DatabaseHandler) queueSessions(records []*models.LLMChatRecord) {
 		if !ok {
 			continue
 		}
-		if q.closed || (q.pending.Len() >= maxPendingSessions && !q.pending.Has(key)) {
+		if q.closed || (q.pending.Len()+q.writing >= maxPendingSessions && !q.pending.Has(key)) {
 			refused[key] = true
 			continue
 		}
@@ -59,28 +61,32 @@ func (h *DatabaseHandler) queueSessions(records []*models.LLMChatRecord) {
 	}
 }
 
-// take empties the queue; last also closes it.
+// take empties the queue; last also closes it. The sessions it returns count
+// towards the limit until putBack.
 func (q *sessionQueue) take(last bool) *models.SessionBatch {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	b := q.pending
 	q.pending = models.SessionBatch{}
+	q.writing = b.Len()
 	q.closed = q.closed || last
 	return &b
 }
 
-// putBack returns sessions that could not be written yet.
-func (q *sessionQueue) putBack(b *models.SessionBatch) {
+// putBack ends a write that take began. left is the sessions that could not be
+// written yet.
+func (q *sessionQueue) putBack(left *models.SessionBatch) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	b.Merge(&q.pending)
-	q.pending = *b
+	left.Merge(&q.pending)
+	q.pending = *left
+	q.writing = 0
 }
 
 // sessionWorker writes the queued sessions every sessionWriteInterval until
-// the handler stops; flushSessions then writes the rest. It is a writer of its
-// own, so a database that refuses or blocks session rows does not delay the
-// records.
+// the handler stops, which also ends a write that is waiting for the database;
+// flushSessions then writes the rest. It is a writer of its own, so a database
+// that refuses or blocks session rows does not delay the records.
 func (h *DatabaseHandler) sessionWorker() {
 	t := time.NewTicker(sessionWriteInterval)
 	defer t.Stop()
@@ -90,14 +96,13 @@ func (h *DatabaseHandler) sessionWorker() {
 			return
 		case <-t.C:
 		}
-		left, err := h.writeSessions(context.Background(), h.sessions.take(false))
-		if left.Len() > 0 {
-			h.sessions.putBack(left)
-			if !h.sessions.failing {
-				logger.Log.Warn().Str("error", sanitizeError(err)).Int("sessions", left.Len()).Msg("Agent sessions not recorded yet; trying again")
-			}
+		left, err := h.writeSessions(h.ctx, h.sessions.take(false))
+		failed := left.Len()
+		h.sessions.putBack(left)
+		if failed > 0 && !h.sessions.failing {
+			logger.Log.Warn().Str("error", sanitizeError(err)).Int("sessions", failed).Msg("Agent sessions not recorded yet; trying again")
 		}
-		h.sessions.failing = left.Len() > 0
+		h.sessions.failing = failed > 0
 	}
 }
 

@@ -3,6 +3,8 @@ package analytics
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -67,11 +70,7 @@ func TestSessions_BlockedRowsDoNotDelayRecords_Postgres(t *testing.T) {
 	require.NoError(t, blocker.Exec("LOCK TABLE work_units IN ACCESS EXCLUSIVE MODE").Error)
 
 	h.RecordChatRecord(context.Background(), sessionRecord("a"))
-	// The session writer is now waiting for the lock.
-	require.Eventually(t, func() bool {
-		var waiting int64
-		return db.Raw("SELECT COUNT(*) FROM pg_locks WHERE relation = 'work_units'::regclass AND NOT granted").Scan(&waiting).Error == nil && waiting > 0
-	}, 10*time.Second, 10*time.Millisecond)
+	waitForBlockedWrite(t, db)
 	h.RecordChatRecord(context.Background(), sessionRecord("b"))
 	require.Eventually(t, func() bool {
 		var n int64
@@ -81,6 +80,69 @@ func TestSessions_BlockedRowsDoNotDelayRecords_Postgres(t *testing.T) {
 	unblock()
 	h.Stop()
 	assert.EqualValues(t, 2, countSessions(t, db))
+}
+
+// lostSessions is the count of sessions reported as not recorded.
+func lostSessions(t *testing.T) int {
+	t.Helper()
+	m := regexp.MustCompile(`(?m)^aistudio_agent_sessions_not_recorded_total\S* (\d+)$`).FindStringSubmatch(scrapeMetrics(t))
+	if m == nil {
+		return 0
+	}
+	n, err := strconv.Atoi(m[1])
+	require.NoError(t, err)
+	return n
+}
+
+// waitForBlockedWrite returns when the session writer waits for a lock on
+// work_units.
+func waitForBlockedWrite(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		var waiting int64
+		return db.Raw("SELECT COUNT(*) FROM pg_locks WHERE relation = 'work_units'::regclass AND NOT granted").Scan(&waiting).Error == nil && waiting > 0
+	}, 10*time.Second, 10*time.Millisecond)
+}
+
+// Stop ends a write that waits for the database, so the last write has its
+// time: it stores every session if the database is back by then, and counts
+// them as lost if not.
+func TestSessions_StopDuringBlockedWrite_Postgres(t *testing.T) {
+	metrics.Init()
+	for _, back := range []bool{true, false} {
+		t.Run(fmt.Sprintf("database back %v", back), func(t *testing.T) {
+			db := postgresSchemaDB(t)
+			require.NoError(t, db.AutoMigrate(&models.WorkUnit{}))
+			h := edgeBatchHandler(t, db)
+			blocker := db.Begin()
+			require.NoError(t, blocker.Error)
+			unblock := sync.OnceFunc(func() { blocker.Rollback() })
+			t.Cleanup(unblock)
+			require.NoError(t, blocker.Exec("LOCK TABLE work_units IN ACCESS EXCLUSIVE MODE").Error)
+
+			h.queueSessions([]*models.LLMChatRecord{sessionRecord("a")})
+			waitForBlockedWrite(t, db)
+			h.queueSessions([]*models.LLMChatRecord{sessionRecord("b"), sessionRecord("c")})
+			before := lostSessions(t)
+			if back {
+				time.AfterFunc(time.Second, unblock)
+			}
+			h.Stop()
+
+			select {
+			case <-h.workerDone:
+			default:
+				t.Fatal("Stop gave up waiting for the session writer")
+			}
+			unblock()
+			wantStored, wantLost := 0, 3
+			if back {
+				wantStored, wantLost = 3, 0
+			}
+			assert.EqualValues(t, wantStored, countSessions(t, db))
+			assert.EqualValues(t, wantLost, lostSessions(t)-before)
+		})
+	}
 }
 
 // A session the database refuses does not take the others with it.
@@ -108,4 +170,16 @@ func TestQueueSessions_Bounded(t *testing.T) {
 	h.queueSessions(recs)
 	h.queueSessions(recs[:1]) // a session already waiting still counts
 	assert.Equal(t, maxPendingSessions, h.sessions.pending.Len())
+
+	// The limit includes the sessions being written: they may come back.
+	writing := h.sessions.take(false)
+	h.queueSessions([]*models.LLMChatRecord{sessionRecord("new")})
+	h.sessions.putBack(writing)
+	assert.Equal(t, maxPendingSessions, h.sessions.pending.Len())
+
+	// Those that were stored make room.
+	h.sessions.take(false)
+	h.sessions.putBack(&models.SessionBatch{})
+	h.queueSessions([]*models.LLMChatRecord{sessionRecord("new")})
+	assert.Equal(t, 1, h.sessions.pending.Len())
 }
