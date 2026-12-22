@@ -196,6 +196,16 @@ func toolAccessOnIsChecked(t *testing.T, svc *Service) {
 
 	save(false, 90)
 	assert.Empty(t, memberTools(t, svc, appID), "a removal needs no check")
+
+	// Another chat-only tool, which no member gets, is not in the way.
+	var app models.App
+	require.NoError(t, svc.DB.First(&app, appID).Error)
+	other := createTestAppToolWithPrivacy(t, svc, "chat-only "+tool.Name, 90)
+	setToolAccess(t, svc, other.ID, false)
+	require.NoError(t, svc.DB.Create(&models.ProjectAsset{ProjectID: *app.ProjectID, AssetType: models.ProjectAssetTool,
+		AssetID: assetOf(models.ProjectAssetTool, other.ID).ID}).Error)
+	save(true, 5)
+	assert.Equal(t, []uint{tool.ID}, memberTools(t, svc, appID))
 }
 
 // A tool applied by external id reaches the member Apps as an update does.
@@ -217,4 +227,26 @@ func TestMemberAppsFollowAnAppliedToolsAccess(t *testing.T) {
 	assert.Equal(t, []uint{tool.ID}, memberTools(t, svc, appID))
 	apply(false)
 	assert.Empty(t, memberTools(t, svc, appID))
+}
+
+// Every tool update asks which Apps are out of line: a constant number of
+// queries when none is, however many projects hold the tool.
+func TestToolUpdatedQueriesWhenNothingChanged(t *testing.T) {
+	svc, _ := setupAppTest(t)
+	_, tool := chatOnlyMember(t, svc)
+	var queries int
+	require.NoError(t, svc.DB.Callback().Query().After("gorm:query").Register("test:count", func(*gorm.DB) { queries++ }))
+	count := func() int {
+		queries = 0
+		svc.ToolUpdated(context.Background(), tool.ID, 0)
+		return queries
+	}
+	one := count()
+	require.NotZero(t, one)
+	for _, code := range []string{"B-1", "B-2", "B-3"} {
+		p := &models.Project{Name: code, BudgetCode: code, Status: models.ProjectStatusActive}
+		require.NoError(t, svc.DB.Create(p).Error)
+		require.NoError(t, svc.DB.Create(&models.ProjectAsset{ProjectID: p.ID, AssetType: models.ProjectAssetTool, AssetID: assetOf(models.ProjectAssetTool, tool.ID).ID}).Error)
+	}
+	assert.Equal(t, one, count())
 }

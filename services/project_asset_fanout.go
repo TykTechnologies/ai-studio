@@ -208,26 +208,29 @@ func (s *Service) memberAppsChanged(tx *gorm.DB, apps []models.App, actorID uint
 // It changes only Apps that are out of line, so it may be called after any
 // tool update. Removed members' Apps are brought up to date by a rejoin.
 func (s *Service) syncMemberAppTool(ctx context.Context, toolID, actorID uint) error {
-	db := s.DB.WithContext(ctx)
-	assetID := strconv.FormatUint(uint64(toolID), 10)
-	var projectIDs []uint
-	if err := db.Model(&models.ProjectAsset{}).
-		Where("asset_type = ? AND asset_id = ?", models.ProjectAssetTool, assetID).
-		Order("project_id").Pluck("project_id", &projectIDs).Error; err != nil {
+	apps, grant, err := memberAppsOutOfLine(s.DB.WithContext(ctx), toolID)
+	if err != nil || len(apps) == 0 {
 		return err
 	}
 	var errs []error
-	for _, pid := range projectIDs {
-		if err := s.syncProjectTool(ctx, pid, toolID, assetID, actorID); err != nil {
-			errs = append(errs, fmt.Errorf("project %d: %w", pid, err))
+	done := map[uint]bool{}
+	for _, a := range apps {
+		if a.ProjectID == nil || done[*a.ProjectID] {
+			continue
+		}
+		done[*a.ProjectID] = true
+		if err := s.syncProjectTool(ctx, *a.ProjectID, toolID, grant, actorID); err != nil {
+			errs = append(errs, fmt.Errorf("project %d: %w", *a.ProjectID, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// memberAppsOutOfLine lists the project's live member Apps that hold a tool no
-// App can hold, or lack one they should have, by the tool's stored access.
-func memberAppsOutOfLine(tx *gorm.DB, projectID, toolID uint) (apps []models.App, grant bool, err error) {
+// memberAppsOutOfLine lists the live member Apps of projects (none: every
+// project holding the tool) that hold a tool no App can hold, or lack one
+// they should have, by the tool's stored access. One query for the Apps,
+// whatever the number of projects: it runs on every tool update.
+func memberAppsOutOfLine(tx *gorm.DB, toolID uint, projectIDs ...uint) (apps []models.App, grant bool, err error) {
 	var tool models.Tool
 	if err := tx.Select("id", "tool_type", "rest_access_disabled", "mcp_access_disabled").First(&tool, toolID).Error; err != nil {
 		return nil, false, err
@@ -237,17 +240,22 @@ func memberAppsOutOfLine(tx *gorm.DB, projectID, toolID uint) (apps []models.App
 	if grant {
 		has = "NOT " + has
 	}
-	err = tx.Select("id", "user_id", "guardrail_capability").
+	held := tx.Model(&models.ProjectAsset{}).Select("project_id").
+		Where("asset_type = ? AND asset_id = ?", models.ProjectAssetTool, strconv.FormatUint(uint64(toolID), 10))
+	if len(projectIDs) > 0 {
+		held = held.Where("project_id IN ?", projectIDs)
+	}
+	err = tx.Select("id", "user_id", "project_id", "guardrail_capability").
 		Where("managed_by_project = ? AND id IN (?)", true,
 			tx.Model(&models.ProjectMember{}).Select("app_id").
-				Where("project_id = ? AND status <> ? AND app_id IS NOT NULL", projectID, models.ProjectMemberRemoved)).
-		Where(has, toolID).Order("id").Find(&apps).Error
+				Where("project_id IN (?) AND status <> ? AND app_id IS NOT NULL", held, models.ProjectMemberRemoved)).
+		Where(has, toolID).Order("project_id, id").Find(&apps).Error
 	return apps, grant, err
 }
 
-// validateStoredProjectAssets runs ValidateProjectAssets on the set a project
-// has now.
-func (s *Service) validateStoredProjectAssets(ctx context.Context, projectID uint) error {
+// validateMemberAssets runs ValidateProjectAssets on what a new member of a
+// project would get: its assets without those member Apps leave out.
+func (s *Service) validateMemberAssets(ctx context.Context, projectID uint) error {
 	var p models.Project
 	if err := s.DB.WithContext(ctx).Select("id", "workspace_id").First(&p, projectID).Error; err != nil {
 		return err
@@ -256,27 +264,28 @@ func (s *Service) validateStoredProjectAssets(ctx context.Context, projectID uin
 	if err != nil {
 		return err
 	}
-	return s.ValidateProjectAssets(ctx, p.WorkspaceID, sets[projectID])
+	var set []projects.Asset
+	for _, a := range sets[projectID] {
+		if a.LeftOut == "" {
+			set = append(set, a)
+		}
+	}
+	return s.ValidateProjectAssets(ctx, p.WorkspaceID, set)
 }
 
-func (s *Service) syncProjectTool(ctx context.Context, projectID, toolID uint, assetID string, actorID uint) error {
-	db := s.DB.WithContext(ctx)
-	apps, grant, err := memberAppsOutOfLine(db, projectID, toolID)
-	if err != nil || len(apps) == 0 {
-		return err
-	}
+// syncProjectTool is syncMemberAppTool for one project. mayGrant: the tool was
+// found to be one that Apps can hold.
+func (s *Service) syncProjectTool(ctx context.Context, projectID, toolID uint, mayGrant bool, actorID uint) error {
 	// The tool may have changed in other ways too (a higher privacy score):
 	// existing members get what a new member would. Before the transaction, as
 	// an asset change does it: the check may ask a plugin.
-	mayGrant := false
-	if grant {
-		if err := s.validateStoredProjectAssets(ctx, projectID); err != nil {
+	if mayGrant {
+		if err := s.validateMemberAssets(ctx, projectID); err != nil {
 			return fmt.Errorf("its member Apps do not get the tool: %w", err)
 		}
-		mayGrant = true
 	}
 	after := func() {}
-	err = db.Transaction(func(tx *gorm.DB) error {
+	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// The lock an asset change takes: the tool may leave the project
 		// meanwhile, and its access is read under the lock.
 		q := tx.Select("id")
@@ -290,12 +299,7 @@ func (s *Service) syncProjectTool(ctx context.Context, projectID, toolID uint, a
 			}
 			return err
 		}
-		var held int64
-		if err := tx.Model(&models.ProjectAsset{}).Where("project_id = ? AND asset_type = ? AND asset_id = ?",
-			projectID, models.ProjectAssetTool, assetID).Count(&held).Error; err != nil || held == 0 {
-			return err
-		}
-		apps, grant, err := memberAppsOutOfLine(tx, projectID, toolID)
+		apps, grant, err := memberAppsOutOfLine(tx, toolID, projectID)
 		if err != nil || len(apps) == 0 {
 			return err
 		}
