@@ -461,7 +461,7 @@ func TestUnreadableAgentLists(t *testing.T) {
 		_, err := InstalledAgents().Resolve(workload("spiffe://x/any"))
 		require.NoError(t, err, "nothing stored: as before")
 
-		for _, kind := range []string{hubListAgents, hubListSuspendedAgents} {
+		for _, kind := range []string{hubListAgents, hubListSuspendedAgents, hubListSentAgents} {
 			require.NoError(t, db.Create(&database.HubList{Kind: kind, Hash: "x", StoredAt: time.Now(), Data: []byte("damaged")}).Error)
 			store := restartEdge(t, db)
 			hold := func() {

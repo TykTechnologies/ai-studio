@@ -171,6 +171,7 @@ func installAgentLists(msg *pb.TokenBindingTable) error {
 	st.applyMu.Lock()
 	defer st.applyMu.Unlock()
 	st.mu.Lock()
+	unchecked := st.unchecked
 	switch {
 	case msg.AgentStatusSet:
 		hash, readAt := tokenbinding.AgentStatusHash(msg.SuspendedAgentApps), readTime(msg.ReadAt)
@@ -211,6 +212,10 @@ func installAgentLists(msg *pb.TokenBindingTable) error {
 	}
 	if st.pushed != nil && (msg.AgentsSet || msg.Full || followed) {
 		rows[hubListAgents] = &pb.TokenBindingTable{Agents: sortedAgents(st.pushed), AgentsSet: !st.pushedHeld, ReadAt: readAtProto(st.pushedAt)}
+	}
+	if unchecked && !st.unchecked {
+		// The row may be the one that could not be read.
+		rows[hubListSentAgents] = sentListLocked()
 	}
 	st.mu.Unlock()
 	return lists.put(rows)
@@ -307,11 +312,16 @@ func sortedAgents(m map[uint32]*pb.AgentAppConfig) []*pb.AgentAppConfig {
 // noteSentAgents may run inside the transaction that stores the Apps, which
 // stores that they are agents.
 func storeSentLocked() {
+	agentState.lists.putLater(hubListSentAgents, sentListLocked())
+}
+
+// sentListLocked is the entries sent with an App, as they are stored.
+func sentListLocked() *pb.TokenBindingTable {
 	cfgs := make(map[uint32]*pb.AgentAppConfig, len(agentState.sent))
 	for id, a := range agentState.sent {
 		cfgs[id] = a.cfg
 	}
-	agentState.lists.putLater(hubListSentAgents, &pb.TokenBindingTable{Agents: sortedAgents(cfgs), AgentsSet: true, ReadAt: readAtProto(agentState.sentOver)})
+	return &pb.TokenBindingTable{Agents: sortedAgents(cfgs), AgentsSet: true, ReadAt: readAtProto(agentState.sentOver)}
 }
 
 // restoreAgents starts from the lists stored in lists, which takes the
@@ -328,8 +338,10 @@ func restoreAgents(lists *hubLists) {
 		found, err := lists.load(kind, msg)
 		switch {
 		case err != nil:
-			// An App sent on request is known as an agent by its row.
-			st.unchecked = st.unchecked || kind != hubListSentAgents
+			// Also the entries sent with an App: its own key is refused
+			// without one (known), but another App's request with the agent
+			// as its actor is not.
+			st.unchecked = true
 			log.Error().Err(err).Msg("Agent Apps, and tokens with an actor, are refused with 503 until the control plane sends its agents")
 		case found:
 			return msg
