@@ -385,3 +385,17 @@ func TestProjectBodyIsAPrefix(t *testing.T) {
 		assert.Equal(t, 2000, project(t, s, models.ModelPrice{}, byteEstimate{}, nil).Usage.CacheRead)
 	}
 }
+
+// The count reused for a body that extends the one before it is that of the
+// rewritten body, not of the recorded one.
+func TestProjectReusesTheRewrittenCount(t *testing.T) {
+	t.Parallel()
+	first := bytes.Repeat([]byte("x"), 12000)
+	second := append(bytes.Clone(first), first...)
+	half := func(b []byte) ([]byte, error) { return b[:len(b)/2], nil }
+	s := Session{Format: "google_ai", Turns: []Turn{{Body: first}, {Body: second}}}
+	got := project(t, s, models.ModelPrice{}, byteEstimate{}, half)
+	assert.Equal(t, 1500, got.Usage.CacheRead)
+	assert.Equal(t, 9000, got.TokensBefore)
+	assert.Equal(t, 4500, got.TokensAfter)
+}
