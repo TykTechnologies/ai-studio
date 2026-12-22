@@ -589,7 +589,7 @@ message AnalyticsEvent {
   string request_class = 71;        // main | subagent | compaction | auxiliary
   string autonomy = 72;             // interactive | supervised | autonomous | unknown
   optional uint32 reasoning_tokens = 73; // the part of response_tokens spent on reasoning
-  string agent_type_mismatch = 74;  // unexpected | unknown: the project expects other agent types
+  string agent_type_mismatch = 74;  // unexpected (not a type the project expects) | unknown (no agent type)
 }
 
 // IdentityContextProto is the identity context of an authenticated request

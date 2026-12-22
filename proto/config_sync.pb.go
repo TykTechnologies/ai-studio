@@ -2842,7 +2842,7 @@ type AnalyticsEvent struct {
 	RequestClass      string  `protobuf:"bytes,71,opt,name=request_class,json=requestClass,proto3" json:"request_class,omitempty"`                  // main | subagent | compaction | auxiliary
 	Autonomy          string  `protobuf:"bytes,72,opt,name=autonomy,proto3" json:"autonomy,omitempty"`                                              // interactive | supervised | autonomous | unknown
 	ReasoningTokens   *uint32 `protobuf:"varint,73,opt,name=reasoning_tokens,json=reasoningTokens,proto3,oneof" json:"reasoning_tokens,omitempty"`  // the part of response_tokens spent on reasoning
-	AgentTypeMismatch string  `protobuf:"bytes,74,opt,name=agent_type_mismatch,json=agentTypeMismatch,proto3" json:"agent_type_mismatch,omitempty"` // unexpected | unknown: the project expects other agent types
+	AgentTypeMismatch string  `protobuf:"bytes,74,opt,name=agent_type_mismatch,json=agentTypeMismatch,proto3" json:"agent_type_mismatch,omitempty"` // unexpected (not a type the project expects) | unknown (no agent type)
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }

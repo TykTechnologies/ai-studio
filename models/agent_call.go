@@ -54,7 +54,9 @@ type AgentCall struct {
 	// ReasoningTokens is how many of ResponseTokens were spent on reasoning;
 	// NULL when the vendor did not say.
 	ReasoningTokens *int
-	// ManagedPolicyChecksum completes the identity's managed policy.
+	// ManagedPolicyChecksum completes the identity's managed policy. It is
+	// kept on chat records only: drift from the published policy is read
+	// from LLM calls, not from proxy logs or tool calls.
 	ManagedPolicyChecksum string            `gorm:"size:128"`
 	AgentTypeMismatch     AgentTypeMismatch `gorm:"size:16"`
 	AgentVersionFlag      AgentVersionFlag  `gorm:"size:16"`

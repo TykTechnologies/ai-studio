@@ -45,7 +45,9 @@ var ConcurrentIndexes = []ConcurrentIndex{
 	// contract section 9); only rows that have one.
 	{Name: ChatRecordAgentIndex, On: "ON llm_chat_records (agent_id, time_stamp) WHERE agent_id IS NOT NULL"},
 	{Name: ChatRecordIdentityUserIndex, On: "ON llm_chat_records (identity_user_id, time_stamp) WHERE identity_user_id IS NOT NULL"},
-	// The calls of a session, in order; only rows that have one.
+	// The calls of a session, in order; only rows that have one. A query
+	// must repeat the condition (session_id = ? AND session_id <> ''): with
+	// the parameter alone, SQLite and a generic Postgres plan cannot use it.
 	{Name: ChatRecordSessionIndex, On: "ON llm_chat_records (session_id, time_stamp) WHERE session_id <> ''"},
 }
 
