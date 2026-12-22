@@ -401,6 +401,50 @@ func TestBrokenStream_Translated(t *testing.T) {
 	})
 }
 
+// The Bedrock bridges tell the client too, though the AWS SDK reports no error
+// for a connection that breaks.
+func TestBrokenStream_BedrockBridges(t *testing.T) {
+	t.Parallel()
+	whole := string(bedrockStream(t, "Sure.", `{"to":"x"}`))
+	text := strings.Index(whole, "Sure.")
+	for _, b := range bedrockBridges {
+		if !b.stream {
+			continue
+		}
+		for name, c := range map[string]struct {
+			end    int
+			broken bool
+		}{
+			"between events": {len(bedrockFrame(t, "messageStart", map[string]any{"role": "assistant"})) + len(bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"text": "Sure."}})), true},
+			"in an event":    {text + 200, true},
+			"after the end":  {len(whole), false},
+		} {
+			for _, filtered := range []bool{false, true} {
+				t.Run(b.name+"/"+name+"/filtered="+strconv.FormatBool(filtered), func(t *testing.T) {
+					t.Parallel()
+					var filters []*models.Filter
+					if filtered {
+						filters = append(filters, forbiddenResponseGuardrail())
+					}
+					h, v := converseHarness(t, false, filters...)
+					v.broken = brokenStream("application/vnd.amazon.eventstream", []byte(whole[:c.end]))
+					resp, body := b.post(h)
+					got := string(body)
+					assert.Equal(t, http.StatusOK, resp.StatusCode, got)
+					assert.Contains(t, got, "Sure.")
+					if !c.broken {
+						assert.NotContains(t, got, "error")
+						return
+					}
+					assert.Contains(t, got, "the Bedrock stream failed before it completed")
+					assert.NotContains(t, got, "message_stop")
+					assert.NotContains(t, got, `"finish_reason":"`)
+				})
+			}
+		}
+	}
+}
+
 // abortStream reaches the server's connection through every writer the
 // gateway puts around it, so the handler returns and nothing panics.
 func TestAbortStream_ThroughEveryWriter(t *testing.T) {

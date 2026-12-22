@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -278,6 +279,9 @@ func (p *Proxy) handleBedrockAnthropicMessagesStream(w http.ResponseWriter, r *h
 	if msg := relay.streamBlocked(); msg != "" {
 		writeAnthropicSSEError(w, flusher, "invalid_request_error", "Response blocked by filter: "+msg)
 		return
+	}
+	if streamErr == nil && relay.streamBroke() {
+		streamErr = io.ErrUnexpectedEOF
 	}
 	if streamErr != nil {
 		// The stream broke: end it with an error event, never with the
