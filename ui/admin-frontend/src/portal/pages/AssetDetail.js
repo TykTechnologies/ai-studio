@@ -20,6 +20,7 @@ import pubClient from "../../admin/utils/pubClient";
 import Section from "../../admin/components/common/Section";
 import PrivacyLevelChip from "../../admin/components/common/privacy/PrivacyLevelChip";
 import CommunityBadge from "../../admin/components/submissions/CommunityBadge";
+import MCPGovernanceChip from "../../admin/components/mcp/MCPGovernanceChip";
 import GovernedMetadataBadges from "../components/GovernedMetadataBadges";
 import AssetAvatar from "../components/catalog/AssetAvatar";
 import AssetTypeChip from "../components/catalog/AssetTypeChip";
@@ -333,6 +334,11 @@ const MCPServerSections = ({ item }) => {
           <Field label="Authentication" md={4}>
             {MCP_AUTH_LABELS[a.auth_mode] || a.auth_mode || "—"}
             {a.auth_header ? ` (${a.auth_header} header)` : ""}
+            {a.governance && (
+              <Box sx={{ mt: 0.5 }}>
+                <MCPGovernanceChip governance={a.governance} />
+              </Box>
+            )}
           </Field>
           <Field label="Kind" md={4}>{kindLabel(item) || "—"}</Field>
           <Field label="Deployed to" md={4}>

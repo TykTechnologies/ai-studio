@@ -21,6 +21,7 @@ import pubClient from "../../admin/utils/pubClient";
 import { MCP_AUTH_LABELS } from "../utils/catalog";
 import { mcpClientConfig, mcpServerEntry } from "./connect/mcpConfig";
 import AppMCPAggregator from "./AppMCPAggregator";
+import MCPGovernanceChip from "../../admin/components/mcp/MCPGovernanceChip";
 
 const STATUS_LABELS = {
   minting: "Minting",
@@ -124,7 +125,10 @@ const ServerInstructions = ({ server }) => {
   const auth = MCP_AUTH_LABELS[server.auth_mode] || server.auth_mode;
   return (
     <Box sx={{ mb: 1 }} data-testid={`mcp-access-server-${server.id}`}>
-      <Typography variant="subtitle2">{server.name}</Typography>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+        <Typography variant="subtitle2">{server.name}</Typography>
+        <MCPGovernanceChip governance={server.governance} />
+      </Box>
       <Typography variant="body2" sx={{ fontFamily: "monospace", wordBreak: "break-all" }}>
         {server.endpoint_url || "The gateway URL has not been configured for this server yet."}
       </Typography>

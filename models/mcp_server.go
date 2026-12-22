@@ -375,6 +375,7 @@ type MCPServerResponse struct {
 	SourceAPIID        string            `json:"source_api_id,omitempty"`
 	AuthMode           string            `json:"auth_mode"`
 	AuthDetails        MCPAuthDetails    `json:"auth_details"`
+	Governance         MCPGovernance     `json:"governance"`
 	Primitives         []MCPPrimitive    `json:"primitives"`
 	GatewayTags        MCPGatewayTags    `json:"gateway_tags"`
 	DefinitionHash     string            `json:"definition_hash"`
@@ -432,6 +433,7 @@ func (m *MCPServer) ToResponse(detail bool) MCPServerResponse {
 	}
 	r.GatewayCoverage, r.GatewayPartial = m.GatewayCoverage, m.GatewayPartial
 	r.UpstreamIdentity = m.UpstreamIdentity()
+	r.Governance = MCPGovernanceMode(m)
 	if m.Connection != nil && m.Connection.IsGateway() {
 		ka := m.KeyAccess()
 		r.KeyAccess = &ka

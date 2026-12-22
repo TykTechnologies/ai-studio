@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import AppMCPAccess from "./AppMCPAccess";
 
@@ -22,6 +22,7 @@ const weather = {
   brokerable: true,
   grant_kind: "key",
   grant_open: true,
+  governance: { mode: "studio" },
 };
 
 const oauthServer = {
@@ -36,6 +37,7 @@ const oauthServer = {
   brokerable: false,
   grant_kind: "oauth",
   grant_open: true,
+  governance: { mode: "idp", issuers: ["https://auth.example.com"] },
 };
 
 const summary = (overrides = {}) => ({
@@ -91,6 +93,15 @@ describe("AppMCPAccess", () => {
     expect(await screen.findByTestId("credential-status-active")).toBeInTheDocument();
     expect(screen.getByTestId("rotate-1")).toBeInTheDocument();
     expect(screen.queryByTestId("mint-1")).not.toBeInTheDocument();
+  });
+
+  // znqr.46: each server says who governs access to it.
+  it("shows who governs access to each server", async () => {
+    pubClient.get.mockResolvedValue(summary());
+    render(<AppMCPAccess appId="1" credentialActive />);
+    const weatherRow = await screen.findByTestId("mcp-access-server-7");
+    expect(within(weatherRow).getByTestId("governance-studio")).toHaveTextContent("Access managed by AI Studio");
+    expect(within(screen.getByTestId("mcp-access-server-8")).getByTestId("governance-idp")).toHaveTextContent("Access managed by your identity provider");
   });
 
   it("explains why a key cannot be minted yet", async () => {

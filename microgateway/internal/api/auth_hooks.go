@@ -453,8 +453,15 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 			TraceContext: make(map[string]string),
 		}
 
-		// Create enriched request
+		// Create enriched request. The client's X-Tyk-Project is left out
+		// (ikhf): for an App key the gateway checks it against the App's
+		// project only after this hook, so a plugin would see an unchecked
+		// code. It stays on r for that check, as applyPluginHeaders never
+		// deletes, and a value a plugin sets is checked in its place. A
+		// personal key, or a token acting as its user, already has its
+		// project by now: a value a plugin sets cannot change it.
 		headers := pluginHeaders(r)
+		endpointProjectHeader(headers, "")
 		sentHeaders := maps.Clone(headers)
 
 		bodyBytes, err := readBodyWithoutConsuming(r)
