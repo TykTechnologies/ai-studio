@@ -217,6 +217,37 @@ func TestAgentTypes_PendingIsBounded(t *testing.T) {
 	assert.EqualValues(t, 2, a.pending[agentTypeKey{"a0", false}].Requests)
 }
 
+// However often a write fails, what waits stays within the limit, and every
+// call there is no room for is counted.
+func TestAgentTypes_FailedFlushesStayBounded(t *testing.T) {
+	h, db := agentTypesHandler(t)
+	a := h.agentTypes
+	require.NoError(t, db.Migrator().DropTable(&models.CatalogAgentType{}))
+	calls := func(name string, n int) {
+		for range n {
+			a.note(clientRecord(name + "/1.0"))
+		}
+	}
+	for round := range 3 {
+		for i := range maxPendingAgentTypes {
+			calls(fmt.Sprintf("r%d-%d", round, i), 1)
+		}
+		calls(fmt.Sprintf("r%d-0", round), 1)
+		a.flush(h)
+		assert.Len(t, a.pending, maxPendingAgentTypes, "round %d", round)
+	}
+
+	// A name that has no place when it is put back counts with all its calls.
+	seen := *a.pending[agentTypeKey{"r0_0", false}]
+	assert.EqualValues(t, 2, seen.Requests)
+	delete(a.pending, agentTypeKey{"r0_0", false})
+	calls("new", 1)
+	a.dropped = 0
+	a.add(seen)
+	assert.EqualValues(t, 2, a.dropped)
+	assert.Len(t, a.pending, maxPendingAgentTypes)
+}
+
 // The worker writes on its own, with no later record needed.
 func TestAgentTypes_WorkerFlushes(t *testing.T) {
 	was := agentTypesFlush
