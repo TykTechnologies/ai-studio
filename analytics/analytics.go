@@ -471,11 +471,32 @@ func recordChatRecordMetrics(ctx context.Context, record *models.LLMChatRecord) 
 	metrics.RecordTokens(ctx, record.Vendor, record.Name, "cache_read", record.CacheReadPromptTokens)
 	metrics.RecordTokens(ctx, record.Vendor, record.Name, "cache_write", record.CacheWritePromptTokens)
 	metrics.RecordCost(ctx, record.Vendor, record.Name, appID, record.Cost)
+	recordAgentTokenMetrics(ctx, record)
 	// Only a call the model answered or refused adds series: a failed call
 	// (possibly naming a model the caller invented) counts nothing, so the
 	// model label comes from the vendor's own response.
 	if record.RequestKind == models.DecisionRequest && record.Choices+record.DecisionRefusals > 0 {
 		metrics.RecordDecisionQuestions(ctx, record.Vendor, record.Name, record.Choices, record.DecisionRefusals)
+	}
+}
+
+// recordAgentTokenMetrics counts the tokens of a call with an agent type. The
+// label is not verified: a client that declares a built-in type is counted
+// under it. The analytics records keep every type's own id and source. A
+// guardrail judge's call has the agent type of the request it judged, but is
+// not the agent's own.
+func recordAgentTokenMetrics(ctx context.Context, record *models.LLMChatRecord) {
+	if record.InteractionType == models.GuardrailJudgeInteraction {
+		return
+	}
+	for _, n := range [...]struct {
+		tokenType string
+		count     int
+	}{
+		{"prompt", record.PromptTokens}, {"completion", record.ResponseTokens},
+		{"cache_read", record.CacheReadPromptTokens}, {"cache_write", record.CacheWritePromptTokens},
+	} {
+		metrics.RecordAgentTokens(ctx, record.AgentTypeID, string(record.RequestClass), record.Vendor, n.tokenType, n.count)
 	}
 }
 
