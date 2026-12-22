@@ -32,6 +32,11 @@ var ErrRefreshProjectMembershipEnded = errors.New("the user is no longer a membe
 // exchanged or revoked. Its family has been revoked. invalid_grant.
 var ErrRefreshTokenReused = errors.New("refresh token already used; its token family is revoked")
 
+// ErrSignInEnded is returned for a refresh token of a sign-in client whose
+// sign-in is older than the maximum lifetime (WithSignInLifetime). The user
+// signs in again; nothing is revoked. invalid_grant.
+var ErrSignInEnded = errors.New("the sign-in has reached its maximum lifetime")
+
 // OAuthTokenService issues the tokens of the MCP OAuth token endpoint
 // (C-H1): a short-lived access token and a refresh token, in a family that
 // starts at an authorization code. Each refresh rotates the refresh token.
@@ -42,7 +47,10 @@ type OAuthTokenService struct {
 	db         *gorm.DB
 	accessTTL  time.Duration
 	refreshTTL time.Duration
-	events     eventbridge.Bus
+	// signInLifetime bounds how long a sign-in client's family can be
+	// renewed (WithSignInLifetime); 0: no bound.
+	signInLifetime time.Duration
+	events         eventbridge.Bus
 }
 
 // NewOAuthTokenService returns an OAuthTokenService minting access tokens
@@ -55,6 +63,14 @@ func NewOAuthTokenService(db *gorm.DB, accessTTL, refreshTTL time.Duration) *OAu
 // delete the revoked access tokens they hold (eventbridge.OAuthTokensRevoked).
 func (s *OAuthTokenService) WithEvents(bus eventbridge.Bus) *OAuthTokenService {
 	s.events = bus
+	return s
+}
+
+// WithSignInLifetime bounds the token families of sign-in clients to max,
+// counted from the family's first refresh token: no refresh token of a
+// family is valid longer, and a refresh after it gives ErrSignInEnded.
+func (s *OAuthTokenService) WithSignInLifetime(max time.Duration) *OAuthTokenService {
+	s.signInLifetime = max
 	return s
 }
 
@@ -77,6 +93,8 @@ type tokenGrant struct {
 	// projectID is the project a sign-in client's tokens are bound to
 	// (znqr.32); issue reads the agent type and policy itself.
 	projectID *uint
+	// started is when the family's first tokens were issued; zero: now.
+	started time.Time
 }
 
 // RedeemAuthCode redeems code (looked up and checked by the caller as
@@ -112,8 +130,9 @@ func (s *OAuthTokenService) RedeemAuthCode(codeValue string, authCode *models.Au
 // RevokeReusedAuthCode revokes the family of an authorization code that
 // was presented again after it was redeemed (RFC 6749 section 4.1.2). A
 // code that is unknown, unused or carries no family revokes nothing.
-// It returns the hashes of the access tokens it deleted.
-func (s *OAuthTokenService) RevokeReusedAuthCode(codeValue string) ([]string, error) {
+// It returns a refresh token of the family it revoked, for the log and the
+// audit trail; nil when it revoked none, as for a family revoked before.
+func (s *OAuthTokenService) RevokeReusedAuthCode(codeValue string) (*models.RefreshToken, error) {
 	var authCode models.AuthCode
 	err := s.db.Where("code = ?", models.HashOAuthSecret(codeValue)).First(&authCode).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -125,7 +144,14 @@ func (s *OAuthTokenService) RevokeReusedAuthCode(codeValue string) ([]string, er
 	if !authCode.Used || authCode.FamilyID == "" {
 		return nil, nil
 	}
-	return s.RevokeFamily(authCode.FamilyID)
+	var live []models.RefreshToken
+	if err := s.db.Where("family_id = ? AND revoked_at IS NULL", authCode.FamilyID).Order("id").Limit(1).Find(&live).Error; err != nil {
+		return nil, err
+	}
+	if _, err := s.RevokeFamily(authCode.FamilyID); err != nil || len(live) == 0 {
+		return nil, err
+	}
+	return &live[0], nil
 }
 
 // FindRefreshToken returns the refresh token with value refreshValue,
@@ -149,12 +175,23 @@ func (s *OAuthTokenService) FindRefreshToken(refreshValue string) (*models.Refre
 // The exchange is one conditional UPDATE, so of concurrent exchanges of one
 // token exactly one succeeds. A token that was already used or revoked
 // revokes its family and gives ErrRefreshTokenReused; an expired one gives
-// ErrRefreshTokenInvalid and revokes nothing.
+// ErrRefreshTokenInvalid and revokes nothing, and so does one whose sign-in
+// has reached its maximum lifetime (ErrSignInEnded).
 func (s *OAuthTokenService) Refresh(refreshValue string, rt *models.RefreshToken) (*IssuedTokens, error) {
 	if rt.UsedAt != nil || rt.RevokedAt != nil {
 		return nil, s.reused(rt.FamilyID)
 	}
 	now := time.Now()
+	var started time.Time
+	if s.signInLifetime > 0 && rt.AgentType != "" {
+		var err error
+		if started, err = s.familyStart(rt.FamilyID); err != nil {
+			return nil, err
+		}
+		if !now.Before(started.Add(s.signInLifetime)) {
+			return nil, ErrSignInEnded
+		}
+	}
 	if !now.Before(rt.ExpiresAt) {
 		return nil, ErrRefreshTokenInvalid
 	}
@@ -191,6 +228,7 @@ func (s *OAuthTokenService) Refresh(refreshValue string, rt *models.RefreshToken
 			scope:    rt.Scope,
 
 			projectID: rt.ProjectID,
+			started:   started,
 		})
 		return err
 	})
@@ -203,6 +241,16 @@ func (s *OAuthTokenService) Refresh(refreshValue string, rt *models.RefreshToken
 		return nil, err
 	}
 	return issued, nil
+}
+
+// familyStart is when familyID's first refresh token was issued. A family
+// keeps the rows of its used tokens.
+func (s *OAuthTokenService) familyStart(familyID string) (time.Time, error) {
+	var first models.RefreshToken
+	if err := s.db.Select("created_at").Where("family_id = ?", familyID).Order("id").Take(&first).Error; err != nil {
+		return time.Time{}, fmt.Errorf("reading when the sign-in began: %w", err)
+	}
+	return first.CreatedAt, nil
 }
 
 // reused revokes familyID after a reused refresh token and returns
@@ -381,6 +429,17 @@ func (s *OAuthTokenService) issue(tx *gorm.DB, grant tokenGrant) (*IssuedTokens,
 		return nil, err
 	}
 	refreshValue = RefreshTokenPrefix + refreshValue
+	now := time.Now()
+	expiresAt := now.Add(s.refreshTTL)
+	if signIn != nil && s.signInLifetime > 0 {
+		started := grant.started
+		if started.IsZero() {
+			started = now
+		}
+		if end := started.Add(s.signInLifetime); end.Before(expiresAt) {
+			expiresAt = end
+		}
+	}
 	if err := tx.Create(&models.RefreshToken{
 		TokenHash: models.HashOAuthSecret(refreshValue),
 		FamilyID:  grant.familyID,
@@ -388,7 +447,7 @@ func (s *OAuthTokenService) issue(tx *gorm.DB, grant tokenGrant) (*IssuedTokens,
 		UserID:    grant.userID,
 		AppID:     grant.appID,
 		Scope:     grant.scope,
-		ExpiresAt: time.Now().Add(s.refreshTTL),
+		ExpiresAt: expiresAt,
 
 		SignInBinding: binding,
 	}).Error; err != nil {

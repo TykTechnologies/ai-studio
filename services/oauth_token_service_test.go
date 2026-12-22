@@ -163,10 +163,16 @@ func TestOAuthTokenService(t *testing.T) {
 
 		revoked, err := tokens.RevokeReusedAuthCode(code)
 		require.NoError(t, err)
-		require.Equal(t, []string{models.HashOAuthSecret(issued.AccessToken)}, revoked)
+		require.NotNil(t, revoked)
+		require.Equal(t, rt.FamilyID, revoked.FamilyID)
+		require.Equal(t, user.ID, revoked.UserID)
 		access, live := familyState(t, db, rt.FamilyID)
 		require.Zero(t, access)
 		require.Zero(t, live)
+
+		revoked, err = tokens.RevokeReusedAuthCode(code)
+		require.NoError(t, err)
+		require.Nil(t, revoked, "revoked before")
 	})
 
 	t.Run("a redeemed code is used; it, an expired and an unknown code are not redeemable", func(t *testing.T) {

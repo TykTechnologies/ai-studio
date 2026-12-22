@@ -235,6 +235,9 @@ func setupTestAPIWithMocks(t *testing.T) (*API, *gin.Engine, *MockOAuthClientSer
 	return apiInstance, router, mockOAuthClientSvc, mockAuthCodeSvc, mockAccessTokenSvc, mockPendingAuthReqSvc, mockAuthSvc
 }
 
+// testRemoteAddr is the client address of performOAuthRequest.
+const testRemoteAddr = "192.0.2.1"
+
 func performOAuthRequest(r http.Handler, method, path string, body interface{}, headers map[string]string) *httptest.ResponseRecorder {
 	var reqBodyBytes []byte
 	if body != nil {
@@ -245,6 +248,7 @@ func performOAuthRequest(r http.Handler, method, path string, body interface{}, 
 		}
 	}
 	req, _ := http.NewRequest(method, path, bytes.NewBuffer(reqBodyBytes))
+	req.RemoteAddr = testRemoteAddr + ":1234"
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
