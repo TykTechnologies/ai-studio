@@ -111,6 +111,7 @@ func (a *API) listSPIFFETrustDomains(c *gin.Context) {
 // @Param id path int true "Trust domain ID"
 // @Success 200 {object} SPIFFETrustDomainResponse
 // @Failure 404 {object} ErrorResponse
+// @Failure 503 {object} ErrorResponse "SPIFFE trust domains are not available in this build"
 // @Router /token-auth/trust-domains/{id} [get]
 // @Security BearerAuth
 func (a *API) getSPIFFETrustDomain(c *gin.Context) {
@@ -160,6 +161,7 @@ func (a *API) createSPIFFETrustDomain(c *gin.Context) {
 // @Success 200 {object} SPIFFETrustDomainResponse
 // @Failure 400 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
+// @Failure 503 {object} ErrorResponse "SPIFFE trust domains are not available in this build"
 // @Router /token-auth/trust-domains/{id} [put]
 // @Security BearerAuth
 func (a *API) updateSPIFFETrustDomain(c *gin.Context) {
@@ -185,6 +187,7 @@ func (a *API) updateSPIFFETrustDomain(c *gin.Context) {
 // @Param id path int true "Trust domain ID"
 // @Success 204
 // @Failure 404 {object} ErrorResponse
+// @Failure 503 {object} ErrorResponse "SPIFFE trust domains are not available in this build"
 // @Router /token-auth/trust-domains/{id} [delete]
 // @Security BearerAuth
 func (a *API) deleteSPIFFETrustDomain(c *gin.Context) {

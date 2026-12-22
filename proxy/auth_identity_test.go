@@ -215,9 +215,6 @@ func TestIdentityBuilders(t *testing.T) {
 	})
 }
 
-// The /ai/ loopback hands the whole identity context to the inner hop; the
-// derived values are recomputed there, and an unreadable context is
-// dropped rather than trusted.
 // A JWT-SVID keeps its credential type, so its actor stays attested (R10);
 // any other context a validator builds is a JWT credential.
 func TestTokenIdentity_JWTSVIDIsAttested(t *testing.T) {
@@ -238,6 +235,9 @@ func TestTokenIdentity_JWTSVIDIsAttested(t *testing.T) {
 	assert.Equal(t, authidentity.CredentialJWT, id.CredentialType, "only a JWT-SVID raises a token above jwt")
 }
 
+// The /ai/ loopback hands the whole identity context to the inner hop; the
+// derived values are recomputed there, and an unreadable context is
+// dropped rather than trusted.
 func TestAuthHandoffCarriesTheContext(t *testing.T) {
 	p := &Proxy{failoverToken: "tok"}
 	uid := uint(118)
