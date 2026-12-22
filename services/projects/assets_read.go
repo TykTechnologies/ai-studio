@@ -19,9 +19,10 @@ var assetNameTables = map[string]string{
 
 // ReadAssets lists the asset sets of several projects at once, by project
 // id, each normalized and named as GetAssets names them (a plugin resource
-// is named by its id; an asset deleted since keeps an empty name). It
-// costs one query for the rows plus one per asset type, whatever the
-// number of projects. A project without assets has no entry.
+// is named by its id; an asset deleted since keeps an empty name) and
+// marked when member Apps do not get it (LeftOut). It costs one query for
+// the rows, one per asset type and one for the marks, whatever the number
+// of projects. A project without assets has no entry.
 func ReadAssets(db *gorm.DB, projectIDs []uint) (map[uint][]Asset, error) {
 	out := map[uint][]Asset{}
 	if len(projectIDs) == 0 {
@@ -72,6 +73,65 @@ func ReadAssets(db *gorm.DB, projectIDs []uint) (map[uint][]Asset, error) {
 			normalized[i].Name = names[a]
 		}
 		out[pid] = normalized
+	}
+	all := make([][]Asset, 0, len(out))
+	for _, set := range out {
+		all = append(all, set)
+	}
+	if err := MarkLeftOut(db, all...); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// MarkLeftOut sets LeftOut on the assets of the sets that member Apps do
+// not get: chat-only tools. One query at most, whatever the number of sets.
+func MarkLeftOut(db *gorm.DB, sets ...[]Asset) error {
+	var ids []uint
+	for _, set := range sets {
+		for _, a := range set {
+			if a.Type != models.ProjectAssetTool {
+				continue
+			}
+			if id, err := AssetUintID(a); err == nil {
+				ids = append(ids, id)
+			}
+		}
+	}
+	chatOnly, err := ChatOnlyTools(db, ids)
+	if err != nil {
+		return err
+	}
+	for _, set := range sets {
+		for i, a := range set {
+			set[i].LeftOut = ""
+			if a.Type != models.ProjectAssetTool {
+				continue
+			}
+			if id, err := AssetUintID(a); err == nil && chatOnly[id] {
+				set[i].LeftOut = AssetLeftOutChatOnly
+			}
+		}
+	}
+	return nil
+}
+
+// ChatOnlyTools reports which of the (live) tools an App cannot hold
+// (models.Tool.AppGrantable).
+func ChatOnlyTools(db *gorm.DB, ids []uint) (map[uint]bool, error) {
+	out := map[uint]bool{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var tools []models.Tool
+	if err := db.Select("id", "tool_type", "rest_access_disabled", "mcp_access_disabled").
+		Where("id IN ?", ids).Find(&tools).Error; err != nil {
+		return nil, err
+	}
+	for i := range tools {
+		if !tools[i].AppGrantable() {
+			out[tools[i].ID] = true
+		}
 	}
 	return out, nil
 }

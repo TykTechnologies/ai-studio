@@ -39,7 +39,7 @@ func (a *API) toolExternalIDRoutes() externalIDRoutes[models.Tool] {
 		decode:    a.decodeToolApply,
 		authorize: a.authorizeToolExternalID,
 		apply: func(c *gin.Context, extID string, desired *models.Tool, managedBy string) (services.ApplyResult[models.Tool], error) {
-			res, err := services.Apply(c.Request.Context(), a.service.DB, a.service.ToolApplyAdapter(), extID, desired,
+			res, err := a.service.ApplyTool(c.Request.Context(), extID, desired,
 				services.ApplyOptions[models.Tool]{ManagedBy: managedBy})
 			if err != nil {
 				return res, toolApplyError(err)

@@ -22,7 +22,7 @@ type ProjectPendingPushBody struct {
 }
 
 // @Summary Preview a change to a project's assets
-// @Description What PUT /projects/{id}/assets with this set would change, without changing anything: the assets added and removed, the member Apps it updates (active and suspended members), and those of them that reach edges, with the edge namespaces that will show Pending until an administrator pushes. Enterprise.
+// @Description What PUT /projects/{id}/assets with this set would change, without changing anything: the assets added and removed, the member Apps it updates (active and suspended members), and those of them that reach edges, with the edge namespaces that will show Pending until an administrator pushes. An added asset member Apps do not get carries left_out with the reason (chat_only: a tool with REST and MCP access off). Enterprise.
 // @Tags projects
 // @Accept json
 // @Produce json
@@ -51,6 +51,12 @@ func (a *API) previewProjectAssets(c *gin.Context) {
 	if err != nil {
 		writeProjectError(c, err)
 		return
+	}
+	if impact != nil {
+		if err := projects.MarkLeftOut(a.service.DB.WithContext(c.Request.Context()), impact.Added, impact.Removed); err != nil {
+			writeProjectError(c, err)
+			return
+		}
 	}
 	c.JSON(http.StatusOK, ProjectAssetImpactBody{Data: impact})
 }
