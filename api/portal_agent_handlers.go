@@ -89,7 +89,7 @@ func (a *API) portalAgentProjects(c *gin.Context, user *models.User) (projects.A
 	if err != nil {
 		return projects.AgentProjects{}, err
 	}
-	return projects.VisibleAgentProjects(c.Request.Context(), a.service.ProjectsService(), a.service.DB, user, roleIDs)
+	return projects.VisibleAgentProjects(c.Request.Context(), a.service.ProjectsService(), user, roleIDs)
 }
 
 // portalAgentFilter reads the list filters: scope (own, project), project_id,

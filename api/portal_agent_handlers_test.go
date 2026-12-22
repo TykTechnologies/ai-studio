@@ -15,22 +15,54 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// agentProjectsSpy answers each user's memberships and project roles,
-// standing in for the Enterprise projects service.
+// agentProjectsSpy answers each user's memberships, standing in for the
+// Enterprise projects service. Project roles are read from the stored rows
+// as the Enterprise service reads them (models.ProjectRolesOfUser), so the
+// rule in force (a suspended or removed membership voids the role) applies.
 type agentProjectsSpy struct {
 	projects.Service
+	db          *gorm.DB
 	memberships map[uint][]projects.MyProject
-	roles       map[uint]map[uint]string
 }
 
 func (s *agentProjectsSpy) Enabled() bool { return true }
 
-func (s *agentProjectsSpy) RolesOf(_ context.Context, userID uint) (map[uint]string, error) {
-	return s.roles[userID], nil
+func (s *agentProjectsSpy) RolesOf(ctx context.Context, userID uint) (map[uint]string, error) {
+	rows, err := models.ProjectRolesOfUser(s.db.WithContext(ctx), userID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uint]string, len(rows))
+	for _, r := range rows {
+		out[r.ProjectID] = r.Role
+	}
+	return out, nil
+}
+
+// setRoles replaces the user's stored project roles until the test ends.
+func (f *myAgentsFixture) setRoles(t *testing.T, user *models.User, roles map[uint]string) {
+	t.Helper()
+	db := f.a.service.DB
+	require.NoError(t, db.Where("user_id = ?", user.ID).Delete(&models.ProjectRole{}).Error)
+	for pid, role := range roles {
+		require.NoError(t, db.Create(&models.ProjectRole{ProjectID: pid, UserID: user.ID, Role: role}).Error)
+	}
+	t.Cleanup(func() { db.Where("user_id = ?", user.ID).Delete(&models.ProjectRole{}) })
+}
+
+// membership stores the user's membership row of the project, with status,
+// until the test ends.
+func (f *myAgentsFixture) membership(t *testing.T, user *models.User, project *models.Project, status string) {
+	t.Helper()
+	db := f.a.service.DB
+	row := models.ProjectMember{ProjectID: project.ID, Kind: models.ProjectMemberKindUser, UserID: user.ID, Status: status}
+	require.NoError(t, db.Create(&row).Error)
+	t.Cleanup(func() { db.Delete(&row) })
 }
 
 func (s *agentProjectsSpy) MyProjects(_ context.Context, u *models.User) ([]projects.MyProject, error) {
@@ -160,7 +192,7 @@ func newMyAgentsFixture(t *testing.T) *myAgentsFixture {
 			f.alice.ID: {{Project: *f.apollo, Status: models.ProjectMemberActive}},
 			f.bob.ID:   {{Project: *f.zeus, Status: models.ProjectMemberActive}},
 		},
-		roles: map[uint]map[uint]string{},
+		db: db,
 	}
 	service.Projects = f.spy
 	return f
@@ -410,8 +442,7 @@ func TestMyAgents_Detail(t *testing.T) {
 		require.NotNil(t, body.Data.ProjectID)
 		assert.Equal(t, f.zeus.ID, *body.Data.ProjectID)
 
-		f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
-		defer delete(f.spy.roles, f.alice.ID)
+		f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
 		_, body, _ = f.get(t, f.alice, f.bobMember.ID)
 		assert.True(t, body.Data.CanManage, "the Lead of a project it is a member of manages it")
 	})
@@ -442,19 +473,17 @@ func TestMyAgents_Detail(t *testing.T) {
 	})
 
 	t.Run("a project lead manages its agents", func(t *testing.T) {
-		f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
-		defer delete(f.spy.roles, f.alice.ID)
+		f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
 		_, body, _ := f.get(t, f.alice, f.apolloAgent.ID)
 		assert.True(t, body.Data.CanManage)
 
-		f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectCoordinator}
+		f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectCoordinator})
 		_, body, _ = f.get(t, f.alice, f.apolloAgent.ID)
 		assert.False(t, body.Data.CanManage, "a Coordinator does not")
 	})
 
 	t.Run("a lead who is not a member sees the project's agents", func(t *testing.T) {
-		f.spy.roles[f.alice.ID] = map[uint]string{f.zeus.ID: authz.ProjectLead}
-		defer delete(f.spy.roles, f.alice.ID)
+		f.setRoles(t, f.alice, map[uint]string{f.zeus.ID: authz.ProjectLead})
 		code, body, raw := f.get(t, f.alice, f.zeusAgent.ID)
 		require.Equal(t, http.StatusOK, code, raw)
 		assert.Equal(t, "Zeus", body.Data.ProjectName)
@@ -493,8 +522,8 @@ func TestMyAgents_SuspendedLeadSeesNothing(t *testing.T) {
 	t.Run("suspended Lead", func(t *testing.T) {
 		f.spy.memberships[f.alice.ID][0].Status = models.ProjectMemberSuspended
 		defer func() { f.spy.memberships[f.alice.ID][0].Status = models.ProjectMemberActive }()
-		f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
-		defer delete(f.spy.roles, f.alice.ID)
+		f.membership(t, f.alice, f.apollo, models.ProjectMemberSuspended)
+		f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
 		check(t, projectAgents)
 	})
 
@@ -509,8 +538,7 @@ func TestMyAgents_SuspendedLeadSeesNothing(t *testing.T) {
 			Status: models.ProjectMemberRemoved, RemovedAt: &removed}
 		require.NoError(t, f.a.service.DB.Create(&row).Error)
 		defer f.a.service.DB.Delete(&row)
-		f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
-		defer delete(f.spy.roles, f.alice.ID)
+		f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
 		check(t, projectAgents)
 	})
 
@@ -523,8 +551,8 @@ func TestMyAgents_SuspendedLeadSeesNothing(t *testing.T) {
 		f.spy.memberships[f.alice.ID] = append(f.spy.memberships[f.alice.ID],
 			projects.MyProject{Project: *f.zeus, Status: models.ProjectMemberSuspended})
 		defer func() { f.spy.memberships[f.alice.ID] = f.spy.memberships[f.alice.ID][:1] }()
-		f.spy.roles[f.alice.ID] = map[uint]string{f.zeus.ID: authz.ProjectLead}
-		defer delete(f.spy.roles, f.alice.ID)
+		f.membership(t, f.alice, f.zeus, models.ProjectMemberSuspended)
+		f.setRoles(t, f.alice, map[uint]string{f.zeus.ID: authz.ProjectLead})
 
 		code, body, raw := f.get(t, f.alice, f.bobMember.ID)
 		require.Equal(t, http.StatusOK, code, "seen through Apollo: %s", raw)
@@ -534,8 +562,7 @@ func TestMyAgents_SuspendedLeadSeesNothing(t *testing.T) {
 	})
 
 	t.Run("an active Lead still sees and manages them", func(t *testing.T) {
-		f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
-		defer delete(f.spy.roles, f.alice.ID)
+		f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
 		_, body, _ := f.get(t, f.alice, f.apolloAgent.ID)
 		assert.True(t, body.Data.CanManage)
 	})
