@@ -423,7 +423,7 @@ func TestUserLinksFromAHubBeforeDelegation(t *testing.T) {
 	installUserIssuer(t, true)
 	tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
 	t.Cleanup(func() { tokenauth.Register(nil) })
-	t.Cleanup(func() { installAgentApps("", nil) })
+	t.Cleanup(func() { installAgentApps(nil, time.Time{}) })
 	agent := &database.App{Name: "Agent", IsActive: true}
 	agent.ID = 20
 	require.NoError(t, db.Create(agent).Error)

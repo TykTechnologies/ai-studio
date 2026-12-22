@@ -2,6 +2,7 @@ package services
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,7 +16,7 @@ import (
 // snapshot replaces it, so a suspension reaches the edge with the sync, and
 // a snapshot without agents leaves none.
 func TestEdgeSync_AgentApps(t *testing.T) {
-	t.Cleanup(func() { installAgentApps("", nil) })
+	t.Cleanup(func() { installAgentApps(nil, time.Time{}) })
 	db := setupToolsSyncTestDB(t)
 	sync := NewEdgeSyncService(db, "")
 	snap := exceptionSnapshot()
@@ -81,7 +82,7 @@ func TestAgentStatusOverlay(t *testing.T) {
 	require.NotEmpty(t, AgentStatusHash())
 
 	// The next snapshot (older than the list) keeps the list's statuses.
-	holdSnapshotAgents(snapshot)
+	installAgentApps(snapshot, time.Unix(1, 0))
 	assert.False(t, InstalledAgents().Agent(10).Usable())
 	assert.True(t, InstalledAgents().Agent(11).Usable())
 

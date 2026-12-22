@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -71,15 +72,16 @@ func TestHubLists_StoredAndLoaded(t *testing.T) {
 		assert.False(t, found)
 		writes, recover := failWrites(t, db)
 		recover()
-		require.NoError(t, l.put(map[string]proto.Message{hubListSuspendedAgents: suspendedList(7, 9)}))
-		require.NoError(t, l.put(map[string]proto.Message{hubListSuspendedAgents: suspendedList(7, 9)}))
+		list := suspendedList(7, 9)
+		require.NoError(t, l.put(map[string]proto.Message{hubListSuspendedAgents: list}))
+		require.NoError(t, l.put(map[string]proto.Message{hubListSuspendedAgents: list}))
 		require.NoError(t, l.put(map[string]proto.Message{hubListAgents: &pb.TokenBindingTable{AgentsSet: true}}))
 		assert.Equal(t, 2, writes(), "an unchanged list is not written again; a row per kind")
 
 		again := newHubLists(db)
 		t.Cleanup(again.close)
 		assert.Equal(t, []uint32{7, 9}, storedSuspended(t, again))
-		require.NoError(t, again.put(map[string]proto.Message{hubListSuspendedAgents: suspendedList(7, 9)}))
+		require.NoError(t, again.put(map[string]proto.Message{hubListSuspendedAgents: list}))
 		assert.Equal(t, 2, writes(), "nor after a restart")
 
 		var row database.HubList
@@ -178,15 +180,18 @@ func TestAgentsRestoredAfterARestart(t *testing.T) {
 
 		snapshot := agentCfg(10, models.AgentStatusActive, "")
 		snapshot.Bindings = spiffe.Bindings
+		older := func() {
+			installAgentApps([]*pb.AgentAppConfig{snapshot, agentCfg(11, models.AgentStatusActive, "")}, time.Unix(1, 0))
+		}
 		for _, order := range []string{"store first", "snapshot first"} {
 			ForgetAgents()
 			if order == "snapshot first" {
-				holdSnapshotAgents([]*pb.AgentAppConfig{snapshot, agentCfg(11, models.AgentStatusActive, "")})
+				older()
 			}
 			again, err := NewTokenBindingStore(db)
 			require.NoError(t, err)
 			t.Cleanup(again.Close)
-			holdSnapshotAgents([]*pb.AgentAppConfig{snapshot, agentCfg(11, models.AgentStatusActive, "")})
+			older()
 			r := InstalledAgents()
 			_, err = r.Resolve(workload("spiffe://x/bot"))
 			var ie *authidentity.Error
@@ -251,17 +256,18 @@ func TestAgentListsNoLongerSent(t *testing.T) {
 		keepLists(t, db)
 		var store *TokenBindingStore
 		var snapshot []*pb.AgentAppConfig
+		var readAt time.Time
 		restart := func() {
 			store = restartEdge(t, db)
-			holdSnapshotAgents(snapshot)
+			installAgentApps(snapshot, readAt) // the stored one, again
 		}
 		apply := func(cfgs ...*pb.AgentAppConfig) {
-			snapshot = cfgs
-			holdSnapshotAgents(cfgs)
+			snapshot, readAt = cfgs, nextHubTime()
+			installAgentApps(snapshot, readAt)
 		}
 		send := func(suspended []uint32, cfgs ...*pb.AgentAppConfig) {
 			t.Helper()
-			require.NoError(t, store.ApplyAgentLists(&pb.TokenBindingTable{Full: true, SuspendedAgentApps: suspended, AgentStatusSet: true, Agents: cfgs, AgentsSet: true}))
+			require.NoError(t, store.ApplyAgentLists(&pb.TokenBindingTable{Full: true, SuspendedAgentApps: suspended, AgentStatusSet: true, Agents: cfgs, AgentsSet: true, ReadAt: timestamppb.New(nextHubTime())}))
 		}
 		onlySuspended := func(ids ...uint32) {
 			t.Helper()
@@ -287,7 +293,7 @@ func TestAgentListsNoLongerSent(t *testing.T) {
 			t.Helper()
 			resetAgents(t)
 			require.NoError(t, db.Where("1 = 1").Delete(&database.HubList{}).Error)
-			snapshot = []*pb.AgentAppConfig{agentCfg(10, active, "", "ten")}
+			snapshot, readAt = []*pb.AgentAppConfig{agentCfg(10, active, "", "ten")}, nextHubTime()
 			restart()
 			var off []uint32
 			if status != active {
@@ -364,6 +370,10 @@ func TestHeldAgentListsWrittenOnce(t *testing.T) {
 	msg.Agents, msg.AgentsSet = []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusSuspended, "")}, true
 	require.NoError(t, store.ApplyAgentLists(msg))
 	require.Equal(t, 2, writes())
+	again := proto.Clone(msg).(*pb.TokenBindingTable)
+	again.ReadAt = timestamppb.New(nextHubTime())
+	require.NoError(t, store.ApplyAgentLists(again))
+	assert.Equal(t, 2, writes(), "the same lists, read again")
 	for range 3 {
 		require.NoError(t, store.ApplyAgentLists(noLists()))
 	}
@@ -384,7 +394,10 @@ func TestUnreadableAgentLists(t *testing.T) {
 		for _, kind := range []string{hubListAgents, hubListSuspendedAgents} {
 			require.NoError(t, db.Create(&database.HubList{Kind: kind, Hash: "x", StoredAt: time.Now(), Data: []byte("damaged")}).Error)
 			store := restartEdge(t, db)
-			holdSnapshotAgents([]*pb.AgentAppConfig{agentCfg(10, models.AgentStatusActive, ""), agentCfg(11, models.AgentStatusSuspended, "")})
+			hold := func() {
+				holdSnapshotAgents([]*pb.AgentAppConfig{agentCfg(10, models.AgentStatusActive, ""), agentCfg(11, models.AgentStatusSuspended, "")})
+			}
+			hold()
 			r := InstalledAgents()
 			assert.True(t, r.Unresolved(10), kind)
 			_, err = r.Resolve(workload("spiffe://x/any"))
@@ -404,16 +417,19 @@ func TestUnreadableAgentLists(t *testing.T) {
 			require.NoError(t, store.ApplyAgentLists(onlySuspended))
 			assert.False(t, InstalledAgents().Unresolved(10), "%s: a control plane that sends only the suspended list", kind)
 			restartEdge(t, db)
+			hold()
 			assert.False(t, InstalledAgents().Unresolved(10), "%s: and the damaged row is replaced", kind)
 
 			require.NoError(t, db.Model(&database.HubList{}).Where("kind = ?", kind).Update("data", []byte("damaged")).Error)
 			store = restartEdge(t, db)
+			hold()
 			require.True(t, InstalledAgents().Unresolved(10), kind)
 			lists := suspendedList()
 			lists.Agents, lists.AgentsSet = []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusActive, "")}, true
 			require.NoError(t, store.ApplyAgentLists(lists))
 			assert.False(t, InstalledAgents().Unresolved(10), kind)
 			restartEdge(t, db)
+			hold()
 			assert.False(t, InstalledAgents().Unresolved(10), "%s: replaced by the control plane's", kind)
 			require.NoError(t, db.Where("1 = 1").Delete(&database.HubList{}).Error)
 		}

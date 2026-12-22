@@ -3194,7 +3194,14 @@ type ConfigurationSnapshot struct {
 	// one: its AGENT_TRACING_EXPORT_USER_ID_MODE, and in hashed mode the key
 	// of its pseudonyms. Absent (a Community Edition hub, mode off, or an
 	// older hub): edges send no user.id. Edges released before it ignore it.
-	SpanUserId    *SpanUserIDPolicy `protobuf:"bytes,27,opt,name=span_user_id,json=spanUserId,proto3" json:"span_user_id,omitempty"`
+	SpanUserId *SpanUserIDPolicy `protobuf:"bytes,27,opt,name=span_user_id,json=spanUserId,proto3" json:"span_user_id,omitempty"`
+	// read_at: the database's clock before the control plane read any of
+	// this. An edge compares it with TokenBindingTable.read_at to tell which
+	// has the newer agents; snapshot_time is the clock of the replica that
+	// took the snapshot, for Apps' creation times. Excluded from the
+	// checksum. Unset when the clock could not be read, and by older control
+	// planes.
+	ReadAt        *timestamppb.Timestamp `protobuf:"bytes,29,opt,name=read_at,json=readAt,proto3" json:"read_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3414,6 +3421,13 @@ func (x *ConfigurationSnapshot) GetAgentApps() []*AgentAppConfig {
 func (x *ConfigurationSnapshot) GetSpanUserId() *SpanUserIDPolicy {
 	if x != nil {
 		return x.SpanUserId
+	}
+	return nil
+}
+
+func (x *ConfigurationSnapshot) GetReadAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ReadAt
 	}
 	return nil
 }
@@ -5170,7 +5184,7 @@ const file_proto_common_proto_rawDesc = "" +
 	"\n" +
 	"project_id\x18\x02 \x01(\rR\tprojectId\x12\x1b\n" +
 	"\tpolicy_id\x18\x03 \x01(\tR\bpolicyId\x12%\n" +
-	"\x0epolicy_version\x18\x04 \x01(\tR\rpolicyVersion\"\xfc\r\n" +
+	"\x0epolicy_version\x18\x04 \x01(\tR\rpolicyVersion\"\xb1\x0e\n" +
 	"\x15ConfigurationSnapshot\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12+\n" +
 	"\x04llms\x18\x02 \x03(\v2\x17.microgateway.LLMConfigR\x04llms\x12+\n" +
@@ -5201,7 +5215,8 @@ const file_proto_common_proto_rawDesc = "" +
 	"\n" +
 	"agent_apps\x18\x1a \x03(\v2\x1c.microgateway.AgentAppConfigR\tagentApps\x12@\n" +
 	"\fspan_user_id\x18\x1b \x01(\v2\x1e.microgateway.SpanUserIDPolicyR\n" +
-	"spanUserId\"\xd5\x01\n" +
+	"spanUserId\x123\n" +
+	"\aread_at\x18\x1d \x01(\v2\x1a.google.protobuf.TimestampR\x06readAt\"\xd5\x01\n" +
 	"\x0eAgentAppConfig\x12\x15\n" +
 	"\x06app_id\x18\x01 \x01(\rR\x05appId\x12\x1d\n" +
 	"\n" +
@@ -5490,22 +5505,23 @@ var file_proto_common_proto_depIdxs = []int32{
 	25, // 64: microgateway.ConfigurationSnapshot.project_settings:type_name -> microgateway.ProjectSettingsConfig
 	23, // 65: microgateway.ConfigurationSnapshot.agent_apps:type_name -> microgateway.AgentAppConfig
 	34, // 66: microgateway.ConfigurationSnapshot.span_user_id:type_name -> microgateway.SpanUserIDPolicy
-	24, // 67: microgateway.AgentAppConfig.bindings:type_name -> microgateway.AgentBindingConfig
-	43, // 68: microgateway.TokenIssuerConfig.additional_claims:type_name -> microgateway.TokenIssuerConfig.AdditionalClaimsEntry
-	44, // 69: microgateway.TokenIssuerConfig.request_headers_encrypted:type_name -> microgateway.TokenIssuerConfig.RequestHeadersEncryptedEntry
-	32, // 70: microgateway.PromptTemplateConfig.parts:type_name -> microgateway.PromptTemplatePart
-	0,  // 71: microgateway.ConfigurationChange.change_type:type_name -> microgateway.ConfigurationChange.ChangeType
-	1,  // 72: microgateway.ConfigurationChange.entity_type:type_name -> microgateway.ConfigurationChange.EntityType
-	46, // 73: microgateway.ConfigurationChange.timestamp:type_name -> google.protobuf.Timestamp
-	2,  // 74: microgateway.HealthStatus.status:type_name -> microgateway.HealthStatus.Status
-	46, // 75: microgateway.HealthStatus.timestamp:type_name -> google.protobuf.Timestamp
-	45, // 76: microgateway.HealthStatus.metrics:type_name -> microgateway.HealthStatus.MetricsEntry
-	39, // 77: microgateway.PluginResourceAssociation.instances:type_name -> microgateway.ResourceInstanceSnapshot
-	78, // [78:78] is the sub-list for method output_type
-	78, // [78:78] is the sub-list for method input_type
-	78, // [78:78] is the sub-list for extension type_name
-	78, // [78:78] is the sub-list for extension extendee
-	0,  // [0:78] is the sub-list for field type_name
+	46, // 67: microgateway.ConfigurationSnapshot.read_at:type_name -> google.protobuf.Timestamp
+	24, // 68: microgateway.AgentAppConfig.bindings:type_name -> microgateway.AgentBindingConfig
+	43, // 69: microgateway.TokenIssuerConfig.additional_claims:type_name -> microgateway.TokenIssuerConfig.AdditionalClaimsEntry
+	44, // 70: microgateway.TokenIssuerConfig.request_headers_encrypted:type_name -> microgateway.TokenIssuerConfig.RequestHeadersEncryptedEntry
+	32, // 71: microgateway.PromptTemplateConfig.parts:type_name -> microgateway.PromptTemplatePart
+	0,  // 72: microgateway.ConfigurationChange.change_type:type_name -> microgateway.ConfigurationChange.ChangeType
+	1,  // 73: microgateway.ConfigurationChange.entity_type:type_name -> microgateway.ConfigurationChange.EntityType
+	46, // 74: microgateway.ConfigurationChange.timestamp:type_name -> google.protobuf.Timestamp
+	2,  // 75: microgateway.HealthStatus.status:type_name -> microgateway.HealthStatus.Status
+	46, // 76: microgateway.HealthStatus.timestamp:type_name -> google.protobuf.Timestamp
+	45, // 77: microgateway.HealthStatus.metrics:type_name -> microgateway.HealthStatus.MetricsEntry
+	39, // 78: microgateway.PluginResourceAssociation.instances:type_name -> microgateway.ResourceInstanceSnapshot
+	79, // [79:79] is the sub-list for method output_type
+	79, // [79:79] is the sub-list for method input_type
+	79, // [79:79] is the sub-list for extension type_name
+	79, // [79:79] is the sub-list for extension extendee
+	0,  // [0:79] is the sub-list for field type_name
 }
 
 func init() { file_proto_common_proto_init() }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -109,6 +110,11 @@ func (l *accessTokenLookup) lookup(tokenHash string) (*database.AccessTokenEdge,
 			log.Error().Err(err).Msg("OAuth access token lookup: storing the token failed")
 			return nil, fmt.Errorf("%w: it could not be stored", errAccessTokenInvalid)
 		}
+		// Revoked while the control plane answered: its answer is older.
+		if revokedTokens.has(tokenHash) {
+			revokedTokens.remove(l.db, []string{tokenHash})
+			return nil, errAccessTokenInvalid
+		}
 		return row, nil
 	})
 	if err != nil {
@@ -195,9 +201,9 @@ func (l *accessTokenLookup) rememberMissing(tokenHash string) {
 }
 
 // OAuthTokensRevokedHandler acts on an oauth.tokens.revoked event from the
-// control plane (eventbridge.OAuthTokensRevokedTopic): the edge deletes the
-// access tokens it holds with those hashes, so a revoked token family
-// stops working here at once. It only ever deletes. A payload that cannot
+// control plane (eventbridge.OAuthTokensRevokedTopic): the edge refuses the
+// access tokens with those hashes at once and deletes the rows it holds
+// (revokedTokens). It only ever takes tokens away. A payload that cannot
 // be read is logged and ignored: the next snapshot, which no longer
 // carries the tokens, removes them, and they expire meanwhile.
 func OAuthTokensRevokedHandler(db *gorm.DB) func(eventbridge.Event) {
@@ -207,12 +213,10 @@ func OAuthTokensRevokedHandler(db *gorm.DB) func(eventbridge.Event) {
 			log.Warn().Err(err).Str("event_id", event.ID).Msg("Ignoring an oauth.tokens.revoked event that cannot be read")
 			return
 		}
-		res := db.Unscoped().Where("token_hash IN ?", revoked.Hashes).Delete(&database.AccessTokenEdge{})
-		if res.Error != nil {
-			log.Error().Err(res.Error).Msg("oauth.tokens.revoked: deleting the revoked access tokens failed; they stay until the next snapshot or their expiry")
-			return
+		for i, h := range revoked.Hashes {
+			revoked.Hashes[i] = strings.ToLower(h) // as edges store and look them up
 		}
-		log.Debug().Int64("deleted", res.RowsAffected).Msg("oauth.tokens.revoked: deleted revoked access tokens")
+		revokedTokens.revoke(db, revoked.Hashes)
 	}
 }
 

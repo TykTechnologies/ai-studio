@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/rs/zerolog/log"
 
@@ -17,6 +18,7 @@ import (
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // Agent Apps on the edge (TAS-84 znqr.12). The snapshot's agent Apps, with
@@ -48,12 +50,16 @@ var installedAgents atomic.Pointer[agentregistry.Registry]
 // tells which Apps are agents all the same: one without an entry is refused
 // as Unresolved, never served as an ordinary App.
 //
+// The control plane may push what it read a while ago, so a snapshot read
+// after a list was is the newer (snapshotAfterLocked): its entries are used
+// before the list's, with its bindings only, and the suspended list
+// reactivates none it has suspended. That list still suspends, whatever the
+// snapshot says: an agent resumed waits for the next list at worst.
+//
 // A control plane that does not send a list (an older one; one that has the
 // namespace unlicensed) clears nothing: the last list is held (pushedHeld;
-// statusSet false), which is stored too, so that a restart answers the same.
-// A held list is no longer kept current, so the newer of it and the snapshot
-// is used: each list has the snapshot it was received over (snapshotID), and
-// another one was applied after it.
+// statusSet false), as old as it was when it was read. That is stored too, so
+// that a restart answers the same.
 var agentState struct {
 	// applyMu is held over a change to the pushed or suspended list and its
 	// write, taken before mu, which is never held over a write: noteSentAgents
@@ -65,40 +71,59 @@ var agentState struct {
 	// pushedHeld: the control plane does not send the list any more, and
 	// pushed is the last one it sent.
 	pushedHeld bool
-	pushedOver string // snapshotID when pushed was received
-	sent       map[uint32]*pb.AgentAppConfig
-	sentOver   string // snapshotID when the last of sent was received
+	pushedAt   time.Time // when the control plane had read pushed (read_at); zero when it did not say
+	sent       map[uint32]sentAgent
+	sentOver   time.Time // snapshotAt when the last of sent came: the edge's clock does not compare
 	snapshot   []*pb.AgentAppConfig
-	snapshotID string // agentSnapshotID; "" before a snapshot is applied
+	snapshotAt time.Time // when the control plane began to read snapshot, like pushedAt
 	// statusSet: the control plane sends the suspended list (when it last
 	// did, after a restart). suspended is the last one either way.
 	statusSet  bool
 	suspended  map[uint32]bool
-	statusOver string // snapshotID when suspended was received
-	statusHash string // tokenbinding.AgentStatusHash of the list; "" when none was sent since the start
+	statusAt   time.Time // when suspended was read, like pushedAt
+	statusHash string    // tokenbinding.AgentStatusHash of the list; "" when none was sent since the start
 	known      map[uint32]bool
 	unchecked  bool
 	lists      *hubLists
 }
 
-// agentSnapshotID tells one snapshot from another: the one an edge applies
-// again after a restart has the ID it had.
-func agentSnapshotID(config *pb.ConfigurationSnapshot) string {
-	return config.Version + "/" + config.Checksum
+// sentAgent is an agent entry that came with its App, and when.
+type sentAgent struct {
+	cfg *pb.AgentAppConfig
+	at  time.Time
 }
 
-// installAgentApps holds the agent Apps of the snapshot id names.
-func installAgentApps(id string, cfgs []*pb.AgentAppConfig) {
+// sentAgentMinAge is how long an entry sent with an App outlives pushed
+// lists without it: such a list may have been read before the App was an
+// agent. The control plane reads a list at most 25 s before it sends it
+// (grpc.tokenBindingsCacheMaxAge); a minute leaves room for the way here.
+// An entry older than that is of an App the control plane has deleted, or
+// moved to another namespace, since.
+const sentAgentMinAge = time.Minute
+
+// installAgentApps holds the agent Apps of a snapshot read at readAt.
+func installAgentApps(cfgs []*pb.AgentAppConfig, readAt time.Time) {
 	agentState.mu.Lock()
 	defer agentState.mu.Unlock()
-	agentState.snapshot, agentState.snapshotID = cfgs, id
+	agentState.snapshot, agentState.snapshotAt = cfgs, readAt
 	rebuildAgentsLocked()
 }
 
-// snapshotAfterLocked reports whether the snapshot held was applied after a
-// list received over the snapshot named over.
-func snapshotAfterLocked(over string) bool {
-	return agentState.snapshotID != "" && agentState.snapshotID != over
+// snapshotAfterLocked reports whether the snapshot was read after a list
+// was, by the control plane's database's clock. Not when either time is
+// missing: the list is used first then.
+func snapshotAfterLocked(readAt time.Time) bool {
+	return !readAt.IsZero() && agentState.snapshotAt.After(readAt)
+}
+
+// readAgainLocked is the time of a list that was read at readAt and is the
+// one held, read at held: still held, so that it is not written again,
+// unless the snapshot is newer than that.
+func readAgainLocked(held, readAt time.Time) time.Time {
+	if held.IsZero() || readAt.IsZero() || snapshotAfterLocked(held) {
+		return readAt
+	}
+	return held
 }
 
 // installAgentLists holds the agent lists of a token binding message, then
@@ -107,7 +132,7 @@ func snapshotAfterLocked(over string) bool {
 // write, which is repeated in the background.
 //
 //   - agents: every agent this edge may serve, so an App it does not list is
-//     no agent (unless it was sent since).
+//     no agent (unless it was sent since, sentAgentMinAge).
 //   - suspended_agent_apps: an agent App listed is refused with
 //     agent_suspended, and one not listed is served, whatever the snapshot
 //     says.
@@ -123,18 +148,22 @@ func installAgentLists(msg *pb.TokenBindingTable) error {
 	st.mu.Lock()
 	switch {
 	case msg.AgentStatusSet:
-		st.suspended = make(map[uint32]bool, len(msg.SuspendedAgentApps))
-		for _, id := range msg.SuspendedAgentApps {
-			st.suspended[id] = true
+		hash, readAt := tokenbinding.AgentStatusHash(msg.SuspendedAgentApps), readTime(msg.ReadAt)
+		if st.statusSet && maps.Equal(st.suspended, idSet(msg.SuspendedAgentApps)) {
+			readAt = readAgainLocked(st.statusAt, readAt)
 		}
-		st.statusSet, st.statusOver, st.statusHash = true, st.snapshotID, tokenbinding.AgentStatusHash(msg.SuspendedAgentApps)
+		st.statusSet, st.suspended, st.statusAt, st.statusHash = true, idSet(msg.SuspendedAgentApps), readAt, hash
 	case msg.Full:
 		st.statusSet, st.statusHash = false, ""
 	}
 	switch {
 	case msg.AgentsSet:
-		holdPushedLocked(msg.Agents)
-		st.pushedOver, st.unchecked = st.snapshotID, false
+		readAt := readTime(msg.ReadAt)
+		if st.pushedHash == tokenbinding.AgentsHash(msg.Agents) {
+			readAt = readAgainLocked(st.pushedAt, readAt)
+		}
+		holdPushedLocked(msg.Agents, readAt)
+		st.unchecked = false
 	case msg.Full:
 		if st.unchecked && msg.AgentStatusSet {
 			// All this control plane sends. An agents list that cannot be
@@ -153,35 +182,64 @@ func installAgentLists(msg *pb.TokenBindingTable) error {
 	rebuildAgentsLocked()
 	lists, rows := st.lists, map[string]proto.Message{}
 	if st.suspended != nil && (msg.AgentStatusSet || msg.Full) {
-		rows[hubListSuspendedAgents] = &pb.TokenBindingTable{SuspendedAgentApps: slices.Sorted(maps.Keys(st.suspended)), AgentStatusSet: st.statusSet, BaseHash: st.statusOver}
+		rows[hubListSuspendedAgents] = &pb.TokenBindingTable{SuspendedAgentApps: slices.Sorted(maps.Keys(st.suspended)), AgentStatusSet: st.statusSet, ReadAt: readAtProto(st.statusAt)}
 	}
 	if st.pushed != nil && (msg.AgentsSet || msg.Full || followed) {
-		rows[hubListAgents] = &pb.TokenBindingTable{Agents: sortedAgents(st.pushed), AgentsSet: !st.pushedHeld, BaseHash: st.pushedOver}
+		rows[hubListAgents] = &pb.TokenBindingTable{Agents: sortedAgents(st.pushed), AgentsSet: !st.pushedHeld, ReadAt: readAtProto(st.pushedAt)}
 	}
 	st.mu.Unlock()
 	return lists.put(rows)
 }
 
-// holdPushedLocked makes cfgs the pushed list.
-func holdPushedLocked(cfgs []*pb.AgentAppConfig) {
+func idSet(ids []uint32) map[uint32]bool {
+	set := make(map[uint32]bool, len(ids))
+	for _, id := range ids {
+		set[id] = true
+	}
+	return set
+}
+
+// readAtProto is t for a stored list, unset when it is not known.
+func readAtProto(t time.Time) *timestamppb.Timestamp {
+	if t.IsZero() {
+		return nil
+	}
+	return timestamppb.New(t)
+}
+
+// holdPushedLocked makes cfgs, read at readAt, the pushed list.
+func holdPushedLocked(cfgs []*pb.AgentAppConfig, readAt time.Time) {
 	st := &agentState
 	st.pushed, st.pushedHash, st.pushedHeld = make(map[uint32]*pb.AgentAppConfig, len(cfgs)), tokenbinding.AgentsHash(cfgs), false
+	st.pushedAt = readAt
 	st.known = make(map[uint32]bool, len(cfgs))
-	listed := false
+	changed := false
 	for _, c := range cfgs {
 		if c == nil {
 			continue
 		}
 		st.pushed[c.AppId], st.known[c.AppId] = c, true
-		if st.sent[c.AppId] != nil {
+		if _, sent := st.sent[c.AppId]; sent {
 			delete(st.sent, c.AppId)
-			listed = true
+			changed = true
 		}
 	}
-	for id := range st.sent {
+	for id, a := range st.sent {
+		if time.Since(a.at) >= sentAgentMinAge {
+			delete(st.sent, id)
+			changed = true
+			continue
+		}
 		st.known[id] = true
 	}
-	if listed {
+	if snapshotAfterLocked(readAt) {
+		for _, c := range st.snapshot {
+			if c != nil {
+				st.known[c.AppId] = true
+			}
+		}
+	}
+	if changed {
 		storeSentLocked()
 	}
 }
@@ -224,7 +282,11 @@ func sortedAgents(m map[uint32]*pb.AgentAppConfig) []*pb.AgentAppConfig {
 // noteSentAgents may run inside the transaction that stores the Apps, which
 // stores that they are agents.
 func storeSentLocked() {
-	agentState.lists.putLater(hubListSentAgents, &pb.TokenBindingTable{Agents: sortedAgents(agentState.sent), AgentsSet: true, BaseHash: agentState.sentOver})
+	cfgs := make(map[uint32]*pb.AgentAppConfig, len(agentState.sent))
+	for id, a := range agentState.sent {
+		cfgs[id] = a.cfg
+	}
+	agentState.lists.putLater(hubListSentAgents, &pb.TokenBindingTable{Agents: sortedAgents(cfgs), AgentsSet: true, ReadAt: readAtProto(agentState.sentOver)})
 }
 
 // restoreAgents starts from the lists stored in lists, which takes the
@@ -250,26 +312,23 @@ func restoreAgents(lists *hubLists) {
 		return nil
 	}
 	known := st.known
-	if msg := read(hubListSentAgents); msg != nil {
-		st.sent = make(map[uint32]*pb.AgentAppConfig, len(msg.Agents))
-		for _, c := range msg.Agents {
-			st.sent[c.AppId] = c
-		}
-		st.sentOver = msg.BaseHash
-	}
 	if msg := read(hubListAgents); msg != nil {
-		holdPushedLocked(msg.Agents)
-		st.pushedOver = msg.BaseHash
+		holdPushedLocked(msg.Agents, readTime(msg.ReadAt))
 		if !msg.AgentsSet {
 			st.pushedHeld, st.pushedHash = true, ""
 		}
 	}
-	if msg := read(hubListSuspendedAgents); msg != nil {
-		st.statusSet, st.statusOver = msg.AgentStatusSet, msg.BaseHash
-		st.suspended = make(map[uint32]bool, len(msg.SuspendedAgentApps))
-		for _, id := range msg.SuspendedAgentApps {
-			st.suspended[id] = true
+	if msg := read(hubListSentAgents); msg != nil {
+		st.sent, st.sentOver = make(map[uint32]sentAgent, len(msg.Agents)), readTime(msg.ReadAt)
+		for _, c := range msg.Agents {
+			// The list has it, unless it is held: sent since then.
+			if st.pushed[c.AppId] == nil || st.pushedHeld {
+				st.sent[c.AppId] = sentAgent{cfg: c, at: time.Now()}
+			}
 		}
+	}
+	if msg := read(hubListSuspendedAgents); msg != nil {
+		st.statusSet, st.statusAt, st.suspended = msg.AgentStatusSet, readTime(msg.ReadAt), idSet(msg.SuspendedAgentApps)
 	}
 	if st.known == nil {
 		st.known = map[uint32]bool{}
@@ -297,17 +356,16 @@ func noteSentAgents(apps ...*pb.AppConfig) {
 	defer st.mu.Unlock()
 	changed, newer := false, snapshotAfterLocked(st.sentOver)
 	for _, app := range apps {
-		if app == nil || app.Agent == nil || st.pushed[app.Id] != nil && !st.pushedHeld ||
-			!newer && proto.Equal(st.sent[app.Id], app.Agent) {
+		if app == nil || app.Agent == nil || st.pushed[app.Id] != nil && !st.pushedHeld {
 			continue
 		}
 		if st.sent == nil {
-			st.sent = map[uint32]*pb.AgentAppConfig{}
+			st.sent = map[uint32]sentAgent{}
 		}
 		if st.known == nil {
 			st.known = map[uint32]bool{}
 		}
-		if !changed && newer {
+		if newer {
 			// sentOver is of them all: those the snapshot has too are older
 			// than it.
 			for _, c := range st.snapshot {
@@ -315,10 +373,13 @@ func noteSentAgents(apps ...*pb.AppConfig) {
 					delete(st.sent, c.AppId)
 				}
 			}
-			st.sentOver = st.snapshotID
+			st.sentOver, newer, changed = st.snapshotAt, false, true
 		}
-		st.sent[app.Id], st.known[app.Id] = app.Agent, true
-		changed = true
+		if st.sentOver.IsZero() {
+			st.sentOver = st.snapshotAt
+		}
+		changed = changed || !st.known[app.Id] || !proto.Equal(st.sent[app.Id].cfg, app.Agent)
+		st.sent[app.Id], st.known[app.Id] = sentAgent{cfg: app.Agent, at: time.Now()}, true
 	}
 	if changed {
 		storeSentLocked()
@@ -409,9 +470,9 @@ func ForgetAgents() {
 	defer st.applyMu.Unlock()
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.pushed, st.pushedHash, st.pushedHeld, st.pushedOver = nil, "", false, ""
-	st.sent, st.sentOver, st.snapshot, st.snapshotID = nil, "", nil, ""
-	st.statusSet, st.suspended, st.statusOver, st.statusHash = false, nil, "", ""
+	st.pushed, st.pushedHash, st.pushedHeld, st.pushedAt = nil, "", false, time.Time{}
+	st.sent, st.sentOver, st.snapshot, st.snapshotAt = nil, time.Time{}, nil, time.Time{}
+	st.statusSet, st.suspended, st.statusAt, st.statusHash = false, nil, time.Time{}, ""
 	st.known, st.unchecked, st.lists = nil, false, nil
 	rebuildAgentsLocked()
 }
@@ -435,27 +496,38 @@ func rebuildAgentsLocked() {
 	}
 	claimed := map[binding]bool{}
 	key := func(b *pb.AgentBindingConfig) binding { return binding{b.Kind, b.TenantId, b.Value, b.IssuerId} }
-	live := st.pushed != nil && !st.pushedHeld
-	// The list is used first while the control plane sends it, and after
-	// that until a snapshot is applied, which is the newer then.
-	listFirst := live || st.pushedHeld && !snapshotAfterLocked(st.pushedOver)
 	inSnapshot := make(map[uint32]*pb.AgentAppConfig, len(st.snapshot))
 	for _, c := range st.snapshot {
 		if c != nil {
 			inSnapshot[c.AppId] = c
 		}
 	}
+	// A newer snapshot's entries come first, with their bindings.
+	newer := snapshotAfterLocked(st.pushedAt)
+	if newer {
+		for _, c := range inSnapshot {
+			for _, b := range c.Bindings {
+				if b != nil {
+					claimed[key(b)] = true
+				}
+			}
+		}
+	}
 	// An App sent since the list is newer than the entry of a held one, and
-	// older than a snapshot applied after it.
+	// older than a snapshot after it.
 	sent := maps.Clone(st.sent)
-	if !live && snapshotAfterLocked(st.sentOver) {
-		maps.DeleteFunc(sent, func(id uint32, _ *pb.AgentAppConfig) bool { return inSnapshot[id] != nil })
+	if (st.pushed == nil || st.pushedHeld) && snapshotAfterLocked(st.sentOver) {
+		maps.DeleteFunc(sent, func(id uint32, _ sentAgent) bool { return inSnapshot[id] != nil })
 	}
 	for id, c := range st.pushed {
-		if !listFirst {
-			break // after the others, below
+		if newer {
+			if inSnapshot[id] != nil {
+				continue // added below
+			}
+			c = proto.Clone(c).(*pb.AgentAppConfig)
+			c.Bindings = slices.DeleteFunc(c.Bindings, func(b *pb.AgentBindingConfig) bool { return b == nil || claimed[key(b)] })
 		}
-		if e := sent[id]; e != nil { // only while the list is held
+		if e := sent[id].cfg; e != nil { // only while the list is held
 			c = proto.Clone(c).(*pb.AgentAppConfig)
 			c.MinAssurance, c.AgentType, c.Name = e.MinAssurance, e.AgentType, e.Name
 			if st.statusSet || c.Status == models.AgentStatusActive {
@@ -477,9 +549,7 @@ func rebuildAgentsLocked() {
 		}
 		out = append(out, c)
 	}
-	// After a restart, a snapshot applied after the suspended list may have
-	// the newer suspension (one the list's write failed for).
-	reactivates := st.statusSet && (st.statusHash != "" || !snapshotAfterLocked(st.statusOver))
+	reactivates := st.statusSet && !snapshotAfterLocked(st.statusAt)
 	// An entry that is not pushed: with the suspended list's status, and
 	// without the bindings a pushed agent has (one moved between agents).
 	add := func(c *pb.AgentAppConfig, bindings []*pb.AgentBindingConfig, mayReactivate bool) {
@@ -490,14 +560,14 @@ func rebuildAgentsLocked() {
 		listed[c.AppId] = true
 		e := &pb.AgentAppConfig{AppId: c.AppId, AgentType: c.AgentType, Status: statusFrom(c.Status, suspended, reactivates && mayReactivate), MinAssurance: c.MinAssurance, Name: c.Name}
 		for _, b := range bindings {
-			if b != nil && !claimed[key(b)] {
+			if b != nil && (newer || !claimed[key(b)]) {
 				e.Bindings = append(e.Bindings, b)
 			}
 		}
 		out = append(out, e)
 	}
-	for id, c := range sent {
-		if !listed[id] {
+	for id, a := range sent {
+		if c := a.cfg; !listed[id] {
 			// Sent without its bindings. Newer than the suspended list, so
 			// a suspension it carries stands.
 			add(c, inSnapshot[id].GetBindings(), false)
@@ -506,29 +576,6 @@ func rebuildAgentsLocked() {
 	for _, c := range st.snapshot {
 		if c != nil && !listed[c.AppId] {
 			add(c, c.Bindings, true)
-		}
-	}
-	if !listFirst {
-		// Last: what the entries above do not have. An agent only the last
-		// list has, and the bindings it adds to one the snapshot has.
-		byID := make(map[uint32]*pb.AgentAppConfig, len(out))
-		for _, c := range out {
-			byID[c.AppId] = c
-			for _, b := range c.Bindings {
-				claimed[key(b)] = true
-			}
-		}
-		for _, c := range sortedAgents(st.pushed) {
-			have := byID[c.AppId]
-			if have == nil {
-				add(c, c.Bindings, true)
-				continue
-			}
-			for _, b := range c.Bindings {
-				if b != nil && !claimed[key(b)] {
-					have.Bindings = append(have.Bindings, b)
-				}
-			}
 		}
 	}
 	build := agentregistry.NewKnowing

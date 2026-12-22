@@ -1,6 +1,7 @@
 package services
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -34,23 +35,29 @@ func agentCfg(id uint32, status, minAssurance string, clients ...string) *pb.Age
 	return c
 }
 
+// hubTime is the database's clock of a test's control plane: each message
+// and snapshot below is read a second after the last.
+var hubTime = time.Unix(1_800_000_000, 0)
+
+func nextHubTime() time.Time {
+	hubTime = hubTime.Add(time.Second)
+	return hubTime
+}
+
 // The messages a control plane sends its agent lists with: one of the two
 // (a delta), and a full table without either.
 func suspendedList(ids ...uint32) *pb.TokenBindingTable {
-	return &pb.TokenBindingTable{SuspendedAgentApps: ids, AgentStatusSet: true}
+	return &pb.TokenBindingTable{SuspendedAgentApps: ids, AgentStatusSet: true, ReadAt: timestamppb.New(nextHubTime())}
 }
 
 func agentsList(cfgs ...*pb.AgentAppConfig) *pb.TokenBindingTable {
-	return &pb.TokenBindingTable{Agents: cfgs, AgentsSet: true}
+	return &pb.TokenBindingTable{Agents: cfgs, AgentsSet: true, ReadAt: timestamppb.New(nextHubTime())}
 }
 
 func noLists() *pb.TokenBindingTable { return &pb.TokenBindingTable{Full: true} }
 
-// holdSnapshotAgents applies a snapshot with cfgs; the same cfgs are the
-// same snapshot, applied again.
-func holdSnapshotAgents(cfgs []*pb.AgentAppConfig) {
-	installAgentApps(tokenbinding.AgentsHash(cfgs), cfgs)
-}
+// holdSnapshotAgents applies a new snapshot with cfgs.
+func holdSnapshotAgents(cfgs []*pb.AgentAppConfig) { installAgentApps(cfgs, nextHubTime()) }
 
 func boundAgent(client string) *agentregistry.Agent {
 	return InstalledAgents().Bound(agentregistry.Key{Kind: models.AppBindingTokenClient, IssuerID: 1, Value: client})
@@ -140,6 +147,179 @@ func TestSentAgentUntilTheTableListsIt(t *testing.T) {
 
 	require.NoError(t, installAgentLists(agentsList()))
 	assert.False(t, InstalledAgents().IsAgent(10), "the table no longer lists it")
+}
+
+// A list without an App that was sent with its entry: read before the App
+// was an agent while the entry is new, and after the App was deleted or
+// moved when it is not.
+func TestSentAgentThePushedListsLeaveOut(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		resetAgents(t)
+		store := restartEdge(t, db)
+		pull := func() {
+			t.Helper()
+			app := pbApp(10, "agent", true)
+			app.Agent = agentCfg(10, models.AgentStatusActive, "jwt")
+			require.NoError(t, storePulledApp(db, app))
+		}
+		age := func(by time.Duration) {
+			agentState.mu.Lock()
+			defer agentState.mu.Unlock()
+			a := agentState.sent[10]
+			require.NotNil(t, a.cfg)
+			a.at = a.at.Add(-by)
+			agentState.sent[10] = a
+		}
+		pull()
+		for range 2 { // two that were on their way
+			require.NoError(t, store.ApplyAgentLists(agentsList()))
+			require.NotNil(t, InstalledAgents().Agent(10))
+			assert.EqualValues(t, "jwt", InstalledAgents().Agent(10).MinAssurance)
+			assert.True(t, agentFlag(t, db, 10))
+		}
+
+		age(sentAgentMinAge)
+		pull() // sent again: as new, though the entry is the same
+		require.NoError(t, store.ApplyAgentLists(agentsList()))
+		assert.NotNil(t, InstalledAgents().Agent(10))
+
+		age(sentAgentMinAge)
+		require.NoError(t, store.ApplyAgentLists(noLists()))
+		assert.NotNil(t, InstalledAgents().Agent(10), "a control plane that sends no list says nothing about it")
+		require.NoError(t, store.ApplyAgentLists(agentsList()))
+		assert.False(t, InstalledAgents().IsAgent(10))
+		assert.False(t, agentFlag(t, db, 10))
+	})
+}
+
+// The same entry sent again (with every credential sync, say) does not
+// rebuild the registry.
+func TestSentAgentAgainUnchanged(t *testing.T) {
+	resetAgents(t)
+	app := func() *pb.AppConfig {
+		return &pb.AppConfig{Id: 10, Agent: agentCfg(10, models.AgentStatusActive, "jwt")}
+	}
+	noteSentAgents(app())
+	before := InstalledAgents()
+	noteSentAgents(app())
+	assert.Same(t, before, InstalledAgents())
+	changed := app()
+	changed.Agent.MinAssurance = "delegated"
+	noteSentAgents(changed)
+	assert.EqualValues(t, "delegated", InstalledAgents().Agent(10).MinAssurance)
+}
+
+// The control plane may push a list it read before the snapshot the edge
+// has: the snapshot is the newer then, whichever came last. The suspended
+// list still suspends, and a list read after the snapshot is used first.
+func TestSnapshotTakenAfterThePushedListWasRead(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		active, suspended := models.AgentStatusActive, models.AgentStatusSuspended
+		read := time.Now().Add(-time.Minute)
+		list := []*pb.AgentAppConfig{
+			agentCfg(10, active, "", "unbound", "moved", "kept"),
+			agentCfg(11, active, ""),
+			agentCfg(12, active, ""),
+			agentCfg(20, active, "jwt", "only-listed", "taken"),
+		}
+		lists := func(at time.Time, suspended ...uint32) *pb.TokenBindingTable {
+			return &pb.TokenBindingTable{SuspendedAgentApps: suspended, AgentStatusSet: true, Agents: list, AgentsSet: true, ReadAt: timestamppb.New(at)}
+		}
+		for _, order := range []string{"list first", "snapshot first"} {
+			for _, newer := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s, snapshot newer %t", order, newer), func(t *testing.T) {
+					resetAgents(t)
+					store := restartEdge(t, db)
+					snap := exceptionSnapshot()
+					snap.Version = t.Name() // applied, not skipped as the last one
+					snap.ReadAt = timestamppb.New(read)
+					if newer {
+						snap.ReadAt = timestamppb.New(read.Add(time.Second))
+					}
+					for _, id := range []uint32{10, 11, 12, 13} {
+						snap.Apps = append(snap.Apps, pbApp(id, "agent", true))
+					}
+					snap.AgentApps = []*pb.AgentAppConfig{
+						agentCfg(10, active, "attested", "kept"),
+						agentCfg(11, suspended, "", "moved", "taken"),
+						agentCfg(12, active, ""),
+						agentCfg(13, active, ""),
+					}
+					steps := []func(){
+						func() {
+							require.NoError(t, store.ApplyAgentLists(lists(read, 12)))
+						},
+						func() { require.NoError(t, NewEdgeSyncService(db, "").SyncConfiguration(snap)) },
+					}
+					if order == "snapshot first" {
+						slices.Reverse(steps)
+					}
+					for _, step := range steps {
+						step()
+					}
+					r := InstalledAgents()
+					assert.False(t, r.Agent(12).Usable(), "the suspended list suspends either way")
+					require.NotNil(t, r.Agent(20))
+					assert.EqualValues(t, 20, boundAgent("only-listed").AppID)
+					require.NotNil(t, r.Agent(13), "an agent only the snapshot has")
+					if !newer {
+						assert.Empty(t, r.Agent(10).MinAssurance)
+						assert.True(t, r.Agent(11).Usable())
+						assert.EqualValues(t, 10, boundAgent("unbound").AppID)
+						assert.EqualValues(t, 10, boundAgent("moved").AppID)
+						return
+					}
+					assert.EqualValues(t, "attested", r.Agent(10).MinAssurance)
+					assert.False(t, r.Agent(11).Usable(), "suspended since the list was read")
+					assert.Nil(t, boundAgent("unbound"))
+					assert.EqualValues(t, 11, boundAgent("moved").AppID)
+					assert.EqualValues(t, 11, boundAgent("taken").AppID)
+					assert.EqualValues(t, 10, boundAgent("kept").AppID)
+					assert.True(t, agentFlag(t, db, 13), "a list from before it was an agent")
+
+					// The next list is the newer again.
+					require.NoError(t, store.ApplyAgentLists(lists(read.Add(2*time.Second))))
+					assert.Empty(t, InstalledAgents().Agent(10).MinAssurance)
+					assert.True(t, InstalledAgents().Agent(12).Usable())
+					assert.EqualValues(t, 10, boundAgent("moved").AppID)
+				})
+			}
+		}
+	})
+}
+
+// The replica that took the snapshot has its clock 5 s ahead: the snapshot
+// still has a binding that a list read after it has not. Only the
+// database's times count, so the binding is gone, and stays gone, though the
+// hub never sends the list again (its hash is the one the edge holds).
+func TestSnapshotFromAReplicaWithItsClockAhead(t *testing.T) {
+	resetAgents(t)
+	db := setupEdgeSyncTestDB(t)
+	store := restartEdge(t, db)
+	now := time.Now()
+	snap := exceptionSnapshot()
+	snap.SnapshotTime, snap.ReadAt = timestamppb.New(now.Add(5*time.Second)), timestamppb.New(now)
+	snap.Apps = []*pb.AppConfig{pbApp(10, "agent", true)}
+	snap.AgentApps = []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusActive, "", "unbound")}
+	require.NoError(t, NewEdgeSyncService(db, "").SyncConfiguration(snap))
+	require.NotNil(t, boundAgent("unbound"))
+
+	list := []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusActive, "")}
+	require.NoError(t, store.ApplyAgentLists(&pb.TokenBindingTable{Agents: list, AgentsSet: true, ReadAt: timestamppb.New(now.Add(time.Second))}))
+	assert.Nil(t, boundAgent("unbound"))
+	assert.Equal(t, tokenbinding.AgentsHash(list), AgentsHash(), "the hub sees no difference")
+	require.NoError(t, store.ApplyAgentLists(&pb.TokenBindingTable{AgentStatusSet: true, ReadAt: timestamppb.New(now.Add(2 * time.Second))})) // what every delta carries
+	snap.Version += "-again"
+	require.NoError(t, NewEdgeSyncService(db, "").SyncConfiguration(snap))
+	assert.Nil(t, boundAgent("unbound"), "the same snapshot delivered again")
+
+	// A time that is missing or the same: the list.
+	for _, at := range []*timestamppb.Timestamp{nil, timestamppb.New(now.Add(time.Second))} {
+		snap.Version += "-again"
+		snap.ReadAt = at
+		require.NoError(t, NewEdgeSyncService(db, "").SyncConfiguration(snap))
+		assert.Nil(t, boundAgent("unbound"), "%v", at)
+	}
 }
 
 func agentFlag(t *testing.T, db *gorm.DB, id uint) bool {

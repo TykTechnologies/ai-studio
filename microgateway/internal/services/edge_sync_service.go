@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
@@ -127,6 +128,15 @@ func snapshotCutoff(config *pb.ConfigurationSnapshot) time.Time {
 // namespace and the global one.
 const namespaceScope = "(namespace = ? OR namespace = '')"
 
+// readTime is a time the control plane read something at, zero when it did
+// not say.
+func readTime(at *timestamppb.Timestamp) time.Time {
+	if at == nil {
+		return time.Time{}
+	}
+	return at.AsTime()
+}
+
 // calculateBudgetPeriod determines the budget period of an App or LLM from
 // its budget_period (unset or unknown is monthly) and budget_start_date.
 // Monthly without a budget_start_date is the calendar month (1st to last
@@ -208,7 +218,7 @@ func (s *EdgeSyncService) SyncConfigurationReport(raw *pb.ConfigurationSnapshot)
 	installRateLimitSettings(config.RateLimitSettings)
 	installTokenAuth(config.TokenIssuers, config.TokenAuthSettings)
 	installProjectSettings(config.ProjectSettings)
-	installAgentApps(agentSnapshotID(raw), config.AgentApps)
+	installAgentApps(config.AgentApps, readTime(config.ReadAt))
 	for _, line := range skipped {
 		log.Error().Str("version", config.Version).Str("namespace", s.namespace).
 			Msg("Configuration entry not applied: " + line)
@@ -339,6 +349,14 @@ func (s *EdgeSyncService) apply(config *pb.ConfigurationSnapshot, beforeCommit f
 	// before this commit. Bump again so no request-path cache keeps an entry
 	// that was read from the pre-sync data in between.
 	database.BumpConfigGeneration()
+	// A snapshot taken before a revocation brings the token back.
+	var revoked []string
+	for _, t := range config.AccessTokens {
+		if revokedTokens.has(t.TokenHash) {
+			revoked = append(revoked, t.TokenHash)
+		}
+	}
+	revokedTokens.remove(s.db, revoked)
 	if ledger := edgeBudgetLedger.Load(); ledger != nil {
 		for _, r := range raised {
 			ledger.Reconcile(r.appID, r.start, r.cost)
