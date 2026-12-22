@@ -20,8 +20,7 @@ func (c *compiler) mcp() {
 		return
 	}
 	if c.locks(m.Section) && m.Allow == nil && m.Deny == nil && m.Required == nil {
-		// Without an allowlist there is nothing the user could widen.
-		c.out.Lock("mcp")
+		c.out.Partial("mcp", nothingSet)
 	}
 	if m.Allow != nil {
 		entries := c.matches("mcp.allow", m.Allow)
@@ -247,16 +246,21 @@ func translate(r permission.Rule, allow bool) (rules []string, problem string) {
 		return []string{tool + "(" + path + ")"}, problem
 
 	default: // permission.MCP
-		if r.Server == "*" {
-			switch {
-			case allow:
-				return nil, "left out, because Claude Code only allows tools of a named server."
-			case r.Tool == "*":
-				return []string{"mcp__*"}, ""
-			}
-			return []string{"mcp__*__" + toolName(r.Tool)}, ""
+		if r.Server == "*" && allow {
+			return nil, "left out, because Claude Code only allows tools of a named server."
 		}
-		return []string{"mcp__" + toolName(r.Server) + "__" + toolName(r.Tool)}, ""
+		server, tool := toolName(r.Server), toolName(r.Tool)
+		if server != r.Server || tool != r.Tool {
+			// https://code.claude.com/docs/en/permissions#mcp
+			if allow {
+				return nil, fmt.Sprintf("left out, because Claude Code reads the dot as _ and would also allow mcp:%s/%s. If that is meant, write it so.", server, tool)
+			}
+			problem = fmt.Sprintf("applies to more than it says: Claude Code reads the dot as _, so mcp:%s/%s matches too.", server, tool)
+		}
+		if server == "*" && tool == "*" {
+			return []string{"mcp__*"}, problem
+		}
+		return []string{"mcp__" + server + "__" + tool}, problem
 	}
 }
 
