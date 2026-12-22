@@ -19,7 +19,13 @@ const (
 	// maxPendingAgentTypes bounds the sightings held between two writes.
 	// Names come from request headers.
 	maxPendingAgentTypes = 1000
-	// fullLogInterval is how often a full list is logged.
+	// maxSightingAge is how old a record can be for its time to count. Edges
+	// hold back records for a day unless configured otherwise. It is well below
+	// models.DiscoveredAgentTypeRetention, so that a type is not dropped for
+	// an edge's wrong clock as soon as it is listed.
+	maxSightingAge = 7 * 24 * time.Hour
+	// fullLogInterval is how often a full list is logged, and how often
+	// sightings there was no room for.
 	fullLogInterval = time.Hour
 )
 
@@ -34,13 +40,16 @@ var agentTypesFlush = 10 * time.Second
 type agentTypes struct {
 	db *gorm.DB
 
-	mu       sync.Mutex
+	loading sync.Mutex // held while rules are read; taken before mu
+
+	mu       sync.Mutex // never held during a query
 	rules    map[string]agentVersionRule
 	loadedAt time.Time
 	pending  map[agentTypeKey]*models.AgentTypeSighting
-	dropped  int // names there was no room for in pending
+	dropped  int64 // calls of names there was no room for in pending
 
-	fullLogged time.Time // the last warning about a full list; flush only
+	// The last warnings about a full list and about dropped calls; flush only.
+	fullLogged, droppedLogged time.Time
 }
 
 type agentVersionRule struct {
@@ -96,26 +105,44 @@ func (a *agentTypes) lookup(rec *models.LLMChatRecord) (id string, rule agentVer
 }
 
 // catalog is the version rule of every type in the catalog, at most
-// agentTypesTTL old, or older while the database cannot be read. The map is
-// never changed.
+// agentTypesTTL old, or older while it is being read or cannot be. Only the
+// first read is waited for. The map is never changed.
 func (a *agentTypes) catalog() map[string]agentVersionRule {
+	rules, fresh := a.cached()
+	if fresh {
+		return rules
+	}
+	if rules == nil {
+		a.loading.Lock()
+	} else if !a.loading.TryLock() {
+		return rules
+	}
+	defer a.loading.Unlock()
+	if rules, fresh = a.cached(); fresh { // read in the meantime
+		return rules
+	}
+	var rows []models.CatalogAgentType
+	err := a.db.Select("id", "min_version", "blocked_versions").Find(&rows).Error
+	if err != nil {
+		logger.Warnf("Could not read the agent types; agent versions may not be flagged: %s", sanitizeError(err))
+	} else {
+		rules = make(map[string]agentVersionRule, len(rows))
+		for _, t := range rows {
+			rules[t.ID] = agentVersionRule{min: t.MinVersion, blocked: t.BlockedVersions}
+		}
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !a.loadedAt.IsZero() && time.Since(a.loadedAt) < agentTypesTTL {
-		return a.rules
-	}
-	a.loadedAt = time.Now()
-	var rows []models.CatalogAgentType
-	if err := a.db.Select("id", "min_version", "blocked_versions").Find(&rows).Error; err != nil {
-		logger.Warnf("Could not read the agent types; agent versions may not be flagged: %s", sanitizeError(err))
-		return a.rules
-	}
-	rules := make(map[string]agentVersionRule, len(rows))
-	for _, t := range rows {
-		rules[t.ID] = agentVersionRule{min: t.MinVersion, blocked: t.BlockedVersions}
-	}
-	a.rules = rules
+	a.rules, a.loadedAt = rules, time.Now() // after an error too: not tried for every record
 	return rules
+}
+
+// cached is what catalog last read; fresh is false when it is to be read
+// again.
+func (a *agentTypes) cached() (rules map[string]agentVersionRule, fresh bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.rules, !a.loadedAt.IsZero() && time.Since(a.loadedAt) < agentTypesTTL
 }
 
 // note remembers the agent types of stored records until the next write.
@@ -126,7 +153,8 @@ func (a *agentTypes) note(records ...*models.LLMChatRecord) {
 			continue
 		}
 		at := rec.TimeStamp.UTC()
-		if at.IsZero() || at.After(now) { // an edge's clock
+		// An edge's clock, or no time at all, which arrives as 1970.
+		if at.After(now) || at.Before(now.Add(-maxSightingAge)) {
 			at = now
 		}
 		s := models.AgentTypeSighting{Requests: 1, FirstSeen: at, LastSeen: at}
@@ -136,6 +164,11 @@ func (a *agentTypes) note(records ...*models.LLMChatRecord) {
 			// Only a declared id can be one nobody set up. A registry or
 			// token id is the administrator's.
 			if rec.AgentTypeSource == string(authidentity.AgentTypeDeclared) {
+				// It becomes a name in the catalog. An edge's record was not
+				// checked as a request's header is.
+				if t, ok := authidentity.ParseAgentType(rec.AgentTypeID); !ok || t.ID != rec.AgentTypeID {
+					continue
+				}
 				s.ID, _, s.Known = a.lookup(rec)
 				s.Name = rec.AgentTypeID
 			}
@@ -163,7 +196,7 @@ func (a *agentTypes) add(s models.AgentTypeSighting) {
 	p := a.pending[key]
 	if p == nil {
 		if len(a.pending) >= maxPendingAgentTypes {
-			a.dropped++
+			a.dropped += s.Requests
 			return
 		}
 		a.pending[key] = &s
@@ -204,14 +237,21 @@ func (a *agentTypes) flush(h *DatabaseHandler) {
 			a.add(s)
 		}
 	}
-	if n := len(notListed) + dropped; n > 0 {
+	// Both can go on until someone acts; the metrics have every one.
+	if n := len(notListed); n > 0 {
 		metrics.RecordAgentTypesNotListed(h.ctx, n)
-		// The list stays full until someone acts; the metric has every one.
-		if time.Since(a.fullLogged) < fullLogInterval {
-			return
+		if time.Since(a.fullLogged) >= fullLogInterval {
+			a.fullLogged = time.Now()
+			logger.Log.Warn().Strs("agent_types", notListed[:min(n, 20)]).Int("count", n).Int("limit", models.MaxDiscoveredAgentTypes).
+				Msg("Unknown agent types seen but not listed: the list of discovered agent types is full")
 		}
-		a.fullLogged = time.Now()
-		logger.Log.Warn().Strs("agent_types", notListed[:min(len(notListed), 20)]).Int("count", n).Int("limit", models.MaxDiscoveredAgentTypes).
-			Msg("Unknown agent types seen but not listed: the list of discovered agent types is full")
+	}
+	if dropped > 0 {
+		metrics.RecordAgentTypeCallsDropped(h.ctx, dropped)
+		if time.Since(a.droppedLogged) >= fullLogInterval {
+			a.droppedLogged = time.Now()
+			logger.Log.Warn().Int64("calls", dropped).Int("limit", maxPendingAgentTypes).
+				Msg("Calls left out of the agent type catalog: too many different agent types since the last write")
+		}
 	}
 }

@@ -3,13 +3,18 @@ package analytics
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
@@ -164,7 +169,7 @@ func TestAgentTypes_PendingIsBounded(t *testing.T) {
 	}
 	a.note(clientRecord("a0/1.0"))
 	assert.Len(t, a.pending, maxPendingAgentTypes)
-	assert.Equal(t, 5, a.dropped)
+	assert.EqualValues(t, 5, a.dropped)
 	assert.EqualValues(t, 2, a.pending[agentTypeKey{"a0", false}].Requests)
 }
 
@@ -222,4 +227,155 @@ func TestAgentTypes_DeclaredIDMatchesThePromotedType(t *testing.T) {
 	var n int64
 	require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("id = ?", "my_agent_x").Pluck("request_count", &n).Error)
 	assert.EqualValues(t, 2, n)
+}
+
+// A declared type's name is held to the rule of the request header, also when
+// an edge sent it.
+func TestAgentTypes_DeclaredNameIsChecked(t *testing.T) {
+	h, db := agentTypesHandler(t)
+	b := testEdgeBatch("k1")
+	b.ChatRecords = nil
+	for _, id := range []string{"evil\nline", "evil\x1b[31mred", "<b>evil</b>", "Evil", " evil", "evil/1.0", strings.Repeat("e", 65), "good-cli.x"} {
+		b.ChatRecords = append(b.ChatRecords, agentRecord(id, "", authidentity.AgentTypeDeclared))
+	}
+	stored, err := h.RecordEdgeBatch(context.Background(), b)
+	require.NoError(t, err)
+	require.True(t, stored)
+	h.agentTypes.flush(h)
+	var names []string
+	require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("status = ?", models.AgentTypeStatusDiscovered).Pluck("name", &names).Error)
+	assert.Equal(t, []string{"good-cli.x"}, names)
+}
+
+// The time of an edge's record counts only when it is plausible: not one
+// without a time (1970) or from a clock that is far behind.
+func TestAgentTypes_ImplausibleTimeIsNow(t *testing.T) {
+	now := time.Now().UTC()
+	for name, tc := range map[string]struct {
+		at   time.Time
+		kept bool
+	}{
+		"unset":     {time.Unix(0, 0), false},
+		"zero":      {time.Time{}, false},
+		"too old":   {now.Add(-maxSightingAge - time.Hour), false},
+		"held back": {now.Add(-maxSightingAge + time.Hour), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, db := agentTypesHandler(t)
+			known, fresh := agentRecord(models.AgentTypeCodex, "", authidentity.AgentTypeDetected), clientRecord("acme/1.0")
+			known.TimeStamp, fresh.TimeStamp = tc.at, tc.at
+			h.agentTypes.note(known, fresh)
+			h.agentTypes.flush(h)
+			want := now
+			if tc.kept {
+				want = tc.at
+			}
+			for _, id := range []string{models.AgentTypeCodex, "acme"} {
+				var got models.CatalogAgentType
+				require.NoError(t, db.Where("id = ?", id).Take(&got).Error)
+				require.NotNil(t, got.FirstSeenAt, id)
+				require.NotNil(t, got.LastSeenAt, id)
+				assert.WithinDuration(t, want, *got.FirstSeenAt, time.Minute, id)
+				assert.WithinDuration(t, want, *got.LastSeenAt, time.Minute, id)
+			}
+		})
+	}
+}
+
+// A full catalog and a full list of what waits to be written are reported
+// apart.
+func TestAgentTypes_FullListAndDroppedCallsAreReportedApart(t *testing.T) {
+	metrics.Init()
+	const notListed, dropped = "aistudio_agent_types_not_listed_total", "aistudio_agent_type_calls_dropped_total"
+	count := func(name string) int {
+		m := regexp.MustCompile(`(?m)^` + name + `(?:\{[^}]*\})? (\S+)$`).FindStringSubmatch(scrapeMetrics(t))
+		if m == nil {
+			return 0
+		}
+		n, err := strconv.ParseFloat(m[1], 64)
+		require.NoError(t, err)
+		return int(n)
+	}
+	h, _ := agentTypesHandler(t)
+	listedBefore, droppedBefore := count(notListed), count(dropped)
+
+	h.agentTypes.add(models.AgentTypeSighting{ID: "acme", Name: "acme", Requests: 1, FirstSeen: time.Now(), LastSeen: time.Now()})
+	h.agentTypes.dropped = 3
+	h.agentTypes.flush(h)
+	assert.Equal(t, 0, count(notListed)-listedBefore, "the catalog has room")
+	assert.Equal(t, 3, count(dropped)-droppedBefore)
+	assert.True(t, h.agentTypes.fullLogged.IsZero())
+	assert.False(t, h.agentTypes.droppedLogged.IsZero())
+
+	for i := range models.MaxDiscoveredAgentTypes + 1 { // acme is listed already
+		h.agentTypes.note(clientRecord(fmt.Sprintf("a%d/1.0", i)))
+	}
+	h.agentTypes.flush(h)
+	assert.Equal(t, 2, count(notListed)-listedBefore)
+	assert.Equal(t, 3, count(dropped)-droppedBefore)
+	assert.False(t, h.agentTypes.fullLogged.IsZero())
+}
+
+// While the version rules are read again, records are noted and flagged with
+// the ones there are. Only the first read is waited for.
+func TestAgentTypes_SlowReloadHoldsUpNobody(t *testing.T) {
+	h, db := agentTypesHandler(t)
+	a := h.agentTypes
+	var reads atomic.Int32
+	started, release := make(chan struct{}, 10), make(chan struct{})
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:slow", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*[]models.CatalogAgentType); ok {
+			reads.Add(1)
+			started <- struct{}{}
+			<-release
+		}
+	}))
+	let := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(let)
+	within := func(done <-chan map[string]agentVersionRule) map[string]agentVersionRule {
+		t.Helper()
+		select {
+		case rules := <-done:
+			return rules
+		case <-time.After(5 * time.Second):
+			require.Fail(t, "held up by the read")
+			return nil
+		}
+	}
+	read := func() <-chan map[string]agentVersionRule {
+		done := make(chan map[string]agentVersionRule, 1)
+		go func() { done <- a.catalog() }()
+		return done
+	}
+
+	// The first read: a second caller waits for it and does not read itself.
+	first := read()
+	<-started
+	second := read()
+	select {
+	case <-second:
+		require.Fail(t, "answered without any rules")
+	case <-time.After(50 * time.Millisecond):
+	}
+	release <- struct{}{}
+	assert.Contains(t, within(first), models.AgentTypeCodex)
+	assert.Contains(t, within(second), models.AgentTypeCodex)
+	assert.EqualValues(t, 1, reads.Load())
+
+	// A later one.
+	a.mu.Lock()
+	a.loadedAt = time.Now().Add(-2 * agentTypesTTL)
+	a.mu.Unlock()
+	reload := read()
+	<-started
+	assert.Contains(t, within(read()), models.AgentTypeCodex)
+	noted := make(chan map[string]agentVersionRule)
+	go func() {
+		a.note(agentRecord("acme-cli", "", authidentity.AgentTypeDeclared))
+		close(noted)
+	}()
+	within(noted)
+	assert.EqualValues(t, 2, reads.Load())
+	let()
+	assert.Contains(t, within(reload), models.AgentTypeCodex)
 }

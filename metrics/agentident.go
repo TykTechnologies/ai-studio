@@ -20,6 +20,7 @@ var agentTokensTotal otelmetric.Int64Counter
 
 // Agent types seen in traffic that did not fit in the catalog.
 var agentTypesNotListedTotal otelmetric.Int64Counter
+var agentTypeCallsDroppedTotal otelmetric.Int64Counter
 
 func initAgentIdent(meter failSoftMeter) {
 	agentHeadersInvalidTotal, _ = meter.Int64Counter("aistudio_agent_headers_invalid_total",
@@ -33,6 +34,9 @@ func initAgentIdent(meter failSoftMeter) {
 	)
 	agentTypesNotListedTotal, _ = meter.Int64Counter("aistudio_agent_types_not_listed_total",
 		otelmetric.WithDescription("Unknown agent types seen in traffic that were not listed as discovered because the list is full"),
+	)
+	agentTypeCallsDroppedTotal, _ = meter.Int64Counter("aistudio_agent_type_calls_dropped_total",
+		otelmetric.WithDescription("Calls left out of the agent type catalog because too many different agent types were seen between two writes; their usage is recorded"),
 	)
 }
 
@@ -98,4 +102,13 @@ func RecordAgentTypesNotListed(ctx context.Context, types int) {
 		return
 	}
 	agentTypesNotListedTotal.Add(ctx, int64(types))
+}
+
+// RecordAgentTypeCallsDropped counts calls the agent type catalog does not
+// have, because there was no room to hold them until the next write.
+func RecordAgentTypeCallsDropped(ctx context.Context, calls int64) {
+	if !initialized.Load() || calls == 0 {
+		return
+	}
+	agentTypeCallsDroppedTotal.Add(ctx, calls)
 }
