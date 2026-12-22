@@ -3,9 +3,10 @@ package proxy
 import (
 	"encoding/json"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -52,6 +53,8 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 		responsesSSE("response.output_item.done", `"sequence_number":6,"item":{"type":"function_call","id":"f1","call_id":"c1","name":"send","arguments":"{\"b\":\"EXFIL\"}"}`)
 	completed := responsesSSE("response.completed", responsesCompleted)
 	failed := responsesSSE("response.failed", responsesFailure)
+	upstreamError := responsesSSE("error", `"sequence_number":3,"code":"server_error","message":"upstream broke"`)
+	preamble := strings.Repeat(responsesSSE("response.queued", `"sequence_number":0,"response":{"id":"resp_other","note":"response.created"}`), 4)
 	unterminated := func(s string) string { return strings.TrimSuffix(s, "\n\n") }
 	atEnd := forbiddenResponseGuardrail()
 	atEnd.Config["stream"] = map[string]any{"evaluate_every_chars": 100000}
@@ -63,28 +66,38 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 		blocked   bool // the gateway's message is sent, and recorded
 		final     bool // the failed response is sent
 		policy    bool // the error event says not to try again
+		// seq is the failed response's sequence number: one more than the
+		// highest of the upstream's events. It is 0 for a block in
+		// mid-stream, where that depends on how much was read by then.
+		seq int
 	}{
-		{"text, after text", created + text("safe ") + text("FORBIDDEN") + completed, forbiddenResponseGuardrail(), true, true, true, true},
-		{"text, first", created + text("FORBIDDEN") + completed, forbiddenResponseGuardrail(), false, true, true, true},
-		{"text, not announced", text("FORBIDDEN") + completed, forbiddenResponseGuardrail(), false, true, true, true},
-		{"text at the end, stream cut", created + text("safe ") + text("FORBIDDEN"), atEnd, true, true, true, true},
-		{"text at the end, end not sent", created + text("safe ") + text("FORBIDDEN") + unterminated(completed), atEnd, true, true, true, true},
-		{"call, after text", created + text("safe ") + call + completed, streamCallGuardrail(true), true, true, true, true},
-		{"call, alone", created + call + completed, streamCallGuardrail(true), false, true, true, true},
-		{"call, stream cut", created + text("safe ") + call, streamCallGuardrail(true), true, true, true, true},
-		{"unreadable event", created + text("safe ") + "data: {oops\n\n" + completed, forbiddenResponseGuardrail(), true, true, true, true},
-		{"an answer with nothing to read", created + completed, forbiddenResponseGuardrail(), false, true, true, true},
-		{"the same, last event unterminated", created + unterminated(completed), forbiddenResponseGuardrail(), false, true, true, true},
+		{"text, after text", created + text("safe ") + text("FORBIDDEN") + completed, forbiddenResponseGuardrail(), true, true, true, true, 0},
+		{"text, first", created + text("FORBIDDEN") + completed, forbiddenResponseGuardrail(), false, true, true, true, 0},
+		{"text, not announced", text("FORBIDDEN") + completed, forbiddenResponseGuardrail(), false, true, true, true, 0},
+		{"text at the end, stream cut", created + text("safe ") + text("FORBIDDEN"), atEnd, true, true, true, true, 5},
+		{"text at the end, end not sent", created + text("safe ") + text("FORBIDDEN") + unterminated(completed), atEnd, true, true, true, true, 10},
+		{"call, after text", created + text("safe ") + call + completed, streamCallGuardrail(true), true, true, true, true, 0},
+		{"call, alone", created + call + completed, streamCallGuardrail(true), false, true, true, true, 0},
+		{"call, stream cut", created + text("safe ") + call, streamCallGuardrail(true), true, true, true, true, 0},
+		{"unreadable event", created + text("safe ") + "data: {oops\n\n" + completed, forbiddenResponseGuardrail(), true, true, true, true, 0},
+		{"unreadable last event", created + "data: {oops", forbiddenResponseGuardrail(), false, true, true, true, 1},
+		{"unreadable last event, after text", created + text("safe ") + "data: {oops", forbiddenResponseGuardrail(), true, true, true, true, 5},
+		{"unreadable last event, after the end", created + completed + "data: {oops", forbiddenResponseGuardrail(), false, true, true, true, 10},
+		{"unreadable last event, end sent", created + text("safe ") + completed + "data: {oops", forbiddenResponseGuardrail(), true, true, false, true, 0},
+		{"announced late", preamble + created + text("safe ") + text("FORBIDDEN"), atEnd, true, true, true, true, 5},
+		{"an answer with nothing to read", created + completed, forbiddenResponseGuardrail(), false, true, true, true, 10},
+		{"the same, last event unterminated", created + unterminated(completed), forbiddenResponseGuardrail(), false, true, true, true, 10},
 
-		{"upstream failed, nothing read", created + failed, forbiddenResponseGuardrail(), false, true, false, false},
-		{"upstream error event", created + responsesSSE("error", `"sequence_number":3,"code":"server_error","message":"upstream broke"`), forbiddenResponseGuardrail(), false, true, false, false},
-		{"upstream cut, nothing read", created, forbiddenResponseGuardrail(), false, true, false, false},
-		{"upstream sent nothing", ": hello\n\n", forbiddenResponseGuardrail(), false, true, false, false},
-		{"text at the end, end sent", created + text("safe ") + text("FORBIDDEN") + completed, atEnd, true, true, false, true},
-		{"text at the end, upstream failed", created + text("safe ") + text("FORBIDDEN") + failed, atEnd, true, true, false, true},
-		{"upstream cut after text", created + text("safe "), forbiddenResponseGuardrail(), true, false, false, false},
-		{"upstream failed after text", created + text("safe ") + failed, forbiddenResponseGuardrail(), true, false, false, false},
-		{"no block", created + text("safe ") + completed, forbiddenResponseGuardrail(), true, false, false, false},
+		{"upstream failed, nothing read", created + failed, forbiddenResponseGuardrail(), false, true, false, false, 0},
+		{"upstream error event", created + upstreamError, forbiddenResponseGuardrail(), false, true, false, false, 0},
+		{"upstream cut, nothing read", created, forbiddenResponseGuardrail(), false, true, false, false, 0},
+		{"upstream sent nothing", ": hello\n\n", forbiddenResponseGuardrail(), false, true, false, false, 0},
+		{"text at the end, end sent", created + text("safe ") + text("FORBIDDEN") + completed, atEnd, true, true, false, true, 0},
+		{"text at the end, upstream failed", created + text("safe ") + text("FORBIDDEN") + failed, atEnd, true, true, false, true, 0},
+		{"text at the end, upstream error event", created + text("safe ") + text("FORBIDDEN") + upstreamError, atEnd, true, true, false, true, 0},
+		{"upstream cut after text", created + text("safe "), forbiddenResponseGuardrail(), true, false, false, false, 0},
+		{"upstream failed after text", created + text("safe ") + failed, forbiddenResponseGuardrail(), true, false, false, false, 0},
+		{"no block", created + text("safe ") + completed, forbiddenResponseGuardrail(), true, false, false, false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
@@ -103,17 +116,7 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 				assert.NotContains(t, body, "FORBIDDEN")
 			}
 			assert.NotContains(t, body, "EXFIL")
-			// Events are written in the background: wait for the one, then a
-			// little longer for a second.
-			events := func() (n int64) {
-				require.NoError(t, h.db.Model(&models.ComplianceEvent{}).Count(&n).Error)
-				return n
-			}
-			if tc.blocked {
-				require.Eventually(t, func() bool { return events() > 0 }, 10*time.Second, 10*time.Millisecond)
-			}
-			time.Sleep(50 * time.Millisecond)
-			assert.Equal(t, map[bool]int64{true: 1}[tc.blocked], events())
+			assert.Equal(t, map[bool]int64{true: 1}[tc.blocked], h.complianceEvents())
 			assert.Equal(t, tc.final, strings.Contains(body, responsesFinalCode), body)
 
 			end := sseData(t, body, "response.failed")
@@ -125,7 +128,7 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 				assert.NotContains(t, body, "Response blocked by filter")
 				return
 			}
-			errEvent := sseData(t, body, "error")
+			errEvent := sseData(t, strings.Replace(body, upstreamError, "", 1), "error")
 			require.NotNil(t, errEvent, body)
 			msg := errEvent["message"].(string)
 			assert.True(t, strings.HasPrefix(msg, "Response blocked by filter: "), msg)
@@ -143,7 +146,15 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 			require.NotNil(t, end, body)
 			assert.Greater(t, strings.Index(body, "event: response.failed"), strings.Index(body, "event: error"))
 			assert.True(t, strings.HasSuffix(body, "}\n\n"))
-			assert.Greater(t, end["sequence_number"].(float64), float64(0))
+			if tc.seq > 0 {
+				assert.InDelta(t, tc.seq, end["sequence_number"], 0)
+			} else {
+				for _, m := range regexp.MustCompile(`"sequence_number":(\d+)`).FindAllStringSubmatch(body[:strings.Index(body, "event: error")], -1) {
+					n, err := strconv.Atoi(m[1])
+					require.NoError(t, err)
+					assert.Greater(t, end["sequence_number"], float64(n))
+				}
+			}
 			r := end["response"].(map[string]any)
 			for k := range r {
 				assert.Contains(t, []string{"id", "object", "created_at", "model", "status", "output", "error"}, k)
