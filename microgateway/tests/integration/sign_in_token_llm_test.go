@@ -167,6 +167,7 @@ func TestEdge_ClaudeCodeSignInPath(t *testing.T) {
 	}))
 	t.Cleanup(vendor.Close)
 
+	signInToken := fmt.Sprintf("mcpat_%064x", time.Now().UnixNano())
 	var db *gorm.DB
 	var appID uint
 	clientID := models.SignInClientID(models.AgentTypeClaudeCode)
@@ -219,6 +220,7 @@ func TestEdge_SignInPathReadsOnce(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","content":[],"stop_reason":"end_turn","usage":{"input_tokens":6,"output_tokens":5}}`))
 	}))
 	t.Cleanup(vendor.Close)
+	signInToken := fmt.Sprintf("mcpat_%064x", time.Now().UnixNano())
 	var mu sync.Mutex
 	reads := map[string]int{}
 	clientID := models.SignInClientID(models.AgentTypeClaudeCode)

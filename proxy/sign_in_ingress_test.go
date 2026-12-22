@@ -422,3 +422,23 @@ func TestSignInIngress_ChangedBearerIsLookedUp(t *testing.T) {
 	}
 	assert.Len(t, h.primaryVendor.calls(), 2)
 }
+
+// So is its App: a replaced token of another App is served for that App,
+// never for the one the ingress read.
+func TestSignInIngress_ChangedBearerOfAnotherApp(t *testing.T) {
+	t.Parallel()
+	h := ingressHarness(t, nil)
+	token, _ := h.issueSignInToken()
+	other := &models.App{Name: "Other", UserID: h.app.UserID, IsActive: true}
+	require.NoError(t, h.db.Create(other).Error)
+	require.NoError(t, other.AddLLM(h.db, h.fallback))
+	replacement, at := h.issueSignInToken()
+	require.NoError(t, h.db.Model(at).Update("app_id", other.ID).Error)
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{PreAuth: func(_ http.ResponseWriter, r *http.Request) bool {
+		r.Header.Set("Authorization", "Bearer "+replacement)
+		return false
+	}})
+	resp, body := h.post(claudeMessages, claudeBody("claude-opus-5-5"), signInBearer(token)...)
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "the other App does not hold the routed LLM: %s", body)
+	assert.Empty(t, h.primaryVendor.calls())
+}
