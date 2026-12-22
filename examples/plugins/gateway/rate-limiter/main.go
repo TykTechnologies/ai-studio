@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"sync"
 	"time"
 
@@ -77,6 +78,12 @@ func (p *RateLimiterPlugin) Initialize(_ plugin_sdk.Context, cfg map[string]stri
 	for i, r := range c.Rules {
 		if r.LimitType == ratelimit.LimitTokens {
 			return fmt.Errorf("rule %d (%q): token rules are not part of this example", i+1, r.Name)
+		}
+		// HandlePostAuth does not set these, so such a rule would never apply.
+		for _, dim := range []string{ratelimit.DimIdentityUserID, ratelimit.DimAgentType} {
+			if _, match := r.Match[dim]; match || slices.Contains(r.Dimensions, dim) {
+				return fmt.Errorf("rule %d (%q): %s rules are not part of this example", i+1, r.Name, dim)
+			}
 		}
 	}
 	if err := ratelimit.ValidateRules(c.Rules); err != nil {
