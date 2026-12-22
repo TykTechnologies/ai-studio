@@ -8245,10 +8245,11 @@ definitions:
         type: string
       actor_verification:
         description: |-
-          ActorVerification and OnBehalfOfVerification are how the actor and
-          OnBehalfOf of a gateway's refusal were established: "verified",
-          "asserted" (named by an agent allowed to) or "declared" (the caller's
-          word, unchecked: not a fact). Empty on every other record.
+          ActorVerification and SubjectVerification are how the actor and
+          OnBehalfOf were established: "verified", "asserted" (named by an agent
+          allowed to), "declared" (the caller's word, unchecked: not a fact) or
+          "none" (the record names no such identity). Empty where it was not
+          recorded, as on rows from before the columns.
         type: string
       auth_method:
         description: |-
@@ -8279,7 +8280,7 @@ definitions:
           provider gave it. Never a token or a claim set. Both columns are
           indexed outside AutoMigrate (ConcurrentIndexes).
         type: string
-      on_behalf_of_verification:
+      subject_verification:
         type: string
       req_id:
         type: string

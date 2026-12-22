@@ -390,7 +390,7 @@ const (
 	//     (nullable) and agent_type_mismatch_action (defaulted). Additive;
 	//     older code ignores them. 79 is allocated to TAS-84 (znqr.49).
 	// 81: audit_records gains actor_type, on_behalf_of and how each was
-	//     established (actor_verification, on_behalf_of_verification) (nullable,
+	//     established (actor_verification, subject_verification) (nullable,
 	//     additive; TAS-119, midsommar-clean-znqr.18), with
 	//     idx_audit_actor_type_time and idx_audit_on_behalf_of_time
 	//     (models.ConcurrentIndexes), and proxy_logs, llm_chat_records and

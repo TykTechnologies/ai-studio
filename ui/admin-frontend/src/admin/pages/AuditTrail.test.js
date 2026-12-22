@@ -172,6 +172,7 @@ describe("AuditTrail", () => {
     expect(screen.getByText("gpt-4-turbo")).toBeInTheDocument();
     expect(screen.getAllByText("[REDACTED]").length).toBe(2);
     expect(screen.getByText("req-1")).toBeInTheDocument();
+    expect(screen.getAllByText("Not recorded")).toHaveLength(2); // actor and subject verification
     expect(await screen.findByText("Request")).toBeInTheDocument();
   });
 
@@ -197,14 +198,15 @@ describe("AuditTrail", () => {
     mockApi();
     const base = { ...records[0], user: "", user_id: 0, method: "SYSTEM" };
     const rows = [
-      { ...base, id: 3, action: "Identity assurance denied", user_name: "coder bot", actor_type: "agent", on_behalf_of: "00u-alice", actor_verification: "verified", on_behalf_of_verification: "verified" },
-      { ...base, id: 6, action: "Identity assurance denied", user_name: "says bot", actor_type: "agent", on_behalf_of: "says-bob", actor_verification: "declared", on_behalf_of_verification: "asserted" },
+      { ...base, id: 3, action: "Identity assurance denied", user_name: "coder bot", actor_type: "agent", on_behalf_of: "00u-alice", actor_verification: "verified", subject_verification: "verified" },
+      { ...base, id: 6, action: "Identity assurance denied", user_name: "says bot", actor_type: "agent", on_behalf_of: "says-bob", actor_verification: "declared", subject_verification: "asserted" },
       { ...base, id: 4, action: "Agent suspended" },
+      { ...records[0], id: 7, actor_type: "user", actor_verification: "verified", subject_verification: "none" },
       { ...base, id: 5, action: "Login", method: "POST" },
     ];
     const impl = apiClient.get.getMockImplementation();
     apiClient.get.mockImplementation((url) =>
-      url === "/audit/records" ? Promise.resolve({ data: { records: rows, total: 4 } }) : impl(url)
+      url === "/audit/records" ? Promise.resolve({ data: { records: rows, total: 5 } }) : impl(url)
     );
     renderPage();
 
@@ -216,6 +218,11 @@ describe("AuditTrail", () => {
     const stated = within(screen.getByTestId("audit-row-6"));
     expect(stated.getByText("(declared, not verified)")).toBeInTheDocument();
     expect(stated.getByText("(asserted by the agent)")).toBeInTheDocument();
+    // An administrator's action, and a record from before verification was.
+    for (const id of [7, 4]) {
+      const row = within(screen.getByTestId(`audit-row-${id}`));
+      expect(row.queryByText(/declared|asserted|\(none\)|verified/i)).not.toBeInTheDocument();
+    }
     expect(within(screen.getByTestId("audit-row-4")).getByText("not recorded")).toBeInTheDocument();
     expect(within(screen.getByTestId("audit-row-5")).getByText("anonymous")).toBeInTheDocument();
 

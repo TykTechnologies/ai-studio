@@ -67,12 +67,13 @@ type AuditRecord struct {
 	// provider gave it. Never a token or a claim set. Both columns are
 	// indexed outside AutoMigrate (ConcurrentIndexes).
 	OnBehalfOf string `gorm:"size:255" json:"on_behalf_of,omitempty"`
-	// ActorVerification and OnBehalfOfVerification are how the actor and
-	// OnBehalfOf of a gateway's refusal were established: "verified",
-	// "asserted" (named by an agent allowed to) or "declared" (the caller's
-	// word, unchecked: not a fact). Empty on every other record.
-	ActorVerification      string `gorm:"size:16" json:"actor_verification,omitempty"`
-	OnBehalfOfVerification string `gorm:"size:16" json:"on_behalf_of_verification,omitempty"`
+	// ActorVerification and SubjectVerification are how the actor and
+	// OnBehalfOf were established: "verified", "asserted" (named by an agent
+	// allowed to), "declared" (the caller's word, unchecked: not a fact) or
+	// "none" (the record names no such identity). Empty where it was not
+	// recorded, as on rows from before the columns.
+	ActorVerification   string `gorm:"size:16" json:"actor_verification,omitempty"`
+	SubjectVerification string `gorm:"size:16" json:"subject_verification,omitempty"`
 
 	// What happened
 	Action string `gorm:"size:128;index:idx_audit_action" json:"action"`

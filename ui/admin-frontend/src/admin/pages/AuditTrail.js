@@ -187,9 +187,9 @@ const RecordDetails = ({ record, full }) => {
           value={rec.auth_method === "api_key" ? "API key" : rec.auth_method === "session" ? "Browser session" : ""}
         />
         <Detail label="Actor type" value={actorTypeLabel(rec.actor_type)} />
-        <Detail label="Actor identity" value={verificationLabel(rec.actor_verification)} />
+        <Detail label="Actor verification" value={verificationLabel(rec.actor_verification)} />
         <Detail label="On behalf of" value={rec.on_behalf_of} />
-        <Detail label="On behalf of identity" value={verificationLabel(rec.on_behalf_of_verification)} />
+        <Detail label="Subject verification" value={verificationLabel(rec.subject_verification)} />
         <Detail label="User agent" value={rec.user_agent} />
         <Detail label="Duration" value={rec.duration_ms !== undefined ? `${rec.duration_ms} ms` : ""} />
         {rec.error && (
@@ -230,18 +230,20 @@ const RecordDetails = ({ record, full }) => {
   );
 };
 
-// How a gateway established an identity it refused. A declared one is the
-// caller's word, so it is marked wherever the name is shown.
+// How a record's actor and subject were established. A declared one is the
+// caller's word, so it is marked wherever the name is shown. Older records
+// do not say.
 const VERIFICATION_LABELS = {
   verified: "Verified",
   asserted: "Asserted by the agent",
   declared: "Declared, not verified",
+  none: "None",
 };
 
-const verificationLabel = (v) => VERIFICATION_LABELS[v] || v || "";
+const verificationLabel = (v) => VERIFICATION_LABELS[v] || v || "Not recorded";
 
 const Unverified = ({ verification }) =>
-  verification && verification !== "verified" ? (
+  verification === "asserted" || verification === "declared" ? (
     <Typography component="span" variant="caption" color="warning.main">
       ({verificationLabel(verification).toLowerCase()})
     </Typography>
@@ -267,7 +269,7 @@ const Actor = ({ rec }) => {
       </Box>
       {rec.on_behalf_of && (
         <Typography variant="caption" color="text.secondary" display="block">
-          on behalf of {rec.on_behalf_of} <Unverified verification={rec.on_behalf_of_verification} />
+          on behalf of {rec.on_behalf_of} <Unverified verification={rec.subject_verification} />
         </Typography>
       )}
     </>

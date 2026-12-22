@@ -465,7 +465,7 @@ TABLE audit_records
   column `actor_type` text
   column `on_behalf_of` text
   column `actor_verification` text
-  column `on_behalf_of_verification` text
+  column `subject_verification` text
   column `action` text
   column `method` text
   column `url` text

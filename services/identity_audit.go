@@ -65,6 +65,9 @@ func (s *Service) auditAgentStatus(ctx context.Context, appID uint, previous, st
 		Status:       200,
 		ResourceType: "agent",
 		ResourceID:   id,
+
+		ActorVerification:   string(authidentity.VerificationNone),
+		SubjectVerification: string(authidentity.VerificationNone),
 	}
 	if rec.RequestID == "" {
 		rec.RequestID = fmt.Sprintf("agent-status-%d-%d", appID, now.UnixNano())
@@ -87,13 +90,13 @@ func (s *Service) auditAgentStatus(ctx context.Context, appID uint, previous, st
 	}
 }
 
-// setAuditUser makes the user the record's actor. One that cannot be read
-// is recorded by id alone.
+// setAuditUser makes the user, who is signed in, the record's actor. One
+// that cannot be read is recorded by id alone.
 func setAuditUser(db *gorm.DB, rec *models.AuditRecord, userID uint) {
 	if userID == 0 {
 		return
 	}
-	rec.UserID = userID
+	rec.UserID, rec.ActorVerification = userID, string(authidentity.VerificationVerified)
 	var u models.User
 	if err := db.Select("id", "email", "name", "account_type").First(&u, userID).Error; err != nil {
 		return
@@ -173,6 +176,9 @@ func (s *IdentityDenialRecorder) RecordIdentityDenial(ctx context.Context, d ide
 		Route:     "gateway/identity-denial",
 		Status:    authidentity.NewError(d.Code, "").Status(),
 		Error:     d.Code,
+
+		ActorVerification:   string(authidentity.VerificationNone),
+		SubjectVerification: string(authidentity.VerificationNone),
 	}
 	if rec.RequestID == "" {
 		rec.RequestID = fmt.Sprintf("identity-denial-%d-%d", d.AppID, now.UnixNano())
@@ -223,7 +229,7 @@ func (s *IdentityDenialRecorder) RecordIdentityDenial(ctx context.Context, d ide
 		rec.OnBehalfOf = subject
 	}
 	if rec.OnBehalfOf != "" {
-		rec.OnBehalfOfVerification = auditVerification(d.SubjectVerification)
+		rec.SubjectVerification = auditVerification(d.SubjectVerification)
 		if d.SubjectIssuer != "" {
 			facts["on_behalf_of_issuer"] = models.BoundTraceIdentity(d.SubjectIssuer)
 		}

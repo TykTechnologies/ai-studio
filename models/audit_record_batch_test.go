@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -74,5 +75,18 @@ func TestAuditRecords_RefusedRowCostsNoOther(t *testing.T) {
 		err := rs.CreateBatch(db, 3)
 		require.ErrorContains(t, err, "1 of 5 audit records not stored")
 		assert.ElementsMatch(t, []string{"stored", "0", "2", "3", "4"}, storedAuditIDs(t, db))
+	})
+}
+
+// A row from before the columns does not say how its actor was established.
+func TestAuditRecords_RowsFromBeforeVerification(t *testing.T) {
+	forEachAuditDB(t, func(t *testing.T, db *gorm.DB) {
+		require.NoError(t, AuditRecords{{RequestID: "old", UserEmail: "admin@example.com"}}.CreateBatch(db, 100))
+		require.NoError(t, db.Exec("UPDATE audit_records SET actor_verification = NULL, subject_verification = NULL").Error)
+		var got AuditRecord
+		require.NoError(t, db.First(&got).Error)
+		b, err := json.Marshal(got)
+		require.NoError(t, err)
+		assert.NotContains(t, string(b), "verification")
 	})
 }

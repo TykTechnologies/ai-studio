@@ -49777,7 +49777,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "actor_verification": {
-                    "description": "ActorVerification and OnBehalfOfVerification are how the actor and\nOnBehalfOf of a gateway's refusal were established: \"verified\",\n\"asserted\" (named by an agent allowed to) or \"declared\" (the caller's\nword, unchecked: not a fact). Empty on every other record.",
+                    "description": "ActorVerification and SubjectVerification are how the actor and\nOnBehalfOf were established: \"verified\", \"asserted\" (named by an agent\nallowed to), \"declared\" (the caller's word, unchecked: not a fact) or\n\"none\" (the record names no such identity). Empty where it was not\nrecorded, as on rows from before the columns.",
                     "type": "string"
                 },
                 "auth_method": {
@@ -49808,7 +49808,7 @@ const docTemplate = `{
                     "description": "OnBehalfOf is the subject an agent acted for, by the id its identity\nprovider gave it. Never a token or a claim set. Both columns are\nindexed outside AutoMigrate (ConcurrentIndexes).",
                     "type": "string"
                 },
-                "on_behalf_of_verification": {
+                "subject_verification": {
                     "type": "string"
                 },
                 "req_id": {
