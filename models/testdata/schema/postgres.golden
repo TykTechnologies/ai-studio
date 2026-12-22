@@ -3192,6 +3192,14 @@ TABLE user_notice_dismissals
   column user_id bigint(int8) nullable=NO precision=64 scale=0
   column key character varying(varchar) nullable=NO len=255
   column dismissed_at timestamp with time zone(timestamptz) nullable=NO
+TABLE user_token_groups
+  constraint user_token_groups_pkey PRIMARY KEY (user_id)
+  index CREATE UNIQUE INDEX user_token_groups_pkey ON user_token_groups USING btree (user_id)
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column issuer_id bigint(int8) nullable=NO precision=64 scale=0
+  column groups text(text) nullable=NO
+  column issued_at bigint(int8) nullable=NO precision=64 scale=0
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE users
   constraint users_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_users_account_type ON users USING btree (account_type)

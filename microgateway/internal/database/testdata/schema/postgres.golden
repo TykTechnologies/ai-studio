@@ -644,6 +644,7 @@ TABLE token_user_links
   column has_member_app boolean(bool) nullable=NO default=false
   column entitlements text(text) nullable=NO default=''::text
   column entitlements_set boolean(bool) nullable=NO default=false
+  column groups text(text) nullable=NO default=''::text
 TABLE tool_filters
   constraint tool_filters_pkey PRIMARY KEY (tool_id, filter_id)
   index CREATE UNIQUE INDEX tool_filters_pkey ON tool_filters USING btree (tool_id, filter_id)

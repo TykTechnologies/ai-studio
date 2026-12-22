@@ -594,6 +594,7 @@ TABLE token_user_links
   column `has_member_app` numeric NOT NULL DEFAULT false
   column `entitlements` text NOT NULL DEFAULT ""
   column `entitlements_set` numeric NOT NULL DEFAULT false
+  column `groups` text NOT NULL DEFAULT ""
   constraint PRIMARY KEY (`issuer_id`,`subject`)
   autoindex origin=pk unique=1 (issuer_id, subject)
 TABLE tool_filters
