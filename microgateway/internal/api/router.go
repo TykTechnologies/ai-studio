@@ -658,8 +658,10 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 					if errors.As(res.Err, &ie) {
 						// The refusing check names the App when it knows it
 						// (a suspended agent's JWT-SVID has it only there).
+						// On a copy: a refusal may be shared between requests.
 						if ie.AppID == 0 {
-							ie.ForApp(res.AppID)
+							bound := *ie
+							ie = bound.ForApp(res.AppID)
 						}
 						if refusalWarnings.Allow(fmt.Sprintf("%s/%d/%d", ie.Code, route.PluginID, ie.AppID)) {
 							log.Warn().Str("code", ie.Code).Str("reason", ie.Detail).Str("issuer", res.IssuerSlug).Str("client_id", res.ClientID).

@@ -146,6 +146,7 @@ func TestPluginEndpoint_TokenIdentityRefusal(t *testing.T) {
 			issuer := "ep-refusal-" + tc.name
 			sink := &endpointSink{}
 			agenttrace.SetSink(sink)
+			refusal := authidentity.NewError(tc.code, "test").ForApp(tc.errAppID)
 			pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 37, PluginName: "tok-ref", RequireAuth: true}}
 			router := gin.New()
 			mgmt := &tracedAppManagement{tracing: tc.tracing}
@@ -154,7 +155,7 @@ func TestPluginEndpoint_TokenIdentityRefusal(t *testing.T) {
 				Services:      &services.ServiceContainer{Management: mgmt},
 				TokenAuth: func(*http.Request, proxy.AuthTarget, string) proxy.TokenAuthResult {
 					return proxy.TokenAuthResult{Outcome: proxy.TokenAuthRefused, AppID: tc.appID, IssuerSlug: issuer,
-						Identity: who, Reason: tc.reason, Err: authidentity.NewError(tc.code, "test").ForApp(tc.errAppID)}
+						Identity: who, Reason: tc.reason, Err: refusal}
 				},
 			}))
 			req := httptest.NewRequest(http.MethodGet, "/plugins/tok-ref/things", nil)
@@ -164,6 +165,7 @@ func TestPluginEndpoint_TokenIdentityRefusal(t *testing.T) {
 			require.Equal(t, tc.status, rr.Code, rr.Body.String())
 			assert.JSONEq(t, `{"error":"`+tc.code+`"}`, rr.Body.String())
 			assert.Nil(t, pm.got)
+			assert.Equal(t, tc.errAppID, refusal.AppID, "a refusal may be shared between requests: not changed")
 
 			var refusals []*agenttrace.Event
 			for _, ev := range sink.events {
