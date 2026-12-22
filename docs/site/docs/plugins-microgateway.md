@@ -60,6 +60,8 @@ Executes **after** authentication. Most common capability for gateway plugins. U
 
 **Working Example**: [`examples/plugins/gateway/request_enricher/`](../../../examples/plugins/gateway/request_enricher/)
 
+**`X-Tyk-Project` is not sent to post-auth plugins.** On the Microgateway, the request a post-auth plugin receives leaves out the client's `X-Tyk-Project` header, however it is spelled. The gateway checks that header against the App's project only after the post-auth plugins run, so at that point the code is unchecked. The plugin context identifies the App (`ctx.AppID`) but does not carry its project; a plugin that relied on the header should key on the App ID instead. The header stays on the request, and the gateway checks it as before ([Which project a request is charged to](./projects-members.md#which-project-a-request-is-charged-to)). If a plugin returns an `X-Tyk-Project` header of its own, that value replaces the client's and is the one the gateway checks: a code that does not match the App's project is refused with `403 project_mismatch`.
+
 ### 4. ResponseHandler
 
 **Interface**: `ResponseHandler`
