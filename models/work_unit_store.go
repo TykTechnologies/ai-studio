@@ -41,9 +41,9 @@ func SessionKeyOf(rec *LLMChatRecord) (key SessionKey, ok bool) {
 type SessionBatch struct {
 	units   map[SessionKey]*WorkUnit
 	parents map[SessionKey]string
-	// whole is the units of the batch this one was split from, nil for one
-	// that was not.
-	whole map[SessionKey]*WorkUnit
+	// elsewhere is the units of parents whose own calls are in another part of
+	// the batch this one was split from. That part may be stored already.
+	elsewhere map[SessionKey]*WorkUnit
 }
 
 // Len is the number of sessions in b.
@@ -89,6 +89,18 @@ func (b *SessionBatch) Merge(newer *SessionBatch) {
 	for key, u := range newer.units {
 		b.merge(key, u, newer.parents[key])
 	}
+	for key, u := range newer.elsewhere {
+		if b.elsewhere[key] == nil {
+			b.setElsewhere(key, u)
+		}
+	}
+}
+
+func (b *SessionBatch) setElsewhere(key SessionKey, u *WorkUnit) {
+	if b.elsewhere == nil {
+		b.elsewhere = map[SessionKey]*WorkUnit{}
+	}
+	b.elsewhere[key] = u
 }
 
 // merge is extendWorkUnit for units that are not stored yet: the times widen,
@@ -126,15 +138,22 @@ func (b *SessionBatch) merge(key SessionKey, u *WorkUnit, parent string) {
 // written. A batch still knows the parents that are in another one, so they
 // can be recorded in any order. b must not be changed afterwards.
 func (b *SessionBatch) Split(n int) []*SessionBatch {
-	whole := b.whole
-	if whole == nil {
-		whole = b.units
-	}
 	var out []*SessionBatch
 	for keys := range slices.Chunk(sortedSessionKeys(b.units), n) {
-		part := &SessionBatch{whole: whole}
+		part := &SessionBatch{}
 		for _, k := range keys {
 			part.merge(k, b.units[k], b.parents[k])
+		}
+		for _, k := range keys {
+			parent := k
+			if parent.SessionID = b.parents[k]; parent.SessionID == "" || part.Has(parent) {
+				continue
+			}
+			if u := b.units[parent]; u != nil {
+				part.setElsewhere(parent, u)
+			} else if u := b.elsewhere[parent]; u != nil {
+				part.setElsewhere(parent, u)
+			}
 		}
 		out = append(out, part)
 	}
@@ -183,7 +202,7 @@ func (b *SessionBatch) Record(db *gorm.DB) error {
 		if parentKey.SessionID = b.parents[k]; parentKey.SessionID == "" {
 			continue
 		}
-		if own := b.whole[parentKey]; units[parentKey] == nil && own != nil {
+		if own := b.elsewhere[parentKey]; units[parentKey] == nil && own != nil {
 			row := *own
 			units[parentKey] = &row
 		}
@@ -265,9 +284,17 @@ func linkSessionParents(db *gorm.DB, keys []SessionKey, parents map[SessionKey]s
 		return nil
 	}
 	var wanted []SessionKey
+	named := map[SessionKey]bool{} // siblings have the same parent
 	for _, k := range keys {
-		if p := parents[k]; p != "" {
-			wanted = append(wanted, k, SessionKey{AppID: k.AppID, UserID: k.UserID, SessionID: p})
+		p := parents[k]
+		if p == "" {
+			continue
+		}
+		for _, w := range [...]SessionKey{k, {AppID: k.AppID, UserID: k.UserID, SessionID: p}} {
+			if !named[w] {
+				named[w] = true
+				wanted = append(wanted, w)
+			}
 		}
 	}
 	stored, err := storedSessions(db, wanted)
@@ -301,17 +328,18 @@ func linkSessionParents(db *gorm.DB, keys []SessionKey, parents map[SessionKey]s
 	for _, id := range up {
 		isParent[id] = true
 	}
-	links = slices.DeleteFunc(links, func(l link) bool {
+	var safe []link
+	for _, l := range links {
 		// Only a session with children can close a loop. Checking that first
 		// spares most links the climb.
 		if l.child == l.parent || isParent[l.child] && closesLoop(up, l.child, l.parent) {
-			return true
+			continue
 		}
 		up[l.child], isParent[l.parent] = l.parent, true
-		return false
-	})
+		safe = append(safe, l)
+	}
 
-	for chunk := range slices.Chunk(links, sessionChunk) {
+	for chunk := range slices.Chunk(safe, sessionChunk) {
 		var set strings.Builder
 		var args []any
 		ids := make([]uint, len(chunk))

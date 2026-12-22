@@ -318,6 +318,98 @@ func TestSessions_StatementTimeout_Postgres(t *testing.T) {
 	assert.Equal(t, 2, lostSessions(t)-before)
 }
 
+// With a database too slow for any write, a pass ends after a few timeouts. The
+// next one goes on with smaller writes, so that one slow session is found.
+func TestSessions_TimeoutsAPass_Postgres(t *testing.T) {
+	metrics.Init()
+	db := postgresSchemaDB(t)
+	require.NoError(t, db.AutoMigrate(&models.WorkUnit{}))
+	slowSessions(t, db)
+	before := lostSessions(t)
+	var slow, rest []string
+	for _, id := range numbered(sessionWriteSize) {
+		slow, rest = append(slow, "slow-"+id), append(rest, "t-"+id)
+	}
+	h, writes := queued(db, slow...), sessionWrites(t, db)
+	// The writes are of 500, 250, 125; 63, 32, 16; 8, 4, 2; 1 sessions.
+	for _, want := range []struct{ writes, left int }{{3, 500}, {3, 500}, {3, 500}, {1, 499}} {
+		left, err := h.writeQueued(context.Background())
+		require.Error(t, err)
+		assert.Equal(t, want.writes, writes())
+		assert.Equal(t, want.left, left)
+	}
+	assert.Equal(t, 1, lostSessions(t)-before)
+	assert.Zero(t, h.sessions.size, "full size again")
+
+	// One slow session, written before the others.
+	h = queued(db, append(rest, "slow")...)
+	for passes, left := 0, 1; left > 0; passes++ {
+		require.Less(t, passes, 5)
+		left, _ = h.writeQueued(context.Background())
+	}
+	assert.Equal(t, 2, lostSessions(t)-before)
+	assert.Equal(t, rest, storedSessionIDs(t, db))
+}
+
+// Sessions queued during the last write, by an edge's batch for example, are
+// written as well while there is time.
+func TestSessions_QueuedDuringTheLastWrite_Postgres(t *testing.T) {
+	metrics.Init()
+	forEachSessionDB(t, func(t *testing.T, db *gorm.DB) {
+		h := edgeBatchHandler(t, db)
+		before := lostSessions(t)
+		late := sync.OnceFunc(func() { h.queueSessions([]*models.LLMChatRecord{sessionRecord("b")}) })
+		require.NoError(t, db.Callback().Create().Before("gorm:create").Register("late", func(tx *gorm.DB) {
+			if tx.Statement.Table == "work_units" && h.ctx.Err() != nil {
+				late()
+			}
+		}))
+		h.queueSessions([]*models.LLMChatRecord{sessionRecord("a")})
+		h.Stop()
+		assert.Equal(t, []string{"a", "b"}, storedSessionIDs(t, db))
+		assert.Zero(t, lostSessions(t)-before)
+	})
+}
+
+// A write that the handler's end interrupts is no failure to warn about.
+func TestSessions_NoWarningWhenStopped_Postgres(t *testing.T) {
+	var logged syncBuilder
+	was := logger.Log.Logger()
+	logger.Use(zerolog.New(&logged))
+	t.Cleanup(func() { logger.Use(was) })
+	forEachSessionDB(t, func(t *testing.T, db *gorm.DB) {
+		h := edgeBatchHandler(t, db)
+		stopWithin(t, h, time.Minute, 2*time.Minute)
+		unlock := lockSessions(t, db)
+		h.queueSessions([]*models.LLMChatRecord{sessionRecord("a")})
+		waitForWriter(t, h)
+		stopped := make(chan struct{})
+		go func() { h.Stop(); close(stopped) }()
+		<-h.ctx.Done()
+		unlock()
+		<-stopped
+		assert.EqualValues(t, 1, countSessions(t, db))
+	})
+	assert.NotContains(t, logged.String(), "trying again")
+}
+
+type syncBuilder struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuilder) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuilder) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
 // However many sessions are refused, a pass ends after some failed writes and
 // the next goes on.
 func TestSessions_ManyRefused_Postgres(t *testing.T) {

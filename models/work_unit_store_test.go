@@ -441,6 +441,58 @@ func TestSessionBatch_SplitKeepsParents_Postgres(t *testing.T) {
 	})
 }
 
+// A part that is written again later, merged with what came in since, still
+// knows its parent's own values. The first ones stored are never replaced, but
+// an empty one would be filled from the child.
+func TestSessionBatch_MergeKeepsParents_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		project := uint(7)
+		calls := func(user uint) *models.SessionBatch {
+			child, parent := sessionCall(1, user, "a", "z", 5), sessionCall(1, user, "z", "", 10)
+			child.ProjectID = &project
+			parent.AgentTypeID, parent.AgentTypeVersion = "", ""
+			b := &models.SessionBatch{}
+			b.Add(child, parent)
+			return b
+		}
+		require.NoError(t, calls(2).Record(db))
+		for user, first := range map[uint]int{3: 0, 4: 1} { // the part that is stored at once
+			parts := calls(user).Split(1)
+			require.Len(t, parts, 2)
+			require.NoError(t, parts[first].Record(db))
+			var left, since models.SessionBatch
+			left.Merge(parts[1-first])
+			since.Add(sessionCall(1, user, "later", "", 30))
+			left.Merge(&since)
+			for _, p := range left.Split(1) {
+				require.NoError(t, p.Record(db))
+			}
+		}
+		want := sessionUnit(t, db, 1, 2, "z")
+		assert.Empty(t, want.AgentType)
+		for user := uint(3); user <= 4; user++ {
+			got := sessionUnit(t, db, 1, user, "z")
+			assert.Equal(t, want.AgentType+want.AgentTypeVersion, got.AgentType+got.AgentTypeVersion, "user %d", user)
+			assert.Equal(t, want.ProjectID, got.ProjectID, "user %d", user)
+			assert.True(t, want.StartedAt.Equal(got.StartedAt))
+			require.NotNil(t, got.EndedAt)
+			assert.True(t, want.EndedAt.Equal(*got.EndedAt))
+			assert.Equal(t, got.ID, *sessionUnit(t, db, 1, user, "a").ParentID)
+		}
+	})
+}
+
+// A parent of many sub-agents is looked up once.
+func TestRecordSessions_NamesAParentOnce_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		var named []int
+		require.NoError(t, db.Callback().Query().After("gorm:query").Register("vars", func(tx *gorm.DB) { named = append(named, len(tx.Statement.Vars)-3) }))
+		require.NoError(t, models.RecordSessions(db, []*models.LLMChatRecord{
+			sessionCall(1, 2, "a", "z", 0), sessionCall(1, 2, "b", "z", 0), sessionCall(1, 2, "c", "z", 0)}))
+		assert.Equal(t, []int{4}, named)
+	})
+}
+
 // Many users have the same session ids. Only the sessions of the batch are
 // read, not every combination of its Apps, users and ids.
 func TestRecordSessions_ReadsOnlyItsSessions_Postgres(t *testing.T) {

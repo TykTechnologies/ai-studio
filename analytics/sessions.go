@@ -27,6 +27,9 @@ const (
 	// maxFailedSessionWrites is how many writes of one pass may fail before it
 	// ends. Finding one refused session among sessionWriteSize takes ten.
 	maxFailedSessionWrites = 40
+	// maxTimedOutSessionWrites is how many of them may be statement timeouts,
+	// which can take long. The next pass goes on with smaller writes.
+	maxTimedOutSessionWrites = 3
 	// sessionFlushTime is how long a handler goes on writing sessions once it
 	// is stopped, and sessionFlushGrace how long after that it waits for a
 	// write to return. Together they are less than stopWait.
@@ -50,7 +53,9 @@ type sessionQueue struct {
 	closed    bool  // nothing is written any more
 	refusing  bool  // a warning about refused sessions was logged
 
-	failing bool // a warning about failed writes was logged; the session writer's own
+	// The session writer's own.
+	failing bool // a warning about failed writes was logged
+	size    int  // of the next pass's writes after timeouts, 0 for sessionWriteSize
 }
 
 // queueSessions leaves the sessions of stored records to the session writer.
@@ -100,19 +105,21 @@ func (q *sessionQueue) done(n int) {
 }
 
 // putBack ends a write that take began. left is the sessions to be written
-// again, because of err.
-func (q *sessionQueue) putBack(left *models.SessionBatch, err error) {
+// again, because of err. It returns how many now wait, those queued in the
+// meantime included.
+func (q *sessionQueue) putBack(left *models.SessionBatch, err error) (waiting int) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.writing, q.unwritten, q.err = models.SessionBatch{}, 0, err
 	if q.closed {
-		return // they are counted as lost already
+		return 0 // they are counted as lost already
 	}
 	if left.Len() == 0 {
 		q.refusing = false
 	}
 	left.Merge(&q.pending)
 	q.pending = *left
+	return q.pending.Len()
 }
 
 // drop gives up the sessions being written and, with all, those waiting too,
@@ -179,11 +186,14 @@ func (h *DatabaseHandler) sessionWorker() {
 			return
 		case <-t.C:
 		}
-		failed, err := h.writeQueued(h.ctx)
-		if failed > 0 && !h.sessions.failing {
-			logger.Log.Warn().Str("error", sanitizeError(err)).Int("sessions", failed).Msg("Agent sessions not recorded yet; trying again")
+		waiting, err := h.writeQueued(h.ctx)
+		if h.ctx.Err() != nil {
+			return // flushSessions goes on
 		}
-		h.sessions.failing = failed > 0
+		if err != nil && !h.sessions.failing {
+			logger.Log.Warn().Str("error", sanitizeError(err)).Int("sessions", waiting).Msg("Agent sessions not recorded yet; trying again")
+		}
+		h.sessions.failing = err != nil
 	}
 }
 
@@ -195,7 +205,7 @@ func (h *DatabaseHandler) flushSessions(ctx context.Context) {
 	case <-ctx.Done():
 	}
 	for delay := sessionFlushRetry; ctx.Err() == nil; delay *= 2 {
-		if left, _ := h.writeQueued(ctx); left == 0 {
+		if waiting, _ := h.writeQueued(ctx); waiting == 0 {
 			return
 		}
 		select {
@@ -205,13 +215,11 @@ func (h *DatabaseHandler) flushSessions(ctx context.Context) {
 	}
 }
 
-// writeQueued writes the queued sessions once, and returns how many are to be
-// tried again and why.
-func (h *DatabaseHandler) writeQueued(ctx context.Context) (int, error) {
+// writeQueued writes the queued sessions once. It returns how many wait now,
+// and the error some are to be tried again for.
+func (h *DatabaseHandler) writeQueued(ctx context.Context) (waiting int, err error) {
 	left, err := h.writeSessions(ctx, h.sessions.take())
-	n := left.Len()
-	h.sessions.putBack(left, err)
-	return n, err
+	return h.sessions.putBack(left, err), err
 }
 
 // writeSessions writes b, which take returned, and returns the sessions to try
@@ -222,11 +230,19 @@ func (h *DatabaseHandler) writeQueued(ctx context.Context) (int, error) {
 // The spend is stored all the same, and the session's next call makes its unit
 // and link again, but one with no later call stays out of the session list. Any
 // other error ends the pass, as the next write would fail like it.
+//
+// Timeouts end the pass early. The size reached is kept for the next one, so
+// that a session which is slow on its own is still found.
 func (h *DatabaseHandler) writeSessions(ctx context.Context, b *models.SessionBatch) (left *models.SessionBatch, err error) {
 	// Not held: this is a loop, which tries again.
 	db := dbhold.Unheld(h.db).WithContext(ctx)
-	parts := b.Split(sessionWriteSize)
-	lost, failed := 0, 0
+	size := h.sessions.size
+	if size == 0 {
+		size = sessionWriteSize
+	}
+	h.sessions.size = 0
+	parts := b.Split(size)
+	lost, failed, timeouts := 0, 0, 0
 	var lostErr error
 	defer func() { h.sessionsLost(lost, lostErr) }()
 	for len(parts) > 0 {
@@ -239,15 +255,22 @@ func (h *DatabaseHandler) writeSessions(ctx context.Context, b *models.SessionBa
 		if failed++; ctx.Err() != nil || !sessionMayBeWhy(err) || failed == maxFailedSessionWrites {
 			break
 		}
-		if part.Len() > 1 {
-			parts = append(part.Split((part.Len()+1)/2), parts[1:]...)
+		if half := (part.Len() + 1) / 2; part.Len() > 1 {
+			if timedOut(err) {
+				h.sessions.size = half
+				if timeouts++; timeouts == maxTimedOutSessionWrites {
+					break
+				}
+			}
+			parts = append(part.Split(half), parts[1:]...)
 			continue
 		}
 		h.sessions.done(1)
 		lost, lostErr = lost+1, err
 		parts = parts[1:]
 		if timedOut(err) {
-			break // the others may take as long
+			h.sessions.size = 0 // it was this session
+			break               // the others may take as long
 		}
 	}
 	left = &models.SessionBatch{}
