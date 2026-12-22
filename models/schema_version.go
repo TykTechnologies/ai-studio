@@ -389,15 +389,15 @@ const (
 	//     session index; projects expected_agent_types
 	//     (nullable) and agent_type_mismatch_action (defaulted). Additive;
 	//     older code ignores them. 79 is allocated to TAS-84 (znqr.49).
-	// 83: identity_budgets (new table): budgets per signed-in user and per
+	// 84: identity_budgets (new table): budgets per signed-in user and per
 	//     agent type (midsommar-clean-znqr.28, TAS-121), and
 	//     idx_llm_chat_records_agent_type_time (partial,
 	//     models.ConcurrentIndexes); native_resources.identity (nullable
 	//     text). Additive. Older code ignores them and
 	//     sends edges no identity budgets: edges keep the last ones synced.
-	//     81 is allocated to znqr.49 (spiffe_trust_domains) and 82 to
-	//     znqr.40.
-	SchemaVersion          = 83
+	//     81 is allocated to TAS-83 (#1767), 82 to znqr.49
+	//     (spiffe_trust_domains) and 83 to znqr.40.
+	SchemaVersion          = 84
 	MinReaderSchemaVersion = 77
 )
 
