@@ -51,7 +51,7 @@ func TestPulseDropMetricValues(t *testing.T) {
 // start, at 0.
 func TestStorageFullMetricValues(t *testing.T) {
 	assert.Equal(t,
-		map[string]float64{"configuration": 2, "control_contact": 0, "budget_blocks": 0, "budget_sync_position": 0, "analytics": 0},
+		map[string]float64{"configuration": 2, "hub_lists": 0, "control_contact": 0, "budget_blocks": 0, "budget_sync_position": 0, "analytics": 0},
 		storageFullValues(map[string]uint64{"configuration": 2}))
 }
 
