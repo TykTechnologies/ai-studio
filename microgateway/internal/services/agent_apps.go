@@ -529,10 +529,7 @@ func rebuildAgentsLocked() {
 		}
 		if e := sent[id].cfg; e != nil { // only while the list is held
 			c = proto.Clone(c).(*pb.AgentAppConfig)
-			c.MinAssurance, c.AgentType, c.Name = e.MinAssurance, e.AgentType, e.Name
-			if st.statusSet || c.Status == models.AgentStatusActive {
-				c.Status = e.Status
-			}
+			c.Status, c.MinAssurance, c.AgentType, c.Name = e.Status, e.MinAssurance, e.AgentType, e.Name
 		}
 		if st.suspended[id] && c.Status == models.AgentStatusActive {
 			// The suspended list is newer when it came without the agents
@@ -553,12 +550,8 @@ func rebuildAgentsLocked() {
 	// An entry that is not pushed: with the suspended list's status, and
 	// without the bindings a pushed agent has (one moved between agents).
 	add := func(c *pb.AgentAppConfig, bindings []*pb.AgentBindingConfig, mayReactivate bool) {
-		suspended := st.suspended[c.AppId]
-		if p := st.pushed[c.AppId]; p != nil && !st.statusSet && p.Status != models.AgentStatusActive {
-			suspended = true // the last list's, and nobody has said otherwise
-		}
 		listed[c.AppId] = true
-		e := &pb.AgentAppConfig{AppId: c.AppId, AgentType: c.AgentType, Status: statusFrom(c.Status, suspended, reactivates && mayReactivate), MinAssurance: c.MinAssurance, Name: c.Name}
+		e := &pb.AgentAppConfig{AppId: c.AppId, AgentType: c.AgentType, Status: statusFrom(c.Status, st.suspended[c.AppId], reactivates && mayReactivate), MinAssurance: c.MinAssurance, Name: c.Name}
 		for _, b := range bindings {
 			if b != nil && (newer || !claimed[key(b)]) {
 				e.Bindings = append(e.Bindings, b)
