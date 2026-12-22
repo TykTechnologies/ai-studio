@@ -389,11 +389,12 @@ const (
 	//     session index; projects expected_agent_types
 	//     (nullable) and agent_type_mismatch_action (defaulted). Additive;
 	//     older code ignores them. 79 was never used.
-	// 81: spiffe_trust_domains (new table): the SPIFFE trust domains whose
+	// 82: spiffe_trust_domains (new table): the SPIFFE trust domains whose
 	//     JWT-SVIDs authenticate Agents on Microgateways (contract R10,
 	//     midsommar-clean-znqr.49). Additive; the minimum reader stays 77:
-	//     older code ignores the table and accepts no JWT-SVIDs.
-	SchemaVersion          = 81
+	//     older code ignores the table and accepts no JWT-SVIDs. 81 is
+	//     allocated to TAS-83 (midsommar-clean-d5wx.17).
+	SchemaVersion          = 82
 	MinReaderSchemaVersion = 77
 )
 
