@@ -39,8 +39,8 @@ var installedAgents atomic.Pointer[agentregistry.Registry]
 // pushes. An older control plane pushes only which agents are suspended
 // (suspended, statusSet), which overrides the snapshot's statuses.
 //
-// The control plane may push what it read a while ago, so a snapshot taken
-// after a list was read is the newer (snapshotAfterLocked): its entries are
+// The control plane may push what it read a while ago, so a snapshot read
+// after a list was is the newer (snapshotAfterLocked): its entries are
 // used before the list's, with its bindings only, and the suspended list
 // reactivates none it has suspended. That list still suspends, whatever the
 // snapshot says: an agent resumed waits for the next list at worst.
@@ -54,10 +54,10 @@ var agentState struct {
 	mu         sync.Mutex
 	pushed     map[uint32]*pb.AgentAppConfig
 	pushedHash string    // tokenbinding.AgentsHash of pushed; "" when none is held
-	pushedAt   time.Time // when the control plane read pushed; zero when it did not say
+	pushedAt   time.Time // when the control plane had read pushed (read_at); zero when it did not say
 	sent       map[uint32]sentAgent
 	snapshot   []*pb.AgentAppConfig
-	snapshotAt time.Time // when the snapshot was taken; zero when unknown
+	snapshotAt time.Time // when the control plane began to read snapshot, like pushedAt
 	statusSet  bool
 	suspended  map[uint32]bool
 	statusAt   time.Time // when suspended was read, like pushedAt
@@ -79,16 +79,17 @@ type sentAgent struct {
 // moved to another namespace, since.
 const sentAgentMinAge = time.Minute
 
-// installAgentApps holds the agent Apps of a snapshot taken at takenAt.
-func installAgentApps(cfgs []*pb.AgentAppConfig, takenAt time.Time) {
+// installAgentApps holds the agent Apps of a snapshot read at readAt.
+func installAgentApps(cfgs []*pb.AgentAppConfig, readAt time.Time) {
 	agentState.mu.Lock()
 	defer agentState.mu.Unlock()
-	agentState.snapshot, agentState.snapshotAt = cfgs, takenAt
+	agentState.snapshot, agentState.snapshotAt = cfgs, readAt
 	rebuildAgentsLocked()
 }
 
-// snapshotAfterLocked reports whether the snapshot was taken after a list
-// was read, by the control plane's clock.
+// snapshotAfterLocked reports whether the snapshot was read after a list
+// was, by the control plane's database's clock. Not when either time is
+// missing: the list is used first then.
 func snapshotAfterLocked(readAt time.Time) bool {
 	return !readAt.IsZero() && agentState.snapshotAt.After(readAt)
 }

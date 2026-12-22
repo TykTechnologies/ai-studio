@@ -1938,6 +1938,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	// Taken before any row is read: an edge keeps Apps created after it,
 	// which it learnt of from token validation (see EdgeSyncService).
 	takenAt := time.Now()
+	readAt := s.readClock()
 	llmPluginOrder, endpointAuthPlugins, err := s.snapshotPluginAttachments()
 	if err != nil {
 		return nil, fmt.Errorf("failed to read plugin attachments: %w", err)
@@ -1945,6 +1946,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	snapshot := &pb.ConfigurationSnapshot{
 		Version:      fmt.Sprintf("%d", takenAt.Unix()),
 		SnapshotTime: timestamppb.New(takenAt),
+		ReadAt:       readAtProto(readAt),
 		Llms:         []*pb.LLMConfig{},
 		Apps:         []*pb.AppConfig{},
 		ModelPrices:  []*pb.ModelPriceConfig{},

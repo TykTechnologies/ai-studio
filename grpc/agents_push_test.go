@@ -10,6 +10,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // .299: the namespace's agent Apps, with what an edge enforces for each,
@@ -90,32 +91,52 @@ func TestAgentsOnTheTokenBindingStream(t *testing.T) {
 	assert.Empty(t, delta.Agents)
 }
 
-// A message says when what it carries was read, which is before the change
-// when a cached list is sent: a snapshot taken after it is the newer.
-func TestTokenBindingsSayWhenTheyWereRead(t *testing.T) {
-	db := setupTestDB(t)
-	server := tokenAuthServer(t, db)
-	t.Cleanup(server.Stop)
-	server.pushReadyGrace = 0
-	before := time.Now()
-	require.NoError(t, db.Create(&models.App{Name: "agent", IsActive: true, Kind: models.AppKindAgent}).Error)
-	for _, id := range []string{"edge-1", "edge-2"} {
-		require.NoError(t, db.Create(&models.EdgeInstance{EdgeID: id, Namespace: "default", Status: models.EdgeStatusRegistered}).Error)
-	}
-	first := func(id string) *pb.TokenBindingTable {
-		t.Helper()
-		stream, stop := connect(t, server, id, "default")
-		t.Cleanup(stop)
-		require.Eventually(t, func() bool { return len(tokenBindingMessages(stream)) > 0 }, 5*time.Second, 10*time.Millisecond)
-		return tokenBindingMessages(stream)[0]
-	}
-	one := first("edge-1")
-	require.True(t, one.ReadAt.AsTime().After(before))
-	snapshot, err := server.getConfigurationSnapshot("default")
-	require.NoError(t, err)
-	two := first("edge-2") // from the cache
-	assert.True(t, two.ReadAt.AsTime().Equal(one.ReadAt.AsTime()))
-	assert.True(t, snapshot.SnapshotTime.AsTime().After(two.ReadAt.AsTime()))
+// Lists and snapshots say when they were read by the database's clock: a
+// cached list after its read, a snapshot before its own, so a snapshot
+// counts as newer only when it is.
+func TestReadTimesOfListsAndSnapshots(t *testing.T) {
+	forEachBudgetSyncDB(t, func(t *testing.T, db *gorm.DB) {
+		pg := db.Dialector.Name() == "postgres"
+		if pg {
+			require.NoError(t, models.InitModels(db))
+			// This replica's clock is an hour behind the database's.
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			sqlDB.SetMaxOpenConns(1)
+			require.NoError(t, db.Exec(`CREATE FUNCTION now() RETURNS timestamptz LANGUAGE sql AS $$ SELECT pg_catalog.now() + interval '1 hour' $$`).Error)
+			require.NoError(t, db.Exec(`SELECT set_config('search_path', current_schema() || ', pg_catalog', false)`).Error)
+		} else {
+			db = setupTestDB(t)
+		}
+		server := tokenAuthServer(t, db)
+		t.Cleanup(server.Stop)
+		msg := func() *pb.TokenBindingTable {
+			t.Helper()
+			stream := newFakeEdgeStream()
+			require.NoError(t, server.sendTokenBindings(&EdgeInstanceConnection{EdgeID: "e", Namespace: "default", Stream: stream}, stream, true, nil))
+			return tokenBindingMessages(stream)[0]
+		}
+		one := msg()
+		require.NotNil(t, one.ReadAt)
+		snapshot, err := server.getConfigurationSnapshot("default")
+		require.NoError(t, err)
+		require.NotNil(t, snapshot.ReadAt)
+		if pg {
+			assert.WithinDuration(t, time.Now().Add(time.Hour), one.ReadAt.AsTime(), time.Minute)
+			assert.WithinDuration(t, time.Now().Add(time.Hour), snapshot.ReadAt.AsTime(), time.Minute)
+			assert.WithinDuration(t, time.Now(), snapshot.SnapshotTime.AsTime(), time.Minute, "compared with Apps' creation times")
+		}
+		two := msg() // from the cache
+		assert.True(t, two.ReadAt.AsTime().Equal(one.ReadAt.AsTime()))
+		assert.True(t, snapshot.ReadAt.AsTime().After(two.ReadAt.AsTime()))
+		server.tokenBindingTables.invalidate()
+		assert.True(t, msg().ReadAt.AsTime().After(snapshot.ReadAt.AsTime()))
+
+		sum := snapshot.Checksum
+		snapshot, err = server.getConfigurationSnapshot("default")
+		require.NoError(t, err)
+		assert.Equal(t, sum, snapshot.Checksum, "not part of the checksum")
+	})
 }
 
 // An unlicensed namespace's edges get no agent Apps (configuration), said

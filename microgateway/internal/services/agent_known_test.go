@@ -194,9 +194,9 @@ func TestSnapshotTakenAfterThePushedListWasRead(t *testing.T) {
 					store := restartEdge(t, db)
 					snap := exceptionSnapshot()
 					snap.Version = t.Name() // applied, not skipped as the last one
-					snap.SnapshotTime = timestamppb.New(read.Add(-time.Second))
+					snap.ReadAt = timestamppb.New(read)
 					if newer {
-						snap.SnapshotTime = timestamppb.New(read.Add(time.Second))
+						snap.ReadAt = timestamppb.New(read.Add(time.Second))
 					}
 					for _, id := range []uint32{10, 11, 12, 13} {
 						snap.Apps = append(snap.Apps, pbApp(id, "agent", true))
@@ -250,6 +250,40 @@ func TestSnapshotTakenAfterThePushedListWasRead(t *testing.T) {
 			}
 		}
 	})
+}
+
+// The replica that took the snapshot has its clock 5 s ahead: the snapshot
+// still has a binding that a list read after it has not. Only the
+// database's times count, so the binding is gone, and stays gone, though the
+// hub never sends the list again (its hash is the one the edge holds).
+func TestSnapshotFromAReplicaWithItsClockAhead(t *testing.T) {
+	resetAgents(t)
+	db := setupEdgeSyncTestDB(t)
+	store := restartEdge(t, db)
+	now := time.Now()
+	snap := exceptionSnapshot()
+	snap.SnapshotTime, snap.ReadAt = timestamppb.New(now.Add(5*time.Second)), timestamppb.New(now)
+	snap.Apps = []*pb.AppConfig{pbApp(10, "agent", true)}
+	snap.AgentApps = []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusActive, "", "unbound")}
+	require.NoError(t, NewEdgeSyncService(db, "").SyncConfiguration(snap))
+	require.NotNil(t, boundAgent("unbound"))
+
+	list := []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusActive, "")}
+	require.NoError(t, store.ApplyAgents(true, list, now.Add(time.Second)))
+	assert.Nil(t, boundAgent("unbound"))
+	assert.Equal(t, tokenbinding.AgentsHash(list), AgentsHash(), "the hub sees no difference")
+	store.ApplyAgentStatus(true, nil, now.Add(2*time.Second)) // what every delta carries
+	snap.Version += "-again"
+	require.NoError(t, NewEdgeSyncService(db, "").SyncConfiguration(snap))
+	assert.Nil(t, boundAgent("unbound"), "the same snapshot delivered again")
+
+	// A time that is missing or the same: the list.
+	for _, at := range []*timestamppb.Timestamp{nil, timestamppb.New(now.Add(time.Second))} {
+		snap.Version += "-again"
+		snap.ReadAt = at
+		require.NoError(t, NewEdgeSyncService(db, "").SyncConfiguration(snap))
+		assert.Nil(t, boundAgent("unbound"), "%v", at)
+	}
 }
 
 func agentFlag(t *testing.T, db *gorm.DB, id uint) bool {

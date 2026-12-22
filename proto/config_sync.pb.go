@@ -1316,11 +1316,12 @@ type TokenBindingTable struct {
 	// suspended_agent_apps.
 	Agents    []*AgentAppConfig `protobuf:"bytes,13,rep,name=agents,proto3" json:"agents,omitempty"`
 	AgentsSet bool              `protobuf:"varint,14,opt,name=agents_set,json=agentsSet,proto3" json:"agents_set,omitempty"`
-	// read_at: when the control plane read what this message carries, before
-	// it read any of it, as ConfigurationSnapshot.snapshot_time is taken. An
-	// edge does not use agents before the entries of a snapshot taken later
-	// (the control plane sends what it read up to 25 s ago when no event told
-	// it of a change). Unset by control planes that send no agents.
+	// read_at: the database's clock when the control plane had read what this
+	// message carries. A snapshot whose read began later
+	// (ConfigurationSnapshot.read_at) is the newer, and an edge uses its
+	// agents first: without an event of a change the control plane sends what
+	// it read up to 25 s ago. Unset when the clock could not be read, and by
+	// older control planes: agents are then used first.
 	ReadAt        *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=read_at,json=readAt,proto3" json:"read_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

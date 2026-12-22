@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -99,7 +100,11 @@ type cachedTokenBindings struct {
 	links    []*pb.TokenUserLink
 	linkHash string
 	at       time.Time
-	// readAt is before the first row was read (TokenBindingTable.read_at).
+	// readAt is the database's clock after the last row was read, zero when
+	// it could not be read (TokenBindingTable.read_at). After, where a
+	// snapshot's is before: one counts as newer only when it was read
+	// entirely after the table. The other way round is corrected by the next
+	// heartbeat's hash; a table wrongly set aside would not be.
 	readAt time.Time
 }
 
@@ -190,7 +195,6 @@ func (s *ControlServer) readBindingState(ns string) (cachedTokenBindings, error)
 	gen := c.gen
 	c.mu.Unlock()
 
-	readAt := time.Now()
 	table, err := liveTokenBindings(s.db, ns)
 	if err != nil {
 		return cachedTokenBindings{}, err
@@ -207,8 +211,8 @@ func (s *ControlServer) readBindingState(ns string) (cachedTokenBindings, error)
 	if err != nil {
 		return cachedTokenBindings{}, err
 	}
-	e := cachedTokenBindings{table: table, hash: table.Hash(), agents: agents, agentHash: tokenbinding.AgentStatusHash(agents), agentApps: agentApps,
-		agentAppsHash: tokenbinding.AgentStatusHash(agentApps), agentCfgs: agentCfgs, agentCfgsHash: tokenbinding.AgentsHash(agentCfgs), at: time.Now(), readAt: readAt}
+	e := cachedTokenBindings{readAt: s.readClock(), table: table, hash: table.Hash(), agents: agents, agentHash: tokenbinding.AgentStatusHash(agents), agentApps: agentApps,
+		agentAppsHash: tokenbinding.AgentStatusHash(agentApps), agentCfgs: agentCfgs, agentCfgsHash: tokenbinding.AgentsHash(agentCfgs), at: time.Now()}
 	c.mu.Lock()
 	if c.gen == gen {
 		if c.tables == nil {
@@ -218,6 +222,26 @@ func (s *ControlServer) readBindingState(ns string) (cachedTokenBindings, error)
 	}
 	c.mu.Unlock()
 	return e, nil
+}
+
+// readClock is the database's clock, which every replica shares: what one
+// replica read is compared on the edge with what another did. Zero when it
+// cannot be read.
+func (s *ControlServer) readClock() time.Time {
+	now, err := s.DatabaseTime(context.Background())
+	if err != nil {
+		logger.Log.Warn().Err(err).Msg("Failed to read the database's clock; edges use the pushed agent Apps before the snapshot's")
+		return time.Time{}
+	}
+	return now
+}
+
+// readAtProto is a readClock for a message, unset when it is not known.
+func readAtProto(t time.Time) *timestamppb.Timestamp {
+	if t.IsZero() {
+		return nil
+	}
+	return timestamppb.New(t)
 }
 
 // namespaceLinks is a canonical namespace's token user links and their
@@ -666,7 +690,7 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 			// empty delta.
 			m = tokenbinding.Delta(tb.sent, tb.hash, table)
 		}
-		m.ReadAt = timestamppb.New(state.readAt)
+		m.ReadAt = readAtProto(state.readAt)
 		m.SuspendedAgentApps, m.AgentStatusSet = state.agents, true
 		m.AgentApps, m.AgentAppsSet = state.agentApps, true
 		if key.links != "" {
