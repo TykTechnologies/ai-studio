@@ -85,14 +85,9 @@ func (m *Manager) LoginDevice(ctx context.Context, t cliflags.Target) error {
 	}
 }
 
-// callbackPath is the loopback path t's sign-in client registers
+// callbackPath is a loopback path every sign-in client registers
 // (models.signInRedirectPaths).
-func callbackPath(agent string) string {
-	if agent == "codex" {
-		return "/auth/callback"
-	}
-	return "/callback"
-}
+const callbackPath = "/callback"
 
 // LoginBrowser signs t in with an authorization code and PKCE on a loopback
 // port (RFC 8252), and stores the login. The browser must be on this machine.
@@ -105,12 +100,12 @@ func (m *Manager) LoginBrowser(ctx context.Context, t cliflags.Target) error {
 	}
 	state, verifier := random(), random()
 	challenge := sha256.Sum256([]byte(verifier))
-	redirect := "http://" + ln.Addr().String() + callbackPath(t.Agent)
+	redirect := "http://" + ln.Addr().String() + callbackPath
 
 	type result struct{ code, refusal string }
 	got := make(chan result, 1)
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET "+callbackPath(t.Agent), func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET "+callbackPath, func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(state)) != 1 {
 			http.Error(w, "This is not the sign-in tyk-ai started.", http.StatusBadRequest)

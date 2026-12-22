@@ -631,7 +631,7 @@ func TestLogin_WithoutKeychain(t *testing.T) {
 
 func TestLoginBrowser(t *testing.T) {
 	f := signedIn(t)
-	for agent, path := range map[string]string{"codex": "/auth/callback", "claude-code": "/callback"} {
+	for _, agent := range []string{"codex", "claude-code"} {
 		f.target.Agent = agent
 		var status []int
 		f.OpenBrowser = func(page string) error {
@@ -642,7 +642,7 @@ func TestLoginBrowser(t *testing.T) {
 			assert.Equal(t, "S256", q.Get("code_challenge_method"))
 			back, err := url.Parse(q.Get("redirect_uri"))
 			require.NoError(t, err)
-			assert.Equal(t, path, back.Path)
+			assert.Equal(t, "/callback", back.Path)
 			assert.Equal(t, "127.0.0.1", back.Hostname())
 			for _, state := range []string{"wrong", q.Get("state")} {
 				back.RawQuery = url.Values{"code": {"the-code"}, "state": {state}}.Encode()
