@@ -195,6 +195,17 @@ func (e *ValidationError) Error() string {
 	return "invalid agent policy: " + strings.Join(e.Problems, "; ")
 }
 
+// maxProblems is how many problems a ValidationError lists. A document can
+// have one for every few bytes.
+const maxProblems = 20
+
+func invalid(problems []string) *ValidationError {
+	if more := len(problems) - maxProblems; more > 0 {
+		problems = append(problems[:maxProblems:maxProblems], fmt.Sprintf("and %d more", more))
+	}
+	return &ValidationError{problems}
+}
+
 // Parse validates a policy document and fills in the default enforcement.
 // A document that is not a valid policy gives a *ValidationError.
 func Parse(doc []byte) (*Policy, error) {
@@ -214,11 +225,13 @@ func Parse(doc []byte) (*Policy, error) {
 		return nil, &ValidationError{[]string{err.Error()}}
 	}
 	if !res.Valid() {
-		e := &ValidationError{}
+		var problems []string
 		for _, r := range res.Errors() {
-			e.Problems = append(e.Problems, r.String())
+			// Not r.String(): it writes out the whole value for every error,
+			// so a list that repeats one item would take quadratic time.
+			problems = append(problems, r.Field()+": "+r.Description())
 		}
-		return nil, e
+		return nil, invalid(problems)
 	}
 	var p Policy
 	if err := json.Unmarshal(doc, &p); err != nil {
@@ -230,7 +243,7 @@ func Parse(doc []byte) (*Policy, error) {
 		}
 	}
 	if problems := p.check(); len(problems) > 0 {
-		return nil, &ValidationError{problems}
+		return nil, invalid(problems)
 	}
 	return &p, nil
 }

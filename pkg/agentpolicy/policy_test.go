@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -167,4 +169,38 @@ func TestParseNeverQuotesURLCredentials(t *testing.T) {
 	_, err := Parse([]byte(`{"schema_version":1,"telemetry":{"enabled":true,"endpoint":"https://u:hunter2@otel.example.com"}}`))
 	require.ErrorContains(t, err, "must not contain credentials")
 	assert.NotContains(t, err.Error(), "hunter2")
+}
+
+// A document that is refused costs time in proportion to its size, and the
+// error stays short. The work is counted as allocated bytes, not time.
+func TestParse_RefusingIsCheap(t *testing.T) {
+	list := func(format, item string) func(int) []byte {
+		return func(n int) []byte {
+			return fmt.Appendf(nil, format, strings.TrimSuffix(strings.Repeat(item+",", n), ","))
+		}
+	}
+	for name, doc := range map[string]func(n int) []byte{
+		"one rule repeated":   list(`{"schema_version":1,"permissions":{"deny":[%s]}}`, `"shell:a"`),
+		"one model repeated":  list(`{"schema_version":1,"models":{"allow":[%s]}}`, `"a"`),
+		"one host repeated":   list(`{"schema_version":1,"sandbox":{"mode":"off","network":{"deny":[%s]}}}`, `"a.b"`),
+		"wrong type":          list(`{"schema_version":1,"permissions":{"deny":[%s]}}`, `1`),
+		"empty hooks":         list(`{"schema_version":1,"hooks":{"commands":[%s]}}`, `{}`),
+		"one server repeated": list(`{"schema_version":1,"mcp":{"required":[%s]}}`, `{"name":"a","url":"https://a"}`),
+	} {
+		work := func(n int) uint64 {
+			raw := doc(n)
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			_, err := Parse(raw)
+			runtime.ReadMemStats(&after)
+			var invalid *ValidationError
+			require.ErrorAs(t, err, &invalid, name)
+			assert.Len(t, invalid.Problems, maxProblems+1, name)
+			assert.Regexp(t, `^and \d+ more$`, invalid.Problems[maxProblems], name)
+			return after.TotalAlloc - before.TotalAlloc
+		}
+		work(10 * maxProblems) // fills the library's caches
+		small, large := work(500), work(2000)
+		assert.Less(t, large, 8*small, "%s: four times the size took %d times the work", name, large/small)
+	}
 }
